@@ -256,6 +256,8 @@ export function buildChannelIdAuthQuery(
         dmPeerUserId: col<string | null>(dmPeer.userId, "k_dm_peer_uid"),
         dmPeerIsBot: col<boolean | number | null>(peerU.isBot, "k_dm_peer_is_bot"),
         dmPeerOwnerUserId: col<string | null>(peerU.ownerUserId, "k_dm_peer_owner_uid"),
+        dmPeerName: col<string | null>(peerU.name, "k_dm_peer_name"),
+        dmPeerDisc: col<string | null>(peerU.discriminator, "k_dm_peer_disc"),
         viewerReadSeq: viewerWatermarkCol(a.cur),
         ...dmFriendshipCols(accountId, dmPeer.userId, includeComm, true),
       })

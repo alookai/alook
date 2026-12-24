@@ -6,8 +6,13 @@ import {
   waitForImQrStart,
 } from "./machine-im"
 import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machine-work"
-import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
+import {
+  parseAgentEventBatchBody,
+  parseAgentWakeBatchBody,
+  readBoundedJsonRequest,
+} from "../community-browser-event-ingress"
 import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
+import { PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES } from "@alook/shared/bot-private-inbox-dispatch"
 import {
   ImCommandSchema,
   isValidCommunityUserTarget,
@@ -253,6 +258,17 @@ export async function handleMachineControlFetch(
     }
     const sent = forwardToCommunityMachine(context, body).sent
     if (sent > 0) await hooks.recordPendingRestarts(body)
+    return Response.json({ sent })
+  }
+
+  if (url.pathname === "/push-batch" && request.method === "POST") {
+    const parsed = await readBoundedJsonRequest(request, PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES)
+    const rawCommands = parsed.ok ? parseAgentEventBatchBody(parsed.value) : null
+    if (!rawCommands) {
+      return Response.json({ error: "invalid push batch" }, { status: 400 })
+    }
+    const frames = rawCommands.map((cmd) => JSON.stringify(cmd))
+    const sent = forwardBatchToCommunityMachine(context, frames).sent
     return Response.json({ sent })
   }
 

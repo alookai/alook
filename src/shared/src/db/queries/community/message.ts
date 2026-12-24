@@ -495,7 +495,14 @@ export async function getWakeMessageScopesByIds(
   const rows = await db
     .select({ id: communityMessage.id, seq: communityMessage.seq, authorId: communityMessage.authorId, channelId: communityMessage.channelId, type: communityMessage.type })
     .from(communityMessage)
-    .where(and(inArray(communityMessage.id, jsonTextSet(db, uniqueIds)), isNull(communityMessage.deletedAt)));
+    .where(
+      and(
+        uniqueIds.length === 1
+          ? eq(communityMessage.id, uniqueIds[0]!)
+          : inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),
+        isNull(communityMessage.deletedAt),
+      ),
+    );
   for (const row of rows) result.set(row.id, row);
   return result;
 }

@@ -760,7 +760,7 @@ export async function unregisterSocketFocus(
 }
 
 export async function notifyUserDO(
-  context: WsDurableContext,
+  context: Pick<WsDurableContext, "env" | "log">,
   userId: string,
   payload: unknown,
   preEncodedCommunityBody?: string,

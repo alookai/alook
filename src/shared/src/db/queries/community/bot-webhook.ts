@@ -4,6 +4,7 @@ import type { Database } from "../.."
 import { user } from "../../schema"
 import { communityMessage } from "../../community-schema"
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk"
+import { jsonTextSet } from "../json-set"
 import {
   communityBotImReplyRef,
   communityBotWebhook,
@@ -220,6 +221,29 @@ export async function getBotWebhookById(
     )
     .limit(1)
   return rows[0] ? mapWebhookRow(rows[0]) : null
+}
+
+export async function getBotWebhooksByIds(
+  db: Database,
+  ownerUserId: string,
+  webhookIds: readonly string[],
+): Promise<Map<string, StoredBotWebhook>> {
+  const uniqueIds = [...new Set(webhookIds.filter((id) => id.length > 0))]
+  const out = new Map<string, StoredBotWebhook>()
+  if (uniqueIds.length === 0) return out
+  const rows = await db
+    .select()
+    .from(communityBotWebhook)
+    .where(
+      and(
+        uniqueIds.length === 1
+          ? eq(communityBotWebhook.id, uniqueIds[0]!)
+          : inArray(communityBotWebhook.id, jsonTextSet(db, uniqueIds)),
+        sql`+${communityBotWebhook.ownerUserId} = ${ownerUserId}`,
+      ),
+    )
+  for (const row of rows) out.set(row.id, mapWebhookRow(row))
+  return out
 }
 
 export async function getLatestDeliveryForWebhook(

@@ -196,6 +196,37 @@ export function pushBotEventToMachine(
   })
 }
 
+export async function pushBotEventsBatchToMachine(
+  env: ApiWsDoEnv,
+  machineId: string,
+  commands: ReadonlyArray<Extract<HostCommand, { type: "agent:event" }>>,
+): Promise<{ sent: number; unsupported?: boolean }> {
+  if (commands.length === 0) return { sent: 0 }
+  if (commands.length === 1) return pushBotEventToMachine(env, machineId, commands[0]!)
+  try {
+    const res = await postMachinePath(env, machineId, "push-batch", "agent:event", { commands })
+    if (res.status === 404 || res.status === 405) {
+      // Rolling-upgrade signal when alook-api deploys before alook-ws-do (unmatched POST -> 405).
+      void res.body?.cancel()
+      return { sent: 0, unsupported: true }
+    }
+    if (!res.ok) {
+      void res.body?.cancel()
+      log.warn("bot event batch push non-ok", {
+        machineId,
+        count: commands.length,
+        status: res.status,
+      })
+      return { sent: 0 }
+    }
+    const data = (await res.json()) as { sent?: unknown }
+    return isNonNegativeSafeInt(data.sent) ? { sent: data.sent } : { sent: 0 }
+  } catch (err) {
+    log.warn("bot event batch push threw", { machineId, count: commands.length, err: String(err) })
+    return { sent: 0 }
+  }
+}
+
 export async function fanOutRemoteLocalClonesTeardown(
   env: ApiWsDoEnv,
   db: Database,

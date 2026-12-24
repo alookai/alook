@@ -1,48 +1,67 @@
 import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
+import { PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES } from "@alook/shared/bot-private-inbox-dispatch"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { parseAttemptedCountReceipt } from "@alook/shared"
-import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
+import {
+  parseAgentEventBatchBody,
+  parseAgentWakeBatchBody,
+  readBoundedJsonRequest,
+} from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 import { settleInBatches } from "../settle-in-batches"
 
 const MACHINE_DO_FANOUT_CONCURRENCY = 6
 
 export async function handleMachinePush({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
-  // POST /community-machine/by-id/<machineId>/push — push a HostCommand to
-  // the daemon connection for this machine. Bot state frames are best-effort;
-  // callers of direct agent events inspect the returned real socket count.
-  const pushToMachine = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/push$/)
+  // POST /community-machine/by-id/<machineId>/push (and /push-batch) — push
+  // HostCommand frame(s) to the daemon connection for this machine.
+  const pushToMachine = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/(push|push-batch)$/)
   if (!pushToMachine || request.method !== "POST") return null
 
   const machineId = decodePathSegment(pushToMachine[1])
   if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
+  const isBatch = pushToMachine[2] === "push-batch"
   const reqLog = log.child({ traceId, machineId })
-  reqLog.debug("pushing bot event to machine")
+
+  let bodyText: string
+  if (isBatch) {
+    const parsed = await readBoundedJsonRequest(request, PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES)
+    const rawCommands = parsed.ok ? parseAgentEventBatchBody(parsed.value) : null
+    if (!rawCommands) {
+      return Response.json({ error: "invalid push batch" }, { status: 400 })
+    }
+    bodyText = JSON.stringify({ commands: rawCommands })
+    reqLog.debug("pushing bot event batch to machine", { commandCount: rawCommands.length })
+  } else {
+    bodyText = await request.text()
+    reqLog.debug("pushing bot event to machine")
+  }
 
   let doNames: string[] = []
   try {
     doNames = await queries.communityMachine.getActiveDoNamesForMachine(createDb(env.DB), machineId)
   } catch {
-    // If we can't reach D1 to resolve, silently drop — the daemon's
-    // reconnect warmup will re-sync authoritative state.
     return Response.json({ sent: 0 })
   }
   if (doNames.length === 0) {
     return Response.json({ sent: 0 })
   }
-  const bodyText = await request.text()
+  const destination = isBatch ? "/push-batch" : "/push"
   const results = await settleInBatches(
     doNames,
     async (dn) => {
       const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + dn))
       const res = await stub.fetch(
-        new Request("http://internal/push", {
+        new Request(`http://internal${destination}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: bodyText,
         }),
       )
-      if (!res.ok) return 0
+      if (!res.ok) {
+        void res.body?.cancel()
+        return 0
+      }
       const receipt = await res.json() as { sent?: unknown }
       return typeof receipt.sent === "number" && Number.isSafeInteger(receipt.sent) && receipt.sent >= 0
         ? receipt.sent

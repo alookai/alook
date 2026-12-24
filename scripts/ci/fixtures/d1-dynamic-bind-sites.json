@@ -378,6 +378,9 @@
     "key": "src/shared/src/db/queries/community/bot-webhook.ts:buildSoftDeleteBotWebhookStatements:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-webhook.ts:getBotWebhooksByIds:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-webhook.ts:listDaemonPollImTriggersForBots:inArray:1"
   },
   {
@@ -856,6 +859,12 @@
   },
   {
     "key": "src/shared/src/db/queries/community/reliability.ts:pruneExpiredQueueDlqRecords:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/schedule.ts:getScheduleEventsByIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/schedule.ts:getScheduleRunsByIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/server-rail.ts:buildPruneServerRailStatement:inArray:1"

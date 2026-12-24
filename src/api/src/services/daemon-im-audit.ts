@@ -1,14 +1,17 @@
 import { resyncBotPrivateInboxForBots, type BotAuditWakeBroadcastEvent } from "@alook/shared/bot-private-inbox-dispatch"
 import { WS_EVENTS } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
-import { pushBotEventToMachine } from "./bot-push"
+import { pushBotEventsBatchToMachine, pushBotEventToMachine } from "./bot-push"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
+
+const MAX_AUDIT_BROADCAST_BATCH = 100
 
 export async function syncOwnerScheduleAlarm(
   env: ApiWsDoEnv,
   ownerUserId: string,
   change?: {
     eventId: string
+    eventIds?: readonly string[]
     reason: "created" | "updated" | "deleted" | "run_updated"
   },
 ): Promise<void> {
@@ -21,7 +24,13 @@ export async function syncOwnerScheduleAlarm(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ownerUserId,
-          ...(change ? { eventId: change.eventId, reason: change.reason } : {}),
+          ...(change
+            ? {
+                eventId: change.eventId,
+                ...(change.eventIds && change.eventIds.length > 1 ? { eventIds: change.eventIds } : {}),
+                reason: change.reason,
+              }
+            : {}),
         }),
       },
       { label: ownerUserId, type: "owner-schedule" },
@@ -32,24 +41,83 @@ export async function syncOwnerScheduleAlarm(
   }
 }
 
+async function postAuditBroadcast(
+  env: ApiWsDoEnv,
+  path: string,
+  payload: unknown,
+  ownerUserId: string,
+): Promise<Response> {
+  const res = await wsDoFetch(
+    env,
+    path,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    { label: ownerUserId, type: WS_EVENTS.BOT_AUDIT_EVENT },
+  )
+  void res.body?.cancel()?.catch(() => undefined)
+  return res
+}
+
 export async function broadcastBotAuditEvent(
   env: ApiWsDoEnv,
   event: BotAuditWakeBroadcastEvent,
 ): Promise<void> {
-  const res = await wsDoFetch(
+  const res = await postAuditBroadcast(
     env,
     "/internal/broadcast-bot-audit-event",
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(event),
-    },
-    { label: event.ownerUserId, type: WS_EVENTS.BOT_AUDIT_EVENT },
+    event,
+    event.ownerUserId,
   )
-  void res.body?.cancel()?.catch(() => undefined)
-  if (!res.ok) {
-    throw new Error(`audit broadcast failed: ${res.status}`)
+  if (!res.ok) throw new Error(`audit broadcast failed: ${res.status}`)
+}
+
+async function broadcastBotAuditEventsBatch(
+  env: ApiWsDoEnv,
+  events: ReadonlyArray<BotAuditWakeBroadcastEvent>,
+): Promise<void> {
+  if (events.length === 0) return
+  if (events.length === 1) return broadcastBotAuditEvent(env, events[0]!)
+  const errors: string[] = []
+  for (let start = 0; start < events.length; start += MAX_AUDIT_BROADCAST_BATCH) {
+    const slice = events.slice(start, start + MAX_AUDIT_BROADCAST_BATCH)
+    try {
+      const res = await postAuditBroadcast(
+        env,
+        "/internal/broadcast-bot-audit-events",
+        { events: slice },
+        slice[0]!.ownerUserId,
+      )
+      if (!res.ok) errors.push(`status ${res.status}`)
+    } catch (err) {
+      errors.push(String(err))
+    }
   }
+  if (errors.length > 0) throw new Error(`audit batch broadcast failed: ${errors.join("; ")}`)
+}
+
+async function syncOwnerScheduleAlarmsBatch(
+  env: ApiWsDoEnv,
+  changes: ReadonlyArray<{ ownerUserId: string; eventId: string; reason: "run_updated" }>,
+): Promise<void> {
+  const byOwner = new Map<string, Set<string>>()
+  for (const ch of changes) {
+    const set = byOwner.get(ch.ownerUserId) ?? new Set<string>()
+    set.add(ch.eventId)
+    byOwner.set(ch.ownerUserId, set)
+  }
+  await Promise.all(
+    [...byOwner.entries()].map(([ownerUserId, ids]) => {
+      const eventIds = [...ids]
+      return syncOwnerScheduleAlarm(env, ownerUserId, {
+        eventId: eventIds[0]!,
+        eventIds,
+        reason: "run_updated",
+      })
+    }),
+  )
 }
 
 export async function resyncSystemPrivateInboxForBots(
@@ -57,6 +125,7 @@ export async function resyncSystemPrivateInboxForBots(
   env: ApiWsDoEnv,
   ownerUserId: string,
   botIds: readonly string[],
+  opts?: { waitUntil?: (promise: Promise<unknown>) => void },
 ): Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }> {
   return resyncBotPrivateInboxForBots(
     db,
@@ -64,9 +133,11 @@ export async function resyncSystemPrivateInboxForBots(
     ownerUserId,
     botIds,
     {
-      notifyScheduleChange: (ownerId, eventId, reason) =>
-        syncOwnerScheduleAlarm(env, ownerId, { eventId, reason }),
-      broadcastBotAuditEvent: (event) => broadcastBotAuditEvent(env, event),
+      pushAgentEventsBatch: (machineId, commands) =>
+        pushBotEventsBatchToMachine(env, machineId, commands),
+      notifyScheduleChangesBatch: (changes) => syncOwnerScheduleAlarmsBatch(env, changes),
+      broadcastBotAuditEventsBatch: (events) => broadcastBotAuditEventsBatch(env, events),
+      ...(opts?.waitUntil ? { waitUntil: opts.waitUntil } : {}),
     },
   )
 }

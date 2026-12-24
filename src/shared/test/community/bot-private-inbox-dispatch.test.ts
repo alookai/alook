@@ -6,13 +6,18 @@ import type { Database } from "../../src/db"
 import * as coreSchema from "../../src/db/schema"
 import * as communitySchema from "../../src/db/community-schema"
 import * as machineSchema from "../../src/db/community-machine-schema"
+import * as communityAgentInbox from "../../src/db/queries/community/agent-inbox"
+import * as communityAttachment from "../../src/db/queries/community/attachment"
 import * as communityBot from "../../src/db/queries/community/bot"
 import * as communityBotAuditLog from "../../src/db/queries/community/bot-audit-log"
 import * as communityBotPrivateInbox from "../../src/db/queries/community/bot-private-inbox"
 import * as communityBotWebhook from "../../src/db/queries/community/bot-webhook"
+import * as communityPage from "../../src/db/queries/community/page"
 import * as communitySchedule from "../../src/db/queries/community/schedule"
+import * as docStorage from "../../src/community/doc-storage"
 import {
   dispatchBotPrivateInboxEvent,
+  dispatchBotPrivateInboxEventsBatch,
   resyncBotPrivateInboxForBots,
   type BotAuditWakeBroadcastEvent,
 } from "../../src/community/bot-private-inbox-dispatch"
@@ -206,6 +211,103 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       sourceId,
       5,
     )
+
+  const seedSecondBot = (opts?: { machineId?: string; inServer?: boolean }) => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    const machineId = opts?.machineId ?? "mach_1"
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO user_product_plan (user_id, plan_id, assigned_at, updated_at) VALUES ('owner_1', 'house', ?, ?)`,
+      )
+      .run(nowIso, nowIso)
+    db.insert(coreSchema.user)
+      .values({
+        id: "bot_2",
+        name: "Maia",
+        discriminator: "6751",
+        email: "bot2@test.local",
+        emailVerified: true,
+        isBot: true,
+        ownerUserId: "owner_1",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run()
+    if (machineId !== "mach_1") {
+      db.insert(machineSchema.communityMachine)
+        .values({
+          id: machineId,
+          userId: "owner_1",
+          hostname: "mini",
+          displayName: "Mac Mini",
+          status: "online",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .run()
+    }
+    db.insert(machineSchema.communityBotBinding)
+      .values({ userId: "bot_2", machineId, runtime: "codex", isActive: true, createdAt: nowIso })
+      .run()
+    if (opts?.inServer !== false) {
+      db.insert(communitySchema.communityServerMember)
+        .values({ serverId: "srv_1", userId: "bot_2", role: "member", joinedAt: nowIso })
+        .run()
+    }
+  }
+
+  const seedDmChannel = (
+    channelId: string,
+    peerBotId: string,
+    msgId: string,
+    seq: number,
+    opts?: { blocked?: boolean },
+  ) => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    db.insert(communitySchema.communityChannel)
+      .values({
+        id: channelId,
+        serverId: null,
+        name: "",
+        type: "dm",
+        topic: "",
+        position: 0,
+        archived: 0,
+        messageCount: 1,
+        creatorId: "owner_1",
+        createdAt: nowIso,
+      })
+      .run()
+    db.insert(communitySchema.communityChannelMember)
+      .values([
+        { id: `${channelId}_owner`, channelId, userId: "owner_1", relation: "access", addedAt: nowIso },
+        { id: `${channelId}_${peerBotId}`, channelId, userId: peerBotId, relation: "access", addedAt: nowIso },
+      ])
+      .run()
+    if (opts?.blocked) {
+      db.insert(communitySchema.communityFriendship)
+        .values({
+          id: `fr_block_${channelId}`,
+          requesterId: "owner_1",
+          addresseeId: peerBotId,
+          status: "blocked",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .run()
+    }
+    db.insert(communitySchema.communityMessage)
+      .values({
+        id: msgId,
+        channelId,
+        authorId: "owner_1",
+        content: `DM ${channelId}`,
+        type: "default",
+        seq,
+        createdAt: nowIso,
+      })
+      .run()
+  }
 
   it("records wake_trigger audit row and broadcasts when a webhook dispatches", async () => {
     const webhook = await createWebhook({ name: "GitHub alook", provider: "github", tokenHash: "tok_hash_1" })
@@ -408,7 +510,7 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     }
 
     const wakeCtxSpy = vi.spyOn(communityBot, "getBotWakeContext")
-    const webhookSpy = vi.spyOn(communityBotWebhook, "getBotWebhookById")
+    const webhookSpy = vi.spyOn(communityBotWebhook, "getBotWebhooksByIds")
     const dispatchedSummaries: string[] = []
 
     const resync = await resyncBotPrivateInboxForBots(
@@ -570,5 +672,674 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     const inboxRowsS3 = await listScheduleInbox(s3Event.id)
     expect(inboxRowsS3).toHaveLength(1)
     expect(inboxRowsS3[0]?.status).toBe("dispatched")
+  })
+
+  it("batches multi-bot resync (schedules on text + DM, webhooks, blocked DM, acked run) into 1 machine push, 1 audit broadcast, and 1 schedule notify", async () => {
+    seedSecondBot()
+    seedDmChannel("ch_dm_batch", "bot_1", "msg_dm_batch", 7)
+    seedDmChannel("ch_dm_blocked", "bot_2", "msg_dm_blocked", 9, { blocked: true })
+
+    const baseMs = 1_700_000_200_000
+    const sText = await createSchedule({ title: "Text job", startAtMs: baseMs })
+    const sDm = await createSchedule({
+      title: "DM job",
+      sourceMessageId: "msg_dm_batch",
+      sourceChannelId: "ch_dm_batch",
+      startAtMs: baseMs + 1_000,
+    })
+    const sBot2 = await createSchedule({
+      createdByUserId: "bot_2",
+      title: "Bot2 job",
+      startAtMs: baseMs + 2_000,
+    })
+    const sBlockedDm = await createSchedule({
+      createdByUserId: "bot_2",
+      title: "Blocked DM job",
+      sourceMessageId: "msg_dm_blocked",
+      sourceChannelId: "ch_dm_blocked",
+      startAtMs: baseMs + 2_500,
+    })
+    const sAcked = await createSchedule({
+      createdByUserId: "bot_2",
+      title: "Already acked job",
+      startAtMs: baseMs + 3_000,
+    })
+    await communitySchedule.claimDueEventOccurrences(
+      db,
+      [sText, sDm, sBot2, sBlockedDm, sAcked],
+      baseMs + 5_000,
+    )
+    await communitySchedule.updateScheduleEvent(db, "owner_1", sAcked.id, {
+      ack: true,
+      nowMs: baseMs + 6_000,
+    })
+
+    const wh1 = await createWebhook({ name: "GH", provider: "github", tokenHash: "tok_b_1" })
+    const wh2 = await createWebhook({
+      botUserId: "bot_2",
+      name: "TG",
+      provider: "telegram",
+      category: "im",
+      tokenHash: "tok_b_2",
+    })
+    await createDelivery(wh1.id, {
+      externalDeliveryId: "ext_b_1",
+      eventType: "push",
+      summary: "Push 1",
+      promptText: "p-wh-1",
+      nowMs: baseMs + 10_000,
+    })
+    await communityBotWebhook.createBotWebhookDelivery(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_2",
+      webhookId: wh2.id,
+      externalDeliveryId: "ext_b_2",
+      eventType: "im.message",
+      summary: "TG 1",
+      promptText: "p-im-2",
+      status: "pending",
+      nowMs: baseMs + 11_000,
+    })
+
+    const pushedBatches: Array<{ machineId: string; launchIds: string[] }> = []
+    const auditBatches: BotAuditWakeBroadcastEvent[][] = []
+    const scheduleBatches: Array<Array<{ ownerUserId: string; eventId: string; reason: "run_updated" }>> = []
+    const bgTasks: Promise<unknown>[] = []
+
+    const res = await resyncBotPrivateInboxForBots(
+      db,
+      async () => {
+        throw new Error("should use pushAgentEventsBatch for multi-command machine batch")
+      },
+      "owner_1",
+      ["bot_1", "bot_2"],
+      {
+        pushAgentEventsBatch: async (machineId, commands) => {
+          pushedBatches.push({ machineId, launchIds: commands.map((c) => c.launchId) })
+          return { sent: 1 }
+        },
+        broadcastBotAuditEventsBatch: async (events) => {
+          auditBatches.push([...events])
+        },
+        notifyScheduleChangesBatch: async (changes) => {
+          scheduleBatches.push([...changes])
+        },
+        waitUntil: (p) => {
+          bgTasks.push(p)
+        },
+      },
+    )
+    await Promise.all(bgTasks)
+
+    expect(res.attempted).toBe(6)
+    expect(res.dispatched).toBe(5)
+    expect(res.blocked).toBe(1)
+    expect(res.dispatchedBotIds.sort()).toEqual(["bot_1", "bot_2"])
+    expect(pushedBatches).toHaveLength(1)
+    expect(pushedBatches[0]!.machineId).toBe("mach_1")
+    expect(pushedBatches[0]!.launchIds).toHaveLength(5)
+    expect(auditBatches).toHaveLength(1)
+    expect(auditBatches[0]!).toHaveLength(5)
+    expect(scheduleBatches).toHaveLength(1)
+    expect(scheduleBatches[0]!.map((c) => c.eventId).sort()).toEqual(
+      [sBlockedDm.id, sBot2.id, sDm.id, sText.id].sort(),
+    )
+
+    // Offline machine batch marks all pending without writing audit rows
+    const whOffline = await createWebhook({ name: "Off", provider: "generic", tokenHash: "tok_b_off" })
+    await createDelivery(whOffline.id, {
+      externalDeliveryId: "ext_off_1",
+      eventType: "ping",
+      summary: "Off 1",
+      promptText: "off-1",
+      nowMs: baseMs + 20_000,
+    })
+    await createDelivery(whOffline.id, {
+      externalDeliveryId: "ext_off_2",
+      eventType: "ping",
+      summary: "Off 2",
+      promptText: "off-2",
+      nowMs: baseMs + 21_000,
+    })
+    const offRes = await resyncBotPrivateInboxForBots(
+      db,
+      async () => ({ sent: 0 }),
+      "owner_1",
+      ["bot_1"],
+      {
+        pushAgentEventsBatch: async () => ({ sent: 0 }),
+      },
+    )
+    expect(offRes).toEqual({ attempted: 2, dispatched: 0, blocked: 0, dispatchedBotIds: [] })
+  })
+
+  it("uses single-item pushAgentEvent (not pushAgentEventsBatch) when dispatching 1 event", async () => {
+    const baseMs = 1_700_000_300_000
+    const sched = await createSchedule({ title: "Single fast path", startAtMs: baseMs })
+    const [claimed] = await communitySchedule.claimDueEventOccurrences(db, [sched], baseMs + 1_000)
+    expect(claimed?.inboxEvent).not.toBeNull()
+
+    let singlePush = 0
+    let auditCount = 0
+    let notifyCount = 0
+    const res = await dispatchBotPrivateInboxEvent(
+      db,
+      async () => {
+        singlePush += 1
+        return { sent: 1 }
+      },
+      claimed!.inboxEvent!,
+      {
+        pushAgentEventsBatch: async () => {
+          throw new Error("should not call pushAgentEventsBatch for 1 event")
+        },
+        broadcastBotAuditEvent: async () => {
+          auditCount += 1
+        },
+        notifyScheduleChange: async () => {
+          notifyCount += 1
+        },
+      },
+    )
+
+    expect(res.outcome).toBe("dispatched")
+    expect(singlePush).toBe(1)
+    expect(auditCount).toBe(1)
+    expect(notifyCount).toBe(1)
+  })
+
+  it("falls back per-entry on rolling-upgrade unsupported /push-batch without duplicating already-delivered commands", async () => {
+    const webhook = await createWebhook({ name: "Roll", provider: "github", tokenHash: "tok_roll" })
+    const d1 = await createDelivery(webhook.id, {
+      externalDeliveryId: "ext_roll_1",
+      eventType: "push",
+      summary: "Item 1",
+      promptText: "roll-1",
+      nowMs: 1_700_000_400_000,
+    })
+    const d2 = await createDelivery(webhook.id, {
+      externalDeliveryId: "ext_roll_2",
+      eventType: "push",
+      summary: "Item 2",
+      promptText: "roll-2",
+      nowMs: 1_700_000_401_000,
+    })
+    const d3 = await createDelivery(webhook.id, {
+      externalDeliveryId: "ext_roll_3",
+      eventType: "push",
+      summary: "Item 3",
+      promptText: "roll-3",
+      nowMs: 1_700_000_402_000,
+    })
+
+    let batchCalls = 0
+    const singleLaunchIds: string[] = []
+    const res = await dispatchBotPrivateInboxEventsBatch(
+      db,
+      async (_machineId, cmd) => {
+        singleLaunchIds.push(cmd.launchId)
+        // First delivery succeeds, then daemon disconnects for remaining commands
+        return { sent: singleLaunchIds.length === 1 ? 1 : 0 }
+      },
+      [d1.delivery, d2.delivery, d3.delivery],
+      {
+        pushAgentEventsBatch: async () => {
+          batchCalls += 1
+          return { sent: 0, unsupported: true }
+        },
+      },
+    )
+
+    expect(batchCalls).toBe(1)
+    expect(singleLaunchIds).toEqual([d1.delivery.id, d2.delivery.id, d3.delivery.id])
+    expect(res).toEqual({ attempted: 3, dispatched: 1, blocked: 0, dispatchedBotIds: ["bot_1"] })
+
+    const rows = await communityBotPrivateInbox.listPrivateInboxEventsForSource(
+      db,
+      "owner_1",
+      "bot_1",
+      "webhook",
+      webhook.id,
+      10,
+    )
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    expect(byId.get(d1.delivery.id)?.status).toBe("dispatched")
+    expect(byId.get(d2.delivery.id)?.status).toBe("pending")
+    expect(byId.get(d2.delivery.id)?.lastError).toBe("machine_offline")
+    expect(byId.get(d3.delivery.id)?.status).toBe("pending")
+    expect(await listActivity()).toHaveLength(1)
+  })
+
+  it("resolves thread (deduped needRefFallback), group_dm, and work_thread channel refs and skips acked runs in batch", async () => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    seedSecondBot()
+    db.insert(communitySchema.communityChannel)
+      .values([
+        {
+          id: "ch_thread_1",
+          serverId: "srv_1",
+          name: "Thread",
+          type: "thread",
+          parentChannelId: "ch_1",
+          parentMessageId: "msg_1",
+          isPrivate: false,
+          position: 1,
+          createdAt: nowIso,
+        },
+        {
+          id: "grp_1",
+          serverId: null,
+          name: "Ops Group",
+          type: "group_dm",
+          isPrivate: false,
+          position: 0,
+          creatorId: "owner_1",
+          createdAt: nowIso,
+        },
+        {
+          id: "wt_1",
+          serverId: null,
+          name: "Workbench",
+          type: "work_thread",
+          isPrivate: false,
+          position: 0,
+          creatorId: "owner_1",
+          createdAt: nowIso,
+        },
+      ])
+      .run()
+    db.insert(communitySchema.communityChannelMember)
+      .values([
+        { id: "grp_owner", channelId: "grp_1", userId: "owner_1", relation: "access", addedAt: nowIso },
+        { id: "grp_bot1", channelId: "grp_1", userId: "bot_1", relation: "access", addedAt: nowIso },
+        { id: "wt_owner", channelId: "wt_1", userId: "owner_1", relation: "access", addedAt: nowIso },
+        { id: "wt_bot1", channelId: "wt_1", userId: "bot_1", relation: "access", addedAt: nowIso },
+      ])
+      .run()
+    db.insert(communitySchema.communityMessage)
+      .values([
+        { id: "msg_thread_1", channelId: "ch_thread_1", authorId: "owner_1", seq: 5, content: "Thread", createdAt: nowIso },
+        { id: "msg_grp_1", channelId: "grp_1", authorId: "owner_1", seq: 3, content: "Group", createdAt: nowIso },
+        { id: "msg_wt_1", channelId: "wt_1", authorId: "owner_1", seq: 4, content: "Work", createdAt: nowIso },
+      ])
+      .run()
+
+    const baseMs = 1_700_000_500_000
+    const sThread1 = await createSchedule({ title: "Thread job 1", sourceMessageId: "msg_thread_1", sourceChannelId: "ch_thread_1", startAtMs: baseMs })
+    const sThread2 = await createSchedule({ createdByUserId: "bot_2", title: "Thread job 2", sourceMessageId: "msg_thread_1", sourceChannelId: "ch_thread_1", startAtMs: baseMs + 1_000 })
+    const sGroup = await createSchedule({ title: "Group job", sourceMessageId: "msg_grp_1", sourceChannelId: "grp_1", startAtMs: baseMs + 1_500 })
+    const sWork = await createSchedule({ title: "Work job", sourceMessageId: "msg_wt_1", sourceChannelId: "wt_1", startAtMs: baseMs + 1_800 })
+    const sAcked = await createSchedule({ title: "Already acked", startAtMs: baseMs + 2_000 })
+    const claimed = await communitySchedule.claimDueEventOccurrences(
+      db,
+      [sThread1, sThread2, sGroup, sWork, sAcked],
+      baseMs + 3_000,
+    )
+    await communitySchedule.updateScheduleEvent(db, "owner_1", sAcked.id, { ack: true, nowMs: baseMs + 4_000 })
+
+    const resolveSpy = vi.spyOn(communityAgentInbox, "resolveUnreadNoticeChannel")
+    const pushedPrompts: string[] = []
+    const res = await dispatchBotPrivateInboxEventsBatch(
+      db,
+      async (_machineId, cmd) => {
+        pushedPrompts.push(cmd.prompt)
+        return { sent: 1 }
+      },
+      claimed.map((c) => c.inboxEvent!),
+    )
+
+    expect(res.dispatched).toBe(4)
+    expect(res.attempted).toBe(4)
+    expect(resolveSpy).toHaveBeenCalledTimes(1)
+    expect(pushedPrompts.filter((p) => p.includes("/Alook#5620/general/#42"))).toHaveLength(2)
+    expect(pushedPrompts.some((p) => p.includes("/.group/grp_1"))).toBe(true)
+    expect(pushedPrompts.some((p) => p.includes("/.work/wt_1"))).toBe(true)
+    resolveSpy.mockRestore()
+  })
+
+  it("enforces page access checks in batch (allowed + page_access_revoked) and preserves CAS on mid-batch concurrent ack", async () => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    db.insert(coreSchema.user)
+      .values({
+        id: "reader_1",
+        name: "Reader",
+        discriminator: "3333",
+        email: "reader@test.local",
+        emailVerified: true,
+        isBot: false,
+        ownerUserId: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run()
+    db.insert(communitySchema.communityServerMember)
+      .values({ serverId: "srv_1", userId: "reader_1", role: "member", joinedAt: nowIso })
+      .run()
+
+    const archive = await communityAttachment.createAttachment(db, {
+      uploaderId: "bot_1",
+      r2Key: "attachments/pg_batch_1.zip",
+      filename: "page.zip",
+      contentType: "application/zip",
+      size: 128,
+    })
+    const page = await communityPage.createPage(db, {
+      id: "pg_batch_1",
+      artifactId: "art_pg_batch_1",
+      archiveAttachmentId: archive.id,
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      type: "page",
+      title: "Interactive batch page",
+      createdAt: nowIso,
+    })
+    db.insert(communitySchema.communityMessage)
+      .values({
+        id: "msg_page_1",
+        channelId: "ch_1",
+        authorId: "bot_1",
+        seq: 43,
+        content: "Shared interactive page",
+        createdAt: nowIso,
+      })
+      .run()
+    await communityPage.pageBindingStatement(db, {
+      id: page.id,
+      messageId: "msg_page_1",
+      authorId: "bot_1",
+    })
+
+    const ownerPageEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      sourceKind: "page",
+      sourceId: page.id,
+      senderId: "owner_1",
+      senderLabel: "@gus#1813",
+      chatLabel: "Interactive batch page",
+      eventType: "page.send",
+      summary: "Owner click",
+      promptText: "owner-page-prompt",
+      status: "pending",
+      nowMs: 1_700_000_601_000,
+    })
+    const revokedPageEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      sourceKind: "page",
+      sourceId: page.id,
+      sourceRefId: "msg_page_1",
+      senderId: "reader_1",
+      senderLabel: "@Reader#3333",
+      chatLabel: "Interactive batch page",
+      eventType: "page.send",
+      summary: "Reader click",
+      promptText: "reader-page-prompt",
+      status: "pending",
+      nowMs: 1_700_000_602_000,
+    })
+    // Revoke reader access by hiding owner's bots in the server before batch dispatch
+    sqlite
+      .prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv_1' AND user_id = 'owner_1'")
+      .run()
+
+    const sRace = await createSchedule({ title: "Mid-batch concurrent ack", startAtMs: 1_700_000_603_000 })
+    const [cRace] = await communitySchedule.claimDueEventOccurrences(db, [sRace], 1_700_000_604_000)
+
+    const pushedLaunchIds: string[] = []
+    const res = await dispatchBotPrivateInboxEventsBatch(
+      db,
+      async (_machineId, cmd) => {
+        pushedLaunchIds.push(cmd.launchId)
+        return { sent: 1 }
+      },
+      [ownerPageEv.event, revokedPageEv.event, cRace!.inboxEvent!],
+      {
+        pushAgentEventsBatch: async (_machineId, cmds) => {
+          pushedLaunchIds.push(...cmds.map((c) => c.launchId))
+          // Simulate concurrent ack arriving between Wave 1 and Phase 3 commit
+          await communitySchedule.updateScheduleEvent(db, "owner_1", sRace.id, {
+            ack: true,
+            nowMs: 1_700_000_605_000,
+          })
+          return { sent: 1 }
+        },
+      },
+    )
+
+    expect(res.blocked).toBe(1)
+    expect(pushedLaunchIds).toEqual([ownerPageEv.event.id, `schrun_${cRace!.run.id}`])
+    const revokedRow = sqlite
+      .prepare("SELECT status, last_error FROM community_bot_private_inbox WHERE id = ?")
+      .get(revokedPageEv.event.id) as { status: string; last_error: string }
+    expect(revokedRow).toEqual({ status: "failed", last_error: "page_access_revoked" })
+    // Concurrent ack won CAS on community_schedule_run (must stay completed, not overwritten to dispatched)
+    const runAfter = await communitySchedule.getScheduleRunById(db, cRace!.run.id)
+    expect(runAfter?.status).toBe("completed")
+  })
+
+  it("splits multi-machine batches across >64 commands, >512 KiB byte budgets, and >50 D1 status statements", async () => {
+    seedSecondBot({ machineId: "mach_2", inServer: false })
+
+    const wh1 = await createWebhook({ name: "Many", provider: "github", tokenHash: "tok_many" })
+    const wh2 = await createWebhook({
+      botUserId: "bot_2",
+      name: "Large",
+      provider: "generic",
+      tokenHash: "tok_large",
+    })
+    const events: communityBotPrivateInbox.StoredBotPrivateInboxEvent[] = []
+    for (let i = 0; i < 66; i++) {
+      const d = await createDelivery(wh1.id, {
+        externalDeliveryId: `ext_many_${i}`,
+        eventType: "push",
+        summary: `M${i}`,
+        promptText: `p-${i}`,
+        nowMs: 1_700_000_700_000 + i,
+      })
+      events.push(d.delivery)
+    }
+    const bigPrompt = "A".repeat(300 * 1024)
+    for (let i = 0; i < 2; i++) {
+      const d = await communityBotWebhook.createBotWebhookDelivery(db, {
+        ownerUserId: "owner_1",
+        botUserId: "bot_2",
+        webhookId: wh2.id,
+        externalDeliveryId: `ext_big_${i}`,
+        eventType: "blob",
+        summary: `Big ${i}`,
+        promptText: bigPrompt,
+        status: "pending",
+        nowMs: 1_700_000_800_000 + i,
+      })
+      events.push(d.delivery)
+    }
+
+    const batchSizesByMachine: Array<{ machineId: string; count: number }> = []
+    const singleByMachine: string[] = []
+    const res = await dispatchBotPrivateInboxEventsBatch(
+      db,
+      async (machineId) => {
+        singleByMachine.push(machineId)
+        return { sent: machineId === "mach_1" ? 1 : 0 }
+      },
+      events,
+      {
+        pushAgentEventsBatch: async (machineId, cmds) => {
+          batchSizesByMachine.push({ machineId, count: cmds.length })
+          return { sent: machineId === "mach_1" ? 1 : 0 }
+        },
+      },
+    )
+
+    expect(res.attempted).toBe(68)
+    expect(res.dispatched).toBe(66)
+    expect(res.dispatchedBotIds).toEqual(["bot_1"])
+    // mach_1's 66 events split into [64, 2] batch chunks; mach_2's two 300 KiB events exceed 512 KiB so split into 2 single pushes
+    expect(batchSizesByMachine).toEqual([
+      { machineId: "mach_1", count: 64 },
+      { machineId: "mach_1", count: 2 },
+    ])
+    expect(singleByMachine).toEqual(["mach_2", "mach_2"])
+  })
+
+  it("isolates throwing machine push and page access errors so sibling machines and blocked/ignored status transitions still commit", async () => {
+    seedSecondBot({ machineId: "mach_2" })
+    seedDmChannel("ch_dm_err_iso", "bot_1", "msg_dm_err_iso", 12, { blocked: true })
+
+    const wh1 = await createWebhook({ name: "M1", provider: "github", tokenHash: "tok_iso_1" })
+    const wh2 = await createWebhook({ botUserId: "bot_2", name: "M2", provider: "github", tokenHash: "tok_iso_2" })
+    const d1 = await createDelivery(wh1.id, {
+      externalDeliveryId: "ext_iso_1",
+      eventType: "push",
+      summary: "M1 ok",
+      promptText: "m1-ok",
+      nowMs: 1_700_000_900_000,
+    })
+    const d2a = await communityBotWebhook.createBotWebhookDelivery(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_2",
+      webhookId: wh2.id,
+      externalDeliveryId: "ext_iso_2a",
+      eventType: "push",
+      summary: "M2 boom a",
+      promptText: "m2-boom-a",
+      status: "pending",
+      nowMs: 1_700_000_901_000,
+    })
+    const d2b = await communityBotWebhook.createBotWebhookDelivery(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_2",
+      webhookId: wh2.id,
+      externalDeliveryId: "ext_iso_2b",
+      eventType: "push",
+      summary: "M2 boom b",
+      promptText: "m2-boom-b",
+      status: "pending",
+      nowMs: 1_700_000_902_000,
+    })
+    const blockedSched = await createSchedule({
+      title: "Blocked DM during throw",
+      sourceMessageId: "msg_dm_err_iso",
+      sourceChannelId: "ch_dm_err_iso",
+      startAtMs: 1_700_000_903_000,
+    })
+    const [blockedClaimed] = await communitySchedule.claimDueEventOccurrences(
+      db,
+      [blockedSched],
+      1_700_000_904_000,
+    )
+    const missingRunEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      sourceKind: "schedule",
+      sourceId: "sch_missing",
+      sourceRefId: null,
+      dedupeKey: "missing-run",
+      eventType: "schedule.triggered",
+      summary: "No run",
+      promptText: "",
+      status: "pending",
+      nowMs: 1_700_000_905_000,
+    })
+    const throwingPageEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      sourceKind: "page",
+      sourceId: "pg_throw",
+      senderId: "owner_1",
+      senderLabel: "@gus#1813",
+      chatLabel: "Throw page",
+      eventType: "page.send",
+      summary: "Page error",
+      promptText: "page-err",
+      status: "pending",
+      nowMs: 1_700_000_906_000,
+    })
+
+    const pageSpy = vi
+      .spyOn(docStorage, "resolvePageInteractiveAccess")
+      .mockRejectedValueOnce(new Error("transient D1 page error"))
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const res = await dispatchBotPrivateInboxEventsBatch(
+        db,
+        async (machineId) => {
+          if (machineId === "mach_2") throw new Error("mach_2 single throw")
+          return { sent: 1 }
+        },
+        [
+          d1.delivery,
+          d2a.delivery,
+          d2b.delivery,
+          blockedClaimed!.inboxEvent!,
+          missingRunEv.event,
+          throwingPageEv.event,
+        ],
+        {
+          pushAgentEventsBatch: async (machineId) => {
+            if (machineId === "mach_2") throw new Error("mach_2 batch throw")
+            return { sent: 1 }
+          },
+        },
+      )
+
+      expect(res.dispatched).toBe(1)
+      expect(res.blocked).toBe(1)
+      expect(res.dispatchedBotIds).toEqual(["bot_1"])
+
+      const statusOf = (id: string) =>
+        sqlite
+          .prepare("SELECT status, last_error FROM community_bot_private_inbox WHERE id = ?")
+          .get(id) as { status: string; last_error: string | null }
+      expect(statusOf(d1.delivery.id)).toEqual({ status: "dispatched", last_error: null })
+      expect(statusOf(d2a.delivery.id)).toEqual({ status: "pending", last_error: "machine_offline" })
+      expect(statusOf(d2b.delivery.id)).toEqual({ status: "pending", last_error: "machine_offline" })
+      expect(statusOf(blockedClaimed!.inboxEvent!.id)).toEqual({
+        status: "failed",
+        last_error: "source_message_inaccessible",
+      })
+      expect(statusOf(missingRunEv.event.id)).toEqual({
+        status: "ignored",
+        last_error: "schedule_run_missing",
+      })
+      expect(statusOf(throwingPageEv.event.id)).toEqual({
+        status: "pending",
+        last_error: "page_access_check_failed",
+      })
+      expect(await listActivity()).toHaveLength(1)
+    } finally {
+      pageSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it("keeps schedule (runUpdate, inboxUpdate) pairs atomic when chunking >50 status statements", async () => {
+    const baseMs = 1_700_001_000_000
+    const scheds = []
+    for (let i = 0; i < 26; i++) {
+      scheds.push(await createSchedule({ title: `Pair ${i}`, startAtMs: baseMs + i * 1_000 }))
+    }
+    const claimed = await communitySchedule.claimDueEventOccurrences(db, scheds, baseMs + 50_000)
+    const batchSizes: number[] = []
+    ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
+    const origBatch = (db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch
+    ;(db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch = (stmts) => {
+      batchSizes.push(stmts.length)
+      return origBatch(stmts)
+    }
+    try {
+      const res = await dispatchBotPrivateInboxEventsBatch(
+        db,
+        async () => ({ sent: 1 }),
+        claimed.map((c) => c.inboxEvent!),
+        { pushAgentEventsBatch: async () => ({ sent: 1 }) },
+      )
+      expect(res.dispatched).toBe(26)
+      // 26 schedule pairs = 52 statements; chunks into [50, 2] (both even — no pair ever split!)
+      expect(batchSizes.filter((n) => n === 50 || n === 2)).toEqual([50, 2])
+    } finally {
+      delete (sqlite as unknown as { batch?: unknown }).batch
+    }
   })
 })

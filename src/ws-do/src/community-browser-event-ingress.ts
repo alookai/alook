@@ -1,5 +1,6 @@
 import { readBoundedJsonRequest as readBoundedHttpJsonRequest } from "@alook/shared"
 import { AGENT_WAKE_BATCH_MAX_COMMANDS } from "@alook/shared/wake-dispatch"
+import { PRIVATE_INBOX_PUSH_BATCH_MAX_COMMANDS } from "@alook/shared/bot-private-inbox-dispatch"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_CONTRACT_HEADER,
@@ -193,21 +194,33 @@ export function logCommunityBrowserEventRejected(
   })
 }
 
-export function parseAgentWakeBatchBody(value: unknown): unknown[] | null {
+function parseAgentCommandBatchBody(
+  value: unknown,
+  expectedType: "agent:wake" | "agent:event",
+  maxCommands: number,
+): unknown[] | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   if (Object.keys(record).some((key) => key !== "commands")) return null
   if (!Array.isArray(record.commands)) return null
-  if (record.commands.length === 0 || record.commands.length > AGENT_WAKE_BATCH_MAX_COMMANDS) return null
+  if (record.commands.length === 0 || record.commands.length > maxCommands) return null
   for (const command of record.commands) {
     if (
       typeof command !== "object"
       || command === null
       || Array.isArray(command)
-      || (command as { type?: unknown }).type !== "agent:wake"
+      || (command as { type?: unknown }).type !== expectedType
     ) {
       return null
     }
   }
   return record.commands
+}
+
+export function parseAgentWakeBatchBody(value: unknown): unknown[] | null {
+  return parseAgentCommandBatchBody(value, "agent:wake", AGENT_WAKE_BATCH_MAX_COMMANDS)
+}
+
+export function parseAgentEventBatchBody(value: unknown): unknown[] | null {
+  return parseAgentCommandBatchBody(value, "agent:event", PRIVATE_INBOX_PUSH_BATCH_MAX_COMMANDS)
 }
