@@ -138,7 +138,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (['claude', 'agy', 'codex-app', 'cursor', 'grok', 'opencode', 'pi', 'copilot', 'codex-cli', 'qoder', 'cursor-sdk', 'pi-durable', 'codex', 'antigravity'].includes(params?.harness)) safe.harness = params.harness;
   }
   if (event === 'landing_cta_clicked') {
-    const names = ['open_app', 'get_started', 'templates', 'public_nav_open_app', 'public_nav_get_started', 'pricing_open_app', 'pricing_get_started', 'templates_open_app', 'templates_get_started', 'closing_open_app', 'closing_get_started', 'blog_topbar_get_started', 'blog_sidebar_get_started', 'blog_mid_get_started', 'blog_end_get_started', 'blog_end_use_cases', ...['product', 'identity', 'continuity', 'reach', 'ownership', 'value_context', 'value_flows', 'value_attention', 'use_cases'].flatMap(section => [section + '_open_app', section + '_get_started'])];
+    const names = ['open_app', 'get_started', 'templates', 'public_nav_open_app', 'public_nav_get_started', 'pricing_open_app', 'pricing_get_started', 'templates_open_app', 'templates_get_started', 'closing_open_app', 'closing_get_started', 'blog_topbar_get_started', 'blog_sidebar_get_started', 'blog_mid_get_started', 'blog_end_get_started', 'blog_end_use_cases', ...['product', 'identity', 'continuity', 'reach', 'ownership', 'value_context', 'value_flows', 'value_attention', 'use_cases', 'recently_shipped'].flatMap(section => [section + '_open_app', section + '_get_started'])];
     if (!names.includes(params?.cta_name)) return;
     safe.cta_name = params.cta_name;
     const path = params.source_path;

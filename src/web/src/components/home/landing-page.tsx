@@ -113,6 +113,7 @@ export function LandingPageShell({
     <LandingReleaseSection
       entries={CHANGELOG_ENTRIES}
       containerClassName={styles.siteContainer}
+      isLoggedIn={isLoggedIn}
     />
   )
 
