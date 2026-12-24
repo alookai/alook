@@ -1,25 +1,10 @@
-import type { WorkDirEntry, WorkHostCommand, WorkLiveTurnSnapshot } from "@alook/shared"
+import type { WorkHostCommand } from "@alook/shared"
 import type { ApiExecutionContextLike } from "./broadcast"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 export type ApiWorkCommandDispatchResult = {
   sent: number
   unsupported: number
-}
-
-export type ApiWorkCwdCheckResponse = {
-  ok: boolean
-  exists: boolean
-  isGitRepo: boolean
-  gitBranch?: string | null
-  error?: string
-}
-
-export type ApiWorkListDirsResponse = {
-  ok: boolean
-  baseDir: string
-  entries: WorkDirEntry[]
-  error?: string
 }
 
 export async function dispatchWorkCommand<T = ApiWorkCommandDispatchResult>(
@@ -45,29 +30,6 @@ export async function dispatchWorkCommand<T = ApiWorkCommandDispatchResult>(
     return { ok: true, data: (await res.json()) as T }
   } catch {
     return { ok: false, status: 503, error: "Machine dispatch unavailable" }
-  }
-}
-
-export async function fetchLiveWorkTurn(
-  env: ApiWsDoEnv,
-  machineId: string,
-  channelId: string,
-): Promise<WorkLiveTurnSnapshot | null> {
-  try {
-    const res = await wsDoFetch(
-      env,
-      `/community-machine/by-id/${encodeURIComponent(machineId)}/work/live?channelId=${encodeURIComponent(channelId)}`,
-      { method: "GET" },
-      { label: "work-live", type: "work:live" },
-    )
-    if (!res.ok) {
-      void res.body?.cancel()?.catch(() => undefined)
-      return null
-    }
-    const data = (await res.json()) as { live?: WorkLiveTurnSnapshot | null }
-    return data.live ?? null
-  } catch {
-    return null
   }
 }
 

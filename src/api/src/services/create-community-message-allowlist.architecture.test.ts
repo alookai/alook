@@ -17,8 +17,6 @@ import { join, relative, sep } from "path"
 const ALLOWLIST = [
   // First-run onboarding placeholder.
   "src/routes/servers/preferences-and-setup.ts",
-  // Canonical owner send door for work_thread channels (generic message doors reject work_thread).
-  "src/routes/work/threads-send.ts",
   // Automation invite thread/message creation.
   "src/services/automation-invite.ts",
   // Shared canonical sender used by the Automation message doors.

@@ -226,7 +226,7 @@ export function resolveBotLocalWakes(
   )
 }
 
-export function toWorkAttachmentRefs(
+function toWorkAttachmentRefs(
   attachments: ReadonlyArray<{ id: string; filename: string; contentType?: string | null; size?: number | null }> | undefined,
 ): WorkAttachmentRef[] {
   return (attachments ?? []).map((att) => ({
@@ -237,13 +237,13 @@ export function toWorkAttachmentRefs(
   }))
 }
 
-export function formatWorkActorHandle(
+function formatWorkActorHandle(
   actor: { name?: string | null; discriminator?: string | null } | null | undefined,
 ): string | undefined {
   return actor?.name ? formatHandle(actor.name, actor.discriminator ?? "0000") : undefined
 }
 
-export function broadcastWorkThreadUpdated(
+function broadcastWorkThreadUpdated(
   deps: ApiFanoutDeps,
   ownerUserId: string,
   channelId: string,

@@ -431,7 +431,7 @@
       {
         "name": "work-threads",
         "prefixes": [
-          "src/api/src/routes/work/"
+          "src/web/src/lib/community/navigation/community-route.ts"
         ],
         "specs": [
           "71-work-threads.spec.ts"

@@ -1502,53 +1502,6 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     }
   })
 
-  it("core-journey-24: GET /api/work/threads obeys tight D1-wave / RPC / burst budget on seeded projects and threads", async () => {
-    sqlite
-      .prepare(
-        `INSERT INTO work_project (id, owner_user_id, machine_id, name, cwd, git_branch, default_runtime, default_model, default_effort, created_at, updated_at)
-         VALUES ('wp-floor-1', 'alice', 'm-1', 'alook', '/repo/alook', 'main', 'claude', 'claude-sonnet-4-6', 'medium', ?, ?)`,
-      )
-      .run(oldIso, nowIso)
-    sqlite
-      .prepare(
-        `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, last_message_at, created_at)
-         VALUES ('wt-floor-active', NULL, NULL, 'Workbench active task', 'work_thread', '', 0, NULL, 'alice', 2, 0, ?, ?),
-                ('wt-floor-archived', NULL, NULL, 'Workbench archived task', 'work_thread', '', 0, NULL, 'alice', 1, 0, ?, ?)`,
-      )
-      .run(nowIso, oldIso, oldIso, oldIso)
-    sqlite
-      .prepare(
-        `INSERT INTO work_thread_meta (channel_id, owner_user_id, project_id, machine_id, cwd, git_branch, runtime, model, effort, status, archived_at, meta_message_ids_json, created_at, updated_at)
-         VALUES ('wt-floor-active', 'alice', 'wp-floor-1', 'm-1', '/repo/alook', 'main', 'claude', 'claude-sonnet-4-6', 'medium', 'idle', NULL, '[]', ?, ?),
-                ('wt-floor-archived', 'alice', 'wp-floor-1', 'm-1', '/repo/alook', 'main', 'claude', 'claude-sonnet-4-6', 'medium', 'idle', ?, '[]', ?, ?)`,
-      )
-      .run(oldIso, nowIso, nowIso, oldIso, oldIso)
-    try {
-      budgeted.reset()
-      const res = await callApi("/api/work/threads", {
-        headers: humanHeaders("tok-alice"),
-      })
-      const syncWaves = budgeted.counters.d1Waves
-      const syncRpcs = budgeted.counters.d1Rpcs
-      const syncBurst = budgeted.counters.maxParallelD1Burst
-      expect(res.status).toBe(200)
-      const body = (await res.json()) as {
-        projects: Array<{ id: string; name: string }>
-        threads: Array<{ channelId: string; projectId: string | null }>
-      }
-      expect(body.projects.some((p) => p.id === "wp-floor-1" && p.name === "alook")).toBe(true)
-      expect(body.threads.some((t) => t.channelId === "wt-floor-active" && t.projectId === "wp-floor-1")).toBe(true)
-      expect(body.threads.some((t) => t.channelId === "wt-floor-archived")).toBe(false)
-      expect(syncWaves).toBeLessThanOrEqual(2)
-      expect(syncRpcs).toBeLessThanOrEqual(3)
-      expect(syncBurst).toBeLessThanOrEqual(2)
-    } finally {
-      sqlite.prepare(`DELETE FROM work_thread_meta WHERE channel_id IN ('wt-floor-active', 'wt-floor-archived')`).run()
-      sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('wt-floor-active', 'wt-floor-archived')`).run()
-      sqlite.prepare(`DELETE FROM work_project WHERE id = 'wp-floor-1'`).run()
-    }
-  })
-
   it("core-journey-28: GET /api/community/schedule/events obeys tight D1-wave / RPC / burst budget on seeded events and runs", async () => {
     const start1Ms = nowMs + 3_600_000
     const start2Ms = nowMs + 7_200_000

@@ -86,38 +86,6 @@ describe("Messaging Kernel V2 black-box: Write-Path Parity & RED Baseline Marker
     expect(latest.seq).toBe(2)
   })
 
-  it("WorkThread turn write-path: POST /api/work/threads/:id/send + completeWorkTurn persist user & assistant turns with monotonic seq", async () => {
-    const sendRes = await h.callApi(`/api/work/threads/${h.ids.workThreadId}/send`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Run kernel benchmark" }),
-    })
-    expect(sendRes.status).toBe(201)
-    const sendBody = (await sendRes.json()) as { turnId: string; message: { seq: number } }
-    expect(sendBody.turnId).toBeTruthy()
-    expect(sendBody.message.seq).toBe(1)
-
-    const completed = await queries.communityWorkThread.completeWorkTurn(h.db, {
-      channelId: h.ids.workThreadId,
-      machineId: "mach-alice",
-      turnId: sendBody.turnId,
-      status: "completed",
-      finalText: "Benchmark complete: baseline captured.",
-      blocks: [],
-    })
-    expect(completed).not.toBeNull()
-    expect(completed?.isDuplicate).toBe(false)
-    if (!completed || completed.isDuplicate) return
-    expect(completed.message?.seq).toBe(2)
-
-    const rows = h.sqlite
-      .prepare("SELECT id, seq, content, client_nonce FROM community_message WHERE channel_id = ? ORDER BY seq ASC")
-      .all(h.ids.workThreadId) as Array<{ id: string; seq: number; content: string; client_nonce: string | null }>
-    expect(rows).toHaveLength(2)
-    expect(rows.map((r) => r.seq)).toEqual([1, 2])
-    expect(rows[1]?.content).toContain("Benchmark complete")
-  })
-
   it("External Webhook ingress write-path: ingests generic webhook delivery durably and dispatches to bot", async () => {
     const rawToken = "bwh_kernel_v2_generic_token_1234567890"
     const tokenHash = await hashBotWebhookToken(rawToken)

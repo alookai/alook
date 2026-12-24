@@ -92,7 +92,6 @@ const OWNER_ONLY_SURFACE_PREFIXES = [
   "src/api/src/routes/bots/",
   "src/api/src/routes/machines/",
   "src/api/src/routes/daemon/",
-  "src/api/src/routes/work/",
   "src/api/src/routes/automation/",
   "src/api/src/middleware/",
   "src/api/src/services/billing/",
