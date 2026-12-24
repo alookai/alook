@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import wsDoPkg from "../package.json"
 
 const mocks = vi.hoisted(() => ({
   getActiveDoNamesForMachine: vi.fn(),
@@ -261,7 +262,7 @@ describe("OwnerScheduleDurableObject", () => {
       expect(mocks.dispatchBotPrivateInboxEventsBatch.mock.calls[0]?.[3]).not.toHaveProperty("prefetchedRun")
       expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
         indexes: ["operation:schedule.alarm_fire:api"],
-        blobs: ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "dispatched", "ok", "", ""],
+        blobs: ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "dispatched", "ok", "", ""],
       }))
 
       writeDataPoint.mockClear()
@@ -281,9 +282,9 @@ describe("OwnerScheduleDurableObject", () => {
       )
       await obj.alarm()
       expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
-        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "skipped", "cancelled", "", ""],
-        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "skipped", "cancelled", "", ""],
-        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "blocked_access", "error", "blocked_access", ""],
+        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "skipped", "cancelled", "", ""],
+        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "skipped", "cancelled", "", ""],
+        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "blocked_access", "error", "blocked_access", ""],
       ])
     } finally {
       mocks.claimDueEventOccurrences.mockReset()

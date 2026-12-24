@@ -14,11 +14,11 @@ import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
 import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
+import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
 import { createMobilePushBatchContext } from "./mobile-push"
 import { executeQueueTask } from "./task-handler"
 
 const log = createLogger({ service: "queue-worker" })
-const QUEUE_ANALYTICS_DEFAULTS = { clientType: "api" as const, platform: "server" as const }
 const DEV_HTTP_MAX_ATTEMPTS = 3
 const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
 const DEV_HTTP_MAX_BODY_BYTES = 512 * 1024

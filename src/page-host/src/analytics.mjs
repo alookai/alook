@@ -1,3 +1,5 @@
+import pageHostPkg from "../package.json" with { type: "json" };
+
 export function recordPageHostAnalytics(
   env,
   { name, surface = "", target = "", outcome = "ok", errorCode = "", durationMs = 0 },
@@ -8,7 +10,7 @@ export function recordPageHostAnalytics(
     const clampedDuration = Number.isFinite(durationMs) && durationMs > 0 ? Math.min(durationMs, 86_400_000) : 0;
     dataset.writeDataPoint({
       indexes: [`operation:${name}:api`.slice(0, 96)],
-      blobs: ["operation", name, "", "api", "server", "", surface, target, outcome, errorCode, ""],
+      blobs: ["operation", name, "", "api", "server", pageHostPkg.version, surface, target, outcome, errorCode, ""],
       doubles: [clampedDuration, 1],
     });
     return true;

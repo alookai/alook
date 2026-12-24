@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
+import emailWorkerPkg from "../package.json"
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }))
 import handler from "./index"
 
@@ -163,8 +164,8 @@ describe("internal HTTP control plane hardening", () => {
     await expect(handler.fetch(req(), env)).rejects.toThrow("smtp down")
 
     expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
-      ["operation", "email.send_otp", "", "api", "server", "", "otp", "", "ok", "", ""],
-      ["operation", "email.send_otp", "", "api", "server", "", "otp", "", "error", "provider_error", ""],
+      ["operation", "email.send_otp", "", "api", "server", emailWorkerPkg.version, "otp", "", "ok", "", ""],
+      ["operation", "email.send_otp", "", "api", "server", emailWorkerPkg.version, "otp", "", "error", "provider_error", ""],
     ])
   })
 })
