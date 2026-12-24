@@ -621,4 +621,95 @@ describe("community bots core routes", () => {
     expect(deactTeardowns[0]!.url).toContain("/community-machine/by-id/cm_B/push")
     expect((deactTeardowns[0]!.body as { issuedAt?: number }).issuedAt).toBeTypeOf("number")
   })
+
+  it("defaults allowRemoteMachines to true, persists canonical reasoningEffort, creates owner DM, and skips greet wake when greet is false", async () => {
+    q.productPlan.getBotCapacitySummary.mockResolvedValueOnce({
+      plan: { id: "pro", displayName: "Pro" },
+      limit: 5,
+      ownedCount: 0,
+      activeCount: 0,
+    })
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce({
+      id: "mach-1",
+      status: "online",
+      availableRuntimes: [
+        {
+          id: "claude",
+          status: "healthy",
+          models: [{ id: "claude-sonnet-4-6" }],
+          reasoning: {
+            defaultModelId: "claude-sonnet-4-6",
+            models: [
+              {
+                id: "claude-sonnet-4-6",
+                defaultReasoningEffort: "medium",
+                supportedReasoningEfforts: [
+                  { value: "low", label: "Low" },
+                  { value: "medium", label: "Medium" },
+                  { value: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    })
+    q.communityBot.createBot.mockResolvedValueOnce({
+      botId: "bot-onboard",
+      name: "Butler",
+      discriminator: "4242",
+      description: "Primary household assistant",
+      image: null,
+    })
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityDm.createOrGetDM.mockResolvedValueOnce({ id: "dm-onboard" })
+
+    const wsCalls: Array<{ url: string; body: unknown }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      wsCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return Response.json({ sent: 1 })
+    })
+
+    const created = await req.human("POST", "/api/community/bots", {
+      body: {
+        name: "Butler",
+        description: "Primary household assistant",
+        machineId: "mach-1",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        reasoningEffort: "high",
+        greet: false,
+      },
+      env: makeEnv(wsFetch),
+    })
+
+    expect(created.status).toBe(201)
+    expect(q.communityBot.createBot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        allowRemoteMachines: true,
+        reasoningEffort: "high",
+      }),
+    )
+    expect(await created.json()).toMatchObject({
+      bot: {
+        id: "bot-onboard",
+        allowRemoteMachines: true,
+        reasoningEffort: "high",
+      },
+      dmId: "dm-onboard",
+    })
+    expect(wsFetch).toHaveBeenCalledTimes(1)
+    expect(wsCalls[0]).toEqual({
+      url: expect.stringContaining("/community-machine/by-id/mach-1/push"),
+      body: expect.objectContaining({
+        type: "bot:added",
+        botId: "bot-onboard",
+      }),
+    })
+    expect(q.communityBot.getBotWakeContext).not.toHaveBeenCalled()
+  })
 })

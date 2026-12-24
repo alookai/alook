@@ -173,12 +173,12 @@ function evaluateSurfaceAuthRow(
   botUserId: string,
 ): SurfaceResolution {
   const auth = evaluateResolvedAuthRow(row, botUserId, { includeCommunicationChecks: false })
-  if (!auth.ok || !row?.ch?.id) {
+  if (!auth.ok || !row?.ch?.id || !isStoredChannelType(row.ch.type)) {
     return { canRead: false, channelType: null, channelRef: null, prefetchedChannel: null }
   }
   const ch = row.ch
   const chId = ch.id!
-  const storedType: StoredChannelType = isStoredChannelType(ch.type) ? ch.type : "text"
+  const storedType: StoredChannelType = row.ch.type
   const prefetchedChannel: communityAgentInbox.PrefetchedScopeChannel = {
     id: chId,
     name: ch.name,

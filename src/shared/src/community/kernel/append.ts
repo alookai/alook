@@ -126,9 +126,9 @@ async function readChannelHeadForAppend(
     .from(communityChannel)
     .where(eq(communityChannel.id, channelId))
     .limit(1);
-  if (!row) return null;
+  if (!row || !isStoredChannelType(row.type)) return null;
   return {
-    type: isStoredChannelType(row.type) ? row.type : "text",
+    type: row.type,
     lastSeq: row.lastSeq,
     archived: Boolean(row.archived),
   };
@@ -174,6 +174,9 @@ export async function appendMessage(
 
   let channelType = cmd.channelType;
   let channelArchived = cmd.channelArchived;
+  if (channelType !== undefined && !isStoredChannelType(channelType)) {
+    throw new Error(`channel not found: ${cmd.channelId}`);
+  }
   if (channelType === undefined) {
     const head = await readChannelHeadForAppend(db, cmd.channelId);
     if (!head) throw new Error(`channel not found: ${cmd.channelId}`);

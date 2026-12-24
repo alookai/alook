@@ -1516,4 +1516,195 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       whForOwnersSpy.mockRestore()
     }
   })
+
+  it("fails closed when a schedule targets a channel row with an unknown channel.type", async () => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    db.insert(communitySchema.communityChannel)
+      .values({
+        id: "ch_retired_sched",
+        serverId: null,
+        name: "retired-channel",
+        type: "retired_surface",
+        topic: "",
+        position: 0,
+        archived: 0,
+        messageCount: 1,
+        creatorId: "owner_1",
+        createdAt: nowIso,
+      })
+      .run()
+    db.insert(communitySchema.communityChannelMember)
+      .values([
+        { id: "ret_cm_owner", channelId: "ch_retired_sched", userId: "owner_1", relation: "access", addedAt: nowIso },
+        { id: "ret_cm_bot", channelId: "ch_retired_sched", userId: "bot_1", relation: "access", addedAt: nowIso },
+      ])
+      .run()
+    db.insert(communitySchema.communityMessage)
+      .values({
+        id: "msg_retired_sched",
+        channelId: "ch_retired_sched",
+        authorId: "owner_1",
+        content: "retired channel reminder",
+        type: "default",
+        seq: 1,
+        createdAt: nowIso,
+      })
+      .run()
+
+    const scheduleEvent = await createSchedule({
+      title: "Retired channel job",
+      sourceMessageId: "msg_retired_sched",
+      sourceChannelId: "ch_retired_sched",
+      startAtMs: 1_700_000_300_000,
+    })
+    const claimed = await communitySchedule.claimDueEventOccurrence(db, scheduleEvent, 1_700_000_305_000)
+    expect(claimed).not.toBeNull()
+    const [pending] = await communityBotPrivateInbox.listPendingPrivateInboxEventsForBot(db, "bot_1", 10)
+    expect(pending).toBeDefined()
+
+    const pushes: unknown[] = []
+    const result = await dispatchBotPrivateInboxEvent(
+      db,
+      async (_machineId, payload) => {
+        pushes.push(payload)
+        return { sent: 1 }
+      },
+      pending!,
+      { notifyScheduleChange: async () => {} },
+    )
+
+    expect(result.outcome).toBe("blocked_access")
+    expect(pushes).toHaveLength(0)
+    expect(await listActivity()).toEqual([])
+  })
+
+  it("batches multi-bot multi-machine schedules (text, dm, group_dm), webhooks, and IM in one surface batch wave and one push per machine", async () => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    seedSecondBot({ machineId: "mach_2" })
+    seedDmChannel("ch_dm_baseline", "bot_1", "msg_dm_baseline", 3)
+
+    db.insert(communitySchema.communityChannel)
+      .values({
+        id: "ch_gdm_baseline",
+        serverId: null,
+        name: "Ops Group",
+        type: "group_dm",
+        topic: "",
+        position: 0,
+        archived: 0,
+        messageCount: 1,
+        creatorId: "owner_1",
+        createdAt: nowIso,
+      })
+      .run()
+    db.insert(communitySchema.communityChannelMember)
+      .values([
+        { id: "gdm_b_owner", channelId: "ch_gdm_baseline", userId: "owner_1", relation: "access", addedAt: nowIso },
+        { id: "gdm_b_bot2", channelId: "ch_gdm_baseline", userId: "bot_2", relation: "access", addedAt: nowIso },
+      ])
+      .run()
+    db.insert(communitySchema.communityMessage)
+      .values({
+        id: "msg_gdm_baseline",
+        channelId: "ch_gdm_baseline",
+        authorId: "owner_1",
+        content: "group check",
+        type: "default",
+        seq: 5,
+        createdAt: nowIso,
+      })
+      .run()
+
+    const baseMs = 1_700_000_400_000
+    const sText = await createSchedule({ title: "Text check", startAtMs: baseMs })
+    const sDm = await createSchedule({
+      title: "DM check",
+      sourceMessageId: "msg_dm_baseline",
+      sourceChannelId: "ch_dm_baseline",
+      startAtMs: baseMs + 1_000,
+    })
+    const sGroupDm = await createSchedule({
+      createdByUserId: "bot_2",
+      title: "Group DM check",
+      sourceMessageId: "msg_gdm_baseline",
+      sourceChannelId: "ch_gdm_baseline",
+      startAtMs: baseMs + 2_000,
+    })
+    await communitySchedule.claimDueEventOccurrences(db, [sText, sDm, sGroupDm], baseMs + 5_000)
+
+    const wh = await createWebhook({ name: "DeployHook", provider: "github", tokenHash: "tok_base_wh" })
+    const im = await createWebhook({
+      botUserId: "bot_2",
+      name: "TelegramOps",
+      provider: "telegram",
+      category: "im",
+      tokenHash: "tok_base_im",
+    })
+    await createDelivery(wh.id, {
+      externalDeliveryId: "base_wh_1",
+      eventType: "push",
+      summary: "Deploy ready",
+      promptText: "webhook-deploy",
+      nowMs: baseMs + 6_000,
+    })
+    await communityBotWebhook.createBotWebhookDelivery(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_2",
+      webhookId: im.id,
+      externalDeliveryId: "base_im_1",
+      eventType: "im.message",
+      summary: "Inbound ping",
+      promptText: "im-ping",
+      status: "pending",
+      nowMs: baseMs + 7_000,
+    })
+
+    const surfaceBatchWaves: number[] = []
+    const origBatch = (db as unknown as { batch: (stmts: unknown[]) => unknown }).batch
+    ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
+    ;(
+      db as unknown as {
+        batch: (
+          stmts: readonly (PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } })[],
+        ) => Promise<unknown[]>
+      }
+    ).batch = (stmts) => {
+      if (stmts.length > 0 && stmts.every((s) => s.toSQL?.().sql.includes('"community_channel"'))) {
+        surfaceBatchWaves.push(stmts.length)
+      }
+      return Promise.all(stmts)
+    }
+
+    const pushedByMachine: Array<{ machineId: string; count: number }> = []
+    try {
+      const res = await resyncBotPrivateInboxForBots(
+        db,
+        async () => {
+          throw new Error("expected batched push per machine")
+        },
+        "owner_1",
+        ["bot_1", "bot_2"],
+        {
+          pushAgentEventsBatch: async (machineId, commands) => {
+            pushedByMachine.push({ machineId, count: commands.length })
+            return { sent: commands.length }
+          },
+        },
+      )
+
+      expect(res.attempted).toBe(5)
+      expect(res.dispatched).toBe(5)
+      expect(res.blocked).toBe(0)
+      expect(surfaceBatchWaves).toEqual([3])
+      expect(
+        pushedByMachine.sort((a, b) => a.machineId.localeCompare(b.machineId)),
+      ).toEqual([
+        { machineId: "mach_1", count: 3 },
+        { machineId: "mach_2", count: 2 },
+      ])
+    } finally {
+      ;(db as unknown as { batch: (stmts: unknown[]) => unknown }).batch = origBatch
+      delete (sqlite as unknown as { batch?: unknown }).batch
+    }
+  })
 })

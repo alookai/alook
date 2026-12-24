@@ -81,6 +81,7 @@ const optSrvLevel = (v: string | null | undefined): NotificationLevelValue | nul
 
 function toHead(
   c: RawChRow,
+  type: StoredChannelType,
   isPrivate: boolean,
   srvDef: NotificationLevelValue | null,
   parent?: RawChRow | null,
@@ -94,7 +95,7 @@ function toHead(
     parentMessageId: c.parentMessageId,
     creatorId: c.creatorId,
     name: c.name,
-    type: isStoredChannelType(c.type) ? c.type : "text",
+    type,
     topic: c.topic,
     position: c.position ?? 0,
     createdAt: c.createdAt ?? "",
@@ -142,7 +143,10 @@ export function evaluateResolvedAuthRow(
     return { ok: false, status: 404, code: "not_found", error: "not found" };
   }
   const { ch, parent } = row;
-  const type: StoredChannelType = isStoredChannelType(ch.type) ? ch.type : "text";
+  if (!isStoredChannelType(ch.type)) {
+    return { ok: false, status: 404, code: "not_found", error: "not found" };
+  }
+  const type: StoredChannelType = ch.type;
   const isGroupDmSideThread = !ch.serverId && type === "thread" && ch.parentChannelId !== null;
   const caps = getChannelCaps(type, Boolean(row.anchorCategoryPrivate) || isGroupDmSideThread);
   const rawOvr = row.permNoneId
@@ -183,12 +187,19 @@ export function evaluateResolvedAuthRow(
   });
 
   const srvDef = optSrvLevel(row.serverDefaultNotificationLevel);
-  const head = toHead(ch, caps.isPrivate, srvDef, parent);
-  const resolvedParentHead =
-    opts.parentChannel ??
-    (ch.parentChannelId && parent?.id
-      ? toHead(parent, Boolean(row.anchorCategoryPrivate) || parent.type === "group_dm", srvDef)
-      : undefined);
+  const head = toHead(ch, type, caps.isPrivate, srvDef, parent);
+  let resolvedParentHead = opts.parentChannel;
+  if (!resolvedParentHead && ch.parentChannelId && parent?.id) {
+    if (!isStoredChannelType(parent.type)) {
+      return { ok: false, status: 404, code: "not_found", error: "not found" };
+    }
+    resolvedParentHead = toHead(
+      parent,
+      parent.type,
+      Boolean(row.anchorCategoryPrivate) || parent.type === "group_dm",
+      srvDef,
+    );
+  }
 
   const okResolved = (fields: {
     canWrite: boolean;

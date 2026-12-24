@@ -165,15 +165,45 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
     expect(mockListChannelMemberUserIds).not.toHaveBeenCalled();
   });
 
-  it.each(["unknown", null])("%s channel type uses the historical scope fallback", async (type) => {
-    mockGetChannelType.mockResolvedValue(type);
-    mockListReadableServerChannelMemberUserIds.mockResolvedValue(["fallback"]);
-    const phases: string[] = [];
-    const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
+  it.each(["unknown", "retired_surface", null])(
+    "%s channel type fails closed with empty recipients and zero scope queries",
+    async (type) => {
+      mockGetChannelType.mockResolvedValue(type);
+      mockListReadableServerChannelMemberUserIds.mockResolvedValue(["should-not-read"]);
+      const phases: string[] = [];
+      const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
 
-    await expect(resolveChannelNotificationRecipientUserIds(db, CHANNEL, runWithPhaseLog(phases)))
-      .resolves.toEqual(["fallback"]);
-    expect(phases).toEqual(["channel-type", "scope-members"]);
+      await expect(resolveChannelNotificationRecipientUserIds(db, CHANNEL, runWithPhaseLog(phases)))
+        .resolves.toEqual([]);
+      expect(phases).toEqual(["channel-type"]);
+      expect(mockListReadableServerChannelMemberUserIds).not.toHaveBeenCalled();
+      expect(mockGetChannelScopeDescriptor).not.toHaveBeenCalled();
+    },
+  );
+
+  it("fails closed with zero queries when preloadedChannel has an unknown channel type", async () => {
+    mockListReadableServerChannelMemberUserIds.mockResolvedValue(["should-not-read"]);
+    const phases: string[] = [];
+
+    await expect(
+      resolveChannelNotificationRecipientUserIds(
+        {} as Database,
+        CHANNEL,
+        runWithPhaseLog(phases),
+        {
+          id: CHANNEL,
+          type: "retired_surface",
+          serverId: null,
+          parentChannelId: null,
+          creatorId: "u1",
+        },
+      ),
+    ).resolves.toEqual([]);
+
+    expect(phases).toEqual([]);
+    expect(mockGetChannelType).not.toHaveBeenCalled();
+    expect(mockListReadableServerChannelMemberUserIds).not.toHaveBeenCalled();
+    expect(mockGetChannelScopeDescriptor).not.toHaveBeenCalled();
   });
 
   it("propagates a selected phase failure unchanged", async () => {

@@ -85,7 +85,8 @@ export async function resolveChannelNotificationRecipientUserIds(
   const type = preloadedChannel && preloadedChannel.id === channelId
     ? preloadedChannel.type
     : await runQuery("channel-type", () => getChannelType(db, channelId));
-  const reach = isStoredChannelType(type) ? channelReach(type) : "server-or-roster";
+  if (!isStoredChannelType(type)) return [];
+  const reach = channelReach(type);
   switch (reach) {
     case "participant-set":
       return runQuery("thread-participants", () => listThreadParticipantUserIds(db, channelId));
