@@ -251,14 +251,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let botSyncRef: DaemonBotSyncController | null = null;
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
     getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
-    onTelemetry: ({ outcome, code }) => {
-      if (outcome === "blocked") {
-        telemetry.incrementOpCounter("pii:blocked", { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok" });
-      } else {
-        const key = `pii:${outcome}:${code ?? "err"}`;
-        telemetry.incrementOpCounter(key, { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome, errorCode: code });
-      }
-    },
+    onTelemetry: telemetry.recordPiiTelemetry,
   });
   const imConnectorManager = createDaemonImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
@@ -597,13 +590,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
     },
     onAuthRejected: opts.onAuthRejected,
-    onTelemetry: (ev) => {
-      if (ev.kind === "reconnect") {
-        telemetry.recordOpTelemetry({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: ev.durationMs, value: ev.attempt });
-      } else {
-        telemetry.recordOpTelemetry({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" });
-      }
-    },
+    onTelemetry: telemetry.recordWsControlTelemetry,
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     logger: log.child("ws"),

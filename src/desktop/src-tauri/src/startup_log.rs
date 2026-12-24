@@ -411,6 +411,7 @@ pub extern "system" fn Java_ai_alook_android_StartupLog_handoffReturned(
 static START: OnceLock<Instant> = OnceLock::new();
 static RECORDER: OnceLock<Mutex<Recorder>> = OnceLock::new();
 static WAE_STARTUP_EMITTED: AtomicBool = AtomicBool::new(false);
+static WAE_HANDOFF_FAILED_EMITTED: AtomicBool = AtomicBool::new(false);
 
 fn terminal_startup_telemetry(r: &Recorder) -> Option<(&'static str, &'static str, Option<&'static str>, Option<u64>)> {
     let (surface, outcome) = match r.navigation {
@@ -421,9 +422,19 @@ fn terminal_startup_telemetry(r: &Recorder) -> Option<(&'static str, &'static st
         NavigationOutcome::MismatchedCompletion => ("mismatched", "error"),
         _ => return None,
     };
-    let code = if r.native_handoff_failed { Some("native_handoff_failed") } else if outcome == "error" { Some(surface) } else { None };
+    let code = (outcome == "error").then_some(surface);
     let dur_us = r.interval(Phase::BusinessRequest, Phase::BusinessFinishedCallback).or_else(|| r.events.last().map(|e| e.elapsed_us));
     Some((surface, outcome, code, dur_us.map(|us| us / 1_000)))
+}
+
+fn handoff_failure_telemetry(r: &Recorder) -> Option<(&'static str, &'static str, Option<&'static str>, Option<u64>)> {
+    if !r.native_handoff_failed {
+        return None;
+    }
+    let dur_us = r
+        .interval(Phase::NativeHandoffDispatch, Phase::NativeHandoffReturned)
+        .or_else(|| r.events.last().map(|e| e.elapsed_us));
+    Some(("handoff", "error", Some("native_handoff_failed"), dur_us.map(|us| us / 1_000)))
 }
 
 fn update<T>(action: impl FnOnce(&mut Recorder, u64) -> T) -> T {
@@ -538,7 +549,7 @@ fn system_records(launch_id: &str, summary: &str) -> Vec<String> {
 }
 
 pub(crate) fn publish() {
-    let analytics = update(|recorder, _| {
+    let (analytics, handoff_failure) = update(|recorder, _| {
         if let Ok(summary) = serde_json::to_string(&recorder.summary()) {
             #[cfg(target_os = "ios")]
             for record in system_records(&recorder.launch_id, &summary) {
@@ -551,10 +562,15 @@ pub(crate) fn publish() {
             }
             log::info!(target: "alook_startup", "{summary}");
         }
-        terminal_startup_telemetry(recorder)
+        (terminal_startup_telemetry(recorder), handoff_failure_telemetry(recorder))
     });
     if let Some((surface, outcome, code, duration_ms)) = analytics {
         if !WAE_STARTUP_EMITTED.swap(true, Ordering::SeqCst) {
+            crate::native_telemetry::report_analytics_event("lifecycle", "native.startup", surface, "cold", outcome, code, duration_ms);
+        }
+    }
+    if let Some((surface, outcome, code, duration_ms)) = handoff_failure {
+        if !WAE_HANDOFF_FAILED_EMITTED.swap(true, Ordering::SeqCst) {
             crate::native_telemetry::report_analytics_event("lifecycle", "native.startup", surface, "cold", outcome, code, duration_ms);
         }
     }
@@ -775,10 +791,15 @@ mod tests {
         assert_eq!(terminal_startup_telemetry(&r), None);
         r.document(false, "https://alook.ai/c", 6500);
         assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", None, Some(5))));
+        assert_eq!(handoff_failure_telemetry(&r), None);
 
         r.mark(Phase::NativeHandoffDispatch, 7000);
-        r.native_handoff(false, 8000);
-        assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", Some("native_handoff_failed"), Some(5))));
+        r.native_handoff(false, 8500);
+        assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", None, Some(5))));
+        assert_eq!(
+            handoff_failure_telemetry(&r),
+            Some(("handoff", "error", Some("native_handoff_failed"), Some(7)))
+        );
 
         let mut rec = Recorder::new();
         rec.abandon(Phase::RecoveryEntered, 4000);

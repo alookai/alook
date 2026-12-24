@@ -173,7 +173,18 @@ export function handleAgentEvent(
       }
     }
   }
-  if (!sessionSuperseded && !owner.turnTtftRecorded && owner.turnStartedAtMs !== null && (event.type === "assistant_message_completed" || event.type === "assistant_reasoning_completed" || event.type === "tool_started")) {
+  if (
+    !sessionSuperseded
+    && !owner.turnTtftRecorded
+    && owner.turnStartedAtMs !== null
+    && (
+      event.type === "assistant_message_delta"
+      || event.type === "assistant_reasoning_delta"
+      || event.type === "assistant_message_completed"
+      || event.type === "assistant_reasoning_completed"
+      || event.type === "tool_started"
+    )
+  ) {
     owner.turnTtftRecorded = true;
     try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_ttft", surface: runtimeId, target: "bot_turn", outcome: "ok", durationMs: Math.max(0, host.now() - owner.turnStartedAtMs) }); } catch {}
   }
@@ -327,11 +338,23 @@ export function handleAgentEvent(
       host.clearCommandHooks(owner, commandId);
     }
     const marker = host.nonCleanEndMarker.get(agentId);
+    const interrupted = event.result.outcome === "interrupted" && marker === undefined;
     const ok = event.result.outcome !== "failed" && marker === undefined;
+    const turnOutcome = interrupted ? "cancelled" : ok ? "ok" : "error";
     const turnDurationMs = owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0;
     owner.turnStartedAtMs = null;
     owner.turnTtftRecorded = false;
-    try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_turn", surface: runtimeId, target: "bot_turn", outcome: ok ? "ok" : "error", ...(ok ? {} : { errorCode: runtimeError?.code ?? marker?.cause ?? "turn_failed" }), durationMs: turnDurationMs }); } catch {}
+    try {
+      host.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: "daemon.agent_turn",
+        surface: runtimeId,
+        target: "bot_turn",
+        outcome: turnOutcome,
+        ...(turnOutcome === "error" ? { errorCode: runtimeError?.code ?? marker?.cause ?? "turn_failed" } : {}),
+        durationMs: turnDurationMs,
+      });
+    } catch {}
     const sessionState = owner.session?.snapshot().state;
     const sessionClosing = sessionState === "stopping" || sessionState === "closed"
       || owner.superseded || owner.discardEvents || host.state.agents[agentId]?.resetting === true;

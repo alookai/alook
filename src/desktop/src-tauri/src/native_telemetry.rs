@@ -3,7 +3,10 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -48,6 +51,11 @@ static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
 static APP_VERSION: OnceLock<String> = OnceLock::new();
 static SESSION_DEDUP: OnceLock<Mutex<SessionDedup>> = OnceLock::new();
 static ANALYTICS_DEDUP: OnceLock<Mutex<SessionDedup>> = OnceLock::new();
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(target_os = "android", test))]
+static JSONL_QUEUE_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(desktop)]
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -606,7 +614,12 @@ fn write_atomic_windows_safe(path: &Path, bytes: &[u8]) -> Result<(), std::io::E
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("telemetry");
+    let tmp = path.with_file_name(format!("{file_name}.tmp.{}.{seq}", std::process::id()));
     if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, path).is_ok() {
         return Ok(());
     }
@@ -619,6 +632,9 @@ fn append_bounded_jsonl_to(dir: &Path, filename: &str, line_json: &str) -> bool 
     if line_json.is_empty() || line_json.contains('\n') || line_json.len() > MAX_JSONL_QUEUE_BYTES {
         return false;
     }
+    let _guard = JSONL_QUEUE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = dir.join(filename);
     let mut lines: Vec<String> = fs::read_to_string(&path).ok().filter(|r| r.len() <= MAX_JSONL_QUEUE_BYTES)
         .map(|r| r.lines().map(str::trim).filter(|l| l.starts_with('{') && l.ends_with('}')).map(ToOwned::to_owned).collect())
@@ -754,8 +770,18 @@ fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 #[cfg(desktop)]
+fn shared_http_client() -> Option<&'static reqwest::Client> {
+    if let Some(client) = HTTP_CLIENT.get() {
+        return Some(client);
+    }
+    let built = build_http_client().ok()?;
+    let _ = HTTP_CLIENT.set(built);
+    HTTP_CLIENT.get()
+}
+
+#[cfg(desktop)]
 async fn post_json_batch(endpoint: &str, app_version: &str, body: serde_json::Value) -> Option<u16> {
-    let client = build_http_client().ok()?;
+    let client = shared_http_client()?;
     let user_agent = native_user_agent(app_version);
     let response = client
         .post(endpoint)
@@ -939,12 +965,62 @@ pub(crate) fn report_non_fatal_with_dedup_key(
     }
 }
 
+pub(crate) fn sanitize_analytics_slug(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || looks_like_ipv4(trimmed) {
+        return String::new();
+    }
+    let mut normalized = String::with_capacity(trimmed.len().min(48));
+    let mut prev_underscore = false;
+    for ch in trimmed.chars() {
+        let lower = ch.to_ascii_lowercase();
+        let mapped = if lower.is_ascii_lowercase()
+            || lower.is_ascii_digit()
+            || matches!(lower, '_' | '.' | '-')
+        {
+            lower
+        } else {
+            '_'
+        };
+        if mapped == '_' {
+            if !prev_underscore && !normalized.is_empty() {
+                normalized.push('_');
+                prev_underscore = true;
+            }
+        } else {
+            normalized.push(mapped);
+            prev_underscore = false;
+        }
+    }
+    let start = normalized
+        .find(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        .unwrap_or(normalized.len());
+    let mut slug = normalized[start..].trim_end_matches('_').to_string();
+    if slug.len() > 48 {
+        slug.truncate(48);
+        while slug.ends_with('_') {
+            slug.pop();
+        }
+    }
+    if slug.is_empty()
+        || !slug.as_bytes()[0].is_ascii_alphanumeric()
+        || slug.bytes().all(|b| b.is_ascii_digit())
+        || looks_like_ipv4(&slug)
+    {
+        return String::new();
+    }
+    slug
+}
+
 pub(crate) fn build_analytics_event(kind: &str, name: &str, surface: &str, target: &str, outcome: &str, error_code: Option<&str>, duration_ms: Option<u64>) -> Option<NativeAnalyticsEvent> {
     if !matches!(kind, "operation" | "lifecycle") || name.is_empty() { return None; }
     Some(NativeAnalyticsEvent {
         kind: kind.into(), name: name.into(), client_type: if cfg!(desktop) { "desktop" } else { "mobile" }.into(),
-        platform: analytics_platform().into(), app_version: current_app_version(), surface: surface.into(),
-        target: target.into(), outcome: outcome.into(), error_code: error_code.unwrap_or("").into(),
+        platform: analytics_platform().into(), app_version: current_app_version(),
+        surface: sanitize_analytics_slug(surface),
+        target: sanitize_analytics_slug(target),
+        outcome: outcome.into(),
+        error_code: error_code.map(sanitize_analytics_slug).unwrap_or_default(),
         duration_ms: duration_ms.filter(|ms| *ms > 0).map(|ms| ms.min(86_400_000)),
     })
 }
@@ -952,7 +1028,7 @@ pub(crate) fn build_analytics_event(kind: &str, name: &str, surface: &str, targe
 pub fn report_analytics_event(kind: &str, name: &str, surface: &str, target: &str, outcome: &str, error_code: Option<&str>, duration_ms: Option<u64>) {
     if !telemetry_enabled() { return; }
     let Some(event) = build_analytics_event(kind, name, surface, target, outcome, error_code, duration_ms) else { return; };
-    let dedup_key = format!("{name}:{surface}:{target}:{outcome}:{}", error_code.unwrap_or(""));
+    let dedup_key = format!("{}:{}:{}:{}:{}", event.name, event.surface, event.target, event.outcome, event.error_code);
     let allowed = ANALYTICS_DEDUP.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
         .allow_with_cap(&dedup_key, Instant::now(), SESSION_MAX_ANALYTICS_EVENTS);
     if !allowed { return; }
@@ -1316,5 +1392,77 @@ mod tests {
             let _ = dedup.allow_with_cap(&format!("ev:{i}"), t0 + Duration::from_secs(i as u64), SESSION_MAX_ANALYTICS_EVENTS);
         }
         assert_eq!(dedup.sent_count, SESSION_MAX_ANALYTICS_EVENTS);
+    }
+
+    #[test]
+    fn sanitizes_analytics_slugs_and_rejects_numeric_and_ipv4() {
+        assert_eq!(sanitize_analytics_slug("Capability_Probe"), "capability_probe");
+        assert_eq!(sanitize_analytics_slug("/Users/Alice/My File.rs"), "users_alice_my_file.rs");
+        assert_eq!(sanitize_analytics_slug("___leading-ok_"), "leading-ok");
+        assert_eq!(sanitize_analytics_slug("12345678"), "");
+        assert_eq!(sanitize_analytics_slug("192.168.1.42"), "");
+        assert_eq!(sanitize_analytics_slug("___...---"), "");
+        let long = "A".repeat(70);
+        let sanitized_long = sanitize_analytics_slug(&long);
+        assert_eq!(sanitized_long.len(), 48);
+        assert!(sanitized_long.bytes().all(|b| b == b'a'));
+
+        let ev = build_analytics_event(
+            "operation",
+            "native.update",
+            "Auto Check",
+            "192.168.1.42",
+            "error",
+            Some("12345"),
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(ev.surface, "auto_check");
+        assert_eq!(ev.target, "");
+        assert_eq!(ev.error_code, "");
+    }
+
+    #[test]
+    fn concurrent_jsonl_appends_preserve_valid_lines_without_tmp_collision() {
+        let dir = unique_temp_dir("jsonl-concurrent");
+        let handles: Vec<_> = (0..6)
+            .map(|tid| {
+                let d = dir.clone();
+                std::thread::spawn(move || {
+                    for i in 0..5 {
+                        assert!(append_bounded_jsonl_to(
+                            &d,
+                            PENDING_NON_FATAL_FILENAME,
+                            &format!("{{\"t\":{tid},\"i\":{i}}}"),
+                        ));
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let raw = fs::read_to_string(dir.join(PENDING_NON_FATAL_FILENAME)).unwrap();
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(lines.len(), MAX_JSONL_QUEUE_LINES);
+        for line in lines {
+            let parsed: serde_json::Value = serde_json::from_str(line).expect("each line must be valid JSON");
+            assert!(parsed.is_object());
+        }
+        let leftover_tmps = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftover_tmps, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn reuses_cached_http_client_instance() {
+        let first = shared_http_client().expect("cached client must initialize");
+        let second = shared_http_client().expect("cached client must remain available");
+        assert!(std::ptr::eq(first, second));
     }
 }

@@ -11,6 +11,7 @@ import java.net.URL
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal object AlookCrashTelemetry {
     internal const val TELEMETRY_ENDPOINT = "https://alook.ai/api/client-errors"
@@ -29,6 +30,10 @@ internal object AlookCrashTelemetry {
     internal const val MAX_NAME_CHARS = 48
     internal const val MAX_PENDING_WRITE_BYTES = 4 * 1024
     internal const val MAX_PENDING_READ_BYTES = 8 * 1024L
+    internal const val MAX_ANALYTICS_READ_BYTES = 16 * 1024L
+    internal const val MAX_CLIENT_ERROR_BATCH_EVENTS = 5
+    internal const val MAX_ANALYTICS_BATCH_EVENTS = 25
+    internal const val MAX_DRAINING_FILES_PER_QUEUE = 4
     internal const val MAX_PENDING_AGE_SECS = 7L * 24L * 60L * 60L
     internal const val MAX_UPLOAD_ATTEMPTS = 3
 
@@ -39,6 +44,7 @@ internal object AlookCrashTelemetry {
     private const val HTTP_READ_TIMEOUT_MS = 10_000
 
     private val installed = AtomicBoolean(false)
+    private val drainSeq = AtomicLong(0L)
     @Volatile private var enabled = false
     @Volatile private var appVersion = "0.0.0"
     @Volatile private var androidRelease = ""
@@ -135,7 +141,9 @@ internal object AlookCrashTelemetry {
                 )
                 flushRustQueuesInDir(
                     dir = filesDirectory,
-                    poster = { endpoint, batchJson -> postBatch(batchJson, version, androidRelease, endpoint) },
+                    poster = { endpoint, batchJson ->
+                        postBatch(batchJson, version, androidRelease, endpoint, maxBytesForEndpoint(endpoint))
+                    },
                 )
             }
         }
@@ -146,7 +154,13 @@ internal object AlookCrashTelemetry {
         if (dir == null) return
         val version = appVersion
         val release = androidRelease
-        uploaderExecutor.execute { runCatching { flushRustQueuesInDir(dir) { ep, batch -> postBatch(batch, version, release, ep) } } }
+        uploaderExecutor.execute {
+            runCatching {
+                flushRustQueuesInDir(dir) { ep, batch ->
+                    postBatch(batch, version, release, ep, maxBytesForEndpoint(ep))
+                }
+            }
+        }
     }
 
     fun reportRenderProcessGone(
@@ -745,18 +759,132 @@ internal object AlookCrashTelemetry {
         }
     }
 
-    internal fun flushRustQueuesInDir(dir: File, poster: (endpoint: String, batchJson: String) -> Int?) {
-        flushRustJsonlFile(File(dir, PENDING_RUST_NONFATAL_FILENAME), TELEMETRY_ENDPOINT, poster)
-        flushRustJsonlFile(File(dir, PENDING_RUST_ANALYTICS_FILENAME), ANALYTICS_ENDPOINT, poster)
+    internal fun chunkJsonObjects(lines: List<String>, maxEvents: Int, maxBytes: Int): List<String> =
+        chunkJsonObjectGroups(lines, maxEvents, maxBytes).map { it.second }
+
+    private fun chunkJsonObjectGroups(
+        lines: List<String>,
+        maxEvents: Int,
+        maxBytes: Int,
+    ): List<Pair<List<String>, String>> {
+        val wrapperBytes = 13
+        if (maxEvents <= 0 || maxBytes <= wrapperBytes + 1) return emptyList()
+        val batches = mutableListOf<Pair<List<String>, String>>()
+        val current = mutableListOf<String>()
+        var currentBytes = wrapperBytes
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue
+            val lineBytes = trimmed.toByteArray(Charsets.UTF_8).size
+            if (wrapperBytes + lineBytes > maxBytes) continue
+            val sep = if (current.isEmpty()) 0 else 1
+            if (current.isNotEmpty() && (current.size >= maxEvents || currentBytes + sep + lineBytes > maxBytes)) {
+                batches.add(current.toList() to "{\"events\":[${current.joinToString(",")}]}")
+                current.clear()
+                currentBytes = wrapperBytes
+            }
+            val nextSep = if (current.isEmpty()) 0 else 1
+            current.add(trimmed)
+            currentBytes += nextSep + lineBytes
+        }
+        if (current.isNotEmpty()) {
+            batches.add(current.toList() to "{\"events\":[${current.joinToString(",")}]}")
+        }
+        return batches
     }
 
-    private fun flushRustJsonlFile(file: File, endpoint: String, poster: (String, String) -> Int?) {
-        if (!file.exists()) return
-        if (!file.isFile || file.length() > MAX_PENDING_READ_BYTES) { runCatching { file.delete() }; return }
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
-        runCatching { file.delete() }
-        val lines = raw.orEmpty().lineSequence().map { it.trim() }.filter { it.startsWith('{') && it.endsWith('}') }.take(SESSION_MAX_NON_FATAL_EVENTS).toList()
-        if (lines.isNotEmpty()) runCatching { poster(endpoint, "{\"events\":[${lines.joinToString(",")}]}") }
+    private fun maxBytesForEndpoint(endpoint: String): Int =
+        if (endpoint == ANALYTICS_ENDPOINT) MAX_ANALYTICS_READ_BYTES.toInt() else MAX_PENDING_READ_BYTES.toInt()
+
+    internal fun flushRustQueuesInDir(
+        dir: File,
+        nowMs: Long = System.currentTimeMillis(),
+        poster: (endpoint: String, batchJson: String) -> Int?,
+    ) {
+        flushRustJsonlFile(
+            dir = dir,
+            fileName = PENDING_RUST_NONFATAL_FILENAME,
+            endpoint = TELEMETRY_ENDPOINT,
+            maxEvents = MAX_CLIENT_ERROR_BATCH_EVENTS,
+            maxBytes = MAX_PENDING_READ_BYTES.toInt(),
+            preserveOnTransientFailure = true,
+            nowMs = nowMs,
+            poster = poster,
+        )
+        flushRustJsonlFile(
+            dir = dir,
+            fileName = PENDING_RUST_ANALYTICS_FILENAME,
+            endpoint = ANALYTICS_ENDPOINT,
+            maxEvents = MAX_ANALYTICS_BATCH_EVENTS,
+            maxBytes = MAX_ANALYTICS_READ_BYTES.toInt(),
+            preserveOnTransientFailure = false,
+            nowMs = nowMs,
+            poster = poster,
+        )
+    }
+
+    private fun flushRustJsonlFile(
+        dir: File,
+        fileName: String,
+        endpoint: String,
+        maxEvents: Int,
+        maxBytes: Int,
+        preserveOnTransientFailure: Boolean,
+        nowMs: Long,
+        poster: (String, String) -> Int?,
+    ) {
+        val liveFile = File(dir, fileName)
+        if (liveFile.exists()) {
+            if (!liveFile.isFile || liveFile.length() > maxBytes.toLong()) {
+                runCatching { liveFile.delete() }
+            } else {
+                val drainingTarget = File(dir, "$fileName.draining.${System.nanoTime()}.${drainSeq.incrementAndGet()}")
+                liveFile.renameTo(drainingTarget)
+            }
+        }
+        val prefix = "$fileName.draining."
+        val drainingFiles = dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith(prefix) }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        if (drainingFiles.size > MAX_DRAINING_FILES_PER_QUEUE) {
+            for (stale in drainingFiles.dropLast(MAX_DRAINING_FILES_PER_QUEUE)) {
+                runCatching { stale.delete() }
+            }
+        }
+        val activeFiles = drainingFiles.takeLast(MAX_DRAINING_FILES_PER_QUEUE)
+        for (drainFile in activeFiles) {
+            val modified = drainFile.lastModified()
+            val expired = modified > 0L && nowMs > modified && (nowMs - modified) > MAX_PENDING_AGE_SECS * 1000L
+            if (expired || drainFile.length() > maxBytes.toLong()) {
+                runCatching { drainFile.delete() }
+                continue
+            }
+            val raw = runCatching { drainFile.readText(Charsets.UTF_8) }.getOrNull()
+            val groups = chunkJsonObjectGroups(raw.orEmpty().lines(), maxEvents, maxBytes)
+            if (groups.isEmpty()) {
+                runCatching { drainFile.delete() }
+                continue
+            }
+            var preserved = false
+            for (idx in groups.indices) {
+                val batchJson = groups[idx].second
+                val status = runCatching { poster(endpoint, batchJson) }.getOrNull()
+                if (preserveOnTransientFailure && classifyUploadStatus(status) == UploadDisposition.RETRY_OR_DROP) {
+                    if (idx > 0) {
+                        val remaining = groups.drop(idx).flatMap { it.first }.joinToString("\n")
+                        writeAtomic(drainFile, remaining.toByteArray(Charsets.UTF_8))
+                    }
+                    preserved = true
+                    break
+                }
+            }
+            if (!preserved) {
+                runCatching { drainFile.delete() }
+            } else {
+                return
+            }
+        }
     }
 
     private fun postBatch(
@@ -764,9 +892,10 @@ internal object AlookCrashTelemetry {
         version: String,
         release: String?,
         endpoint: String = TELEMETRY_ENDPOINT,
+        maxBytes: Int = MAX_PENDING_READ_BYTES.toInt(),
     ): Int? {
         val payloadBytes = batchJson.toByteArray(Charsets.UTF_8)
-        if (payloadBytes.size > MAX_PENDING_READ_BYTES) return 413
+        if (payloadBytes.size > maxBytes) return 413
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {

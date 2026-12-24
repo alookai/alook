@@ -86,6 +86,10 @@ export interface DaemonTelemetryController {
   resetWorkThreadUsageSync: () => void;
   recordOpTelemetry: (event: DaemonOpEvent) => void;
   incrementOpCounter: (key: string, base: Omit<DaemonOpEvent, "value">, delta?: number) => void;
+  recordPiiTelemetry: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
+  recordWsControlTelemetry: (
+    event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" },
+  ) => void;
   flushOpTelemetry: () => boolean;
   startOpTelemetryTimer: () => void;
   stopOpTelemetryTimer: () => void;
@@ -300,10 +304,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       .then(async () => {
         if (deps.isStopping() || !workThreadDailyUsage.hasAnyUsage()) return;
         const channel = deps.getChannel();
-        if (!channel?.reportMachineTelemetry) return;
+        if (!channel?.reportMachineTelemetry || channel.status !== "open") return;
         const capturedGen = workThreadUsageSyncGen;
         const window = await workThreadDailyUsage.usageWindow();
         if (deps.isStopping() || window.snapshots.length === 0) return;
+        const latestChannel = deps.getChannel();
+        if (!latestChannel?.reportMachineTelemetry || latestChannel.status !== "open") return;
         const fingerprint = fingerprintWorkThreadUsageWindow(window);
         if (workThreadUsageSyncGen === capturedGen && fingerprint === lastSentWorkThreadUsageFingerprint) {
           workThreadUsageDirty = false;
@@ -311,7 +317,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         }
         collectWakeCounterDeltas();
         const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : undefined;
-        const sent = channel.reportMachineTelemetry({
+        const sent = latestChannel.reportMachineTelemetry({
           usageTimeZone: window.usageTimeZone,
           usageDay: window.usageDay,
           workThreadUsage: window.snapshots,
@@ -761,6 +767,22 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
     recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
     incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },
+    recordPiiTelemetry: ({ outcome, code }) => {
+      if (deps.isStopping()) return;
+      if (outcome === "blocked") {
+        opTelemetry.increment("pii:blocked", { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok" });
+      } else {
+        opTelemetry.increment(`pii:${outcome}:${code ?? "err"}`, { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome, ...(code ? { errorCode: code } : {}) });
+      }
+    },
+    recordWsControlTelemetry: (ev) => {
+      if (deps.isStopping()) return;
+      if (ev.kind === "reconnect") {
+        opTelemetry.record({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: ev.durationMs, value: ev.attempt });
+      } else {
+        opTelemetry.record({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" });
+      }
+    },
     flushOpTelemetry,
     startOpTelemetryTimer: () => { if (!opTelemetryTimer) { opTelemetryTimer = setInterval(flushOpTelemetry, 60_000); opTelemetryTimer.unref?.(); } },
     stopOpTelemetryTimer: () => { if (opTelemetryTimer) { clearInterval(opTelemetryTimer); opTelemetryTimer = null; } },

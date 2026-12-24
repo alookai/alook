@@ -272,16 +272,22 @@ export class PiiStore {
         triggeredById.set(plugin.id, { id: plugin.id, name: plugin.name });
       }
     }
-    if (triggeredById.size > 0) this.options?.onTelemetry?.({ outcome: "blocked" });
+    if (triggeredById.size > 0) this.emitTelemetry({ outcome: "blocked" });
     return { texts: [...texts], triggeredFilters: [...triggeredById.values()] };
+  }
+
+  private emitTelemetry(event: { outcome: "blocked" | "timeout" | "error"; code?: string }): void {
+    try {
+      this.options?.onTelemetry?.(event);
+    } catch {}
   }
 
   private reportTelemetryError(error: unknown): void {
     if (!(error instanceof PiiError)) return;
     if (error.code === "PII_PLUGIN_TIMEOUT") {
-      this.options?.onTelemetry?.({ outcome: "timeout", code: error.code });
+      this.emitTelemetry({ outcome: "timeout", code: error.code });
     } else if (error.code === "PII_PLUGIN_FAILED" || error.code === "PII_INVALID_RESULT") {
-      this.options?.onTelemetry?.({ outcome: "error", code: error.code });
+      this.emitTelemetry({ outcome: "error", code: error.code });
     }
   }
 
@@ -300,7 +306,7 @@ export class PiiStore {
         const plugin = pluginById.get(trigger.pluginId)!;
         return { id: plugin.id, name: plugin.name };
       });
-    if (triggeredFilters.length > 0) this.options?.onTelemetry?.({ outcome: "blocked" });
+    if (triggeredFilters.length > 0) this.emitTelemetry({ outcome: "blocked" });
     return { text, triggeredFilters };
   }
 

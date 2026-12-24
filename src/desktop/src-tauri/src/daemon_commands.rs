@@ -1176,19 +1176,22 @@ fn report_daemon_capability_telemetry(cap: &DaemonRuntimeCapability, started: In
 }
 
 #[cfg(desktop)]
-fn classify_daemon_pair_telemetry(result: &Result<CommandResult, String>) -> (&'static str, Option<&str>) {
+fn classify_daemon_pair_telemetry(result: &Result<CommandResult, String>) -> Option<(&'static str, Option<&str>)> {
     match result {
-        Ok(cmd) if cmd.success => ("ok", None),
-        Ok(cmd) if cmd.status == "cancelled" => ("cancelled", None),
-        Ok(cmd) => { let c = cmd.failure_stage.as_deref().unwrap_or("pair_failed"); (if c.contains("timeout") { "timeout" } else { "error" }, Some(c)) }
-        Err(err) if err.to_ascii_lowercase().contains("timed out") => ("timeout", Some("pair_timeout")),
-        Err(_) => ("error", Some("pair_failed")),
+        Ok(cmd) if cmd.busy => None,
+        Ok(cmd) if cmd.success => Some(("ok", None)),
+        Ok(cmd) if cmd.status == "cancelled" => Some(("cancelled", None)),
+        Ok(cmd) => { let c = cmd.failure_stage.as_deref().unwrap_or("pair_failed"); Some((if c.contains("timeout") { "timeout" } else { "error" }, Some(c))) }
+        Err(err) if err.to_ascii_lowercase().contains("timed out") => Some(("timeout", Some("pair_timeout"))),
+        Err(_) => Some(("error", Some("pair_failed"))),
     }
 }
 
 #[cfg(desktop)]
 fn report_daemon_pair_telemetry(result: &Result<CommandResult, String>, started: Instant) {
-    let (outcome, code) = classify_daemon_pair_telemetry(result);
+    let Some((outcome, code)) = classify_daemon_pair_telemetry(result) else {
+        return;
+    };
     crate::native_telemetry::report_analytics_event("operation", "native.daemon_setup", "pair", "pair", outcome, code, Some(started.elapsed().as_millis() as u64));
 }
 
@@ -1232,9 +1235,7 @@ pub async fn daemon_pair(
     auth_generation: Option<u64>,
     coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
 ) -> Result<CommandResult, String> {
-    let started = Instant::now();
-    let result = async {
-        use zeroize::{Zeroize, Zeroizing};
+    use zeroize::{Zeroize, Zeroizing};
 
     let machine_key = Zeroizing::new(machine_key);
     crate::native_command_guard::guard(&window)?;
@@ -1247,6 +1248,8 @@ pub async fn daemon_pair(
             "A connection request is already in progress.",
         ));
     };
+    let started = Instant::now();
+    let result = async {
     let (stdin_args, stdin_json) = daemon_pair_stdin_args(
         &machine_key,
         machine_id.as_deref(),
@@ -1367,12 +1370,13 @@ mod tests {
 
     #[test]
     fn classifies_daemon_pair_telemetry_outcomes() {
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::started("ok", None, None))), ("ok", None));
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::cancelled("cancelled"))), ("cancelled", None));
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("startup_timeout".into()), false))), ("timeout", Some("startup_timeout")));
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("runtime_launch".into()), true))), ("error", Some("runtime_launch")));
-        assert_eq!(classify_daemon_pair_telemetry(&Err("command timed out".into())), ("timeout", Some("pair_timeout")));
-        assert_eq!(classify_daemon_pair_telemetry(&Err("boom".into())), ("error", Some("pair_failed")));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::busy("busy"))), None);
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::started("ok", None, None))), Some(("ok", None)));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::cancelled("cancelled"))), Some(("cancelled", None)));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("startup_timeout".into()), false))), Some(("timeout", Some("startup_timeout"))));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("runtime_launch".into()), true))), Some(("error", Some("runtime_launch"))));
+        assert_eq!(classify_daemon_pair_telemetry(&Err("command timed out".into())), Some(("timeout", Some("pair_timeout"))));
+        assert_eq!(classify_daemon_pair_telemetry(&Err("boom".into())), Some(("error", Some("pair_failed"))));
     }
 
     #[test]

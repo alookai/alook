@@ -8,6 +8,7 @@ import { MachineTelemetryMessageSchema } from "@alook/shared";
 import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
 import { WsControlChannel, type WebSocketLike } from "../server/ws-control-channel.js";
 import { PiiStore } from "../pii/store.js";
+import { PiiError, PiiRunner } from "../pii/evaluator.js";
 import { createRemoteTunnelClient } from "../credentials/proxy-remote-tunnel.js";
 import { executeComputerPayload, type ComputerProxyController } from "../credentials/proxy-local-computer.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
@@ -68,6 +69,12 @@ function makeFakeSession(backendId: BuiltinBackendId = "claude-code") {
   return { session, push, end };
 }
 
+async function flushMicrotasks(turns = 6): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 describe("Track 3 daemon op telemetry hooks", () => {
   it("flushes buffered op telemetry and non-zero wake counter deltas via machine_telemetry", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-daemon-op-tel-"));
@@ -116,6 +123,67 @@ describe("Track 3 daemon op telemetry hooks", () => {
       ]);
       telemetry.startOpTelemetryTimer();
       telemetry.stopOpTelemetryTimer();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("maps PII and WS control telemetry helpers and preserves buffered ops while WS is offline during reportWorkThreadUsage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-op-offline-"));
+    try {
+      const sentFrames: Array<Record<string, unknown>> = [];
+      let status: "open" | "closed" = "closed";
+      const wakeCounters = { localWin: 3, wsWin: 0, localErr: 0 };
+      const channel = {
+        get status() { return status; },
+        getLocalWakeCounters: () => ({ ...wakeCounters }),
+        reportMachineTelemetry: (info: Record<string, unknown>) => {
+          sentFrames.push(info);
+          return true;
+        },
+      };
+      const telemetry = createDaemonTelemetry({
+        opts: { runtimeReport: [] },
+        workingDirectoryBase: dir,
+        log: { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } } as never,
+        isStopping: () => false,
+        getManager: () => null,
+        getChannel: () => channel as never,
+        getRouter: () => null,
+      });
+
+      telemetry.recordPiiTelemetry({ outcome: "blocked" });
+      telemetry.recordPiiTelemetry({ outcome: "blocked" });
+      telemetry.recordPiiTelemetry({ outcome: "timeout", code: "PII_PLUGIN_TIMEOUT" });
+      telemetry.recordPiiTelemetry({ outcome: "error" });
+      telemetry.recordWsControlTelemetry({ kind: "reconnect", attempt: 2, durationMs: 420 });
+      telemetry.recordWsControlTelemetry({ kind: "pong_timeout" });
+
+      telemetry.observeWorkThreadActivity("wt_offline", true, { backendId: "claude-code", model: "claude-sonnet-4-6" });
+      telemetry.recordWorkThreadTokenUsage({
+        channelId: "wt_offline",
+        backendId: "claude-code",
+        model: "claude-sonnet-4-6",
+        usage: { input: 50, output: 20, cache: 0 },
+      });
+      await telemetry.workThreadDailyUsage.usageWindow();
+
+      telemetry.reportWorkThreadUsage();
+      await telemetry.sealAndDrain();
+      expect(sentFrames).toHaveLength(0);
+
+      status = "open";
+      telemetry.reportWorkThreadUsage();
+      await vi.waitFor(() => expect(sentFrames).toHaveLength(1));
+      const events = sentFrames[0]!.analyticsEvents as DaemonOpEvent[];
+      expect(events).toEqual(expect.arrayContaining([
+        { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok", value: 2 },
+        { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome: "timeout", errorCode: "pii_plugin_timeout", value: 1 },
+        { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome: "error", value: 1 },
+        { kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: 420, value: 2 },
+        { kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" },
+        { kind: "operation", name: "daemon.local_wake", surface: "wake_ingress", target: "local_win", outcome: "ok", value: 3 },
+      ]));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -191,6 +259,22 @@ describe("Track 3 daemon op telemetry hooks", () => {
       expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_ttft", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 220 });
       expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_turn", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 520 });
 
+      clock += 100;
+      fakes[0]!.push({ type: "turn_started", turnId: "t2", commandIds: ["cmd_1b"] });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 75;
+      fakes[0]!.push({ type: "assistant_message_delta", turnId: "t2", text: "par" });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 25;
+      fakes[0]!.push({ type: "assistant_reasoning_delta", turnId: "t2", text: "think" });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 100;
+      fakes[0]!.push({ type: "turn_completed", turnId: "t2", commandIds: ["cmd_1b"], result: { outcome: "interrupted" } });
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_ttft", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 75 });
+      expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_turn", surface: "claude-code", target: "bot_turn", outcome: "cancelled", durationMs: 200 });
+
       manager.register("bot_2", { runtimeConfig: { version: 1, runtime: "claude-code", model: { kind: "default" }, mode: { kind: "default" } } as never });
       manager.deliver("bot_2", { id: "cmd_2", text: "hi" });
       await vi.advanceTimersByTimeAsync(10);
@@ -205,49 +289,54 @@ describe("Track 3 daemon op telemetry hooks", () => {
     }
   });
 
-  it("emits daemon.work_ttft with TTFT and cloud/local origin from WorkThreadManager", async () => {
-    let clock = 5_000;
-    const events: DaemonOpEvent[] = [];
-    const fake = makeFakeSession("codex-cli");
-    const wt = new WorkThreadManager({
-      sendFrame: () => {},
-      openSession: async () => ({ ok: true as const, session: fake.session as never }),
-      now: () => clock,
-      onOpTelemetry: (ev) => events.push(ev),
-    });
+  it("emits daemon.work_ttft across all first-output event paths without timers", async () => {
+    const firstOutputEvents: Array<Record<string, unknown>> = [
+      { type: "assistant_reasoning_delta", text: "r" },
+      { type: "assistant_reasoning_completed", text: "rc" },
+      { type: "assistant_message_delta", text: "m" },
+      { type: "assistant_message_completed", text: "mc" },
+      { type: "tool_started", callId: "c1", name: "read", input: {} },
+    ];
+    for (let idx = 0; idx < firstOutputEvents.length; idx += 1) {
+      let clock = 5_000;
+      const events: DaemonOpEvent[] = [];
+      const fake = makeFakeSession("codex-cli");
+      const wt = new WorkThreadManager({
+        sendFrame: () => {},
+        openSession: async () => ({ ok: true as const, session: fake.session as never }),
+        now: () => clock,
+        onOpTelemetry: (ev) => events.push(ev),
+      });
 
-    const cmdPromise = wt.handleCommand({
-      type: "work:send",
-      channelId: "ch_w1",
-      turnId: "turn_1",
-      cwd: null,
-      runtime: "codex-cli",
-      model: null,
-      effort: null,
-      externalSessionId: null,
-      prompt: "hello",
-    });
-    await new Promise((r) => setTimeout(r, 15));
-    clock += 180;
-    fake.push({ type: "assistant_message_delta", text: "ok" });
-    await new Promise((r) => setTimeout(r, 15));
-    clock += 200;
-    fake.push({ type: "turn_completed", turnId: "turn_1", commandIds: ["turn_1"], result: { outcome: "completed" } });
-    await cmdPromise;
-    await new Promise((r) => setTimeout(r, 15));
-
-    expect(events).toContainEqual({
-      kind: "operation",
-      name: "daemon.work_ttft",
-      surface: "codex-cli",
-      target: "cloud",
-      outcome: "ok",
-      durationMs: 180,
-    });
-    await wt.closeAll();
+      await wt.handleCommand({
+        type: "work:send",
+        channelId: `ch_w${idx}`,
+        turnId: `turn_${idx}`,
+        cwd: null,
+        runtime: "codex-cli",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "hello",
+      });
+      clock += 180;
+      fake.push(firstOutputEvents[idx]!);
+      await flushMicrotasks();
+      clock += 200;
+      fake.push({ type: "turn_completed", turnId: `turn_${idx}`, commandIds: [`turn_${idx}`], result: { outcome: "completed" } });
+      await vi.waitFor(() => expect(events).toContainEqual({
+        kind: "operation",
+        name: "daemon.work_ttft",
+        surface: "codex-cli",
+        target: "cloud",
+        outcome: "ok",
+        durationMs: 180,
+      }));
+      await wt.closeAll();
+    }
   });
 
-  it("emits PII block and plugin timeout/error telemetry from PiiStore", async () => {
+  it("emits PII block, plugin timeout, plugin error, and isolates throwing onTelemetry callbacks", async () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-pii-tel-"));
     try {
       const seen: unknown[] = [];
@@ -262,8 +351,49 @@ describe("Track 3 daemon op telemetry hooks", () => {
       expect(res.triggeredFilters).toHaveLength(1);
       const batch = await store.filterBatchWithResult("bot_pii", ["clean", "TOPSECRET"]);
       expect(batch.triggeredFilters).toHaveLength(1);
-      expect(seen).toEqual([{ outcome: "blocked" }, { outcome: "blocked" }]);
+
+      await store.local("bot_fail", {
+        action: "add",
+        name: "boom",
+        description: "throws on trigger",
+        source: "export default (t: string) => { if (t.includes('BOOM')) throw new Error('boom'); return false; };",
+      });
+      await expect(store.filterWithResult("bot_fail", "trigger BOOM")).rejects.toMatchObject({ code: "PII_PLUGIN_FAILED" });
+
+      await store.local("bot_bad", {
+        action: "add",
+        name: "badret",
+        description: "returns non-boolean on trigger",
+        source: "export default (t: string) => (t.includes('BADRET') ? (123 as unknown as boolean) : false);",
+      });
+      await expect(store.filterBatchWithResult("bot_bad", ["trigger BADRET"])).rejects.toMatchObject({ code: "PII_INVALID_RESULT" });
+
+      const timeoutSingle = vi.spyOn(PiiRunner.prototype, "evaluateWithResult")
+        .mockRejectedValueOnce(new PiiError("PII_PLUGIN_TIMEOUT", "slow-plugin"));
+      await expect(store.filterWithResult("bot_pii", "trigger timeout")).rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT" });
+      timeoutSingle.mockRestore();
+
+      const timeoutBatch = vi.spyOn(PiiRunner.prototype, "evaluateBatchWithResult")
+        .mockRejectedValueOnce(new PiiError("PII_PLUGIN_TIMEOUT", "slow-plugin"));
+      await expect(store.filterBatchWithResult("bot_pii", ["trigger batch timeout"])).rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT" });
+      timeoutBatch.mockRestore();
+
+      expect(seen).toEqual([
+        { outcome: "blocked" },
+        { outcome: "blocked" },
+        { outcome: "error", code: "PII_PLUGIN_FAILED" },
+        { outcome: "error", code: "PII_INVALID_RESULT" },
+        { outcome: "timeout", code: "PII_PLUGIN_TIMEOUT" },
+        { outcome: "timeout", code: "PII_PLUGIN_TIMEOUT" },
+      ]);
       await store.close();
+
+      const throwingStore = new PiiStore(dir, {
+        onTelemetry: () => { throw new Error("telemetry boom"); },
+      });
+      const safeRes = await throwingStore.filterWithResult("bot_pii", "contains TOPSECRET value");
+      expect(safeRes.triggeredFilters).toHaveLength(1);
+      await throwingStore.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
