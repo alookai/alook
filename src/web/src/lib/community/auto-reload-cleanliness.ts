@@ -5,12 +5,10 @@ import { hasUnflushedComposerDrafts } from "./messages/composer-draft"
 
 export function isCommunityAccountCleanForAutoReload(
   registry: Pick<CommunityDbRegistry, "runtime">,
-  hasPendingWorkRestores: () => boolean,
 ): boolean {
   if (hasAnyComposerAttachmentSession()) return false
   if (hasUnflushedComposerDrafts()) return false
   if (hasFailedForumTitleDraftWrite()) return false
-  if (hasPendingWorkRestores()) return false
   if (registry.runtime.ui.get().pendingReply !== null) return false
   const entries = registry.runtime.messageStream.get().entries
   for (const entry of entries.values()) {

@@ -8,7 +8,6 @@ import {
   summarizeMessageAttachments,
 } from "@/lib/community/messages/message-list-height-key"
 import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
-import { partitionTurnBlocks } from "@/lib/community/work/work-turn-presentation"
 
 export { resolveItemCacheKey, resolveItemHeightFingerprint }
 
@@ -335,40 +334,6 @@ export function estimateFlatItemSize(
       bodyHeight += m.decisionCard.viewerDismissed ? DECISION_CARD_DISMISSED_HEIGHT_PX : DECISION_CARD_HEIGHT_PX
     } else if (m.botError) {
       bodyHeight += BOT_ERROR_HEIGHT_PX
-    } else if (m.workTurn) {
-      const workTextColumnWidth = Math.min(textColumnWidth, Math.round(72 * 8.2 * scale))
-      const isMobileViewport = effectiveWidth < 640
-      const compactRowHeight = Math.ceil((isMobileViewport ? 28 : 20) * scale)
-      const blocks = m.workTurn.blocks
-      let visibleItemCount = 0
-      bodyHeight += 10
-      if (blocks.length === 0) {
-        if (m.workTurn.status !== "failed" && m.content) {
-          visibleItemCount += 1
-          bodyHeight += estimateTextHeight(m.content, workTextColumnWidth, scale)
-        }
-      } else {
-        const segments = partitionTurnBlocks(blocks)
-        for (const segment of segments) {
-          if (segment.kind === "work") {
-            visibleItemCount += 1
-            bodyHeight += compactRowHeight
-          } else {
-            for (const block of segment.blocks) {
-              visibleItemCount += 1
-              bodyHeight += estimateTextHeight(block.text, workTextColumnWidth, scale)
-            }
-          }
-        }
-      }
-      if (m.workTurn.status === "failed") {
-        visibleItemCount += 1
-        bodyHeight += 44
-      } else if (m.workTurn.status === "interrupted") {
-        visibleItemCount += 1
-        bodyHeight += compactRowHeight
-      }
-      if (visibleItemCount > 1) bodyHeight += (visibleItemCount - 1) * 6
     }
   } else {
     if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)

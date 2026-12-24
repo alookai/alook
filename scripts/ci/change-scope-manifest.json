@@ -431,10 +431,6 @@
       {
         "name": "work-threads",
         "prefixes": [
-          "src/web/src/components/community/work/",
-          "src/web/src/hooks/community/use-work-threads.ts",
-          "src/web/src/stores/community/work-stream.ts",
-          "src/web/src/lib/community/ws/work-events.ts",
           "src/api/src/routes/work/"
         ],
         "specs": [

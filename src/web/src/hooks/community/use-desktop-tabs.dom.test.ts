@@ -235,7 +235,7 @@ describe("useDesktopTabs", () => {
     expect(onNavigate).toHaveBeenCalledTimes(2)
   })
 
-  it("keeps slot identity on title and scroll changes and ignores retired Work draft promotion", () => {
+  it("keeps slot identity on title and scroll changes", () => {
     const accountId = "slots"
     const frameHref = "/c/me"
     const owner = desktopTabsStore.createDesktopTabsStore(accountId, frameHref, { persist: false })
@@ -252,9 +252,6 @@ describe("useDesktopTabs", () => {
 
       act(() => { owner.dispatch({ type: "record-anchor-seq", tabId, anchorSeq: 23 }) })
       expect(result.current.state.tabs[0]).toMatchObject({ anchorSeq: 23 })
-      expect(result.current.bridge.focusedSlots).toBe(slots)
-
-      act(() => { expect(result.current.bridge.promoteWorkDraftTab("saved")).toBe(false) })
       expect(result.current.bridge.focusedSlots).toBe(slots)
     } finally {
       factory.mockRestore()
@@ -296,7 +293,6 @@ describe("useDesktopTabs", () => {
     act(() => result.current.selectHome())
     expect(result.current.bridge).toBe(bridgeAfterOpen)
     expect(onBridgeChange).not.toHaveBeenCalledWith(null)
-    act(() => { expect(result.current.bridge.promoteWorkDraftTab("right")).toBe(false) })
     expect(result.current.state.home.routeKey).toBe(frameHref)
     expect(result.current.state.tabs[0]?.routeKey).toBe(frameHref)
     unmount()

@@ -1,26 +1,15 @@
 import path from "node:path"
-import { QueryClient } from "@tanstack/react-query"
 import ts from "typescript"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, type AccountAttentionSnapshot, type WorkThreadSummary } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, type AccountAttentionSnapshot } from "@alook/shared"
 import { FORUM_SIDEBAR_ACTIVITY_WINDOW_MS } from "@alook/shared/community-forum-sidebar"
 import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
-import { communityKeys } from "@/lib/query-keys"
 import { channelResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import { SRC_ROOT, collectReturnExprs, findConstInit, parseTs, parseTsFixture, unwrapTsExpression, walkProductionTs } from "./ts-scan-utils"
 
 const CLOCK_SKEW_GUARDED_FILES = [
-  "lib/community/work/work-unread-storage.ts",
   "lib/community-db/sync-attention.ts",
-  "lib/community/work/local-work-events.ts",
   "lib/community/forum-sidebar-window.ts",
-] as const
-
-const EXPECTED_LAZY_WORK_HOOK_OWNERS = [
-  { key: "work-draft", file: "components/community/work/work-draft-store.ts" },
-  { key: "work-events", file: "lib/community/ws/work-events.ts" },
-  { key: "work-prefs", file: "hooks/community/use-work-threads-prefs.ts" },
-  { key: "work-stream", file: "stores/community/work-stream.ts" },
 ] as const
 
 const OWNER_ID = "user-clock-skew-1"
@@ -28,7 +17,6 @@ const STORAGE_KEY = `alook:work-threads:unread:${OWNER_ID}`
 const SERVER_T0 = "2026-12-18T10:00:00.000Z"
 const SERVER_T0_MS = Date.parse(SERVER_T0)
 const SERVER_T_EARLIER = "2026-12-18T09:00:00.000Z"
-const SERVER_T_NEXT = "2026-12-18T10:02:00.000Z"
 const TEN_MINUTES_MS = 10 * 60 * 1000
 
 type StoredUnread = { seenAt: Record<string, string>; unread: Record<string, true> }
@@ -119,14 +107,6 @@ function stubWindowStorage(ownerId = OWNER_ID): Storage {
 }
 
 const readStored = (storage: Storage) => JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}") as StoredUnread
-
-const makeWorkThreadSummary = (overrides: Partial<WorkThreadSummary> = {}): WorkThreadSummary => ({
-  channelId: "wt_clock_1", title: "Clock Skew Thread", projectId: "proj_1", machineId: "mach_1",
-  cwd: "~/work/alook", gitBranch: "main", runtime: "claude", model: null, effort: null,
-  status: "running", activeTurnId: "wt_turn_1", lastError: null,
-  lastMessageAt: SERVER_T0, createdAt: SERVER_T_EARLIER, updatedAt: SERVER_T0,
-  ...overrides,
-})
 
 const makeAttentionSnapshot = (channelId: string, lastMessageAt: string | null, lastUnreadSeq: number): AccountAttentionSnapshot => ({
   scopes: [{
@@ -222,25 +202,6 @@ describe("±10 minute client/server clock-skew behavioral contract", () => {
     describe(label, () => {
       beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(SERVER_T0_MS + skewMs) })
 
-      it("work-unread-storage never writes browser-clock seenAt, preserves unrelated read threads, and neither swallows nor resurrects unreads", async () => {
-        const { applyWorkChannelsMarkedRead } = await import("@/lib/community/work/work-unread-storage")
-        const withServerTs = applyWorkChannelsMarkedRead(
-          { seenAt: { wt_1: SERVER_T_EARLIER }, unread: { wt_1: true } }, ["wt_1"], { timestamps: new Map([["wt_1", SERVER_T0]]) },
-        )
-        expect(withServerTs).toEqual({ seenAt: { wt_1: SERVER_T0 }, unread: {} })
-        expect(SERVER_T_NEXT > withServerTs!.seenAt.wt_1!).toBe(true)
-        expect(SERVER_T0 > withServerTs!.seenAt.wt_1!).toBe(false)
-
-        expect(applyWorkChannelsMarkedRead({ seenAt: { wt_null: SERVER_T_EARLIER }, unread: { wt_null: true } }, ["wt_null"])).toEqual({ seenAt: {}, unread: {} })
-
-        const markAll = applyWorkChannelsMarkedRead(
-          { seenAt: { wt_known: SERVER_T_EARLIER, wt_null_unread: SERVER_T_EARLIER, wt_already_read: SERVER_T_EARLIER }, unread: { wt_known: true } },
-          "all", { timestamps: new Map([["wt_known", SERVER_T0]]), rebaselineChannelIds: new Set(["wt_null_unread"]) },
-        )
-        expect(markAll).toEqual({ seenAt: { wt_known: SERVER_T0, wt_already_read: SERVER_T_EARLIER }, unread: {} })
-        expect(SERVER_T_NEXT > markAll!.seenAt.wt_already_read!).toBe(true)
-      })
-
       it("sync-attention ignores work_thread scopes without writing browser-clock seenAt into storage", async () => {
         vi.resetModules()
         const storage = stubWindowStorage()
@@ -262,28 +223,6 @@ describe("±10 minute client/server clock-skew behavioral contract", () => {
 
         clearAttentionOptimistically(registry)
         expect(readStored(storage)).toEqual(initial)
-      })
-
-      it("local-work-events preserves server updatedAt and lastMessageAt on work:waiting_input and work:turn_done", async () => {
-        vi.resetModules()
-        const { handleLocalWorkFrame } = await import("@/lib/community/work/local-work-events")
-        const { resetWorkStreamStore } = await import("@/stores/community/work-stream")
-        resetWorkStreamStore()
-        const queryClient = new QueryClient()
-        queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [makeWorkThreadSummary()] })
-
-        handleLocalWorkFrame({
-          type: "work:waiting_input", channelId: "wt_clock_1", turnId: "wt_turn_1",
-          pendingInput: { requestId: "req_1", turnId: "wt_turn_1", kind: "approval", title: "Proceed?", options: [{ id: "ok", label: "Approve", style: "primary" }], createdAt: SERVER_T0 },
-        }, { queryClient })
-        let cached = queryClient.getQueryData<{ threads: WorkThreadSummary[] }>(communityKeys.workThreads())?.threads[0]
-        expect(cached).toMatchObject({ status: "waiting_input", updatedAt: SERVER_T0, lastMessageAt: SERVER_T0 })
-
-        handleLocalWorkFrame({ type: "work:turn_done", channelId: "wt_clock_1", turnId: "wt_turn_1", status: "completed", blocks: [{ kind: "text", text: "Done" }], finalText: "Done" }, { queryClient })
-        cached = queryClient.getQueryData<{ threads: WorkThreadSummary[] }>(communityKeys.workThreads())?.threads[0]
-        expect(cached).toMatchObject({ status: "idle", activeTurnId: null, updatedAt: SERVER_T0, lastMessageAt: SERVER_T0 })
-        expect(SERVER_T_NEXT > cached!.lastMessageAt!).toBe(true)
-        expect(SERVER_T_NEXT > cached!.updatedAt).toBe(true)
       })
 
       it("forumSidebarWindowComplete evaluates 72h thread expiry against explicit serverNowMs, immune to browser clock skew", async () => {
@@ -309,94 +248,4 @@ describe("±10 minute client/server clock-skew behavioral contract", () => {
       })
     })
   }
-})
-
-describe("lazy-loaded work lifecycle hooks cold-start contract (vi.resetModules)", () => {
-  it("auto-discovers every registerWorkLifecycleHooks call site in production code so no lazy hook escapes cold-start tests", () => {
-    const discovered: Array<{ key: string; file: string }> = []
-    for (const file of walkProductionTs(SRC_ROOT)) {
-      if (file === "lib/community/work/work-lifecycle-hooks.ts") continue
-      const visit = (node: ts.Node): void => {
-        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "registerWorkLifecycleHooks") {
-          const firstArg = node.arguments[0]
-          discovered.push({ key: firstArg && ts.isStringLiteral(firstArg) ? firstArg.text : "<dynamic>", file })
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(parseTs(file))
-    }
-    expect(discovered.sort((a, b) => a.key.localeCompare(b.key))).toEqual([...EXPECTED_LAZY_WORK_HOOK_OWNERS])
-  })
-
-  it("executes every WorkLifecycleHooks runner safely on cold start before any lazy hook owner is imported, with storage fallback and mid-flight rollback", async () => {
-    vi.resetModules()
-    const storage = stubWindowStorage()
-    storage.setItem(STORAGE_KEY, JSON.stringify({ seenAt: { wt_cold: SERVER_T_EARLIER }, unread: { wt_cold: true } }))
-    const hooks = await import("@/lib/community/work/work-lifecycle-hooks")
-    const queryClient = new QueryClient()
-
-    expect(() => hooks.runWorkAccountResetHooks(queryClient)).not.toThrow()
-    expect(() => hooks.runWorkAccountResetHooks(null)).not.toThrow()
-    expect(() => hooks.runWorkPruneChannelHooks(queryClient, "wt_cold")).not.toThrow()
-    expect(() => hooks.runWorkMessagePersistedHooks(queryClient, { channelId: "wt_cold", clientNonce: "srv:work-turn:t_cold", createdAt: SERVER_T0 })).not.toThrow()
-    expect(() => hooks.runWorkPrefsInvalidateHooks()).not.toThrow()
-
-    const undo = hooks.runWorkChannelsMarkedReadHooks(["wt_cold"], new Map([["wt_cold", SERVER_T0]]))
-    expect(typeof undo).toBe("function")
-    expect(readStored(storage)).toEqual({ seenAt: { wt_cold: SERVER_T0 }, unread: {} })
-    await import("@/hooks/community/use-work-threads-prefs")
-    undo?.()
-    expect(readStored(storage)).toEqual({ seenAt: { wt_cold: SERVER_T_EARLIER }, unread: { wt_cold: true } })
-  })
-
-  it("cleanly self-registers and executes every lazy work hook owner from a fresh vi.resetModules() module graph", async () => {
-    vi.resetModules(); stubWindowStorage()
-    {
-      const hooks = await import("@/lib/community/work/work-lifecycle-hooks")
-      const draftMod = await import("@/components/community/work/work-draft-store")
-      draftMod.openWorkDraft({ projectId: "proj_cold", machineId: "mach_cold", cwd: "~/cold", gitBranch: "main", runtime: "claude", model: "opus", effort: "high" })
-      const revBefore = draftMod.getWorkDraftRevision()
-      hooks.runWorkAccountResetHooks(null)
-      expect(draftMod.getWorkDraftRevision()).toBe(revBefore + 1)
-      expect(() => hooks.runWorkPrefsInvalidateHooks()).not.toThrow()
-    }
-
-    vi.resetModules()
-    {
-      const storage = stubWindowStorage()
-      storage.setItem(STORAGE_KEY, JSON.stringify({ seenAt: { wt_prefs: SERVER_T_EARLIER }, unread: { wt_prefs: true } }))
-      const hooks = await import("@/lib/community/work/work-lifecycle-hooks")
-      await import("@/hooks/community/use-work-threads-prefs")
-      const undo = hooks.runWorkChannelsMarkedReadHooks(["wt_prefs"], new Map([["wt_prefs", SERVER_T0]]))
-      expect(readStored(storage)).toEqual({ seenAt: { wt_prefs: SERVER_T0 }, unread: {} })
-      undo?.()
-      expect(readStored(storage)).toEqual({ seenAt: { wt_prefs: SERVER_T_EARLIER }, unread: { wt_prefs: true } })
-      expect(() => hooks.runWorkPrefsInvalidateHooks()).not.toThrow()
-      expect(() => hooks.runWorkAccountResetHooks(null)).not.toThrow()
-    }
-
-    vi.resetModules()
-    {
-      const hooks = await import("@/lib/community/work/work-lifecycle-hooks")
-      const streamMod = await import("@/stores/community/work-stream")
-      streamMod.startOptimisticWorkLiveTurn("wt_stream_cold", "turn_cold_1")
-      expect(streamMod.getWorkLiveTurn("wt_stream_cold")?.turnId).toBe("turn_cold_1")
-      hooks.runWorkAccountResetHooks(null)
-      expect(streamMod.getWorkLiveTurn("wt_stream_cold")).toBeNull()
-    }
-
-    vi.resetModules()
-    {
-      const hooks = await import("@/lib/community/work/work-lifecycle-hooks")
-      const eventsMod = await import("@/lib/community/ws/work-events")
-      const queryClient = new QueryClient()
-      queryClient.setQueryData(communityKeys.workThreads(), { projects: [], threads: [makeWorkThreadSummary({ channelId: "wt_ev_cold", activeTurnId: "turn_ev_1", lastMessageAt: SERVER_T_EARLIER })] })
-      hooks.runWorkMessagePersistedHooks(queryClient, { channelId: "wt_ev_cold", clientNonce: "srv:work-turn:turn_ev_1", createdAt: SERVER_T0 })
-      expect(queryClient.getQueryData<{ threads: WorkThreadSummary[] }>(communityKeys.workThreads())?.threads[0]).toMatchObject({ status: "idle", lastMessageAt: SERVER_T0 })
-      expect(eventsMod.hasPersistedWorkTurnMessage(queryClient, "wt_ev_cold", "turn_ev_1")).toBe(true)
-      hooks.runWorkPruneChannelHooks(queryClient, "wt_ev_cold")
-      expect(queryClient.getQueryData<{ threads: WorkThreadSummary[] }>(communityKeys.workThreads())?.threads).toEqual([])
-      expect(() => hooks.runWorkAccountResetHooks(queryClient)).not.toThrow()
-    }
-  })
 })

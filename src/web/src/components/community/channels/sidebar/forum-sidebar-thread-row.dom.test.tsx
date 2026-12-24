@@ -365,7 +365,6 @@ describe("ForumSidebarThreadRow hover leave and mobile long-press menu", () => {
       closeActiveTab: vi.fn(),
       openNewTab: vi.fn(),
       reopenClosedTab: vi.fn(),
-      promoteWorkDraftTab: vi.fn(),
       peekSilentRestoreAnchorSeq: vi.fn(() => null),
       clearSilentRestoreAnchorSeq: vi.fn(),
     }

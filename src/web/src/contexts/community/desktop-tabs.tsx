@@ -18,7 +18,6 @@ export type DesktopTabNavigationBridge = Readonly<{
   closeActiveTab: (options?: { force?: boolean }) => void
   openNewTab: () => void
   reopenClosedTab: () => void
-  promoteWorkDraftTab: (channelId: string, title?: string) => boolean | void
   peekSilentRestoreAnchorSeq: (routeKey: string) => number | null
   clearSilentRestoreAnchorSeq: (routeKey: string) => void
 }>

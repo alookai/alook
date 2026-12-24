@@ -23,7 +23,6 @@ const VALID_EXEMPTION_KINDS = new Set<LocalStorageExemptionKind>(["device-global
 
 const SHARED_WRITER_SPECS = [
   { file: "lib/community/navigation/navigation-memory.ts", fn: "writeNavigationMemory", expectedSites: 1 },
-  { file: "lib/community/work/work-unread-storage.ts", fn: "writeRawWorkStorage", expectedSites: 1 },
 ] as const
 
 const STORAGE_ADAPTER_SPECS = [
@@ -374,7 +373,7 @@ describe("localStorage account-hygiene static AST contract", () => {
   it("rejects aliases, getters, bracket/index/property writes, multi-branch returns, aliased/namespace writers, and un-exempted sites", () => {
     const bad = parseTsFixture([
       'import { writeNavigationMemory as writeNav } from "@/lib/community/navigation/navigation-memory"',
-      'import * as workStorage from "@/lib/community/work/work-unread-storage"',
+      'import * as navMemory from "@/lib/community/navigation/navigation-memory"',
       'const SECRET_PREFIX = "alook:private-note:"',
       'function getStorage() { return window.localStorage }',
       'function pickKey(ok: boolean) { if (ok) return "alook:forum-tag:ch1"; return "alook:leaked-branch" }',
@@ -386,7 +385,7 @@ describe("localStorage account-hygiene static AST contract", () => {
       'localStorage["alook:index-assign"] = "1"',
       'window.localStorage.leakedProp = "1"',
       'writeNav("alook:aliased-writer", "1")',
-      'workStorage.writeRawWorkStorage("alook:namespace-writer", "1")',
+      'navMemory.writeNavigationMemory("alook:namespace-writer", "1")',
       'localStorage.setItem(unknownDynamicKey, "1")',
     ].join("\n"))
     expect(auditLocalStorageSourceFile(bad, "fixture.ts")).toEqual([

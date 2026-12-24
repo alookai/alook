@@ -279,7 +279,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     })
   })
 
-  it("renders inline retry UI for LazyWorkTurnBlocks and LazyBotTriggerRequestCard on transient rejection and recovers on retry", async () => {
+  it("renders inline retry UI for LazyEmailSendApprovalCard and LazyBotTriggerRequestCard on transient rejection and recovers on retry", async () => {
     let attempts = 0
     vi.doMock("./message-rich-blocks-bundle", () => {
       attempts += 1
@@ -287,8 +287,8 @@ describe("Community lazy chunk transient rejection recovery", () => {
         return Promise.reject(new Error("transient rich block failure"))
       }
       return Promise.resolve({
-        WorkTurnBlocks: ({ messageId }: { messageId: string }) => (
-          <div data-testid="mock-work-turn">{messageId}</div>
+        LiveEmailSendApprovalCard: ({ messageId }: { messageId: string }) => (
+          <div data-testid="mock-email-approval">{messageId}</div>
         ),
         BotTriggerRequestCard: ({ messageId }: { messageId: string }) => (
           <div data-testid="mock-trigger-card">{messageId}</div>
@@ -296,12 +296,19 @@ describe("Community lazy chunk transient rejection recovery", () => {
       })
     })
 
-    const { LazyWorkTurnBlocks, LazyBotTriggerRequestCard } = await import("./message-rich-blocks-lazy")
+    const { LazyEmailSendApprovalCard, LazyBotTriggerRequestCard } = await import("./message-rich-blocks-lazy")
 
-    const workView = render(<LazyWorkTurnBlocks messageId="msg_work" blocks={[]} />)
-    const workScope = within(workView.container)
+    const emailView = render(
+      <LazyEmailSendApprovalCard
+        embed={{ approvalId: "appr_1" } as never}
+        messageId="msg_email"
+        botName="Helper"
+        canDecide
+      />,
+    )
+    const emailScope = within(emailView.container)
     await waitFor(() => {
-      expect(workScope.getByRole("alert")).toHaveTextContent("Couldn't load work turn.")
+      expect(emailScope.getByRole("alert")).toHaveTextContent("Couldn't load email approval.")
     })
 
     const triggerView = render(
@@ -315,9 +322,9 @@ describe("Community lazy chunk transient rejection recovery", () => {
       expect(triggerScope.getByRole("alert")).toHaveTextContent("Couldn't load trigger request.")
     })
 
-    fireEvent.click(workScope.getByRole("button", { name: "Try again" }))
+    fireEvent.click(emailScope.getByRole("button", { name: "Try again" }))
     await waitFor(() => {
-      expect(workScope.getByTestId("mock-work-turn")).toHaveTextContent("msg_work")
+      expect(emailScope.getByTestId("mock-email-approval")).toHaveTextContent("msg_email")
     })
 
     fireEvent.click(triggerScope.getByRole("button", { name: "Try again" }))
@@ -618,7 +625,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     queryClient.clear()
   })
 
-  it("preserves dirty-doc LazyWorkTurnBlocks and LazyBotTriggerRequestCard without scattered Reload prompts, and auto-updates once clean", async () => {
+  it("preserves dirty-doc LazyEmailSendApprovalCard and LazyBotTriggerRequestCard without scattered Reload prompts, and auto-updates once clean", async () => {
     const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared")
     const {
       businessSchemaLifecycle,
@@ -648,11 +655,11 @@ describe("Community lazy chunk transient rejection recovery", () => {
       vi.doMock("./message-rich-blocks-bundle", () => Promise.reject(
         Object.assign(new Error("Loading chunk rich-blocks failed"), { name: "ChunkLoadError" }),
       ))
-      const { LazyWorkTurnBlocks, LazyBotTriggerRequestCard } = await import("./message-rich-blocks-lazy")
+      const { LazyEmailSendApprovalCard, LazyBotTriggerRequestCard } = await import("./message-rich-blocks-lazy")
 
       const view = render(
         <>
-          <LazyWorkTurnBlocks messageId="msg_work_stale" blocks={[]} />
+          <LazyEmailSendApprovalCard embed={{ approvalId: "appr_stale" } as never} messageId="msg_email_stale" botName="Helper" canDecide />
           <LazyBotTriggerRequestCard request={{ requestId: "req_stale" } as never} messageId="msg_trigger_stale" />
         </>,
       )

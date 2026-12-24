@@ -311,8 +311,6 @@ export function useDesktopTabs({
     if (transition.activatedTab) navigateToTab(transition.activatedTab)
   }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
-  const promoteWorkDraftTab = useCallback(() => false, [])
-
   const peekSilentRestoreAnchorSeq = useCallback((routeKey: string) => {
     const pending = silentRestoreRef.current
     return liveOwner.current === activeOwner && pending?.routeKey === routeKey && pending.tabId === activeOwner.store.state.activeTabId
@@ -346,8 +344,8 @@ export function useDesktopTabs({
 
   const bridge: DesktopTabNavigationBridge = useMemo(() => ({
     accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab,
-    promoteWorkDraftTab, peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq,
-  }), [accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab, promoteWorkDraftTab, peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq])
+    peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq,
+  }), [accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab, peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq])
 
   const onBridgeChangeRef = useRef(onBridgeChange)
   useLayoutEffect(() => { onBridgeChangeRef.current = onBridgeChange }, [onBridgeChange])

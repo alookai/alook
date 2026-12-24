@@ -3,13 +3,9 @@ import { QueryClient } from "@tanstack/react-query"
 import { createStore } from "@tanstack/store"
 import { createMessageStreamStore } from "@/stores/community/message-stream-store"
 import { createCommunityStore } from "@/stores/community/ui-store"
-import { clearWorkThreadPromptRestores, enqueueWorkThreadPromptRestore, hasPendingWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 import {
-  isDocumentCleanForAutoUpdate,
-  registerAutoReloadCleanlinessProbe,
   subscribeAutoReloadBlockerChanges,
 } from "@/lib/service-worker/auto-reload-guard"
-import { rememberWorkRuntimeDefaults } from "@/components/community/work/work-draft-store"
 import { isCommunityAccountCleanForAutoReload } from "./auto-reload-cleanliness"
 import { retireCommunityAccount } from "./account-cache-lifecycle"
 import { clearFailedForumTitleDraftWrites, forumTitleDraftKey, writeForumTitleDraft } from "./forum-title-draft"
@@ -92,14 +88,12 @@ beforeEach(() => {
   resetComposerAttachmentSessionsForTest()
   clearPendingComposerDrafts()
   clearFailedForumTitleDraftWrites()
-  clearWorkThreadPromptRestores()
 })
 
 afterEach(() => {
   resetComposerAttachmentSessionsForTest()
   clearPendingComposerDrafts()
   clearFailedForumTitleDraftWrites()
-  clearWorkThreadPromptRestores()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -109,12 +103,12 @@ describe("auto-reload cleanliness and retirement isolation", () => {
     const registry = makeRegistry()
     writeComposerDraft("acct-1:s1/c1", buildPlainTextComposerDoc("persisted draft survives reload"))
     expect(hasUnflushedComposerDrafts()).toBe(false)
-    expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+    expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
 
     scheduleComposerDraftWrite("acct-1:s1/c2", buildPlainTextComposerDoc("pending debounced draft"))
     expect(hasUnflushedComposerDrafts()).toBe(false)
     expect(localStorage.getItem(draftStorageKey("acct-1:s1/c2"))).toContain("pending debounced draft")
-    expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+    expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
   })
 
   it("blocks on inactive composer attachment scopes and on outbox entries after transfer, notifying on clean transitions", () => {
@@ -125,7 +119,7 @@ describe("auto-reload cleanliness and retirement isolation", () => {
       const file = new File(["hello"], "note.txt", { type: "text/plain" })
       appendComposerAttachmentSession("acct-1:s1/inactive-channel", [{ draftId: "d1", file }])
       expect(hasAnyComposerAttachmentSession()).toBe(true)
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(false)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(false)
 
       notifications.mockClear()
       transferComposerAttachmentSession("acct-1:s1/inactive-channel")
@@ -147,7 +141,7 @@ describe("auto-reload cleanliness and retirement isolation", () => {
           },
         } as unknown as Parameters<typeof registry.runtime.messageStream.actions.accept>[1],
       )
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(false)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(false)
 
       notifications.mockClear()
       registry.runtime.messageStream.actions.dispatch(scope, {
@@ -161,7 +155,7 @@ describe("auto-reload cleanliness and retirement isolation", () => {
           clientNonce: "n1",
         } as never,
       })
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
       expect(notifications).toHaveBeenCalledOnce()
 
       appendComposerAttachmentSession("acct-1:s1/c2", [{ draftId: "d2", file }])
@@ -201,32 +195,6 @@ describe("auto-reload cleanliness and retirement isolation", () => {
     }
   })
 
-  it("blocks on pending work prompt restores and clears work-draft write failure blocker on next successful write", () => {
-    const registry = makeRegistry()
-    enqueueWorkThreadPromptRestore("w1", { text: "retry me" })
-    expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(false)
-    clearWorkThreadPromptRestores()
-    expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
-
-    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
-    const notifications = vi.fn()
-    const unsub = subscribeAutoReloadBlockerChanges(notifications)
-    try {
-      stubWindowStorage({ localStorage: createStorageMock({ failSet: true }) })
-      rememberWorkRuntimeDefaults("proj-1", { runtime: "claude", model: "opus", effort: "high" })
-      expect(isDocumentCleanForAutoUpdate()).toBe(false)
-
-      stubWindowStorage()
-      notifications.mockClear()
-      rememberWorkRuntimeDefaults("proj-1", { runtime: "claude", model: "opus", effort: "high" })
-      expect(isDocumentCleanForAutoUpdate()).toBe(true)
-      expect(notifications).toHaveBeenCalledOnce()
-    } finally {
-      unsub()
-      removeProbe()
-    }
-  })
-
   it("retireCommunityAccount preserves attachment sessions when clearAttachmentSessions is false and clears by default", () => {
     const file = new File(["img"], "photo.png", { type: "image/png" })
     appendComposerAttachmentSession("acct-1:s1/c1", [{ draftId: "d1", file }])
@@ -243,18 +211,18 @@ describe("auto-reload cleanliness and retirement isolation", () => {
   it("allows persisted forum title sessionStorage draft while blocking only on failed sessionStorage writes", () => {
     const registry = makeRegistry()
     sessionStorage.setItem(forumTitleDraftKey("cha_forum_1"), "Title survives reload")
-    expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+    expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
 
     const notifications = vi.fn()
     const unsub = subscribeAutoReloadBlockerChanges(notifications)
     try {
       stubWindowStorage({ sessionStorage: createStorageMock({ failSet: true }) })
       writeForumTitleDraft("cha_forum_1", "Unsaved title")
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(false)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(false)
 
       notifications.mockClear()
       writeForumTitleDraft("cha_forum_1", "")
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
       expect(notifications).toHaveBeenCalledOnce()
     } finally {
       unsub()
@@ -266,16 +234,16 @@ describe("auto-reload cleanliness and retirement isolation", () => {
     const notifications = vi.fn()
     const unsub = subscribeAutoReloadBlockerChanges(notifications)
     try {
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
       registry.runtime.ui.actions.setPendingReply({
         channelId: "ch_target",
         target: { id: "msg_1", authorName: "Alice", text: "Hello" },
       } as Parameters<typeof registry.runtime.ui.actions.setPendingReply>[0])
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(false)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(false)
 
       notifications.mockClear()
       registry.runtime.ui.actions.setPendingReply(null)
-      expect(isCommunityAccountCleanForAutoReload(registry, hasPendingWorkThreadPromptRestores)).toBe(true)
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
       expect(notifications).toHaveBeenCalledOnce()
     } finally {
       unsub()

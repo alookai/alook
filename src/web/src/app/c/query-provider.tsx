@@ -32,7 +32,6 @@ import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-life
 import { registerAccountCacheResetHook, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { clearKnownLoadedImageSources } from "@/components/remote-image/remote-image-attempt"
 import { isCommunityAccountCleanForAutoReload } from "@/lib/community/auto-reload-cleanliness"
-import { hasPendingWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
 import {
   queuePendingMobileSystemNotificationUnregistration,
@@ -160,7 +159,7 @@ function ScopedQueryProvider({
       if (invalidatePersisted) await communityDb.retireDisk()
     })
     const unregisterProbe = registerAutoReloadCleanlinessProbe(() =>
-      isCommunityAccountCleanForAutoReload(communityDb, hasPendingWorkThreadPromptRestores),
+      isCommunityAccountCleanForAutoReload(communityDb),
     )
     return () => {
       unregisterProbe()

@@ -11,7 +11,7 @@
   - `test/*.test.mjs`: standalone unit test suite (`pnpm --filter @alook/ui-perf-check test`)
 - **`scripts/ui-perf-check/`**: thin Alook adapter & split runtime probes (every file `<= 1,000` lines):
   - `lib.mjs` / `config.mjs` / `run.mjs` / `surface-inventory.mjs`: Alook selectors, manifest rules, boot budgets, and CLI entrypoint
-  - `runtime-probe.mjs` + `probes/{dataset-seeder,shell-and-channel-probes,overlay-and-route-probes,docs-sheet-probe,work-threads-probe,work-threads-stream-probe}.mjs`: Alook Playwright/CDP runtime probes across all **24** declared surfaces
+  - `runtime-probe.mjs` + `probes/{dataset-seeder,shell-and-channel-probes,overlay-and-route-probes,docs-sheet-probe,thread-and-inbox-jump-probes,journey-floor-analyzers}.mjs`: Alook Playwright/CDP runtime probes across all **23** declared surfaces
   - `surface-coverage-manifest.json`: AST interactive surface coverage manifest (`runtimeMapped`, `primitiveWrappers`, shrinking `legacyBacklog` capped at `47`)
   - `regressions/{alook-static-and-budgets,folder-and-profile-probes,runtime-probe,seed-cache}.test.mjs`: Alook-specific config, budget, and runtime probe regression tests
 
@@ -36,7 +36,7 @@ The runner first executes all discovered self-tests (`src/ui-perf-check/test/*.t
 
 ## Declared Runtime Surfaces (24)
 
-`community_shell_cssom`, `channel_message_list`, `channel_switch`, `message_click`, `message_hover`, `composer_typing`, `message_scroll`, `thread_split_panel`, `inbox_popover`, `settings_modal`, `quick_switcher`, `offline_machine_alert`, `server_rail_folder_toggle`, `server_switch`, `dm_switch`, `window_resize`, `sidebar_drag_resize`, `forum_channel`, `docs_sheet`, `member_sidebar`, `member_profile_card`, `home_module_routes`, `work_threads`, `mobile_viewport`.
+`community_shell_cssom`, `channel_message_list`, `channel_switch`, `message_click`, `message_hover`, `composer_typing`, `message_scroll`, `thread_split_panel`, `inbox_popover`, `settings_modal`, `quick_switcher`, `offline_machine_alert`, `server_rail_folder_toggle`, `server_switch`, `dm_switch`, `window_resize`, `sidebar_drag_resize`, `forum_channel`, `docs_sheet`, `member_sidebar`, `member_profile_card`, `home_module_routes`, `mobile_viewport`.
 
 ## What it checks
 

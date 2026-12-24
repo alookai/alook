@@ -111,33 +111,6 @@ export function firstHealthyRuntimeId(options: BotRuntimeOption[]): string {
   return options.find((o) => !o.unhealthy)?.id ?? ""
 }
 
-export function resolveDefaultWorkRuntime(
-  availableRuntimes: readonly string[],
-  bots?: ReadonlyArray<{ runtime?: string | null; isActive?: boolean }> | null,
-): string | null {
-  if (availableRuntimes.length === 0) return null
-  const counts = new Map<string, number>()
-  if (bots && bots.length > 0) {
-    const allowed = new Set(availableRuntimes)
-    for (const bot of bots) {
-      if (bot.isActive === false) continue
-      const rt = bot.runtime?.trim()
-      if (!rt || !allowed.has(rt)) continue
-      counts.set(rt, (counts.get(rt) ?? 0) + 1)
-    }
-  }
-  let bestRuntime = availableRuntimes[0]!
-  let bestCount = 0
-  for (const rt of availableRuntimes) {
-    const count = counts.get(rt) ?? 0
-    if (count > bestCount) {
-      bestCount = count
-      bestRuntime = rt
-    }
-  }
-  return bestRuntime
-}
-
 export function replaceMachines(data: MachinesResponse, machines: MachineSummary[]): MachinesResponse {
   return {
     ...data,

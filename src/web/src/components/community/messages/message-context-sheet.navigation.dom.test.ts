@@ -276,7 +276,7 @@ describe("MessageContextSheet thread navigation", () => {
       const openInTab = vi.fn().mockReturnValue(accepted)
       const bridge = {
         accountId: "viewer_1", openInTab, closeActiveTab: vi.fn(), openNewTab: vi.fn(), reopenClosedTab: vi.fn(),
-        promoteWorkDraftTab: vi.fn(), peekSilentRestoreAnchorSeq: vi.fn(), clearSilentRestoreAnchorSeq: vi.fn(),
+        peekSilentRestoreAnchorSeq: vi.fn(), clearSilentRestoreAnchorSeq: vi.fn(),
       }
       const view = render(React.createElement(DesktopTabsActionsContext, { value: bridge },
         React.createElement(DesktopSlotContext, { value: JSON.stringify(["viewer_1", "focused"]) },
