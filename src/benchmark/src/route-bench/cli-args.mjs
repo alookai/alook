@@ -86,6 +86,19 @@ export function parseRouteList(rawRoutes = 'all') {
   return deduped
 }
 
+export function parseBudgetOverrides(rawBudget) {
+  if (rawBudget === undefined || rawBudget === null) return null
+  if (typeof rawBudget === 'object') return rawBudget
+  if (typeof rawBudget === 'string' && rawBudget.trim()) {
+    try {
+      return JSON.parse(rawBudget)
+    } catch (err) {
+      throw new Error(`Invalid --budget JSON: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  return null
+}
+
 export function validateRouteBenchRunOptions(rawOptions = {}) {
   const scale = rawOptions.scale ?? 'full'
   if (!SCALE_NAMES.includes(scale)) {
@@ -119,18 +132,7 @@ export function validateRouteBenchRunOptions(rawOptions = {}) {
     throw new Error(`Invalid --network-profile "${String(networkProfile)}"; allowed: ${NETWORK_PROFILE_NAMES.join(', ')}`)
   }
   const enforceBudget = rawOptions.enforceBudget === true
-  let budgetOverrides = null
-  if (rawOptions.budget !== undefined && rawOptions.budget !== null) {
-    if (typeof rawOptions.budget === 'object') {
-      budgetOverrides = rawOptions.budget
-    } else if (typeof rawOptions.budget === 'string' && rawOptions.budget.trim()) {
-      try {
-        budgetOverrides = JSON.parse(rawOptions.budget)
-      } catch (err) {
-        throw new Error(`Invalid --budget JSON: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-  }
+  const budgetOverrides = parseBudgetOverrides(rawOptions.budget)
 
   if (rawOptions.cpuProfile === true && rawOptions.noCpuProfile === true) {
     throw new Error('Cannot combine --cpu-profile=true with --no-cpu-profile')

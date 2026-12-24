@@ -1,5 +1,6 @@
 import { createLogger } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
+import { bytesToBase64Url } from "./native-oauth"
 
 const log = createLogger({ service: "api-account-deletion-providers" })
 
@@ -53,14 +54,6 @@ export function resolveAppleAuthConfig(
 
   const [clientId, teamId, keyId, privateKey] = values as [string, string, string, string]
   return { enabled: true, config: { clientId, teamId, keyId, privateKey } }
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = ""
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]!)
-  }
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
 function jsonToBase64Url(value: unknown): string {

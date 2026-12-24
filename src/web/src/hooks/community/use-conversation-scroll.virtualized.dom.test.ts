@@ -109,6 +109,42 @@ function PreviewViewport({ height, expanded = true }: { height: number; expanded
   return React.createElement("div", { ref: attachRoot, tabIndex: 0, style: { height: renderedHeight } })
 }
 
+type MessageListProps = React.ComponentProps<typeof MessageList>
+
+function makeMessageListElement(
+  props: Partial<MessageListProps> & { channelId: string; messages: Msg[] },
+) {
+  return React.createElement(MessageList, {
+    channel: "general",
+    positionDataState: "ready",
+    initialScrollReady: true,
+    onOpenThread: vi.fn(),
+    ...props,
+  })
+}
+
+function renderMessageList(
+  props: Partial<MessageListProps> & { channelId: string; messages: Msg[] },
+) {
+  const view = render(makeMessageListElement(props))
+  resize()
+  return { view, root: view.getByTestId(tid.messageScroller) }
+}
+
+function wheelScrollTo(root: HTMLElement, top: number, deltaY = -400) {
+  fireEvent.wheel(root, { deltaY })
+  act(() => root.scrollTo({ top }))
+  runFrames()
+}
+
+function dispatchScrollTop(root: HTMLElement, top: number, deltaY?: number) {
+  if (deltaY !== undefined) fireEvent.wheel(root, { deltaY })
+  act(() => {
+    root.scrollTop = top
+    root.dispatchEvent(new Event("scroll"))
+  })
+}
+
 describe("MessageList virtualized scroll integration", () => {
   it.each([
     { cause: "tall document", delta: 713, expected: 0 },
@@ -122,19 +158,8 @@ describe("MessageList virtualized scroll integration", () => {
     { cause: "keyboard scroll", delta: 713, expected: 713 },
     { cause: "unmounted preview", delta: 713, expected: 713 },
   ])("uses visible text below clipped HTML only for an idle automatic resize: $cause", ({ cause, delta, expected }) => {
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-preview",
-      channel: "general",
-      messages: makeMessages(50),
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-    const root = view.getByTestId(tid.messageScroller)
-    fireEvent.wheel(root, { deltaY: -400 })
-    act(() => root.scrollTo({ top: 1800 }))
-    runFrames()
+    const { view, root } = renderMessageList({ channelId: "chan-preview", messages: makeMessages(50) })
+    wheelScrollTo(root, 1800)
     const id = firstVisibleMessageId(root)
     const nextId = `m${Number(id.slice(1)) + 1}`
     scrollFixture.bodyHeights.set(id, 320)
@@ -170,18 +195,7 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("windows 250 messages in the DOM with sorted ascending indices and no tail spacer div", () => {
-    const messages = makeMessages(250)
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-window",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const root = view.getByTestId(tid.messageScroller)
+    const { view, root } = renderMessageList({ channelId: "chan-window", messages: makeMessages(250) })
     const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
     expect(rowsEl.style.position).toBe("relative")
     expect(rowsEl).toHaveClass("mt-auto")
@@ -195,10 +209,7 @@ describe("MessageList virtualized scroll integration", () => {
     expect(root.querySelector('[data-msg-id="m0"]')).toBeNull()
 
     // Scroll to the middle and confirm the mounted window moves while staying bounded and sorted.
-    const midTop = Math.floor((root.scrollHeight - root.clientHeight) / 2)
-    fireEvent.wheel(root, { deltaY: -400 })
-    act(() => root.scrollTo({ top: midTop }))
-    runFrames()
+    wheelScrollTo(root, Math.floor((root.scrollHeight - root.clientHeight) / 2))
 
     const midIndices = mountedIndices(root)
     expect(midIndices.length).toBeGreaterThan(0)
@@ -210,17 +221,7 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("bottom-aligns short virtualized lists via mt-auto", () => {
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-short",
-      channel: "general",
-      messages: makeMessages(2),
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const root = view.getByTestId(tid.messageScroller)
+    const { view, root } = renderMessageList({ channelId: "chan-short", messages: makeMessages(2) })
     const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
     expect(root.scrollTop).toBe(0)
     expect(root.scrollHeight).toBe(root.clientHeight)
@@ -233,23 +234,12 @@ describe("MessageList virtualized scroll integration", () => {
 
   it("preserves exact reading anchor across a 30-item prepend in a 250-item list", () => {
     let messages = makeMessages(250, 30)
-    const renderList = () => React.createElement(MessageList, {
-      channelId: "chan-prepend",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      hasMore: true,
-      onOpenThread: vi.fn(),
-    })
+    const renderList = () => makeMessageListElement({ channelId: "chan-prepend", messages, hasMore: true })
     const view = render(renderList())
     resize()
 
     const root = view.getByTestId(tid.messageScroller)
-    const detachedTop = Math.floor((root.scrollHeight - root.clientHeight) * 0.45)
-    fireEvent.wheel(root, { deltaY: -400 })
-    act(() => root.scrollTo({ top: detachedTop }))
-    runFrames()
+    wheelScrollTo(root, Math.floor((root.scrollHeight - root.clientHeight) * 0.45))
 
     expect(scrollState.current!.followingTail).toBe(false)
     const anchorId = firstVisibleMessageId(root)
@@ -268,26 +258,17 @@ describe("MessageList virtualized scroll integration", () => {
   it("never shifts scrollTop when a tall item spanning viewport top grows, but adjusts strictly-above growth via fence", () => {
     scrollFixture.bodyHeights.set("m120", 420)
     const onUserTakeover = vi.fn()
-    const messages = makeMessages(250)
-    const view = render(React.createElement(MessageList, {
+    const { view, root } = renderMessageList({
       channelId: "chan-span",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
+      messages: makeMessages(250),
       onUserTakeover,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
+    })
 
-    const root = view.getByTestId(tid.messageScroller)
     // Jump directly to m120, then scroll down slightly so m120 spans the viewport top edge.
     act(() => scrollState.current!.jumpTo("m120", "auto"))
     resize()
     const m120TopInContent = root.scrollTop + bodyTop(root, "m120") - root.getBoundingClientRect().top
-    fireEvent.wheel(root, { deltaY: -40 })
-    act(() => root.scrollTo({ top: m120TopInContent + 120 }))
-    runFrames()
+    wheelScrollTo(root, m120TopInContent + 120, -40)
 
     const m120Rect = root.querySelector<HTMLElement>('[data-msg-id="m120"]')!.getBoundingClientRect()
     expect(m120Rect.top).toBeLessThan(0)
@@ -322,16 +303,12 @@ describe("MessageList virtualized scroll integration", () => {
     }
     const onScrollTargetConsumed = vi.fn()
     let targetId: string | null = null
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-jump",
-      channel: "general",
       messages,
       scrollToMessageId: targetId,
       onScrollTargetConsumed,
-      positionDataState: "ready",
       targetPositionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
     })
 
     const view = render(renderList())
@@ -358,38 +335,24 @@ describe("MessageList virtualized scroll integration", () => {
 
   it("reports offscreen viewer last message as above or below in a virtualized list without mounting its DOM row", () => {
     const messagesAbove = makeMessages(250).map((m, i) => (i === 20 ? { ...m, authorId: "viewer" } : m))
-    const viewAbove = render(React.createElement(MessageList, {
+    const { view: viewAbove, root: rootAbove } = renderMessageList({
       channelId: "chan-last-above",
-      channel: "general",
       messages: messagesAbove,
       viewerUserId: "viewer",
       positionEntry: {},
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const rootAbove = viewAbove.getByTestId(tid.messageScroller)
+    })
     expect(rootAbove.querySelector('[data-msg-id="m20"]')).toBeNull()
     expect(scrollState.current!.trackedMessageVisibility).toBe("above")
     viewAbove.unmount()
 
     const messagesBelow = makeMessages(250).map((m, i) => (i === 230 ? { ...m, authorId: "viewer" } : m))
-    const viewBelow = render(React.createElement(MessageList, {
+    const { view: viewBelow, root: rootBelow } = renderMessageList({
       channelId: "chan-last-below",
-      channel: "general",
       messages: messagesBelow,
       viewerUserId: "viewer",
       positionEntry: {},
       initialPositionMessageId: "m5",
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const rootBelow = viewBelow.getByTestId(tid.messageScroller)
+    })
     expect(rootBelow.querySelector('[data-msg-id="m230"]')).toBeNull()
     expect(scrollState.current!.trackedMessageVisibility).toBe("below")
     viewBelow.unmount()
@@ -398,10 +361,12 @@ describe("MessageList virtualized scroll integration", () => {
   it("shows Jump to my last message only when viewer's latest message is outside the viewport and hides after click", () => {
     const renderWithRail = (channelId: string, messages: Msg[], initialPositionMessageId?: string) => React.createElement(
       ConversationFooterSlotProvider, { reserveAccessorySlot: true },
-      React.createElement(MessageList, {
-        channelId, channel: "general", messages, viewerUserId: "viewer", positionEntry: {},
+      makeMessageListElement({
+        channelId,
+        messages,
+        viewerUserId: "viewer",
+        positionEntry: {},
         initialPositionMessageId,
-        positionDataState: "ready", initialScrollReady: true, onOpenThread: vi.fn(),
       }),
       React.createElement(ConversationFooterShell, null, React.createElement("div", null, "composer")),
     )
@@ -458,15 +423,7 @@ describe("MessageList virtualized scroll integration", () => {
       createdAt: new Date(1_700_000_999_000).toISOString(),
     }
     let messages = [...base, optimistic]
-    const renderList = () => React.createElement(MessageList, {
-      channelId: "chan-opt",
-      channel: "general",
-      viewerUserId: "me",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    })
+    const renderList = () => makeMessageListElement({ channelId: "chan-opt", viewerUserId: "me", messages })
 
     const view = render(renderList())
     resize()
@@ -474,10 +431,7 @@ describe("MessageList virtualized scroll integration", () => {
     const beforeWrapper = root.querySelector<HTMLElement>('[data-msg-id="temp-1"]')!.closest("[data-index]")!
     const beforeScrollTop = root.scrollTop
 
-    messages = [
-      ...base,
-      { ...optimistic, id: "srv-61", seq: 61 },
-    ]
+    messages = [...base, { ...optimistic, id: "srv-61", seq: 61 }]
     view.rerender(renderList())
     resize()
 
@@ -489,19 +443,12 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("keeps a message row pinned in rangeExtractor during active text selection when scrolled offscreen", () => {
-    const messages = makeMessages(250)
-    const view = render(React.createElement(MessageList, {
+    const { view, root } = renderMessageList({
       channelId: "chan-select-pin",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
+      messages: makeMessages(250),
       onQuote: vi.fn(),
-      onOpenThread: vi.fn(),
-    }))
-    resize()
+    })
 
-    const root = view.getByTestId(tid.messageScroller)
     const targetBody = root.querySelector<HTMLElement>('[data-msg-id="m248"]')!
     const textNode = targetBody.querySelector('[data-mock-row="m248"]')!.firstChild!
     expect(textNode).not.toBeNull()
@@ -520,9 +467,7 @@ describe("MessageList virtualized scroll integration", () => {
     fireEvent.pointerUp(window)
 
     // Scroll all the way to the top so m248 is ~240 rows away from the viewport.
-    fireEvent.wheel(root, { deltaY: -1000 })
-    act(() => root.scrollTo({ top: 0 }))
-    runFrames()
+    wheelScrollTo(root, 0, -1000)
 
     expect(root.querySelector('[data-msg-id="m0"]')).not.toBeNull()
     expect(root.querySelector('[data-msg-id="m248"]')).not.toBeNull()
@@ -540,24 +485,10 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("preserves exact 40px tailOffsetPx when viewport grows and newly exposed overscan rows resize", () => {
-    const messages = makeMessages(80)
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-tail-40",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
+    const { view, root } = renderMessageList({ channelId: "chan-tail-40", messages: makeMessages(80) })
 
-    const root = view.getByTestId(tid.messageScroller)
     // Rest exactly 40px above the tail (inside the 40px tail band, still following).
-    const maxBefore = root.scrollHeight - root.clientHeight
-    act(() => {
-      root.scrollTop = maxBefore - 40
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, root.scrollHeight - root.clientHeight - 40)
     runFrames()
     expect(scrollState.current!.followingTail).toBe(true)
     expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBe(40)
@@ -587,19 +518,15 @@ describe("MessageList virtualized scroll integration", () => {
       completed: fillCompleted,
     }))
 
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-retired-fill",
-      channel: "general",
       messages,
       messageWindow,
       messageNeighborhood: { page: messageWindow, older: true, newer: false },
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: true,
       onFillHistory,
       onLoadOlder,
       onReadingMessage,
-      onOpenThread: vi.fn(),
     })
 
     const view = render(renderList())
@@ -650,15 +577,11 @@ describe("MessageList virtualized scroll integration", () => {
       scrollFixture.bodyHeights.set(`m${i}`, 20)
     }
     let fetchingOlder = true
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-prepend-short",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: true,
       isFetchingOlder: fetchingOlder,
-      onOpenThread: vi.fn(),
     })
 
     const view = render(renderList())
@@ -716,19 +639,12 @@ describe("MessageList virtualized scroll integration", () => {
       scrollFixture.bodyHeights.set(`m${i}`, 110 + (i % 4) * 35)
     }
 
-    const view = render(React.createElement(MessageList, {
+    const { view, root } = renderMessageList({
       channelId: "chan-resize-overlap",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: false,
       historyStartKnown: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const root = view.getByTestId(tid.messageScroller)
+    })
     expectMountedRowsNonOverlapping(root, 12)
 
     // Narrow 900 -> 820px WITHOUT changing row heights (row ResizeObserver stays silent):
@@ -772,17 +688,12 @@ describe("MessageList virtualized scroll integration", () => {
       return this.getAttribute("data-testid") === tid.messageScroller ? scrollFixture.height : this.clientHeight
     })
 
-    const view = render(React.createElement(MessageList, {
+    const { view, root } = renderMessageList({
       channelId: "chan-hidden-restore",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: false,
       historyStartKnown: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
+    })
 
     // While hidden (0px), estimate fallbacks must NOT be written into heightCache.
     expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBeUndefined()
@@ -796,7 +707,6 @@ describe("MessageList virtualized scroll integration", () => {
     scrollFixture.height = 760
     resize()
 
-    const root = view.getByTestId(tid.messageScroller)
     const revealedRows = expectMountedRowsNonOverlapping(root, 7)
     expect(revealedRows[0]!.rect.height).toBe(240)
     expect(revealedRows[1]!.rect.top).toBeGreaterThanOrEqual(revealedRows[0]!.rect.bottom - 1)
@@ -825,21 +735,8 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("positions virtual rows via style.top without translate3d so sticky descendants compute against scrolled layout bounds", () => {
-    const messages = makeMessages(80)
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-position-mode",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const root = view.getByTestId(tid.messageScroller)
-    fireEvent.wheel(root, { deltaY: -400 })
-    act(() => root.scrollTo({ top: 1200 }))
-    runFrames()
+    const { view, root } = renderMessageList({ channelId: "chan-position-mode", messages: makeMessages(80) })
+    wheelScrollTo(root, 1200)
 
     expect(root.scrollTop).toBeGreaterThan(500)
     const mountedRows = Array.from(root.querySelectorAll<HTMLElement>(".message-virtual-row"))
@@ -863,32 +760,21 @@ describe("MessageList virtualized scroll integration", () => {
     }
     const onReadingMessage = vi.fn()
     let messages = makeMessages(250)
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-fast-desktop-scroll",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       onReadingMessage,
-      onOpenThread: vi.fn(),
     })
     const view = render(renderList())
     resize()
 
     const root = view.getByTestId(tid.messageScroller)
     // Detach near tail so detached anchor settles near m247.
-    fireEvent.wheel(root, { deltaY: -200 })
-    act(() => root.scrollTo({ top: root.scrollTop - 200 }))
-    runFrames()
+    wheelScrollTo(root, root.scrollTop - 200, -200)
     onReadingMessage.mockClear()
 
     // Fast desktop wheel scroll upward across dozens of messages.
-    const intendedTop = Math.max(0, root.scrollTop - 5000)
-    fireEvent.wheel(root, { deltaY: -1200 })
-    act(() => {
-      root.scrollTop = intendedTop
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollTop - 5000), -1200)
     const msgAfterScroll = messageAtViewportTop(root)
     const msgTopAfterScroll = bodyTop(root, msgAfterScroll)
 
@@ -896,12 +782,7 @@ describe("MessageList virtualized scroll integration", () => {
     expect(firstVisibleMessageId(root)).toBe(msgAfterScroll)
     expect(Math.abs(bodyTop(root, msgAfterScroll) - msgTopAfterScroll)).toBeLessThanOrEqual(1)
 
-    const nextIntendedTop = Math.max(0, root.scrollTop - 3000)
-    fireEvent.wheel(root, { deltaY: -900 })
-    act(() => {
-      root.scrollTop = nextIntendedTop
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollTop - 3000), -900)
     const topAfterSecondScroll = root.scrollTop
     const msgAfterSecondScroll = messageAtViewportTop(root)
     const msgTopAfterSecondScroll = bodyTop(root, msgAfterSecondScroll)
@@ -920,30 +801,18 @@ describe("MessageList virtualized scroll integration", () => {
       scrollFixture.bodyHeights.set(`m${i}`, 180)
     }
     let messages = makeMessages(250, 30)
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-scroll-prepend-race",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: true,
-      onOpenThread: vi.fn(),
     })
     const view = render(renderList())
     resize()
 
     const root = view.getByTestId(tid.messageScroller)
-    const midTop = Math.floor((root.scrollHeight - root.clientHeight) * 0.4)
-    fireEvent.wheel(root, { deltaY: -400 })
-    act(() => root.scrollTo({ top: midTop }))
-    runFrames()
+    wheelScrollTo(root, Math.floor((root.scrollHeight - root.clientHeight) * 0.4))
 
-    const intendedTop = Math.max(0, root.scrollTop - 3000)
-    fireEvent.wheel(root, { deltaY: -1000 })
-    act(() => {
-      root.scrollTop = intendedTop
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollTop - 3000), -1000)
     const scrolledToId = messageAtViewportTop(root)
     const scrolledToTop = bodyTop(root, scrolledToId)
 
@@ -964,26 +833,17 @@ describe("MessageList virtualized scroll integration", () => {
     const messages = makeMessages(50)
     let hasMore = true
     let historyStartKnown = false
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-scroll-leading-reveal-race",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore,
       historyStartKnown,
-      onOpenThread: vi.fn(),
     })
     const view = render(renderList())
     resize()
 
     const root = view.getByTestId(tid.messageScroller)
-    const intendedTop = Math.max(0, root.scrollTop - 240)
-    fireEvent.wheel(root, { deltaY: -240 })
-    act(() => {
-      root.scrollTop = intendedTop
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollTop - 240), -240)
     const scrolledToId = messageAtViewportTop(root)
     const scrolledToTop = bodyTop(root, scrolledToId)
 
@@ -1002,14 +862,7 @@ describe("MessageList virtualized scroll integration", () => {
       scrollFixture.bodyHeights.set(`m${i}`, 100)
     }
     let messages = makeMessages(250)
-    const renderList = () => React.createElement(MessageList, {
-      channelId: "chan-lagging-virtualizer-offset",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    })
+    const renderList = () => makeMessageListElement({ channelId: "chan-lagging-virtualizer-offset", messages })
     const view = render(renderList())
     resize()
 
@@ -1051,18 +904,7 @@ describe("MessageList virtualized scroll integration", () => {
     for (let i = 0; i < 80; i += 1) {
       scrollFixture.bodyHeights.set(`m${i}`, 180 + (i % 5) * 35)
     }
-    const messages = makeMessages(80)
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-following-upward-jump",
-      channel: "general",
-      messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-
-    const root = view.getByTestId(tid.messageScroller)
+    const { view, root } = renderMessageList({ channelId: "chan-following-upward-jump", messages: makeMessages(80) })
     expect(scrollState.current!.followingTail).toBe(true)
     expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBeLessThanOrEqual(1)
 
@@ -1081,14 +923,10 @@ describe("MessageList virtualized scroll integration", () => {
 
   it("skips redundant syncLayout DOM reads on unchanged following rerenders and isolates embedded height scopes", () => {
     const messages = makeMessages(40)
-    const renderList = (embedded = false, extraMessages = messages) => React.createElement(MessageList, {
+    const renderList = (embedded = false, extraMessages = messages) => makeMessageListElement({
       channelId: "chan-sync-noop",
-      channel: "general",
       viewerUserId: "u1",
       messages: extraMessages,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
       embedded,
     })
 
@@ -1154,7 +992,7 @@ describe("MessageList virtualized scroll integration", () => {
       completed: fillCompleted,
     }))
 
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-retired-short",
       channel: "short-hero",
       messages,
@@ -1166,13 +1004,10 @@ describe("MessageList virtualized scroll integration", () => {
         olderCursor: hasMore ? "cursor-older" : null,
         newerCursor: null,
       },
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore,
       historyStartKnown,
       onFillHistory: fillAvailable ? onFillHistory : undefined,
       onLoadOlder,
-      onOpenThread: vi.fn(),
     })
 
     const view = render(renderList())
@@ -1201,10 +1036,7 @@ describe("MessageList virtualized scroll integration", () => {
     const messages = makeMessages(30, 1)
     // Make m25 very tall (700px > 500px viewport) so at physical bottom the viewport top rests on m25 while m29 sits at bottom.
     scrollFixture.bodyHeights.set("m25", 700)
-    scrollFixture.bodyHeights.set("m26", 40)
-    scrollFixture.bodyHeights.set("m27", 40)
-    scrollFixture.bodyHeights.set("m28", 40)
-    scrollFixture.bodyHeights.set("m29", 40)
+    for (const id of ["m26", "m27", "m28", "m29"]) scrollFixture.bodyHeights.set(id, 40)
 
     const onReadingRange = vi.fn()
     const onLoadNewer = vi.fn(() => ({
@@ -1212,9 +1044,8 @@ describe("MessageList virtualized scroll integration", () => {
       completed: new Promise<never>(() => {}),
     }))
     const windowObj = { id: "evicted-window" }
-    const view = render(React.createElement(MessageList, {
+    const { view, root } = renderMessageList({
       channelId: "chan-tall-bottom-newer",
-      channel: "general",
       messages,
       messageWindow: windowObj,
       initialPositionMessageId: "m1",
@@ -1225,31 +1056,19 @@ describe("MessageList virtualized scroll integration", () => {
         olderCursor: null,
         newerCursor: "newer-cursor-1",
       },
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: false,
       hasMoreNewer: true,
       onLoadNewer,
       onReadingRange,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-    const root = view.getByTestId(tid.messageScroller)
+    })
     // Mounted near top (m1), far from bottom -> newer has not triggered yet.
     expect(onLoadNewer).not.toHaveBeenCalled()
     onReadingRange.mockClear()
 
-    act(() => {
-      fireEvent.wheel(root, { deltaY: 4000 })
-      root.scrollTop = root.scrollHeight - root.clientHeight
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, root.scrollHeight - root.clientHeight, 4000)
     runFrames()
     // Re-settle at physical bottom once the tall m25 row mounts and expands scrollHeight.
-    act(() => {
-      root.scrollTop = root.scrollHeight - root.clientHeight
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, root.scrollHeight - root.clientHeight)
     runFrames()
 
     expect(onLoadNewer).toHaveBeenCalledTimes(1)
@@ -1259,14 +1078,10 @@ describe("MessageList virtualized scroll integration", () => {
 
   it("updates detached belowCount on pure tail append via virtualizer fast-path without forced root getBoundingClientRect", () => {
     let messages = makeMessages(60, 1)
-    const renderList = () => React.createElement(MessageList, {
+    const renderList = () => makeMessageListElement({
       channelId: "chan-detached-tail-fastpath",
-      channel: "general",
       messages,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: false,
-      onOpenThread: vi.fn(),
     })
 
     const view = render(renderList())
@@ -1274,11 +1089,7 @@ describe("MessageList virtualized scroll integration", () => {
     const root = view.getByTestId(tid.messageScroller)
 
     // Detach mid-list and allow scroll bookkeeping to settle.
-    act(() => {
-      fireEvent.wheel(root, { deltaY: -800 })
-      root.scrollTop = Math.max(0, Math.floor((root.scrollHeight - root.clientHeight) / 2))
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, Math.floor((root.scrollHeight - root.clientHeight) / 2)), -800)
     runFrames()
     expect(scrollState.current!.followingTail).toBe(false)
     const beforeCount = scrollState.current!.belowCount
@@ -1343,22 +1154,27 @@ describe("MessageList virtualized scroll integration", () => {
       })),
     ]
 
-    const view = render(React.createElement(MessageList, {
+    const makeFoldList = (overrides: Partial<MessageListProps> = {}) => makeMessageListElement({
       channelId: "chan-fold-anchor-stability",
-      channel: "general",
       messages,
       viewerUserId: "human-gus",
       foldMessageChains: true,
-      positionDataState: "ready",
-      initialScrollReady: true,
       hasMore: false,
       historyStartKnown: true,
-      onOpenThread: vi.fn(),
-    }))
+      ...overrides,
+    })
+
+    const view = render(makeFoldList())
     resize()
     const root = view.getByTestId(tid.messageScroller)
     const getFoldRow = (groupId: string) =>
       root.querySelector<HTMLElement>(`[data-message-row-key="message-chain-fold:${groupId}"]`)
+    const clickFold = (row: HTMLElement) => {
+      act(() => {
+        fireEvent.click(row.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+      })
+      runFrames()
+    }
     const viewportOffsetOf = (el: HTMLElement) => el.getBoundingClientRect().top - root.getBoundingClientRect().top
 
     // 1. Start in following mode at bottom -> click Chain B fold pill to expand.
@@ -1367,51 +1183,33 @@ describe("MessageList virtualized scroll integration", () => {
     const foldBBeforeExpand = getFoldRow("b1")!
     expect(foldBBeforeExpand).not.toBeNull()
     const foldBOffsetBeforeExpand = viewportOffsetOf(foldBBeforeExpand)
-    const foldBButton = foldBBeforeExpand.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!
 
-    act(() => { fireEvent.click(foldBButton) })
-    runFrames()
+    clickFold(foldBBeforeExpand)
     const foldBAfterExpand = getFoldRow("b1")!
     expect(Math.abs(viewportOffsetOf(foldBAfterExpand) - foldBOffsetBeforeExpand)).toBeLessThanOrEqual(1)
     expect(scrollState.current!.followingTail).toBe(false)
 
     // Collapsing Chain B back returns smoothly to tail and re-attaches following mode.
-    act(() => {
-      fireEvent.click(foldBAfterExpand.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
-    })
-    runFrames()
+    clickFold(foldBAfterExpand)
     expect(scrollState.current!.followingTail).toBe(true)
 
     // 2. Scroll up to top (detached), expand Chain A (above), then scroll down to Chain B
     // and click Chain B -> single-open accordion collapses Chain A above while expanding Chain B!
     // Chain B's clicked pill MUST stay pixel-locked (0px drift)!
-    act(() => {
-      fireEvent.wheel(root, { deltaY: -2000 })
-      root.scrollTop = 0
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, 0, -2000)
     runFrames()
     const foldA = getFoldRow("a1")!
     expect(foldA).not.toBeNull()
-    act(() => {
-      fireEvent.click(foldA.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
-    })
-    runFrames()
+    clickFold(foldA)
 
     // Scroll down so Chain B's fold pill sits near the top of the viewport (detached, Chain A above is open).
-    act(() => {
-      root.scrollTop = Math.max(0, root.scrollHeight - root.clientHeight - 160)
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollHeight - root.clientHeight - 160))
     runFrames()
     const foldBDetachedBefore = getFoldRow("b1")!
     expect(foldBDetachedBefore).not.toBeNull()
     const foldBDetachedOffset = viewportOffsetOf(foldBDetachedBefore)
 
-    act(() => {
-      fireEvent.click(foldBDetachedBefore.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
-    })
-    runFrames()
+    clickFold(foldBDetachedBefore)
     const foldBDetachedAfter = getFoldRow("b1")!
     expect(Math.abs(viewportOffsetOf(foldBDetachedAfter) - foldBDetachedOffset)).toBeLessThanOrEqual(1)
 
@@ -1423,36 +1221,28 @@ describe("MessageList virtualized scroll integration", () => {
     // Collapse Chain B first if still expanded, then re-expand from followingTail.
     const ensureCollapsedB = getFoldRow("b1")!
     if (ensureCollapsedB.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!.getAttribute("aria-expanded") === "true") {
-      act(() => { fireEvent.click(ensureCollapsedB.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
-      runFrames()
+      clickFold(ensureCollapsedB)
     }
     expect(scrollState.current!.followingTail).toBe(true)
-    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
-    runFrames()
+    clickFold(getFoldRow("b1")!)
     expect(scrollState.current!.followingTail).toBe(false)
     // Simulate native scrollbar drag upward (delta < -0.5 with no wheel/keydown/touch).
-    act(() => {
-      root.scrollTop = Math.max(0, root.scrollTop - 10)
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollTop - 10))
     runFrames()
     // Collapse Chain B back -> even near tail, reattachFoldRowKey was cleared so followingTail stays false.
-    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
-    runFrames()
+    clickFold(getFoldRow("b1")!)
     expect(scrollState.current!.followingTail).toBe(false)
 
     // 4. P2-1(b): Expanding Fold B from following, then switching accordion to Fold A clears reattachFoldRowKey!
     act(() => { scrollState.current!.scrollToBottom() })
     runFrames()
     expect(scrollState.current!.followingTail).toBe(true)
-    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
-    runFrames()
+    clickFold(getFoldRow("b1")!)
     expect(scrollState.current!.followingTail).toBe(false)
     // Pin a different fold row key (simulating accordion switch without an upward scroll in between).
     act(() => { scrollState.current!.pinFoldRowAnchor("message-chain-fold:a1") })
     // Collapse Chain B back -> reattachFoldRowKey was cleared by switching to a1, so followingTail stays false.
-    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
-    runFrames()
+    clickFold(getFoldRow("b1")!)
     expect(scrollState.current!.followingTail).toBe(false)
 
     // 5. Alli P2: getPrependPinKey returns null for leading-chain fold transitions (not treated as older-page prepend).
@@ -1473,10 +1263,7 @@ describe("MessageList virtualized scroll integration", () => {
     ).toBeNull()
 
     // 6. Initial-estimate resolution on a fold-straddling item adjusts scrollTop, whereas already-measured fold-straddling resizes do not.
-    act(() => {
-      root.scrollTop = Math.max(0, root.scrollTop - 40)
-      root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollTop(root, Math.max(0, root.scrollTop - 40))
     runFrames()
     const straddling = { index: 1, key: "msg:id:straddle", start: root.scrollTop - 120, end: root.scrollTop + 60, size: 180, lane: 0 }
     expect(scrollState.current!.scrollBridgeControl.shouldAdjustScrollPositionOnItemSizeChange(straddling, -66, root.scrollTop, false)).toBe(false)
@@ -1489,32 +1276,10 @@ describe("MessageList virtualized scroll integration", () => {
       { id: "pre-2", type: "chat", seq: 0, authorId: "human-gus", authorName: "Gus", content: "Older 2", createdAt: at(-10) },
       ...messages.filter((m) => m.id !== anchorToDrop),
     ]
-    view.rerender(React.createElement(MessageList, {
-      channelId: "chan-fold-anchor-stability",
-      channel: "general",
-      messages: prependedWithDrop,
-      viewerUserId: "human-gus",
-      foldMessageChains: true,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      hasMore: false,
-      historyStartKnown: true,
-      onOpenThread: vi.fn(),
-    }))
+    view.rerender(makeFoldList({ messages: prependedWithDrop }))
     expect(root.scrollTop).toBeGreaterThan(beforeDropTop)
 
-    view.rerender(React.createElement(MessageList, {
-      channelId: "chan-fold-anchor-stability-2",
-      channel: "other",
-      messages,
-      viewerUserId: "human-gus",
-      foldMessageChains: true,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      hasMore: false,
-      historyStartKnown: true,
-      onOpenThread: vi.fn(),
-    }))
+    view.rerender(makeFoldList({ channelId: "chan-fold-anchor-stability-2", channel: "other" }))
     runFrames()
     expect(scrollState.current!.followingTail).toBe(true)
 
@@ -1532,17 +1297,9 @@ describe("MessageList virtualized scroll integration", () => {
     })
     try {
       const onScrollTargetCancelled = vi.fn()
-      view.rerender(React.createElement(MessageList, {
+      view.rerender(makeFoldList({
         channelId: "chan-fold-anchor-stability-2",
         channel: "other",
-        messages,
-        viewerUserId: "human-gus",
-        foldMessageChains: true,
-        positionDataState: "ready",
-        initialScrollReady: true,
-        hasMore: false,
-        historyStartKnown: true,
-        onOpenThread: vi.fn(),
         onScrollTargetCancelled,
       }))
       runFrames()
@@ -1553,10 +1310,7 @@ describe("MessageList virtualized scroll integration", () => {
       const foldDuringJump = getFoldRow("b1")!
       expect(foldDuringJump).not.toBeNull()
       const offsetDuringJump = viewportOffsetOf(foldDuringJump)
-      act(() => {
-        fireEvent.click(foldDuringJump.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
-      })
-      runFrames()
+      clickFold(foldDuringJump)
       const foldAfterJumpCancel = getFoldRow("b1")!
       expect(Math.abs(viewportOffsetOf(foldAfterJumpCancel) - offsetDuringJump)).toBeLessThanOrEqual(1)
       expect(scrollToCalls.some((call) => call.behavior === "instant")).toBe(true)
@@ -1566,26 +1320,15 @@ describe("MessageList virtualized scroll integration", () => {
       // Also verify clicking a fold pill during a channel-switch scrollToMessageId jump (before readReady settles)
       // cancels the target intent and unlocks readPositionReady instead of wedging it at false.
       scrollToCalls.length = 0
-      view.rerender(React.createElement(MessageList, {
+      view.rerender(makeFoldList({
         channelId: "chan-fold-anchor-stability-3",
         channel: "third",
-        messages,
-        viewerUserId: "human-gus",
-        foldMessageChains: true,
-        positionDataState: "ready",
-        initialScrollReady: true,
-        hasMore: false,
-        historyStartKnown: true,
         scrollToMessageId: "h1",
-        onOpenThread: vi.fn(),
         onScrollTargetCancelled,
       }))
       const foldDuringTargetJump = getFoldRow("b1") ?? getFoldRow("a1")
       expect(foldDuringTargetJump).not.toBeNull()
-      act(() => {
-        fireEvent.click(foldDuringTargetJump!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
-      })
-      runFrames()
+      clickFold(foldDuringTargetJump!)
       expect(scrollState.current!.readPositionReady).toBe(true)
       expect(scrollState.current!.followingTail).toBe(false)
     } finally {

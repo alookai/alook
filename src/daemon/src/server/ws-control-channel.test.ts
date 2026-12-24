@@ -4,19 +4,59 @@ import type { HostReady, AgentSessionReport, HostCommand } from "./contract";
 import { HostRuntimeModelsFrameSchema } from "@alook/shared";
 import { FakeSocket, stubLogger } from "../test-utils/daemon-test-harness.js";
 
-function makeChannel(overrides: Partial<ConstructorParameters<typeof WsControlChannel>[0]> = {}) {
+const EMPTY_RESYNC = () => ({
+  ready: { runtimeReport: [], runningAgents: [] },
+  sessions: [],
+  activities: [],
+});
+
+function makeChannel(
+  overrides: Partial<ConstructorParameters<typeof WsControlChannel>[0]> & {
+    terminateEmitsClose?: boolean;
+  } = {},
+) {
+  const { terminateEmitsClose, ...channelOverrides } = overrides;
   const sockets: FakeSocket[] = [];
   const ch = new WsControlChannel({
     url: "ws://test",
     webSocketFactory: () => {
       const s = new FakeSocket();
+      if (terminateEmitsClose) {
+        const origTerminate = s.terminate.bind(s);
+        s.terminate = () => {
+          origTerminate();
+          s.emit("close", 1006, "terminated");
+        };
+      }
       sockets.push(s);
       return s;
     },
     reconnect: { baseMs: 1, maxMs: 1 },
-    ...overrides,
+    ...channelOverrides,
   });
   return { ch, sockets };
+}
+
+function openChannel(
+  overrides: Parameters<typeof makeChannel>[0] = {},
+  resync: Parameters<WsControlChannel["onResync"]>[0] = EMPTY_RESYNC,
+) {
+  const { ch, sockets } = makeChannel(overrides);
+  ch.onResync(resync);
+  ch.connect();
+  sockets[0]!.emit("open");
+  return { ch, sockets, ws: sockets[0]! };
+}
+
+function emitJson(ws: FakeSocket, payload: unknown) {
+  ws.emit("message", JSON.stringify(payload));
+}
+
+function makeHttpHandshake(statusCode: number) {
+  return {
+    req: { destroy: vi.fn() },
+    res: { statusCode, resume: vi.fn(), destroy: vi.fn() },
+  };
 }
 
 describe("WsControlChannel — resync on (re)connect", () => {
@@ -293,25 +333,14 @@ describe("WsControlChannel — reconnect ownership", () => {
 
 describe("WsControlChannel — auth rejection", () => {
   it("stops reconnecting when server sends AUTH_REJECTED", async () => {
-    const sockets: FakeSocket[] = [];
     let authRejectedCalled = false;
-    const ch = new WsControlChannel({
-      url: "ws://test",
-      webSocketFactory: () => {
-        const s = new FakeSocket();
-        sockets.push(s);
-        return s;
-      },
-      reconnect: { baseMs: 1, maxMs: 1 },
+    const { ch, sockets, ws } = openChannel({
       onAuthRejected: () => { authRejectedCalled = true; },
     });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
 
-    ch.connect();
-    sockets[0].emit("open");
     // Server sends auth rejection frame then closes
-    sockets[0].emit("message", JSON.stringify({ type: "error", code: "AUTH_REJECTED" }));
-    sockets[0].emit("close");
+    emitJson(ws, { type: "error", code: "AUTH_REJECTED" });
+    ws.emit("close");
 
     await new Promise((r) => setTimeout(r, 20));
     // Should NOT have reconnected — only 1 socket total
@@ -321,21 +350,8 @@ describe("WsControlChannel — auth rejection", () => {
   });
 
   it("does reconnect on normal close (no auth rejection)", async () => {
-    const sockets: FakeSocket[] = [];
-    const ch = new WsControlChannel({
-      url: "ws://test",
-      webSocketFactory: () => {
-        const s = new FakeSocket();
-        sockets.push(s);
-        return s;
-      },
-      reconnect: { baseMs: 1, maxMs: 1 },
-    });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-
-    ch.connect();
-    sockets[0].emit("open");
-    sockets[0].emit("close");
+    const { ch, sockets, ws } = openChannel();
+    ws.emit("close");
 
     await new Promise((r) => setTimeout(r, 20));
     // Should have reconnected — 2 sockets
@@ -358,7 +374,6 @@ describe("WsControlChannel — ready frame", () => {
     ch.close();
   });
   it("round-trips runtimeReport on the ready frame", async () => {
-    const { ch, sockets } = makeChannel();
     const ready: HostReady = {
       runtimeReport: [{
         id: "claude",
@@ -370,11 +385,8 @@ describe("WsControlChannel — ready frame", () => {
       }],
       runningAgents: [],
     };
-    ch.onResync(() => ({ ready, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-    const frames = sockets[0].frames();
-    expect(frames[0]).toMatchObject({
+    const { ws } = openChannel({}, () => ({ ready, sessions: [], activities: [] }));
+    expect(ws.frames()[0]).toMatchObject({
       type: "ready",
       runtimeReport: [{
         id: "claude",
@@ -390,12 +402,9 @@ describe("WsControlChannel — ready frame", () => {
 
 describe("WsControlChannel — wake/stop acks", () => {
   it("sends agent_wake_ack when open", async () => {
-    const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
+    const { ch, ws } = openChannel();
     await ch.reportWakeAck({ agentId: "a1", launchId: "l1", status: "ok" });
-    expect(sockets[0].frames().some((f) => f.type === "agent_wake_ack" && f.launchId === "l1")).toBe(true);
+    expect(ws.frames().some((f) => f.type === "agent_wake_ack" && f.launchId === "l1")).toBe(true);
   });
 
   it("drops (does not throw, does not send) an ack issued before the socket is open", async () => {
@@ -404,7 +413,7 @@ describe("WsControlChannel — wake/stop acks", () => {
     // is nothing to buffer for. A dropped ack while offline is fine: the
     // server never addressed this wake attempt on this connection anyway.
     const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+    ch.onResync(EMPTY_RESYNC);
     ch.connect();
     await ch.reportWakeAck({ agentId: "a1", launchId: "l_early", status: "ok" });
     expect(sockets[0].frames().some((f) => f.type === "agent_wake_ack")).toBe(false);
@@ -431,17 +440,14 @@ describe("WsControlChannel — agent activity reports", () => {
     ch.close();
   });
   it("sends agent_activity when open", async () => {
-    const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
+    const { ch, ws } = openChannel();
     await ch.reportAgentActivity({ agentId: "a1", state: "running" });
-    expect(sockets[0].frames().some((f) => f.type === "agent_activity" && f.agentId === "a1" && f.state === "running")).toBe(true);
+    expect(ws.frames().some((f) => f.type === "agent_activity" && f.agentId === "a1" && f.state === "running")).toBe(true);
   });
 
   it("no-ops (does not throw) when the socket isn't open", async () => {
     const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+    ch.onResync(EMPTY_RESYNC);
     ch.connect();
     await expect(ch.reportAgentActivity({ agentId: "a1", state: "idle" })).resolves.toBeUndefined();
     expect(sockets[0].frames().some((f) => f.type === "agent_activity")).toBe(false);
@@ -450,16 +456,13 @@ describe("WsControlChannel — agent activity reports", () => {
 
 describe("WsControlChannel — bot audit event reports", () => {
   it("sends a well-formed bot_audit_event frame when open", async () => {
-    const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
+    const { ch, ws } = openChannel();
     await ch.reportBotAuditEvent({
       type: "bot_audit_event",
       agentId: "bot_1",
       event: { kind: "cli_invocation", payload: { subcommand: "send" } },
     });
-    const frame = sockets[0].frames().find((f) => f.type === "bot_audit_event");
+    const frame = ws.frames().find((f) => f.type === "bot_audit_event");
     expect(frame).toBeDefined();
     expect(frame.agentId).toBe("bot_1");
     expect(frame.event).toEqual({ kind: "cli_invocation", payload: { subcommand: "send" } });
@@ -467,7 +470,7 @@ describe("WsControlChannel — bot audit event reports", () => {
 
   it("no-ops when the socket isn't open", async () => {
     const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+    ch.onResync(EMPTY_RESYNC);
     ch.connect();
     await expect(
       ch.reportBotAuditEvent({
@@ -481,7 +484,7 @@ describe("WsControlChannel — bot audit event reports", () => {
 
   it("replays a disconnected idle reset and clears it only after the server ack", async () => {
     const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
+    ch.onResync(EMPTY_RESYNC);
     ch.connect();
 
     await ch.reportBotAuditEvent({
@@ -505,10 +508,7 @@ describe("WsControlChannel — bot audit event reports", () => {
     });
     expect(first.eventId).toBe("bae_disconnected");
 
-    sockets[0].emit("message", JSON.stringify({
-      type: "bot_audit_event_ack",
-      eventId: first.eventId,
-    }));
+    emitJson(sockets[0], { type: "bot_audit_event_ack", eventId: first.eventId });
     sockets[0].emit("close");
     await new Promise((r) => setTimeout(r, 10));
     sockets[1].emit("open");
@@ -516,11 +516,7 @@ describe("WsControlChannel — bot audit event reports", () => {
   });
 
   it("retries the same idle-reset event id when the socket drops before ack", async () => {
-    const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-
+    const { ch, sockets, ws } = openChannel();
     await ch.reportBotAuditEvent({
       type: "bot_audit_event",
       eventId: "bae_before_ack",
@@ -528,9 +524,9 @@ describe("WsControlChannel — bot audit event reports", () => {
       agentId: "bot_1",
       event: { kind: "session_reset", payload: { trigger: "idle_timeout" } },
     });
-    const first = sockets[0].frames().find((f) => f.type === "bot_audit_event");
+    const first = ws.frames().find((f) => f.type === "bot_audit_event");
 
-    sockets[0].emit("close");
+    ws.emit("close");
     await new Promise((r) => setTimeout(r, 10));
     sockets[1].emit("open");
     const replay = sockets[1].frames().find((f) => f.type === "bot_audit_event");
@@ -541,10 +537,7 @@ describe("WsControlChannel — bot audit event reports", () => {
     vi.useFakeTimers();
     try {
       const onBotAuditEventAck = vi.fn(() => true);
-      const { ch, sockets } = makeChannel({ auditAckRetryMs: 100, onBotAuditEventAck });
-      ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
-      ch.connect();
-      sockets[0].emit("open");
+      const { ch, ws } = openChannel({ auditAckRetryMs: 100, onBotAuditEventAck });
       await ch.reportBotAuditEvent({
         type: "bot_audit_event",
         eventId: "bae_no_ack",
@@ -553,17 +546,14 @@ describe("WsControlChannel — bot audit event reports", () => {
         event: { kind: "session_reset", payload: { trigger: "idle_timeout" } },
       });
 
-      expect(sockets[0].frames().filter((f) => f.eventId === "bae_no_ack")).toHaveLength(1);
+      expect(ws.frames().filter((f) => f.eventId === "bae_no_ack")).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(100);
-      expect(sockets[0].frames().filter((f) => f.eventId === "bae_no_ack")).toHaveLength(2);
+      expect(ws.frames().filter((f) => f.eventId === "bae_no_ack")).toHaveLength(2);
 
-      sockets[0].emit("message", JSON.stringify({
-        type: "bot_audit_event_ack",
-        eventId: "bae_no_ack",
-      }));
+      emitJson(ws, { type: "bot_audit_event_ack", eventId: "bae_no_ack" });
       expect(onBotAuditEventAck).toHaveBeenCalledWith({ agentId: "bot_1", eventId: "bae_no_ack" });
       await vi.advanceTimersByTimeAsync(500);
-      expect(sockets[0].frames().filter((f) => f.eventId === "bae_no_ack")).toHaveLength(2);
+      expect(ws.frames().filter((f) => f.eventId === "bae_no_ack")).toHaveLength(2);
       ch.close();
     } finally {
       vi.useRealTimers();
@@ -572,10 +562,7 @@ describe("WsControlChannel — bot audit event reports", () => {
 
   it("retains and replays unacked memory_updated events across reconnects without calling idle-reset onBotAuditEventAck", async () => {
     const onBotAuditEventAck = vi.fn(() => true);
-    const { ch, sockets } = makeChannel({ auditAckRetryMs: 60_000, onBotAuditEventAck });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
-    ch.connect();
-    sockets[0].emit("open");
+    const { ch, sockets, ws } = openChannel({ auditAckRetryMs: 60_000, onBotAuditEventAck });
 
     await ch.reportBotAuditEvent({
       type: "bot_audit_event",
@@ -584,17 +571,17 @@ describe("WsControlChannel — bot audit event reports", () => {
       agentId: "bot_1",
       event: { kind: "memory_updated", payload: { memoryChanged: true, addedLines: 1, removedLines: 0 } },
     });
-    expect(sockets[0].frames().filter((f) => f.eventId === "mem_replay_1")).toHaveLength(1);
+    expect(ws.frames().filter((f) => f.eventId === "mem_replay_1")).toHaveLength(1);
 
     // Drop connection before ack, reconnect -> server receives replayed frame on resync.
-    sockets[0].emit("close");
+    ws.emit("close");
     await new Promise((r) => setTimeout(r, 15));
     expect(sockets.length).toBeGreaterThanOrEqual(2);
     sockets[1].emit("open");
     expect(sockets[1].frames().filter((f) => f.eventId === "mem_replay_1")).toHaveLength(1);
 
     // Server acks -> cleared cleanly without invoking idle-reset receipt callback.
-    sockets[1].emit("message", JSON.stringify({ type: "bot_audit_event_ack", eventId: "mem_replay_1" }));
+    emitJson(sockets[1], { type: "bot_audit_event_ack", eventId: "mem_replay_1" });
     expect(onBotAuditEventAck).not.toHaveBeenCalled();
 
     sockets[1].emit("close");
@@ -607,19 +594,9 @@ describe("WsControlChannel — bot audit event reports", () => {
 
 describe("WsControlChannel — HTTP 401s are non-terminal", () => {
   it("keeps reconnecting after 3+ consecutive 401 upgrade failures — no self-kill", async () => {
-    const sockets: FakeSocket[] = [];
     let authRejectedCalls = 0;
-    const ch = new WsControlChannel({
-      url: "ws://test",
-      webSocketFactory: () => {
-        const s = new FakeSocket();
-        sockets.push(s);
-        return s;
-      },
-      reconnect: { baseMs: 1, maxMs: 1 },
-      onAuthRejected: () => { authRejectedCalls++; },
-    });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+    const { ch, sockets } = makeChannel({ onAuthRejected: () => { authRejectedCalls++; } });
+    ch.onResync(EMPTY_RESYNC);
 
     ch.connect();
     // Simulate 3 consecutive 401-then-close cycles. The channel MUST keep
@@ -636,24 +613,10 @@ describe("WsControlChannel — HTTP 401s are non-terminal", () => {
   it("does fire onAuthRejected when an AUTH_REJECTED FRAME arrives", async () => {
     // Duplicated from the "auth rejection" suite as the counter-invariant to
     // the test above: the frame remains the sole permanent-revoke authority.
-    const sockets: FakeSocket[] = [];
     let authRejectedCalls = 0;
-    const ch = new WsControlChannel({
-      url: "ws://test",
-      webSocketFactory: () => {
-        const s = new FakeSocket();
-        sockets.push(s);
-        return s;
-      },
-      reconnect: { baseMs: 1, maxMs: 1 },
-      onAuthRejected: () => { authRejectedCalls++; },
-    });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-
-    ch.connect();
-    sockets[0].emit("open");
-    sockets[0].emit("message", JSON.stringify({ type: "error", code: "AUTH_REJECTED" }));
-    sockets[0].emit("close");
+    const { ch, sockets, ws } = openChannel({ onAuthRejected: () => { authRejectedCalls++; } });
+    emitJson(ws, { type: "error", code: "AUTH_REJECTED" });
+    ws.emit("close");
     await new Promise((r) => setTimeout(r, 20));
 
     expect(authRejectedCalls).toBe(1);
@@ -730,16 +693,11 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
   };
   const realStop: HostCommand = { type: "agent:stop", agentId: "bot_1" };
 
-  function driven() {
-    const { ch, sockets } = makeChannel();
+  function driven(overrides: Parameters<typeof makeChannel>[0] = {}) {
     const received: HostCommand[] = [];
-    ch.onCommand((c) => {
-      received.push(c);
-    });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-    return { sockets, received };
+    const { ch, sockets, ws } = openChannel(overrides);
+    ch.onCommand((c) => { received.push(c); });
+    return { ch, sockets, ws, received };
   }
 
   it("fences an old inbox pull before awaiting lifecycle listeners", async () => {
@@ -871,13 +829,8 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
     ];
     for (const frame of malformed) {
       const logger = stubLogger();
-      const { ch, sockets } = makeChannel({ logger });
-      const received: HostCommand[] = [];
-      ch.onCommand((c) => received.push(c));
-      ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-      ch.connect();
-      sockets[0].emit("open");
-      sockets[0].emit("message", JSON.stringify(frame));
+      const { ws, received } = driven({ logger });
+      emitJson(ws, frame);
       expect(received).toHaveLength(0);
       expect(logger.calls.warn.some(([m]) => m === "dropped malformed HostCommand frame")).toBe(true);
     }
@@ -888,25 +841,8 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
     // must short-circuit BEFORE `HostCommandSchema.safeParse`, still firing
     // onAuthRejected and never reaching a command listener.
     let authRejected = false;
-    const received: HostCommand[] = [];
-    const sockets: FakeSocket[] = [];
-    const ch = new WsControlChannel({
-      url: "ws://test",
-      webSocketFactory: () => {
-        const s = new FakeSocket();
-        sockets.push(s);
-        return s;
-      },
-      reconnect: { baseMs: 1, maxMs: 1 },
-      onAuthRejected: () => {
-        authRejected = true;
-      },
-    });
-    ch.onCommand((c) => received.push(c));
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-    sockets[0].emit("message", JSON.stringify({ type: "error", code: "AUTH_REJECTED" }));
+    const { ws, received } = driven({ onAuthRejected: () => { authRejected = true; } });
+    emitJson(ws, { type: "error", code: "AUTH_REJECTED" });
     expect(authRejected).toBe(true);
     expect(received).toHaveLength(0);
   });
@@ -918,34 +854,26 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
       ...realReset,
       config: { runtime: "claude", someBrandNewFieldFromANewerServer: true } as never,
     };
-    const { sockets, received } = driven();
-    sockets[0].emit("message", JSON.stringify(frame));
+    const { ws, received } = driven();
+    emitJson(ws, frame);
     expect(received).toHaveLength(1);
     expect((received[0] as typeof realReset).config).toEqual({ runtime: "claude" });
   });
 
   it("stops listener broadcast synchronously only for the server-owned consume sentinel", async () => {
-    const { ch, sockets } = makeChannel();
+    const { ch, ws } = openChannel();
     const consumedSecond = vi.fn();
     ch.onCommand(() => WS_CONTROL_COMMAND_CONSUMED);
     ch.onCommand(consumedSecond);
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-
-    sockets[0].emit("message", JSON.stringify(realStop));
-
+    emitJson(ws, realStop);
     expect(consumedSecond).not.toHaveBeenCalled();
 
-    const normal = makeChannel();
+    const normal = openChannel();
     const first = vi.fn(async () => {});
     const second = vi.fn();
     normal.ch.onCommand(first);
     normal.ch.onCommand(second);
-    normal.ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
-    normal.ch.connect();
-    normal.sockets[0].emit("open");
-    normal.sockets[0].emit("message", JSON.stringify(realStop));
+    emitJson(normal.ws, realStop);
     await Promise.resolve();
 
     expect(first).toHaveBeenCalledOnce();
@@ -960,23 +888,16 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
       fromMs: 1_700_000_000_000,
       deadlineAt: 1_700_087_000_000,
     } as const;
-    const { sockets, received } = driven();
-
-    sockets[0].emit("message", JSON.stringify(command));
-
+    const { ws, received } = driven();
+    emitJson(ws, command);
     expect(received).toEqual([command]);
   });
 
   it("acks an app heartbeat at ingress without dispatching it to lifecycle listeners", () => {
-    const { sockets, received } = driven();
-
-    sockets[0].emit("message", JSON.stringify({ type: "machine:heartbeat", nonce: "nonce_1" }));
-
+    const { ws, received } = driven();
+    emitJson(ws, { type: "machine:heartbeat", nonce: "nonce_1" });
     expect(received).toEqual([]);
-    expect(sockets[0].frames()).toContainEqual({
-      type: "machine_heartbeat_ack",
-      nonce: "nonce_1",
-    });
+    expect(ws.frames()).toContainEqual({ type: "machine_heartbeat_ack", nonce: "nonce_1" });
   });
 
   it("acks every diagnostics frame at ingress, including duplicates, before dispatch", () => {
@@ -987,17 +908,14 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
       fromMs: 1_700_000_000_000,
       deadlineAt: 1_700_087_000_000,
     } as const;
-    const { sockets, received } = driven();
-
-    sockets[0].emit("message", JSON.stringify(command));
-    sockets[0].emit("message", JSON.stringify(command));
-
+    const { ws, received } = driven();
+    emitJson(ws, command);
+    emitJson(ws, command);
     expect(received).toEqual([command, command]);
-    expect(sockets[0].frames().filter((frame) => frame.type === "diagnostics_ack"))
-      .toEqual([
-        { type: "diagnostics_ack", reportId: command.reportId },
-        { type: "diagnostics_ack", reportId: command.reportId },
-      ]);
+    expect(ws.frames().filter((frame) => frame.type === "diagnostics_ack")).toEqual([
+      { type: "diagnostics_ack", reportId: command.reportId },
+      { type: "diagnostics_ack", reportId: command.reportId },
+    ]);
   });
 
   it("drops diagnostics commands with missing or unknown top-level fields", () => {
@@ -1018,15 +936,8 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
       },
     ]) {
       const logger = stubLogger();
-      const { ch, sockets } = makeChannel({ logger });
-      const received: HostCommand[] = [];
-      ch.onCommand((value) => received.push(value));
-      ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [] }));
-      ch.connect();
-      sockets[0].emit("open");
-
-      sockets[0].emit("message", JSON.stringify(command));
-
+      const { ws, received } = driven({ logger });
+      emitJson(ws, command);
       expect(received).toEqual([]);
       expect(logger.calls.warn.some(([message]) => message === "dropped malformed HostCommand frame")).toBe(true);
     }
@@ -1036,14 +947,11 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
 describe("WsControlChannel — logging", () => {
   it("logs info on open, and info on resync with runtime/session counts", async () => {
     const logger = stubLogger();
-    const { ch, sockets } = makeChannel({ logger });
-    ch.onResync(() => ({
+    openChannel({ logger }, () => ({
       ready: { runtimeReport: [{ id: "claude" }], runningAgents: ["a1"] },
       sessions: [{ agentId: "a1", sessionId: "s1", launchId: "l1" }],
       activities: [],
     }));
-    ch.connect();
-    sockets[0].emit("open");
 
     expect(logger.calls.info.some(([m, d]) => m === "control channel open" && (d[0] as any).attempt === 0)).toBe(
       true,
@@ -1057,11 +965,8 @@ describe("WsControlChannel — logging", () => {
 
   it("logs warn on close", async () => {
     const logger = stubLogger();
-    const { ch, sockets } = makeChannel({ logger });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-    sockets[0].emit("close", 1006, "abnormal");
+    const { ws } = openChannel({ logger });
+    ws.emit("close", 1006, "abnormal");
 
     expect(
       logger.calls.warn.some(([m, d]) => m === "control channel closed" && (d[0] as any).code === 1006),
@@ -1070,11 +975,8 @@ describe("WsControlChannel — logging", () => {
 
   it("logs info on each scheduled reconnect with the computed delayMs", async () => {
     const logger = stubLogger();
-    const { ch, sockets } = makeChannel({ logger, reconnect: { baseMs: 10, maxMs: 100 } });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-    sockets[0].emit("close");
+    const { ws } = openChannel({ logger, reconnect: { baseMs: 10, maxMs: 100 } });
+    ws.emit("close");
 
     expect(
       logger.calls.info.some(([m, d]) => m === "reconnecting" && (d[0] as any).attempt === 1 && (d[0] as any).delayMs === 10),
@@ -1083,11 +985,8 @@ describe("WsControlChannel — logging", () => {
 
   it("logs error on AUTH_REJECTED", async () => {
     const logger = stubLogger();
-    const { ch, sockets } = makeChannel({ logger });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
-    sockets[0].emit("message", JSON.stringify({ type: "error", code: "AUTH_REJECTED" }));
+    const { ws } = openChannel({ logger });
+    emitJson(ws, { type: "error", code: "AUTH_REJECTED" });
 
     expect(logger.calls.error.some(([m]) => m === "AUTH_REJECTED received — machine key rejected, not reconnecting")).toBe(
       true,
@@ -1097,26 +996,23 @@ describe("WsControlChannel — logging", () => {
   it("logs warn when heartbeat pong times out", async () => {
     const logger = stubLogger();
     let now = 0;
-    const { ch, sockets } = makeChannel({
+    const { ws } = openChannel({
       logger,
       now: () => now,
       heartbeat: { pingIntervalMs: 10, pongTimeoutMs: 20 },
     });
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
-    ch.connect();
-    sockets[0].emit("open");
     // Advance the injected clock past the pong deadline, then let the
     // heartbeat interval fire against real timers.
     now = 1000;
     await new Promise((r) => setTimeout(r, 30));
 
     expect(logger.calls.warn.some(([m]) => m === "heartbeat pong timeout — forcing reconnect")).toBe(true);
-    expect(sockets[0].terminated).toBe(true);
+    expect(ws.terminated).toBe(true);
   });
 
   it("flushes buffered work:turn_done BEFORE emitting work:reconcile and skips reconcile if flush fails mid-send", () => {
     const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+    ch.onResync(EMPTY_RESYNC);
     ch.onWorkReconcile(() => ({
       type: "work:reconcile",
       activeTurns: [],
@@ -1167,32 +1063,21 @@ describe("WsControlChannel — logging", () => {
   });
 
   it("threads optional machine_deleted reason and deletedBotIds on AUTH_REJECTED", () => {
-    const sockets: FakeSocket[] = [];
     const seen: unknown[] = [];
-    const ch = new WsControlChannel({
-      url: "ws://local/test",
-      webSocketFactory: () => {
-        const ws = new FakeSocket();
-        sockets.push(ws);
-        return ws;
-      },
-      onAuthRejected: (info) => { seen.push(info); },
-    });
-    ch.connect();
-    sockets[0]!.emit("open");
-    sockets[0]!.emit("message", JSON.stringify({
+    const { ch, ws } = openChannel({ onAuthRejected: (info) => { seen.push(info); } });
+    emitJson(ws, {
       type: "error",
       code: "AUTH_REJECTED",
       reason: "machine_deleted",
       deletedBotIds: ["bot_1", "bot_2"],
-    }));
+    });
     expect(seen).toEqual([{ reason: "machine_deleted", deletedBotIds: ["bot_1", "bot_2"] }]);
     ch.close();
   });
 
   it("returns whether reportMachineUpdateStatus actually transmitted post-ready so rollback markers are not lost", () => {
     const { ch, sockets } = makeChannel();
-    ch.onResync(() => ({ ready: { runtimeReport: [], runningAgents: [] }, sessions: [], activities: [] }));
+    ch.onResync(EMPTY_RESYNC);
 
     // Closed socket -> returns false, does not drop caller's persisted marker.
     const statusFrame = { type: "machine_update_status" as const, phase: "rolled_back" as const, code: "rollback_ready" as const };
@@ -1227,32 +1112,16 @@ describe("WsControlChannel — logging", () => {
   it("handles unexpected-response 401s safely: never exits on 1x 401, drains/terminates once, single-flight verifies at >=2, and drops stale results", async () => {
     vi.useFakeTimers();
     try {
-      const sockets: FakeSocket[] = [];
       const rejected: unknown[] = [];
       let resolveVerify!: (v: "valid" | "unauthorized" | "transient") => void;
       const verifyMachineIdentity = vi.fn(
         () => new Promise<"valid" | "unauthorized" | "transient">((r) => { resolveVerify = r; }),
       );
-      const ch = new WsControlChannel({
-        url: "ws://local/test",
-        webSocketFactory: () => {
-          const ws = new FakeSocket();
-          const origTerminate = ws.terminate.bind(ws);
-          ws.terminate = () => {
-            origTerminate();
-            ws.emit("close", 1006, "terminated");
-          };
-          sockets.push(ws);
-          return ws;
-        },
+      const { ch, sockets } = makeChannel({
+        terminateEmitsClose: true,
         reconnect: { baseMs: 10, maxMs: 50 },
         verifyMachineIdentity,
         onAuthRejected: (info) => { rejected.push(info); },
-      });
-
-      const makeHttpHandshake = (statusCode: number) => ({
-        req: { destroy: vi.fn() },
-        res: { statusCode, resume: vi.fn(), destroy: vi.fn() },
       });
 
       ch.connect();
@@ -1331,41 +1200,24 @@ describe("WsControlChannel — logging", () => {
   it("drops a slow in-flight 401 identity check after a non-401 transport disconnect and reconnect", async () => {
     vi.useFakeTimers();
     try {
-      const sockets: FakeSocket[] = [];
       let resolveVerify!: (outcome: "valid" | "unauthorized" | "transient") => void;
       const verifyMachineIdentity = vi.fn(
         () => new Promise<"valid" | "unauthorized" | "transient">((resolve) => { resolveVerify = resolve; }),
       );
       const rejected: unknown[] = [];
-
-      const ch = new WsControlChannel({
-        url: "ws://local",
-        webSocketFactory: () => {
-          const ws = new FakeSocket();
-          const origTerminate = ws.terminate.bind(ws);
-          ws.terminate = () => {
-            origTerminate();
-            ws.emit("close", 1006, "terminated");
-          };
-          sockets.push(ws);
-          return ws;
-        },
+      const { ch, sockets } = makeChannel({
+        terminateEmitsClose: true,
         reconnect: { baseMs: 10, maxMs: 50 },
         verifyMachineIdentity,
         onAuthRejected: (info) => { rejected.push(info); },
       });
 
-      const makeHttp401 = () => ({
-        req: { destroy: vi.fn() },
-        res: { statusCode: 401, resume: vi.fn(), destroy: vi.fn() },
-      });
-
       ch.connect();
       // 2 consecutive 401s start slow identity verification (epoch E).
-      const h1 = makeHttp401();
+      const h1 = makeHttpHandshake(401);
       sockets[0]!.emit("unexpected-response", h1.req, h1.res);
       await vi.advanceTimersByTimeAsync(15);
-      const h2 = makeHttp401();
+      const h2 = makeHttpHandshake(401);
       sockets[1]!.emit("unexpected-response", h2.req, h2.res);
       expect(verifyMachineIdentity).toHaveBeenCalledTimes(1);
 

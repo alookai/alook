@@ -2,6 +2,7 @@ import { readAgyQuota } from "./adapters/agy/quota.js";
 import { readCursorQuota } from "./adapters/cursor/quota.js";
 import { readSdkQuota } from "./internal/sdk-quota-reader.js";
 import { scrubbedProbeEnv } from "./internal/probe.js";
+import { readEnvCaseInsensitive } from "./internal/utils.js";
 import type { QuotaReadOptions } from "./internal/quota-reader.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -50,14 +51,6 @@ function parseCredentials(value: string): ClaudeCredentials | null {
   } catch {
     return null;
   }
-}
-
-function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  const target = key.toUpperCase();
-  for (const [k, v] of Object.entries(env)) {
-    if (k.toUpperCase() === target && v?.trim()) return v.trim();
-  }
-  return undefined;
 }
 
 function hostMatchesNoProxy(hostname: string, noProxy: string | undefined): boolean {

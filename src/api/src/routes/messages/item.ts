@@ -4,7 +4,7 @@ import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
-  broadcastDeliveriesSafe,
+  broadcastReadStateRevisions,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -214,17 +214,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
       })
 
       if (result.deleted) {
-        void broadcastDeliveriesSafe(
-          fanoutDeps,
-          result.readStateRevisions.map((revision) => ({
-            userId: revision.userId,
-            event: {
-              type: WS_EVENTS.READ_STATE_ADVANCED,
-              revision: revision.revision,
-              inboxChanged: true,
-            },
-          })),
-        )
+        void broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
         const event = {
           type: WS_EVENTS.CHANNEL_DELETE,
           serverId: forum.serverId,
@@ -289,17 +279,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
         },
       })
       if (result.readStateRevisions.length > 0) {
-        void broadcastDeliveriesSafe(
-          fanoutDeps,
-          result.readStateRevisions.map((revision) => ({
-            userId: revision.userId,
-            event: {
-              type: WS_EVENTS.READ_STATE_ADVANCED,
-              revision: revision.revision,
-              inboxChanged: true,
-            },
-          })),
-        )
+        void broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
       }
       const serverId = access.value.surface === "channel" ? access.value.channel.serverId : null
       const parentChannelId =

@@ -22,3 +22,11 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 export function tryParseJsonRecord(line: string): Record<string, unknown> | null {
   return asRecord(tryParseJsonLine(line));
 }
+
+export function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
+  }
+  return undefined;
+}

@@ -1049,6 +1049,45 @@ export function PrototypeSheet({
   )
 }
 
+function renderPrototypeChannelPane({
+  channelName,
+  channelKind = "text",
+  messages,
+  snapshot,
+  targetFor,
+  containerClassName,
+  slotClassName,
+  footer,
+  overlay,
+}: {
+  channelName: string
+  channelKind?: "text" | "forum" | "thread"
+  messages: RenderMsg[]
+  snapshot: SceneSnapshot
+  targetFor: (message: RenderMsg) => string
+  containerClassName?: string
+  slotClassName?: string
+  footer?: ReactNode
+  overlay?: ReactNode
+}) {
+  return (
+    <>
+      <ChannelHeader channel={channelName} kind={channelKind} rightPanel={null} onToggle={() => {}} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <PrototypeMessageFeed
+          messages={messages}
+          snapshot={snapshot}
+          targetFor={targetFor}
+          containerClassName={containerClassName}
+          slotClassName={slotClassName}
+        />
+        {footer}
+      </div>
+      {overlay}
+    </>
+  )
+}
+
 function ServerScene({
   snapshot,
   showTypingPill,
@@ -1056,32 +1095,17 @@ function ServerScene({
   snapshot: SceneSnapshot
   showTypingPill: boolean
 }) {
-  return (
-    <>
-      <ChannelHeader
-        channel="general"
-        kind="text"
-        rightPanel={null}
-        onToggle={() => {}}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PrototypeMessageFeed
-          messages={MESSAGES}
-          snapshot={snapshot}
-          targetFor={(message) => `message-${message.authorId}`}
-          containerClassName="relative flex-1 overflow-hidden px-4 py-3"
-          slotClassName={`${styles.messageSlot} max-w-lg`}
-        />
-        {showTypingPill ? <OverviewComposer snapshot={snapshot} /> : (
-          <PrototypeComposer
-            snapshot={snapshot}
-            target="composer"
-            placeholder="Message /general"
-          />
-        )}
-      </div>
-    </>
-  )
+  return renderPrototypeChannelPane({
+    channelName: "general",
+    messages: MESSAGES,
+    snapshot,
+    targetFor: (message) => `message-${message.authorId}`,
+    containerClassName: "relative flex-1 overflow-hidden px-4 py-3",
+    slotClassName: `${styles.messageSlot} max-w-lg`,
+    footer: showTypingPill
+      ? <OverviewComposer snapshot={snapshot} />
+      : <PrototypeComposer snapshot={snapshot} target="composer" placeholder="Message /general" />,
+  })
 }
 
 function OverviewComposer({ snapshot }: { snapshot: SceneSnapshot }) {
@@ -1111,59 +1135,30 @@ function OverviewTypingAccessory() {
 function SpacesScene({ snapshot }: { snapshot: SceneSnapshot }) {
   const room = snapshot.room
   const channel = SPACE_CHANNELS[room][0]?.channels[0]
-  const messages = SPACE_MESSAGES[room]
-
-  return (
-    <>
-      <ChannelHeader
-        channel={channel?.name ?? "general"}
-        kind={channel?.type ?? "text"}
-        rightPanel={null}
-        onToggle={() => {}}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PrototypeMessageFeed
-          messages={messages}
-          snapshot={snapshot}
-          targetFor={(message) => `space-message-${message.authorId}`}
-        />
-        <PrototypeComposer
-          snapshot={snapshot}
-          target="spaces-composer"
-          placeholder={`Message /${channel?.name ?? "general"}`}
-        />
-      </div>
-      <PrototypeInviteSurface snapshot={snapshot} />
-    </>
-  )
+  const channelName = channel?.name ?? "general"
+  return renderPrototypeChannelPane({
+    channelName,
+    channelKind: channel?.type ?? "text",
+    messages: SPACE_MESSAGES[room],
+    snapshot,
+    targetFor: (message) => `space-message-${message.authorId}`,
+    footer: <PrototypeComposer snapshot={snapshot} target="spaces-composer" placeholder={`Message /${channelName}`} />,
+    overlay: <PrototypeInviteSurface snapshot={snapshot} />,
+  })
 }
 
 function IdentityScene({ snapshot }: { snapshot: SceneSnapshot }) {
   const room = snapshot.room
   const channel = SPACE_CHANNELS[room][0]?.channels[0]
-
-  return (
-    <>
-      <ChannelHeader
-        channel={channel?.name ?? "general"}
-        kind={channel?.type ?? "text"}
-        rightPanel={null}
-        onToggle={() => {}}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PrototypeMessageFeed
-          messages={IDENTITY_MESSAGES[room]}
-          snapshot={snapshot}
-          targetFor={() => "identity-message-maya"}
-        />
-        <PrototypeComposer
-          snapshot={snapshot}
-          target="identity-composer"
-          placeholder={`Message /${channel?.name ?? "general"}`}
-        />
-      </div>
-    </>
-  )
+  const channelName = channel?.name ?? "general"
+  return renderPrototypeChannelPane({
+    channelName,
+    channelKind: channel?.type ?? "text",
+    messages: IDENTITY_MESSAGES[room],
+    snapshot,
+    targetFor: () => "identity-message-maya",
+    footer: <PrototypeComposer snapshot={snapshot} target="identity-composer" placeholder={`Message /${channelName}`} />,
+  })
 }
 
 function ContinuityScene({ snapshot }: { snapshot: SceneSnapshot }) {
@@ -1193,23 +1188,13 @@ function ContinuityScene({ snapshot }: { snapshot: SceneSnapshot }) {
     ? CONTINUITY_LIFE_MESSAGES
     : CONTINUITY_WORK_MESSAGES
 
-  return (
-    <>
-      <ChannelHeader
-        channel={channel?.name ?? "general"}
-        kind={channel?.type ?? "text"}
-        rightPanel={null}
-        onToggle={() => {}}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PrototypeMessageFeed
-          messages={messages}
-          snapshot={snapshot}
-          targetFor={(message) => message.id}
-        />
-      </div>
-    </>
-  )
+  return renderPrototypeChannelPane({
+    channelName: channel?.name ?? "general",
+    channelKind: channel?.type ?? "text",
+    messages,
+    snapshot,
+    targetFor: (message) => message.id,
+  })
 }
 
 export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLink = "alook.ai/c/invite/home", children }: { snapshot: SceneSnapshot; serverName?: string; inviteLink?: string; children?: ReactNode }) {

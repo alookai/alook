@@ -6,6 +6,7 @@ import {
   type JWTVerifyGetKey,
 } from "jose"
 import { API_APPLE_ISSUER } from "./apple-auth"
+import { sha256Hex } from "./native-oauth"
 
 export const API_APPLE_JWKS_URL = `${API_APPLE_ISSUER}/auth/keys`
 
@@ -16,11 +17,6 @@ type AppleVerificationKey = CryptoKey | Uint8Array | JWTVerifyGetKey
 type VerifyAppleIdTokenOptions = {
   key?: AppleVerificationKey
   currentDate?: Date
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
 export async function verifyAppleIdToken(

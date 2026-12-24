@@ -1,5 +1,8 @@
 export {
   finiteNumbers,
+  fmtNum,
+  fmtPair,
+  fmtSigned,
   round2,
   summarizeMetric,
 } from '../telemetry/stats.mjs'

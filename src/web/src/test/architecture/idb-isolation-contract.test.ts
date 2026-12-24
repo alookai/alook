@@ -389,11 +389,18 @@ describe("IndexedDB account isolation contract", () => {
 
     expect(idbCacheModules).toEqual(
       expect.arrayContaining([
-        "lib/community/media/genui-source-cache.ts",
-        "lib/community/media/html-preview-height-cache.ts",
+        "lib/community/media/attachment-channel-preview-cache.ts",
         "lib/community/media/video-preview-cache.ts",
       ]),
     )
+    for (const delegatedRel of [
+      "lib/community/media/genui-source-cache.ts",
+      "lib/community/media/html-preview-height-cache.ts",
+    ]) {
+      const delegatedSf = parseTs(delegatedRel)
+      expect(isIdbCacheModule(delegatedSf)).toBe(false)
+      expect(summarizeNode(delegatedSf).calls.has("createAttachmentChannelPreviewCache")).toBe(true)
+    }
 
     const violations: string[] = []
     for (const fileRel of idbCacheModules) {

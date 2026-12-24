@@ -176,6 +176,13 @@ export function useUserWs(
     ws.close()
   }, [])
 
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = null
+    }
+  }, [])
+
   const stopHeartbeat = useCallback(() => {
     if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
     if (livenessIntervalRef.current) { clearInterval(livenessIntervalRef.current); livenessIntervalRef.current = null }
@@ -375,10 +382,7 @@ export function useUserWs(
     const generation = previousGeneration + 1
     connectionGenerationRef.current = generation
     connectTelemetryRef.current!.start(generation, hasAuthenticatedBeforeRef.current)
-    if (reconnectTimerRef.current !== null) {
-      clearTimeout(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
+    clearReconnectTimer()
     const currentSession = currentSdkWsSession(viewerUserId)
     const canReuseSession = hasAuthenticatedBeforeRef.current || !useLocalServices
       || Number(window.location.port) === resolveLocalDefaultWsPort(useLocalServices)
@@ -411,14 +415,15 @@ export function useUserWs(
       const retry = credentialRetryRef.current
       const refresh = Boolean(retry.rejectedSessionId) && !retry.refreshUsed
       if (refresh) retry.refreshUsed = true
+      const isStaleTokenAttempt = () => (
+        pendingTokenRef.current !== tokenAttempt
+        || generation !== connectionGenerationRef.current
+        || isOffline()
+        || !isCurrentWsAccount(viewerUserId)
+      )
       try {
         const res = await fetch(refresh ? "/api/ws/token?refresh=1" : "/api/ws/token", { signal: tokenController.signal })
-        if (
-          pendingTokenRef.current !== tokenAttempt
-          || generation !== connectionGenerationRef.current
-          || isOffline()
-          || !isCurrentWsAccount(viewerUserId)
-        ) return
+        if (isStaleTokenAttempt()) return
         if (!res.ok) {
           console.warn("[ws] token fetch failed:", res.status)
           connectTelemetryRef.current!.finish(generation, "error", `http_${res.status}`)
@@ -427,12 +432,7 @@ export function useUserWs(
           return
         }
         const body = await res.json() as { userId: string; token: string; wsPort?: number }
-        if (
-          pendingTokenRef.current !== tokenAttempt
-          || generation !== connectionGenerationRef.current
-          || isOffline()
-          || !isCurrentWsAccount(viewerUserId)
-        ) return
+        if (isStaleTokenAttempt()) return
         if (viewerUserId !== undefined && body.userId !== viewerUserId) {
           connectTelemetryRef.current!.finish(generation, "error", "viewer_mismatch")
           stopCredentialRetry()
@@ -443,12 +443,7 @@ export function useUserWs(
         if (body.wsPort) wsPort = body.wsPort
         wsPortRef.current = wsPort
       } catch (err) {
-        if (
-          pendingTokenRef.current !== tokenAttempt
-          || generation !== connectionGenerationRef.current
-          || isOffline()
-          || !isCurrentWsAccount(viewerUserId)
-        ) return
+        if (isStaleTokenAttempt()) return
         if (tokenController.signal.aborted || tokenTimedOut) return
         console.warn("[ws] token fetch error:", err)
         connectTelemetryRef.current!.finish(generation, "error", "token_fetch_failed")
@@ -715,7 +710,7 @@ export function useUserWs(
       }
     }
   }, [
-    clearConnectionValidation, closeSocket, isBackground, isOffline,
+    clearConnectionValidation, clearReconnectTimer, closeSocket, isBackground, isOffline,
     ownsAuthenticatedConnection, ownsConnection, publishConnectionPhase, retireSocket,
     recoverTimedOutConnection, scheduleReconnect, startHeartbeat, stopCredentialRetry,
     stopHeartbeat, viewerUserId,
@@ -731,10 +726,7 @@ export function useUserWs(
     clearConnectionValidation()
     stopHeartbeat()
     publishConnectionPhase("suspended")
-    if (reconnectTimerRef.current !== null) {
-      clearTimeout(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
+    clearReconnectTimer()
 
     const generation = connectionGenerationRef.current
     const ws = wsRef.current
@@ -745,7 +737,7 @@ export function useUserWs(
     connectTelemetryRef.current!.clear()
     abortPendingToken()
     retireSocket(retireAuthenticatedSocket)
-  }, [abortPendingToken, clearConnectionValidation, publishConnectionPhase, retireSocket, stopHeartbeat])
+  }, [abortPendingToken, clearConnectionValidation, clearReconnectTimer, publishConnectionPhase, retireSocket, stopHeartbeat])
 
   const suspendForOffline = useCallback(() => {
     offlineRef.current = true
@@ -754,10 +746,7 @@ export function useUserWs(
     connectionValidationNeededRef.current = true
     clearConnectionValidation()
     stopHeartbeat()
-    if (reconnectTimerRef.current !== null) {
-      clearTimeout(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
+    clearReconnectTimer()
     abortPendingToken()
 
     const ws = wsRef.current
@@ -776,6 +765,7 @@ export function useUserWs(
   }, [
     abortPendingToken,
     clearConnectionValidation,
+    clearReconnectTimer,
     isBackground,
     ownsAuthenticatedConnection,
     publishConnectionPhase,
@@ -841,10 +831,7 @@ export function useUserWs(
       connectionValidationNeededRef.current = false
 
       if (suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS) {
-        if (reconnectTimerRef.current !== null) {
-          clearTimeout(reconnectTimerRef.current)
-          reconnectTimerRef.current = null
-        }
+        clearReconnectTimer()
         reconnectDelay.current = WS_RECONNECT_INIT
         reconnectAttemptRef.current = 0
         retireSocket(true)
@@ -865,10 +852,7 @@ export function useUserWs(
     if (awaitingAuthentication) return
 
     connectionValidationNeededRef.current = false
-    if (reconnectTimerRef.current !== null) {
-      clearTimeout(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
+    clearReconnectTimer()
     if (suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS) {
       reconnectDelay.current = WS_RECONNECT_INIT
       reconnectAttemptRef.current = 0
@@ -878,6 +862,7 @@ export function useUserWs(
 
     void connectRef.current?.()
   }, [
+    clearReconnectTimer,
     consumeOfflineRecoveryEdge,
     isBackground,
     isOffline,
@@ -915,14 +900,11 @@ export function useUserWs(
       connectionGenerationRef.current += 1
       connectTelemetryRef.current!.clear()
       abortPendingToken()
-      if (reconnectTimerRef.current !== null) {
-        clearTimeout(reconnectTimerRef.current)
-        reconnectTimerRef.current = null
-      }
+      clearReconnectTimer()
       retireSocket(true)
       if (sameOwner) void connectRef.current?.()
     })
-  }, [abortPendingToken, retireSocket, viewerUserId])
+  }, [abortPendingToken, clearReconnectTimer, retireSocket, viewerUserId])
 
   useEffect(() => {
     const mountedAt = Date.now()
@@ -1036,16 +1018,13 @@ export function useUserWs(
       connectTelemetryRef.current!.clear()
       clearConnectionValidation()
       abortPendingToken()
-      if (reconnectTimerRef.current !== null) {
-        clearTimeout(reconnectTimerRef.current)
-        reconnectTimerRef.current = null
-      }
+      clearReconnectTimer()
       if (connectTimeoutRef.current !== null) { clearTimeout(connectTimeoutRef.current); connectTimeoutRef.current = null }
       stopHeartbeat()
       retireSocket(false)
     }
   }, [
-    abortPendingToken, clearConnectionValidation, connect, consumeOfflineRecoveryEdge,
+    abortPendingToken, clearConnectionValidation, clearReconnectTimer, connect, consumeOfflineRecoveryEdge,
     isBackground, isOffline, ownsAuthenticatedConnection, requestForegroundRecovery,
     retireSocket, stopHeartbeat, suspendConnection, suspendForOffline, validateCurrentConnection,
   ])
@@ -1063,10 +1042,7 @@ export function useUserWs(
       refreshUsed: false, stopped: false, refetchUsed: false,
     }
     clearConnectionValidation()
-    if (reconnectTimerRef.current !== null) {
-      clearTimeout(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
+    clearReconnectTimer()
     abortPendingToken()
     consumeOfflineRecoveryEdge()
     if (isOffline()) {
@@ -1086,6 +1062,7 @@ export function useUserWs(
   }, [
     abortPendingToken,
     clearConnectionValidation,
+    clearReconnectTimer,
     consumeOfflineRecoveryEdge,
     isBackground,
     isOffline,

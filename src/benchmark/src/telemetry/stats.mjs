@@ -21,6 +21,20 @@ export function round3(value) {
   return Math.round(value * 1000) / 1000
 }
 
+export function fmtNum(value, decimals = 1) {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(decimals) : 'n/a'
+}
+
+export function fmtPair(dist, decimals = 1) {
+  if (!dist || dist.n === 0 || !Number.isFinite(dist.p50) || !Number.isFinite(dist.p95)) return 'n/a'
+  return `${dist.p50.toFixed(decimals)} / ${dist.p95.toFixed(decimals)}`
+}
+
+export function fmtSigned(value, decimals = 1) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a'
+  return `${value > 0 ? '+' : ''}${value.toFixed(decimals)}`
+}
+
 export function finiteNumbers(values) {
   if (!Array.isArray(values)) return []
   return values.filter(value => typeof value === 'number' && Number.isFinite(value))

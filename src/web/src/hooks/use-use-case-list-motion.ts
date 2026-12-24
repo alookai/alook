@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react"
-import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
+import { FLIGHT_EASE, isReducedMotion } from "@/lib/motion/lightbox-flight"
 
 type BoxRect = { top: number; left: number; width: number; height: number }
 
@@ -16,11 +16,6 @@ type PendingTransition = {
   trayRect: BoxRect | null
   clickedBubbleId: string | null
   wasExpanded: boolean
-}
-
-function isReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
 function toBoxRect(rect: DOMRect): BoxRect {

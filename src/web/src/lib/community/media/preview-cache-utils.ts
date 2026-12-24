@@ -168,6 +168,24 @@ export function previewRecordSizeBytes(value: unknown): number {
   }
 }
 
+export function isValidStoredPreviewBase(
+  value: unknown,
+  owner: PersistedPreviewOwner,
+  expectedChannelId: string,
+): value is { version: 1; owner: PersistedPreviewOwner; channelId: string; savedAt: number } {
+  if (!value || typeof value !== "object") return false
+  const row = value as Partial<{ version: unknown; owner: PersistedPreviewOwner; channelId: unknown; savedAt: unknown }>
+  return (
+    row.version === 1
+    && row.channelId === expectedChannelId
+    && Boolean(row.owner)
+    && samePersistedPreviewOwner(row.owner!, owner)
+    && typeof row.savedAt === "number"
+    && Number.isFinite(row.savedAt)
+    && row.savedAt >= 0
+  )
+}
+
 export function parseAccountAttachmentKey(
   key: IDBValidKey,
   accountPrefix: string,

@@ -200,12 +200,17 @@ export async function sha256Hex(value: string): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = ""
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte)
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "")
+}
+
 export async function pkceChallenge(verifier: string): Promise<string> {
   const bytes = new TextEncoder().encode(verifier)
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
-  let binary = ""
-  for (const byte of digest) binary += String.fromCharCode(byte)
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+  return bytesToBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
 }
 
 export function nativeOauthStartUrl(baseUrl: string, attemptId: string): string {

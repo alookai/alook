@@ -65,8 +65,85 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   const callApi = (path: string, init?: RequestInit) =>
     app.fetch(new Request(`http://localhost:3000${path}`, init), env, execCtx)
 
+  const sendJson = (
+    path: string,
+    body: unknown,
+    headers: Record<string, string>,
+    method = "POST",
+  ) =>
+    callApi(path, {
+      method,
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
+
+  const humanJson = (
+    path: string,
+    body: unknown,
+    token = "tok-alice",
+    extra?: Record<string, string>,
+    method = "POST",
+  ) => sendJson(path, body, humanHeaders(token, extra), method)
+
+  const botJson = (
+    path: string,
+    body: unknown,
+    extra?: Record<string, string>,
+    method = "POST",
+  ) => sendJson(path, body, { authorization: `Bearer ${botBearer}`, ...extra }, method)
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+
+  const resolveInputUrl = (input: RequestInfo | URL) =>
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+
+  const getLatestSeq = (channelId: string) =>
+    (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = ?`).get(channelId) as { s: number }).s
+
+  const upsertCursor = (
+    accountId: string,
+    channelId: string,
+    readSeq: number,
+    opts?: { participating?: number; readMessageId?: string | null; readAt?: string; hasUnread?: number; updatedRev?: number },
+  ) => {
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+    ).run(
+      accountId,
+      channelId,
+      opts?.participating ?? 0,
+      readSeq,
+      opts?.readMessageId ?? null,
+      opts?.readAt ?? oldIso,
+      opts?.hasUnread ?? 0,
+      opts?.updatedRev ?? 0,
+    )
+  }
+
+  const extractDeliveryRecipients = () =>
+    wsDoPayloads
+      .filter((p) => p.url.includes("/broadcast/community/message-delivery"))
+      .map(
+        (p) =>
+          JSON.parse(p.body) as {
+            contentUserIds?: string[]
+            mentionUserIds?: string[]
+            unreadMentionUserIds?: string[]
+          },
+      )
+      .flatMap((p) => [
+        ...(p.contentUserIds ?? []),
+        ...(p.mentionUserIds ?? []),
+        ...(p.unreadMentionUserIds ?? []),
+      ])
+
   const defaultWsDoFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+    const url = resolveInputUrl(input)
     const body = typeof init?.body === "string" ? init.body : ""
     wsDoCalls.push(url)
     wsDoPayloads.push({ url, body })
@@ -75,15 +152,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     }
     wsDoCompleted += 1
     if (url.includes("/broadcast/community/message-delivery")) {
-      return new Response(JSON.stringify({ failedUserIds: [] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
+      return jsonResponse({ failedUserIds: [] })
     }
-    return new Response(
-      JSON.stringify({ delivered: true, attempted: 1, sent: 1, allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    )
+    return jsonResponse({ delivered: true, attempted: 1, sent: 1, allowed: true, remaining: 99, resetAt: Date.now() + 60_000 })
   }
 
   beforeAll(async () => {
@@ -263,15 +334,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       `INSERT INTO community_message_mark (id, user_id, channel_id, message_id, note, following, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'note', 1, ?, ?)`,
     ).run("mk-main-1", "b-main", "ch-gen", "msg-1", oldIso, oldIso)
-    sqlite.prepare(
-      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-       VALUES (?, ?, 0, 0, ?, 'msg-4', ?, 0, 0)`,
-    ).run("b-main", "ch-gen", 4, nowIso)
+    upsertCursor("b-main", "ch-gen", 4, { readMessageId: "msg-4", readAt: nowIso })
     for (let i = 1; i <= 10; i++) {
-      sqlite.prepare(
-        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-         VALUES (?, ?, 0, 0, ?, ?, ?, 0, 0)`,
-      ).run("b-main", `ch-sched-${i}`, 1, `msg-sched-${i}`, nowIso)
+      upsertCursor("b-main", `ch-sched-${i}`, 1, { readMessageId: `msg-sched-${i}`, readAt: nowIso })
     }
 
     sqlite.exec(`UPDATE product_plan_entitlement SET value_json = '20' WHERE entitlement_key = 'bots.max'`)
@@ -281,15 +346,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       insertUser.run(botId, `scalebot${i}`, `scalebot${i}@bots.local`, oldIso, oldIso, String(3000 + i), 1, "u-bob")
       insertBinding.run(botId, "mach-10", oldIso)
       insertServerMember.run(`sm-scale-${i}`, "srv-1", botId, "member", oldIso)
-      sqlite.prepare(
-        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-         VALUES (?, ?, 0, 0, ?, 'msg-4', ?, 0, 0)`,
-      ).run(botId, "ch-gen", 4, nowIso)
+      upsertCursor(botId, "ch-gen", 4, { readMessageId: "msg-4", readAt: nowIso })
       for (let c = 1; c <= 10; c++) {
-        sqlite.prepare(
-          `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-           VALUES (?, ?, 0, 0, ?, ?, ?, 0, 0)`,
-        ).run(botId, `ch-sched-${c}`, 1, `msg-sched-${c}`, nowIso)
+        upsertCursor(botId, `ch-sched-${c}`, 1, { readMessageId: `msg-sched-${c}`, readAt: nowIso })
       }
       if (i % 2 === 1) {
         sqlite.prepare(
@@ -443,23 +502,31 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     budgeted.reset()
   })
 
-  it("3B: PUT /channels/:id/read returns 200 before slow DO resolves, completes via waitUntil, and obeys wave budget", async () => {
+  const expectDeferredDo = async (
+    request: () => Response | Promise<Response>,
+    expectedStatus: number,
+    onBeforeFlush?: () => void,
+  ) => {
     slowDoGate = createDeferred()
-    const res = await callApi("/api/community/channels/ch-gen/read", {
-      method: "PUT",
-      headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-      body: JSON.stringify({ lastReadMessageId: "msg-4" }),
-    })
-    expect(res.status).toBe(200)
+    const res = await request()
+    expect(res.status).toBe(expectedStatus)
     expect(wsDoCompleted).toBe(0)
     expect(waitUntilMock).toHaveBeenCalled()
-
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
-
+    onBeforeFlush?.()
     slowDoGate.resolve()
     await flushWaitUntil()
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+  }
+
+  it("3B: PUT /channels/:id/read returns 200 before slow DO resolves, completes via waitUntil, and obeys wave budget", async () => {
+    await expectDeferredDo(
+      () => humanJson("/api/community/channels/ch-gen/read", { lastReadMessageId: "msg-4" }, "tok-alice", undefined, "PUT"),
+      200,
+      () => {
+        expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+        expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+      },
+    )
   })
 
   it("3B: PUT /channels/:id/read preserves 403-before-400 precedence for non-member with invalid JSON", async () => {
@@ -472,78 +539,46 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3B: POST /servers/:id/categories returns 201 before slow DO resolves and completes via waitUntil", async () => {
-    slowDoGate = createDeferred()
-    const res = await callApi("/api/community/servers/srv-1/categories", {
-      method: "POST",
-      headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-      body: JSON.stringify({ name: "Wave3 Cat" }),
-    })
-    expect(res.status).toBe(201)
-    expect(wsDoCompleted).toBe(0)
-    expect(waitUntilMock).toHaveBeenCalled()
-
-    slowDoGate.resolve()
-    await flushWaitUntil()
-    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+    await expectDeferredDo(
+      () => humanJson("/api/community/servers/srv-1/categories", { name: "Wave3 Cat" }),
+      201,
+    )
   })
 
   it("3B: DELETE /messages/:id returns 204 before slow DO resolves and completes via waitUntil", async () => {
-    slowDoGate = createDeferred()
-    const res = await callApi("/api/community/messages/msg-3", {
-      method: "DELETE",
-      headers: humanHeaders("tok-alice"),
-    })
-    expect(res.status).toBe(204)
-    expect(wsDoCompleted).toBe(0)
-    expect(waitUntilMock).toHaveBeenCalled()
-
-    slowDoGate.resolve()
-    await flushWaitUntil()
-    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+    await expectDeferredDo(
+      () => callApi("/api/community/messages/msg-3", { method: "DELETE", headers: humanHeaders("tok-alice") }),
+      204,
+    )
   })
 
   it("3B: POST /channels/:id/members returns 201 before slow DO resolves and completes via waitUntil", async () => {
-    slowDoGate = createDeferred()
-    const res = await callApi("/api/community/channels/ch-priv-add/members", {
-      method: "POST",
-      headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-      body: JSON.stringify({ userId: "u-bob" }),
-    })
-    expect(res.status).toBe(201)
-    expect(wsDoCompleted).toBe(0)
-    expect(waitUntilMock).toHaveBeenCalled()
-
-    slowDoGate.resolve()
-    await flushWaitUntil()
-    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+    await expectDeferredDo(
+      () => humanJson("/api/community/channels/ch-priv-add/members", { userId: "u-bob" }),
+      201,
+    )
   })
 
   it("3B+3C: POST /webhooks/bot/:token returns 202 queued after durable pending insert before slow DO resolves", async () => {
     let rateLimitDone = false
     const dispatchGate = createDeferred()
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const url = resolveInputUrl(input)
       wsDoCalls.push(url)
       if (url.includes("/rate-limit/")) {
         rateLimitDone = true
-        return new Response(JSON.stringify({ allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })
+        return jsonResponse({ allowed: true, remaining: 99, resetAt: Date.now() + 60_000 })
       }
       await dispatchGate.promise
       wsDoCompleted += 1
-      return new Response(JSON.stringify({ delivered: true, attempted: 1, sent: 1 }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
+      return jsonResponse({ delivered: true, attempted: 1, sent: 1 })
     })
 
-    const res = await callApi(`/api/webhooks/bot/${webhookToken}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-alook-delivery": "ext-w3-1" },
-      body: JSON.stringify({ event: "deploy", status: "ok" }),
-    })
+    const res = await sendJson(
+      `/api/webhooks/bot/${webhookToken}`,
+      { event: "deploy", status: "ok" },
+      { "x-alook-delivery": "ext-w3-1" },
+    )
     expect(rateLimitDone).toBe(true)
     expect(res.status).toBe(202)
     const body = (await res.json()) as { ok: boolean; queued: boolean; deliveryId: string }
@@ -560,11 +595,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(beforeRow).toEqual({ id: body.deliveryId, status: "pending" })
 
     const waitUntilCountBeforeRetry = waitUntilMock.mock.calls.length
-    const retryRes = await callApi(`/api/webhooks/bot/${webhookToken}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-alook-delivery": "ext-w3-1" },
-      body: JSON.stringify({ event: "deploy", status: "ok" }),
-    })
+    const retryRes = await sendJson(
+      `/api/webhooks/bot/${webhookToken}`,
+      { event: "deploy", status: "ok" },
+      { "x-alook-delivery": "ext-w3-1" },
+    )
     expect(retryRes.status).toBe(202)
     expect(await retryRes.json()).toEqual({ ok: true, queued: true, deliveryId: body.deliveryId })
     expect(waitUntilMock.mock.calls.length).toBe(waitUntilCountBeforeRetry)
@@ -579,11 +614,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3C: POST /daemon/enroll-agent collapses user + binding into 1 LEFT JOIN", async () => {
-    const res = await callApi("/api/community/daemon/enroll-agent", {
-      method: "POST",
-      headers: { authorization: `Bearer ${machine1Bearer}`, "content-type": "application/json" },
-      body: JSON.stringify({ agentId: "b-main" }),
-    })
+    const res = await sendJson(
+      "/api/community/daemon/enroll-agent",
+      { agentId: "b-main" },
+      { authorization: `Bearer ${machine1Bearer}` },
+    )
     expect(res.status).toBe(200)
     const body = (await res.json()) as { runnerKey: string }
     expect(body.runnerKey).toMatch(/^crk_/)
@@ -595,15 +630,16 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   it("3C: PUT & DELETE /messages/resolve/properties drop redundant channel reads & post-write getMessageMark", async () => {
     slowDoGate = createDeferred()
 
-    const putRes = await callApi("/api/community/messages/resolve/properties", {
-      method: "PUT",
-      headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-      body: JSON.stringify({
+    const putRes = await botJson(
+      "/api/community/messages/resolve/properties",
+      {
         channel: "/studio#0042/general",
         seq: 2,
         property: { type: "mark", value: true, note: "wave3-check", follow: true },
-      }),
-    })
+      },
+      undefined,
+      "PUT",
+    )
     expect(putRes.status).toBe(200)
     expect(wsDoCompleted).toBe(0)
     expect(waitUntilMock).toHaveBeenCalled()
@@ -620,15 +656,16 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
 
     budgeted.reset()
-    const delRes = await callApi("/api/community/messages/resolve/properties", {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-      body: JSON.stringify({
+    const delRes = await botJson(
+      "/api/community/messages/resolve/properties",
+      {
         channel: "/studio#0042/general",
         seq: 2,
         property: { type: "mark", value: true },
-      }),
-    })
+      },
+      undefined,
+      "DELETE",
+    )
     expect(delRes.status).toBe(200)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(7)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
@@ -713,17 +750,13 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       .run("a".repeat(64), oldIso, oldIso, oldIso)
     slowDoGate = createDeferred()
     try {
-      const res = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          channel: "/studio#0042/general",
-          content: { text: "Wave 3 bot reply" },
-          replyToSeq: 1,
-          seenUpToSeq: 4,
-          ackCursors: [{ channel: "/studio#0042/general", seq: 4 }],
-          nonce: "w3-bot-reply-nonce-1",
-        }),
+      const res = await botJson("/api/community/channels/resolve/messages", {
+        channel: "/studio#0042/general",
+        content: { text: "Wave 3 bot reply" },
+        replyToSeq: 1,
+        seenUpToSeq: 4,
+        ackCursors: [{ channel: "/studio#0042/general", seq: 4 }],
+        nonce: "w3-bot-reply-nonce-1",
       })
       expect(res.status).toBe(200)
       expect(wsDoCompleted).toBe(0)
@@ -760,16 +793,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(wsDoCalls.some((u) => u.includes("/broadcast/community/message-delivery"))).toBe(true)
     expect(queueBatches.flat().some((task) => (task as { kind?: string }).kind === "mobile-push")).toBe(true)
 
-    const replayRes = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        channel: "/studio#0042/general",
-        content: { text: "Wave 3 bot reply" },
-        replyToSeq: 1,
-        seenUpToSeq: 4,
-        nonce: "w3-bot-reply-nonce-1",
-      }),
+    const replayRes = await botJson("/api/community/channels/resolve/messages", {
+      channel: "/studio#0042/general",
+      content: { text: "Wave 3 bot reply" },
+      replyToSeq: 1,
+      seenUpToSeq: 4,
+      nonce: "w3-bot-reply-nonce-1",
     })
     expect(replayRes.status).toBe(200)
     const replayBody = (await replayRes.json()) as { state: string; deduped?: boolean }
@@ -784,26 +813,20 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
          VALUES ('b-peer', 'mach-1', 'claude', 1, ?)`,
       )
       .run(oldIso)
-    const latestSeq = (
-      sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }
-    ).s
+    const latestSeq = getLatestSeq("ch-gen")
     slowDoGate = createDeferred()
 
     try {
-      const res = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${botBearer}`,
-          "content-type": "application/json",
-          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
+      const res = await botJson(
+        "/api/community/channels/resolve/messages",
+        {
           channel: "/studio#0042/general",
           content: { text: "Hey @peerbot#2002 please check" },
           seenUpToSeq: latestSeq,
           nonce: "w3-bot-local-wake-1",
-        }),
-      })
+        },
+        { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
+      )
       expect(res.status).toBe(200)
       expect(wsDoCompleted).toBe(0)
       const body = (await res.json()) as {
@@ -829,15 +852,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   it("3C: POST /channels/resolve/messages thread reply defers auto-join CHANNEL_MEMBERSHIP_CHANGE & dispatch fanout to waitUntil and preserves private-category visibility", async () => {
     slowDoGate = createDeferred()
     try {
-      const res = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          channel: "/studio#0042/general/#1",
-          content: { text: "Wave 3 thread reply" },
-          seenUpToSeq: 1,
-          nonce: "w3-bot-thread-1",
-        }),
+      const res = await botJson("/api/community/channels/resolve/messages", {
+        channel: "/studio#0042/general/#1",
+        content: { text: "Wave 3 thread reply" },
+        seenUpToSeq: 1,
+        nonce: "w3-bot-thread-1",
       })
       expect(res.status).toBe(200)
       expect(wsDoCompleted).toBe(0)
@@ -907,15 +926,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       wsDoPayloads = []
       wsDoCompleted = 0
       waitUntilPromises.length = 0
-      const privRes = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          channel: "/studio#0042/secret",
-          content: { text: "Private ping @alice#1001 and @bob#1002" },
-          seenUpToSeq: 1,
-          nonce: "w3-priv-channel-vis-1",
-        }),
+      const privRes = await botJson("/api/community/channels/resolve/messages", {
+        channel: "/studio#0042/secret",
+        content: { text: "Private ping @alice#1001 and @bob#1002" },
+        seenUpToSeq: 1,
+        nonce: "w3-priv-channel-vis-1",
       })
       expect(privRes.status).toBe(200)
       const privSyncSql = [...budgeted.counters.sqlLog]
@@ -931,55 +946,23 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         .all() as Array<{ user_id: string }>
       expect(privMentions.map((r) => r.user_id)).toEqual(["u-alice"])
 
-      const privDeliveryPayloads = wsDoPayloads
-        .filter((p) => p.url.includes("/broadcast/community/message-delivery"))
-        .map(
-          (p) =>
-            JSON.parse(p.body) as {
-              contentUserIds?: string[]
-              mentionUserIds?: string[]
-              unreadMentionUserIds?: string[]
-            },
-        )
-      const privRecipients = privDeliveryPayloads.flatMap((p) => [
-        ...(p.contentUserIds ?? []),
-        ...(p.mentionUserIds ?? []),
-        ...(p.unreadMentionUserIds ?? []),
-      ])
+      const privRecipients = extractDeliveryRecipients()
       expect(privRecipients).toContain("u-alice")
       expect(privRecipients).not.toContain("u-bob")
 
       // Private-category thread reply: auto-join CHANNEL_MEMBERSHIP_CHANGE + private delivery boundary.
       wsDoPayloads = []
       waitUntilPromises.length = 0
-      const privThreadRes = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          channel: "/studio#0042/secret/#1",
-          content: { text: "Secret thread reply @alice#1001 @bob#1002" },
-          seenUpToSeq: 1,
-          nonce: "w3-priv-thread-vis-1",
-        }),
+      const privThreadRes = await botJson("/api/community/channels/resolve/messages", {
+        channel: "/studio#0042/secret/#1",
+        content: { text: "Secret thread reply @alice#1001 @bob#1002" },
+        seenUpToSeq: 1,
+        nonce: "w3-priv-thread-vis-1",
       })
       expect(privThreadRes.status).toBe(200)
       await flushWaitUntil()
 
-      const privThreadDeliveryRecipients = wsDoPayloads
-        .filter((p) => p.url.includes("/broadcast/community/message-delivery"))
-        .map(
-          (p) =>
-            JSON.parse(p.body) as {
-              contentUserIds?: string[]
-              mentionUserIds?: string[]
-              unreadMentionUserIds?: string[]
-            },
-        )
-        .flatMap((p) => [
-          ...(p.contentUserIds ?? []),
-          ...(p.mentionUserIds ?? []),
-          ...(p.unreadMentionUserIds ?? []),
-        ])
+      const privThreadDeliveryRecipients = extractDeliveryRecipients()
       expect(privThreadDeliveryRecipients).toContain("u-alice")
       expect(privThreadDeliveryRecipients).not.toContain("u-bob")
       expect(
@@ -1034,20 +1017,16 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     )
     sqlite.prepare(`UPDATE community_channel SET last_seq = 0, last_visible_seq = 0 WHERE id = 'ch-dm-bots'`).run()
     try {
-      const res = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${botBearer}`,
-          "content-type": "application/json",
-          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-        },
-        body: JSON.stringify({
+      const res = await botJson(
+        "/api/community/channels/resolve/messages",
+        {
           channel: "/.dm/peerbot#2002",
           content: { text: "Direct ping to peerbot" },
           seenUpToSeq: 0,
           nonce: "w3-dm-ref-perspective-1",
-        }),
-      })
+        },
+        { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
+      )
       expect(res.status).toBe(200)
       const body = (await res.json()) as {
         state: string
@@ -1084,62 +1063,28 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     let retryAfter = 19
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
       async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-        if (url.includes("/rate-limit/check")) {
-          return new Response(
-            JSON.stringify({ allowed: false, retryAfterSec: retryAfter }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          )
+        if (resolveInputUrl(input).includes("/rate-limit/check")) {
+          return jsonResponse({ allowed: false, retryAfterSec: retryAfter })
         }
         return defaultWsDoFetch(input, init)
       },
     )
 
     try {
-      // 1) Nonexistent channel -> 429 (not 404)
-      const missingRes = await callApi("/api/community/channels/ch-nonexistent/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Hello" }),
-      })
-      expect(missingRes.status).toBe(429)
-      expect(missingRes.headers.get("Retry-After")).toBe("19")
-
-      // 2) Forbidden private channel -> 429 (not 403)
-      const forbiddenRes = await callApi("/api/community/channels/ch-priv/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-bob", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Hello" }),
-      })
-      expect(forbiddenRes.status).toBe(429)
-      expect(forbiddenRes.headers.get("Retry-After")).toBe("19")
-
-      // 3) Replay nonce -> 429 (not 200 replay)
-      const replayRes = await callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Already sent", nonce: "w3-rl-replay-nonce" }),
-      })
-      expect(replayRes.status).toBe(429)
-      expect(replayRes.headers.get("Retry-After")).toBe("19")
-
-      // 4) preserveReadState missing reply target -> 429 (not 404)
-      const preserveRes = await callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Answer", replyToId: "msg-missing", preserveReadState: true }),
-      })
-      expect(preserveRes.status).toBe(429)
-      expect(preserveRes.headers.get("Retry-After")).toBe("19")
-
-      // 5) Validation error (empty content) -> 429 (not 400)
-      const emptyRes = await callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "   " }),
-      })
-      expect(emptyRes.status).toBe(429)
-      expect(emptyRes.headers.get("Retry-After")).toBe("19")
+      // 1-5) Nonexistent channel (404), forbidden private channel (403), replay nonce (200),
+      // preserveReadState missing reply target (404), and empty content (400) all return 429 first.
+      const earlyExitCases: Array<[string, Record<string, unknown>, string?]> = [
+        ["/api/community/channels/ch-nonexistent/messages", { content: "Hello" }],
+        ["/api/community/channels/ch-priv/messages", { content: "Hello" }, "tok-bob"],
+        ["/api/community/channels/ch-gen/messages", { content: "Already sent", nonce: "w3-rl-replay-nonce" }],
+        ["/api/community/channels/ch-gen/messages", { content: "Answer", replyToId: "msg-missing", preserveReadState: true }],
+        ["/api/community/channels/ch-gen/messages", { content: "   " }],
+      ]
+      for (const [path, payload, token] of earlyExitCases) {
+        const res = await humanJson(path, payload, token)
+        expect(res.status).toBe(429)
+        expect(res.headers.get("Retry-After")).toBe("19")
+      }
 
       // 6) Short-circuit Wave 1 (@everyone listMemberUserIds) + Wave 2 filters when rate limit already rejected
       retryAfter = 23
@@ -1147,15 +1092,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       const listMembersSpy = vi.spyOn(queries.communityMember, "listMemberUserIds")
       const filterVisibleSpy = vi.spyOn(queries.communityChannel, "filterChannelVisibleUserIds")
       try {
-        const everyoneRes = await callApi("/api/community/channels/ch-gen/messages", {
-          method: "POST",
-          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-          body: JSON.stringify({
-            content: "@everyone @bob#1002",
-            mentionType: "everyone",
-            replyToId: "msg-1",
-            nonce: "w3-rl-shortcircuit-wave1",
-          }),
+        const everyoneRes = await humanJson("/api/community/channels/ch-gen/messages", {
+          content: "@everyone @bob#1002",
+          mentionType: "everyone",
+          replyToId: "msg-1",
+          nonce: "w3-rl-shortcircuit-wave1",
         })
         expect(everyoneRes.status).toBe(429)
         expect(everyoneRes.headers.get("Retry-After")).toBe("23")
@@ -1184,26 +1125,18 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       const filterVisibleSpy2 = vi.spyOn(queries.communityChannel, "filterChannelVisibleUserIds")
       ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
         async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-          if (url.includes("/rate-limit/check")) {
+          if (resolveInputUrl(input).includes("/rate-limit/check")) {
             await rateGate.promise
-            return new Response(
-              JSON.stringify({ allowed: false, retryAfterSec: 29 }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            )
+            return jsonResponse({ allowed: false, retryAfterSec: 29 })
           }
           return defaultWsDoFetch(input, init)
         },
       )
       try {
-        const wave2Promise = callApi("/api/community/channels/ch-gen/messages", {
-          method: "POST",
-          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-          body: JSON.stringify({
-            content: "Wave 2 skip @bob#1002",
-            replyToId: "msg-1",
-            nonce: "w3-rl-shortcircuit-wave2",
-          }),
+        const wave2Promise = humanJson("/api/community/channels/ch-gen/messages", {
+          content: "Wave 2 skip @bob#1002",
+          replyToId: "msg-1",
+          nonce: "w3-rl-shortcircuit-wave2",
         })
         await wave1Started.promise
         rateGate.resolve()
@@ -1233,20 +1166,17 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     let rateCallCount = 0
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
       async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        const url = resolveInputUrl(input)
         wsDoCalls.push(url)
         wsDoPayloads.push({ url, body: typeof init?.body === "string" ? init.body : "" })
         if (url.includes("/rate-limit/check")) {
           rateCallCount += 1
           rateCalled.resolve()
           await rateGate.promise
-          return new Response(
-            JSON.stringify(
-              rateAllowed
-                ? { allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }
-                : { allowed: false, retryAfterSec: 17 },
-            ),
-            { status: 200, headers: { "content-type": "application/json" } },
+          return jsonResponse(
+            rateAllowed
+              ? { allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }
+              : { allowed: false, retryAfterSec: 17 },
           )
         }
         return defaultWsDoFetch(input, init)
@@ -1258,14 +1188,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     ).c
 
     try {
-      const limitedPromise = callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          content: "Rate-limited reply to @bob#1002",
-          replyToId: "msg-1",
-          nonce: "w3-human-rl-429",
-        }),
+      const limitedPromise = humanJson("/api/community/channels/ch-gen/messages", {
+        content: "Rate-limited reply to @bob#1002",
+        replyToId: "msg-1",
+        nonce: "w3-human-rl-429",
       })
 
       await rateCalled.promise
@@ -1297,14 +1223,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     slowDoGate = createDeferred()
 
     try {
-      const okRes = await callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          content: "Wave 3 human reply @bob#1002",
-          replyToId: "msg-1",
-          nonce: "w3-human-ok-201",
-        }),
+      const okRes = await humanJson("/api/community/channels/ch-gen/messages", {
+        content: "Wave 3 human reply @bob#1002",
+        replyToId: "msg-1",
+        nonce: "w3-human-ok-201",
       })
       expect(okRes.status).toBe(201)
       expect(wsDoCompleted).toBe(0)
@@ -1358,8 +1280,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3C O(1) scaling: POST /daemon/resync-wakes uses identical O(1) D1 waves for N=1 vs N=10 bots", async () => {
-    const latestGenSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }).s
-    sqlite.prepare(`UPDATE account_channel_cursor SET read_seq = ? WHERE channel_id = 'ch-gen'`).run(latestGenSeq)
+    sqlite.prepare(`UPDATE account_channel_cursor SET read_seq = ? WHERE channel_id = 'ch-gen'`).run(getLatestSeq("ch-gen"))
 
     budgeted.reset()
     const res1 = await callApi("/api/community/daemon/resync-wakes", {
@@ -1464,34 +1385,27 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("WAE Wave 2: Desktop human send with localMachineId scopes localWakes via SSOT (0-bot fast path, private/override/unattended exclusions) and defers broadcast", async () => {
     let broadcastGate = createDeferred()
-    ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+    ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = resolveInputUrl(input)
       wsDoCalls.push(url)
       if (url.includes("/rate-limit/")) {
-        return new Response(JSON.stringify({ allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })
+        return jsonResponse({ allowed: true, remaining: 99, resetAt: Date.now() + 60_000 })
       }
       await broadcastGate.promise
       wsDoCompleted += 1
-      return new Response(JSON.stringify({ delivered: true, attempted: 1, sent: 1 }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
+      return jsonResponse({ delivered: true, attempted: 1, sent: 1 })
     })
+    const localHeaders = { [LOCAL_MACHINE_ID_HEADER]: "mach-1" }
     // 1) 0-local-bot fast path: machine owned by u-alice with all bots temporarily inactive
     sqlite.prepare(`UPDATE community_bot_binding SET is_active = 0 WHERE machine_id = 'mach-1'`).run()
     try {
       budgeted.reset()
-      const emptyRes = await callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", {
-          "content-type": "application/json",
-          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-        }),
-        body: JSON.stringify({ content: "Desktop send with 0 local bots", nonce: "w2-desktop-empty-1" }),
-      })
+      const emptyRes = await humanJson(
+        "/api/community/channels/ch-gen/messages",
+        { content: "Desktop send with 0 local bots", nonce: "w2-desktop-empty-1" },
+        "tok-alice",
+        localHeaders,
+      )
       const emptySyncRpcs = budgeted.counters.d1Rpcs
       const emptySyncWaves = budgeted.counters.d1Waves
       expect(emptyRes.status).toBe(201)
@@ -1513,23 +1427,18 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       `INSERT OR REPLACE INTO community_notification_setting (id, user_id, server_id, channel_id, level)
        VALUES ('ns-w2-mute-bpeer', 'b-peer', NULL, 'ch-gen', 'nothing')`,
     ).run()
-    const latestGenSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }).s
-    sqlite.prepare(
-      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-       VALUES ('b-main', 'ch-gen', 0, 0, ?, NULL, ?, 0, 0),
-              ('b-peer', 'ch-gen', 0, 0, ?, NULL, ?, 0, 0)`,
-    ).run(latestGenSeq, oldIso, latestGenSeq, oldIso)
+    const latestGenSeq = getLatestSeq("ch-gen")
+    upsertCursor("b-main", "ch-gen", latestGenSeq)
+    upsertCursor("b-peer", "ch-gen", latestGenSeq)
     try {
       budgeted.reset()
       wsDoCompleted = 0
-      const wakeRes = await callApi("/api/community/channels/ch-gen/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", {
-          "content-type": "application/json",
-          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-        }),
-        body: JSON.stringify({ content: "Desktop send with local bots", nonce: "w2-desktop-local-1" }),
-      })
+      const wakeRes = await humanJson(
+        "/api/community/channels/ch-gen/messages",
+        { content: "Desktop send with local bots", nonce: "w2-desktop-local-1" },
+        "tok-alice",
+        localHeaders,
+      )
       const wakeSyncRpcs = budgeted.counters.d1Rpcs
       const wakeSyncWaves = budgeted.counters.d1Waves
       expect(wakeRes.status).toBe(201)
@@ -1546,22 +1455,17 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
          VALUES ('cm-w2-priv-bmain', 'ch-priv', 'b-main', 'access', 'added', ?, 0)`,
       ).run(oldIso)
-      const latestPrivSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-priv'`).get() as { s: number }).s
-      sqlite.prepare(
-        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-         VALUES ('b-main', 'ch-priv', 0, 0, ?, NULL, ?, 0, 0),
-                ('b-peer', 'ch-priv', 0, 0, ?, NULL, ?, 0, 0)`,
-      ).run(latestPrivSeq, oldIso, latestPrivSeq, oldIso)
+      const latestPrivSeq = getLatestSeq("ch-priv")
+      upsertCursor("b-main", "ch-priv", latestPrivSeq)
+      upsertCursor("b-peer", "ch-priv", latestPrivSeq)
       budgeted.reset()
       wsDoCompleted = 0
-      const privRes = await callApi("/api/community/channels/ch-priv/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", {
-          "content-type": "application/json",
-          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-        }),
-        body: JSON.stringify({ content: "Private desktop ping", nonce: "w2-desktop-priv-1" }),
-      })
+      const privRes = await humanJson(
+        "/api/community/channels/ch-priv/messages",
+        { content: "Private desktop ping", nonce: "w2-desktop-priv-1" },
+        "tok-alice",
+        localHeaders,
+      )
       const privSyncRpcs = budgeted.counters.d1Rpcs
       const privSyncWaves = budgeted.counters.d1Waves
       expect(privRes.status).toBe(201)
@@ -1581,22 +1485,17 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
          VALUES ('cm-w2-th-bmain', 'ch-thread-1', 'b-main', 'notify', 'spoke', ?, 0)`,
       ).run(oldIso)
-      const latestThreadSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-thread-1'`).get() as { s: number }).s
-      sqlite.prepare(
-        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-         VALUES ('b-main', 'ch-thread-1', 1, 0, ?, NULL, ?, 0, 0),
-                ('b-peer', 'ch-thread-1', 0, 0, ?, NULL, ?, 0, 0)`,
-      ).run(latestThreadSeq, oldIso, latestThreadSeq, oldIso)
+      const latestThreadSeq = getLatestSeq("ch-thread-1")
+      upsertCursor("b-main", "ch-thread-1", latestThreadSeq, { participating: 1 })
+      upsertCursor("b-peer", "ch-thread-1", latestThreadSeq)
       budgeted.reset()
       wsDoCompleted = 0
-      const threadRes = await callApi("/api/community/channels/ch-thread-1/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", {
-          "content-type": "application/json",
-          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-        }),
-        body: JSON.stringify({ content: "Thread desktop ping", nonce: "w2-desktop-thread-1" }),
-      })
+      const threadRes = await humanJson(
+        "/api/community/channels/ch-thread-1/messages",
+        { content: "Thread desktop ping", nonce: "w2-desktop-thread-1" },
+        "tok-alice",
+        localHeaders,
+      )
       const threadSyncRpcs = budgeted.counters.d1Rpcs
       const threadSyncWaves = budgeted.counters.d1Waves
       expect(threadRes.status).toBe(201)
@@ -1616,22 +1515,15 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("WAE Wave 2: handleBotSend preserves idempotent nonce replay even when hasUnread === true while skipping preflight on aligned non-reply sends", async () => {
-    const startSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }).s
-    sqlite.prepare(
-      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-       VALUES ('b-main', 'ch-gen', 0, 0, ?, NULL, ?, 0, 0)`,
-    ).run(startSeq, oldIso)
+    const startSeq = getLatestSeq("ch-gen")
+    upsertCursor("b-main", "ch-gen", startSeq)
 
     budgeted.reset()
-    const first = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        channel: "/studio#0042/general",
-        content: { text: "Aligned bot message without preflight" },
-        seenUpToSeq: startSeq,
-        nonce: "w2-bot-replay-unread-nonce",
-      }),
+    const first = await botJson("/api/community/channels/resolve/messages", {
+      channel: "/studio#0042/general",
+      content: { text: "Aligned bot message without preflight" },
+      seenUpToSeq: startSeq,
+      nonce: "w2-bot-replay-unread-nonce",
     })
     const firstSyncWaves = budgeted.counters.d1Waves
     const firstSyncRpcs = budgeted.counters.d1Rpcs
@@ -1643,24 +1535,19 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     await flushWaitUntil()
 
     // Another user posts a newer message so b-main now has hasUnread === true
-    const humanFollowup = await callApi("/api/community/channels/ch-gen/messages", {
-      method: "POST",
-      headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-      body: JSON.stringify({ content: "Newer human message creating unread", nonce: "w2-human-unread-1" }),
+    const humanFollowup = await humanJson("/api/community/channels/ch-gen/messages", {
+      content: "Newer human message creating unread",
+      nonce: "w2-human-unread-1",
     })
     expect(humanFollowup.status).toBe(201)
     await flushWaitUntil()
 
     // Retrying the exact same nonce MUST return idempotent replay (state: "sent", deduped: true), NOT blocked: unaligned
-    const retry = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        channel: "/studio#0042/general",
-        content: { text: "Aligned bot message without preflight" },
-        seenUpToSeq: startSeq,
-        nonce: "w2-bot-replay-unread-nonce",
-      }),
+    const retry = await botJson("/api/community/channels/resolve/messages", {
+      channel: "/studio#0042/general",
+      content: { text: "Aligned bot message without preflight" },
+      seenUpToSeq: startSeq,
+      nonce: "w2-bot-replay-unread-nonce",
     })
     expect(retry.status).toBe(200)
     const retryBody = (await retry.json()) as { state: string; deduped?: boolean; message?: { seq: string } }
@@ -1675,7 +1562,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     sqlite.prepare(
       `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
     ).run()
-    const replyTargetSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }).s + 1
+    const replyTargetSeq = getLatestSeq("ch-gen") + 1
     const baseMs = Date.now() + 60_000
     sqlite.prepare(
       `INSERT INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq)
@@ -1692,7 +1579,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       // 1) conversation.load (limit=1 so msg-w2-hidden-bot is ONLY a reply target, not in page items!)
       budgeted.reset()
       const loadRes = await callApi("/api/community/channels/ch-gen/messages?limit=1&includeRefs=1", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+        headers: humanHeaders("tok-alice"),
       })
       expect(loadRes.status).toBe(200)
       const loadBody = (await loadRes.json()) as {
@@ -1716,10 +1603,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       const replyProfilesSpy = vi.spyOn(queries.communityUserProfile, "getResourceProfiles")
       budgeted.reset()
       try {
-        const replySendRes = await callApi("/api/community/channels/ch-gen/messages", {
-          method: "POST",
-          headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
-          body: JSON.stringify({ content: "Reply to hidden bot", replyToId: "msg-w2-hidden-bot", nonce: "nonce-w2-reply-collapse" }),
+        const replySendRes = await humanJson("/api/community/channels/ch-gen/messages", {
+          content: "Reply to hidden bot",
+          replyToId: "msg-w2-hidden-bot",
+          nonce: "nonce-w2-reply-collapse",
         })
         expect(replySendRes.status).toBe(201)
         const replySendBody = (await replySendRes.json()) as {
@@ -1742,7 +1629,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
       ).run()
       const visibleBotRes = await callApi("/api/community/channels/ch-gen/messages?limit=1", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+        headers: humanHeaders("tok-alice"),
       })
       expect(visibleBotRes.status).toBe(200)
       const visibleBotBody = (await visibleBotRes.json()) as {
@@ -1758,7 +1645,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       ).run()
 
       // 1c) Non-server channel (serverId == null, group_dm) reply target folds reply author profile cleanly
-      const gdmSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gdm-sched'`).get() as { s: number }).s + 1
+      const gdmSeq = getLatestSeq("ch-gdm-sched") + 1
       sqlite.prepare(
         `INSERT INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq)
          VALUES ('msg-w2-gdm-root', 'ch-gdm-sched', 'b-main', 'Group root', 'default', NULL, NULL, NULL, ?, ?),
@@ -1766,7 +1653,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       ).run(new Date(baseMs).toISOString(), gdmSeq, new Date(baseMs + 1000).toISOString(), gdmSeq + 1)
       sqlite.prepare(`UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = 'ch-gdm-sched'`).run(gdmSeq + 1, gdmSeq + 1)
       const gdmLoadRes = await callApi("/api/community/channels/ch-gdm-sched/messages?limit=1", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+        headers: humanHeaders("tok-alice"),
       })
       expect(gdmLoadRes.status).toBe(200)
       const gdmLoadBody = (await gdmLoadRes.json()) as { profiles: Array<{ id: string }> }
@@ -1774,13 +1661,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       sqlite.prepare(`DELETE FROM community_message WHERE id IN ('msg-w2-gdm-root', 'msg-w2-gdm-reply')`).run()
 
       // 2) entry=1 read_pointer mode with valid readMessageId -> skips getMessageInScope & overlaps refs
-      sqlite.prepare(
-        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-         VALUES ('u-alice', 'ch-gen', 0, 0, ?, 'msg-w2-reply-ref', ?, 0, 1)`,
-      ).run(replyTargetSeq + 1, oldIso)
+      upsertCursor("u-alice", "ch-gen", replyTargetSeq + 1, { readMessageId: "msg-w2-reply-ref", updatedRev: 1 })
       budgeted.reset()
       const entryValidRes = await callApi("/api/community/channels/ch-gen/messages?entry=1&includeRefs=1&limit=10", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+        headers: humanHeaders("tok-alice"),
       })
       expect(entryValidRes.status).toBe(200)
       const entryValidBody = (await entryValidRes.json()) as {
@@ -1800,7 +1684,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       ).run()
       budgeted.reset()
       const entryMissingRes = await callApi("/api/community/channels/ch-gen/messages?entry=1&limit=10", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+        headers: humanHeaders("tok-alice"),
       })
       expect(entryMissingRes.status).toBe(200)
       const entryMissingBody = (await entryMissingRes.json()) as {
@@ -1835,20 +1719,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     let failNextDispatch = false
     const workBroadcastStatuses: string[] = []
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const url = resolveInputUrl(input)
       wsDoCalls.push(url)
       const bodyStr = typeof init?.body === "string" ? init.body : ""
       if (url.includes("/work/command")) {
-        if (failNextDispatch) {
-          return new Response(JSON.stringify({ ok: true, sent: 0 }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          })
-        }
-        return new Response(JSON.stringify({ ok: true, sent: 1 }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })
+        return jsonResponse({ ok: true, sent: failNextDispatch ? 0 : 1 })
       }
       if (bodyStr.includes(WS_EVENTS.WORK_THREAD_UPDATED)) {
         try {
@@ -1866,32 +1741,23 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       }
       await broadcastGate.promise
       wsDoCompleted += 1
-      return new Response(JSON.stringify({ ok: true, delivered: true, sent: 1 }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
+      return jsonResponse({ ok: true, delivered: true, sent: 1 })
     })
+
+    const sendWorkTurn = (payload: Record<string, unknown>) =>
+      humanJson("/api/work/threads/wt-w2-1/send", payload)
 
     try {
       // 1) Offline machine -> 409 via joined machine status
       sqlite.prepare(`UPDATE community_machine SET status = 'offline' WHERE id = 'mach-1'`).run()
-      const offlineRes = await callApi("/api/work/threads/wt-w2-1/send", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Run check" }),
-      })
-      expect(offlineRes.status).toBe(409)
+      expect((await sendWorkTurn({ content: "Run check" })).status).toBe(409)
 
       // 2) Dispatch failure (sent: 0) -> MUST NOT broadcast "running", ONLY broadcasts "failed" (P1-3)
       sqlite.prepare(`UPDATE community_machine SET status = 'online' WHERE id = 'mach-1'`).run()
       failNextDispatch = true
       workBroadcastStatuses.length = 0
       broadcastGate.resolve()
-      const failRes = await callApi("/api/work/threads/wt-w2-1/send", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Trigger dispatch failure" }),
-      })
+      const failRes = await sendWorkTurn({ content: "Trigger dispatch failure" })
       await flushWaitUntil()
       expect(failRes.status).toBe(409)
       expect(workBroadcastStatuses).not.toContain("running")
@@ -1902,11 +1768,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       broadcastGate = createDeferred()
       budgeted.reset()
       wsDoCompleted = 0
-      const okRes = await callApi("/api/work/threads/wt-w2-1/send", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Run work turn" }),
-      })
+      const okRes = await sendWorkTurn({ content: "Run work turn" })
       const okSyncWaves = budgeted.counters.d1Waves
       expect(okRes.status).toBe(201)
       expect(wsDoCompleted).toBe(0)
@@ -1916,19 +1778,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       await flushWaitUntil()
 
       // 4) Steer while running + queue fallback when idle (not_busy)
-      const steerRes = await callApi("/api/work/threads/wt-w2-1/send", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Steer mid-turn", mode: "steer" }),
-      })
-      expect(steerRes.status).toBe(201)
+      expect((await sendWorkTurn({ content: "Steer mid-turn", mode: "steer" })).status).toBe(201)
       sqlite.prepare(`UPDATE work_thread_meta SET status = 'idle', active_turn_id = NULL WHERE channel_id = 'wt-w2-1'`).run()
-      const queueNotBusyRes = await callApi("/api/work/threads/wt-w2-1/send", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({ content: "Queue after idle", mode: "queue" }),
-      })
-      expect(queueNotBusyRes.status).toBe(201)
+      expect((await sendWorkTurn({ content: "Queue after idle", mode: "queue" })).status).toBe(201)
       await flushWaitUntil()
     } finally {
       broadcastGate.resolve()
@@ -2019,10 +1871,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
        VALUES ('cm-gdm-bmain', 'ch-gdm-sched', 'b-main', 'access', 'added', ?, 0)`,
     ).run(oldIso)
-    sqlite.prepare(
-      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
-       VALUES ('b-main', 'ch-gdm-sched', 0, 0, 0, NULL, ?, 1, 0)`,
-    ).run(oldIso)
+    upsertCursor("b-main", "ch-gdm-sched", 0, { hasUnread: 1 })
     try {
       const gdmWakes = await buildLocalMachineWakeCommands(db, "msg-gdm-root", "mach-1", {
         candidateBotIds: ["b-main"],
@@ -2045,20 +1894,15 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
     const threadLookupSpy = vi.spyOn(queries.communityChannel, "getThreadChannelByParentMessage")
     const createdThreadIds: string[] = []
+    const postForum = (payload: Record<string, unknown>, extra?: Record<string, string>) =>
+      humanJson("/api/community/channels/ch-forum-w3/messages", payload, "tok-alice", extra)
     try {
       // 1) Fresh single-RTT forum post create (opener + thread + initialReply in 1 HTTP POST, 0 thread read-backs!)
       budgeted.reset()
-      const res = await callApi("/api/community/channels/ch-forum-w3/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          content: "Launch checklist",
-          nonce: "w3-forum-1:opener",
-          initialReply: {
-            content: "First post body",
-            nonce: "w3-forum-1:reply",
-          },
-        }),
+      const res = await postForum({
+        content: "Launch checklist",
+        nonce: "w3-forum-1:opener",
+        initialReply: { content: "First post body", nonce: "w3-forum-1:reply" },
       })
       const createSyncWaves = budgeted.counters.d1Waves
       const createSyncRpcs = budgeted.counters.d1Rpcs
@@ -2092,17 +1936,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       // 2) Idempotent retry deduplicates both opener and initialReply cleanly without regressing newer thread.lastMessageAt
       const newerActivityAt = "2099-01-01T00:00:00.000Z"
       sqlite.prepare(`UPDATE community_channel SET last_message_at = ? WHERE id = ?`).run(newerActivityAt, body.threadId)
-      const replayRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          content: "Launch checklist",
-          nonce: "w3-forum-1:opener",
-          initialReply: {
-            content: "First post body",
-            nonce: "w3-forum-1:reply",
-          },
-        }),
+      const replayRes = await postForum({
+        content: "Launch checklist",
+        nonce: "w3-forum-1:opener",
+        initialReply: { content: "First post body", nonce: "w3-forum-1:reply" },
       })
       expect(replayRes.status).toBe(200)
       const replayBody = (await replayRes.json()) as typeof body & { deduped: boolean }
@@ -2113,18 +1950,14 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(replayBody.initialReply?.message.id).toBe(body.initialReply?.message.id)
 
       // 3) Partial initialReply failure (missing attachment) still returns 201 + thread without initialReply so client falls back
-      const partialRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          content: "Partial post",
-          nonce: "w3-forum-partial:opener",
-          initialReply: {
-            content: "Body with bad attachment",
-            attachments: ["att-does-not-exist"],
-            nonce: "w3-forum-partial:reply",
-          },
-        }),
+      const partialRes = await postForum({
+        content: "Partial post",
+        nonce: "w3-forum-partial:opener",
+        initialReply: {
+          content: "Body with bad attachment",
+          attachments: ["att-does-not-exist"],
+          nonce: "w3-forum-partial:reply",
+        },
       })
       expect(partialRes.status).toBe(201)
       const partialBody = (await partialRes.json()) as typeof body
@@ -2138,35 +1971,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       await flushWaitUntil()
 
       // 4) Invalid srv: nonce on initialReply rejected with 400 before creating opener
-      const badNonceRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
-        method: "POST",
-        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          content: "Bad reply nonce",
-          nonce: "w3-forum-bad:opener",
-          initialReply: { content: "body", nonce: "srv:reserved" },
-        }),
+      const badNonceRes = await postForum({
+        content: "Bad reply nonce",
+        nonce: "w3-forum-bad:opener",
+        initialReply: { content: "body", nonce: "srv:reserved" },
       })
       expect(badNonceRes.status).toBe(400)
 
       // 5) Desktop local bot @mentioned in initialReply surfaces in top-level body.localWakes (with canonical thread ref)
       const noticeChannelSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannel")
       try {
-        const wakeRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
-          method: "POST",
-          headers: humanHeaders("tok-alice", {
-            "content-type": "application/json",
-            [LOCAL_MACHINE_ID_HEADER]: "mach-1",
-          }),
-          body: JSON.stringify({
+        const wakeRes = await postForum(
+          {
             content: "Review request",
             nonce: "w3-forum-wake:opener",
-            initialReply: {
-              content: "Please check this @mainbot#2001",
-              nonce: "w3-forum-wake:reply",
-            },
-          }),
-        })
+            initialReply: { content: "Please check this @mainbot#2001", nonce: "w3-forum-wake:reply" },
+          },
+          { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
+        )
         expect(wakeRes.status).toBe(201)
         const wakeBody = (await wakeRes.json()) as typeof body & {
           message: { id: string; seq: number }
@@ -2202,17 +2024,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       })
       const broadcastCallsBefore = wsDoCompleted
       try {
-        const thrownRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
-          method: "POST",
-          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
-          body: JSON.stringify({
-            content: "Opener survives reply throw",
-            nonce: "w3-forum-throw:opener",
-            initialReply: {
-              content: "Will throw on insert",
-              nonce: "w3-forum-throw:reply",
-            },
-          }),
+        const thrownRes = await postForum({
+          content: "Opener survives reply throw",
+          nonce: "w3-forum-throw:opener",
+          initialReply: { content: "Will throw on insert", nonce: "w3-forum-throw:reply" },
         })
         expect(thrownRes.status).toBe(201)
         const thrownBody = (await thrownRes.json()) as typeof body

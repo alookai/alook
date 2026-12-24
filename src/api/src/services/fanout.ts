@@ -222,6 +222,24 @@ export function broadcastDeliveriesSafe(
   return work
 }
 
+export function broadcastReadStateRevisions(
+  deps: ApiBroadcastDeps,
+  revisions: ReadonlyArray<{ userId: string; revision: number }>,
+): Promise<void> {
+  if (revisions.length === 0) return Promise.resolve()
+  return broadcastDeliveriesSafe(
+    deps,
+    revisions.map((revision) => ({
+      userId: revision.userId,
+      event: {
+        type: WS_EVENTS.READ_STATE_ADVANCED,
+        revision: revision.revision,
+        inboxChanged: true,
+      },
+    })),
+  )
+}
+
 export function publishServerMemberLeaves(
   deps: ApiFanoutDeps,
   serverId: string,

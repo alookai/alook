@@ -264,6 +264,119 @@ function makeContext(webSockets?: WebSocket[]): WsDurableContext {
   } as unknown as WsDurableContext
 }
 
+function seedLiveTurn(
+  ctx: WsDurableContext,
+  channelId: string,
+  turnId: string,
+  overrides: Record<string, unknown> = {},
+) {
+  ctx.workState!.liveTurns.set(channelId, {
+    channelId,
+    turnId,
+    runtime: "claude",
+    streamSeq: 0,
+    blocks: [],
+    startedAt: T0,
+    ...overrides,
+  })
+}
+
+function makeApprovalInput(turnId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    requestId: "req-1",
+    turnId,
+    kind: "approval" as const,
+    title: "Approve",
+    options: [{ id: "allow", label: "Allow" }],
+    createdAt: "2026-01-01T00:00:01.000Z",
+    ...overrides,
+  }
+}
+
+function sendTurnDone(
+  ctx: WsDurableContext,
+  overrides: Record<string, unknown> = {},
+  ws?: WebSocket,
+) {
+  return handleWorkUplinkFrame(ctx, {
+    type: "work:turn_done",
+    channelId: "wt-1",
+    turnId: "turn-1",
+    status: "completed",
+    finalText: "Done",
+    blocks: [],
+    ...overrides,
+  }, identity, ws)
+}
+
+function sendStreamText(
+  ctx: WsDurableContext,
+  channelId: string,
+  turnId: string,
+  streamSeq: number,
+  text: string,
+  ws?: WebSocket,
+) {
+  return handleWorkUplinkFrame(ctx, {
+    type: "work:stream",
+    channelId,
+    turnId,
+    streamSeq,
+    patch: { op: "text_delta", blockIndex: 0, text },
+  }, identity, ws)
+}
+
+function sendReconcile(
+  ctx: WsDurableContext,
+  activeTurns: unknown[] = [],
+  extra: Record<string, unknown> = {},
+  ws?: WebSocket,
+) {
+  return handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns, ...extra }, identity, ws)
+}
+
+function sendWaitingInput(
+  ctx: WsDurableContext,
+  channelId: string,
+  turnId: string,
+  pendingInput: Record<string, unknown> | null,
+  ws?: WebSocket,
+) {
+  return handleWorkUplinkFrame(ctx, {
+    type: "work:waiting_input",
+    channelId,
+    turnId,
+    pendingInput,
+  }, identity, ws)
+}
+
+function mockTurnDone(
+  thread: Record<string, unknown>,
+  messageOverrides: Parameters<typeof makeWorkMessage>[0] = {},
+  extra: Record<string, unknown> = {},
+) {
+  mocks.completeWorkTurn.mockResolvedValueOnce({
+    isDuplicate: false,
+    thread,
+    message: makeWorkMessage(messageOverrides),
+    ...extra,
+  })
+}
+
+function makeColdThreadRow(channelId: string, activeTurnId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    channelId,
+    ownerUserId: "owner-1",
+    machineId: "mach-1",
+    activeTurnId,
+    runtime: "claude",
+    model: "claude-sonnet-4-6",
+    effort: "medium",
+    updatedAt: T0,
+    ...overrides,
+  }
+}
+
 describe("machine-work DO streaming and lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -281,30 +394,10 @@ describe("machine-work DO streaming and lifecycle", () => {
     const res = await postWorkSend(ctx, { model: "claude-sonnet-4-6", effort: "medium" })
     expect(await res?.json()).toEqual({ sent: 1, unsupported: 0 })
 
-    expect(await handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Hello " },
-    }, identity)).toBe(true)
-
+    expect(await sendStreamText(ctx, "wt-1", "turn-1", 0, "Hello ")).toBe(true)
     // Duplicate seq=0 is ignored.
-    expect(await handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "DUPLICATE" },
-    }, identity)).toBe(true)
-
-    expect(await handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      streamSeq: 1,
-      patch: { op: "text_delta", blockIndex: 0, text: "world" },
-    }, identity)).toBe(true)
+    expect(await sendStreamText(ctx, "wt-1", "turn-1", 0, "DUPLICATE")).toBe(true)
+    expect(await sendStreamText(ctx, "wt-1", "turn-1", 1, "world")).toBe(true)
 
     expect(mocks.notify).toHaveBeenCalledTimes(2)
     expect(mocks.recordWorkSession).not.toHaveBeenCalled()
@@ -333,22 +426,11 @@ describe("machine-work DO streaming and lifecycle", () => {
     })
     expect(await cwdRes?.json()).toEqual({ ok: true, exists: true, isGitRepo: true, gitBranch: "main" })
 
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: makeThreadRecord({ model: "claude-sonnet-4-6", effort: "medium", externalSessionId: "sess-1", lastMessageAt: T0 }),
-      message: makeWorkMessage({
-        embeds: makeWorkTurnEmbed("turn-1", { blocks: [{ kind: "text", text: "Done" }] }),
-      }),
-    })
-
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      status: "completed",
-      finalText: "Done",
-      blocks: [{ kind: "text", text: "Done" }],
-    }, identity)
+    mockTurnDone(
+      makeThreadRecord({ model: "claude-sonnet-4-6", effort: "medium", externalSessionId: "sess-1", lastMessageAt: T0 }),
+      { embeds: makeWorkTurnEmbed("turn-1", { blocks: [{ kind: "text", text: "Done" }] }) },
+    )
+    await sendTurnDone(ctx, { blocks: [{ kind: "text", text: "Done" }] })
 
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",
@@ -362,14 +444,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("preserves D1 running state on transient offline blip and reconciles on work:reconcile", async () => {
     const ctx = makeContext()
-    ctx.workState!.liveTurns.set("wt-1", {
-      channelId: "wt-1",
-      turnId: "turn-1",
-      runtime: "claude",
-      streamSeq: 0,
-      blocks: [],
-      startedAt: T0,
-    })
+    seedLiveTurn(ctx, "wt-1", "turn-1")
 
     await clearWorkStateOnMachineOffline(ctx, identity)
     expect(ctx.workState!.liveTurns.size).toBe(0)
@@ -379,18 +454,15 @@ describe("machine-work DO streaming and lifecycle", () => {
       reconciledFailed: [makeThreadRecord({ channelId: "wt-dead", status: "failed", lastError: "Session interrupted before completion" })],
     })
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:reconcile",
-      activeTurns: [{
-        channelId: "wt-1",
-        turnId: "turn-1",
-        runtime: "claude",
-        streamSeq: 4,
-        blocks: [{ kind: "text", text: "still running" }],
-        startedAt: T0,
-        sessionPhase: "running",
-      }],
-    }, identity)
+    await sendReconcile(ctx, [{
+      channelId: "wt-1",
+      turnId: "turn-1",
+      runtime: "claude",
+      streamSeq: 4,
+      blocks: [{ kind: "text", text: "still running" }],
+      startedAt: T0,
+      sessionPhase: "running",
+    }])
 
     expect(ctx.workState!.liveTurns.get("wt-1")?.streamSeq).toBe(4)
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
@@ -405,24 +477,13 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("handles work:waiting_input transitions and auto-drains queued follow-up on turn completion", async () => {
     const ctx = makeContext()
-    ctx.workState!.liveTurns.set("wt-1", {
-      channelId: "wt-1",
-      turnId: "turn-1",
-      runtime: "claude",
-      streamSeq: 1,
-      blocks: [],
-      startedAt: T0,
-    })
-    const pendingInput = {
-      requestId: "req-1",
-      turnId: "turn-1",
-      kind: "approval" as const,
+    seedLiveTurn(ctx, "wt-1", "turn-1", { streamSeq: 1 })
+    const pendingInput = makeApprovalInput("turn-1", {
       title: "Approve Bash command",
       toolName: "Bash",
       target: "pnpm test",
       options: [{ id: "allow", label: "Allow once", style: "primary" as const }],
-      createdAt: "2026-01-01T00:00:01.000Z",
-    }
+    })
     const baseThread = makeThreadRecord({ externalSessionId: "ext-1" })
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
       ...baseThread,
@@ -430,12 +491,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       activeTurnId: "turn-1",
     })
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:waiting_input",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      pendingInput,
-    }, identity)
+    await sendWaitingInput(ctx, "wt-1", "turn-1", pendingInput)
 
     expect(ctx.workState!.liveTurns.get("wt-1")?.pendingInput?.requestId).toBe("req-1")
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
@@ -446,28 +502,17 @@ describe("machine-work DO streaming and lifecycle", () => {
 
     const sentFrames: string[] = []
     const fakeWs = makeMockMachineWs({ sentFrames })
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: {
-        ...baseThread,
-        queuedPrompts: [{ id: "q-1", content: "next step", createdAt: "2026-01-01T00:00:02.000Z" }],
-      },
-      message: makeWorkMessage({ createdAt: "2026-01-01T00:00:03.000Z", embeds: "[]", authorProfile: null }),
-    })
+    mockTurnDone(
+      { ...baseThread, queuedPrompts: [{ id: "q-1", content: "next step", createdAt: "2026-01-01T00:00:02.000Z" }] },
+      { createdAt: "2026-01-01T00:00:03.000Z", embeds: "[]", authorProfile: null },
+    )
     mocks.popAndStartQueuedWorkTurn.mockResolvedValueOnce({
       thread: { ...baseThread, status: "running", activeTurnId: "turn-2", queuedPrompts: [] },
       prompt: { id: "q-1", content: "next step", createdAt: "2026-01-01T00:00:02.000Z" },
       message: makeWorkMessage({ id: "msg-2", seq: 3, createdAt: "2026-01-01T00:00:04.000Z", content: "next step", authorProfile: null }),
     })
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      status: "completed",
-      finalText: "Done",
-      blocks: [{ kind: "text", text: "Done" }],
-    }, identity, fakeWs)
+    await sendTurnDone(ctx, { blocks: [{ kind: "text", text: "Done" }] }, fakeWs)
 
     expect(mocks.popAndStartQueuedWorkTurn).toHaveBeenCalledTimes(1)
     expect(sentFrames.length).toBe(1)
@@ -491,19 +536,11 @@ describe("machine-work DO streaming and lifecycle", () => {
       return { reconciledActive: [], reconciledFailed: [] }
     })
 
-    const turnDonePromise = handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      status: "completed",
+    const turnDonePromise = sendTurnDone(ctx, {
       finalText: "Finished cleanly",
       blocks: [{ kind: "text", text: "Finished cleanly" }],
-    }, identity)
-
-    const reconcilePromise = handleWorkUplinkFrame(ctx, {
-      type: "work:reconcile",
-      activeTurns: [],
-    }, identity)
+    })
+    const reconcilePromise = sendReconcile(ctx)
 
     // Let microtasks run; reconcile must still be waiting behind completeWorkTurn.
     await Promise.resolve()
@@ -538,14 +575,10 @@ describe("machine-work DO streaming and lifecycle", () => {
     const fakeWs = makeMockMachineWs({ sentFrames })
     const baseThread = makeThreadRecord({ model: "claude-sonnet-4-6", effort: "medium", externalSessionId: "ext-1" })
 
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: {
-        ...baseThread,
-        queuedPrompts: [{ id: "q-1", content: "follow up", createdAt: "2026-01-01T00:00:01.000Z" }],
-      },
-      message: makeWorkMessage({ createdAt: "2026-01-01T00:00:02.000Z", content: "Done T1", embeds: "[]", authorProfile: null }),
-    })
+    mockTurnDone(
+      { ...baseThread, queuedPrompts: [{ id: "q-1", content: "follow up", createdAt: "2026-01-01T00:00:01.000Z" }] },
+      { createdAt: "2026-01-01T00:00:02.000Z", content: "Done T1", embeds: "[]", authorProfile: null },
+    )
 
     let drainedTurnId = ""
     mocks.popAndStartQueuedWorkTurn.mockImplementationOnce(async (_db, input: { turnId: string }) => {
@@ -573,18 +606,8 @@ describe("machine-work DO streaming and lifecycle", () => {
       },
     )
 
-    const p1 = handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-1",
-      turnId: "turn-1",
-      status: "completed",
-      finalText: "Done T1",
-      blocks: [{ kind: "text", text: "Done T1" }],
-    }, identity, fakeWs)
-    const p2 = handleWorkUplinkFrame(ctx, {
-      type: "work:reconcile",
-      activeTurns: [],
-    }, identity, fakeWs)
+    const p1 = sendTurnDone(ctx, { finalText: "Done T1", blocks: [{ kind: "text", text: "Done T1" }] }, fakeWs)
+    const p2 = sendReconcile(ctx, [], {}, fakeWs)
 
     await Promise.all([p1, p2])
 
@@ -618,13 +641,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(await res?.json()).toEqual({ sent: 1, unsupported: 0 })
 
     // Even if T2 already started streaming before stale work:reconcile([]) arrives, preserve blocks.
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-2",
-      turnId: "turn-2",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Streaming T2..." },
-    }, identity)
+    await sendStreamText(ctx, "wt-2", "turn-2", 0, "Streaming T2...")
 
     const baseThread = makeThreadRecord({ channelId: "wt-2", title: "Fresh", model: "claude-sonnet-4-6", effort: "medium" })
     mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
@@ -632,7 +649,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       reconciledFailed: [],
     })
 
-    await handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns: [] }, identity)
+    await sendReconcile(ctx)
 
     expect(mocks.reconcileMachineWorkThreads).toHaveBeenCalledWith(
       expect.anything(),
@@ -650,25 +667,13 @@ describe("machine-work DO streaming and lifecycle", () => {
 
     // Transitioning dispatched T2 to waiting_input preserves waiting: true on subsequent reconcile.
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...baseThread, status: "waiting_input", activeTurnId: "turn-2" })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:waiting_input",
-      channelId: "wt-2",
-      turnId: "turn-2",
-      pendingInput: {
-        requestId: "req-w1",
-        turnId: "turn-2",
-        kind: "approval",
-        title: "Approve",
-        options: [{ id: "allow", label: "Allow" }],
-        createdAt: "2026-01-01T00:00:01.000Z",
-      },
-    }, identity)
+    await sendWaitingInput(ctx, "wt-2", "turn-2", makeApprovalInput("turn-2", { requestId: "req-w1" }))
 
     mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
       reconciledActive: [{ ...baseThread, status: "waiting_input", activeTurnId: "turn-2" }],
       reconciledFailed: [],
     })
-    await handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns: [] }, identity)
+    await sendReconcile(ctx)
 
     expect(mocks.reconcileMachineWorkThreads).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -694,7 +699,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       reconciledActive: [],
       reconciledFailed: [makeThreadRecord({ channelId: "wt-old", title: "Old", status: "failed", lastError: "Session interrupted before completion" })],
     })
-    await handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns: [] }, identity, ws2)
+    await sendReconcile(ctx, [], {}, ws2)
 
     expect(mocks.reconcileMachineWorkThreads).toHaveBeenCalledWith(
       expect.anything(),
@@ -722,15 +727,8 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.completeWorkTurn.mockRejectedValueOnce(new Error("transient D1 timeout"))
     mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({ reconciledActive: [], reconciledFailed: [] })
 
-    const p1 = handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-err",
-      turnId: "turn-err",
-      status: "completed",
-      finalText: "done",
-      blocks: [],
-    }, identity)
-    const p2 = handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns: [] }, identity)
+    const p1 = sendTurnDone(ctx, { channelId: "wt-err", turnId: "turn-err", finalText: "done" })
+    const p2 = sendReconcile(ctx)
 
     await expect(p1).rejects.toThrow("transient D1 timeout")
     await expect(p2).resolves.toBe(true)
@@ -743,7 +741,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     const reconcileGate = makeDeferred()
     mocks.reconcileMachineWorkThreads.mockImplementationOnce(() => reconcileGate.promise)
 
-    const reconcilePromise = handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns: [] }, identity)
+    const reconcilePromise = sendReconcile(ctx)
 
     await Promise.resolve()
     await Promise.resolve()
@@ -782,6 +780,13 @@ describe("machine-work DO streaming and lifecycle", () => {
       lastMessageAt: "2026-01-01T00:00:03.000Z",
       updatedAt: "2026-01-01T00:00:03.000Z",
     })
+    const localDoneFrame = {
+      channelId: "wt-local",
+      turnId: "local_turn_1",
+      finalText: "Recovered reply",
+      blocks: [{ kind: "text", text: "Recovered reply" }],
+      localOrigin: { prompt: "Recovered prompt", clientNonce: "cn-local-1" },
+    }
 
     mocks.completeWorkTurn.mockResolvedValueOnce(null)
     mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
@@ -817,15 +822,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       }),
     })
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-local",
-      turnId: "local_turn_1",
-      status: "completed",
-      finalText: "Recovered reply",
-      blocks: [{ kind: "text", text: "Recovered reply" }],
-      localOrigin: { prompt: "Recovered prompt", clientNonce: "cn-local-1" },
-    }, identity, fakeWs)
+    await sendTurnDone(ctx, localDoneFrame, fakeWs)
 
     expect(mocks.completeWorkTurn).toHaveBeenCalledWith(
       expect.anything(),
@@ -870,36 +867,16 @@ describe("machine-work DO streaming and lifecycle", () => {
       assistantSeq: 2,
       thread: threadRecord,
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-local",
-      turnId: "local_turn_1",
-      status: "completed",
-      finalText: "Recovered reply",
-      blocks: [{ kind: "text", text: "Recovered reply" }],
-      localOrigin: { prompt: "Recovered prompt", clientNonce: "cn-local-1" },
-    }, identity, fakeWs)
+    await sendTurnDone(ctx, localDoneFrame, fakeWs)
     expect(mocks.notify).not.toHaveBeenCalled()
   })
 
   it("clears liveTurn pendingInput without forwarding to WS when work:respond sets skipDaemonForward", async () => {
     const ctx = makeContext()
-    ctx.workState!.liveTurns.set("wt-1", {
-      channelId: "wt-1",
-      turnId: "turn_wait_1",
-      runtime: "claude",
+    seedLiveTurn(ctx, "wt-1", "turn_wait_1", {
       streamSeq: 2,
-      blocks: [],
-      startedAt: T0,
       sessionPhase: "waiting_input",
-      pendingInput: {
-        requestId: "req-1",
-        turnId: "turn_wait_1",
-        kind: "approval",
-        title: "Approve Bash",
-        options: [{ id: "allow", label: "Allow" }],
-        createdAt: "2026-01-01T00:00:01.000Z",
-      },
+      pendingInput: makeApprovalInput("turn_wait_1", { title: "Approve Bash" }),
     })
     ctx.workState!.dispatchedTurns.set("wt-1", {
       turnId: "turn_wait_1",
@@ -929,20 +906,10 @@ describe("machine-work DO streaming and lifecycle", () => {
       onSend: () => { throw new Error("socket closed mid-write") },
     })
     const baseThread = makeThreadRecord({ channelId: "wt-drain-err", title: "Drain err", lastMessageAt: T0 })
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: {
-        ...baseThread,
-        queuedPrompts: [{ id: "q-err", content: "next prompt", createdAt: "2026-01-01T00:00:01.000Z" }],
-      },
-      message: makeWorkMessage({
-        id: "m-done",
-        channelId: "wt-drain-err",
-        seq: 1,
-        createdAt: "2026-01-01T00:00:01.000Z",
-        embeds: makeWorkTurnEmbed("t1"),
-      }),
-    })
+    mockTurnDone(
+      { ...baseThread, queuedPrompts: [{ id: "q-err", content: "next prompt", createdAt: "2026-01-01T00:00:01.000Z" }] },
+      { id: "m-done", channelId: "wt-drain-err", seq: 1, createdAt: "2026-01-01T00:00:01.000Z", embeds: makeWorkTurnEmbed("t1") },
+    )
     let poppedTurnId = ""
     mocks.popAndStartQueuedWorkTurn.mockImplementationOnce(async (_db, input: { turnId: string }) => {
       poppedTurnId = input.turnId
@@ -964,14 +931,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       lastError: "Target machine is offline",
     })
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-drain-err",
-      turnId: "t1",
-      status: "completed",
-      finalText: "Done",
-      blocks: [],
-    }, identity, throwingWs)
+    await sendTurnDone(ctx, { channelId: "wt-drain-err", turnId: "t1" }, throwingWs)
 
     expect(mocks.failWorkTurn).toHaveBeenCalledWith(expect.anything(), {
       channelId: "wt-drain-err",
@@ -1029,14 +989,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       resolvedModel: "claude-sonnet-4-6",
       sessionPhase: "running",
     }, identity)
-    const pDone = handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-sess-race",
-      turnId: "t-race",
-      status: "completed",
-      finalText: "done",
-      blocks: [],
-    }, identity)
+    const pDone = sendTurnDone(ctx, { channelId: "wt-sess-race", turnId: "t-race", finalText: "done" })
 
     await Promise.resolve()
     await Promise.resolve()
@@ -1060,41 +1013,14 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.getWorkThreadByChannelId.mockImplementationOnce(() => lookupGate.promise)
 
     // Send streamSeq 2, 0, 1 concurrently on a cold DO before D1 responds.
-    const p2 = handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-cold",
-      turnId: "t-cold",
-      streamSeq: 2,
-      patch: { op: "text_delta", blockIndex: 0, text: "!" },
-    }, identity)
-    const p0 = handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-cold",
-      turnId: "t-cold",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Hello" },
-    }, identity)
-    const p1 = handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-cold",
-      turnId: "t-cold",
-      streamSeq: 1,
-      patch: { op: "text_delta", blockIndex: 0, text: " world" },
-    }, identity)
+    const p2 = sendStreamText(ctx, "wt-cold", "t-cold", 2, "!")
+    const p0 = sendStreamText(ctx, "wt-cold", "t-cold", 0, "Hello")
+    const p1 = sendStreamText(ctx, "wt-cold", "t-cold", 1, " world")
 
     await Promise.resolve()
     expect(mocks.getWorkThreadByChannelId).toHaveBeenCalledTimes(1)
 
-    lookupGate.resolve({
-      channelId: "wt-cold",
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-      activeTurnId: "t-cold",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-      effort: "medium",
-      updatedAt: T0,
-    })
+    lookupGate.resolve(makeColdThreadRow("wt-cold", "t-cold"))
     await Promise.all([p2, p0, p1])
 
     expect(mocks.getWorkThreadByChannelId).toHaveBeenCalledTimes(1)
@@ -1109,13 +1035,10 @@ describe("machine-work DO streaming and lifecycle", () => {
     const reconcileGate = makeDeferred()
     mocks.reconcileMachineWorkThreads.mockImplementationOnce(() => reconcileGate.promise)
 
-    const reconcilePromise = handleWorkUplinkFrame(ctx, {
-      type: "work:reconcile",
-      activeTurns: [
-        { channelId: "wt-closed", turnId: "t-closed", runtime: "claude", streamSeq: 3, blocks: [{ kind: "text", text: "partial" }], startedAt: T0 },
-        { channelId: "wt-alive", turnId: "t-alive", runtime: "claude", streamSeq: 1, blocks: [{ kind: "text", text: "still running" }], startedAt: T0 },
-      ],
-    }, identity)
+    const reconcilePromise = sendReconcile(ctx, [
+      { channelId: "wt-closed", turnId: "t-closed", runtime: "claude", streamSeq: 3, blocks: [{ kind: "text", text: "partial" }], startedAt: T0 },
+      { channelId: "wt-alive", turnId: "t-alive", runtime: "claude", streamSeq: 1, blocks: [{ kind: "text", text: "still running" }], startedAt: T0 },
+    ])
 
     await Promise.resolve()
     await Promise.resolve()
@@ -1172,30 +1095,21 @@ describe("machine-work DO streaming and lifecycle", () => {
     })
 
     // 3. work:turn_done forwards durationMs + attachmentIds to completeWorkTurn and hydrates attachments on MESSAGE_CREATE
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: makeThreadRecord({ title: "HTML", cwd: null, gitBranch: null, model: "claude-sonnet-4-6", externalSessionId: "sess-1", lastMessageAt: T0 }),
-      message: makeWorkMessage({
-        id: "msg-att-1",
-        content: "[alook-html-preview](att-html-1)",
-        embeds: makeWorkTurnEmbed("turn-att-1", { durationMs: 4200 }),
-      }),
-    })
+    mockTurnDone(
+      makeThreadRecord({ title: "HTML", cwd: null, gitBranch: null, model: "claude-sonnet-4-6", externalSessionId: "sess-1", lastMessageAt: T0 }),
+      { id: "msg-att-1", content: "[alook-html-preview](att-html-1)", embeds: makeWorkTurnEmbed("turn-att-1", { durationMs: 4200 }) },
+    )
     mocks.listMessageAttachments.mockResolvedValueOnce([
       { id: "att-html-1", filename: "demo.html", thumbnailR2Key: null, contentType: "text/html", size: 128, width: null, height: null },
       { id: "att-img-2", filename: "shot.png", thumbnailR2Key: "thumb/key", contentType: "image/png", size: 68, width: 1, height: 1 },
     ])
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-1",
+    await sendTurnDone(ctx, {
       turnId: "turn-att-1",
-      status: "completed",
       finalText: "[alook-html-preview](att-html-1)",
-      blocks: [],
       durationMs: 4200,
       attachmentIds: ["att-html-1", "att-img-2"],
-    }, identity)
+    })
 
     expect(mocks.completeWorkTurn).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       durationMs: 4200,
@@ -1266,18 +1180,16 @@ describe("machine-work DO streaming and lifecycle", () => {
     const liveBody = (await liveRes!.json()) as { live: { blocks: unknown[] } }
     expect(liveBody.live.blocks).toEqual([strippedToolBlock])
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-strip",
       turnId: "turn-strip-1",
-      status: "completed",
       finalText: "Done.",
       blocks: [
         { kind: "reasoning", text: "Checking configuration safely." },
         rawToolBlock,
         { kind: "text", text: "Done." },
       ],
-    }, identity, ws)
+    }, ws)
 
     expect(mocks.completeWorkTurn).toHaveBeenCalledWith(
       expect.anything(),
@@ -1315,13 +1227,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     })
 
     // Stream arrives and updates liveTurns directly without D1 cold-start lookup
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-local-xclient",
-      turnId: "turn-local-1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Hello from Client A" },
-    }, identity, ws)
+    await sendStreamText(ctx, "wt-local-xclient", "turn-local-1", 0, "Hello from Client A", ws)
     expect(mocks.getWorkThreadByChannelId).not.toHaveBeenCalled()
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:work.stream",
@@ -1362,26 +1268,11 @@ describe("machine-work DO streaming and lifecycle", () => {
     // 3. Cold-start work:stream recovery on wt-a is NOT aborted by work:send on wt-other
     const lookupGate = makeDeferred<Record<string, unknown>>()
     mocks.getWorkThreadByChannelId.mockImplementationOnce(() => lookupGate.promise)
-    const streamPromise = handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-a",
-      turnId: "turn-a-1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Isolated stream" },
-    }, identity, ws)
+    const streamPromise = sendStreamText(ctx, "wt-a", "turn-a-1", 0, "Isolated stream", ws)
 
     await postWorkSend(ctx, { channelId: "wt-other", turnId: "turn-other-1", runtime: "codex", prompt: "Unrelated thread" }, forward)
 
-    lookupGate.resolve({
-      channelId: "wt-a",
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-      effort: "medium",
-      activeTurnId: "turn-a-1",
-      updatedAt: "2026-01-01T00:00:10.000Z",
-    })
+    lookupGate.resolve(makeColdThreadRow("wt-a", "turn-a-1", { updatedAt: "2026-01-01T00:00:10.000Z" }))
     await streamPromise
 
     const liveARes = await getWorkLive(ctx, "wt-a", forward)
@@ -1408,14 +1299,12 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(ctx.workState!.dispatchedTurns.has("wt-offline-send")).toBe(false)
 
     // 2. Cold-start work:waiting_input seeds liveTurns when DO had no entry yet
-    const pendingInput = {
+    const pendingInput = makeApprovalInput("turn-cold-wait", {
       requestId: "req-cold-1",
-      turnId: "turn-cold-wait",
-      kind: "approval" as const,
       title: "Run check?",
       options: [{ id: "approve", label: "Approve", style: "primary" as const }],
       createdAt: "2026-01-01T00:00:05.000Z",
-    }
+    })
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce(makeThreadRecord({
       channelId: "wt-cold-wait",
       title: "Cold wait",
@@ -1425,12 +1314,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       activeTurnId: "turn-cold-wait",
       updatedAt: "2026-01-01T00:00:05.000Z",
     }))
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:waiting_input",
-      channelId: "wt-cold-wait",
-      turnId: "turn-cold-wait",
-      pendingInput,
-    }, identity, ws)
+    await sendWaitingInput(ctx, "wt-cold-wait", "turn-cold-wait", pendingInput, ws)
     expect(ctx.workState!.liveTurns.get("wt-cold-wait")).toMatchObject({
       channelId: "wt-cold-wait",
       turnId: "turn-cold-wait",
@@ -1450,30 +1334,9 @@ describe("machine-work DO streaming and lifecycle", () => {
         await postWorkCommand(ctx, { type: "work:session_close", channelId: "wt-abort-emit" }, forward)
       }
     })
-    const s0 = handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-abort-emit",
-      turnId: "turn-abort-1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "first" },
-    }, identity, ws)
-    const s1 = handleWorkUplinkFrame(ctx, {
-      type: "work:stream",
-      channelId: "wt-abort-emit",
-      turnId: "turn-abort-1",
-      streamSeq: 1,
-      patch: { op: "text_delta", blockIndex: 0, text: "second" },
-    }, identity, ws)
-    coldLookupGate.resolve({
-      channelId: "wt-abort-emit",
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-      runtime: "claude",
-      model: null,
-      effort: null,
-      activeTurnId: "turn-abort-1",
-      updatedAt: "2026-01-01T00:00:10.000Z",
-    })
+    const s0 = sendStreamText(ctx, "wt-abort-emit", "turn-abort-1", 0, "first", ws)
+    const s1 = sendStreamText(ctx, "wt-abort-emit", "turn-abort-1", 1, "second", ws)
+    coldLookupGate.resolve(makeColdThreadRow("wt-abort-emit", "turn-abort-1", { model: null, effort: null, updatedAt: "2026-01-01T00:00:10.000Z" }))
     await Promise.all([s0, s1])
     expect(emitCount).toBe(1)
 
@@ -1518,9 +1381,8 @@ describe("machine-work DO streaming and lifecycle", () => {
     const ctx = makeContext()
     const ws = makeMockMachineWs()
     const forward = vi.fn(defaultForward)
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: makeThreadRecord({
+    mockTurnDone(
+      makeThreadRecord({
         channelId: "wt-fast-local",
         title: "Fast local",
         model: "claude-sonnet-4-6",
@@ -1528,24 +1390,22 @@ describe("machine-work DO streaming and lifecycle", () => {
         lastMessageAt: "2026-01-01T00:00:01.000Z",
         updatedAt: "2026-01-01T00:00:01.000Z",
       }),
-      message: makeWorkMessage({
+      {
         id: "m-fast-done",
         channelId: "wt-fast-local",
         createdAt: "2026-01-01T00:00:01.000Z",
         content: "Instant reply",
         embeds: makeWorkTurnEmbed("turn-fast-done"),
-      }),
-    })
+      },
+    )
 
     // 1. Daemon reports work:turn_done BEFORE the delayed cloud skipDaemonForward seed arrives
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-fast-local",
       turnId: "turn-fast-done",
-      status: "completed",
       finalText: "Instant reply",
       blocks: [{ kind: "text", text: "Instant reply" }],
-    }, identity, ws)
+    }, ws)
 
     // 2. Late skipDaemonForward work:send seed arrives -> MUST NOT resurrect liveTurns or dispatchedTurns
     const lateSeedRes = await postWorkSend(ctx, {
@@ -1579,35 +1439,17 @@ describe("machine-work DO streaming and lifecycle", () => {
       content: "Finished",
       embeds: makeWorkTurnEmbed("t-1"),
     })
+    const unreadBump = { type: "community:unread.bump", userId: "owner-1", channelId: "wt-bump" }
 
     // 1. Fresh work:turn_done -> passive community:unread.bump
     mocks.completeWorkTurn.mockResolvedValueOnce({ isDuplicate: false, thread: baseThread, message: baseMsg })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-bump",
-      turnId: "t-1",
-      status: "completed",
-      finalText: "Finished",
-      blocks: [],
-    }, identity)
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
-      type: "community:unread.bump",
-      userId: "owner-1",
-      channelId: "wt-bump",
-      passive: true,
-    })
+    await sendTurnDone(ctx, { channelId: "wt-bump", turnId: "t-1", finalText: "Finished" })
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", { ...unreadBump, passive: true })
 
     // 2. Duplicate work:turn_done -> NO unread.bump
     mocks.notify.mockClear()
     mocks.completeWorkTurn.mockResolvedValueOnce({ isDuplicate: true, thread: baseThread, message: baseMsg })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-bump",
-      turnId: "t-1",
-      status: "completed",
-      finalText: "Finished",
-      blocks: [],
-    }, identity)
+    await sendTurnDone(ctx, { channelId: "wt-bump", turnId: "t-1", finalText: "Finished" })
     expect(mocks.notify).not.toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:unread.bump",
     }))
@@ -1621,56 +1463,27 @@ describe("machine-work DO streaming and lifecycle", () => {
       userMessage: { ...baseMsg, id: "msg-local-u", seq: 4, embeds: null },
       assistantMessage: { ...baseMsg, id: "msg-local-a", seq: 5 },
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bump",
       turnId: "t-local",
-      status: "completed",
       finalText: "Local done",
-      blocks: [],
       localOrigin: { prompt: "hi", clientNonce: "n-local" },
-    }, identity)
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
-      type: "community:unread.bump",
-      userId: "owner-1",
-      channelId: "wt-bump",
-      passive: true,
     })
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", { ...unreadBump, passive: true })
 
     // 4. work:waiting_input (enter AND clear) -> non-passive community:unread.bump
     mocks.notify.mockClear()
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...baseThread, status: "waiting_input", activeTurnId: "t-wait" })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:waiting_input",
-      channelId: "wt-bump",
-      turnId: "t-wait",
-      pendingInput: {
-        requestId: "req-1",
-        turnId: "t-wait",
-        kind: "approval",
-        title: "Run bash",
-        options: [{ id: "allow", label: "Allow" }],
-        createdAt: "2026-01-01T00:00:01.000Z",
-      },
-    }, identity)
+    await sendWaitingInput(ctx, "wt-bump", "t-wait", makeApprovalInput("t-wait", { title: "Run bash" }))
     const enterBump = mocks.notify.mock.calls.find(
       ([, , payload]) => (payload as { type?: string }).type === "community:unread.bump",
     )?.[2]
-    expect(enterBump).toEqual({ type: "community:unread.bump", userId: "owner-1", channelId: "wt-bump" })
+    expect(enterBump).toEqual(unreadBump)
 
     mocks.notify.mockClear()
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...baseThread, status: "running", activeTurnId: "t-wait" })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:waiting_input",
-      channelId: "wt-bump",
-      turnId: "t-wait",
-      pendingInput: null,
-    }, identity)
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
-      type: "community:unread.bump",
-      userId: "owner-1",
-      channelId: "wt-bump",
-    })
+    await sendWaitingInput(ctx, "wt-bump", "t-wait", null)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", unreadBump)
 
     // 5. work:reconcile with attentionChangedChannelIds -> non-passive community:unread.bump
     mocks.notify.mockClear()
@@ -1679,31 +1492,15 @@ describe("machine-work DO streaming and lifecycle", () => {
       reconciledFailed: [{ ...baseThread, status: "failed", activeTurnId: null }],
       attentionChangedChannelIds: ["wt-bump"],
     })
-    await handleWorkUplinkFrame(ctx, { type: "work:reconcile", activeTurns: [] }, identity)
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
-      type: "community:unread.bump",
-      userId: "owner-1",
-      channelId: "wt-bump",
-    })
+    await sendReconcile(ctx)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", unreadBump)
 
     // 6. Local reconcile broadcasts READ_STATE_ADVANCED when userMessage carries readStateRevision,
     // and clearing a waiting_input turn emits non-passive UNREAD_BUMP even when assistantMessage is null
     mocks.notify.mockClear()
-    ctx.workState!.liveTurns.set("wt-bump", {
-      channelId: "wt-bump",
-      turnId: "t-clear-wait",
-      runtime: "claude",
+    seedLiveTurn(ctx, "wt-bump", "t-clear-wait", {
       streamSeq: 1,
-      blocks: [],
-      startedAt: T0,
-      pendingInput: {
-        requestId: "req-clear",
-        turnId: "t-clear-wait",
-        kind: "approval",
-        title: "Approve",
-        options: [{ id: "allow", label: "Allow" }],
-        createdAt: T0,
-      },
+      pendingInput: makeApprovalInput("t-clear-wait", { requestId: "req-clear", createdAt: T0 }),
     })
     mocks.completeWorkTurn.mockResolvedValueOnce(null)
     mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
@@ -1712,25 +1509,19 @@ describe("machine-work DO streaming and lifecycle", () => {
       userMessage: { ...baseMsg, id: "msg-local-rev", seq: 6, embeds: null, readStateRevision: 12 },
       assistantMessage: null,
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bump",
       turnId: "t-clear-wait",
       status: "interrupted",
       finalText: "",
-      blocks: [],
       localOrigin: { prompt: "hi", clientNonce: "n-clear" },
-    }, identity)
+    })
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
       type: "community:read_state.advanced",
       revision: 12,
       inboxChanged: true,
     })
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
-      type: "community:unread.bump",
-      userId: "owner-1",
-      channelId: "wt-bump",
-    })
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", unreadBump)
 
     // 7. DO cold-wake (empty liveTurns/dispatchedTurns): D1 wasWaitingInput: true still emits non-passive UNREAD_BUMP
     mocks.notify.mockClear()
@@ -1742,42 +1533,16 @@ describe("machine-work DO streaming and lifecycle", () => {
       message: { ...baseMsg, id: "msg-cold-done", seq: 7 },
       wasWaitingInput: true,
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-bump",
-      turnId: "t-cold-wait",
-      status: "completed",
-      finalText: "Done after DO cold wake",
-      blocks: [],
-    }, identity)
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
-      type: "community:unread.bump",
-      userId: "owner-1",
-      channelId: "wt-bump",
-    })
+    await sendTurnDone(ctx, { channelId: "wt-bump", turnId: "t-cold-wait", finalText: "Done after DO cold wake" })
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", unreadBump)
   })
 
   it("tracks work:stream 64 KiB cap incrementally without re-stringifying full blocks per delta", async () => {
     const ctx = makeContext()
-    ctx.workState!.liveTurns.set("wt-cap", {
-      channelId: "wt-cap",
-      turnId: "turn-cap",
-      runtime: "claude",
-      model: null,
-      effort: null,
-      streamSeq: -1,
-      blocks: [],
-      startedAt: "2026-01-01T00:00:00.000Z",
-    })
+    seedLiveTurn(ctx, "wt-cap", "turn-cap", { model: null, effort: null, streamSeq: -1 })
     const stringifySpy = vi.spyOn(JSON, "stringify")
     for (let i = 0; i < 40; i += 1) {
-      await handleWorkUplinkFrame(ctx, {
-        type: "work:stream",
-        channelId: "wt-cap",
-        turnId: "turn-cap",
-        streamSeq: i,
-        patch: { op: "text_delta", blockIndex: 0, text: `tok_${i}_"\n` },
-      }, identity)
+      await sendStreamText(ctx, "wt-cap", "turn-cap", i, `tok_${i}_"\n`)
     }
     const fullBlocksStringifies = stringifySpy.mock.calls.filter(
       ([arg]) => Array.isArray(arg) && arg.length > 0 && typeof (arg[0] as { kind?: unknown })?.kind === "string",
@@ -1801,17 +1566,13 @@ describe("machine-work DO streaming and lifecycle", () => {
       updatedAt: "2026-12-15T00:00:01.000Z",
     })
 
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: baseThread,
-      message: makeWorkMessage({
-        id: "msg-agent-1",
-        channelId: "wt-bot-1",
-        createdAt: "2026-12-15T00:00:01.000Z",
-        content: "Looping in @Claudette#4567 to review this patch.",
-        embeds: makeWorkTurnEmbed("t-1"),
-        authorProfile: makeAuthorProfile({ name: "Gus", discriminator: "1813" }),
-      }),
+    mockTurnDone(baseThread, {
+      id: "msg-agent-1",
+      channelId: "wt-bot-1",
+      createdAt: "2026-12-15T00:00:01.000Z",
+      content: "Looping in @Claudette#4567 to review this patch.",
+      embeds: makeWorkTurnEmbed("t-1"),
+      authorProfile: makeAuthorProfile({ name: "Gus", discriminator: "1813" }),
     })
     mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
       mentionedBotUserIds: ["bot-claudette"],
@@ -1820,14 +1581,11 @@ describe("machine-work DO streaming and lifecycle", () => {
     })
     mocks.findWakeCandidates.mockResolvedValueOnce([claudetteCandidate, silentCandidate])
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bot-1",
       turnId: "t-1",
-      status: "completed",
       finalText: "Looping in @Claudette#4567 to review this patch.",
-      blocks: [],
-    }, identity, ws)
+    }, ws)
 
     expect(mocks.enrollAndExtractOwnerBotMentions).toHaveBeenCalledWith(expect.anything(), {
       channelId: "wt-bot-1",
@@ -1856,83 +1614,66 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.enrollAndExtractOwnerBotMentions.mockClear()
     sentFrames.length = 0
     const nextThread = { ...baseThread, lastMessageAt: "2026-12-15T00:00:02.000Z", updatedAt: "2026-12-15T00:00:02.000Z" }
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: nextThread,
-      message: makeWorkMessage({
-        id: "msg-agent-narration",
-        channelId: "wt-bot-1",
-        seq: 3,
-        createdAt: "2026-12-15T00:00:02.000Z",
-        content: "checking @Claudette#4567\nall done",
-        embeds: "[]",
-        authorProfile: null,
-      }),
+    mockTurnDone(nextThread, {
+      id: "msg-agent-narration",
+      channelId: "wt-bot-1",
+      seq: 3,
+      createdAt: "2026-12-15T00:00:02.000Z",
+      content: "checking @Claudette#4567\nall done",
+      embeds: "[]",
+      authorProfile: null,
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bot-1",
       turnId: "t-narration",
-      status: "completed",
       finalText: "checking @Claudette#4567\nall done",
       blocks: [
         { kind: "text", text: "checking @Claudette#4567" },
         { kind: "tool_call", callId: "c1", name: "Bash", category: "command", status: "completed" },
         { kind: "text", text: "all done" },
       ],
-    }, identity, ws)
+    }, ws)
     expect(mocks.enrollAndExtractOwnerBotMentions).not.toHaveBeenCalled()
     expect(sentFrames).toHaveLength(0)
 
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: nextThread,
-      message: makeWorkMessage({
-        id: "msg-agent-failed",
-        channelId: "wt-bot-1",
-        seq: 4,
-        createdAt: "2026-12-15T00:00:03.000Z",
-        content: "@Claudette#4567 crashed",
-        embeds: "[]",
-        authorProfile: null,
-      }),
+    mockTurnDone(nextThread, {
+      id: "msg-agent-failed",
+      channelId: "wt-bot-1",
+      seq: 4,
+      createdAt: "2026-12-15T00:00:03.000Z",
+      content: "@Claudette#4567 crashed",
+      embeds: "[]",
+      authorProfile: null,
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bot-1",
       turnId: "t-failed",
       status: "failed",
       error: "boom",
       finalText: "@Claudette#4567 crashed",
       blocks: [{ kind: "text", text: "@Claudette#4567 crashed" }],
-    }, identity, ws)
+    }, ws)
     expect(mocks.enrollAndExtractOwnerBotMentions).not.toHaveBeenCalled()
     expect(sentFrames).toHaveLength(0)
 
     // Enrolled bot with explicit level='all' IS woken on non-mention work:turn_done, while default 'mentions' bot is NOT
     mocks.listWorkThreadAllNotifyBotIds.mockResolvedValueOnce(["bot-unmentioned"])
     mocks.findWakeCandidates.mockResolvedValueOnce([claudetteCandidate, silentCandidate])
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: nextThread,
-      message: makeWorkMessage({
-        id: "msg-agent-all-notify",
-        channelId: "wt-bot-1",
-        seq: 5,
-        createdAt: "2026-12-15T00:00:03.000Z",
-        content: "Turn completed with no mentions.",
-        embeds: "[]",
-        authorProfile: null,
-      }),
+    mockTurnDone(nextThread, {
+      id: "msg-agent-all-notify",
+      channelId: "wt-bot-1",
+      seq: 5,
+      createdAt: "2026-12-15T00:00:03.000Z",
+      content: "Turn completed with no mentions.",
+      embeds: "[]",
+      authorProfile: null,
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bot-1",
       turnId: "t-all-notify",
-      status: "completed",
       finalText: "Turn completed with no mentions.",
       blocks: [{ kind: "text", text: "Turn completed with no mentions." }],
-    }, identity, ws)
+    }, ws)
     expect(mocks.enrollAndExtractOwnerBotMentions).not.toHaveBeenCalled()
     expect(sentFrames).toHaveLength(1)
     expect(JSON.parse(sentFrames[0]!)).toMatchObject({
@@ -1947,18 +1688,14 @@ describe("machine-work DO streaming and lifecycle", () => {
     })
     sentFrames.length = 0
 
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: nextThread,
-      message: makeWorkMessage({
-        id: "msg-agent-trailing",
-        channelId: "wt-bot-1",
-        seq: 5,
-        createdAt: "2026-12-15T00:00:04.000Z",
-        content: "checking\n@Claudette#4567 please take over",
-        embeds: "[]",
-        authorProfile: null,
-      }),
+    mockTurnDone(nextThread, {
+      id: "msg-agent-trailing",
+      channelId: "wt-bot-1",
+      seq: 5,
+      createdAt: "2026-12-15T00:00:04.000Z",
+      content: "checking\n@Claudette#4567 please take over",
+      embeds: "[]",
+      authorProfile: null,
     })
     mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
       mentionedBotUserIds: ["bot-claudette"],
@@ -1966,18 +1703,16 @@ describe("machine-work DO streaming and lifecycle", () => {
       ownerBotHandles: ["Claudette#4567"],
     })
     mocks.findWakeCandidates.mockResolvedValueOnce([claudetteCandidate])
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-bot-1",
       turnId: "t-trailing",
-      status: "completed",
       finalText: "checking\n@Claudette#4567 please take over",
       blocks: [
         { kind: "text", text: "checking" },
         { kind: "tool_call", callId: "c2", name: "Bash", category: "command", status: "completed" },
         { kind: "text", text: "@Claudette#4567 please take over" },
       ],
-    }, identity, ws)
+    }, ws)
     expect(mocks.enrollAndExtractOwnerBotMentions).toHaveBeenCalledWith(expect.anything(), {
       channelId: "wt-bot-1",
       ownerUserId: "owner-1",
@@ -2007,18 +1742,14 @@ describe("machine-work DO streaming and lifecycle", () => {
       },
     } as unknown as typeof ctx
     mocks.getActiveDoNamesForMachine.mockResolvedValue(["do-remote-b"])
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: nextThread,
-      message: makeWorkMessage({
-        id: "msg-remote-blocked",
-        channelId: "wt-bot-1",
-        seq: 6,
-        createdAt: "2026-12-15T00:00:05.000Z",
-        content: "@RemoteBlocked#1111 ping",
-        embeds: "[]",
-        authorProfile: null,
-      }),
+    mockTurnDone(nextThread, {
+      id: "msg-remote-blocked",
+      channelId: "wt-bot-1",
+      seq: 6,
+      createdAt: "2026-12-15T00:00:05.000Z",
+      content: "@RemoteBlocked#1111 ping",
+      embeds: "[]",
+      authorProfile: null,
     })
     mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
       mentionedBotUserIds: ["bot-remote-blocked"],
@@ -2033,29 +1764,23 @@ describe("machine-work DO streaming and lifecycle", () => {
       machineId: "machine-remote-b",
       allowRemoteMachines: false,
     }])
-    await handleWorkUplinkFrame(remoteCtx, {
-      type: "work:turn_done",
+    await sendTurnDone(remoteCtx, {
       channelId: "wt-bot-1",
       turnId: "t-remote-blocked",
-      status: "completed",
       finalText: "@RemoteBlocked#1111 ping",
       blocks: [{ kind: "text", text: "@RemoteBlocked#1111 ping" }],
-    }, identity, ws)
+    }, ws)
     const machineFetches = () => remoteFetchCalls.filter((call) => call.name.startsWith("community-machine:"))
     expect(machineFetches()).toHaveLength(0)
 
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: nextThread,
-      message: makeWorkMessage({
-        id: "msg-remote-allowed",
-        channelId: "wt-bot-1",
-        seq: 7,
-        createdAt: "2026-12-15T00:00:06.000Z",
-        content: "@RemoteAllowed#2222 ping",
-        embeds: "[]",
-        authorProfile: null,
-      }),
+    mockTurnDone(nextThread, {
+      id: "msg-remote-allowed",
+      channelId: "wt-bot-1",
+      seq: 7,
+      createdAt: "2026-12-15T00:00:06.000Z",
+      content: "@RemoteAllowed#2222 ping",
+      embeds: "[]",
+      authorProfile: null,
     })
     mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
       mentionedBotUserIds: ["bot-remote-allowed"],
@@ -2070,14 +1795,12 @@ describe("machine-work DO streaming and lifecycle", () => {
       machineId: "machine-remote-b",
       allowRemoteMachines: true,
     }])
-    await handleWorkUplinkFrame(remoteCtx, {
-      type: "work:turn_done",
+    await sendTurnDone(remoteCtx, {
       channelId: "wt-bot-1",
       turnId: "t-remote-allowed",
-      status: "completed",
       finalText: "@RemoteAllowed#2222 ping",
       blocks: [{ kind: "text", text: "@RemoteAllowed#2222 ping" }],
-    }, identity, ws)
+    }, ws)
     expect(machineFetches()).toHaveLength(1)
     expect(machineFetches()[0]?.name).toBe("community-machine:do-remote-b")
 
@@ -2101,11 +1824,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       attentionChangedChannelIds: [],
     })
     mocks.listExistingWorkThreadChannelIds.mockResolvedValueOnce(new Set(["wt-alive"]))
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:reconcile",
-      activeTurns: [],
-      warmChannelIds: ["wt-alive", "wt-deleted-offline"],
-    }, identity, ws)
+    await sendReconcile(ctx, [], { warmChannelIds: ["wt-alive", "wt-deleted-offline"] }, ws)
     expect(sentFrames.map((s) => JSON.parse(s))).toEqual([
       { type: "work:session_close", channelId: "wt-deleted-offline", cleanupScratch: true },
     ])
@@ -2172,15 +1891,13 @@ describe("machine-work DO streaming and lifecycle", () => {
       .mockResolvedValueOnce(new Map([["bot-claudette", { byChannelId: new Map([["wt-q-1", "nothing"]]), byServerId: new Map() }]]))
       .mockResolvedValueOnce(new Map([["bot-helper", { byChannelId: new Map([["wt-q-1", "mentions"]]), byServerId: new Map() }]]))
 
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
+    await sendTurnDone(ctx, {
       channelId: "wt-q-1",
       turnId: "turn-local-1",
-      status: "completed",
       finalText: "Done without mentions",
       blocks: [{ kind: "text", text: "Done without mentions" }],
       localOrigin: { prompt: "@Claudette#4567 local prompt", clientNonce: "nonce-u1" },
-    }, identity, ws)
+    }, ws)
 
     const parsed = sentFrames.map((s) => JSON.parse(s) as Record<string, unknown>)
     // Muted bot-claudette was NOT woken; queued bot-helper WAS woken; queued work:send carries ownerHandle + sender!
@@ -2198,18 +1915,13 @@ describe("machine-work DO streaming and lifecycle", () => {
 
     // 1b. Queued follow-up with missing/blank owner profile omits ownerHandle & sender and still passes WorkHostCommandSchema
     sentFrames.length = 0
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      wasWaitingInput: false,
-      thread: baseThread,
-      message: makeWorkMessage({
-        id: "msg-no-prof-a1",
-        channelId: "wt-q-1",
-        seq: 3,
-        createdAt: "2026-01-01T00:00:02.000Z",
-        authorProfile: ownerProfile,
-      }),
-    })
+    mockTurnDone(baseThread, {
+      id: "msg-no-prof-a1",
+      channelId: "wt-q-1",
+      seq: 3,
+      createdAt: "2026-01-01T00:00:02.000Z",
+      authorProfile: ownerProfile,
+    }, { wasWaitingInput: false })
     mocks.popAndStartQueuedWorkTurn.mockResolvedValueOnce({
       thread: { ...baseThread, status: "running", activeTurnId: "turn-next-2", queuedPrompts: [] },
       prompt: { id: "qp-2", content: "follow up without profile", createdAt: "2026-01-01T00:00:02.000Z" },
@@ -2222,14 +1934,7 @@ describe("machine-work DO streaming and lifecycle", () => {
         authorProfile: makeAuthorProfile({ name: "   ", discriminator: "1813" }),
       }),
     })
-    await handleWorkUplinkFrame(ctx, {
-      type: "work:turn_done",
-      channelId: "wt-q-1",
-      turnId: "turn-no-prof-1",
-      status: "completed",
-      finalText: "Done",
-      blocks: [{ kind: "text", text: "Done" }],
-    }, identity, ws)
+    await sendTurnDone(ctx, { channelId: "wt-q-1", turnId: "turn-no-prof-1", blocks: [{ kind: "text", text: "Done" }] }, ws)
     const blankProfileSend = sentFrames.map((s) => JSON.parse(s) as Record<string, unknown>).find((f) => f.type === "work:send")
     expect(blankProfileSend).toBeDefined()
     expect(blankProfileSend?.ownerHandle).toBeUndefined()
@@ -2240,19 +1945,14 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.notify.mockClear()
     const closedWs = makeMockMachineWs({ readyState: WebSocket.CLOSED, authenticated: true })
     const closedCtx = makeContext([closedWs])
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      wasWaitingInput: false,
-      thread: { ...baseThread, queuedPrompts: [] },
-      message: makeWorkMessage({
-        id: "msg-closed-a1",
-        channelId: "wt-q-1",
-        seq: 4,
-        createdAt: "2026-01-01T00:00:03.000Z",
-        content: "@Helper#8674 ping",
-        authorProfile: ownerProfile,
-      }),
-    })
+    mockTurnDone({ ...baseThread, queuedPrompts: [] }, {
+      id: "msg-closed-a1",
+      channelId: "wt-q-1",
+      seq: 4,
+      createdAt: "2026-01-01T00:00:03.000Z",
+      content: "@Helper#8674 ping",
+      authorProfile: ownerProfile,
+    }, { wasWaitingInput: false })
     mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
       mentionedBotUserIds: ["bot-helper"],
       ownerBots: [],
@@ -2262,14 +1962,12 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.loadNotificationSettingLookupsForUsers.mockResolvedValueOnce(
       new Map([["bot-helper", { byChannelId: new Map(), byServerId: new Map() }]]),
     )
-    await handleWorkUplinkFrame(closedCtx, {
-      type: "work:turn_done",
+    await sendTurnDone(closedCtx, {
       channelId: "wt-q-1",
       turnId: "turn-closed-1",
-      status: "completed",
       finalText: "@Helper#8674 ping",
       blocks: [{ kind: "text", text: "@Helper#8674 ping" }],
-    }, identity, closedWs)
+    }, closedWs)
     const typingCalls = mocks.notify.mock.calls.filter((call) => {
       const payload = call[2] as { type?: string } | undefined
       return payload?.type === "community:typing.start"
@@ -2334,17 +2032,17 @@ describe("machine-work DO streaming and lifecycle", () => {
       },
     } as unknown as WsDurableContext
     const ws = makeMockMachineWs({ authenticated: true })
-    const ownerProfile = { resourceProfile: { id: "owner-1", name: "Owner", discriminator: "0001", avatar: null, avatarVersion: 0 } }
     const baseThread = makeThreadRecord({ channelId: "wt-batch-1", title: "Batch", lastMessageAt: T0 })
 
     // 1. work:waiting_input coalesces WORK_THREAD_UPDATED + UNREAD_BUMP into 1 batch RPC
     mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...baseThread, status: "waiting_input", activeTurnId: "t-wait" })
-    await handleWorkUplinkFrame(batchCtx, {
-      type: "work:waiting_input",
-      channelId: "wt-batch-1",
-      turnId: "t-wait",
-      pendingInput: { requestId: "req-1", turnId: "t-wait", kind: "approval", title: "Allow?", options: [{ id: "allow", label: "Allow", style: "primary" }], createdAt: T0 },
-    }, identity, ws)
+    await sendWaitingInput(
+      batchCtx,
+      "wt-batch-1",
+      "t-wait",
+      makeApprovalInput("t-wait", { title: "Allow?", options: [{ id: "allow", label: "Allow", style: "primary" }], createdAt: T0 }),
+      ws,
+    )
     expect(userBatchCalls).toHaveLength(1)
     expect(userBatchCalls[0]!.url).toContain("/community-broadcast-batch")
     expect(userBatchCalls[0]!.events.map((e) => e.type)).toEqual(["community:work_thread.updated", "community:unread.bump"])
@@ -2355,29 +2053,32 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
       alreadyPersisted: false,
       wasWaitingInput: false,
-      userMessage: { ...makeWorkMessage({ id: "m-u1", channelId: "wt-batch-1", seq: 1, content: "Local prompt", authorProfile: ownerProfile }), readStateRevision: 12 },
+      userMessage: makeWorkMessage({ id: "m-u1", channelId: "wt-batch-1", seq: 1, content: "Local prompt", readStateRevision: 12 }),
       userAttachments: [],
-      assistantMessage: makeWorkMessage({ id: "m-a1", channelId: "wt-batch-1", seq: 2, content: "@BotA#1111 @BotB#2222 review", embeds: makeWorkTurnEmbed("t-local-1"), authorProfile: ownerProfile }),
+      assistantMessage: makeWorkMessage({ id: "m-a1", channelId: "wt-batch-1", seq: 2, content: "@BotA#1111 @BotB#2222 review", embeds: makeWorkTurnEmbed("t-local-1") }),
       thread: { ...baseThread, queuedPrompts: [{ id: "q-1", content: "Follow up", createdAt: T0 }] },
     })
     mocks.popAndStartQueuedWorkTurn.mockImplementationOnce(async (_db, input: { turnId: string }) => ({
       thread: { ...baseThread, status: "running", activeTurnId: input.turnId, queuedPrompts: [] },
       prompt: { id: "q-1", content: "Follow up", createdAt: T0 },
-      message: makeWorkMessage({ id: "m-q1", channelId: "wt-batch-1", seq: 3, content: "Follow up", authorProfile: ownerProfile }),
+      message: makeWorkMessage({ id: "m-q1", channelId: "wt-batch-1", seq: 3, content: "Follow up" }),
     }))
     mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({ mentionedBotUserIds: ["bot-a", "bot-b"], ownerBots: [], ownerBotHandles: ["BotA#1111", "BotB#2222"] })
     mocks.listWorkThreadAllNotifyBotIds.mockResolvedValue([])
     mocks.findWakeCandidates.mockResolvedValueOnce([
-      { botUserId: "bot-a", name: "BotA", discriminator: "1111", ownerUserId: "owner-1", machineId: "mach-remote-1", runtime: "codex", allowRemoteMachines: true },
-      { botUserId: "bot-b", name: "BotB", discriminator: "2222", ownerUserId: "owner-1", machineId: "mach-remote-2", runtime: "claude", allowRemoteMachines: true },
+      { ...makeWakeCandidate("bot-a", "BotA", "1111"), machineId: "mach-remote-1", runtime: "codex", allowRemoteMachines: true },
+      { ...makeWakeCandidate("bot-b", "BotB", "2222"), machineId: "mach-remote-2", allowRemoteMachines: true },
     ])
     mocks.loadNotificationSettingLookupsForUsers.mockResolvedValueOnce(new Map())
     mocks.getActiveDoNamesForMachines.mockResolvedValueOnce(new Map([["mach-remote-1", ["do-r1"]], ["mach-remote-2", ["do-r2"]]]))
 
-    await handleWorkUplinkFrame(batchCtx, {
-      type: "work:turn_done", channelId: "wt-batch-1", turnId: "t-local-1", status: "completed",
-      finalText: "@BotA#1111 @BotB#2222 review", blocks: [{ kind: "text", text: "@BotA#1111 @BotB#2222 review" }], localOrigin: { prompt: "Local prompt" },
-    }, identity, ws)
+    await sendTurnDone(batchCtx, {
+      channelId: "wt-batch-1",
+      turnId: "t-local-1",
+      finalText: "@BotA#1111 @BotB#2222 review",
+      blocks: [{ kind: "text", text: "@BotA#1111 @BotB#2222 review" }],
+      localOrigin: { prompt: "Local prompt" },
+    }, ws)
 
     expect(userBatchCalls).toHaveLength(1)
     expect(userBatchCalls[0]!.url).toContain("/community-broadcast-batch")
@@ -2391,15 +2092,13 @@ describe("machine-work DO streaming and lifecycle", () => {
 
     // 3. When popAndStartQueuedWorkTurn throws, completed-turn owner events are STILL flushed before rethrowing
     userBatchCalls.length = 0
-    mocks.completeWorkTurn.mockResolvedValueOnce({
-      isDuplicate: false,
-      thread: { ...baseThread, queuedPrompts: [{ id: "q-2", content: "Next", createdAt: T0 }] },
-      message: makeWorkMessage({ id: "m-a2", channelId: "wt-batch-1", seq: 4, content: "Reply", authorProfile: ownerProfile }),
-    })
+    mockTurnDone(
+      { ...baseThread, queuedPrompts: [{ id: "q-2", content: "Next", createdAt: T0 }] },
+      { id: "m-a2", channelId: "wt-batch-1", seq: 4, content: "Reply" },
+    )
     mocks.popAndStartQueuedWorkTurn.mockRejectedValueOnce(new Error("d1 queue pop failed"))
-    await expect(handleWorkUplinkFrame(batchCtx, {
-      type: "work:turn_done", channelId: "wt-batch-1", turnId: "t-err-pop", status: "completed", finalText: "Reply", blocks: [],
-    }, identity, ws)).rejects.toThrow("d1 queue pop failed")
+    await expect(sendTurnDone(batchCtx, { channelId: "wt-batch-1", turnId: "t-err-pop", finalText: "Reply" }, ws))
+      .rejects.toThrow("d1 queue pop failed")
     expect(userBatchCalls).toHaveLength(1)
     expect(userBatchCalls[0]!.events.map((e) => e.type)).toEqual(["community:message.create", "community:work_thread.updated", "community:unread.bump"])
   })

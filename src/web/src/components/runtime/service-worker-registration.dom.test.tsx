@@ -66,6 +66,59 @@ function versionJsonResponse(schemaVersion: number, buildId: string) {
   })
 }
 
+function stubVisibility(initial: DocumentVisibilityState) {
+  const original = Object.getOwnPropertyDescriptor(document, "visibilityState")
+  let current = initial
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => current })
+  return {
+    set(next: DocumentVisibilityState) { current = next },
+    restore() {
+      if (original) Object.defineProperty(document, "visibilityState", original)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    },
+  }
+}
+
+function makeFakeWorker(initialState: ServiceWorkerState) {
+  return Object.assign(new EventTarget(), {
+    state: initialState,
+    postMessage: vi.fn(),
+  })
+}
+
+function makeFakeRegistration(opts: {
+  installing?: ReturnType<typeof makeFakeWorker> | null
+  waiting?: ReturnType<typeof makeFakeWorker> | null
+  active?: ReturnType<typeof makeFakeWorker> | null
+} = {}) {
+  return Object.assign(new EventTarget(), {
+    installing: opts.installing ?? null,
+    waiting: opts.waiting ?? null,
+    active: opts.active ?? makeFakeWorker("activated"),
+    update: vi.fn(async () => undefined),
+  })
+}
+
+function stubSwNavigator(
+  reg: ReturnType<typeof makeFakeRegistration>,
+  opts: { controller?: ReturnType<typeof makeFakeWorker>; getRegistration?: ReturnType<typeof vi.fn>; register?: ReturnType<typeof vi.fn> } = {},
+) {
+  const swEvents = new EventTarget()
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    serviceWorker: Object.assign(swEvents, {
+      ...(opts.controller ? { controller: opts.controller } : {}),
+      getRegistration: opts.getRegistration ?? vi.fn(async () => reg),
+      register: opts.register ?? vi.fn(async () => reg),
+    }),
+  })
+  return swEvents
+}
+
+async function advance(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
 async function mount() {
   await act(async () => {
     render(<><ServiceWorkerRegistration /><span>Online app content</span></>)
@@ -129,16 +182,14 @@ describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
   it("pauses overlay progress while hidden and resets cleanly on failed -> updating retry", async () => {
     vi.useFakeTimers()
     const onRetry = vi.fn()
-    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "visible"
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const vis = stubVisibility("visible")
     const view = render(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} />)
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      await advance(10_000)
       const beforeHide = Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))
       expect(beforeHide).toBeGreaterThan(15)
 
-      visibility = "hidden"
+      vis.set("hidden")
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"))
         await vi.advanceTimersByTimeAsync(60_000)
@@ -150,8 +201,7 @@ describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
       expect(Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))).toBe(6)
     } finally {
       view.unmount()
-      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
-      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vis.restore()
     }
   })
 })
@@ -315,9 +365,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
 
   it("registers /sw.js on hidden business-route mount without polling /version.json and self-heals via getRegistration after SW unregister", async () => {
     vi.stubEnv("NODE_ENV", "production")
-    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "hidden"
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const vis = stubVisibility("hidden")
     stubLocation("https://alook.test/c/me")
     let activeRegistration: object | undefined
     const getRegistration = vi.fn(async () => activeRegistration)
@@ -337,7 +385,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(fetchMock).not.toHaveBeenCalled()
 
       // Visible focus with existing registration does not re-register, but does check /version.json
-      visibility = "visible"
+      vis.set("visible")
       await act(async () => { window.dispatchEvent(new Event("focus")) })
       await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
       expect(register).toHaveBeenCalledTimes(1)
@@ -348,17 +396,14 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       await waitFor(() => expect(register).toHaveBeenCalledTimes(2))
     } finally {
       view.unmount()
-      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
-      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vis.restore()
     }
   })
 
   it("falls through to container.register when existing.update() rejects on an uninstalling registration, while keeping cooldown and hidden early returns", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
-    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "hidden"
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const vis = stubVisibility("hidden")
     stubLocation("https://alook.test/c/me")
     const update = vi.fn().mockRejectedValueOnce(new TypeError("Failed to update a ServiceWorker: registration is uninstalling"))
     const existing = { scope: "https://alook.test/", update }
@@ -370,13 +415,13 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     const view = render(<ServiceWorkerRegistration />)
     try {
       // Hidden mount with existing registration returns early without calling update() or register()
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(getRegistration).toHaveBeenCalledWith("/")
       expect(update).not.toHaveBeenCalled()
       expect(register).not.toHaveBeenCalled()
 
       // Visible focus calls existing.update(); W3C uninstalling rejection falls through to register()
-      visibility = "visible"
+      vis.set("visible")
       await act(async () => {
         window.dispatchEvent(new Event("focus"))
         await vi.advanceTimersByTimeAsync(0)
@@ -394,17 +439,14 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(register).toHaveBeenCalledTimes(1)
     } finally {
       view.unmount()
-      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
-      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vis.restore()
     }
   })
 
   it("forces container.register(/sw.js) and registration.update() directly on upgrade-marker reload even when hidden or a prior registration lingers", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
-    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "hidden"
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const vis = stubVisibility("hidden")
     try {
       const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3A${WEB_BUILD_ID}`
       stubLocation(upgradeUrl)
@@ -417,7 +459,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
 
       const hiddenView = render(<ServiceWorkerRegistration />)
       try {
-        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        await advance()
         expect(getRegistration).not.toHaveBeenCalled()
         expect(register).toHaveBeenCalledTimes(1)
         expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
@@ -426,11 +468,11 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         hiddenView.unmount()
       }
 
-      visibility = "visible"
+      vis.set("visible")
       stubLocation(`https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3A${WEB_BUILD_ID}`)
       const visibleView = render(<ServiceWorkerRegistration />)
       try {
-        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        await advance()
         expect(getRegistration).not.toHaveBeenCalled()
         expect(register).toHaveBeenCalledTimes(2)
         expect(update).toHaveBeenCalledTimes(2)
@@ -438,17 +480,14 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         visibleView.unmount()
       }
     } finally {
-      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
-      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vis.restore()
     }
   })
 
   it("discovers /version.json on mount, focus, 10m visible interval, and auto-updates only when hidden and clean", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
-    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "visible"
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    const vis = stubVisibility("visible")
     let dirty = true
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
     const removeBlocker = registerAutoReloadBlocker(() => dirty)
@@ -464,12 +503,12 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
 
     const view = render(<ServiceWorkerRegistration />)
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(fetchMock).toHaveBeenCalledTimes(1)
 
       // Visible 10m periodic check discovers new same-schema build: renders null (rail handles UI), no forced replace
       liveBuild = "build-same-schema-next"
-      await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
+      await advance(600_000)
       expect(fetchMock).toHaveBeenCalledTimes(2)
       expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "build-same-schema-next" })
       expect(screen.queryByTestId("business-schema-update")).not.toBeInTheDocument()
@@ -478,7 +517,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(replace).not.toHaveBeenCalled()
 
       // Hidden while dirty: pauses 10m interval and stays deferred
-      visibility = "hidden"
+      vis.set("hidden")
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"))
         await vi.advanceTimersByTimeAsync(1_200_000)
@@ -501,8 +540,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       removeProbe()
       removeBlocker()
       unregisterOwner()
-      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
-      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vis.restore()
     }
   })
 
@@ -1095,61 +1133,28 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
     }))
 
-    const makeWorker = (initialState: ServiceWorkerState) => {
-      const target = new EventTarget()
-      return Object.assign(target, {
-        state: initialState,
-        postMessage: vi.fn(),
-      })
-    }
-
-    const makeRegistration = (opts: { installing?: ReturnType<typeof makeWorker> | null; waiting?: ReturnType<typeof makeWorker> | null }) => {
-      const target = new EventTarget()
-      return Object.assign(target, {
-        installing: opts.installing ?? null,
-        waiting: opts.waiting ?? null,
-        active: { state: "activated" as ServiceWorkerState },
-        update: vi.fn(async () => undefined),
-      })
-    }
-
     try {
       const { ServiceWorkerRegistration: IsolatedRegistration } = await import("./service-worker-registration")
 
       // 1. Waiting worker present on existing registration -> pokes SKIP_WAITING immediately; clears timer on activation (0 telemetry)
       stubLocation("https://alook.test/c/me")
-      const swEvents1 = new EventTarget()
-      const waiting1 = makeWorker("installed")
-      const reg1 = makeRegistration({ waiting: waiting1 })
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: Object.assign(swEvents1, {
-          getRegistration: vi.fn(async () => reg1),
-          register: vi.fn(async () => reg1),
-        }),
-      })
+      const waiting1 = makeFakeWorker("installed")
+      stubSwNavigator(makeFakeRegistration({ waiting: waiting1 }))
       const view1 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(waiting1.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
       waiting1.state = "activated"
       waiting1.dispatchEvent(new Event("statechange"))
-      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      await advance(20_000)
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
       view1.unmount()
 
       // 2. Installing worker transitions via updatefound + statechange -> pokes SKIP_WAITING; controllerchange cancels timer (0 telemetry)
-      const swEvents2 = new EventTarget()
-      const reg2 = makeRegistration({})
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: Object.assign(swEvents2, {
-          getRegistration: vi.fn(async () => reg2),
-          register: vi.fn(async () => reg2),
-        }),
-      })
+      const reg2 = makeFakeRegistration()
+      const swEvents2 = stubSwNavigator(reg2)
       const view2 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      const installing2 = makeWorker("installing")
+      await advance()
+      const installing2 = makeFakeWorker("installing")
       reg2.installing = installing2
       reg2.dispatchEvent(new Event("updatefound"))
       expect(installing2.postMessage).not.toHaveBeenCalled()
@@ -1159,47 +1164,30 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       installing2.dispatchEvent(new Event("statechange"))
       expect(installing2.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
       swEvents2.dispatchEvent(new Event("controllerchange"))
-      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      await advance(20_000)
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
       view2.unmount()
 
       // 3. Unmount before 15s cleans up timer (0 telemetry)
-      const swEvents3 = new EventTarget()
-      const waiting3 = makeWorker("installed")
-      const reg3 = makeRegistration({ waiting: waiting3 })
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: Object.assign(swEvents3, {
-          getRegistration: vi.fn(async () => reg3),
-          register: vi.fn(async () => reg3),
-        }),
-      })
+      const waiting3 = makeFakeWorker("installed")
+      stubSwNavigator(makeFakeRegistration({ waiting: waiting3 }))
       const view3 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(waiting3.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
       view3.unmount()
-      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      await advance(20_000)
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
 
       // 4. Waiting worker stays "installed" for >=15s on force-register -> emits sw_waiting_stuck ONCE per session
-      const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`)}`
-      stubLocation(upgradeUrl)
-      const swEvents4 = new EventTarget()
-      const waiting4 = makeWorker("installed")
-      const reg4 = makeRegistration({ waiting: waiting4 })
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: Object.assign(swEvents4, {
-          getRegistration: vi.fn(async () => reg4),
-          register: vi.fn(async () => reg4),
-        }),
-      })
+      stubLocation(`https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`)}`)
+      const waiting4 = makeFakeWorker("installed")
+      stubSwNavigator(makeFakeRegistration({ waiting: waiting4 }))
       const view4 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(waiting4.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
-      await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
+      await advance(14_999)
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
-      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      await advance(1)
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
       expect(reportClientErrorSpy).toHaveBeenCalledWith(
         "Service worker waiting activation timed out",
@@ -1214,17 +1202,10 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       view4.unmount()
 
       // Second stuck worker in the same session MUST NOT emit a duplicate sw_waiting_stuck report
-      const waiting5 = makeWorker("installed")
-      const reg5 = makeRegistration({ waiting: waiting5 })
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: Object.assign(new EventTarget(), {
-          getRegistration: vi.fn(async () => reg5),
-          register: vi.fn(async () => reg5),
-        }),
-      })
+      const waiting5 = makeFakeWorker("installed")
+      stubSwNavigator(makeFakeRegistration({ waiting: waiting5 }))
       const view5 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      await advance(20_000)
       expect(waiting5.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
       view5.unmount()
@@ -1259,7 +1240,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         },
       })
       const viewSec = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
       viewSec.unmount()
 
@@ -1273,7 +1254,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         },
       })
       const viewFail1 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
       expect(reportClientErrorSpy).toHaveBeenCalledWith(
         registerErr,
@@ -1288,7 +1269,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
 
       // 3. Subsequent register failure in same session is deduplicated
       const viewFail2 = render(<IsolatedRegistration />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance()
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
       viewFail2.unmount()
     } finally {
@@ -1315,15 +1296,15 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       const exhaustedView = render(
         <IsolatedOverlay phase="updating" budgetExhausted onRetry={onRetry} onReload={onReload} />,
       )
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      await advance(30_000)
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
       exhaustedView.unmount()
 
       // 2. Normal updating emits updating_timeout strictly once at 25s
       const view = render(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(24_500) })
+      await advance(24_500)
       expect(reportClientErrorSpy).not.toHaveBeenCalled()
-      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      await advance(1_000)
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
       expect(reportClientErrorSpy).toHaveBeenCalledWith(
         "Business schema update updating_timeout",
@@ -1335,13 +1316,13 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           force: true,
         }),
       )
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      await advance(30_000)
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
 
       // 3. New attempt (failed -> updating) resets and can report once again
       view.rerender(<IsolatedOverlay phase="failed" onRetry={onRetry} onReload={onReload} />)
       view.rerender(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(25_500) })
+      await advance(25_500)
       expect(reportClientErrorSpy).toHaveBeenCalledTimes(2)
       view.unmount()
     } finally {
@@ -1355,32 +1336,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     vi.useFakeTimers()
     vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
     sessionStorage.clear()
-
-    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "visible"
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
-
-    const makeWorker = (initialState: ServiceWorkerState) => {
-      const target = new EventTarget()
-      return Object.assign(target, {
-        state: initialState,
-        postMessage: vi.fn(),
-      })
-    }
-
-    const makeRegistration = (opts: {
-      installing?: ReturnType<typeof makeWorker> | null
-      waiting?: ReturnType<typeof makeWorker> | null
-      active?: ReturnType<typeof makeWorker> | null
-    }) => {
-      const target = new EventTarget()
-      return Object.assign(target, {
-        installing: opts.installing ?? null,
-        waiting: opts.waiting ?? null,
-        active: opts.active ?? makeWorker("activated"),
-        update: vi.fn(async () => undefined),
-      })
-    }
+    const vis = stubVisibility("visible")
 
     const loadIsolated = async () => {
       const reportClientErrorSpy = vi.fn()
@@ -1409,23 +1365,15 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       {
         const { IsolatedRegistration, reportClientErrorSpy, getNativeHandlers } = await loadIsolated()
         stubLocation("https://alook.test/c/me")
-        const controllerA = makeWorker("activated")
-        const waitingB = makeWorker("installed")
-        const reg = makeRegistration({ active: controllerA, waiting: waitingB })
-        const swEvents = new EventTarget()
-        vi.stubGlobal("navigator", {
-          onLine: true,
-          serviceWorker: Object.assign(swEvents, {
-            controller: controllerA,
-            getRegistration: vi.fn(async () => reg),
-            register: vi.fn(async () => reg),
-          }),
-        })
+        const controllerA = makeFakeWorker("activated")
+        const waitingB = makeFakeWorker("installed")
+        const reg = makeFakeRegistration({ active: controllerA, waiting: waitingB })
+        stubSwNavigator(reg, { controller: controllerA })
         const view = render(<IsolatedRegistration />)
         try {
-          await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+          await advance(10_000)
           // Hide before 15s and remain hidden > 15s
-          visibility = "hidden"
+          vis.set("hidden")
           await act(async () => {
             document.dispatchEvent(new Event("visibilitychange"))
             await vi.advanceTimersByTimeAsync(25_000)
@@ -1441,7 +1389,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
 
           // Immediate activation right as foreground resumes -> 0 sw_waiting_stuck
-          visibility = "visible"
+          vis.set("visible")
           reg.waiting = null
           waitingB.state = "activated"
           await act(async () => {
@@ -1460,22 +1408,14 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       // (b) Background >15s then foreground resume with still-stuck waiting worker -> fires only after a fresh continuous 15s foreground window
       {
         const { IsolatedRegistration, reportClientErrorSpy, getNativeHandlers } = await loadIsolated()
-        visibility = "visible"
+        vis.set("visible")
         stubLocation("https://alook.test/c/me")
-        const controllerA = makeWorker("activated")
-        const waitingB = makeWorker("installed")
-        const reg = makeRegistration({ active: controllerA, waiting: waitingB })
-        vi.stubGlobal("navigator", {
-          onLine: true,
-          serviceWorker: Object.assign(new EventTarget(), {
-            controller: controllerA,
-            getRegistration: vi.fn(async () => reg),
-            register: vi.fn(async () => reg),
-          }),
-        })
+        const controllerA = makeFakeWorker("activated")
+        const reg = makeFakeRegistration({ active: controllerA, waiting: makeFakeWorker("installed") })
+        stubSwNavigator(reg, { controller: controllerA })
         const view = render(<IsolatedRegistration />)
         try {
-          await act(async () => { await vi.advanceTimersByTimeAsync(12_000) })
+          await advance(12_000)
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
 
           // Background via native suspended for 30s
@@ -1492,7 +1432,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           })
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
 
-          await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+          await advance(1)
           expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
           expect(reportClientErrorSpy).toHaveBeenCalledWith(
             "Service worker waiting activation timed out",
@@ -1512,24 +1452,15 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       // (c) Controller A active + waiting B genuinely stuck in foreground -> emits sw_waiting_stuck at 15s
       {
         const { IsolatedRegistration, reportClientErrorSpy } = await loadIsolated()
-        visibility = "visible"
+        vis.set("visible")
         stubLocation("https://alook.test/c/me")
-        const controllerA = makeWorker("activated")
-        const waitingB = makeWorker("installed")
-        const reg = makeRegistration({ active: controllerA, waiting: waitingB })
-        vi.stubGlobal("navigator", {
-          onLine: true,
-          serviceWorker: Object.assign(new EventTarget(), {
-            controller: controllerA,
-            getRegistration: vi.fn(async () => reg),
-            register: vi.fn(async () => reg),
-          }),
-        })
+        const controllerA = makeFakeWorker("activated")
+        stubSwNavigator(makeFakeRegistration({ active: controllerA, waiting: makeFakeWorker("installed") }), { controller: controllerA })
         const view = render(<IsolatedRegistration />)
         try {
-          await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
+          await advance(14_999)
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
-          await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+          await advance(1)
           expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
         } finally {
           view.unmount()
@@ -1539,27 +1470,20 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       // (d) Late async callback in background does not arm & swapped waiting worker resets/verifies current object
       {
         const { IsolatedRegistration, reportClientErrorSpy } = await loadIsolated()
-        visibility = "visible"
+        vis.set("visible")
         stubLocation("https://alook.test/c/me")
-        const waitingLate = makeWorker("installed")
-        const regLate = makeRegistration({ waiting: waitingLate })
+        const regLate = makeFakeRegistration({ waiting: makeFakeWorker("installed") })
         let resolveReg!: (reg: typeof regLate) => void
-        vi.stubGlobal("navigator", {
-          onLine: true,
-          serviceWorker: Object.assign(new EventTarget(), {
-            getRegistration: vi.fn(() => new Promise<typeof regLate>(resolve => { resolveReg = resolve })),
-            register: vi.fn(async () => regLate),
-          }),
+        stubSwNavigator(regLate, {
+          getRegistration: vi.fn(() => new Promise<typeof regLate>(resolve => { resolveReg = resolve })),
         })
         const view = render(<IsolatedRegistration />)
         try {
           // Document hides before getRegistration resolves
-          visibility = "hidden"
-          await act(async () => {
-            document.dispatchEvent(new Event("visibilitychange"))
-          })
+          vis.set("hidden")
+          await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
           // Late getRegistration and installing->installed fire while hidden -> MUST NOT arm timer
-          const installingBg = makeWorker("installing")
+          const installingBg = makeFakeWorker("installing")
           regLate.installing = installingBg
           await act(async () => {
             resolveReg(regLate)
@@ -1573,7 +1497,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
 
           // Return to foreground with waiting worker, then swap waiting worker at 10s
-          visibility = "visible"
+          vis.set("visible")
           await act(async () => {
             document.dispatchEvent(new Event("visibilitychange"))
             await vi.advanceTimersByTimeAsync(10_000)
@@ -1581,9 +1505,8 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
 
           // Swap registration.waiting to a new worker without triggering old worker's report at 15s
-          const swappedWorker = makeWorker("installed")
-          regLate.waiting = swappedWorker
-          await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+          regLate.waiting = makeFakeWorker("installed")
+          await advance(10_000)
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
         } finally {
           view.unmount()
@@ -1593,8 +1516,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       vi.doUnmock("@alook/shared/client-errors/collector")
       vi.doUnmock("@/lib/native-window-lifecycle")
       vi.resetModules()
-      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
-      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vis.restore()
     }
   })
 })
