@@ -119,6 +119,39 @@ describe("model pricing", () => {
       cacheReadPerM: 0.15,
       cacheWritePerM: 1.875,
     });
+    expect(resolveModelPricing("kimi-k3.2-flash", "opencode")).toEqual({
+      inputPerM: 0.3,
+      outputPerM: 1.2,
+      cacheReadPerM: 0.006,
+      cacheWritePerM: 0.3,
+    });
+    expect(resolveModelPricing("k3.2-flash")).toBe(MODEL_PRICING["kimi-k3.2-flash"]);
+    expect(resolveModelPricing("moonshotai/kimi-k3.2-flash", "opencode")).toBe(MODEL_PRICING["kimi-k3.2-flash"]);
+    expect(resolveModelPricing("kimi-k2.7-code", "opencode")).toEqual({
+      inputPerM: 0.95,
+      outputPerM: 4,
+      cacheReadPerM: 0.19,
+      cacheWritePerM: 0.95,
+    });
+    expect(resolveModelPricing("kimi-k2.7-code-highspeed", "opencode")).toEqual({
+      inputPerM: 1.9,
+      outputPerM: 8,
+      cacheReadPerM: 0.38,
+      cacheWritePerM: 1.9,
+    });
+    expect(resolveModelPricing("gpt-5.6", "codex")).toBe(MODEL_PRICING["gpt-5.6-sol"]);
+    expect(resolveModelPricing("openai/gpt-5.6", "opencode")).toBe(MODEL_PRICING["gpt-5.6-sol"]);
+    for (const variant of [
+      "grok-4.20",
+      "x-ai/grok-4.20",
+      "grok-4.20-multi-agent",
+      "x-ai/grok-4.20-multi-agent",
+      "grok-4.20-multi-agent-0309",
+      "grok-4.20-0309-reasoning",
+      "grok-4.20-0309-non-reasoning",
+    ]) {
+      expect(resolveModelPricing(variant, "opencode"), variant).toBe(MODEL_PRICING["grok-4.20"]);
+    }
     expect(resolveModelPricing("kimi-k3.1-pro-highspeed")).toEqual({
       inputPerM: 4,
       outputPerM: 20,
