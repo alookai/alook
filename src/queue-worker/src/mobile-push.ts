@@ -6,6 +6,7 @@ import {
 import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
+import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
 import {
   buildPushNotificationCopy,
   buildPushNotificationPayload,
@@ -301,7 +302,7 @@ export async function processMobilePush(
             : {}),
           durationMs,
         },
-        { clientType: "api", platform: "server" },
+        QUEUE_ANALYTICS_DEFAULTS,
       )
       log.info("mobile_push_device_complete", {
         kind: task.kind,
@@ -328,7 +329,7 @@ export async function processMobilePush(
           errorCode: diagnostic.stage,
           durationMs,
         },
-        { clientType: "api", platform: "server" },
+        QUEUE_ANALYTICS_DEFAULTS,
       )
       log.warn("mobile_push_device_failed", {
         messageId: task.messageId,

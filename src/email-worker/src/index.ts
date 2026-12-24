@@ -5,8 +5,14 @@ import {
   readBoundedJsonRequest,
   toAlookAddress,
 } from "@alook/shared"
+import emailWorkerPkg from "../package.json"
 
 const MAX_OTP_BODY_BYTES = 64 * 1024
+const EMAIL_ANALYTICS_DEFAULTS = {
+  clientType: "api" as const,
+  platform: "server" as const,
+  appVersion: emailWorkerPkg.version,
+}
 
 export { ImapPollerDO } from "./imap-poller-do"
 
@@ -70,7 +76,7 @@ export default {
           outcome: "ok",
           durationMs: Date.now() - startedAt,
         },
-        { clientType: "api", platform: "server" },
+        EMAIL_ANALYTICS_DEFAULTS,
       )
       return Response.json({ ok: true })
     } catch (error) {
@@ -84,7 +90,7 @@ export default {
           errorCode: "provider_error",
           durationMs: Date.now() - startedAt,
         },
-        { clientType: "api", platform: "server" },
+        EMAIL_ANALYTICS_DEFAULTS,
       )
       throw error
     }

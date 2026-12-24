@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import queueWorkerPkg from "../package.json"
 
 const mockCreateDb = vi.fn((..._args: unknown[]) => ({ database: true }))
 const { mockLogWarn, mockLogError, mockRecordQueueDlqMessage } = vi.hoisted(() => ({
@@ -629,11 +630,11 @@ describe("queue-worker development HTTP entrypoint", () => {
       analyticsEnv,
     )
 
-    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[2], c[0].blobs[6], c[0].blobs[8], c[0].blobs[9]])).toEqual([
-      ["queue.consume", "", "bot_wake", "ok", ""],
-      ["queue.consume", "user-1", "mobile_push", "error", "retry"],
-      ["queue.dlq_exhausted", "", "mobile_push", "error", "dlq_exhausted"],
-      ["queue.dlq_exhausted", "", "unknown", "error", "dlq_exhausted"],
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[2], c[0].blobs[5], c[0].blobs[6], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["queue.consume", "", queueWorkerPkg.version, "bot_wake", "ok", ""],
+      ["queue.consume", "user-1", queueWorkerPkg.version, "mobile_push", "error", "retry"],
+      ["queue.dlq_exhausted", "", queueWorkerPkg.version, "mobile_push", "error", "dlq_exhausted"],
+      ["queue.dlq_exhausted", "", queueWorkerPkg.version, "unknown", "error", "dlq_exhausted"],
     ])
   })
 })

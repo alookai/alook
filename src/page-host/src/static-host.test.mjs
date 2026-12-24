@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import pageHostPkg from "../package.json" with { type: "json" };
 import { renderPublicSharePageResponse, renderPublicShareUnavailableResponse } from "./public-shell.mjs";
 import { handleStaticPageHostRequest, resetStaticHostMemoForTests } from "./static-host.mjs";
 import { StaticZipError, unpackStaticPageZip } from "./zip.mjs";
@@ -1376,7 +1377,7 @@ describe("static HTML page host", () => {
     })).toBe(true);
     expect(writeDataPoint).toHaveBeenCalledWith({
       indexes: ["operation:page_host.public_share:api"],
-      blobs: ["operation", "page_host.public_share", "", "api", "server", "", "public_share", "hit", "ok", "", ""],
+      blobs: ["operation", "page_host.public_share", "", "api", "server", pageHostPkg.version, "public_share", "hit", "ok", "", ""],
       doubles: [12, 1],
     });
 
@@ -1416,10 +1417,10 @@ describe("static HTML page host", () => {
     const errRes = await handleStaticPageHostRequest(new Request(`https://alook.page/p/${token}`), env);
     expect(errRes.status).toBe(500);
 
-    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[6], c[0].blobs[7], c[0].blobs[8], c[0].blobs[9]])).toEqual([
-      ["page_host.import", "import", "", "ok", ""],
-      ["page_host.public_share", "public_share", "miss", "ok", ""],
-      ["page_host.public_share", "public_share", "", "error", "http_500"],
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[5], c[0].blobs[6], c[0].blobs[7], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["page_host.import", pageHostPkg.version, "import", "", "ok", ""],
+      ["page_host.public_share", pageHostPkg.version, "public_share", "miss", "ok", ""],
+      ["page_host.public_share", pageHostPkg.version, "public_share", "", "error", "http_500"],
     ]);
   });
 });

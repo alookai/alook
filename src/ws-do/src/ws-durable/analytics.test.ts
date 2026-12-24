@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { ANALYTICS_MAX_BATCH_EVENTS, ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import wsDoPkg from "../../package.json"
 import {
   cleanupHarness,
   createConnectedMachineDO,
@@ -51,6 +52,9 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     expect(flushDaemonAnalyticsEvents(env, null, defaults)).toBe(0)
     expect(flushDaemonAnalyticsEvents({}, [{ kind: "operation", name: "bot.ttft" }], defaults)).toBe(0)
     expect(recordWsDoAnalyticsEvent(env, { kind: "operation", name: "ws.test", outcome: "ok" })).toBe(true)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: ["operation", "ws.test", "", "api", "server", wsDoPkg.version, "", "", "ok", "", ""],
+    }))
 
     const throwingWs = {
       deserializeAttachment: () => {
@@ -166,10 +170,10 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     await sendWsJson(durable, ws1, { type: "auth" })
     await sendWsJson(durable, ws2, { type: "auth", token: "bad-token", communityContract: BUSINESS_SCHEMA_VERSION })
 
-    const names = writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[8], c[0].blobs[9]])
+    const names = writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[5], c[0].blobs[8], c[0].blobs[9]])
     expect(names).toEqual([
-      ["ws.auth", "error", "missing_token"],
-      ["ws.auth", "error", "invalid_token"],
+      ["ws.auth", wsDoPkg.version, "error", "missing_token"],
+      ["ws.auth", wsDoPkg.version, "error", "invalid_token"],
     ])
   })
 
@@ -235,11 +239,11 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "req_dirty", status: 500, error: "boom", code: "12345" })
     expect((await dirtyPromise)?.status).toBe(500)
 
-    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[8], c[0].blobs[9]])).toEqual([
-      ["machine.tunnel", "error", "machine_offline"],
-      ["machine.tunnel", "ok", ""],
-      ["machine.tunnel", "error", "invalid_upstream_response"],
-      ["machine.tunnel", "error", "http_500"],
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[5], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["machine.tunnel", wsDoPkg.version, "error", "machine_offline"],
+      ["machine.tunnel", wsDoPkg.version, "ok", ""],
+      ["machine.tunnel", wsDoPkg.version, "error", "invalid_upstream_response"],
+      ["machine.tunnel", wsDoPkg.version, "error", "http_500"],
     ])
   })
 
@@ -254,11 +258,19 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       platform: "macos",
       daemonVersion: "0.1.114",
     })
+    const wsNoVersion = createMachineSocket({
+      type: "community-machine",
+      machineId: "cm_1",
+      userId: "u_1",
+      authenticated: true,
+      platform: "macos",
+    })
     const identity = { userId: "u_1", machineId: "cm_1", credentialHash: "h" }
 
     expect(recordWorkTurnAnalytics(env, ws, identity, { status: "completed", durationMs: 120 })).toBe(true)
     expect(recordWorkTurnAnalytics(env, ws, identity, { status: "interrupted", localOrigin: { kind: "cli" }, durationMs: 45 })).toBe(true)
     expect(recordWorkTurnAnalytics(env, ws, identity, { status: "failed" })).toBe(true)
+    expect(recordWorkTurnAnalytics(env, wsNoVersion, identity, { status: "completed", durationMs: 10 })).toBe(true)
 
     expect(writeDataPoint.mock.calls.map((c) => ({ blobs: c[0].blobs, doubles: c[0].doubles }))).toEqual([
       {
@@ -272,6 +284,10 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       {
         blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "cloud_ws", "failed", "error", "", ""],
         doubles: [0, 1],
+      },
+      {
+        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "", "cloud_ws", "completed", "ok", "", ""],
+        doubles: [10, 1],
       },
     ])
   })

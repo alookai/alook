@@ -10,11 +10,13 @@ import {
   type AnalyticsEventInput,
   type AnalyticsPlatform,
 } from "@alook/shared/analytics"
+import wsDoPkg from "../../package.json"
 import type { CommunityMachineIdentity, ConnectionState } from "./internal"
 
 const WS_DO_DEFAULTS: AnalyticsEventDefaults = {
   clientType: "api",
   platform: "server",
+  appVersion: wsDoPkg.version,
 }
 
 export function recordWsDoAnalyticsEvent(

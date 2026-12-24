@@ -8,6 +8,7 @@ import { createMigratedDb } from "../helpers/migrated-db";
 import {
   buildWaeReportQueries,
   computeRetentionFromDailyActivity,
+  formatWaeReportMarkdown,
   joinD1AttributionRetention,
   parseCliArgs,
   queryWaeSql,
@@ -62,7 +63,17 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.desktopOnboarding).toContain("blob1 = 'lifecycle' AND blob2 = 'desktop.onboarding'");
     expect(queries.desktopOnboarding).toContain(`${uniq} AS unique_actors`);
     expect(queries.desktopOnboarding).toContain("blob7 AS stage");
-    expect(queries.featureAdoption).toContain("blob1 = 'feature' AND blob2 = 'feature.use'");
+    expect(queries.lifecycleEvents).toContain("blob1 = 'lifecycle'");
+    expect(queries.lifecycleEvents).not.toContain("blob2 = 'upgrade.recovery'");
+    expect(queries.lifecycleEvents).not.toContain("blob2 = 'desktop.onboarding'");
+    expect(queries.lifecycleEvents).toContain("blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version");
+    expect(queries.lifecycleEvents).toContain(`${uniq} AS unique_actors`);
+    expect(queries.lifecycleEvents).toContain("ROUND(quantileExactWeighted(0.5)(double1, _sample_interval), 1) AS p50_ms");
+    expect(queries.lifecycleEvents).toContain("ROUND(quantileExactWeighted(0.95)(double1, _sample_interval), 1) AS p95_ms");
+    expect(queries.featureAdoption).toContain("blob1 = 'feature'");
+    expect(queries.featureAdoption).not.toContain("blob2 = 'feature.use'");
+    expect(queries.featureAdoption).toContain("blob2 AS event_name, blob8 AS feature, blob7 AS surface, blob4 AS client_type, blob6 AS app_version");
+    expect(queries.featureAdoption).toContain("GROUP BY event_name, feature, surface, client_type, app_version");
     expect(queries.featureAdoption).toContain(`${uniq} AS unique_actors`);
     expect(queries.versionCompare).toContain("blob6 IN ('0.1.108', '0.1.109')");
     expect(queries.versionCompare).toContain("SUM(if(blob1 = 'operation' AND blob9 IN ('error', 'timeout'), _sample_interval, 0)) AS failures");
@@ -139,7 +150,11 @@ describe("wae-report.mjs CLI & SQL builder", () => {
           ? dailyRows
           : sql.includes("max_sample_interval")
             ? [{ day_utc8: "2026-12-08", client_type: "web", app_version: "0.1.109", dau: 2, pings: 4, max_sample_interval: 2 }]
-            : []
+            : sql.includes("blob1 = 'lifecycle' GROUP BY event_name")
+              ? [{ event_name: "native.startup", surface: "desktop", target: "cold", outcome: "ok", error_code: "", client_type: "desktop", app_version: "0.1.109", events: 3, unique_actors: 2, p50_ms: 42, p95_ms: 85 }]
+              : sql.includes("blob1 = 'feature' GROUP BY event_name")
+                ? [{ event_name: "tasks_overview.toggle_group", feature: "done", surface: "tasks", client_type: "web", app_version: "0.1.109", uses: 5, unique_actors: 2 }]
+                : []
       ));
       const report = await runWaeReport({
         dataset: "alook_analytics",
@@ -150,8 +165,28 @@ describe("wae-report.mjs CLI & SQL builder", () => {
         withD1: false,
         sqlitePath: dbFile,
       }, runner);
-      expect(runner).toHaveBeenCalledTimes(8);
+      expect(runner).toHaveBeenCalledTimes(9);
       expect(report.desktopOnboarding).toEqual([]);
+      expect(report.lifecycleEvents).toEqual([
+        { event_name: "native.startup", surface: "desktop", target: "cold", outcome: "ok", error_code: "", client_type: "desktop", app_version: "0.1.109", events: 3, unique_actors: 2, p50_ms: 42, p95_ms: 85 },
+      ]);
+      expect(report.featureAdoption).toEqual([
+        { event_name: "tasks_overview.toggle_group", feature: "done", surface: "tasks", client_type: "web", app_version: "0.1.109", uses: 5, unique_actors: 2 },
+      ]);
+      const md = formatWaeReportMarkdown(report);
+      expect(md).toContain("## 5c. All Lifecycle Events");
+      expect(md).toContain("| native.startup | desktop | cold | ok |  | desktop | 0.1.109 | 3 | 2 | 42 | 85 |");
+      expect(md).toContain("## 6. Feature Adoption");
+      expect(md).toContain("| tasks_overview.toggle_group | done | tasks | web | 0.1.109 | 5 | 2 |");
+      const mdCompare = formatWaeReportMarkdown({
+        ...report,
+        window: { ...report.window, version: null },
+        channelRetention: null,
+        retentionSummary: { ...report.retentionSummary, latestDayUtc8: null, truncated: true },
+        versionCompare: [{ app_version: "0.1.109", kind: "operation", name: "api.request", client_type: "api", events: 10, unique_actors: 2, failures: 0, cancelled: 0, p50_ms: 5, p95_ms: 12 }],
+      });
+      expect(mdCompare).toContain("## 7. Version Release Diff");
+      expect(mdCompare).toContain("WARNING: daily activity hit 100k row cap");
       expect(report.maxSampleInterval).toBe(2);
       expect(report.retentionSummary.truncated).toBe(false);
       expect(report.channelRetention).toEqual([
