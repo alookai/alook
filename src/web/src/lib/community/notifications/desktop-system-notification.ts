@@ -157,26 +157,17 @@ export async function resolveDesktopSystemNotificationCandidate(
   if (!fallback || !viewerUserId) return fallback
 
   if (!create.serverId) {
-    if (cached?.conversationKind === "dm_thread") {
-      if (cached.channelName) return fallback
-      const token = captureCommunityLiveSnapshotToken(queryClient)
-      try {
-        await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
-        assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-        const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(create.channelId)
-        if (!channel) return fallback
-        return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
-          conversationKind: "dm_thread",
-          channelName: channel.name,
-          parentChannelName: null,
-        })
-      } catch {
-        return fallback
-      }
+    if (
+      (cached?.conversationKind === "dm_thread" && cached.channelName)
+      || (cached?.conversationKind === "group_dm_thread" && cached.channelName && cached.parentChannelName)
+    ) {
+      return fallback
     }
-    const isDirectThread = cached?.conversationKind === "group_dm_thread" || Boolean(create.parentChannelId)
+    const isDirectThread =
+      cached?.conversationKind === "dm_thread"
+      || cached?.conversationKind === "group_dm_thread"
+      || Boolean(create.parentChannelId)
     if (!isDirectThread) return fallback
-    if (cached?.conversationKind === "group_dm_thread" && cached.channelName && cached.parentChannelName) return fallback
     const token = captureCommunityLiveSnapshotToken(queryClient)
     try {
       await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
@@ -187,17 +178,17 @@ export async function resolveDesktopSystemNotificationCandidate(
       let parent: ChannelRow | undefined = parentId
         ? getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
         : undefined
-      if (parent?.type === "dm") {
+      if (cached?.conversationKind !== "dm_thread" && parentId && !parent?.name && parent?.type !== "dm") {
+        await queryClient.query({ ...channelMetadataOptions(queryClient, null, parentId), select: undefined })
+        assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
+        parent = getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
+      }
+      if (cached?.conversationKind === "dm_thread" || parent?.type === "dm") {
         return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
           conversationKind: "dm_thread",
           channelName: channel.name,
           parentChannelName: null,
         })
-      }
-      if (parentId && !parent?.name) {
-        await queryClient.query({ ...channelMetadataOptions(queryClient, null, parentId), select: undefined })
-        assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-        parent = getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
       }
       return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
         conversationKind: "group_dm_thread",

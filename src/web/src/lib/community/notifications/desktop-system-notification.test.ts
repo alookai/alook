@@ -925,4 +925,84 @@ describe("desktop system notification activation bridge", () => {
     expect(fallbackRes?.title).toBe("Alli")
   })
 
+  it("classifies a direct sidechat as dm_thread (not group_dm_thread) after fetching a missing/cold parent DM", async () => {
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    const parentDm = {
+      id: "dm_cold_parent",
+      serverId: null,
+      categoryId: null,
+      name: null,
+      type: "dm" as const,
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T00:00:00.000Z",
+      createdAt: "2026-12-25T00:00:00.000Z",
+    }
+    const childThread = {
+      id: "ch_sc_cold_parent",
+      serverId: null,
+      categoryId: null,
+      name: "Cold Parent Topic",
+      type: "thread" as const,
+      topic: "",
+      position: 0,
+      parentChannelId: "dm_cold_parent",
+      parentMessageId: "op_cold_parent",
+      creatorId: "viewer_1",
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T00:03:00.000Z",
+      createdAt: "2026-12-25T00:03:00.000Z",
+    }
+
+    // Seed the child conversation entry query, then evict the parent DM row from collections so
+    // the parent DM must be fetched via the cold-parent fallback branch.
+    const { seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
+    await seedConversationEntry(
+      queryClient,
+      { ...conversationEntryFromChannel(childThread, "viewer_1"), parent: parentDm },
+      { channelId: childThread.id, serverId: null },
+    )
+    registry.collections.channels.utils.writeBatch(() => {
+      registry.collections.channels.utils.writeDelete(parentDm.id)
+    })
+    expect(registry.collections.channels.get(parentDm.id)).toBeUndefined()
+
+    channelMetadataMocks.fetch.mockReset()
+    channelMetadataMocks.fetch.mockResolvedValueOnce({
+      ...conversationEntryFromChannel(parentDm, "viewer_1"),
+      peer: { id: "bot_alli", name: "Alli", discriminator: "6011", avatar: null, avatarVersion: 1 },
+      profiles: [{ id: "bot_alli", name: "Alli", discriminator: "6011", avatar: null, avatarVersion: 1 }],
+      surfaceReceipt: { channelId: parentDm.id, surfaceKind: "dm" },
+    })
+
+    const candidate = await resolveDesktopSystemNotificationCandidate(
+      {
+        type: "community:message.create",
+        channelId: childThread.id,
+        parentChannelId: parentDm.id,
+        message: { ...create.message, authorId: "bot_alli", authorName: "Alli", content: "Cold cache reply" },
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: childThread.id },
+      "viewer_1",
+      queryClient,
+    )
+
+    expect(candidate).toEqual({
+      viewerUserId: "viewer_1",
+      title: "Alli · Cold Parent Topic",
+      body: "Cold cache reply",
+      target: { kind: "dm", channelId: childThread.id, messageId: "message_1", seq: 7 },
+    })
+    expect(channelMetadataMocks.fetch).toHaveBeenCalledTimes(1)
+    expect(channelMetadataMocks.fetch.mock.calls[0]?.[0]).toContain(`/channels/${parentDm.id}/`)
+    expect(registry.collections.channels.get(parentDm.id)?.type).toBe("dm")
+  })
+
 })
