@@ -192,7 +192,7 @@ describe("virtual list flexbox squashing contract", () => {
       violations.push(...report.violations)
     }
 
-    expect(virtualCanvasCount).toBeGreaterThanOrEqual(11)
+    expect(virtualCanvasCount).toBeGreaterThanOrEqual(10)
     expect(violations).toEqual([])
   })
 

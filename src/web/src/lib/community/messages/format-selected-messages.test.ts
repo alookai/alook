@@ -69,25 +69,4 @@ describe("formatSelectedMessagesForCopy", () => {
       "Tracy:\nMerging now.",
     ].join("\n\n"))
   })
-
-  it("prefers formatWorkTurnCopyText over raw content for workTurn messages", () => {
-    const copied = formatSelectedMessagesForCopy([
-      msg({
-        content: "Checking files...\nFinal shipped summary.",
-        workTurn: {
-          kind: "work_turn",
-          turnId: "turn-1",
-          runtime: "claude",
-          status: "completed",
-          blocks: [
-            { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "src/a.ts", status: "completed" },
-            { kind: "text", text: "Checking files..." },
-            { kind: "tool_call", callId: "c2", name: "Edit", category: "edit", target: "src/a.ts", status: "completed" },
-            { kind: "text", text: "Final shipped summary." },
-          ],
-        },
-      }),
-    ])
-    expect(copied).toBe("Final shipped summary.")
-  })
 })

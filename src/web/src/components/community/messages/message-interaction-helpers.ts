@@ -1,6 +1,5 @@
 import { hasHorizontalScrollableAncestor } from "@/components/ui/swipe-gesture-policy"
 import type { RenderMsg } from "@/lib/community/models/message"
-import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
 
 export const MESSAGE_CONTROL_SELECTOR = "button, a, input, textarea, select, [role=button], [data-message-controls]"
 const MESSAGE_REACTION_STRIP_SELECTOR = "[data-message-reaction-strip]"
@@ -28,15 +27,6 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
     || m.botMemoryUpdate
   ) {
     return false
-  }
-  if (m.workTurn) {
-    return Boolean(
-      (m.content ?? "").trim()
-      || extractVisibleFinalText(m.workTurn.blocks)
-      || m.workTurn.error?.trim()
-      || m.attachments?.length
-      || m.pages?.length,
-    )
   }
   return Boolean(
     (m.content ?? "").trim()

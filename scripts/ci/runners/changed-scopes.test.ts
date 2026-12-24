@@ -2131,7 +2131,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(unitShardCount(sharedPlan)).toBe(12)
     expect(JSON.parse(projectPlan(sharedPlan).unit_matrix).include).toHaveLength(12)
 
-    const coreWebPlan = plan(["src/web/src/hooks/community/use-work-threads.ts"])
+    const coreWebPlan = plan(["src/web/src/hooks/community/use-dms.ts"])
     expect(coreWebPlan.full).toBe(false)
     expect(coreWebPlan.suites.unit_tasks).toContain("@alook/web#test")
     expect(coreWebPlan.suites.unit_tasks).not.toContain("@alook/shared#test")

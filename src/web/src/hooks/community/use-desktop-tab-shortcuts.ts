@@ -1,10 +1,17 @@
 "use client"
 
 import { useEffect } from "react"
-import { isImeComposingKeyEvent } from "./use-work-escape-stop"
 import type { DesktopChromePlatform } from "@/lib/desktop-chrome/types"
 
 const BLOCKING_MODAL_SELECTOR = '[role="dialog"], [role="alertdialog"]'
+
+function isImeComposingKeyEvent(
+  event: Pick<KeyboardEvent, "key"> & { isComposing?: boolean; nativeEvent?: KeyboardEvent },
+): boolean {
+  const native = event.nativeEvent ?? event
+  const legacyKeyCode = (native as unknown as { keyCode?: number }).keyCode
+  return Boolean(native.isComposing) || event.key === "Process" || legacyKeyCode === 229
+}
 
 export function hasOpenBlockingModal(): boolean {
   if (typeof document === "undefined") return false

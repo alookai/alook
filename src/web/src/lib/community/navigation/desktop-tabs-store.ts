@@ -67,7 +67,6 @@ export type DesktopTabsAction =
   | { type: "reopen-closed-tab"; now: number }
   | { type: "toggle-pin"; tabId: string }
   | { type: "record-anchor-seq"; tabId: string; anchorSeq: number | null }
-  | { type: "promote-work-draft"; channelId: string; title?: string; now: number }
 
 export type DesktopTabsTransition = {
   state: DesktopTabsState
@@ -623,9 +622,6 @@ export function reduceDesktopTabsState(
       const nextTabs = state.tabs.map((tab, idx) => (idx === index ? { ...tab, anchorSeq: nextSeq } : tab))
       return { state: { ...state, tabs: nextTabs } }
     }
-
-    case "promote-work-draft":
-      return { state }
   }
 }
 

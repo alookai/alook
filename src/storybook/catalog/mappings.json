@@ -1648,11 +1648,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/onboarding-tiles/workbench-help-gallery.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
   "src/web/src/components/community/settings/account-deletion-flow.tsx": {
     "kind": "composition",
     "examples": [
@@ -7249,25 +7244,10 @@
     ],
     "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
   },
-  "src/web/src/components/community/work/work-running-bars.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
   "src/web/src/components/community/messages/message-rich-blocks-lazy.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Thin dynamic-import wrapper around rich message blocks with no standalone UI surface."
-  },
-  "src/web/src/components/community/work/work-turn-blocks.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-thread-runtime-bar.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/tasks/bot-tasks-overview.tsx": {
     "kind": "composition",
@@ -7336,71 +7316,6 @@
       }
     ],
     "reason": "Shared 3-state status badge, glyph, and stacked bot avatar primitives rendered across BotTasksOverview, MessageTaskPill, Timeline rail, and TaskDetailView."
-  },
-  "src/web/src/components/community/work/add-work-project-dialog.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-pending-input-card.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-queued-prompts-strip.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-threads-sidebar-rows.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-threads-sidebar-sections.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-threads-sidebar.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-thread-chrome.tsx": {
-    "kind": "environment",
-    "examples": [],
-    "reason": "WorkThreadView header chrome, channel-members panel, and typing indicator wired to live community stores and hooks; their underlying MessageHeader, CommunityPanel, and TypingIndicator render in dedicated stories."
-  },
-  "src/web/src/components/community/work/work-thread-view.tsx": {
-    "kind": "environment",
-    "examples": [],
-    "reason": "Conversation host wiring /c/me/threads/:id to ConversationSurface, live WebSocket streaming, message queries, WorkSubagentsStrip, and work-turn send mutations; its blocks, pending input cards, queued prompts strip, runtime bar, and running indicator render directly in Work Threads stories."
-  },
-  "src/web/src/components/community/work/work-thread-view-sections.tsx": {
-    "kind": "environment",
-    "examples": [],
-    "reason": "Live-store-subscribed footer trays, header waiting badge, and pending/live turn row helpers rendered inside WorkThreadView; their underlying WorkPendingInputCard, WorkQueuedPromptsStrip, and WorkTurnBlocks render directly in Work Threads stories."
-  },
-  "src/web/src/components/community/work/work-thread-hero.tsx": {
-    "kind": "nonvisual",
-    "examples": [],
-    "reason": "Retired Workbench component pending G2b-2b deletion."
-  },
-  "src/web/src/components/community/work/work-draft-thread-view.tsx": {
-    "kind": "environment",
-    "examples": [],
-    "reason": "Live draft Workbench composer host wiring /c/me/threads to the local draft store, project/runtime selection, and first-message thread creation; its underlying WorkThreadRuntimeBar renders directly in Work Threads stories."
-  },
-  "src/web/src/components/community/work/me-work-threads-route.tsx": {
-    "kind": "environment",
-    "examples": [],
-    "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
   },
   "src/web/src/components/community/shell/desktop-tabs/desktop-chat-pane.tsx": {
     "kind": "direct",

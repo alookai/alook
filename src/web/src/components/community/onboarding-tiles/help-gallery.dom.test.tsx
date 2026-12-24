@@ -4,7 +4,6 @@ import { fireEvent, render } from "@/test/react-dom-harness"
 import { AgentHelpGallery, AGENT_HELP_SLIDES } from "./agent-help-gallery"
 import { CreateTile } from "./create-tile"
 import { MachineHelpGallery, MACHINE_HELP_SLIDES } from "./machine-help-gallery"
-import { WorkbenchHelpGallery, WORKBENCH_HELP_SLIDES } from "./workbench-help-gallery"
 
 const hoverMock = vi.hoisted(() => ({ capable: true }))
 const dialogMock = vi.hoisted(() => ({ onOpenChange: null as ((open: boolean) => void) | null }))
@@ -110,6 +109,17 @@ describe("Concept help galleries", () => {
     fireEvent.keyDown(dialog, { key: "ArrowRight" })
     expect(view.getByText(MACHINE_HELP_SLIDES[3]!.title)).toBeInTheDocument()
 
+    // Arrow keys inside text inputs are ignored; Previous button steps backward
+    const input = document.createElement("input")
+    dialog.appendChild(input)
+    fireEvent.keyDown(input, { key: "ArrowLeft" })
+    expect(view.getByText(MACHINE_HELP_SLIDES[3]!.title)).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Previous" }))
+    expect(view.getByText(MACHINE_HELP_SLIDES[2]!.title)).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Next" }))
+    expect(view.getByText(MACHINE_HELP_SLIDES[3]!.title)).toBeInTheDocument()
+    input.remove()
+
     // Pagination buttons use group + aria-current="step"
     expect(view.getByRole("group", { name: "Slides" })).toBeInTheDocument()
     const dot = view.getByRole("button", { name: "Go to Private by default" })
@@ -148,32 +158,6 @@ describe("Concept help galleries", () => {
     // Touch-mode Close button (without Tooltip wrapper) also closes dialog
     fireEvent.click(view.getByRole("button", { name: "Close" }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
-    view.unmount()
-  })
-
-  it("renders all 3 WorkbenchHelpGallery slides and ignores arrow keys inside text inputs", () => {
-    const onOpenChange = vi.fn()
-    const view = render(<WorkbenchHelpGallery open onOpenChange={onOpenChange} />)
-
-    expect(view.getByText("How Workbench works")).toBeInTheDocument()
-    const live = view.container.querySelector('[aria-live="polite"]')
-    expect(live).not.toBeNull()
-
-    for (const slide of WORKBENCH_HELP_SLIDES) {
-      fireEvent.click(view.getByRole("button", { name: `Go to ${slide.title}` }))
-      expect(view.getByText(slide.title)).toBeInTheDocument()
-      expect(view.container.querySelector("svg[data-ot-svg]")).not.toBeNull()
-    }
-
-    const input = document.createElement("input")
-    const dialog = view.getByRole("dialog")
-    dialog.appendChild(input)
-    fireEvent.keyDown(input, { key: "ArrowLeft" })
-    expect(view.getByText(WORKBENCH_HELP_SLIDES[2]!.title)).toBeInTheDocument()
-
-    // Previous button steps backward
-    fireEvent.click(view.getByRole("button", { name: "Previous" }))
-    expect(view.getByText(WORKBENCH_HELP_SLIDES[1]!.title)).toBeInTheDocument()
     view.unmount()
   })
 

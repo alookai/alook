@@ -128,7 +128,6 @@ it("intercepts Cmd/Ctrl+Click (+ Shift) and middle-click in desktop tab mode", (
     closeActiveTab: vi.fn(),
     openNewTab: vi.fn(),
     reopenClosedTab: vi.fn(),
-    promoteWorkDraftTab: vi.fn(),
     peekSilentRestoreAnchorSeq: () => null,
     clearSilentRestoreAnchorSeq: vi.fn(),
   }

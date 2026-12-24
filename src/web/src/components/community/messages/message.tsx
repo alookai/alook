@@ -22,7 +22,6 @@ import { ServerSetupRequestCard } from "../social/server-setup-request-card"
 import {
   LazyBotTriggerRequestCard as BotTriggerRequestCard,
   LazyEmailSendApprovalCard as EmailSendApprovalCard,
-  LazyWorkTurnBlocks as WorkTurnBlocks,
 } from "./message-rich-blocks-lazy"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
@@ -30,9 +29,7 @@ import { DecisionCard } from "./decision-card"
 import { MessageTaskPill } from "../tasks/message-task-pill"
 import type { BotTask } from "@/lib/community/models/bot-task"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
-import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
-import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
+import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { threadWarmProps } from "@/lib/community/navigation/navigation-metadata"
@@ -301,7 +298,6 @@ type MessageProps = {
   disableSwipeReply?: boolean
   insetToolbar?: boolean
   showQuickCopy?: boolean
-  workspaceCwd?: string | null
   workAgentRuntime?: string | null
   defaultExpandMemoryUpdate?: boolean
   botTask?: BotTask
@@ -323,15 +319,15 @@ function useMessageRowView({
     onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
-    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd, workAgentRuntime,
+    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workAgentRuntime,
     botTask, onOpenTask,
   } = props
 
   const preview = useCommunityPreviewNavigation()
   const registry = useOptionalCommunityDbRegistry()
   const isWorkAgentApprovalCard = isWorkAgentApprovalCardMessage(m)
-  const isWorkAgentRow = Boolean(m.workTurn || isWorkAgentApprovalCard)
-  const resolvedWorkAgentRuntime = m.workTurn?.runtime ?? (isWorkAgentApprovalCard ? (workAgentRuntime ?? null) : null)
+  const isWorkAgentRow = isWorkAgentApprovalCard
+  const resolvedWorkAgentRuntime = isWorkAgentApprovalCard ? (workAgentRuntime ?? null) : null
   const workAgentDisplayName = resolvedWorkAgentRuntime
     ? compactRuntimeLabel(resolvedWorkAgentRuntime)
     : "Work Agent"
@@ -348,12 +344,9 @@ function useMessageRowView({
     ? (replyAuthorProfile?.name ?? "Deleted user")
     : (m.replyTo?.authorName ?? "Deleted user")
   const visibleContent = m.content ?? ""
-  const workTurnVisibleFinalText = m.workTurn ? extractVisibleFinalText(m.workTurn.blocks) : ""
   const htmlPreviewSource = m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.emailSendApproval || m.decisionCard || m.botError
     ? ""
-    : m.workTurn
-      ? (workTurnVisibleFinalText || visibleContent)
-      : visibleContent
+    : visibleContent
   const embeddedPreviewIds = selectEmbeddedPreviewIds(htmlPreviewSource, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
@@ -385,22 +378,7 @@ function useMessageRowView({
     && m.type !== "system"
     && (isOwnMessage || isOwnBotMessage || canModerateDelete)
   )
-  const workTurnCopyText = m.workTurn
-    ? (workTurnVisibleFinalText
-      || (m.workTurn.blocks.length === 0 ? visibleContent.trim() : "")
-      || formatWorkTurnFallbackText(m.workTurn))
-    : undefined
   const effectiveOnCopy = onCopy
-    ? m.workTurn
-      ? (selectedText?: string) => {
-          if (selectedText !== undefined) {
-            onCopy(selectedText)
-            return
-          }
-          if (workTurnCopyText) onCopy(workTurnCopyText)
-        }
-      : onCopy
-    : undefined
   const menuHandlers = {
     onAddReaction: onReact ? () => onReact("👍") : undefined,
     onReply,
@@ -572,37 +550,32 @@ function useMessageRowView({
             )}
           </>,
           header: <>
-            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (() => {
-              const workTurnMeta = m.workTurn ? formatWorkTurnMetadata(m.workTurn.model, m.workTurn.effort) : null
-              return (
-                <div
-                  data-slot={isWorkAgentRow ? "work-turn-header" : undefined}
-                  className={`relative flex min-w-0 ${isWorkAgentRow ? "h-6 items-center" : "items-baseline"} gap-2${selectable ? " pr-6" : ""}`}
-                >
-                  <MessageAuthorLine
-                    authorName={isWorkAgentRow ? workAgentDisplayName : authorName}
-                    hideAuthor={hideAuthorName}
-                    onAuthorClick={readOnly || isWorkAgentRow ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
-                    color={m.color ?? "var(--foreground)"}
-                    variant={avatarSize < 40 ? "compact" : "message"}
-                    metadata={workTurnMeta?.label}
-                    metadataTitle={workTurnMeta?.title}
-                    timestamp={formatMessageTime(m.createdAt)}
-                    timestampProps={{ dateTime: m.createdAt }}
+            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (
+              <div
+                data-slot={isWorkAgentRow ? "work-turn-header" : undefined}
+                className={`relative flex min-w-0 ${isWorkAgentRow ? "h-6 items-center" : "items-baseline"} gap-2${selectable ? " pr-6" : ""}`}
+              >
+                <MessageAuthorLine
+                  authorName={isWorkAgentRow ? workAgentDisplayName : authorName}
+                  hideAuthor={hideAuthorName}
+                  onAuthorClick={readOnly || isWorkAgentRow ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
+                  color={m.color ?? "var(--foreground)"}
+                  variant={avatarSize < 40 ? "compact" : "message"}
+                  timestamp={formatMessageTime(m.createdAt)}
+                  timestampProps={{ dateTime: m.createdAt }}
+                />
+                {selectable && (
+                  <Checkbox
+                    checked={selected}
+                    readOnly
+                    tabIndex={-1}
+                    aria-hidden
+                    data-message-selection-checkbox=""
+                    className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
                   />
-                  {selectable && (
-                    <Checkbox
-                      checked={selected}
-                      readOnly
-                      tabIndex={-1}
-                      aria-hidden
-                      data-message-selection-checkbox=""
-                      className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
-                    />
-                  )}
-                </div>
-              )
-            })()}
+                )}
+              </div>
+            )}
           </>,
           content: <>
             {m.botCreation ? (
@@ -629,24 +602,6 @@ function useMessageRowView({
               />
             ) : m.botError ? (
               <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
-            ) : m.workTurn ? (
-              <WorkTurnBlocks
-                messageId={m.id}
-                authorId={m.authorId}
-                onOpenProfile={onOpenProfile}
-                perspective={
-                  viewerUserId
-                    ? m.authorId === viewerUserId ? "sender" : "recipient"
-                    : "neutral"
-                }
-                blocks={m.workTurn.blocks}
-                attachments={m.attachments}
-                fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}
-                status={m.workTurn.status}
-                error={m.workTurn.error}
-                durationMs={m.workTurn.durationMs}
-                workspaceCwd={workspaceCwd}
-              />
             ) : (
               <>
                 {visibleContent && (

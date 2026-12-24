@@ -667,65 +667,6 @@ describe("message-list-height-cache", () => {
     expect(getInitialObservedScrollRect("chan-other")).toMatchObject({ width: 1066, height: 784, exact: false })
   })
 
-  it("estimates workTurn compact trace and interrupted rows at 28px mobile vs 20px desktop", () => {
-    const workTurnWithTrace = makeChatItem("wt-compact", {
-      content: "",
-      workTurn: {
-        turnId: "turn-1",
-        runtime: "codex",
-        status: "interrupted",
-        blocks: [
-          { kind: "tool_call", callId: "c1", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
-          { kind: "text", text: "Done." },
-        ],
-      },
-    })
-    const desktopEstimate = estimateFlatItemSize(workTurnWithTrace, 640, 1)
-    const mobileEstimate = estimateFlatItemSize(workTurnWithTrace, 390, 1)
-    // Two compact rows (trace fold + interrupted status): each adds +8px on mobile (28 vs 20) -> +16px total delta.
-    expect(mobileEstimate - desktopEstimate).toBe(16)
-  })
-
-  it("estimates retained substantive intermediate replies and multiple work folds accurately while folding short notes", () => {
-    const shortNoteTurn = makeChatItem("wt-short-note", {
-      content: "",
-      workTurn: {
-        turnId: "turn-short",
-        runtime: "codex",
-        status: "completed",
-        blocks: [
-          { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "a.ts", status: "completed" },
-          { kind: "text", text: "Checking next file…" },
-          { kind: "tool_call", callId: "c2", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
-          { kind: "text", text: "Done." },
-        ],
-      },
-    })
-    const substantiveTurn = makeChatItem("wt-substantive", {
-      content: "",
-      workTurn: {
-        turnId: "turn-sub",
-        runtime: "codex",
-        status: "completed",
-        blocks: [
-          { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "a.ts", status: "completed" },
-          { kind: "text", text: "## Root Cause\n- Mobile rows were 36px\n- Headers were 32px\n```ts\nconst height = 30\n```" },
-          { kind: "tool_call", callId: "c2", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
-          { kind: "text", text: "Done." },
-        ],
-      },
-    })
-
-    const shortDesktop = estimateFlatItemSize(shortNoteTurn, 640, 1)
-    const substantiveDesktop = estimateFlatItemSize(substantiveTurn, 640, 1)
-    const substantiveMobile = estimateFlatItemSize(substantiveTurn, 390, 1)
-
-    // Substantive intermediate prose adds an extra work fold + prose height + segment gaps
-    expect(substantiveDesktop).toBeGreaterThan(shortDesktop + 100)
-    // Two work folds on mobile add +8px each (+16px) plus any narrower-width wrapping
-    expect(substantiveMobile).toBeGreaterThanOrEqual(substantiveDesktop + 16)
-  })
-
   it("estimates markdown lists, blockquotes, and horizontally scrolling code blocks accurately", () => {
     const plain = makeChatItem("md-plain", { content: "Short intro" }, { paddingTop: 8, paddingBottom: 8 })
     const bulletList = makeChatItem("md-list", {

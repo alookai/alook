@@ -429,12 +429,12 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
 
-  const workThreadCeiling = analyzeNavigationLeak({
-    cycleName: 'work_thread_switch',
+  const navigationLeakCeiling = analyzeNavigationLeak({
+    cycleName: 'channel_switch',
     budget: alookConfig.runtime.leakBudget,
     samples: Array.from({ length: 4 }, (_, i) => ({ cycle: i + 1, nodes: 12225, listeners: 2586 })),
   })
-  assert.deepEqual(workThreadCeiling.hazards.map(h => h.ruleId), [
+  assert.deepEqual(navigationLeakCeiling.hazards.map(h => h.ruleId), [
     'runtime-navigation-dom-ceiling',
     'runtime-navigation-listener-ceiling',
   ])
@@ -452,7 +452,6 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   const unallowlisted = [
     'src/web/src/components/ui/popover.tsx::transition-[opacity,backdrop-filter]',
     'src/web/src/components/ui/sheet.tsx::transition-[opacity,backdrop-filter]',
-    'src/web/src/components/community/work/work-threads-sidebar.tsx::style:transitionProperty=grid-template-rows, opacity',
   ]
   for (const key of unallowlisted) {
     assert.equal(

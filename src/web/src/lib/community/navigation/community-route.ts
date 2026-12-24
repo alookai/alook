@@ -427,7 +427,7 @@ export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
 }
 
-export function workThreadsHref(): string {
+function workThreadsHref(): string {
   return "/c/me/threads"
 }
 

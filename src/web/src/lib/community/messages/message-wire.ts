@@ -5,7 +5,6 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
 import { extractAlookPagesFromEmbeds } from "@/lib/community/media/open-artifact"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
-import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 
 type UiEmbed = NonNullable<Msg["embeds"]>[number]
 const richContentSchema = CommunityMessageResourceSchema.pick({ attachments: true, embeds: true }).strip()
@@ -89,9 +88,7 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
   if (cached) return cached
 
   const resolvedReplyWorkTurn = resolvedReply ? projectMessageRichContent(resolvedReply).workTurn : undefined
-  const resolvedReplyText = resolvedReply
-    ? (messagePreview(resolvedReply) || (resolvedReplyWorkTurn ? formatWorkTurnFallbackText(resolvedReplyWorkTurn) : ""))
-    : ""
+  const resolvedReplyText = resolvedReply ? messagePreview(resolvedReply) : ""
   const { channelId: _channelId, replyToId, clientNonce, authorAvatar, attachments: _attachments, embeds: _embeds, thread, replyTo, ...fields } = message
   const presentedReply: Msg["replyTo"] = replyTo
     ? replyTo.deleted

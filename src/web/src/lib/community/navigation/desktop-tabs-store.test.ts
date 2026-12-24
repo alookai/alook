@@ -283,14 +283,6 @@ describe("desktop-tabs-store", () => {
     expect(restored.activeTabId).toBe(DESKTOP_HOME_ID)
     expect(restored.tabs.map((tab) => tab.routeKey)).toEqual(["/c/me/dm_1"])
     expect(restored.closedStack).toEqual([])
-
-    const noop = reduceDesktopTabsState(restored, {
-      type: "promote-work-draft",
-      channelId: "wt_created_1",
-      title: "Ship tabs",
-      now: 20,
-    })
-    expect(noop.state).toBe(restored)
   })
 
   it("keeps legacy tabs and pins intact when opening a new Home route", () => {

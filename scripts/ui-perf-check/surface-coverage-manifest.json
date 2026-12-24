@@ -85,9 +85,6 @@
       "channel_message_list",
       "mobile_viewport"
     ],
-    "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
-      "home_module_routes"
-    ],
     "route-module:community-root-redirect": [
       "channel_message_list"
     ],
@@ -168,9 +165,6 @@
     ],
     "overlay:src/web/src/components/community/social/profile-card.tsx": [
       "[data-testid=\"community-profile-card\"]"
-    ],
-    "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
-      "[data-testid=\"work-add-project-button\"]"
     ]
   },
   "unexercisedOverlayBacklog": {
