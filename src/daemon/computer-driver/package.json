@@ -1,6 +1,6 @@
 {
   "name": "@alook/computer-driver",
-  "version": "0.1.114",
+  "version": "0.1.115",
   "private": true,
   "description": "Standalone desktop accessibility observation and actuation driver across macOS, Windows, and Linux.",
   "license": "Apache-2.0",
