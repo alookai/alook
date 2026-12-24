@@ -339,16 +339,22 @@ export async function checkTextsForPii(
   }
 }
 
-async function filterQuestionPii(questionCard: DecisionCardInput, botId: string, pii: PiiProxy): Promise<void> {
-  const fields: string[] = [questionCard.summary];
-  for (const question of questionCard.questions) {
-    if (question.header !== undefined) fields.push(question.header);
-    fields.push(question.question);
-    for (const option of question.options) {
-      fields.push(option.label);
-      if (option.description !== undefined) fields.push(option.description);
-    }
+function collectExtraContentStrings(content: Record<string, unknown>, out: string[]): void {
+  for (const [key, entry] of Object.entries(content)) {
+    if (key === "text") continue;
+    if (key.length > 0) out.push(key);
+    collectJsonStrings(entry, out, 1, true, true);
   }
+}
+
+async function filterQuestionPii(
+  questionCard: DecisionCardInput,
+  botId: string,
+  pii: PiiProxy,
+  extraFields: readonly string[],
+): Promise<void> {
+  const fields: string[] = [...extraFields];
+  collectJsonStrings(questionCard, fields, 0, false);
   await checkTextsForPii(pii, botId, fields);
 }
 
@@ -369,17 +375,41 @@ export async function filterPiiRequest(
   delete body.skipAlignment;
   const parsed = CommunityAgentSendRequestSchema.safeParse(body);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-  const channel = parsed.data.channel.trim().length > 0 ? parsed.data.channel : undefined;
-  if (parsed.data.question !== undefined) {
-    await filterQuestionPii(parsed.data.question, botId, pii);
-    body.question = parsed.data.question;
-    body.content = { ...parsed.data.content, text: "" };
+  const {
+    channel: rawChannel,
+    content,
+    question,
+    page,
+    attachments,
+    seenUpToSeq,
+    replyToSeq,
+    force,
+    nonce,
+  } = parsed.data;
+  const channel = rawChannel.trim().length > 0 ? rawChannel : undefined;
+  const extraFields: string[] = [...attachments];
+  if (nonce !== undefined) extraFields.push(nonce);
+  if (page !== undefined) extraFields.push(page.id);
+  collectExtraContentStrings(content, extraFields);
+  if (question !== undefined) {
+    await filterQuestionPii(question, botId, pii, extraFields);
   } else {
-    const { triggeredFilters } = await pii.filterWithResult(botId, parsed.data.content.text);
+    const { triggeredFilters } = await pii.filterWithResult(botId, content.text);
     if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
-    body.content = parsed.data.content;
+    if (extraFields.length > 0) await checkTextsForPii(pii, botId, extraFields);
   }
-  return { bodyObj: body, rawAck, ...(channel ? { channel } : {}) };
+  const bodyObj: Record<string, unknown> = {
+    channel: rawChannel,
+    content: question !== undefined ? { ...content, text: "" } : content,
+    ...(question !== undefined ? { question } : {}),
+    ...(page !== undefined ? { page } : {}),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(seenUpToSeq !== undefined ? { seenUpToSeq } : {}),
+    ...(replyToSeq !== undefined ? { replyToSeq } : {}),
+    ...(force !== undefined ? { force } : {}),
+    ...(nonce !== undefined ? { nonce } : {}),
+  };
+  return { bodyObj, rawAck, ...(channel ? { channel } : {}) };
 }
 
 export async function filterPiiExternalSendRequest(
@@ -437,20 +467,30 @@ export async function filterPiiDocUpdateRequest(
   return { body: Buffer.from(JSON.stringify(payload)) };
 }
 
-function collectJsonStrings(value: unknown, out: string[], depth = 0): void {
+function collectJsonStrings(
+  value: unknown,
+  out: string[],
+  depth = 0,
+  includeKeys = true,
+  includeNumbers = false,
+): void {
   if (depth > 32) throw new PiiError("PII_INVALID_REQUEST");
   if (typeof value === "string") {
     if (value.length > 0) out.push(value);
     return;
   }
+  if (includeNumbers && typeof value === "number" && Number.isFinite(value)) {
+    out.push(String(value));
+    return;
+  }
   if (Array.isArray(value)) {
-    for (const item of value) collectJsonStrings(item, out, depth + 1);
+    for (const item of value) collectJsonStrings(item, out, depth + 1, includeKeys, includeNumbers);
     return;
   }
   if (value && typeof value === "object") {
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (key.length > 0) out.push(key);
-      collectJsonStrings(entry, out, depth + 1);
+      if (includeKeys && key.length > 0) out.push(key);
+      collectJsonStrings(entry, out, depth + 1, includeKeys, includeNumbers);
     }
   }
 }

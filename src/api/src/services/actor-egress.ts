@@ -633,9 +633,12 @@ export function createActorEgress(db: Database, viewerId: string) {
           : rest.embeds
         const rawNonce = rest.clientNonce
         const safeNonce =
-          isHidden || (typeof rawNonce === "string" && rawNonce.startsWith("srv:"))
-            ? null
-            : rawNonce
+          !isHidden
+          && row.authorId === viewerId
+          && typeof rawNonce === "string"
+          && !rawNonce.startsWith("srv:")
+            ? rawNonce
+            : null
         return {
           ...rest,
           ...(rest.clientNonce !== undefined ? { clientNonce: safeNonce } : {}),

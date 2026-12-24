@@ -21,6 +21,7 @@ export type ApiMessagePayloadRow = Pick<
   embeds: unknown
   authorRole?: MessageAuthorRole | null
   authorOwnerUserId?: string | null
+  authorIsBot?: boolean | null
   clientNonce?: string | null
   friendshipId?: string | null
   deletedAt?: string | null
@@ -244,6 +245,7 @@ export function mapMessageForWs(
   channelId?: string,
 ) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Message resource protocol mismatch")
+  const isBotAuthor = row.authorIsBot === true || Boolean(row.authorOwnerUserId)
   return mapMessageResource(
     row,
     {
@@ -255,7 +257,7 @@ export function mapMessageForWs(
       botTriggerByMessageId: ctx.botTrigger ? new Map([[row.id, ctx.botTrigger]]) : undefined,
     },
     channelId,
-    ctx.clientNonce ?? row.clientNonce ?? null,
+    isBotAuthor ? null : (ctx.clientNonce ?? row.clientNonce ?? null),
   )
 }
 

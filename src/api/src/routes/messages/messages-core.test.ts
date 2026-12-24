@@ -89,6 +89,9 @@ const q = vi.hoisted(() => ({
   communityThread: {
     getThreadByParentMessageId: vi.fn(async () => null),
   },
+  communityUserProfile: {
+    resolveHiddenBotIds: vi.fn(async () => new Set<string>()),
+  },
 }))
 
 vi.mock("@alook/shared/messaging-kernel", () => mockMessagingKernelFromLegacyQueries(q))
@@ -290,6 +293,58 @@ describe("community/messages core, channel messages, batch, and forward routes",
     })
     expect(okTags.status).toBe(200)
     await expect(okTags.json()).resolves.toEqual({ tags: { m1: ["bug"] } })
+
+    q.communityMessage.getMessagesByIdsInScope.mockResolvedValueOnce([
+      {
+        id: "m_own",
+        authorId: "human_1",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        authorIsBot: false,
+        authorOwnerUserId: null,
+        clientNonce: "own-opt-nonce",
+      },
+      {
+        id: "m_own_srv",
+        authorId: "human_1",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        authorIsBot: false,
+        authorOwnerUserId: null,
+        clientNonce: "srv:internal-1",
+      },
+      {
+        id: "m_peer",
+        authorId: "human_2",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        authorIsBot: false,
+        authorOwnerUserId: null,
+        clientNonce: "peer-secret-nonce",
+      },
+      {
+        id: "m_bot",
+        authorId: "bot_1",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        authorIsBot: true,
+        authorOwnerUserId: "human_2",
+        clientNonce: "bot-secret-nonce",
+      },
+    ])
+    const okBatch = await req.human("POST", "/api/community/messages/batch", {
+      body: { channelId: "ch_1", ids: ["m_own", "m_own_srv", "m_peer", "m_bot"] },
+    })
+    expect(okBatch.status).toBe(200)
+    const batchJson = (await okBatch.json()) as {
+      messages: Array<{ id: string; clientNonce: string | null }>
+    }
+    expect(batchJson.messages.map((m) => [m.id, m.clientNonce])).toEqual([
+      ["m_own", "own-opt-nonce"],
+      ["m_own_srv", null],
+      ["m_peer", null],
+      ["m_bot", null],
+    ])
   })
 
   it("forwards attachments and live Alook Pages with excerpts, preserves nested excerpts on re-forward, caps bound pages, and maps page-binding conflicts to 400", async () => {
