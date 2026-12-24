@@ -189,12 +189,13 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           })
         }
       }
-      const rowBlockerIds = rows.map((row) =>
-        row.mark && row.mark.blocked !== 0 && queries.communityMessageMark?.parseBlockedByIds
-          ? queries.communityMessageMark.parseBlockedByIds(row.mark.blockedBy)
-          : [],
-      )
-      const uniqueBlockerIds = [...new Set(rowBlockerIds.flat())]
+      const rowActorIds = rows.map((row) => {
+        const raw = row.mark?.blocked !== 0 ? row.mark?.blockedBy : row.mark?.hold !== 0 ? row.mark?.holdBy : null
+        return raw && queries.communityMessageMark?.parseBlockedByIds
+          ? queries.communityMessageMark.parseBlockedByIds(raw)
+          : []
+      })
+      const uniqueBlockerIds = [...new Set(rowActorIds.flat())]
       const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
       const [marked, peers, blockerUsers] = await withD1Retry(
         async () => {
@@ -229,15 +230,17 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         {
           marked: marked.map((message, index) => {
             const blocked = rows[index]!.mark.blocked !== 0
-            const blockedBy = blocked
-              ? rowBlockerIds[index]!.map((id) => blockerHandleById.get(id)).filter((h): h is string => Boolean(h))
+            const hold = !blocked && rows[index]!.mark.hold !== 0
+            const actorHandles = blocked || hold
+              ? rowActorIds[index]!.map((id) => blockerHandleById.get(id)).filter((h): h is string => Boolean(h))
               : []
             return {
               ...message,
               following: rows[index]!.mark.following !== 0,
               blocked,
-              ...(blocked && blockedBy.length > 0 ? { blockedBy } : {}),
-              hold: rows[index]!.mark.hold !== 0,
+              ...(blocked && actorHandles.length > 0 ? { blockedBy: actorHandles } : {}),
+              hold,
+              ...(hold && actorHandles.length > 0 ? { holdBy: actorHandles } : {}),
               note: rows[index]!.mark.note ?? null,
               updatedAt: rows[index]!.mark.updatedAt ?? null,
               otherBotMarks: peers.get(rows[index]!.message.id) ?? [],

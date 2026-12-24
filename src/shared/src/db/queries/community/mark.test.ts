@@ -34,6 +34,7 @@ describe("community message marks", () => {
       blocked: 0,
       blockedBy: null,
       hold: 0,
+      holdBy: null,
       updatedAt: expect.any(String),
     });
     expect(created.onConflictDoNothing).toHaveBeenCalledOnce();

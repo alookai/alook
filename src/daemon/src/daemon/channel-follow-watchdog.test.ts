@@ -96,7 +96,7 @@ describe("ChannelFollowWatchdog", () => {
       "If a mark is `blocked` (waiting on `blockedBy`), reminders stay active — check whether they replied or send a brief gentle nudge if enough time has passed.",
     );
     expect(delivered[0]!.text).toContain(
-      "Only set `\"hold\": true` (`alook message property set -h`) when explicitly asked to defer for later (pauses reminders automatically).",
+      "Only set `\"hold\": true` with `\"holdBy\": [\"@handle#NNNN\"]` (`alook message property set -h`) when explicitly asked to defer for later (pauses reminders automatically).",
     );
     expect(delivered[0]!.text).toContain(
       "If finished, remove the mark (`alook message property remove -h`).",

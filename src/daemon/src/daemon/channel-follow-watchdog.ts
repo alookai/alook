@@ -155,7 +155,7 @@ function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
     "",
     "If marked work is still progressing, follow up to ask for results or move it forward — keep the mark open and running.",
     "If a mark is `blocked` (waiting on `blockedBy`), reminders stay active — check whether they replied or send a brief gentle nudge if enough time has passed.",
-    "Only set `\"hold\": true` (`alook message property set -h`) when explicitly asked to defer for later (pauses reminders automatically).",
+    "Only set `\"hold\": true` with `\"holdBy\": [\"@handle#NNNN\"]` (`alook message property set -h`) when explicitly asked to defer for later (pauses reminders automatically).",
     "If finished, remove the mark (`alook message property remove -h`).",
   ].join("\n");
 }

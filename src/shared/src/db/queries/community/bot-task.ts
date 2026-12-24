@@ -350,6 +350,7 @@ export async function listOwnerBotTaskData(
           blocked: communityMessageMark.blocked,
           blockedBy: communityMessageMark.blockedBy,
           hold: communityMessageMark.hold,
+          holdBy: communityMessageMark.holdBy,
           createdAt: communityMessageMark.createdAt,
           updatedAt: communityMessageMark.updatedAt,
           ...taskTargetCols,
@@ -417,6 +418,7 @@ export async function listOwnerBotTaskData(
         blocked: communityMessageMark.blocked,
         blockedBy: communityMessageMark.blockedBy,
         hold: communityMessageMark.hold,
+        holdBy: communityMessageMark.holdBy,
         createdAt: communityMessageMark.createdAt,
         updatedAt: communityMessageMark.updatedAt,
       })
@@ -545,6 +547,7 @@ export async function getOwnerBotTaskDetailData(
         blocked: communityMessageMark.blocked,
         blockedBy: communityMessageMark.blockedBy,
         hold: communityMessageMark.hold,
+        holdBy: communityMessageMark.holdBy,
         createdAt: communityMessageMark.createdAt,
         updatedAt: communityMessageMark.updatedAt,
         ...botProfileCols,

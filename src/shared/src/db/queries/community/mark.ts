@@ -57,6 +57,7 @@ export async function markMessage(
     blocked?: boolean;
     blockedBy?: readonly string[] | null;
     hold?: boolean;
+    holdBy?: readonly string[] | null;
   }
 ) {
   const updatedAt = new Date().toISOString();
@@ -64,6 +65,7 @@ export async function markMessage(
   const blockedVal = data.blocked === undefined ? undefined : (data.blocked ? 1 : 0);
   const blockedByVal = data.blockedBy === undefined ? undefined : serializeBlockedByIds(data.blockedBy);
   const holdVal = data.hold === undefined ? undefined : (data.hold ? 1 : 0);
+  const holdByVal = data.holdBy === undefined ? undefined : serializeBlockedByIds(data.holdBy);
   const insert = db.insert(communityMessageMark).values({
     userId: data.userId,
     channelId: data.channelId,
@@ -73,14 +75,30 @@ export async function markMessage(
     blocked: blockedVal ?? 0,
     blockedBy: blockedByVal ?? null,
     hold: holdVal ?? 0,
+    holdBy: holdByVal ?? null,
     updatedAt,
   });
   const target = [communityMessageMark.userId, communityMessageMark.messageId];
-  if (data.note === undefined && followingVal === undefined && blockedVal === undefined && blockedByVal === undefined && holdVal === undefined) {
+  if (
+    data.note === undefined
+    && followingVal === undefined
+    && blockedVal === undefined
+    && blockedByVal === undefined
+    && holdVal === undefined
+    && holdByVal === undefined
+  ) {
     const [changed] = await insert.onConflictDoNothing({ target }).returning();
     return changed ?? null;
   }
-  const set: { note?: string | null; following?: number; blocked?: number; blockedBy?: string | null; hold?: number; updatedAt: string } = { updatedAt };
+  const set: {
+    note?: string | null;
+    following?: number;
+    blocked?: number;
+    blockedBy?: string | null;
+    hold?: number;
+    holdBy?: string | null;
+    updatedAt: string;
+  } = { updatedAt };
   const changeConditions = [];
   if (data.note !== undefined) {
     set.note = data.note;
@@ -110,6 +128,14 @@ export async function markMessage(
     set.hold = holdVal;
     changeConditions.push(ne(communityMessageMark.hold, holdVal));
   }
+  if (holdByVal !== undefined) {
+    set.holdBy = holdByVal;
+    changeConditions.push(
+      holdByVal === null
+        ? isNotNull(communityMessageMark.holdBy)
+        : or(isNull(communityMessageMark.holdBy), ne(communityMessageMark.holdBy, holdByVal)),
+    );
+  }
   const setWhere = changeConditions.length === 1 ? changeConditions[0] : or(...changeConditions);
   const [changed] = await insert
     .onConflictDoUpdate({
@@ -130,6 +156,7 @@ export async function getMessageMark(db: Database, userId: string, messageId: st
       blocked: communityMessageMark.blocked,
       blockedBy: communityMessageMark.blockedBy,
       hold: communityMessageMark.hold,
+      holdBy: communityMessageMark.holdBy,
       updatedAt: communityMessageMark.updatedAt,
     })
     .from(communityMessageMark)
@@ -143,13 +170,14 @@ export async function getMessageMark(db: Database, userId: string, messageId: st
         blocked: mark.blocked !== 0,
         blockedBy: parseBlockedByIds(mark.blockedBy),
         hold: mark.hold !== 0,
+        holdBy: parseBlockedByIds(mark.holdBy),
         updatedAt: mark.updatedAt,
       }
     : null;
 }
 
 /**
- * Single-query mark read that also hydrates active `blockedBy` `@name#NNNN` handles
+ * Single-query mark read that also hydrates active `blockedBy` / `holdBy` `@name#NNNN` handles
  * in the same D1 round-trip via `json_each` + `user` PK seek (`sqlite_autoindex_user_1`).
  */
 export async function getMessageMarkWithBlockedByHandles(
@@ -165,13 +193,16 @@ export async function getMessageMarkWithBlockedByHandles(
       blocked: communityMessageMark.blocked,
       blockedBy: communityMessageMark.blockedBy,
       hold: communityMessageMark.hold,
+      holdBy: communityMessageMark.holdBy,
       updatedAt: communityMessageMark.updatedAt,
-      blockedByHandlesJson: sql<string | null>`(
+      actorHandlesJson: sql<string | null>`(
         SELECT json_group_array('@' || u.name || '#' || u.discriminator)
         FROM json_each(
           CASE
             WHEN ${communityMessageMark.blocked} != 0 AND ${communityMessageMark.blockedBy} IS NOT NULL
             THEN ${communityMessageMark.blockedBy}
+            WHEN ${communityMessageMark.hold} != 0 AND ${communityMessageMark.holdBy} IS NOT NULL
+            THEN ${communityMessageMark.holdBy}
             ELSE '[]'
           END
         ) AS je
@@ -180,21 +211,25 @@ export async function getMessageMarkWithBlockedByHandles(
           AND u.deletedAt IS NULL
           AND u.discriminator IS NOT NULL
           AND u.discriminator != ''
-      )`.as("blocked_by_handles_json"),
+      )`.as("actor_handles_json"),
     })
     .from(communityMessageMark)
     .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.messageId, messageId)))
     .limit(1);
   if (!mark) return null;
   const blocked = mark.blocked !== 0;
+  const hold = !blocked && mark.hold !== 0;
+  const hydratedHandles = blocked || hold ? parseBlockedByIds(mark.actorHandlesJson) : [];
   return {
     id: mark.id,
     note: mark.note,
     following: mark.following !== 0,
     blocked,
     blockedBy: parseBlockedByIds(mark.blockedBy),
-    blockedByHandles: blocked ? parseBlockedByIds(mark.blockedByHandlesJson) : [],
-    hold: mark.hold !== 0,
+    blockedByHandles: blocked ? hydratedHandles : [],
+    hold,
+    holdBy: parseBlockedByIds(mark.holdBy),
+    holdByHandles: hold ? hydratedHandles : [],
     updatedAt: mark.updatedAt,
   };
 }
@@ -546,9 +581,10 @@ export async function listOtherBotMarks(
     blocked: boolean;
     blockedByIds: string[];
     hold: boolean;
+    holdByIds: string[];
     updatedAt: string | null;
   }> = [];
-  const allBlockerIds = new Set<string>();
+  const allActorIds = new Set<string>();
   for (const ids of chunk(uniqueIds, maxInParams(20))) {
     const rows = await db.select({
       messageId: communityMessageMark.messageId,
@@ -558,6 +594,7 @@ export async function listOtherBotMarks(
       blocked: communityMessageMark.blocked,
       blockedBy: communityMessageMark.blockedBy,
       hold: communityMessageMark.hold,
+      holdBy: communityMessageMark.holdBy,
       updatedAt: communityMessageMark.updatedAt,
       botOwnerUserId: user.ownerUserId,
       viewerOwnerUserId: viewerUser.ownerUserId,
@@ -613,11 +650,11 @@ export async function listOtherBotMarks(
         if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) continue;
       }
       const blocked = row.blocked !== 0;
-      const hold = row.hold !== 0;
+      const hold = !blocked && row.hold !== 0;
       const blockedByIds = blocked ? parseBlockedByIds(row.blockedBy) : [];
-      for (const id of blockedByIds) {
-        allBlockerIds.add(id);
-      }
+      const holdByIds = hold ? parseBlockedByIds(row.holdBy) : [];
+      for (const id of blockedByIds) allActorIds.add(id);
+      for (const id of holdByIds) allActorIds.add(id);
       pendingEntries.push({
         messageId: row.messageId,
         handle: `@${formatHandle(row.name, row.discriminator)}`,
@@ -625,26 +662,30 @@ export async function listOtherBotMarks(
         blocked,
         blockedByIds,
         hold,
+        holdByIds,
         updatedAt: row.updatedAt,
       });
     }
   }
-  const blockerHandleById = new Map<string, string>();
-  if (allBlockerIds.size > 0) {
-    const blockerRows = await db
+  const actorHandleById = new Map<string, string>();
+  if (allActorIds.size > 0) {
+    const actorRows = await db
       .select({ id: user.id, name: user.name, discriminator: user.discriminator })
       .from(user)
       .where(and(
-        sql`${user.id} IN (SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify([...allBlockerIds])}))`,
+        sql`${user.id} IN (SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify([...allActorIds])}))`,
         isNull(user.deletedAt),
       ));
-    for (const b of blockerRows) {
-      blockerHandleById.set(b.id, `@${formatHandle(b.name, b.discriminator)}`);
+    for (const b of actorRows) {
+      actorHandleById.set(b.id, `@${formatHandle(b.name, b.discriminator)}`);
     }
   }
   for (const entry of pendingEntries) {
     const blockedBy = entry.blocked
-      ? entry.blockedByIds.map((id) => blockerHandleById.get(id)).filter((h): h is string => Boolean(h))
+      ? entry.blockedByIds.map((id) => actorHandleById.get(id)).filter((h): h is string => Boolean(h))
+      : [];
+    const holdBy = entry.hold
+      ? entry.holdByIds.map((id) => actorHandleById.get(id)).filter((h): h is string => Boolean(h))
       : [];
     const entries = result.get(entry.messageId) ?? [];
     entries.push({
@@ -653,6 +694,7 @@ export async function listOtherBotMarks(
       blocked: entry.blocked,
       ...(blockedBy.length > 0 ? { blockedBy } : {}),
       ...(entry.hold ? { hold: true } : {}),
+      ...(holdBy.length > 0 ? { holdBy } : {}),
       updatedAt: entry.updatedAt,
     });
     result.set(entry.messageId, entries);

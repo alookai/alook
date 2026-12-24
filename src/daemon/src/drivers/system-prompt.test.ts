@@ -99,6 +99,7 @@ describe("buildCliSystemPrompt", () => {
     expect(mainBytes).toBeLessThanOrEqual(14_280);
     expect(mainRendered).toContain('"blockedBy": ["@handle#NNNN"]');
     expect(mainRendered).toContain('"hold": true');
+    expect(mainRendered).toContain('"holdBy": ["@handle#NNNN"]');
     expect(mainRendered).toContain("reminders on");
     expect(mainRendered).toContain("--machine <cm_id>");
     expect(mainRendered).not.toContain("clone --machine");

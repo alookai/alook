@@ -112,7 +112,7 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
       } else if (err.code === "commander.unknownOption" && (err.message.includes("--remind-after") || err.message.includes("--follow") || err.message.includes("--unfollow"))) {
         printEnvelope({
           error: err.message,
-          hint: 'Channel follow is now driven automatically by marks: use `message property set --target <msg_ref> --json \'{"type":"mark","value":true}\'` (pass `"blocked":true,"blockedBy":["@handle#NNNN"]` when waiting on a reply with reminders active, `"hold":true` to pause reminders when explicitly deferred, or `message property remove` when finished).',
+          hint: 'Channel follow is now driven automatically by marks: use `message property set --target <msg_ref> --json \'{"type":"mark","value":true}\'` (pass `"blocked":true,"blockedBy":["@handle#NNNN"]` when waiting on a reply with reminders active, `"hold":true,"holdBy":["@handle#NNNN"]` to pause reminders when explicitly deferred, or `message property remove` when finished).',
         });
       } else {
         printEnvelope({ error: err.message });

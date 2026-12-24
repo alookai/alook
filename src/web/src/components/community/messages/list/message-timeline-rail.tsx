@@ -218,6 +218,16 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
                 nameClassName="text-foreground"
               />
             )}
+            {task.status === "hold" && Boolean(task.holdBy?.length) && (
+              <TaskWaitingOn
+                blockers={task.holdBy}
+                prefix="Held by"
+                dataSlot="timeline-preview-held-by"
+                avatarSize={14}
+                className="text-xs leading-snug text-muted-foreground"
+                nameClassName="text-foreground/85"
+              />
+            )}
             {taskSummary && (
               <p
                 data-slot="timeline-preview-task-note"

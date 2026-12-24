@@ -698,6 +698,7 @@ export const communityMessageMark = sqliteTable(
     blocked: integer("blocked").notNull().default(0),
     blockedBy: text("blocked_by"),
     hold: integer("hold").notNull().default(0),
+    holdBy: text("hold_by"),
     updatedAt: text("updated_at"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },

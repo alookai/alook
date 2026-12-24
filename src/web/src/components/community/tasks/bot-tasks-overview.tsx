@@ -144,6 +144,16 @@ function FlatTaskRow({
             nameClassName="text-foreground/85"
           />
         )}
+        {isHold && (
+          <TaskWaitingOn
+            blockers={task.holdBy}
+            prefix="Held by"
+            dataSlot="overview-task-held-by"
+            avatarSize={14}
+            className={styles.overviewRowWaiting}
+            nameClassName="text-foreground/85"
+          />
+        )}
       </div>
     </button>
   )

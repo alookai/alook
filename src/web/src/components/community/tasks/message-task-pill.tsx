@@ -31,7 +31,14 @@ export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProp
   const botLabel = formatTaskBotLabel(task.participants) || "Bot"
   const blockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
   const blockerTooltip = task.status === "blocked" ? formatTaskBlockerTooltip(task.blockedBy) : undefined
-  const ariaLabel = `${botLabel} task: ${meta.label}${blockerLabel ? `, waiting on ${blockerLabel}` : ""}. ${plainSummary}`
+  const holderLabel = task.status === "hold" ? formatTaskBlockerLabel(task.holdBy) : ""
+  const holderTooltip = task.status === "hold" ? formatTaskBlockerTooltip(task.holdBy, "Held by") : undefined
+  const actorSuffix = blockerLabel
+    ? `, waiting on ${blockerLabel}`
+    : holderLabel
+      ? `, held by ${holderLabel}`
+      : ""
+  const ariaLabel = `${botLabel} task: ${meta.label}${actorSuffix}. ${plainSummary}`
 
   return (
     <div data-slot="message-task-pill-wrap" className={cn("@container -mt-0.5 flex w-full min-w-0 items-start", className)}>
@@ -61,7 +68,16 @@ export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProp
         ) : (
           <>
             <TaskStatusGlyph status={task.status} size="sm" />
-            <span className={cn("shrink-0 whitespace-nowrap font-medium", meta.toneClass)}>{meta.label}</span>
+            <span
+              title={holderTooltip}
+              className={cn(
+                "shrink-0 whitespace-nowrap font-medium",
+                holderLabel && [styles.taskChipHoldLabel, "truncate"],
+                meta.toneClass,
+              )}
+            >
+              {holderLabel ? `${meta.label} · ${holderLabel}` : meta.label}
+            </span>
           </>
         )}
         <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>

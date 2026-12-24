@@ -714,9 +714,10 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
       title: "Deferred billing export",
       status: "hold",
       latestNote: "Revisit after Q1 pricing",
+      holdBy: [{ id: "u-lin", name: "Lin" }],
       createdAt: "2026-12-21T10:00:00.000Z",
       updatedAt: "2026-12-21T10:05:00.000Z",
-      participants: [{ botId: "b1", botName: "Mira", status: "hold", createdAt: "2026-12-21T10:00:00.000Z", updatedAt: "2026-12-21T10:05:00.000Z" }],
+      participants: [{ botId: "b1", botName: "Mira", status: "hold", holdBy: [{ id: "u-lin", name: "Lin" }], createdAt: "2026-12-21T10:00:00.000Z", updatedAt: "2026-12-21T10:05:00.000Z" }],
     }
     const doneTask: BotTask = { ...holdTask, id: "m2", messageId: "m2", status: "done" }
     const view = renderCommunity(
@@ -736,6 +737,9 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const previewBadge = view.container.querySelector('[data-slot="timeline-preview-card"] [data-slot="task-status-badge"]')!
     expect(previewBadge.getAttribute("data-task-status")).toBe("hold")
     expect(previewBadge.textContent).toContain("On hold")
+    const previewHeldBy = view.container.querySelector('[data-slot="timeline-preview-card"] [data-slot="timeline-preview-held-by"]')!
+    expect(previewHeldBy.textContent).toContain("Held by")
+    expect(previewHeldBy.textContent).toContain("Lin")
     view.unmount()
   })
 })

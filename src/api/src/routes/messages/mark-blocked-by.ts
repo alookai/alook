@@ -17,33 +17,39 @@ const MAX_BLOCKED_BY_RAW_ENTRIES = 50
 export const BLOCKED_BY_HINT =
   'Use {"type":"mark","value":true,"blocked":true,"blockedBy":["@handle#NNNN"],"note":"..."} with 1-10 valid active @handle#NNNN handles.'
 
+export const HOLD_BY_HINT =
+  'Use {"type":"mark","value":true,"hold":true,"holdBy":["@handle#NNNN"],"note":"..."} with 1-10 valid active @handle#NNNN handles.'
+
+export type MarkActorField = "blockedBy" | "holdBy"
+
 export function parseBlockedByHandles(
   raw: unknown,
+  field: MarkActorField = "blockedBy",
 ): { ok: true; handles: ParsedBlockedByHandle[] } | { ok: false; error: string } {
   if (!Array.isArray(raw) || raw.length === 0) {
-    return { ok: false, error: "blockedBy must be a non-empty array of @handle#NNNN strings" }
+    return { ok: false, error: `${field} must be a non-empty array of @handle#NNNN strings` }
   }
   if (raw.length > MAX_BLOCKED_BY_RAW_ENTRIES) {
-    return { ok: false, error: `blockedBy supports at most ${MAX_MARK_BLOCKED_BY} handles` }
+    return { ok: false, error: `${field} supports at most ${MAX_MARK_BLOCKED_BY} handles` }
   }
   const seen = new Set<string>()
   const handles: ParsedBlockedByHandle[] = []
   for (const item of raw) {
     if (typeof item !== "string") {
-      return { ok: false, error: "blockedBy entries must be @handle#NNNN strings" }
+      return { ok: false, error: `${field} entries must be @handle#NNNN strings` }
     }
     const trimmed = item.trim()
     const normalized = trimmed.startsWith("@") ? trimmed.slice(1).trim() : trimmed
     const parsed = parseNameAndTag(normalized)
     if (!parsed) {
-      return { ok: false, error: `invalid blockedBy handle '${trimmed}'` }
+      return { ok: false, error: `invalid ${field} handle '${trimmed}'` }
     }
     const dedupeKey = `${parsed.name.toLowerCase()}#${parsed.discriminator}`
     if (seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
     handles.push({ raw: trimmed, name: parsed.name, discriminator: parsed.discriminator })
     if (handles.length > MAX_MARK_BLOCKED_BY) {
-      return { ok: false, error: `blockedBy supports at most ${MAX_MARK_BLOCKED_BY} handles` }
+      return { ok: false, error: `${field} supports at most ${MAX_MARK_BLOCKED_BY} handles` }
     }
   }
   return { ok: true, handles }
@@ -68,11 +74,13 @@ export async function authorizeBlockedByCandidates(
     channelId: string
     serverId: string | null
     resolvedRows: ReadonlyArray<{ raw: string; user: queries.user.HandleLookupUser | null }>
+    field?: MarkActorField
   },
 ): Promise<{ ok: true; ids: string[]; handles: string[] } | { ok: false; error: string }> {
+  const field = input.field ?? "blockedBy"
   const selfMatch = input.resolvedRows.find((r) => r.user?.id === input.botId)
   if (selfMatch) {
-    return { ok: false, error: "blockedBy cannot include your own handle" }
+    return { ok: false, error: `${field} cannot include your own handle` }
   }
 
   const triviallyAllowed = new Set<string>()
@@ -117,7 +125,7 @@ export async function authorizeBlockedByCandidates(
   if (unavailable.length > 0) {
     return {
       ok: false,
-      error: `unknown or unavailable blockedBy handle(s): ${unavailable.join(", ")}`,
+      error: `unknown or unavailable ${field} handle(s): ${unavailable.join(", ")}`,
     }
   }
 
@@ -192,6 +200,7 @@ export function deriveBotTaskMutation(
     blocked?: boolean
     blockedBy?: readonly string[]
     hold?: boolean
+    holdBy?: readonly string[]
     note?: string | null
   } | null,
   effectiveBlocked: boolean | undefined,
@@ -199,6 +208,7 @@ export function deriveBotTaskMutation(
   hasNote: boolean,
   normalizedNoteArg: string | null | undefined,
   nextBlockedByArg?: readonly string[] | null,
+  nextHoldByArg?: readonly string[] | null,
 ): BotTaskMutationDerived {
   const prevBlocked = Boolean(prevMark?.blocked)
   const prevHold = Boolean(prevMark?.hold)
@@ -213,7 +223,14 @@ export function deriveBotTaskMutation(
     : nextBlockedByArg !== undefined
       ? (nextBlockedByArg ?? [])
       : prevBlockedBy
+  const prevHoldBy = prevMark?.holdBy ?? []
+  const nextHoldBy = !nextHold
+    ? []
+    : nextHoldByArg !== undefined
+      ? (nextHoldByArg ?? [])
+      : prevHoldBy
   const blockedByChanged = nextBlocked && prevBlocked && !sameStringList(prevBlockedBy, nextBlockedBy)
+  const holdByChanged = nextHold && prevHold && !sameStringList(prevHoldBy, nextHoldBy)
   const kind: BotTaskEventKind | null = !prevMark
     ? (nextBlocked ? "blocked" : nextHold ? "hold" : "marked")
     : !prevHold && nextHold
@@ -224,9 +241,11 @@ export function deriveBotTaskMutation(
           ? "resumed"
           : blockedByChanged
             ? "blocked"
-            : noteChanged && nextNote !== null
-              ? "progress"
-              : null
+            : holdByChanged
+              ? "hold"
+              : noteChanged && nextNote !== null
+                ? "progress"
+                : null
   return {
     kind,
     broadcast: kind !== null || noteChanged,
@@ -234,6 +253,6 @@ export function deriveBotTaskMutation(
     // web clients refetch authoritative HTTP /api/community/bots/tasks on any non-"sync" frame.
     state: nextBlocked ? "blocked" : "running",
     note: nextNote,
-    blockedBy: kind === "blocked" ? nextBlockedBy : null,
+    blockedBy: kind === "blocked" ? nextBlockedBy : kind === "hold" ? nextHoldBy : null,
   }
 }

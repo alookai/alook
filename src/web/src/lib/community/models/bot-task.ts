@@ -16,6 +16,7 @@ export type BotTaskParticipant = {
   status: BotTaskStatus
   latestNote?: string | null
   blockedBy?: readonly BotTaskBlocker[]
+  holdBy?: readonly BotTaskBlocker[]
   updatedAt: string
   createdAt: string
 }
@@ -28,6 +29,7 @@ export type BotTaskEvent = {
   kind: BotTaskEventKind
   note?: string | null
   blockedBy?: readonly BotTaskBlocker[]
+  holdBy?: readonly BotTaskBlocker[]
   createdAt: string
 }
 
@@ -45,6 +47,7 @@ export type BotTask = {
   status: BotTaskStatus
   latestNote?: string | null
   blockedBy?: readonly BotTaskBlocker[]
+  holdBy?: readonly BotTaskBlocker[]
   updatedAt: string
   createdAt: string
   participants: readonly BotTaskParticipant[]
