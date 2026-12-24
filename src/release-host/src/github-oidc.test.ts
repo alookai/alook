@@ -94,12 +94,12 @@ describe("verifyReleaseHostGitHubOidcToken", () => {
   })
 
   it.each(["push", "workflow_dispatch"] as const)(
-    "verifies valid RS256 GitHub OIDC token for %s and enforces redirect: error on JWKS fetch",
+    "verifies valid RS256 GitHub OIDC token for %s and enforces redirect: manual on JWKS fetch",
     async (eventName) => {
       const key = await generateTestKey("rh-key-1")
       const fetchFn = vi.fn<ReleaseHostFetchFn>(async (input, init) => {
         expect(String(input)).toBe(RELEASE_HOST_GITHUB_OIDC_JWKS_URL)
-        expect(init?.redirect).toBe("error")
+        expect(init?.redirect).toBe("manual")
         return new Response(JSON.stringify({ keys: [key.publicJwk] }), {
           status: 200,
           headers: { "Content-Encoding": "gzip", "Content-Length": "42" },
@@ -237,6 +237,14 @@ describe("verifyReleaseHostGitHubOidcToken", () => {
 
     const fetch502 = vi.fn<ReleaseHostFetchFn>(async () => new Response("bad gateway", { status: 502 }))
     expect(await verifyReleaseHostGitHubOidcToken(token, { fetchFn: fetch502, nowMs: FIXED_NOW_MS })).toMatchObject({
+      ok: false,
+      status: 503,
+    })
+
+    const fetch302 = vi.fn<ReleaseHostFetchFn>(
+      async () => new Response(null, { status: 302, headers: { location: "https://evil.example.com/jwks" } }),
+    )
+    expect(await verifyReleaseHostGitHubOidcToken(token, { fetchFn: fetch302, nowMs: FIXED_NOW_MS })).toMatchObject({
       ok: false,
       status: 503,
     })

@@ -96,8 +96,9 @@ describe("release-host workerd runtime with real R2", () => {
   it("streams allowlisted immutable assets through FixedLengthStream into real R2 and serves warm GET, HEAD, 304, and Range 206", async () => {
     const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 10, 20, 30, 40, 50, 60])
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      expect(init?.redirect).toBe("manual")
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const request = new Request(input, init)
+      expect(request.redirect).toBe("manual")
+      const url = request.url
       if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.120/alook-daemon-0.1.120.tar.gz") {
         return new Response(null, {
           status: 302,
@@ -172,8 +173,16 @@ describe("release-host workerd runtime with real R2", () => {
       "untrusted comment: test\nRWT8m33rlQbJ\ntrusted comment: timestamp:10\tfile:manifest.json\tversion:0.1.121\nR0xPQkFM\n"
     const oidc = await createRuntimeOidcFixture()
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+    // Prove workerd itself rejects redirect: "error" so the Request(input, init) check below guards regressions.
+    expect(
+      () => new Request("https://token.actions.githubusercontent.com/.well-known/jwks", { redirect: "error" }),
+    ).toThrow(TypeError)
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      // Exercise real workerd RequestInit validation (e.g. rejects unsupported redirect: "error").
+      const request = new Request(input, init)
+      expect(request.redirect).toBe("manual")
+      const url = request.url
       if (url === "https://token.actions.githubusercontent.com/.well-known/jwks") {
         return new Response(oidc.jwksJson, { status: 200 })
       }
