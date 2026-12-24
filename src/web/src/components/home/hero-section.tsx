@@ -110,7 +110,7 @@ export function HeroSection({
       }
     : undefined;
   const appEntranceVariant = primaryCtaMode === "download"
-    ? "outline"
+    ? "link"
     : highlightPrimaryCta
       ? "default"
       : "secondary";
@@ -127,7 +127,7 @@ export function HeroSection({
     </svg>
   );
   const appEntranceClassName = primaryCtaMode === "download"
-    ? "inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+    ? "inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current whitespace-nowrap"
     : cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName);
   const appEntranceCta = isLoggedIn ? (
     <a

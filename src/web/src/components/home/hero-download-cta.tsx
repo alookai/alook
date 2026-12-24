@@ -157,7 +157,6 @@ export function HeroDownloadCta({
   testId = "hero-download-cta",
   className,
   highlight = true,
-  showSizeHint = true,
   onMouseEnter,
   onMouseLeave,
 }: {
@@ -167,7 +166,6 @@ export function HeroDownloadCta({
   testId?: string
   className?: string
   highlight?: boolean
-  showSizeHint?: boolean
   onMouseEnter?: () => void
   onMouseLeave?: () => void
 }) {
@@ -201,7 +199,7 @@ export function HeroDownloadCta({
     >
       <DesktopPlatformIcon platform={iconPlatform} className="size-4 shrink-0" />
       <span>{label}</span>
-      {showSizeHint && <InstallerSizeBadge sizeLabel={sizeLabel} />}
+      <InstallerSizeBadge sizeLabel={sizeLabel} />
     </a>
   )
 }

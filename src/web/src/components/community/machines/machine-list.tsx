@@ -576,7 +576,16 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       />
                     }
                   >
-                    <DesktopPlatformIcon platform={downloadEnvironment.platform} className="size-4" />
+                    <DesktopPlatformIcon
+                      platform={
+                        downloadEnvironment.platform === "macos"
+                        || downloadEnvironment.platform === "windows"
+                        || downloadEnvironment.platform === "linux"
+                          ? downloadEnvironment.platform
+                          : "unknown"
+                      }
+                      className="size-4"
+                    />
                     Download Desktop app
                     <ArrowUpRight aria-hidden="true" className="size-4" />
                   </Button>

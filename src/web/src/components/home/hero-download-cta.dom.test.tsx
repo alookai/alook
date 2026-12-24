@@ -163,7 +163,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(primary).toHaveAttribute("data-variant", "default")
     expect(web).toHaveTextContent("Use Web")
     expect(web).toHaveAttribute("href", "/sign-in")
-    expect(web).toHaveAttribute("data-variant", "outline")
+    expect(web).toHaveAttribute("data-variant", "link")
     expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(false)
 
     fireEvent.pointerEnter(primary)
@@ -298,15 +298,6 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
       platform: "macos",
       delivery: "direct_installer",
     })
-  })
-
-  it("can suppress the installer size badge when showSizeHint is false", () => {
-    mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
-    mocks.catalogInstallers = []
-
-    render(<HeroDownloadCta showSizeHint={false} />)
-    expect(screen.queryByTestId("hero-download-size")).toBeNull()
-    expect(screen.getByTestId("hero-download-cta").querySelector('[data-platform-icon="macos"]')).not.toBeNull()
   })
 
   it("formats installer byte counts cleanly and renders every platform icon without text pollution", () => {
