@@ -328,26 +328,3 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
     }
     return c.json({ ok: true, cleared: cleared.clearedChannelIds }, 200)
   })
-  .get("/work-threads/:channelId", requireDaemonAuth(), async (c) => {
-    const daemon = c.get("daemonAuth")!
-    const channelId = c.req.param("channelId")?.trim()
-    if (!channelId || channelId.length > 128) {
-      return c.json({ error: "work thread not found" }, 404)
-    }
-    const db = getPrimaryDb(c.env.DB)
-    const thread = await withD1Retry(
-      () => queries.communityWorkThread.getWorkThreadByChannelId(db, channelId),
-      { route: "community/daemon/work-threads:get" },
-    )
-    if (!thread || thread.ownerUserId !== daemon.userId || thread.machineId !== daemon.machineId) {
-      return c.json({ error: "work thread not found" }, 404)
-    }
-    return c.json(
-      {
-        authorized: true,
-        channelId: thread.channelId,
-        cwd: thread.cwd ?? null,
-      },
-      200,
-    )
-  })

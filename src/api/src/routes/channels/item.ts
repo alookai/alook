@@ -28,7 +28,6 @@ import {
 } from "../../services/permissions"
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
-import { scheduleWorkSessionClose } from "../../services/work-thread"
 import { emitWorkThreadSystemEvent, normalizeWorkThreadRef } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import {
@@ -436,7 +435,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
   .delete("/:id", requireHumanAuth(), async (c) => {
     const [ctx, err] = await resolveChannelAccessPrimary(c)
     if (err) return err
-    const { channelId, userId, db, access } = ctx
+    const { channelId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
     const channel = access.channel
     if (isThread(channel.type) && channel.parentChannelId) {
@@ -448,17 +447,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.canManage) return c.json({ error: "forbidden" }, 403)
 
     const isPrivate = access.isPrivate
-    const [audience, workThreadRow, workThreadMemberIds] = await Promise.all([
-      isPrivate
-        ? queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-        : Promise.resolve(null),
-      isWorkThread(channel.type)
-        ? queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
-        : Promise.resolve(null),
-      isWorkThread(channel.type) && typeof queries.communityChannel?.listChannelMemberUserIds === "function"
-        ? queries.communityChannel.listChannelMemberUserIds(db, channelId).catch(() => [])
-        : Promise.resolve([]),
-    ])
+    const audience = isPrivate
+      ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+      : null
 
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
       channelId,
@@ -471,9 +462,6 @@ export const channelItemRoutes = new Hono<AppEnv>()
       keys: result.cleanupKeys,
       warning: { event: "channel_delete_media_cleanup_failed", fields: { channelId } },
     })
-    scheduleWorkSessionClose(c.env, execCtx, workThreadRow?.machineId, channelId, {
-      cleanupScratch: true,
-    })
 
     await broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
 
@@ -483,20 +471,10 @@ export const channelItemRoutes = new Hono<AppEnv>()
       channelId,
       parentChannelId: channel.parentChannelId,
     } as const
-    if (workThreadRow) {
-      await fanOutToUsers(fanoutDeps, [...new Set([userId, ...workThreadMemberIds])], event)
-    } else if (audience) {
+    if (audience) {
       await fanOutToUsers(fanoutDeps, audience, event)
     } else if (channel.serverId) {
       await fanOutToServerMembers(fanoutDeps, channel.serverId, event)
-    }
-    if (workThreadRow) {
-      await fanOutToUsers(fanoutDeps, [userId], {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId,
-        thread: null,
-        deleted: true,
-      })
     }
 
     return new Response(null, { status: 204 })

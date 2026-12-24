@@ -52,7 +52,6 @@ const q = vi.hoisted(() => {
     communitySchedule: {
       getEarliestNextRunMs: vi.fn(async (): Promise<number | null> => null),
     },
-    communityWorkThread: { getWorkThreadByChannelId: vi.fn() },
     user: { getUserInternal: vi.fn() },
     communityBotFollow: {
       listBotChannelFollowsForMachine: vi.fn(),
@@ -898,77 +897,6 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(resyncRes.status).toBe(200)
     await expect(resyncRes.json()).resolves.toEqual({ attempted: 6, markedBotIds: [] })
     expect(maxActiveWakes).toBeLessThanOrEqual(3)
-  })
-
-  it("verifies machine-bound work threads on GET /api/community/daemon/work-threads/:channelId and fails closed on foreign or fabricated ids", async () => {
-    const env = makeEnv()
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
-      machineId: "m_1",
-      userId: "u_1",
-    })
-
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
-      channelId: "wt_owned_1",
-      ownerUserId: "u_1",
-      machineId: "m_1",
-      cwd: "/Users/alice/project",
-    })
-    const okRes = await app.request(
-      "https://alook.ai/api/community/daemon/work-threads/wt_owned_1",
-      { headers: { Authorization: "Bearer cmk_valid" } },
-      env,
-    )
-    expect(okRes.status).toBe(200)
-    await expect(okRes.json()).resolves.toEqual({
-      authorized: true,
-      channelId: "wt_owned_1",
-      cwd: "/Users/alice/project",
-    })
-
-    // Fabricated channelId -> 404
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce(null)
-    const missingRes = await app.request(
-      "https://alook.ai/api/community/daemon/work-threads/wt_fabricated_999",
-      { headers: { Authorization: "Bearer cmk_valid" } },
-      env,
-    )
-    expect(missingRes.status).toBe(404)
-
-    // Bound to a different machine -> 404
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
-      channelId: "wt_other_machine",
-      ownerUserId: "u_1",
-      machineId: "m_2",
-      cwd: "/Users/alice/other",
-    })
-    const otherMachineRes = await app.request(
-      "https://alook.ai/api/community/daemon/work-threads/wt_other_machine",
-      { headers: { Authorization: "Bearer cmk_valid" } },
-      env,
-    )
-    expect(otherMachineRes.status).toBe(404)
-
-    // Owned by a different user -> 404
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
-      channelId: "wt_other_owner",
-      ownerUserId: "u_2",
-      machineId: "m_1",
-      cwd: "/Users/bob/other",
-    })
-    const otherOwnerRes = await app.request(
-      "https://alook.ai/api/community/daemon/work-threads/wt_other_owner",
-      { headers: { Authorization: "Bearer cmk_valid" } },
-      env,
-    )
-    expect(otherOwnerRes.status).toBe(404)
-
-    // Missing auth -> 401
-    const unauthRes = await app.request(
-      "https://alook.ai/api/community/daemon/work-threads/wt_owned_1",
-      {},
-      env,
-    )
-    expect(unauthRes.status).toBe(401)
   })
 
   it("hides internal error details on POST /api/community/daemon/activate and returns 503 on retryable D1 failures", async () => {

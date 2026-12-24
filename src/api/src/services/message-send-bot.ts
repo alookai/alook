@@ -26,7 +26,6 @@ import {
   scheduleDeferredBroadcast,
 } from "./message-dispatcher"
 import {
-  autoWakeWorkThreadForBotMessage,
   prepareBotDecisionCard,
   preparePagePublication,
   resolveBotLocalWakes,
@@ -109,18 +108,6 @@ export async function handleBotSend(
       },
       { status: 403 },
     )
-  }
-  let targetWorkThread:
-    | Awaited<ReturnType<typeof queries.communityWorkThread.getWorkThreadByChannelId>>
-    | null = null
-  if (target.kind === "work_thread") {
-    targetWorkThread = await withD1Retry(
-      () => queries.communityWorkThread.getWorkThreadByChannelId(db, target.channelId),
-      { route: "community/messages:work-thread-meta" },
-    )
-    if (!targetWorkThread) {
-      return Response.json({ error: "work thread not found" }, { status: 404 })
-    }
   }
   if (body.nonce?.startsWith("srv:")) {
     return Response.json({ error: "invalid nonce" }, { status: 400 })
@@ -629,34 +616,9 @@ export async function handleBotSend(
     resolvedReplyMessage = replyTarget
   }
 
-  const workMentionedBotUserIds =
-    targetWorkThread && effectiveContent.includes("@")
-      ? (
-          await withD1Retry(
-            () =>
-              queries.communityWorkThread.resolveActiveOwnerBotMentionsForWorkThread(db, {
-                ownerUserId: targetWorkThread!.ownerUserId,
-                content: effectiveContent,
-                authorId: botUserId,
-              }),
-            { route: "community/messages:work-thread-bot-mentions" },
-          )
-        ).mentionedBotUserIds
-      : undefined
-
-  const extraStatementsForMessage =
-    pagePublication || (targetWorkThread && workMentionedBotUserIds && workMentionedBotUserIds.length > 0)
-      ? (messageId: string) => [
-          ...(pagePublication ? pagePublication.statements(messageId) : []),
-          ...(targetWorkThread && workMentionedBotUserIds && workMentionedBotUserIds.length > 0
-            ? queries.communityWorkThread.buildEnrollOwnerBotStatements(db, {
-                channelId,
-                ownerUserId: targetWorkThread.ownerUserId,
-                botUserIds: workMentionedBotUserIds,
-              })
-            : []),
-        ]
-      : undefined
+  const extraStatementsForMessage = pagePublication
+    ? (messageId: string) => pagePublication.statements(messageId)
+    : undefined
 
   const sendMessageOnce = (expectedSeq?: number) =>
     createCommunityMessage(deps, {
@@ -695,9 +657,7 @@ export async function handleBotSend(
             embeds: preparedQuestion.embeds,
             explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
           }
-        : targetWorkThread
-          ? { explicitMentionedUserIds: workMentionedBotUserIds ?? [] }
-          : {}),
+        : {}),
       ...(!preparedQuestion && pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
       ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
     })
@@ -718,22 +678,6 @@ export async function handleBotSend(
       },
       { status: result.status },
     )
-  }
-
-  if (
-    authorKind === "bot"
-    && targetWorkThread
-    && !result.deduped
-    && (workMentionedBotUserIds?.length ?? 0) === 0
-  ) {
-    await autoWakeWorkThreadForBotMessage(deps, {
-      channelId,
-      messageId: result.row.id,
-      botUserId,
-      authorResourceProfile: result.authorResourceProfile,
-      content: effectiveContent,
-      attachments: result.attachments,
-    })
   }
 
   const orderedAttachments = (result.attachments ?? []).map((a) => ({

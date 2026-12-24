@@ -259,8 +259,6 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
   "src/api/src/routes/daemon/lifecycle.ts:GET:/follow":
     "Daemon follow-state reconciliation immediately after follow/unfollow writes requires primary",
-  "src/api/src/routes/daemon/lifecycle.ts:GET:/work-threads/:channelId":
-    "Live primary machine-bound work-thread authorization immediately after POST /api/work/threads or delete requires primary",
   "src/api/src/routes/machines/core.ts:GET:/:id":
     "Returns authoritative machine e2eePubKey and hostFingerprint immediately after daemon ready/key-rotation without replica lag",
   "src/api/src/routes/native-oauth-web.ts:GET:/callback":
