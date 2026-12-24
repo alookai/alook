@@ -1,4 +1,5 @@
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM, GroupDmMemberPreview } from "@/lib/community/models/people"
 import type { UnreadServer } from "@/lib/community/models/inbox"
@@ -693,3 +694,100 @@ export const DEMO_ACTIVE_BOT_RUNTIMES: ReadonlyMap<string, OwnedBotRuntimeEntry>
 ])
 export const DEMO_ACTIVE_OWNED_BOTS = [{ id: "demo-alli", isActive: true }, { id: "demo-cecilia", isActive: true }] as const
 export const DEMO_ACTIVE_SESSIONS_SNAPSHOT = buildActiveSessionsSnapshot({ ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES })
+
+const DEMO_TASK_ANCHOR_MS = Date.now()
+const demoTaskAgo = (minutes: number) => new Date(DEMO_TASK_ANCHOR_MS - minutes * 60_000).toISOString()
+
+export const DEMO_TASKS: readonly BotTask[] = [
+  {
+    id: "demo-task-welcome",
+    messageId: "general-3",
+    channelId: "demo-general",
+    channelName: "general",
+    channelType: "text",
+    serverId: "demo-studio",
+    serverName: "Alook",
+    messageSeq: 4,
+    title: "Approve mobile welcome flow copy",
+    status: "blocked",
+    latestNote: "Ready for your sign-off before Q2 launch",
+    blockedBy: [{ id: "demo-gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus }],
+    createdAt: demoTaskAgo(26),
+    updatedAt: demoTaskAgo(3),
+    participants: [
+      {
+        botId: "demo-alli",
+        botName: "Alli",
+        botAvatar: "avatar:beam:Alli",
+        status: "blocked",
+        latestNote: "Ready for your sign-off before Q2 launch",
+        blockedBy: [{ id: "demo-gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus }],
+        createdAt: demoTaskAgo(26),
+        updatedAt: demoTaskAgo(3),
+      },
+    ],
+  },
+  {
+    id: "demo-task-mobile-spacing",
+    messageId: "design-review-1",
+    channelId: "demo-design-review",
+    channelName: "design-review",
+    channelType: "text",
+    serverId: "demo-studio",
+    serverName: "Alook",
+    messageSeq: 2,
+    title: "Verify 390px spacing across onboarding cards",
+    status: "running",
+    latestNote: "Checking safe-area bottom insets and dark hairlines",
+    createdAt: demoTaskAgo(32),
+    updatedAt: demoTaskAgo(9),
+    participants: [
+      {
+        botId: "demo-alli",
+        botName: "Alli",
+        botAvatar: "avatar:beam:Alli",
+        status: "running",
+        latestNote: "Checking safe-area bottom insets and dark hairlines",
+        createdAt: demoTaskAgo(32),
+        updatedAt: demoTaskAgo(9),
+      },
+      {
+        botId: "demo-cecilia",
+        botName: "Cecilia",
+        botAvatar: "avatar:beam:Cecilia",
+        status: "running",
+        latestNote: "Confirming light and dark contrast ratios",
+        createdAt: demoTaskAgo(28),
+        updatedAt: demoTaskAgo(11),
+      },
+    ],
+  },
+  {
+    id: "demo-task-coffee-pins",
+    messageId: "coffee-map-4",
+    channelId: "demo-coffee-map",
+    channelName: "coffee-map",
+    channelType: "text",
+    serverId: "demo-projects",
+    serverName: "Side Projects",
+    messageSeq: 5,
+    title: "Add map pins and ratings to Coffee Map",
+    status: "hold",
+    latestNote: "Paused until Saturday’s three-friend trial wraps",
+    holdBy: [{ id: "demo-shelly", name: "Shelly", avatar: LANDING_HUMAN_AVATARS.shelly }],
+    createdAt: demoTaskAgo(54),
+    updatedAt: demoTaskAgo(24),
+    participants: [
+      {
+        botId: "demo-cecilia",
+        botName: "Cecilia",
+        botAvatar: "avatar:beam:Cecilia",
+        status: "hold",
+        latestNote: "Paused until Saturday’s three-friend trial wraps",
+        holdBy: [{ id: "demo-shelly", name: "Shelly", avatar: LANDING_HUMAN_AVATARS.shelly }],
+        createdAt: demoTaskAgo(54),
+        updatedAt: demoTaskAgo(24),
+      },
+    ],
+  },
+]

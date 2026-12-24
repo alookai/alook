@@ -39,11 +39,13 @@ describe("landing community preview rendering", () => {
     expect(markup).not.toContain('data-testid="community-bot-card')
   })
 
-  it.each(ALL_SCENES)("keeps one actual %s UserBar in the full-shell scene", (scene) => {
+  it.each(ALL_SCENES)("keeps one actual %s UserBar and RailStatusDock in the full-shell scene", (scene) => {
     const full = renderToStaticMarkup(createElement(LandingShellMotion, { scene, beat: SCENE_MAX_BEAT[scene] }))
     expect(full.match(new RegExp(`data-testid="${tid.userBar}"`, "g"))).toHaveLength(1)
     expect(full).toContain(`data-testid="${tid.userSettingsOpen}"`)
-    expect(full.includes(`data-testid="${tid.inboxTrigger}"`)).toBe(["server", "machine", "continuity"].includes(scene))
+    expect(full).toContain(`data-testid="${tid.inboxTrigger}"`)
+    expect(full).toContain('data-slot="community-rail-status-dock"')
+    expect(full).toContain('data-slot="rail-tasks-glyph"')
     expect(full).not.toContain(`data-testid="${tid.daemonUpdateBadge}"`)
   })
 

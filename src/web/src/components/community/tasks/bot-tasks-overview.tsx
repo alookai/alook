@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
+import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -165,6 +166,7 @@ type TaskRowsListProps = {
   viewerUserId?: string | null
   serverNameFor: (task: BotTask) => string | undefined
   expanded: boolean
+  isPreview: boolean
   onToggleShowAll: (key: BotTaskOverviewGroupKey) => void
   onSelectTask: (task: BotTask) => void
 }
@@ -175,6 +177,7 @@ function TaskRowsList({
   viewerUserId,
   serverNameFor,
   expanded,
+  isPreview,
   onToggleShowAll,
   onSelectTask,
 }: TaskRowsListProps) {
@@ -193,12 +196,14 @@ function TaskRowsList({
             viewerUserId={viewerUserId}
             serverName={serverNameFor(t)}
             onSelect={() => {
-              trackAnalyticsEvent({
-                kind: "interaction",
-                name: "tasks_overview.open_task",
-                surface: "tasks_card",
-                target: groupKey,
-              })
+              if (!isPreview) {
+                trackAnalyticsEvent({
+                  kind: "interaction",
+                  name: "tasks_overview.open_task",
+                  surface: "tasks_card",
+                  target: groupKey,
+                })
+              }
               onSelectTask(t)
             }}
           />
@@ -235,6 +240,7 @@ export function BotTasksOverview({
   onClose,
   className,
 }: BotTasksOverviewProps) {
+  const isPreview = useCommunityPreviewNavigation()
   const contextViewerId = useOptionalCurrentUserId()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<BotTaskOverviewGroupKey>>(
@@ -278,12 +284,14 @@ export function BotTasksOverview({
   const toggleGroupVisibility = (key: BotTaskOverviewGroupKey, currentlyExpanded: boolean) => {
     const nextExpanded = !currentlyExpanded
     setToggledGroups((prev) => ({ ...prev, [key]: nextExpanded }))
-    trackAnalyticsEvent({
-      kind: "feature",
-      name: "tasks_overview.toggle_group",
-      surface: "tasks_card",
-      target: `${key}.${nextExpanded ? "expand" : "collapse"}`,
-    })
+    if (!isPreview) {
+      trackAnalyticsEvent({
+        kind: "feature",
+        name: "tasks_overview.toggle_group",
+        surface: "tasks_card",
+        target: `${key}.${nextExpanded ? "expand" : "collapse"}`,
+      })
+    }
   }
 
   return (
@@ -415,6 +423,7 @@ export function BotTasksOverview({
                             viewerUserId={resolvedViewerId}
                             serverNameFor={serverNameFor}
                             expanded={expandedGroups.has(group.key)}
+                            isPreview={isPreview}
                             onToggleShowAll={expandGroup}
                             onSelectTask={onSelectTask}
                           />

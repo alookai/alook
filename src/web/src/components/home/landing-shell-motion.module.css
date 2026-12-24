@@ -99,6 +99,55 @@
   clip-path: inset(0 round var(--motion-frame-radius));
 }
 
+.productShell :global([data-slot="rail-tasks-glyph"]) {
+  --tb-matrix-ghost: 0.14;
+  --tb-urgent-fill: #d97706;
+  --tb-urgent-glow: #f59e0b;
+}
+
+:global(.dark) .productShell :global([data-slot="rail-tasks-glyph"]),
+:global([data-tn-mode="dark"]) .productShell :global([data-slot="rail-tasks-glyph"]) {
+  --tb-matrix-ghost: 0.19;
+  --tb-urgent-fill: #fbbf24;
+  --tb-urgent-glow: #f59e0b;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-ghost="true"]) {
+  opacity: var(--tb-matrix-ghost);
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-backlight="blocked-by-you"]) {
+  opacity: 0;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-backlight="blocked-by-you"][data-active="true"]) {
+  opacity: 0.72;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-halo]) {
+  opacity: 0;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-halo="blocked-by-you"]) {
+  opacity: 0.34;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-dot]) {
+  opacity: 0;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-dot="primary"]) {
+  opacity: 1;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-dot="primary"][data-glyph-tone="blocked"]) {
+  opacity: 0.86;
+}
+
+.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-dot="primary"][data-glyph-tone="hold"]) {
+  opacity: 0.68;
+}
+
 .canvas {
   position: absolute;
   top: 0;
