@@ -31,7 +31,7 @@ import {
   useInboxCardDirectory,
   type InboxCardDirectory,
 } from "./inbox-unread-indicator"
-import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
+import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 import {
   buildForumUnreadOpeners,
   buildInboxUnreadEntries,
@@ -97,7 +97,6 @@ import {
 } from "react"
 
 const EMPTY_MENTIONS: Mention[] = []
-const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
 
 export type InboxTab = "unreads" | "pinned" | "marked"
 
@@ -421,14 +420,14 @@ function UnreadsTab({
   onOpenChannel,
   onOpenThread = NOOP,
   onOpenDm,
-  onOpenWorkThread,
+  onOpenWorkThread: _onOpenWorkThread,
   onOpenTodo,
   onOpenReplyTarget,
   onSubmitTodo,
   onReplyTodo,
   onDismissTodo,
-  onSendWorkTurn,
-  onRespondWorkInput,
+  onSendWorkTurn: _onSendWorkTurn,
+  onRespondWorkInput: _onRespondWorkInput,
   onOpenProfile,
   renderUnreadMessages,
   liveUnreadMessages,
@@ -594,8 +593,6 @@ function UnreadsTab({
 
   const handleMarkChannelRead = useLatchedAsyncHandler(latchActiveSelection, onMarkChannelRead)
   const handleReplyChannel = useLatchedAsyncHandler(latchActiveSelection, onReplyChannel)
-  const handleSendWorkTurn = useLatchedAsyncHandler(latchActiveSelection, onSendWorkTurn)
-  const handleRespondWorkInput = useLatchedAsyncHandler(latchActiveSelection, onRespondWorkInput)
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
   const isMobile = useIsMobile()
@@ -757,27 +754,7 @@ function UnreadsTab({
     entry: UnreadDeckEntry,
     meta: { isActive: boolean; isPreviewOnly: boolean },
   ) => (
-    entry.kind === "work_thread" ? (
-      <LazyInboxWorkThreadCard
-        workThread={entry.workThread}
-        isActive={meta.isActive}
-        isPreviewOnly={meta.isPreviewOnly}
-        viewerUserId={viewerUserId}
-        mentions={mentionsByChannel.get(entry.workThread.channelId) ?? EMPTY_MENTIONS}
-        renderUnreadMessages={renderMessages}
-        onOpen={onOpenWorkThread}
-        onMarkChannelRead={handleMarkChannelRead}
-        onSendWorkTurn={handleSendWorkTurn}
-        onRespondWorkInput={handleRespondWorkInput}
-        onCopyMessage={copyMessageHandler}
-        onPreviewImage={onPreviewImage}
-        onPreviewAttachment={onPreviewAttachment}
-        onOpenPage={onOpenPage}
-        read={channelReadActions?.get(entry.workThread.channelId)}
-        getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
-        onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
-      />
-    ) : entry.kind === "todo" ? (() => {
+    entry.kind === "todo" ? (() => {
       const { todo } = entry
       const card = todo.m.decisionCard
       if (!card) return null
@@ -1069,7 +1046,7 @@ export const InboxPopover = memo(function InboxPopover({
   friendRequests = [],
   unreads,
   unreadDms,
-  unreadWorkThreads = EMPTY_WORK_THREADS,
+  unreadWorkThreads: _unreadWorkThreads,
   mentions,
   todos = [],
   todosTruncated = false,
@@ -1151,8 +1128,8 @@ export const InboxPopover = memo(function InboxPopover({
   showHeaderTitle?: boolean
 }) {
   const channelIds = useMemo(
-    () => collectInboxChannelIds({ unreads, unreadDms, unreadWorkThreads, mentions, todos, marked }),
-    [marked, mentions, todos, unreadDms, unreadWorkThreads, unreads],
+    () => collectInboxChannelIds({ unreads, unreadDms, mentions, todos, marked }),
+    [marked, mentions, todos, unreadDms, unreads],
   )
   const profileIds = useMemo(
     () => collectInboxProfileIds({ friendRequests, unreadDms, mentions, todos, marked }),
@@ -1163,19 +1140,17 @@ export const InboxPopover = memo(function InboxPopover({
   const { todosByMessageId, todosByChannel } = useMemo(() => groupInboxTodos(todos), [todos])
   const unreadEntries = useMemo(
     () => buildInboxUnreadEntries({
-      workThreads: unreadWorkThreads,
       todos,
       dms: unreadDms,
       servers: unreads,
       todosByChannel,
     }),
-    [todos, todosByChannel, unreadDms, unreadWorkThreads, unreads],
+    [todos, todosByChannel, unreadDms, unreads],
   )
   const unreadDeckCount = unreadEntries.length
-  const hasUnreads = hasProjectedUnreads || unreadWorkThreads.length > 0
+  const hasUnreads = hasProjectedUnreads
   const hasMentions = hasProjectedMentions
-  const needsInputWorkCount = unreadWorkThreads.reduce((count, wt) => count + (wt.needsInput ? 1 : 0), 0)
-  const pendingQuestionCount = todos.length + needsInputWorkCount
+  const pendingQuestionCount = todos.length
   const allUnreadItemsArePendingQuestions = unreadDeckCount > 0 && pendingQuestionCount === unreadDeckCount
   const unreadTabBadgeLabel = allUnreadItemsArePendingQuestions
     ? `${unreadDeckCount}${todosTruncated ? "+" : ""} pending ${unreadDeckCount === 1 && !todosTruncated ? "question" : "questions"}`

@@ -1520,17 +1520,7 @@ describe("Inbox Unreads live reply stability", () => {
       mobileView.rerender(popover({ todos: [todoFixture], renderUnreadMessages: () => <div>Todo body</div> }))
       expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
 
-      // C) Mobile + work_thread needsInput -> no swipe-up cue.
-      mobileView.rerender(popover({
-        unreadWorkThreads: [{
-          channelId: "wt1", title: "Needs decision", status: "idle",
-          lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 5, unreadCount: 1, needsInput: true,
-        }],
-        renderUnreadMessages: () => <div>Work body</div>,
-      }))
-      expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
-
-      // D) Mobile + Marked tab -> no swipe-up cue.
+      // C) Mobile + Marked tab -> no swipe-up cue.
       mobileView.rerender(popover({
         activeTab: "marked",
         unreads: [serverFixture],
@@ -1541,7 +1531,7 @@ describe("Inbox Unreads live reply stability", () => {
       }))
       expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
 
-      // E) Pure projection coverage for all UnreadDeckEntry kinds (including todo).
+      // D) Pure projection coverage for all UnreadDeckEntry kinds (including todo).
       expect(resolveMarkableUnreadTarget(null)).toBeNull()
       expect(resolveMarkableUnreadTarget({ kind: "todo", key: todoFixture.id, todo: todoFixture })).toBeNull()
       expect(resolveMarkableUnreadTarget({
@@ -1556,22 +1546,7 @@ describe("Inbox Unreads live reply stability", () => {
         channel: serverFixture.channels[0]!,
         child: { channelId: "th1", channelName: "thread", type: "thread", lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 4, mentionCount: 0 },
       })).toEqual({ channelId: "th1", throughSeq: 4 })
-      expect(resolveMarkableUnreadTarget({
-        kind: "work_thread",
-        key: "wt:w1",
-        workThread: { channelId: "w1", title: "Done", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: false },
-      })).toEqual({ channelId: "w1", throughSeq: 7 })
-      expect(resolveMarkableUnreadTarget({
-        kind: "work_thread",
-        key: "wt:w2",
-        workThread: { channelId: "w2", title: "Needs input", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: true },
-      })).toBeNull()
 
-      expect(unreadEntryChannelId({
-        kind: "work_thread",
-        key: "wt:w1",
-        workThread: { channelId: "w1", title: "Done", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: false },
-      })).toBe("w1")
       expect(unreadEntryChannelId({
         kind: "dm",
         key: "dm:d1",
