@@ -839,5 +839,165 @@ describe("community bots webhook and IM trigger routes", () => {
       status: 503,
       error: "credential encryption service unavailable",
     })
+
+    // Feishu validation errors + successful outbound creds & external signingSecret create
+    expect(
+      await executeCreateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, {
+        name: "Feishu",
+        provider: "feishu",
+        instruction: "",
+        feishuAppId: "cli_1",
+      }),
+    ).toEqual({ ok: false, status: 400, error: "Feishu App ID and App Secret are required" })
+    expect(
+      await executeCreateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, {
+        name: "Feishu",
+        provider: "feishu",
+        instruction: "",
+        feishuAppId: "cli_1",
+        feishuAppSecret: "sec_1",
+      }),
+    ).toEqual({
+      ok: false,
+      status: 400,
+      error: "Feishu Encrypt Key or Verification Token is required",
+    })
+
+    q.communityBotWebhook.createBotWebhook.mockImplementation(
+      async (_db: unknown, input: Record<string, unknown>) => ({
+        ok: true as const,
+        webhook: makeWebhookRow({
+          provider: input.provider as StoredBotWebhook["provider"],
+          category: input.category as StoredBotWebhook["category"],
+          signingSecretEnc: input.signingSecretEnc as string | null,
+          outboundCredsEnc: input.outboundCredsEnc as string | null,
+        }),
+      }),
+    )
+    const createdFeishu = await executeCreateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, {
+      name: "Feishu",
+      provider: "feishu",
+      instruction: "",
+      feishuAppId: "cli_1",
+      feishuAppSecret: "sec_1",
+      feishuVerificationToken: "vt_1",
+    })
+    expect(createdFeishu.ok).toBe(true)
+    const createdStripe = await executeCreateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, {
+      name: "Stripe",
+      provider: "stripe",
+      instruction: "",
+      signingSecret: "whsec_stripe_123456",
+    })
+    expect(createdStripe.ok).toBe(true)
+
+    // Generic signingSecret update, optional clear, and rotate with requireSecret=false
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({ id: "wh-gen", provider: "generic", signingSecretEnc: "v1:aa:bb" }),
+    )
+    expect(
+      (await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-gen", {
+        signingSecret: "custom_secret_123456",
+      })).ok,
+    ).toBe(true)
+    expect(
+      await executeUpdateBotWebhook(noKeyEnv, db, urlReq, "owner-1", bot, "wh-gen", {
+        signingSecret: "custom_secret_123456",
+      }),
+    ).toEqual({ ok: false, status: 503, error: "webhook signing secret service unavailable" })
+    const cleared = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-gen", {
+      requireSecret: false,
+    })
+    expect(cleared.ok && cleared.signingSecret).toBeNull()
+    const rotatedNoSecret = await executeUpdateBotWebhook(
+      makeEnv(),
+      db,
+      urlReq,
+      "owner-1",
+      bot,
+      "wh-gen",
+      { rotateCredentials: true, requireSecret: false },
+    )
+    expect(rotatedNoSecret.ok && rotatedNoSecret.signingSecret).toBeNull()
+
+    // Slack updates (pairing regen, allowlist pairing, signingSecret, botToken, rotate + 503s)
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({
+        id: "wh-sl",
+        provider: "slack",
+        category: "im",
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "anyone", allowedSenders: [] },
+      }),
+    )
+    const slackUpdated = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      accessPolicy: "allowlist",
+      signingSecret: "slack_signing_secret_1234",
+      botToken: "xoxb-updated-token",
+      rotateCredentials: true,
+    })
+    expect(slackUpdated.ok).toBe(true)
+    const slackRegen = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      regeneratePairingCode: true,
+    })
+    expect(slackRegen.ok).toBe(true)
+    expect(
+      await executeUpdateBotWebhook(noKeyEnv, db, urlReq, "owner-1", bot, "wh-sl", {
+        signingSecret: "slack_signing_secret_1234",
+      }),
+    ).toEqual({ ok: false, status: 503, error: "webhook signing secret service unavailable" })
+    expect(
+      await executeUpdateBotWebhook(noKeyEnv, db, urlReq, "owner-1", bot, "wh-sl", {
+        botToken: "xoxb-updated-token",
+      }),
+    ).toEqual({ ok: false, status: 503, error: "credential encryption service unavailable" })
+
+    // Feishu rotation
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({
+        id: "wh-fs",
+        provider: "feishu",
+        category: "im",
+        config: { ...DEFAULT_BOT_IM_CONFIG, feishuAppId: "cli_1", feishuVerifiedAtMs: 1234 },
+      }),
+    )
+    expect(
+      (await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-fs", {
+        rotateCredentials: true,
+      })).ok,
+    ).toBe(true)
+
+    // Telegram update re-registration (success + 503 encryption failure)
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({ id: "wh-tg", provider: "telegram", category: "im" }),
+    )
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith("/getMe")) {
+        return new Response(JSON.stringify({ ok: true, result: { username: "alook_tg_bot" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    })
+    try {
+      const tgOk = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-tg", {
+        botToken: "123456:telegram-bot-token",
+      })
+      expect(tgOk.ok).toBe(true)
+      const tgFail = await executeUpdateBotWebhook(noKeyEnv, db, urlReq, "owner-1", bot, "wh-tg", {
+        botToken: "123456:telegram-bot-token",
+      })
+      expect(tgFail).toEqual({
+        ok: false,
+        status: 503,
+        error: "credential encryption service unavailable",
+      })
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
