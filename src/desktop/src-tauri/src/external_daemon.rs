@@ -19,12 +19,17 @@ pub(crate) struct VerifiedExternalLaunch {
 pub(crate) enum ExternalDaemonProbeOutcome { Verified(VerifiedExternalLaunch), Absent, Unavailable { reason: String } }
 #[derive(Clone, Debug)]
 pub(crate) enum DaemonRuntimeResolution {
-    VerifiedExternal(VerifiedExternalLaunch), VerifiedManaged(ManagedLaunchPaths), NeedsInstall, Unavailable { reason: String },
+    VerifiedExternal(VerifiedExternalLaunch),
+    RunningProtectedExternal,
+    VerifiedManaged(ManagedLaunchPaths),
+    NeedsInstall,
+    Unavailable { reason: String },
 }
 impl DaemonRuntimeResolution {
     pub(crate) fn to_capability(&self) -> DaemonRuntimeCapability {
         match self {
             Self::VerifiedExternal(e) => DaemonRuntimeCapability { available: true, reason: None, node_version: Some(format!("v{}", e.node_version)) },
+            Self::RunningProtectedExternal => DaemonRuntimeCapability { available: true, reason: None, node_version: None },
             Self::VerifiedManaged(m) => DaemonRuntimeCapability { available: true, reason: None, node_version: Some(format!("v{}", m.node_version)) },
             Self::NeedsInstall => DaemonRuntimeCapability { available: false, reason: Some("Alook local connector runtime is not installed yet. Retry setup to install it.".into()), node_version: None },
             Self::Unavailable { reason } => DaemonRuntimeCapability { available: false, reason: Some(reason.clone()), node_version: None },
@@ -427,6 +432,11 @@ mod tests {
         let unavail = DaemonRuntimeResolution::Unavailable { reason: "no runtime root".into() }.to_capability();
         assert!(!unavail.available);
         assert_eq!(unavail.node_version, None);
+
+        let running_ext = DaemonRuntimeResolution::RunningProtectedExternal.to_capability();
+        assert!(running_ext.available);
+        assert_eq!(running_ext.reason, None);
+        assert_eq!(running_ext.node_version, None);
     }
 
     #[test]

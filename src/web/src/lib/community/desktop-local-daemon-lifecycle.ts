@@ -97,6 +97,10 @@ export function isExternalBridgeInstallSource(installSource: string | null | und
   return installSource === "npm" || installSource === "external"
 }
 
+export function isEarlyBridgePassThroughInstallSource(installSource: string | null | undefined): boolean {
+  return installSource == null || isExternalBridgeInstallSource(installSource)
+}
+
 export function isBridgeVerifiedForMachine(
   bridge: { available?: boolean; ownerUserId?: string | null; machineId?: string | null; installSource?: string | null } | null | undefined,
   accountId: string,
