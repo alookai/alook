@@ -5,12 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::Duration;
-use tauri::{State, WebviewWindow};
-
-use crate::local_bridge_work::{
-    execute_work_command_for_target, LocalBridgeWorkCommandResult, LocalBridgeWorkState,
-    LocalBridgeWorkStreamEvent, WORK_COMMAND_TIMEOUT,
-};
+use tauri::WebviewWindow;
 
 const PROTOCOL_VERSION: u64 = 1;
 const STATUS_TIMEOUT: Duration = Duration::from_millis(500);
@@ -58,6 +53,7 @@ pub(crate) fn active_account_user_id() -> Option<String> {
         .clone()
 }
 
+#[cfg(test)]
 pub(crate) fn current_auth_session_generation() -> u64 {
     ACTIVE_ACCOUNT_SESSION
         .read()
@@ -711,84 +707,6 @@ pub async fn daemon_local_bridge_push_wakes(
     Ok(result)
 }
 
-#[tauri::command]
-pub async fn daemon_local_bridge_work_command(
-    window: WebviewWindow,
-    path: String,
-    method: Option<String>,
-    body: Option<serde_json::Value>,
-) -> Result<LocalBridgeWorkCommandResult, String> {
-    crate::native_command_guard::guard(&window)?;
-    let Some((target, _, owner, auth_gen)) =
-        resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
-    else {
-        return Ok(LocalBridgeWorkCommandResult::unreachable());
-    };
-    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
-        return Ok(LocalBridgeWorkCommandResult::unreachable());
-    }
-    let res = execute_work_command_for_target(
-        &target,
-        &path,
-        method.as_deref(),
-        body,
-        WORK_COMMAND_TIMEOUT,
-        Some((&owner, auth_gen)),
-    )
-    .await?;
-    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
-        return Ok(LocalBridgeWorkCommandResult::unreachable());
-    }
-    Ok(res)
-}
-
-#[tauri::command]
-pub async fn daemon_local_bridge_work_subscribe(
-    window: WebviewWindow,
-    channel: tauri::ipc::Channel<LocalBridgeWorkStreamEvent>,
-    state: State<'_, LocalBridgeWorkState>,
-) -> Result<u64, String> {
-    crate::native_command_guard::guard(&window)?;
-    let Ok((expected_owner, auth_gen)) = require_active_account_snapshot() else {
-        let registration_id = state.register_unavailable();
-        let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
-        return Ok(registration_id);
-    };
-    let target = match resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await {
-        Some((target, _, _, _)) => target,
-        None => {
-            if ensure_active_account_unchanged(&expected_owner, auth_gen).is_err() {
-                let registration_id = state.register_unavailable();
-                let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
-                return Ok(registration_id);
-            }
-            let Some(fallback) = resolve_bridge_target(Some(expected_owner.as_str())) else {
-                let registration_id = state.register_unavailable();
-                let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
-                return Ok(registration_id);
-            };
-            fallback
-        }
-    };
-    if ensure_active_account_unchanged(&expected_owner, auth_gen).is_err() {
-        let registration_id = state.register_unavailable();
-        let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
-        return Ok(registration_id);
-    }
-    Ok(state.subscribe_for_target(target, auth_gen, channel))
-}
-
-#[tauri::command]
-pub async fn daemon_local_bridge_work_unsubscribe(
-    window: WebviewWindow,
-    registration_id: Option<u64>,
-    state: State<'_, LocalBridgeWorkState>,
-) -> Result<(), String> {
-    crate::native_command_guard::guard(&window)?;
-    state.unsubscribe(registration_id);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,12 +725,15 @@ mod tests {
 
     #[test]
     fn commands_enforce_native_command_guard_and_origin_rules() {
-        let source = include_str!("local_bridge.rs");
-        assert!(
-            source
+        let prod_source = include_str!("local_bridge.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert_eq!(
+            prod_source
                 .matches("crate::native_command_guard::guard(&window)?;")
-                .count()
-                >= 5
+                .count(),
+            2
         );
         assert!(caller_allowed(
             "main",
@@ -848,6 +769,8 @@ mod tests {
         let commands = [
             "daemon_local_bridge_status",
             "daemon_local_bridge_push_wakes",
+        ];
+        let retired_commands = [
             "daemon_local_bridge_work_command",
             "daemon_local_bridge_work_subscribe",
             "daemon_local_bridge_work_unsubscribe",
@@ -863,13 +786,25 @@ mod tests {
             );
         }
 
-        // Streaming uses tauri::ipc::Channel and folder picking uses pick_work_directory; raw core:event:* and dialog:* IPC stay disabled.
+        for cmd in retired_commands {
+            let quoted = format!("\"{cmd}\"");
+            assert!(
+                !build_rs.contains(&quoted),
+                "build.rs still lists retired {cmd}"
+            );
+            assert!(
+                !desktop_perms.contains(&quoted),
+                "permissions/desktop-commands.toml still allows retired {cmd}"
+            );
+        }
+
+        // Local bridge exposes only status and wake push; raw core:event:* and dialog:* IPC stay disabled.
         assert!(!prod_cap.contains("core:event:"));
         assert!(!dev_conf.contains("core:event:"));
         assert!(!prod_cap.contains("dialog:"));
         assert!(!dev_conf.contains("dialog:"));
 
-        // Compiled Tauri v2 runtime authority must grant all 6 commands ONLY on main + https://alook.ai.
+        // Compiled Tauri v2 runtime authority must grant both live commands ONLY on main + https://alook.ai.
         let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
         let authority = context.runtime_authority_mut();
         let production = Origin::Remote {
@@ -896,6 +831,14 @@ mod tests {
                     .resolve_access(cmd, "main", "main", &untrusted)
                     .is_none(),
                 "compiled authority allowed {cmd} on untrusted origin"
+            );
+        }
+        for cmd in retired_commands {
+            assert!(
+                authority
+                    .resolve_access(cmd, "main", "main", &production)
+                    .is_none(),
+                "compiled authority still grants retired {cmd}"
             );
         }
     }

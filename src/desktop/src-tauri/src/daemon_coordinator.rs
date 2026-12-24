@@ -23,7 +23,6 @@ use crate::local_bridge::{
     active_account_user_id, ensure_active_account_unchanged, resolve_daemon_data_dir,
     set_active_account_user_id,
 };
-use crate::local_bridge_work::LocalBridgeWorkState;
 use crate::managed_runtime::{
     build_no_redirect_http_client, detect_windows_arm64_host,
     download_verified_file_with_progress, ensure_private_daemon_data_dirs, ensure_private_dir,
@@ -2542,15 +2541,10 @@ pub(crate) async fn run_managed_daemon_command(
 #[tauri::command]
 pub async fn desktop_set_active_account(
     window: WebviewWindow,
-    app: AppHandle,
     user_id: Option<String>,
 ) -> Result<u64, String> {
     crate::native_command_guard::guard(&window)?;
-    let generation = set_active_account_user_id(user_id);
-    if let Some(work_state) = app.try_state::<LocalBridgeWorkState>() {
-        work_state.on_auth_session_changed();
-    }
-    Ok(generation)
+    Ok(set_active_account_user_id(user_id))
 }
 
 #[tauri::command]
