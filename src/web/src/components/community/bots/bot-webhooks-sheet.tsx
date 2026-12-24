@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, type ComponentProps } from "react"
+import type { z } from "zod"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -110,9 +111,65 @@ type DoneDialogState = {
   confirmLabel: string
 }
 
-type ConfirmWebhookDialogState = {
+type ConfirmWebhookActionState = {
   open: boolean
+  kind: "rotate" | "delete"
   webhook: BotWebhookSummary | null
+}
+
+type ImCredsState = ComponentProps<typeof ImProviderCredentialFields>["values"]
+
+function describeOneTimeSecrets(hasUrl: boolean, hasSecret: boolean) {
+  const copyTarget = hasUrl && hasSecret ? "link and key" : hasUrl ? "link" : "verification key"
+  const titleTarget = hasUrl && hasSecret ? "link and key" : hasUrl ? "link" : "key"
+  const viewTarget = hasUrl && hasSecret
+    ? "the full link or verification key"
+    : hasUrl
+      ? "the full link"
+      : "this verification key"
+  const pronoun = hasUrl && hasSecret ? "them" : "it"
+  return {
+    banner: `Copy this ${copyTarget} now. You cannot view ${pronoun} again after leaving this screen.`,
+    title: `Have you saved this ${titleTarget}?`,
+    description: `You cannot view ${viewTarget} again after leaving this screen.`,
+    confirmLabel: `I've saved ${pronoun}`,
+  }
+}
+
+function validateNewImCreds(provider: BotWebhookProvider, creds: ImCredsState): string | null {
+  if (provider === "telegram" && !creds.botToken) return "Bot Token is required."
+  if (isFeishuFamilyProvider(provider) && (!creds.feishuAppId || !creds.feishuAppSecret)) {
+    return "App ID and App Secret are required."
+  }
+  if (provider === "slack") {
+    if (!creds.signingSecret) return "Slack Signing Secret is required."
+    if (!creds.botToken) return "Slack Bot User OAuth Token (xoxb-...) is required."
+  }
+  return null
+}
+
+function describeWebhookConfirmAction(
+  kind: "rotate" | "delete",
+  target: BotWebhookSummary | null,
+  botName: string,
+): string {
+  if (kind === "delete") {
+    if (target?.category === "im") return `Messages from this app will stop reaching ${botName} right away.`
+    if (target?.category === "email") return `Emails from this account will stop reaching ${botName} right away.`
+    return "This trigger link will stop working right away and its history will be removed."
+  }
+  if (!target) return ""
+  if (target.provider === "telegram") {
+    return "Alook will create a new private link and reconnect Telegram automatically."
+  }
+  const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
+  if (meta.secretMode === "generated" || (meta.secretMode === "optional" && target.hasSigningSecret)) {
+    return "The current link and verification key will stop working right away. Update the other app with the new details."
+  }
+  if ((meta.secretMode === "external" || target.category === "im") && target.hasSigningSecret) {
+    return "The current link will stop working right away. Your saved credentials stay unchanged."
+  }
+  return "The current link will stop working right away. Update the other app with the new link."
 }
 
 function CredentialsReveal({
@@ -120,8 +177,7 @@ function CredentialsReveal({
   revealed,
   liveWebhook,
   testing,
-  savingSecret,
-  refreshingPairing,
+  updating,
   onDirtyChange,
   onSaveExternalSecret,
   onRefreshPairingCode,
@@ -132,8 +188,7 @@ function CredentialsReveal({
   revealed: RevealedCredentials
   liveWebhook: BotWebhookSummary
   testing: boolean
-  savingSecret: boolean
-  refreshingPairing: boolean
+  updating: boolean
   onDirtyChange?: (dirty: boolean) => void
   onSaveExternalSecret: (webhookId: string, secret: string) => Promise<void>
   onRefreshPairingCode: (webhookId: string) => Promise<void>
@@ -154,7 +209,7 @@ function CredentialsReveal({
     needsExternalSecret &&
       !revealed.webhook.hasSigningSecret &&
       externalSecret.trim().length > 0 &&
-      !savingSecret,
+      !updating,
     onDirtyChange,
   )
   const hasOneTimeSecret = Boolean(revealed.webhookUrl || revealed.signingSecret)
@@ -169,11 +224,7 @@ function CredentialsReveal({
         </div>
         {hasOneTimeSecret ? (
           <p className="text-sm leading-6 text-muted-foreground">
-            {revealed.webhookUrl && revealed.signingSecret
-              ? "Copy this link and key now. You cannot view them again after leaving this screen."
-              : revealed.webhookUrl
-                ? "Copy this link now. You cannot view it again after leaving this screen."
-                : "Copy this verification key now. You cannot view it again after leaving this screen."}
+            {describeOneTimeSecrets(Boolean(revealed.webhookUrl), Boolean(revealed.signingSecret)).banner}
           </p>
         ) : null}
       </div>
@@ -203,7 +254,7 @@ function CredentialsReveal({
             id="bot-webhook-external-secret"
             provider={liveWebhook.provider}
             saved={revealed.webhook.hasSigningSecret}
-            saving={savingSecret}
+            saving={updating}
             value={externalSecret}
             onChange={setExternalSecret}
             onSave={(secret) => onSaveExternalSecret(revealed.webhook.id, secret)}
@@ -219,7 +270,7 @@ function CredentialsReveal({
         <ImPairingSection
           botName={botName}
           webhook={liveWebhook}
-          refreshing={refreshingPairing}
+          refreshing={updating}
           onRefreshCode={onRefreshPairingCode}
         />
       ) : null}
@@ -276,6 +327,12 @@ function WeChatQrPanel({
     }
   }
 
+  const renderCloseButton = (label: string, variant?: "ghost") => (
+    <Button type="button" variant={variant} className={control} onClick={onBack}>
+      {label}
+    </Button>
+  )
+
   return (
     <section className="space-y-6" data-testid={tid.botImQrPanel}>
       <div className="space-y-2">
@@ -314,49 +371,37 @@ function WeChatQrPanel({
         svgTestId={tid.botImQrSvg}
         statusTestId={tid.botImQrStatus}
         generateTestId={tid.botImQrGenerate}
-        backAction={
-          <Button type="button" variant="ghost" className={control} onClick={onBack}>
-            Back
-          </Button>
-        }
-        laterAction={
-          <Button type="button" variant="ghost" className={control} onClick={onBack}>
-            Later
-          </Button>
-        }
-        doneAction={
-          <Button type="button" className={control} onClick={onBack}>
-            Done
-          </Button>
-        }
+        backAction={renderCloseButton("Back", "ghost")}
+        laterAction={renderCloseButton("Later", "ghost")}
+        doneAction={renderCloseButton("Done")}
       />
     </section>
   )
 }
 
+type TriggerFormSubmitProps =
+  | { webhook?: undefined; onSubmitCreate: (input: BotWebhookCreateInput, emailConnect?: EmailConnectRequest) => Promise<void> }
+  | { webhook: BotWebhookSummary; onSubmitUpdate: (webhookId: string, input: BotWebhookUpdateInput, emailConnect?: EmailConnectRequest) => Promise<void> }
+
 function TriggerForm({
   botName,
   provider,
-  webhook,
   initialError = null,
   pending,
   onDirtyChange,
   onChangeProvider,
   onCancel,
-  onSubmitCreate,
-  onSubmitUpdate,
+  ...submitProps
 }: {
   botName: string
   provider: BotWebhookProvider
-  webhook?: BotWebhookSummary
   initialError?: string | null
   pending: boolean
   onDirtyChange?: (dirty: boolean) => void
   onChangeProvider?: () => void
   onCancel: () => void
-  onSubmitCreate: (input: BotWebhookCreateInput, emailConnect?: EmailConnectRequest) => Promise<void>
-  onSubmitUpdate: (webhookId: string, input: BotWebhookUpdateInput, emailConnect?: EmailConnectRequest) => Promise<void>
-}) {
+} & TriggerFormSubmitProps) {
+  const { webhook } = submitProps
   const effectiveProvider = webhook ? effectiveWebhookProvider(webhook) : provider
   const meta = BOT_WEBHOOK_PROVIDER_META[effectiveProvider]
   const isIm = meta.category === "im"
@@ -365,7 +410,14 @@ function TriggerForm({
   const isFeishuFamily = isFeishuFamilyProvider(effectiveProvider)
   const defaultName = webhook ? webhook.name : provider === "generic" ? "" : meta.label
   const initialRequireSecret = webhook?.hasSigningSecret ?? false
-  const initialFeishuAppId = webhook?.feishuAppId ?? ""
+  const initialImCreds: ImCredsState = {
+    botToken: "",
+    signingSecret: "",
+    feishuAppId: webhook?.feishuAppId ?? "",
+    feishuAppSecret: "",
+    feishuVerificationToken: "",
+    feishuEncryptKey: "",
+  }
   const initialAccessPolicy: BotImAccessPolicy = webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)
   const initialAllowedSendersText = (webhook?.allowedSenders ?? []).join("\n")
   const initialRequireMentionInGroups = webhook?.requireMentionInGroups ?? true
@@ -379,12 +431,7 @@ function TriggerForm({
 
   const [name, setName] = useAtom(useCreateAtom(defaultName))
   const [requireSecret, setRequireSecret] = useAtom(useCreateAtom(initialRequireSecret))
-  const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
-  const [botToken, setBotToken] = useAtom(useCreateAtom(""))
-  const [feishuAppId, setFeishuAppId] = useAtom(useCreateAtom(initialFeishuAppId))
-  const [feishuAppSecret, setFeishuAppSecret] = useAtom(useCreateAtom(""))
-  const [feishuVerificationToken, setFeishuVerificationToken] = useAtom(useCreateAtom(""))
-  const [feishuEncryptKey, setFeishuEncryptKey] = useAtom(useCreateAtom(""))
+  const [imCreds, setImCreds] = useAtom(useCreateAtom(initialImCreds))
   const [accessPolicy, setAccessPolicy] = useAtom(useCreateAtom<BotImAccessPolicy>(initialAccessPolicy))
   const [allowedSendersText, setAllowedSendersText] = useAtom(useCreateAtom(initialAllowedSendersText))
   const [eventFilterText, setEventFilterText] = useAtom(useCreateAtom(initialEventFilterText))
@@ -396,15 +443,15 @@ function TriggerForm({
   const [error, setError] = useAtom(useCreateAtom<string | null>(initialError))
   const [pendingLeaveAction, setPendingLeaveAction] = useAtom(useCreateAtom<"cancel" | "change-provider" | null>(null))
 
+  const updateImCred = <K extends keyof ImCredsState>(field: K, value: string) => {
+    setImCreds((cur) => ({ ...cur, [field]: value }))
+  }
+
+  const imCredKeys = Object.keys(initialImCreds) as (keyof ImCredsState)[]
   const dirty =
     name !== defaultName ||
     requireSecret !== initialRequireSecret ||
-    externalSecret.length > 0 ||
-    botToken.length > 0 ||
-    feishuAppId !== initialFeishuAppId ||
-    feishuAppSecret.length > 0 ||
-    feishuVerificationToken.length > 0 ||
-    feishuEncryptKey.length > 0 ||
+    imCredKeys.some((key) => imCreds[key] !== initialImCreds[key]) ||
     accessPolicy !== initialAccessPolicy ||
     allowedSendersText !== initialAllowedSendersText ||
     (isWebhook && eventFilterText !== initialEventFilterText) ||
@@ -425,22 +472,14 @@ function TriggerForm({
     },
   })
 
-  const requestCancel = () => {
+  const requestLeave = (action: "cancel" | "change-provider") => {
+    const leave = action === "change-provider" ? onChangeProvider : onCancel
+    if (!leave) return
     if (!dirty || pending) {
-      onCancel()
+      leave()
       return
     }
-    setPendingLeaveAction("cancel")
-    leaveGuard.requestClose()
-  }
-
-  const requestChangeProvider = () => {
-    if (!onChangeProvider) return
-    if (!dirty || pending) {
-      onChangeProvider()
-      return
-    }
-    setPendingLeaveAction("change-provider")
+    setPendingLeaveAction(action)
     leaveGuard.requestClose()
   }
 
@@ -451,126 +490,114 @@ function TriggerForm({
         onSubmit={async (event) => {
           event.preventDefault()
           if (pending || (Boolean(webhook) && !dirty)) return
-        setError(null)
+          setError(null)
 
-        const trimmedSecret = externalSecret.trim()
-        const trimmedBotToken = botToken.trim()
-        const trimmedAppId = feishuAppId.trim()
-        const trimmedAppSecret = feishuAppSecret.trim()
-        const trimmedVerifyToken = feishuVerificationToken.trim()
-        const trimmedEncryptKey = feishuEncryptKey.trim()
-        const allowedSenders = isIm ? parseAllowedSendersInput(allowedSendersText) : undefined
-        const eventFilter = isWebhook ? parseEventFilterInput(eventFilterText) : null
-        const payloadFilterDirty = isWebhook && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
-        const coalesceDirty = isWebhook && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
-        const serializedFilters = isWebhook
-          ? serializeWebhookFilterDraft(filterDraft, { validatePayload: !webhook || payloadFilterDirty, validateCoalesce: !webhook || coalesceDirty })
-          : ({ ok: true as const, payloadFilter: null, coalesce: null })
-        if (!serializedFilters.ok) {
-          setError(serializedFilters.error)
-          return
-        }
-
-        const emailValidation = isEmail
-          ? validateEmailTriggerDraft(emailDraft, {
-              isEdit: Boolean(webhook),
-              alreadyConnected: webhook?.connectionStatus === "connected",
-            })
-          : null
-        if (emailValidation && !emailValidation.ok) {
-          setError(emailValidation.error)
-          return
-        }
-        const emailFields = emailValidation?.ok ? emailValidation.fields : null
-        const emailConnect = emailValidation?.ok ? emailValidation.connect : undefined
-
-        if (!webhook && isIm) {
-          if (provider === "telegram" && !trimmedBotToken) {
-            setError("Bot Token is required.")
+          const creds = Object.fromEntries(
+            imCredKeys.map((key) => [key, imCreds[key].trim()]),
+          ) as ImCredsState
+          const allowedSenders = isIm ? parseAllowedSendersInput(allowedSendersText) : undefined
+          const eventFilter = isWebhook ? parseEventFilterInput(eventFilterText) : null
+          const payloadFilterDirty = isWebhook && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
+          const coalesceDirty = isWebhook && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
+          const serializedFilters = isWebhook
+            ? serializeWebhookFilterDraft(filterDraft, {
+                validatePayload: !webhook || payloadFilterDirty,
+                validateCoalesce: !webhook || coalesceDirty,
+              })
+            : ({ ok: true as const, payloadFilter: null, coalesce: null })
+          if (!serializedFilters.ok) {
+            setError(serializedFilters.error)
             return
           }
-          if (isFeishuFamily && (!trimmedAppId || !trimmedAppSecret)) {
-            setError("App ID and App Secret are required.")
+
+          const emailValidation = isEmail
+            ? validateEmailTriggerDraft(emailDraft, {
+                isEdit: Boolean(webhook),
+                alreadyConnected: webhook?.connectionStatus === "connected",
+              })
+            : null
+          if (emailValidation && !emailValidation.ok) {
+            setError(emailValidation.error)
             return
           }
-          if (provider === "slack") {
-            if (!trimmedSecret) {
-              setError("Slack Signing Secret is required.")
-              return
-            }
-            if (!trimmedBotToken) {
-              setError("Slack Bot User OAuth Token (xoxb-...) is required.")
+          const emailFields = emailValidation?.ok ? emailValidation.fields : null
+          const emailConnect = emailValidation?.ok ? emailValidation.connect : undefined
+
+          if (!webhook && isIm) {
+            const credError = validateNewImCreds(provider, creds)
+            if (credError) {
+              setError(credError)
               return
             }
           }
-        }
 
-        const commonFields = {
-          name,
-          ...(meta.secretMode === "optional" ? { requireSecret } : {}),
-          ...(isFeishuFamily
-            ? {
-                ...(trimmedVerifyToken.length > 0 ? { feishuVerificationToken: trimmedVerifyToken } : {}),
-                ...(trimmedEncryptKey.length > 0 ? { feishuEncryptKey: trimmedEncryptKey } : {}),
-              }
-            : {}),
-          ...(isIm ? { accessPolicy, allowedSenders, ...(meta.supportsGroups ? { requireMentionInGroups } : {}) } : {}),
-          ...(emailFields ?? {}),
-        }
-
-        if (webhook) {
-          const updatePayload: BotWebhookUpdateInput = {
-            ...commonFields,
-            ...(isWebhook && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
-            ...(payloadFilterDirty ? { payloadFilter: serializedFilters.payloadFilter } : {}),
-            ...(coalesceDirty ? { coalesce: serializedFilters.coalesce } : {}),
-            ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0 ? { signingSecret: trimmedSecret } : {}),
-            ...((provider === "telegram" || provider === "slack") && trimmedBotToken.length > 0 ? { botToken: trimmedBotToken } : {}),
-            ...(isFeishuFamily
-              ? {
-                  ...(trimmedAppId.length > 0 ? { feishuAppId: trimmedAppId } : {}),
-                  ...(trimmedAppSecret.length > 0 ? { feishuAppSecret: trimmedAppSecret } : {}),
-                }
-              : {}),
+          const commonFields = {
+            name,
+            ...(meta.secretMode === "optional" ? { requireSecret } : {}),
+            ...(isFeishuFamily && creds.feishuVerificationToken ? { feishuVerificationToken: creds.feishuVerificationToken } : {}),
+            ...(isFeishuFamily && creds.feishuEncryptKey ? { feishuEncryptKey: creds.feishuEncryptKey } : {}),
+            ...(isIm ? { accessPolicy, allowedSenders, ...(meta.supportsGroups ? { requireMentionInGroups } : {}) } : {}),
+            ...(emailFields ?? {}),
           }
-          const parsed = BotWebhookUpdateSchema.safeParse(updatePayload)
-          if (!parsed.success) {
-            setError(parsed.error.issues[0]?.message ?? "Check the fields and try again.")
+
+          async function submitParsedPayload<T>(
+            schema: z.ZodType<T>,
+            payload: unknown,
+            submit: (data: T) => Promise<void>,
+            fallbackError: string,
+          ) {
+            const parsed = schema.safeParse(payload)
+            if (!parsed.success) {
+              setError(parsed.error.issues[0]?.message ?? "Check the fields and try again.")
+              return
+            }
+            try {
+              await submit(parsed.data)
+              if (emailConnect) setEmailDraft((cur) => ({ ...cur, appPassword: "" }))
+            } catch (cause) {
+              if (!isAbortError(cause)) setError(getErrorMessage(cause, fallbackError))
+            }
+          }
+
+          if (submitProps.webhook) {
+            const { webhook: editWebhook, onSubmitUpdate } = submitProps
+            await submitParsedPayload(
+              BotWebhookUpdateSchema,
+              {
+                ...commonFields,
+                ...(isWebhook && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
+                ...(payloadFilterDirty ? { payloadFilter: serializedFilters.payloadFilter } : {}),
+                ...(coalesceDirty ? { coalesce: serializedFilters.coalesce } : {}),
+                ...((meta.secretMode === "external" || provider === "slack") && creds.signingSecret ? { signingSecret: creds.signingSecret } : {}),
+                ...((provider === "telegram" || provider === "slack") && creds.botToken ? { botToken: creds.botToken } : {}),
+                ...(isFeishuFamily && creds.feishuAppId ? { feishuAppId: creds.feishuAppId } : {}),
+                ...(isFeishuFamily && creds.feishuAppSecret ? { feishuAppSecret: creds.feishuAppSecret } : {}),
+              },
+              (data) => onSubmitUpdate(editWebhook.id, data, emailConnect),
+              "Could not update this trigger. Try again.",
+            )
             return
           }
-          try {
-            await onSubmitUpdate(webhook.id, parsed.data, emailConnect)
-            if (emailConnect) setEmailDraft((cur) => ({ ...cur, appPassword: "" }))
-          } catch (cause) {
-            if (!isAbortError(cause)) setError(getErrorMessage(cause, "Could not update this trigger. Try again."))
-          }
-          return
-        }
 
-        const createPayload = {
-          ...commonFields,
-          provider,
-          instruction: "",
-          eventFilter,
-          ...(isWebhook && serializedFilters.payloadFilter ? { payloadFilter: serializedFilters.payloadFilter } : {}),
-          ...(isWebhook && serializedFilters.coalesce ? { coalesce: serializedFilters.coalesce } : {}),
-          ...(provider === "slack" ? { signingSecret: trimmedSecret, botToken: trimmedBotToken } : {}),
-          ...(provider === "telegram" ? { botToken: trimmedBotToken } : {}),
-          ...(isFeishuFamily ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
-        }
-        const parsed = BotWebhookCreateSchema.safeParse(createPayload)
-        if (!parsed.success) {
-          setError(parsed.error.issues[0]?.message ?? "Check the fields and try again.")
-          return
-        }
-        try {
-          await onSubmitCreate(parsed.data, emailConnect)
-          if (emailConnect) setEmailDraft((cur) => ({ ...cur, appPassword: "" }))
-        } catch (cause) {
-          if (!isAbortError(cause)) setError(getErrorMessage(cause, "Could not create this trigger. Try again."))
-        }
-      }}
-    >
+          const { onSubmitCreate } = submitProps
+          await submitParsedPayload(
+            BotWebhookCreateSchema,
+            {
+              ...commonFields,
+              provider,
+              instruction: "",
+              eventFilter,
+              ...(isWebhook && serializedFilters.payloadFilter ? { payloadFilter: serializedFilters.payloadFilter } : {}),
+              ...(isWebhook && serializedFilters.coalesce ? { coalesce: serializedFilters.coalesce } : {}),
+              ...(provider === "slack" ? { signingSecret: creds.signingSecret, botToken: creds.botToken } : {}),
+              ...(provider === "telegram" ? { botToken: creds.botToken } : {}),
+              ...(isFeishuFamily ? { feishuAppId: creds.feishuAppId, feishuAppSecret: creds.feishuAppSecret } : {}),
+            },
+            (data) => onSubmitCreate(data, emailConnect),
+            "Could not create this trigger. Try again.",
+          )
+        }}
+      >
       <div className="space-y-2">
         <div className="flex items-center gap-1.5">
           {!webhook && onChangeProvider ? (
@@ -581,7 +608,7 @@ function TriggerForm({
               data-testid={tid.botWebhookChangeProvider}
               tooltip="Choose another source"
               className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
-              onClick={requestChangeProvider}
+              onClick={() => requestLeave("change-provider")}
               disabled={pending}
             >
               <ChevronLeft className="size-4" aria-hidden />
@@ -635,15 +662,8 @@ function TriggerForm({
               feishuVerificationToken: tid.botImFeishuVerificationTokenInput,
               feishuEncryptKey: tid.botImFeishuEncryptKeyInput,
             }}
-            values={{ botToken, signingSecret: externalSecret, feishuAppId, feishuAppSecret, feishuVerificationToken, feishuEncryptKey }}
-            onChange={(field, value) => ({
-              botToken: setBotToken,
-              signingSecret: setExternalSecret,
-              feishuAppId: setFeishuAppId,
-              feishuAppSecret: setFeishuAppSecret,
-              feishuVerificationToken: setFeishuVerificationToken,
-              feishuEncryptKey: setFeishuEncryptKey,
-            }[field](value))}
+            values={imCreds}
+            onChange={updateImCred}
           />
         </div>
       ) : provider === "wechat" ? null : isEmail ? (
@@ -680,8 +700,8 @@ function TriggerForm({
             id="bot-webhook-edit-secret"
             label={webhook.hasSigningSecret ? "Replace verification key (optional)" : "Verification key"}
             testId={tid.botWebhookExternalSecretInput}
-            value={externalSecret}
-            onChange={setExternalSecret}
+            value={imCreds.signingSecret}
+            onChange={(value) => updateImCred("signingSecret", value)}
             maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
             placeholder={
               webhook.hasSigningSecret ? "Leave blank to keep current key" : meta.secretPlaceholder
@@ -832,7 +852,7 @@ function TriggerForm({
       ) : null}
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" className={control} onClick={requestCancel} disabled={pending}>
+        <Button type="button" variant="ghost" className={control} onClick={() => requestLeave("cancel")} disabled={pending}>
           Cancel
         </Button>
         <Button
@@ -925,19 +945,11 @@ function BotWebhooksSheetContent({
   const [view, setView] = useAtom(useCreateAtom<SheetView>({ kind: "list" }))
   const [revealed, setRevealed] = useAtom(useCreateAtom<RevealedCredentials | null>(null))
   const [confirmDone, setConfirmDone] = useAtom(
-    useCreateAtom<DoneDialogState>({
-      open: false,
-      title: "Have you saved this link?",
-      description: "You cannot view the full link again after leaving this screen.",
-      confirmLabel: "I've saved it",
-    }),
+    useCreateAtom<DoneDialogState>({ open: false, ...describeOneTimeSecrets(true, false) }),
   )
   const [expandedDeliveriesId, setExpandedDeliveriesId] = useAtom(useCreateAtom<string | null>(null))
-  const [confirmRotate, setConfirmRotate] = useAtom(
-    useCreateAtom<ConfirmWebhookDialogState>({ open: false, webhook: null }),
-  )
-  const [confirmDelete, setConfirmDelete] = useAtom(
-    useCreateAtom<ConfirmWebhookDialogState>({ open: false, webhook: null }),
+  const [confirmAction, setConfirmAction] = useAtom(
+    useCreateAtom<ConfirmWebhookActionState>({ open: false, kind: "delete", webhook: null }),
   )
   const [actionError, setActionError] = useAtom(useCreateAtom<string | null>(null))
   const [formDirty, setFormDirty] = useAtom(useCreateAtom(false))
@@ -955,6 +967,7 @@ function BotWebhooksSheetContent({
   const imTriggers = webhooksApi.webhooks.filter((item) => item.category === "im")
   const emailTriggers = webhooksApi.webhooks.filter((item) => item.category === "email")
   const webhookTriggers = webhooksApi.webhooks.filter((item) => item.category === "webhook")
+  const triggersByCategory = { im: imTriggers, email: emailTriggers, webhook: webhookTriggers }
   const activeTab: BotTriggerCategory =
     selectedTab ??
     (imTriggers.length > 0 ? "im" : emailTriggers.length > 0 ? "email" : webhookTriggers.length > 0 ? "webhook" : "im")
@@ -971,6 +984,18 @@ function BotWebhooksSheetContent({
       }
     }
   }
+
+  const openView = (next: SheetView) => {
+    setActionError(null)
+    setView(next)
+  }
+
+  const openConfirm = (kind: "rotate" | "delete", webhook: BotWebhookSummary) => {
+    setActionError(null)
+    setConfirmAction({ open: true, kind, webhook })
+  }
+
+  const closeConfirmDialog = () => setConfirmAction((cur) => ({ ...cur, open: false }))
 
   const updateRevealedWebhook = (webhookId: string, webhook: BotWebhookSummary) => {
     setRevealed((current) =>
@@ -997,33 +1022,11 @@ function BotWebhooksSheetContent({
       toast.success("Sender allowed")
     })
 
-  const rotateDialogDescription = (() => {
-    const target = confirmRotate.webhook
-    if (!target) return ""
-    if (target.provider === "telegram") {
-      return "Alook will create a new private link and reconnect Telegram automatically."
-    }
-    const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
-    if (meta.secretMode === "generated" || (meta.secretMode === "optional" && target.hasSigningSecret)) {
-      return "The current link and verification key will stop working right away. Update the other app with the new details."
-    }
-    if ((meta.secretMode === "external" || target.category === "im") && target.hasSigningSecret) {
-      return "The current link will stop working right away. Your saved credentials stay unchanged."
-    }
-    return "The current link will stop working right away. Update the other app with the new link."
-  })()
-
-  const activeQrWebhook =
-    view.kind === "qr"
-      ? (webhooksApi.webhooks.find((item) => item.id === view.webhookId) ?? view.fallbackWebhook)
-      : null
-  const activePairWebhook =
-    view.kind === "pair"
-      ? (webhooksApi.webhooks.find((item) => item.id === view.webhookId) ?? view.fallbackWebhook)
-      : null
-  const liveRevealedWebhook = revealed
-    ? (webhooksApi.webhooks.find((item) => item.id === revealed.webhook.id) ?? revealed.webhook)
-    : null
+  const findLiveWebhook = (id: string, fallback: BotWebhookSummary) =>
+    webhooksApi.webhooks.find((item) => item.id === id) ?? fallback
+  const activeQrWebhook = view.kind === "qr" ? findLiveWebhook(view.webhookId, view.fallbackWebhook) : null
+  const activePairWebhook = view.kind === "pair" ? findLiveWebhook(view.webhookId, view.fallbackWebhook) : null
+  const liveRevealedWebhook = revealed ? findLiveWebhook(revealed.webhook.id, revealed.webhook) : null
 
   const handleRefreshPairingCode = async (webhookId: string) => {
     const updated = await webhooksApi.updateWebhook(webhookId, { regeneratePairingCode: true })
@@ -1031,6 +1034,7 @@ function BotWebhooksSheetContent({
   }
 
   const sheetDirty = formDirty && !webhooksApi.creating && !webhooksApi.updating && !webhooksApi.connectingEmail
+  const confirmLoading = confirmAction.kind === "rotate" ? webhooksApi.updating : webhooksApi.deleting
 
   return (
     <>
@@ -1041,8 +1045,7 @@ function BotWebhooksSheetContent({
           if (!next) {
             setFormDirty(false)
             setConfirmDone((current) => ({ ...current, open: false }))
-            setConfirmRotate((current) => ({ ...current, open: false }))
-            setConfirmDelete((current) => ({ ...current, open: false }))
+            closeConfirmDialog()
           }
           onOpenChange(next)
         }}
@@ -1065,8 +1068,7 @@ function BotWebhooksSheetContent({
             revealed={revealed}
             liveWebhook={liveRevealedWebhook}
             testing={webhooksApi.testingWebhookId === revealed.webhook.id}
-            savingSecret={webhooksApi.updating}
-            refreshingPairing={webhooksApi.updating}
+            updating={webhooksApi.updating}
             onDirtyChange={setFormDirty}
             onSaveExternalSecret={async (webhookId, signingSecret) => {
               const updated = await webhooksApi.updateWebhook(webhookId, { signingSecret })
@@ -1080,21 +1082,9 @@ function BotWebhooksSheetContent({
                 setRevealed(null)
                 return
               }
-              const both = Boolean(revealed.webhookUrl && revealed.signingSecret)
-              const onlyUrl = Boolean(revealed.webhookUrl && !revealed.signingSecret)
               setConfirmDone({
                 open: true,
-                title: both
-                  ? "Have you saved this link and key?"
-                  : onlyUrl
-                    ? "Have you saved this link?"
-                    : "Have you saved this key?",
-                description: both
-                  ? "You cannot view the full link or verification key again after leaving this screen."
-                  : onlyUrl
-                    ? "You cannot view the full link again after leaving this screen."
-                    : "You cannot view this verification key again after leaving this screen.",
-                confirmLabel: both ? "I've saved them" : "I've saved it",
+                ...describeOneTimeSecrets(Boolean(revealed.webhookUrl), Boolean(revealed.signingSecret)),
               })
             }}
           />
@@ -1134,8 +1124,7 @@ function BotWebhooksSheetContent({
             onDirtyChange={setFormDirty}
             onChangeProvider={() => {
               const category = BOT_WEBHOOK_PROVIDER_META[view.provider].category
-              const categoryTriggers = category === "im" ? imTriggers : category === "email" ? emailTriggers : webhookTriggers
-              if (categoryTriggers.length === 0) {
+              if (triggersByCategory[category].length === 0) {
                 setSelectedTab(category)
                 setView({ kind: "list" })
               } else {
@@ -1199,7 +1188,6 @@ function BotWebhooksSheetContent({
                 toast.success(`${created.webhook.name} connected`)
               }
             }}
-            onSubmitUpdate={async () => {}}
           />
         ) : view.kind === "edit" ? (
           <TriggerForm
@@ -1211,7 +1199,6 @@ function BotWebhooksSheetContent({
             pending={webhooksApi.updating || webhooksApi.connectingEmail}
             onDirtyChange={setFormDirty}
             onCancel={() => setView({ kind: "list" })}
-            onSubmitCreate={async () => {}}
             onSubmitUpdate={async (webhookId, input, emailConnect) => {
               const updated = await webhooksApi.updateWebhook(webhookId, input)
               if (emailConnect) {
@@ -1241,10 +1228,12 @@ function BotWebhooksSheetContent({
           />
         ) : (
           <>
-            {webhooksApi.isError && webhooksApi.data ? (
+            {webhooksApi.isError ? (
               <ConversationResolutionErrorFrame
-                as="div" source="bot_webhooks_refresh" error={webhooksApi.error}
-                title="Could not refresh triggers."
+                as="div"
+                source={webhooksApi.data ? "bot_webhooks_refresh" : "bot_webhooks"}
+                error={webhooksApi.error}
+                title={webhooksApi.data ? "Could not refresh triggers." : "Could not load triggers."}
                 retrying={webhooksApi.isFetching}
                 onRetry={() => { void webhooksApi.refetch() }}
               />
@@ -1260,14 +1249,7 @@ function BotWebhooksSheetContent({
                   </div>
                 ))}
               </div>
-            ) : webhooksApi.isError && !webhooksApi.data ? (
-              <ConversationResolutionErrorFrame
-                as="div" source="bot_webhooks" error={webhooksApi.error}
-                title="Could not load triggers."
-                retrying={webhooksApi.isFetching}
-                onRetry={() => { void webhooksApi.refetch() }}
-              />
-            ) : (
+            ) : !webhooksApi.isError || webhooksApi.data ? (
               <BotTriggersListPanel
                 botName={bot.name}
                 activeTab={activeTab}
@@ -1284,7 +1266,7 @@ function BotWebhooksSheetContent({
                     canGoBack={false}
                     disabled={atLimit}
                     disabledReason={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
-                    onSelect={(provider) => { setActionError(null); setView({ kind: "create", provider }) }}
+                    onSelect={(provider) => openView({ kind: "create", provider })}
                     onCancel={() => setView({ kind: "list" })}
                   />
                 )}
@@ -1298,31 +1280,29 @@ function BotWebhooksSheetContent({
                   />
                 )}
                 actions={{
-                  onTabChange: (next) => { setActionError(null); setSelectedTab(next) },
-                  onOpenCreate: (category) => { setActionError(null); setView({ kind: "choose", category }) },
-                  onToggleEnabled: async (webhook, checked) => {
+                  onTabChange: (next) => {
                     setActionError(null)
-                    try {
+                    setSelectedTab(next)
+                  },
+                  onOpenCreate: (category) => openView({ kind: "choose", category }),
+                  onToggleEnabled: (webhook, checked) =>
+                    runWebhookAction("Could not update trigger status. Try again.", async () => {
                       await webhooksApi.updateWebhook(webhook.id, { enabled: checked })
                       toast.success(checked ? `${webhook.name} enabled` : `${webhook.name} paused`)
-                    } catch (cause) {
-                      if (!isAbortError(cause)) setActionError(getErrorMessage(cause, "Could not update trigger status. Try again."))
-                    }
-                  },
+                    }),
                   onSendTest: handleSendTest,
                   onToggleDeliveries: (webhookId) => setExpandedDeliveriesId((current) => (current === webhookId ? null : webhookId)),
-                  onEdit: (webhook) => { setActionError(null); setView({ kind: "edit", webhook }) },
+                  onEdit: (webhook) => openView({ kind: "edit", webhook }),
                   onOpenPair: (webhook) => {
-                    setActionError(null)
-                    setView({ kind: "pair", webhookId: webhook.id, fallbackWebhook: webhook })
+                    openView({ kind: "pair", webhookId: webhook.id, fallbackWebhook: webhook })
                     if (!webhook.pairingCode) void handleRefreshPairingCode(webhook.id).catch(() => undefined)
                   },
-                  onOpenQr: (webhook) => { setActionError(null); setView({ kind: "qr", webhookId: webhook.id, fallbackWebhook: webhook }) },
-                  onRotate: (webhook) => { setActionError(null); setConfirmRotate({ open: true, webhook }) },
-                  onDelete: (webhook) => { setActionError(null); setConfirmDelete({ open: true, webhook }) },
+                  onOpenQr: (webhook) => openView({ kind: "qr", webhookId: webhook.id, fallbackWebhook: webhook }),
+                  onRotate: (webhook) => openConfirm("rotate", webhook),
+                  onDelete: (webhook) => openConfirm("delete", webhook),
                 }}
               />
-            )}
+            ) : null}
 
             {actionError ? (
               <p role="alert" className="text-sm text-destructive">
@@ -1347,75 +1327,48 @@ function BotWebhooksSheetContent({
       />
 
       <ConfirmDialog
-        open={open && confirmRotate.open}
+        open={open && confirmAction.open}
         onOpenChange={(next) => {
-          if (!next && !webhooksApi.updating) {
-            setConfirmRotate((cur) => ({ ...cur, open: false }))
-          }
+          if (!next && !confirmLoading) closeConfirmDialog()
         }}
-        title={`Reset link for “${confirmRotate.webhook?.name ?? "trigger"}”?`}
-        description={rotateDialogDescription}
-        confirmLabel="Reset link"
-        loadingLabel="Resetting…"
-        confirmVariant="destructive"
-        loading={webhooksApi.updating}
-        onConfirm={async () => {
-          const target = confirmRotate.webhook
-          if (!target || webhooksApi.updating) return
-          const closeRotate = () => setConfirmRotate((cur) => ({ ...cur, open: false }))
-          await runWebhookAction(
-            "Could not reset link. Try again.",
-            async () => {
-              const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
-              closeRotate()
-              if (rotated.webhook.provider === "telegram") {
-                toast.success("Telegram link reset and re-registered")
-              } else {
-                setRevealed({
-                  heading: "Link reset",
-                  webhook: rotated.webhook,
-                  webhookUrl: rotated.webhookUrl,
-                  signingSecret: rotated.signingSecret ?? null,
-                })
-              }
-            },
-            closeRotate,
-          )
-        }}
-      />
-
-      <ConfirmDialog
-        open={open && confirmDelete.open}
-        onOpenChange={(next) => {
-          if (!next && !webhooksApi.deleting) {
-            setConfirmDelete((cur) => ({ ...cur, open: false }))
-          }
-        }}
-        title={`Delete “${confirmDelete.webhook?.name ?? "trigger"}”?`}
-        description={
-          confirmDelete.webhook?.category === "im"
-            ? `Messages from this app will stop reaching ${bot.name} right away.`
-            : confirmDelete.webhook?.category === "email"
-              ? `Emails from this account will stop reaching ${bot.name} right away.`
-              : "This trigger link will stop working right away and its history will be removed."
+        title={
+          confirmAction.kind === "rotate"
+            ? `Reset link for “${confirmAction.webhook?.name ?? "trigger"}”?`
+            : `Delete “${confirmAction.webhook?.name ?? "trigger"}”?`
         }
-        confirmLabel="Delete trigger"
-        loadingLabel="Deleting…"
+        description={describeWebhookConfirmAction(confirmAction.kind, confirmAction.webhook, bot.name)}
+        confirmLabel={confirmAction.kind === "rotate" ? "Reset link" : "Delete trigger"}
+        loadingLabel={confirmAction.kind === "rotate" ? "Resetting…" : "Deleting…"}
         confirmVariant="destructive"
-        loading={webhooksApi.deleting}
+        loading={confirmLoading}
         onConfirm={async () => {
-          const target = confirmDelete.webhook
-          if (!target || webhooksApi.deleting) return
-          const closeDelete = () => setConfirmDelete((cur) => ({ ...cur, open: false }))
+          const target = confirmAction.webhook
+          if (!target || confirmLoading) return
+          const isRotate = confirmAction.kind === "rotate"
           await runWebhookAction(
-            "Could not delete this trigger. Try again.",
+            isRotate ? "Could not reset link. Try again." : "Could not delete this trigger. Try again.",
             async () => {
+              if (isRotate) {
+                const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
+                closeConfirmDialog()
+                if (rotated.webhook.provider === "telegram") {
+                  toast.success("Telegram link reset and re-registered")
+                } else {
+                  setRevealed({
+                    heading: "Link reset",
+                    webhook: rotated.webhook,
+                    webhookUrl: rotated.webhookUrl,
+                    signingSecret: rotated.signingSecret ?? null,
+                  })
+                }
+                return
+              }
               await webhooksApi.deleteWebhook(target.id)
               if (expandedDeliveriesId === target.id) setExpandedDeliveriesId(null)
-              closeDelete()
+              closeConfirmDialog()
               toast.success(`Deleted ${target.name}`)
             },
-            closeDelete,
+            closeConfirmDialog,
           )
         }}
       />
