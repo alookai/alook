@@ -2,6 +2,7 @@ import { createLogger } from "@alook/shared"
 import { type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
+import { handleRouteInternalError } from "../../middleware/error-handler"
 import {
   runHumanAttachmentUpload,
   uploadAndPersistAttachment,
@@ -71,12 +72,10 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           { uploadScope: "work_thread" },
         )
       } catch (err) {
-        log.error("attachment_route_failure", {
+        return handleRouteInternalError(c, log, "attachment_route_failure", {
           route: "channels/[id]/attachments",
           workThreadId: actor.workThreadId,
-          cause: err instanceof Error ? err.stack ?? err.message : String(err),
-        })
-        return c.json({ error: "internal error", code: "internal" }, 500)
+        }, err)
       }
     }
 
@@ -111,12 +110,10 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           { uploadScope: "bot" },
         )
       } catch (err) {
-        log.error("attachment_route_failure", {
+        return handleRouteInternalError(c, log, "attachment_route_failure", {
           route: "channels/[id]/attachments",
           botUserId,
-          cause: err instanceof Error ? err.stack ?? err.message : String(err),
-        })
-        return c.json({ error: "internal error", code: "internal" }, 500)
+        }, err)
       }
     }
 

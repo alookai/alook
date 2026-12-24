@@ -1,5 +1,6 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
 import { BUSINESS_SCHEMA_VERSION, WORK_THREAD_HEADER } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -625,5 +626,64 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(dedupRes.status).toBe(200)
     expect(headAttempts).toBe(2)
+
+    // Retryable D1 failure during human, bot, and work-thread attachment uploads returns 503 + Retry-After
+    const okEnv = makeEnv()
+    q.communityAttachment.createAttachment.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const human503 = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: makeFileForm("hello", "h.txt", "text/plain"),
+      env: okEnv,
+    })
+    expect(human503.status).toBe(503)
+    expect(human503.headers.get("Retry-After")).toBe("1")
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      q.communityAttachment.createAttachment.mockRejectedValueOnce(
+        makeD1Error("sqlite_constraint", {
+          query: 'insert into "community_attachment" ("id") values (?)',
+          params: ["secret-upload-param"],
+          causeMessage: "SQLITE_CONSTRAINT_UNIQUE",
+        }),
+      )
+      const human500 = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+        rawBody: makeFileForm("hello", "h2.txt", "text/plain"),
+        env: okEnv,
+      })
+      expect(human500.status).toBe(500)
+      const errLog = JSON.stringify(errSpy.mock.calls[0]?.[0])
+      expect(errLog).toContain("SQLITE_CONSTRAINT_UNIQUE")
+      expect(errLog).not.toContain("params:")
+      expect(errLog).not.toContain("secret-upload-param")
+    } finally {
+      errSpy.mockRestore()
+    }
+
+    q.communityAttachment.createAttachment.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const bot503 = await req.bot("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: makeFileForm("hello", "a.txt", "text/plain"),
+      env: okEnv,
+    })
+    expect(bot503.status).toBe(503)
+    expect(bot503.headers.get("Retry-After")).toBe("1")
+
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValueOnce({
+      userId: "human_1",
+      machineId: "m_1",
+      credentialId: "cred_1",
+    })
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
+      channelId: "wt_1",
+      ownerUserId: "human_1",
+      machineId: "m_1",
+    })
+    q.communityAttachment.createAttachment.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const wt503 = await req.raw("POST", "/api/community/channels/wt_1/attachments", {
+      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
+      rawBody: makeFileForm("hello", "a.txt", "text/plain"),
+      env: okEnv,
+    })
+    expect(wt503.status).toBe(503)
+    expect(wt503.headers.get("Retry-After")).toBe("1")
   })
 })

@@ -1,6 +1,7 @@
 import { createLogger } from "@alook/shared/logger"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
+import { handleRouteInternalError } from "../middleware/error-handler"
 import { privateMediaResponseCacheMiddleware } from "../middleware/private-media-cache"
 import { authorizeAttachment } from "../services/attachment-media"
 import { getPrimaryDb } from "../services/db"
@@ -81,12 +82,10 @@ export const attachmentPreviewRoutes = new Hono<AppEnv>()
         },
       })
     } catch (err) {
-      log.error("html_preview_route_failure", {
+      return handleRouteInternalError(c, log, "html_preview_route_failure", {
         route: "c/preview/channels/[id]/attachments/[attachmentId]",
         actorKind: actor.kind,
         userId,
-        cause: err instanceof Error ? err.stack ?? err.message : String(err),
-      })
-      return c.json({ error: "internal error", code: "internal" }, 500)
+      }, err)
     }
   })

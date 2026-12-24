@@ -95,7 +95,10 @@ async function resolveAutomationPermissionContext(
   } catch {
     return {
       ok: false,
-      response: Response.json({ error: "Automation authentication unavailable" }, { status: 503 }),
+      response: Response.json(
+        { error: "Automation authentication unavailable" },
+        { status: 503, headers: { "Retry-After": "1" } },
+      ),
     }
   }
   if (!access) {

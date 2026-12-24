@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@alook/shared/html-preview"
+import { isRetryableD1Error } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 import { pageHostOrigin } from "@alook/shared/page-viewer"
 import { authorizeAttachment } from "./attachment-media"
@@ -306,6 +307,7 @@ function jsonNoStoreError(body: Record<string, string>, status: number): Respons
     headers: {
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
+      ...(status === 503 ? { "Retry-After": "1" } : {}),
     },
   })
 }
@@ -425,11 +427,16 @@ export async function handleHtmlPreviewHost(
     }
     return new Response(response.body, { status: response.status, headers })
   } catch (err) {
-    log.error("isolated_html_preview_failure", {
+    const fields = {
       route: "preview/_att/[token]",
       attachmentId: verified.attachmentId,
-      cause: err instanceof Error ? err.stack ?? err.message : String(err),
-    })
+      err: err instanceof Error ? err : String(err),
+    }
+    if (isRetryableD1Error(err)) {
+      log.warn("transient_html_preview_error", fields)
+      return jsonNoStoreError({ error: "service temporarily unavailable" }, 503)
+    }
+    log.error("isolated_html_preview_failure", fields)
     return jsonNoStoreError({ error: "internal error", code: "internal" }, 500)
   }
 }

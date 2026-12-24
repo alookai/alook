@@ -1,5 +1,11 @@
-import { createLogger } from "@alook/shared/logger"
-import type { ErrorHandler, MiddlewareHandler } from "hono"
+import { isRetryableD1Error } from "@alook/shared/db"
+import {
+  createLogger,
+  extractErrorCauseMessage,
+  stripDrizzleErrorParams,
+  type Logger,
+} from "@alook/shared/logger"
+import type { Context, ErrorHandler, MiddlewareHandler } from "hono"
 import { HTTPException } from "hono/http-exception"
 import type { AppEnv } from "../types"
 
@@ -13,7 +19,7 @@ const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
 ]
 
 function redactErrorMessage(message: string): string {
-  let sanitized = message
+  let sanitized = stripDrizzleErrorParams(message)
   for (const pattern of SECRET_PATTERNS) {
     sanitized = sanitized.replace(pattern, (match, key?: string) =>
       typeof key === "string" ? `${key}=[REDACTED]` : "[REDACTED]",
@@ -42,15 +48,38 @@ export const apiErrorHandler: ErrorHandler<AppEnv> = (err, c) => {
   if (err instanceof HTTPException) {
     return withRequestId(err.getResponse(), requestId)
   }
-  logger.error("unhandled api error", {
+  const rawCause = extractErrorCauseMessage(err)
+  const cause = rawCause !== undefined ? redactErrorMessage(rawCause) : undefined
+  const logFields = {
     requestId,
     method: c.req.method,
     path: c.req.path,
     errorName: err instanceof Error ? err.name : "Error",
     error: err instanceof Error ? redactErrorMessage(err.message) : "unknown error",
-  })
+    ...(cause !== undefined ? { cause } : {}),
+  }
+  if (isRetryableD1Error(err)) {
+    logger.warn("transient api error", logFields)
+    return withRequestId(
+      c.json({ error: "service temporarily unavailable" }, 503, { "Retry-After": "1" }),
+      requestId,
+    )
+  }
+  logger.error("unhandled api error", logFields)
   return withRequestId(
     c.json({ error: "internal server error" }, 500),
     requestId,
   )
+}
+
+export function handleRouteInternalError(
+  c: Context<AppEnv>,
+  log: Pick<Logger, "error">,
+  event: string,
+  fields: Record<string, string>,
+  err: unknown,
+): Response {
+  if (isRetryableD1Error(err)) throw err
+  log.error(event, { ...fields, err: err instanceof Error ? err : String(err) })
+  return c.json({ error: "internal error", code: "internal" }, 500)
 }

@@ -86,6 +86,42 @@ describe("withD1Retry", () => {
       route: "test-route",
     }))
   })
+
+  it("strips multiline Drizzle params and preserves peeled D1 root cause in d1_retry_exhausted", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const leakedTokens = [
+      "params:",
+      "secret-session-token-xyz",
+      "spoofed",
+      "evil.js",
+      "secret-after-fake-frame",
+      "private-user-payload",
+    ]
+    const d1Err = new DrizzleQueryError(
+      'select "session"."id" from "session" where "session"."token" = ? limit ?',
+      ['secret-session-token-xyz\n    at spoofed (evil.js:1:1)\nsecret-after-fake-frame\n{"nested":"private-user-payload"}', 1],
+      new Error("D1_ERROR: internal error; reference = e_test_123"),
+    )
+    const promise = withD1Retry(async () => {
+      throw d1Err
+    }, { attempts: 1, route: "api-session-auth" }).catch((e) => e)
+    await vi.runAllTimersAsync()
+    await promise
+
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    const logged = warnSpy.mock.calls[0]?.[0] as {
+      err: { message: string; cause?: string; stack?: string }
+    }
+    expect(logged.err.cause).toBe("D1_ERROR: internal error; reference = e_test_123")
+    expect(logged.err.message).toBe(
+      'Failed query: select "session"."id" from "session" where "session"."token" = ? limit ?',
+    )
+    expect(logged.err.stack).toContain("resilience.test.ts")
+    const serialized = JSON.stringify(logged)
+    for (const token of leakedTokens) {
+      expect(serialized).not.toContain(token)
+    }
+  })
 })
 
 describe("classifier — isRetryableD1Error", () => {

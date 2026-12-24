@@ -32,7 +32,7 @@ async function lookupOr503<T>(
   } catch (err) {
     log.warn("d1_lookup_failed", {
       step,
-      err: err instanceof Error ? err.message : String(err),
+      err: err instanceof Error ? err : String(err),
     })
     return { ok: false, response: serviceUnavailable() }
   }

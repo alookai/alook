@@ -13,8 +13,15 @@ const SIGNATURE_MESSAGES: Record<ErrorSignature, string> = {
   unknown: "something went wrong",
 }
 
-export function makeD1Error(signature: ErrorSignature = "internal_error"): DrizzleQueryError {
-  return new DrizzleQueryError("SELECT 1", [], new Error(SIGNATURE_MESSAGES[signature]))
+export function makeD1Error(
+  signature: ErrorSignature = "internal_error",
+  opts?: { query?: string; params?: unknown[]; causeMessage?: string },
+): DrizzleQueryError {
+  return new DrizzleQueryError(
+    opts?.query ?? "SELECT 1",
+    opts?.params ?? [],
+    new Error(opts?.causeMessage ?? SIGNATURE_MESSAGES[signature]),
+  )
 }
 
 /**

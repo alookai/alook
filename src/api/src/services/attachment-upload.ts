@@ -23,7 +23,7 @@ import {
   type BuiltinMemeSlug,
   type CommunityMemeResource,
 } from "@alook/shared"
-import { queries, withD1Retry, type AttachmentUploadScope, type Database } from "@alook/shared/db"
+import { isRetryableD1Error, queries, withD1Retry, type AttachmentUploadScope, type Database } from "@alook/shared/db"
 import { isInlineAttachmentContentType } from "./attachment-media"
 import { requireChildSurface, requireMessageBearingSurface } from "./channel-write-guard"
 import { attachmentThumbnailUrl, attachmentUrl } from "./member-dto"
@@ -473,10 +473,11 @@ export async function runHumanAttachmentUpload(
       uploadScope: "human",
     })
   } catch (err) {
+    if (isRetryableD1Error(err)) throw err
     log.error("attachment_upload_failure", {
       route: "channels/[id]/attachments",
       userId: deps.userId,
-      cause: err instanceof Error ? err.stack ?? err.message : String(err),
+      err: err instanceof Error ? err : String(err),
     })
     return Response.json({ error: "internal error" }, { status: 500 })
   }

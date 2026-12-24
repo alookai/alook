@@ -9,6 +9,7 @@ import {
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../middleware/auth"
+import { handleRouteInternalError } from "../middleware/error-handler"
 import { recordAnalyticsEvent } from "../services/analytics"
 import { readAnalyticsConsent } from "../services/misc-domain"
 import {
@@ -26,8 +27,7 @@ import { parseJsonBody, tryGetExecutionCtx } from "./route-helpers"
 const log = createLogger({ service: "api-community-memes-routes" })
 
 function internalError(c: Context<AppEnv>, event: string, fields: Record<string, string>, err: unknown) {
-  log.error(event, { ...fields, cause: err instanceof Error ? err.stack ?? err.message : String(err) })
-  return c.json({ error: "internal error", code: "internal" }, 500)
+  return handleRouteInternalError(c, log, event, fields, err)
 }
 
 export const memesRoutes = new Hono<AppEnv>()

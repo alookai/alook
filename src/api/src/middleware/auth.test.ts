@@ -5,6 +5,7 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   WORK_THREAD_HEADER,
 } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { makeMockDbServices, mockSharedDbQueries } from "../routes/route-test-helpers"
@@ -236,14 +237,37 @@ describe("Hono community auth middleware", () => {
     )
     expect(crkWithBotHeader.status).toBe(403)
 
-    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockRejectedValueOnce(new Error("d1 blip"))
-    const transient503 = await app.request(
-      "https://alook.ai/api/community/dual",
-      { headers: { Authorization: "Bearer crk_valid" } },
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      q.communityMachine.findActiveAgentRunnerKeyByBearer.mockRejectedValueOnce(
+        makeD1Error("internal_error", {
+          query: 'select "id" from "agent_runner_key" where "key_hash" = ?',
+          params: ["secret-runner-hash"],
+          causeMessage: "d1 blip",
+        }),
+      )
+      const transient503 = await app.request(
+        "https://alook.ai/api/community/dual",
+        { headers: { Authorization: "Bearer crk_valid" } },
+        testEnv,
+      )
+      expect(transient503.status).toBe(503)
+      expect(transient503.headers.get("Retry-After")).toBe("1")
+      const botWarn = warnSpy.mock.calls[0]?.[0] as { err: { cause?: string } }
+      expect(botWarn.err.cause).toBe("d1 blip")
+      expect(JSON.stringify(botWarn)).not.toContain("secret-runner-hash")
+    } finally {
+      warnSpy.mockRestore()
+    }
+
+    q.session.getSessionWithUserByToken.mockRejectedValueOnce(new Error("session d1 blip"))
+    const session503 = await app.request(
+      "https://alook.ai/api/community/human-only",
+      { headers: { Cookie: cookieFor("tok_503"), ...VALID_CONTRACT } },
       testEnv,
     )
-    expect(transient503.status).toBe(503)
-    expect(transient503.headers.get("Retry-After")).toBe("1")
+    expect(session503.status).toBe(503)
+    expect(session503.headers.get("Retry-After")).toBe("1")
   })
 
   it("resolves Bearer crk_ in strictly 1 D1 query without calling getUserInternal or getBotBinding and enforces joined failure cases", async () => {

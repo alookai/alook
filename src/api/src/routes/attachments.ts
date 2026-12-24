@@ -2,6 +2,7 @@ import { queries, withD1Retry } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
+import { handleRouteInternalError } from "../middleware/error-handler"
 import {
   API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   API_BUFFERED_ATTACHMENT_MAX_BYTES,
@@ -287,13 +288,11 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       if (signal?.aborted) {
         return new Response(null, { status: 499 })
       }
-      downloadLog.error("attachment_route_failure", {
+      return handleRouteInternalError(c, downloadLog, "attachment_route_failure", {
         route: "channels/[id]/attachments/[attachmentId]",
         actorKind: actor.kind,
         userId: actor.userId,
-        cause: err instanceof Error ? err.stack ?? err.message : String(err),
-      })
-      return c.json({ error: "internal error", code: "internal" }, 500)
+      }, err)
     }
   })
   .get("/:id/attachments/:attachmentId/thumbnail", requireCommunityActor(), async (c) => {
@@ -376,13 +375,11 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       if (signal?.aborted) {
         return new Response(null, { status: 499 })
       }
-      thumbnailLog.error("attachment_thumbnail_route_failure", {
+      return handleRouteInternalError(c, thumbnailLog, "attachment_thumbnail_route_failure", {
         route: "channels/[id]/attachments/[attachmentId]/thumbnail",
         actorKind: actor.kind,
         userId: actor.userId,
-        cause: err instanceof Error ? err.stack ?? err.message : String(err),
-      })
-      return c.json({ error: "internal error", code: "internal" }, 500)
+      }, err)
     }
   })
   .post(
@@ -433,13 +430,11 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           },
         })
       } catch (err) {
-        downloadLog.error("attachment_preview_token_failure", {
+        return handleRouteInternalError(c, downloadLog, "attachment_preview_token_failure", {
           route: "channels/[id]/attachments/[attachmentId]/preview-token",
           actorKind: actor.kind,
           userId: actor.userId,
-          cause: err instanceof Error ? err.stack ?? err.message : String(err),
-        })
-        return c.json({ error: "internal error", code: "internal" }, 500)
+        }, err)
       }
     },
   )
