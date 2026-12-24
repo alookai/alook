@@ -120,12 +120,16 @@ export function TasksRailTriggerView({
   viewerUserId,
   initialOpen = false,
   popoverSuppressed = false,
+  closeSignal = 0,
+  onOpen,
 }: {
   tasks: readonly BotTask[]
   onSelectTask?: (task: BotTask) => void
   viewerUserId?: string | null
   initialOpen?: boolean
   popoverSuppressed?: boolean
+  closeSignal?: number
+  onOpen?: () => void
 }) {
   const contextViewerId = useOptionalCurrentUserId()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
@@ -155,6 +159,8 @@ export function TasksRailTriggerView({
       total={openTasksCount}
       initialOpen={initialOpen}
       popoverSuppressed={popoverSuppressed}
+      closeSignal={closeSignal}
+      onOpen={onOpen}
       onPreload={preload}
       popoverTestId={tid.serverRailTasksPopover}
       popoverSlot="community-server-rail-tasks-popover"

@@ -7446,7 +7446,7 @@
       "application": "Web",
       "candidates": [
         "RailLowerMenu",
-        "RailLowerMenuOpenContext",
+        "RailLowerMenuContext",
         "RailLowerMenuView",
         "RailStatusDock",
         "RailStatusDockView"
@@ -7455,10 +7455,14 @@
       "examples": [
         {
           "story": "web-business-task-board--desktop-combo-and-side-panel-light",
-          "region": "Frameless ServerRail bottom-left dock combining ActiveSessionsRailCounterView, TasksRailTriggerView, and lower-rail context menu"
+          "region": "Frameless ServerRail bottom-left dock combining ActiveSessionsRailCounterView, TasksRailTriggerView, and RailLowerMenuView lower-rail context menu"
+        },
+        {
+          "story": "web-business-task-board--desktop-overflowing-rail-light",
+          "region": "Overflowing 15-server ServerRail proving ScrollArea shrinks cleanly while RailLowerMenuView and RailStatusDockView stay visible above UserBar"
         }
       ],
-      "reason": "Mounted in ServerRail footer and task-board stories to show frameless Bots & Tasks triggers with lower-rail visibility customization."
+      "reason": "Mounted in ServerRail footer and renderLowerSection across authored task-board stories including overflowing 15-server layout verification."
     },
     {
       "source": "src/web/src/components/community/shell/rail/server-rail-drag-preview.tsx",
@@ -14840,6 +14844,12 @@
       "id": "web-business-task-board--mobile-tasks-card-light",
       "title": "Web/Business/Task board",
       "name": "Mobile Tasks Card Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--desktop-overflowing-rail-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Overflowing Rail Light",
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {

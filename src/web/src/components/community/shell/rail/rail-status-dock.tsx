@@ -1,6 +1,7 @@
 "use client"
 
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react"
+import { MoreHorizontal } from "@/components/icons/lucide"
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -9,6 +10,7 @@ import {
   ContextMenuLabel,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
+import { IconButton } from "@/components/ui/icon-button"
 import { Separator } from "@/components/ui/separator"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useActiveSessions } from "@/hooks/community/use-active-sessions"
@@ -25,7 +27,18 @@ import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 import { ActiveSessionsRailCounterView } from "./active-sessions-rail-counter"
 import { TasksRailTriggerView } from "./tasks-rail-trigger"
 
-const RailLowerMenuOpenContext = createContext(false)
+const RailLowerMenuContext = createContext({ menuOpen: false, closeSignal: 0 })
+
+function dispatchContextMenuAtTarget(event: ReactMouseEvent<HTMLButtonElement>): void {
+  const rect = event.currentTarget.getBoundingClientRect()
+  event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    button: 2,
+    clientX: rect.left + rect.width / 2,
+    clientY: rect.top + rect.height / 2,
+  }))
+}
 
 export function RailLowerMenuView({
   showCombo,
@@ -41,21 +54,39 @@ export function RailLowerMenuView({
   children: ReactNode
 }) {
   const isMobile = useIsMobile()
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuState, setMenuState] = useState({ menuOpen: false, closeSignal: 0 })
 
   return (
-    <RailLowerMenuOpenContext.Provider value={menuOpen}>
+    <RailLowerMenuContext.Provider value={menuState}>
       <ContextMenu
         onOpenChange={(nextOpen, details) => {
-          if (!details.isCanceled) setMenuOpen(nextOpen)
+          if (!details.isCanceled) {
+            setMenuState((prev) => ({
+              menuOpen: nextOpen,
+              closeSignal: nextOpen ? prev.closeSignal + 1 : prev.closeSignal,
+            }))
+          }
         }}
       >
         <ContextMenuTrigger
           data-slot="community-server-rail-lower-section"
           data-testid={tid.serverRailLowerSection}
-          style={{ WebkitTouchCallout: "none" }}
-          className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center [-webkit-touch-callout:none]"
+          className="relative z-1 flex w-full grow shrink-0 flex-col items-center [-webkit-touch-callout:none]"
         >
+          <IconButton
+            unstyled
+            type="button"
+            tooltip="Customize bottom-left bar"
+            tooltipSide="right"
+            data-slot="community-server-rail-lower-customize"
+            data-testid={tid.serverRailLowerCustomize}
+            aria-haspopup="menu"
+            aria-expanded={menuState.menuOpen}
+            onClick={dispatchContextMenuAtTarget}
+            className="sr-only focus-visible:not-sr-only focus-visible:z-20 focus-visible:my-1 focus-visible:grid focus-visible:size-11 focus-visible:place-items-center focus-visible:rounded-lg focus-visible:bg-sidebar-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:focus-visible:size-9"
+          >
+            <MoreHorizontal className="size-4" aria-hidden="true" />
+          </IconButton>
           {children}
         </ContextMenuTrigger>
 
@@ -85,7 +116,7 @@ export function RailLowerMenuView({
           </ContextMenuGroup>
         </ContextMenuContent>
       </ContextMenu>
-    </RailLowerMenuOpenContext.Provider>
+    </RailLowerMenuContext.Provider>
   )
 }
 
@@ -150,7 +181,11 @@ export function RailStatusDockView({
   initialComboOpen?: boolean
   initialTasksOpen?: boolean
 }) {
-  const menuOpen = useContext(RailLowerMenuOpenContext)
+  const { menuOpen, closeSignal } = useContext(RailLowerMenuContext)
+  const [botsCloseToken, setBotsCloseToken] = useState(0)
+  const [tasksCloseToken, setTasksCloseToken] = useState(0)
+  const handleOpenBots = useCallback(() => setTasksCloseToken((n) => n + 1), [])
+  const handleOpenTasks = useCallback(() => setBotsCloseToken((n) => n + 1), [])
   const showComboVisible = showCombo && snapshot.total > 0
   const showTasksVisible = showTasks && countOpenBotTasks(tasks) > 0
 
@@ -176,6 +211,8 @@ export function RailStatusDockView({
             snapshot={snapshot}
             live={live}
             popoverSuppressed={menuOpen}
+            closeSignal={closeSignal + botsCloseToken}
+            onOpen={handleOpenBots}
             initialOpen={initialComboOpen}
             onOpenBot={onOpenBot}
             onOpenThread={onOpenThread}
@@ -186,6 +223,8 @@ export function RailStatusDockView({
             tasks={tasks}
             viewerUserId={viewerUserId}
             popoverSuppressed={menuOpen}
+            closeSignal={closeSignal + tasksCloseToken}
+            onOpen={handleOpenTasks}
             initialOpen={initialTasksOpen}
             onSelectTask={onSelectTask}
           />

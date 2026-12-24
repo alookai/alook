@@ -183,7 +183,7 @@ function ServerRailFrame({
       {renderLowerSection ? (
         renderLowerSection(
           <div
-            className="flex min-h-[calc(var(--community-rail-bottom-inset,0px)+1.5rem)] w-full flex-1 flex-col items-center justify-end"
+            className="flex min-h-[calc(var(--community-rail-bottom-inset,0px)+2.75rem)] w-full flex-1 flex-col items-center justify-end sm:min-h-[calc(var(--community-rail-bottom-inset,0px)+1.5rem)]"
             style={bottomInsetStyle}
           >
             {footerNode}

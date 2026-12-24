@@ -266,12 +266,12 @@ export function BotTasksOverview({
       )}
     >
       <header
-        data-slot="combo-card-header"
+        data-slot="bot-tasks-overview-header"
         className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11"
       >
         <div className="flex min-w-0 items-baseline gap-2">
           <h3
-            data-slot="active-sessions-section-heading"
+            data-slot="bot-tasks-overview-heading"
             className="shrink-0 text-sm font-semibold tracking-tight text-foreground"
           >
             Tasks
@@ -287,7 +287,7 @@ export function BotTasksOverview({
             type="button"
             variant="ghost"
             size="icon-sm"
-            data-slot="active-sessions-close"
+            data-slot="bot-tasks-overview-close"
             data-testid={tid.serverRailTasksClose}
             aria-label="Close tasks"
             tooltip="Close"
@@ -301,7 +301,7 @@ export function BotTasksOverview({
 
       <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
         <ScrollAreaViewport
-          data-slot="combo-card-scroll"
+          data-slot="bot-tasks-overview-scroll"
           aria-label="Bot tasks"
           className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
         >

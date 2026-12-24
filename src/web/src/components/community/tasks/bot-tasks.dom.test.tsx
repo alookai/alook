@@ -676,7 +676,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     )
     const liveHeader = await waitFor(() => {
       const el = liveView.getByTestId("community-server-rail-active-sessions-popover")
-        .querySelector<HTMLElement>('[data-slot="combo-card-header"]')
+        .querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')
       expect(el).toBeTruthy()
       return el!
     })
@@ -690,8 +690,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       <TasksRailTriggerView tasks={MULTI_BOT_TASKS} viewerUserId="owner_1" initialOpen onSelectTask={onSelect} />,
     )
     await waitFor(() => expect(tasksView.getByTestId("bot-tasks-overview")).toBeTruthy())
-    const tasksHeader = tasksView.getByTestId("bot-tasks-overview").querySelector('[data-slot="combo-card-header"]') as HTMLElement
-    const tasksTitleGroup = tasksHeader.querySelector('[data-slot="active-sessions-section-heading"]')?.parentElement as HTMLElement
+    const tasksHeader = tasksView.getByTestId("bot-tasks-overview").querySelector('[data-slot="bot-tasks-overview-header"]') as HTMLElement
+    const tasksTitleGroup = tasksHeader.querySelector('[data-slot="bot-tasks-overview-heading"]')?.parentElement as HTMLElement
     expect(tasksTitleGroup.className).toContain("items-baseline")
     expect(tasksTitleGroup.className).toContain("gap-2")
     expect(tasksView.getByTestId("community-server-rail-tasks").getAttribute("data-tasks-state")).toBe("blocked")

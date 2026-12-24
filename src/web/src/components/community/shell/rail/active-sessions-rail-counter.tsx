@@ -227,6 +227,8 @@ export function RailMeterPopover({
   total,
   initialOpen = false,
   popoverSuppressed = false,
+  closeSignal = 0,
+  onOpen,
   onPreload,
   popoverTestId,
   popoverSlot,
@@ -237,6 +239,8 @@ export function RailMeterPopover({
   total: number
   initialOpen?: boolean
   popoverSuppressed?: boolean
+  closeSignal?: number
+  onOpen?: () => void
   onPreload: () => void
   popoverTestId: string
   popoverSlot: string
@@ -247,7 +251,7 @@ export function RailMeterPopover({
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
   const { open, pinned, transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange } = useActiveSessionsMeterInteraction({
-    total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen,
+    total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen, closeSignal, onOpen,
   })
   const effectiveOpen = open && !popoverSuppressed
 
@@ -307,6 +311,8 @@ export function ActiveSessionsRailCounterView({
   initialOpen = false,
   live = false,
   popoverSuppressed = false,
+  closeSignal = 0,
+  onOpen,
   onOpenBot,
   onOpenThread,
 }: {
@@ -314,6 +320,8 @@ export function ActiveSessionsRailCounterView({
   initialOpen?: boolean
   live?: boolean
   popoverSuppressed?: boolean
+  closeSignal?: number
+  onOpen?: () => void
   onOpenBot?: (botId: string) => void
   onOpenThread?: (channelId: string) => void
 }) {
@@ -332,6 +340,8 @@ export function ActiveSessionsRailCounterView({
       total={snapshot.total}
       initialOpen={initialOpen}
       popoverSuppressed={popoverSuppressed}
+      closeSignal={closeSignal}
+      onOpen={onOpen}
       onPreload={preload}
       popoverTestId={tid.serverRailActiveSessionsPopover}
       popoverSlot="community-server-rail-active-sessions-popover"

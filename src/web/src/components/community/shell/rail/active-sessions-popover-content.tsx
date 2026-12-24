@@ -73,7 +73,7 @@ function ActiveSessionsLiveList({
   return (
     <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
       <ScrollAreaViewport
-        data-slot="combo-card-scroll"
+        data-slot="active-sessions-scroll"
         aria-label="Active sessions"
         className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
       >
@@ -277,7 +277,7 @@ function ActiveSessionsPopoverBodyView({
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <header
-        data-slot="combo-card-header"
+        data-slot="active-sessions-live-header"
         className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11"
       >
         <div className="flex min-w-0 items-baseline gap-2">

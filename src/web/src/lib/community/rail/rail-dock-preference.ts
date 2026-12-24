@@ -78,7 +78,7 @@ export function setRailDockPreference(
     patch.showCombo ?? current.showCombo,
     patch.showTasks ?? current.showTasks,
   )
-  if (current === next && memoryCache.get(key) === next) return
+  if (current === next) return
   memoryCache.set(key, next)
   if (typeof window !== "undefined") {
     try {

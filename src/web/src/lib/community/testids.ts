@@ -102,6 +102,7 @@ export const tid = {
   serverRailGentleReminderDismiss: (id: string) => `community-server-rail-gentle-reminder-dismiss-${id}`,
   serverRailGentleRemindersAction: "community-server-rail-gentle-reminders-action",
   serverRailLowerSection: "community-server-rail-lower-section",
+  serverRailLowerCustomize: "community-server-rail-lower-customize",
   serverRailStatusDock: "community-server-rail-status-dock",
   serverRailDockMenu: "community-server-rail-dock-menu",
   serverRailTasks: "community-server-rail-tasks",
