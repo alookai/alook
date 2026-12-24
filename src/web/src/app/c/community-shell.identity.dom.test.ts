@@ -6,6 +6,7 @@ import { dehydrate, QueryClient, useQueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { clearAllPersistedCaches, createIdbPersister, PERSIST_BUSTER, readPersistedAccountIdentity } from "@/lib/query-persister"
+import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -568,6 +569,27 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
     })
     expect(selfProfileCalls()).toHaveLength(2)
     expect(view.getByText("content")).toBeDefined()
+  } finally {
+    view.unmount()
+  }
+})
+
+it("exempts HTTP 426 BusinessSchemaMismatch from bootstrapFailed and retries so schema upgrades never flash Try again", async () => {
+  fixtures.fetch.mockReset().mockImplementation((path: string) => {
+    if (path === "/api/community/users/me/profile") {
+      return Promise.reject(new BusinessSchemaMismatch(27, "Schema mismatch"))
+    }
+    if (path === "/api/community/users/me/read-state") return Promise.resolve({ revision: 0, readStates: [] })
+    throw new Error(`Unexpected bootstrap endpoint: ${path}`)
+  })
+
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    expect(selfProfileCalls()).toHaveLength(1)
+    expect(view.queryByText("Try again")).toBeNull()
+    expect(view.queryByText("Could not load your profile.")).toBeNull()
   } finally {
     view.unmount()
   }

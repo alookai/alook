@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
-  type BotCloneSummary,
+  type BotCloneSummaryWithSidechat,
 } from "@alook/shared"
 import { act, fireEvent, render as renderDom, waitFor } from "@/test/react-dom-harness"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -41,7 +41,7 @@ function createOwnedBotRegistry(options: {
   botId?: string
   dmId?: string
   dmUnread?: boolean
-  clones?: BotCloneSummary[]
+  clones?: BotCloneSummaryWithSidechat[]
   persistedThreads?: Array<{
     id: string
     name: string
@@ -750,14 +750,14 @@ describe("PR #2699 R2 P1 regressions (cold-load chevron, active-DM unread, ghost
   })
 
   it("tracks concurrent pending sidechat keys independently and cancels navigation when unmounting or switching route mid-POST (P1 #18)", async () => {
-    const taskA: BotCloneSummary = {
+    const taskA: BotCloneSummaryWithSidechat = {
       id: "c_task_a",
       purpose: "Task A",
       status: "idle",
       createdAt: "2026-12-25T01:00:00.000Z",
       dmChannelId: null,
     }
-    const taskB: BotCloneSummary = {
+    const taskB: BotCloneSummaryWithSidechat = {
       id: "c_task_b",
       purpose: "Task B",
       status: "idle",

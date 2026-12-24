@@ -2,16 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   BotCloneSummarySchema,
   BotSidechatCreateRequestSchema,
+  BotSidechatRuntimeBindingSchema,
   CommunityAgentInboxPullRequestSchema,
   HostAgentCloneSnapshotSchema,
   SidechatAttachCommandSchema,
+  WS_EVENTS,
   formatCanonicalRef,
   parseRef,
+  validateCommunityWsEvent,
 } from "../index";
 import { HostCommandSchema } from "../community/cli-contract";
 
 describe("sidechat & clone summary contracts", () => {
-  it("validates BotCloneSummarySchema and HostAgentCloneSnapshotSchema with optional sidechat fields", () => {
+  it("keeps BotCloneSummarySchema strictly v26 while HostAgentCloneSnapshotSchema and community:bot.sidechat_runtime carry optional sidechat fields", () => {
     const legacySummary = {
       id: "c_0123456789abcdef",
       purpose: "Investigate prod latency",
@@ -20,16 +23,36 @@ describe("sidechat & clone summary contracts", () => {
     };
     expect(BotCloneSummarySchema.safeParse(legacySummary).success).toBe(true);
 
-    const sidechatSummary = {
-      ...legacySummary,
+    // Pre-reload v26 browsers parse BotCloneSummarySchema with z.strictObject: must NOT carry sidechat fields.
+    expect(
+      BotCloneSummarySchema.safeParse({
+        ...legacySummary,
+        dmChannelId: "ch_sidechat_1",
+        dmChannelRef: "/.dm/gus#1813/#42",
+        origin: "owner" as const,
+      }).success,
+    ).toBe(false);
+
+    const binding = {
+      cloneId: legacySummary.id,
       dmChannelId: "ch_sidechat_1",
       dmChannelRef: "/.dm/gus#1813/#42",
       origin: "owner" as const,
     };
-    expect(BotCloneSummarySchema.parse(sidechatSummary)).toEqual(sidechatSummary);
+    expect(BotSidechatRuntimeBindingSchema.parse(binding)).toEqual(binding);
     expect(
-      BotCloneSummarySchema.safeParse({ ...sidechatSummary, origin: "third_party" }).success,
+      BotSidechatRuntimeBindingSchema.safeParse({ ...binding, origin: "third_party" }).success,
     ).toBe(false);
+    expect(
+      BotSidechatRuntimeBindingSchema.safeParse({ ...binding, cloneHandle: "leak" }).success,
+    ).toBe(false);
+
+    const sidechatEvent = {
+      type: WS_EVENTS.BOT_SIDECHAT_RUNTIME,
+      mode: "snapshot" as const,
+      bots: [{ botId: "bot-1", bindings: [binding] }],
+    };
+    expect(validateCommunityWsEvent(sidechatEvent)).toEqual({ ok: true, event: sidechatEvent });
 
     const snapshot = {
       handle: "Cecilia#7971#8888",

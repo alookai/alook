@@ -1,6 +1,6 @@
 import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { RUNNING_PRESETS, type BotCloneSummary, type OwnedBotRuntimeEntry } from "@alook/shared"
+import { RUNNING_PRESETS, type BotCloneSummaryWithSidechat, type OwnedBotRuntimeEntryWithSidechat } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS } from "@/hooks/community/use-active-sessions"
@@ -138,7 +138,7 @@ vi.mock("@/components/ui/popover", async (importOriginal) => {
   }
 })
 
-function makeTask(overrides: Partial<BotCloneSummary> & { id: string; purpose: string }): BotCloneSummary {
+function makeTask(overrides: Partial<BotCloneSummaryWithSidechat> & { id: string; purpose: string }): BotCloneSummaryWithSidechat {
   return {
     status: "working",
     createdAt: "2026-12-15T12:30:00.000Z",
@@ -221,7 +221,7 @@ describe("active-sessions-model", () => {
       ["bot-owned-status-only", { id: "bot-owned-status-only", name: "StaleReplicaBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
       ["bot-stranger", { id: "bot-stranger", name: "StrangerBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
     ])
-    const botRuntimeById = new Map<string, OwnedBotRuntimeEntry>([
+    const botRuntimeById = new Map<string, OwnedBotRuntimeEntryWithSidechat>([
       ["bot-owned-working", { botId: "bot-owned-working", machineId: "m-1", online: true, state: "working", clones: [makeTask({ id: "t1", purpose: "Task A", status: "working" }), makeTask({ id: "t2", purpose: "Task Idle", status: "idle" })] }],
       ["bot-owned-idle-with-task", { botId: "bot-owned-idle-with-task", machineId: "m-1", online: true, state: "idle", clones: [makeTask({ id: "t3", purpose: "Review PR diff", status: "working" })] }],
       ["bot-owned-offline", { botId: "bot-owned-offline", machineId: "m-1", online: false, state: "offline", clones: [makeTask({ id: "t-stale-offline", purpose: "Leftover clone on offline bot", status: "working" })] }],
@@ -272,7 +272,7 @@ describe("active-sessions-model", () => {
         ["bot-zoe", { id: "bot-zoe", name: "Zoe", presence: "online" }],
         ["bot-alli", { id: "bot-alli", name: "Alli", presence: "online" }],
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntryWithSidechat>([
         ["bot-maia", {
           botId: "bot-maia",
           machineId: "m-1",
@@ -1031,7 +1031,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         ["bot-preview", { id: "bot-preview", name: "PreviewBot", presence: "online", botRuntime: "cursor" }],
         ["bot-unknown", { id: "bot-unknown", name: "MysteryBot", presence: "online" }],
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntryWithSidechat>([
         ["bot-observed", { botId: "bot-observed", machineId: "m1", online: true, state: "working", clones: [
           makeTask({ id: "task-explicit", purpose: "Task with model name", status: "working", backend: "agy", model: "claude-sonnet-4-6" }),
           makeTask({ id: "task-fallback", purpose: "Task inheriting bot label", status: "working", model: null }),
@@ -1139,7 +1139,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       profilesByUserId: new Map([
         ["bot-parent-agy", { id: "bot-parent-agy", name: "ParentBot", presence: "online" }],
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntryWithSidechat>([
         ["bot-parent-agy", {
           botId: "bot-parent-agy",
           machineId: "m-1",
@@ -1200,7 +1200,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         ["bot-alli", { id: "bot-alli", name: "Alli", presence: "online" }],
         ["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }],
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntryWithSidechat>([
         ["bot-alli", {
           botId: "bot-alli",
           machineId: "m-1",
@@ -1269,7 +1269,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         ["bot-austina", { id: "bot-austina", name: "Austina", presence: "online" }],
         ["bot-minimal", { id: "bot-minimal", name: "Minimal", presence: "online" }],
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
+      botRuntimeById: new Map<string, OwnedBotRuntimeEntryWithSidechat>([
         ["bot-cecilia", {
           botId: "bot-cecilia",
           machineId: "m-1",

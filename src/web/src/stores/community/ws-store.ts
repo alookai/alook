@@ -2,7 +2,9 @@ import type { Presence as CommunityPresence } from "@/lib/community/models/peopl
 import {
   isBotActivityActive,
   type ActiveWorkThreadSnapshot,
-  type OwnedBotRuntimeEntry,
+  type BotSidechatRuntimeBinding,
+  type BotSidechatRuntimeBot,
+  type OwnedBotRuntimeEntryWithSidechat,
 } from "@alook/shared"
 import { createStore } from "@tanstack/store"
 import type { CommunityApiError } from "@/lib/errors"
@@ -32,7 +34,10 @@ export type CommunityWsConnectionStatus = "connected" | "reconnecting" | "failed
 
 const NOOP_RECONNECT = () => undefined
 
-function areBotRuntimeEntriesEqual(prev: OwnedBotRuntimeEntry | undefined, next: OwnedBotRuntimeEntry): boolean {
+function areBotRuntimeEntriesEqual(
+  prev: OwnedBotRuntimeEntryWithSidechat | undefined,
+  next: OwnedBotRuntimeEntryWithSidechat,
+): boolean {
   if (!prev || prev.botId !== next.botId || prev.machineId !== next.machineId
     || prev.online !== next.online || prev.state !== next.state
     || prev.clones.length !== next.clones.length) return false
@@ -42,7 +47,30 @@ function areBotRuntimeEntriesEqual(prev: OwnedBotRuntimeEntry | undefined, next:
       && a.createdAt === b.createdAt && (a.workingSince ?? null) === (b.workingSince ?? null)
       && (a.backend ?? null) === (b.backend ?? null)
       && (a.model ?? null) === (b.model ?? null)
+      && (a.dmChannelId ?? null) === (b.dmChannelId ?? null)
+      && (a.dmChannelRef ?? null) === (b.dmChannelRef ?? null)
+      && (a.origin ?? null) === (b.origin ?? null)
   })
+}
+
+function mergeBotRuntimeWithSidechat(
+  entry: OwnedBotRuntimeEntryWithSidechat,
+  bindings: ReadonlyMap<string, BotSidechatRuntimeBinding> | undefined,
+): OwnedBotRuntimeEntryWithSidechat {
+  if (!bindings || bindings.size === 0 || entry.clones.length === 0) return entry
+  let touched = false
+  const clones = entry.clones.map((clone) => {
+    const binding = bindings.get(clone.id)
+    if (!binding) return clone
+    touched = true
+    return {
+      ...clone,
+      ...(binding.dmChannelId !== undefined ? { dmChannelId: binding.dmChannelId } : {}),
+      ...(binding.dmChannelRef !== undefined ? { dmChannelRef: binding.dmChannelRef } : {}),
+      ...(binding.origin !== undefined ? { origin: binding.origin } : {}),
+    }
+  })
+  return touched ? { ...entry, clones } : entry
 }
 
 function areActiveWorkThreadsEqual(prev: ActiveWorkThreadSnapshot | undefined, next: ActiveWorkThreadSnapshot): boolean {
@@ -97,7 +125,7 @@ export type CommunityWsStoreState = {
   presenceByUserId: Map<string, CommunityPresence>
   presenceRevisionsByUserId: Map<string, number>
   botActivityById: Map<string, LiveBotActivity | null>
-  botRuntimeById: Map<string, OwnedBotRuntimeEntry>
+  botRuntimeById: Map<string, OwnedBotRuntimeEntryWithSidechat>
   botRuntimeHydrated: boolean
   hasBotTasks: boolean
   activeWorkThreadsById: Map<string, ActiveWorkThreadSnapshot>
@@ -117,12 +145,17 @@ export type CommunityWsStoreState = {
   forgetPresence: (userId: string) => void
   setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => void
   applyBotRuntimeSnapshot: (
-    bots: readonly OwnedBotRuntimeEntry[],
+    bots: readonly OwnedBotRuntimeEntryWithSidechat[],
     runningWorkThreads?: readonly ActiveWorkThreadSnapshot[],
     snapshotAt?: string,
   ) => void
   applyBotRuntimeUpdate: (
-    bots: readonly OwnedBotRuntimeEntry[],
+    bots: readonly OwnedBotRuntimeEntryWithSidechat[],
+    removedBotIds?: readonly string[],
+  ) => void
+  applyBotSidechatRuntime: (
+    mode: "snapshot" | "update",
+    bots: readonly BotSidechatRuntimeBot[],
     removedBotIds?: readonly string[],
   ) => void
   setHasBotTasks: (hasBotTasks: boolean) => void
@@ -198,6 +231,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let livePresenceRevision = 0
   let liveBotActivityRevisions = new Map<string, number>()
   let liveBotActivityRevision = 0
+  let rawBotRuntimeById = new Map<string, OwnedBotRuntimeEntryWithSidechat>()
+  let botSidechatBindingsByBotId = new Map<string, Map<string, BotSidechatRuntimeBinding>>()
   let liveWorkThreadServerUpdatedAt = new Map<string, string>()
   let workThreadTombstones = new Map<string, { deleted: boolean; updatedAt: string | null }>()
   let liveSeenMessageIds = new Set<string>()
@@ -289,6 +324,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      rawBotRuntimeById = new Map()
+      botSidechatBindingsByBotId = new Map()
       liveWorkThreadServerUpdatedAt = new Map()
       workThreadTombstones = new Map()
       pendingChanged = new Map()
@@ -328,6 +365,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions.set(userId, livePresenceRevision)
       liveBotActivityRevision += 1
       liveBotActivityRevisions.set(userId, liveBotActivityRevision)
+      rawBotRuntimeById.delete(userId)
+      botSidechatBindingsByBotId.delete(userId)
       if (get().botActivityById.has(userId) || get().botRuntimeById.has(userId)) {
         const nextActivity = new Map(get().botActivityById)
         nextActivity.delete(userId)
@@ -344,7 +383,11 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
 
     applyBotRuntimeSnapshot: (bots, runningWorkThreads, snapshotAt) => {
       const state = get()
-      const nextBots = replaceMapIfChanged(state.botRuntimeById, bots, (e) => e.botId, areBotRuntimeEntriesEqual)
+      rawBotRuntimeById = new Map(bots.map((entry) => [entry.botId, entry]))
+      const mergedBots = bots.map((entry) =>
+        mergeBotRuntimeWithSidechat(entry, botSidechatBindingsByBotId.get(entry.botId)),
+      )
+      const nextBots = replaceMapIfChanged(state.botRuntimeById, mergedBots, (e) => e.botId, areBotRuntimeEntriesEqual)
       let nextThreads = { map: state.activeWorkThreadsById, changed: false }
       if (runningWorkThreads !== undefined) {
         const merged: ActiveWorkThreadSnapshot[] = []
@@ -388,12 +431,55 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
 
     applyBotRuntimeUpdate: (bots, removedBotIds) => {
       const current = get().botRuntimeById
-      let next: Map<string, OwnedBotRuntimeEntry> | null = null
+      let next: Map<string, OwnedBotRuntimeEntryWithSidechat> | null = null
       for (const botId of removedBotIds ?? []) {
+        rawBotRuntimeById.delete(botId)
+        botSidechatBindingsByBotId.delete(botId)
         if ((next ?? current).has(botId)) (next ??= new Map(current)).delete(botId)
       }
       for (const entry of bots) {
-        if (!areBotRuntimeEntriesEqual((next ?? current).get(entry.botId), entry)) (next ??= new Map(current)).set(entry.botId, entry)
+        rawBotRuntimeById.set(entry.botId, entry)
+        const merged = mergeBotRuntimeWithSidechat(entry, botSidechatBindingsByBotId.get(entry.botId))
+        if (!areBotRuntimeEntriesEqual((next ?? current).get(entry.botId), merged)) {
+          (next ??= new Map(current)).set(entry.botId, merged)
+        }
+      }
+      if (next) setState((state) => ({ ...state, botRuntimeById: next! }))
+    },
+
+    applyBotSidechatRuntime: (mode, bots, removedBotIds) => {
+      const affectedBotIds = new Set<string>()
+      if (mode === "snapshot") {
+        for (const botId of botSidechatBindingsByBotId.keys()) affectedBotIds.add(botId)
+        botSidechatBindingsByBotId = new Map()
+        for (const bot of bots) {
+          if (bot.bindings.length === 0) continue
+          botSidechatBindingsByBotId.set(bot.botId, new Map(bot.bindings.map((b) => [b.cloneId, b])))
+          affectedBotIds.add(bot.botId)
+        }
+      } else {
+        for (const botId of removedBotIds ?? []) {
+          if (botSidechatBindingsByBotId.delete(botId)) affectedBotIds.add(botId)
+        }
+        for (const bot of bots) {
+          affectedBotIds.add(bot.botId)
+          if (bot.bindings.length === 0) {
+            botSidechatBindingsByBotId.delete(bot.botId)
+          } else {
+            botSidechatBindingsByBotId.set(bot.botId, new Map(bot.bindings.map((b) => [b.cloneId, b])))
+          }
+        }
+      }
+      if (affectedBotIds.size === 0) return
+      const current = get().botRuntimeById
+      let next: Map<string, OwnedBotRuntimeEntryWithSidechat> | null = null
+      for (const botId of affectedBotIds) {
+        const raw = rawBotRuntimeById.get(botId)
+        if (!raw) continue
+        const merged = mergeBotRuntimeWithSidechat(raw, botSidechatBindingsByBotId.get(botId))
+        if (!areBotRuntimeEntriesEqual((next ?? current).get(botId), merged)) {
+          (next ??= new Map(current)).set(botId, merged)
+        }
       }
       if (next) setState((state) => ({ ...state, botRuntimeById: next! }))
     },
@@ -652,6 +738,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      rawBotRuntimeById = new Map()
+      botSidechatBindingsByBotId = new Map()
       liveWorkThreadServerUpdatedAt = new Map()
       workThreadTombstones = new Map()
       liveSeenMessageIds = new Set()

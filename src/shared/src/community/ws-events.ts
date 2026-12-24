@@ -511,11 +511,29 @@ export const BotCloneSummarySchema = z.strictObject({
   workingSince: z.string().min(1).max(64).nullable().optional(),
   backend: z.string().min(1).max(64).nullable().optional(),
   model: z.string().min(1).max(128).nullable().optional(),
+})
+export type BotCloneSummary = z.infer<typeof BotCloneSummarySchema>
+
+export const BotSidechatRuntimeBindingSchema = z.strictObject({
+  cloneId: string,
   dmChannelId: z.string().min(1).max(128).nullable().optional(),
   dmChannelRef: z.string().min(1).max(256).nullable().optional(),
   origin: z.enum(["bot", "owner"]).optional(),
 })
-export type BotCloneSummary = z.infer<typeof BotCloneSummarySchema>
+export type BotSidechatRuntimeBinding = z.infer<typeof BotSidechatRuntimeBindingSchema>
+
+export const BotCloneSummaryWithSidechatSchema = BotCloneSummarySchema.extend({
+  dmChannelId: z.string().min(1).max(128).nullable().optional(),
+  dmChannelRef: z.string().min(1).max(256).nullable().optional(),
+  origin: z.enum(["bot", "owner"]).optional(),
+})
+export type BotCloneSummaryWithSidechat = z.infer<typeof BotCloneSummaryWithSidechatSchema>
+
+export const BotSidechatRuntimeBotSchema = z.strictObject({
+  botId: string,
+  bindings: z.array(BotSidechatRuntimeBindingSchema).max(32),
+})
+export type BotSidechatRuntimeBot = z.infer<typeof BotSidechatRuntimeBotSchema>
 
 export const OwnedBotRuntimeStateSchema = z.enum(["offline", "idle", "working"])
 export type OwnedBotRuntimeState = z.infer<typeof OwnedBotRuntimeStateSchema>
@@ -527,7 +545,15 @@ export const OwnedBotRuntimeEntrySchema = z.strictObject({
   state: OwnedBotRuntimeStateSchema,
   clones: z.array(BotCloneSummarySchema).max(32),
 })
+export const OwnedBotRuntimeEntryWithSidechatSchema = z.strictObject({
+  botId: string,
+  machineId: string,
+  online: z.boolean(),
+  state: OwnedBotRuntimeStateSchema,
+  clones: z.array(BotCloneSummaryWithSidechatSchema).max(32),
+})
 export type OwnedBotRuntimeEntry = z.infer<typeof OwnedBotRuntimeEntrySchema>
+export type OwnedBotRuntimeEntryWithSidechat = z.infer<typeof OwnedBotRuntimeEntryWithSidechatSchema>
 
 const activeWorkThreadSnapshotSchema = z.strictObject({
   channelId: string,
@@ -549,6 +575,13 @@ const communityBotRuntimeSnapshotSchema = z.strictObject({
 const communityBotRuntimeUpdateSchema = z.strictObject({
   type: z.literal("community:bot.runtime_update"),
   bots: z.array(OwnedBotRuntimeEntrySchema).max(64),
+  removedBotIds: z.array(string).max(64).optional(),
+})
+
+const communityBotSidechatRuntimeSchema = z.strictObject({
+  type: z.literal("community:bot.sidechat_runtime"),
+  mode: z.enum(["snapshot", "update"]),
+  bots: z.array(BotSidechatRuntimeBotSchema).max(64),
   removedBotIds: z.array(string).max(64).optional(),
 })
 
@@ -619,6 +652,7 @@ const commonCommunityEventSchemas = [
   communityBotAuditEventSchema,
   communityBotRuntimeSnapshotSchema,
   communityBotRuntimeUpdateSchema,
+  communityBotSidechatRuntimeSchema,
   communityScheduleChangedSchema,
   communityPageStateUpdatedSchema,
 ] as const
@@ -708,6 +742,7 @@ export type CommunityMachineAccounts = Extract<CommunityWsEvent, { type: "commun
 export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "community:bot.audit_event" }>
 export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "community:bot.runtime_snapshot" }>
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
+export type CommunityBotSidechatRuntime = Extract<CommunityWsEvent, { type: "community:bot.sidechat_runtime" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
 export type CommunityScheduleChanged = Extract<CommunityWsEvent, { type: "community:schedule.changed" }>
 
@@ -795,6 +830,7 @@ export const WS_EVENTS = {
   BOT_AUDIT_EVENT: "community:bot.audit_event",
   BOT_RUNTIME_SNAPSHOT: "community:bot.runtime_snapshot",
   BOT_RUNTIME_UPDATE: "community:bot.runtime_update",
+  BOT_SIDECHAT_RUNTIME: "community:bot.sidechat_runtime",
   SCHEDULE_CHANGED: "community:schedule.changed",
   PAGE_STATE_UPDATED: "community:page.state_updated",
 } as const satisfies Record<string, CommunityWsEvent["type"]>

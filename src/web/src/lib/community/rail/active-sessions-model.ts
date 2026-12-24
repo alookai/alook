@@ -1,7 +1,7 @@
 import {
   currentModelObservation,
-  type BotCloneSummary,
-  type OwnedBotRuntimeEntry,
+  type BotCloneSummaryWithSidechat,
+  type OwnedBotRuntimeEntryWithSidechat,
   type ReasoningEffort,
   type StoredModelObservation,
 } from "@alook/shared"
@@ -32,7 +32,7 @@ export type ActiveSessionsSnapshot = {
     isWorking: boolean
     modelProvider?: string | null
     modelLabel?: string | null
-    tasks: BotCloneSummary[]
+    tasks: BotCloneSummaryWithSidechat[]
   }>
 }
 
@@ -86,13 +86,13 @@ export function resolveOwnedBotSessionModelMeta(
   return resolveModelMeta(observedModel ?? bot?.modelName ?? null, botRuntime)
 }
 
-const countWorkingTasks = (tasks: readonly BotCloneSummary[]): number =>
+const countWorkingTasks = (tasks: readonly BotCloneSummaryWithSidechat[]): number =>
   tasks.reduce((sum, task) => sum + Number(task.status === "working"), 0)
 
 export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
-  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntryWithSidechat>
 }): ActiveSessionsSnapshot {
   let total = 0
   const botGroups: ActiveSessionsSnapshot["botGroups"] = []

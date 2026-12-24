@@ -1,4 +1,4 @@
-import type { BotCloneSummary, BotSidechatCreateRequest } from "@alook/shared"
+import type { BotCloneSummaryWithSidechat, BotSidechatCreateRequest } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 
 export type BotSidechatCreateResponse = {
@@ -51,7 +51,7 @@ export async function createBotSidechat(
 }
 
 export function botSidechatItemFromLiveTask(
-  task: BotCloneSummary,
+  task: BotCloneSummaryWithSidechat,
   unreadChannelIds?: ReadonlySet<string>,
   thread?: PersistedSidechatThread,
 ): BotSidechatItem {
@@ -82,7 +82,7 @@ export function mergeBotSidechats({
   persistedThreads,
   unreadChannelIds,
 }: {
-  liveTasks: readonly BotCloneSummary[]
+  liveTasks: readonly BotCloneSummaryWithSidechat[]
   persistedThreads: readonly PersistedSidechatThread[]
   unreadChannelIds?: ReadonlySet<string>
 }): BotSidechatItem[] {
@@ -95,7 +95,7 @@ export function mergeBotSidechats({
   }
 
   // Deduplicate live tasks that reference the same materialized channelId (working wins).
-  const dedupedLiveTasks: BotCloneSummary[] = []
+  const dedupedLiveTasks: BotCloneSummaryWithSidechat[] = []
   const indexByChannelId = new Map<string, number>()
   for (const task of liveTasks) {
     const channelId = task.dmChannelId?.trim() || null

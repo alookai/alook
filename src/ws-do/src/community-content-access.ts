@@ -64,6 +64,7 @@ export const communityContentAccessKinds = {
   "community:bot.audit_event": "control",
   "community:bot.runtime_snapshot": "control",
   "community:bot.runtime_update": "control",
+  "community:bot.sidechat_runtime": "control",
   "community:schedule.changed": "control",
   "community:channel_pin.changed": "control",
   "community:page.state_updated": "control",

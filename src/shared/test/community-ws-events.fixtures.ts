@@ -430,6 +430,24 @@ export const communityWsEventFixtures = {
       },
     ],
   },
+  "community:bot.sidechat_runtime": {
+    type: "community:bot.sidechat_runtime",
+    mode: "update",
+    bots: [
+      {
+        botId: "bot-1",
+        bindings: [
+          {
+            cloneId: "c_0123456789abcdef",
+            dmChannelId: "ch-sidechat-1",
+            dmChannelRef: "/.dm/owner#0001/#2",
+            origin: "bot",
+          },
+        ],
+      },
+    ],
+    removedBotIds: ["bot-2"],
+  },
   "community:schedule.changed": {
     type: "community:schedule.changed",
     eventId: "sch_1",
@@ -505,6 +523,7 @@ export const requiredFixturePaths = {
   "community:bot.audit_event": ["payload"],
   "community:bot.runtime_snapshot": ["bots"],
   "community:bot.runtime_update": ["bots"],
+  "community:bot.sidechat_runtime": ["bots"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>

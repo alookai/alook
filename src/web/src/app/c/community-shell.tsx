@@ -5,6 +5,7 @@ import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@
 import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { apiFetch } from "@/lib/api/client"
+import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { isAbortError } from "@/lib/errors"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -172,15 +173,22 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     },
     enabled: onlineAccount && registry?.accountId === viewerId,
     networkMode: "always",
-    retry: (failureCount, error) => failureCount < 1 && !isAbortError(error) && !(error instanceof DOMException && error.name === "TimeoutError"),
+    retry: (failureCount, error) =>
+      failureCount < 1
+      && !isAbortError(error)
+      && !(error instanceof BusinessSchemaMismatch)
+      && !(error instanceof DOMException && error.name === "TimeoutError"),
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
+  const schemaUpgradePending = selfProfileError instanceof BusinessSchemaMismatch
   const stalled = useBootGateTimeout(
-    !runtimeBoot.blocking && !selfReady && !projection.isError && !isError,
+    !runtimeBoot.blocking && !selfReady && !projection.isError && !isError && !schemaUpgradePending,
     SELF_PROFILE_BOOT_STALL_TIMEOUT_MS,
     stallRetry,
   )
-  const bootstrapFailed = projection.isError || isError || fetchStatus === "paused" || stalled
+  const bootstrapFailed =
+    !schemaUpgradePending
+    && (projection.isError || isError || fetchStatus === "paused" || stalled)
   const bootstrapContext = {
     error: selfProfileError,
     endpoint: "/api/community/users/me/profile",

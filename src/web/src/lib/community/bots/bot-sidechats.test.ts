@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
-  type BotCloneSummary,
+  type BotCloneSummaryWithSidechat,
 } from "@alook/shared"
 import {
   botSidechatItemFromLiveTask,
@@ -13,8 +13,8 @@ import {
 const liveTask = (
   id: string,
   purpose: string,
-  overrides: Partial<BotCloneSummary> = {},
-): BotCloneSummary => ({
+  overrides: Partial<BotCloneSummaryWithSidechat> = {},
+): BotCloneSummaryWithSidechat => ({
   id,
   purpose,
   status: "working",

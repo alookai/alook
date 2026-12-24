@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalS
 import { QueryClientContext } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { createStore } from "@tanstack/store"
-import type { BotCloneSummary, OwnedBotRuntimeEntry } from "@alook/shared"
+import type { BotCloneSummaryWithSidechat, OwnedBotRuntimeEntryWithSidechat } from "@alook/shared"
 import {
   useCanonicalCommunityProfile,
   useOptionalCommunityDbRegistry,
@@ -15,13 +15,13 @@ import { resolveOwnedBotSessionModelMeta } from "@/lib/community/rail/active-ses
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { communityKeys } from "@/lib/query-keys"
 
-const EMPTY_BOT_CLONES: readonly BotCloneSummary[] = Object.freeze([])
+const EMPTY_BOT_CLONES: readonly BotCloneSummaryWithSidechat[] = Object.freeze([])
 
 const absentRuntimeStore = createStore({
-  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+  botRuntimeById: new Map<string, OwnedBotRuntimeEntryWithSidechat>(),
 })
 
-export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
+export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummaryWithSidechat[] {
   const registry = useOptionalCommunityDbRegistry()
   return useSelector(
     botId ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore,
@@ -39,7 +39,7 @@ export function useBotWorkingBadgeState(
   statusLabel: string
   ownedByViewer: boolean
   activeTaskCount: number
-  tasks: readonly BotCloneSummary[]
+  tasks: readonly BotCloneSummaryWithSidechat[]
   botRuntime: string | null
 } {
   const registry = useOptionalCommunityDbRegistry()

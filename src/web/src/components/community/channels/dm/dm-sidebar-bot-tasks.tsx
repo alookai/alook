@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import type { BotCloneSummary } from "@alook/shared"
+import type { BotCloneSummaryWithSidechat } from "@alook/shared"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import {
   botSidechatItemFromLiveTask,
@@ -46,7 +46,7 @@ export function DmSidebarBotTasksFolder({
   className,
 }: {
   botId: string
-  tasks?: readonly BotCloneSummary[]
+  tasks?: readonly BotCloneSummaryWithSidechat[]
   sidechats?: readonly BotSidechatItem[]
   expanded: boolean
   defaultShowAll?: boolean

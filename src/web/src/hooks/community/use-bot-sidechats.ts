@@ -3,7 +3,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import type { BotCloneSummary } from "@alook/shared"
+import type { BotCloneSummaryWithSidechat } from "@alook/shared"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import {
@@ -70,7 +70,7 @@ export function useBotSidechats({
   enabled,
 }: {
   dmChannelId: string | null
-  liveTasks: readonly BotCloneSummary[]
+  liveTasks: readonly BotCloneSummaryWithSidechat[]
   enabled: boolean
 }): {
   sidechats: BotSidechatItem[]

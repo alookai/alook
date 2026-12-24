@@ -1,12 +1,16 @@
 import {
   BUSINESS_SCHEMA_VERSION,
-  OwnedBotRuntimeEntrySchema,
+  OwnedBotRuntimeEntryWithSidechatSchema,
   WS_EVENTS,
   encodeCommunityBrowserEvent,
   isValidCommunityUserTarget,
   type BotCloneSummary,
+  type BotCloneSummaryWithSidechat,
+  type BotSidechatRuntimeBinding,
+  type BotSidechatRuntimeBot,
   type CommunityBotRuntimeUpdate,
   type OwnedBotRuntimeEntry,
+  type OwnedBotRuntimeEntryWithSidechat,
   type OwnedBotRuntimeState,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
@@ -23,23 +27,110 @@ const VALID_RUNTIME_STATES = new Set<OwnedBotRuntimeState>(["offline", "idle", "
 type SocketSnapshotState = { seq: number; lastResyncAt: number; inFlight: boolean }
 const socketSnapshotStates = new WeakMap<WebSocket, SocketSnapshotState>()
 
+export type StoredBotCloneSummary = BotCloneSummaryWithSidechat
+type StoredOwnedBotRuntimeEntry = OwnedBotRuntimeEntryWithSidechat
+
+function stripCloneSidechatFields(clone: StoredBotCloneSummary): BotCloneSummary {
+  return {
+    id: clone.id,
+    purpose: clone.purpose,
+    status: clone.status,
+    createdAt: clone.createdAt,
+    ...(clone.workingSince !== undefined ? { workingSince: clone.workingSince } : {}),
+    ...(clone.backend !== undefined ? { backend: clone.backend } : {}),
+    ...(clone.model !== undefined ? { model: clone.model } : {}),
+  }
+}
+
+function toWireRuntimeEntry(entry: StoredOwnedBotRuntimeEntry): OwnedBotRuntimeEntry {
+  return {
+    botId: entry.botId,
+    machineId: entry.machineId,
+    online: entry.online,
+    state: entry.state,
+    clones: entry.clones.map(stripCloneSidechatFields),
+  }
+}
+
+function extractSidechatBindings(entry: StoredOwnedBotRuntimeEntry): BotSidechatRuntimeBinding[] {
+  const bindings: BotSidechatRuntimeBinding[] = []
+  for (const clone of entry.clones) {
+    if (
+      clone.dmChannelId === undefined
+      && clone.dmChannelRef === undefined
+      && clone.origin === undefined
+    ) {
+      continue
+    }
+    bindings.push({
+      cloneId: clone.id,
+      ...(clone.dmChannelId !== undefined ? { dmChannelId: clone.dmChannelId } : {}),
+      ...(clone.dmChannelRef !== undefined ? { dmChannelRef: clone.dmChannelRef } : {}),
+      ...(clone.origin !== undefined ? { origin: clone.origin } : {}),
+    })
+  }
+  return bindings
+}
+
+function encodeSidechatRuntimeFrames(
+  mode: "snapshot" | "update",
+  bots: readonly BotSidechatRuntimeBot[],
+  removedBotIds: readonly string[],
+): string[] {
+  const encoded = encodeCommunityBrowserEvent({
+    type: WS_EVENTS.BOT_SIDECHAT_RUNTIME,
+    mode,
+    bots: bots.map((bot) => ({ botId: bot.botId, bindings: [...bot.bindings] })),
+    ...(removedBotIds.length > 0 ? { removedBotIds: [...removedBotIds] } : {}),
+  })
+  if (encoded.ok) return [encoded.body]
+  if (encoded.reason !== "oversized") return []
+  const bodies: string[] = []
+  if (mode === "snapshot") {
+    const emptySnap = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_SIDECHAT_RUNTIME,
+      mode: "snapshot",
+      bots: [],
+    })
+    if (!emptySnap.ok) return []
+    bodies.push(emptySnap.body)
+  } else if (removedBotIds.length > 0) {
+    const rm = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_SIDECHAT_RUNTIME,
+      mode: "update",
+      bots: [],
+      removedBotIds: [...removedBotIds],
+    })
+    if (rm.ok) bodies.push(rm.body)
+  }
+  for (const bot of bots) {
+    const single = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_SIDECHAT_RUNTIME,
+      mode: "update",
+      bots: [{ botId: bot.botId, bindings: [...bot.bindings] }],
+    })
+    if (single.ok) bodies.push(single.body)
+  }
+  return bodies
+}
+
 export type OwnedBotRuntimeStoreState = {
   hydrated: boolean
   hydratePromise: Promise<void> | null
-  byBotId: Map<string, OwnedBotRuntimeEntry>
+  byBotId: Map<string, StoredOwnedBotRuntimeEntry>
 }
 
 export type OwnedBotRuntimeMutation =
-  | { op: "replace_machine"; machineId: string; bots: ReadonlyArray<{ botId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[]; preserveExistingClones?: boolean; preserveOnlineState?: boolean }> }
+  | { op: "replace_machine"; machineId: string; bots: ReadonlyArray<{ botId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly StoredBotCloneSummary[]; preserveExistingClones?: boolean; preserveOnlineState?: boolean }> }
   | { op: "offline_machine"; machineId: string; removeEntries?: boolean }
-  | { op: "upsert_bot"; botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly BotCloneSummary[] }
+  | { op: "upsert_bot"; botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones?: readonly StoredBotCloneSummary[] }
   | { op: "remove_bot"; botId: string }
 
 export function createOwnedBotRuntimeState(): OwnedBotRuntimeStoreState {
   return { hydrated: false, hydratePromise: null, byBotId: new Map() }
 }
 
-function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBotRuntimeEntry): boolean {
+function areEntriesEqual(left: StoredOwnedBotRuntimeEntry | undefined, right: StoredOwnedBotRuntimeEntry): boolean {
   if (!left || left.botId !== right.botId || left.machineId !== right.machineId
     || left.online !== right.online || left.state !== right.state
     || left.clones.length !== right.clones.length) return false
@@ -57,8 +148,8 @@ function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBot
 }
 
 function normalizeEntry(input: {
-  botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones: readonly BotCloneSummary[]
-}): OwnedBotRuntimeEntry {
+  botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones: readonly StoredBotCloneSummary[]
+}): StoredOwnedBotRuntimeEntry {
   const online = input.online && input.state !== "offline"
   return {
     botId: input.botId,
@@ -81,7 +172,7 @@ async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntim
         if (stored && typeof stored === "object" && !Array.isArray(stored)) {
           for (const [botId, rawEntry] of Object.entries(stored)) {
             if (!botId || state.byBotId.has(botId)) continue
-            const parsed = OwnedBotRuntimeEntrySchema.safeParse(rawEntry)
+            const parsed = OwnedBotRuntimeEntryWithSidechatSchema.safeParse(rawEntry)
             if (parsed.success && parsed.data.botId === botId) {
               setBoundedMapEntry(state.byBotId, botId, parsed.data, MAX_OWNED_BOT_RUNTIME_ENTRIES)
             }
@@ -152,31 +243,46 @@ function sendBodiesToUserSockets(
 function broadcastRuntimeUpdate(
   context: WsDurableContext,
   targetUserId: string,
-  bots: readonly OwnedBotRuntimeEntry[],
+  bots: readonly StoredOwnedBotRuntimeEntry[],
   removedBotIds: readonly string[],
   unverifiedSockets?: ReadonlySet<WebSocket>,
 ): number {
   if (bots.length === 0 && removedBotIds.length === 0) return 0
+  const wireBots = bots.map(toWireRuntimeEntry)
+  const runtimeBodies: string[] = []
   const encoded = encodeCommunityBrowserEvent({
     type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-    bots: bots.map((entry) => ({ ...entry, clones: [...entry.clones] })),
+    bots: wireBots,
     ...(removedBotIds.length > 0 ? { removedBotIds: [...removedBotIds] } : {}),
   })
-  if (encoded.ok) return sendBodiesToUserSockets(context, targetUserId, [encoded.body], unverifiedSockets)
-  if (encoded.reason === "oversized" && (bots.length > 1 || (bots.length > 0 && removedBotIds.length > 0))) {
-    const bodies: string[] = []
+  if (encoded.ok) {
+    runtimeBodies.push(encoded.body)
+  } else if (encoded.reason === "oversized" && (wireBots.length > 1 || (wireBots.length > 0 && removedBotIds.length > 0))) {
     if (removedBotIds.length > 0) {
       const rm = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [...removedBotIds] })
-      if (rm.ok) bodies.push(rm.body)
+      if (rm.ok) runtimeBodies.push(rm.body)
     }
-    for (const entry of bots) {
-      const single = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [{ ...entry, clones: [...entry.clones] }] })
-      if (single.ok) bodies.push(single.body)
+    for (const entry of wireBots) {
+      const single = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
+      if (single.ok) runtimeBodies.push(single.body)
     }
-    if (bodies.length > 0) return sendBodiesToUserSockets(context, targetUserId, bodies, unverifiedSockets)
+  } else {
+    context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
+    return 0
   }
-  context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
-  return 0
+  if (runtimeBodies.length === 0) return 0
+
+  const sidechatBots: BotSidechatRuntimeBot[] = bots.map((entry) => ({
+    botId: entry.botId,
+    bindings: extractSidechatBindings(entry),
+  }))
+  const sidechatBodies = encodeSidechatRuntimeFrames("update", sidechatBots, removedBotIds)
+  return sendBodiesToUserSockets(
+    context,
+    targetUserId,
+    [...runtimeBodies, ...sidechatBodies],
+    unverifiedSockets,
+  )
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -228,9 +334,9 @@ async function applyMutation(
   if (!runtimeState) return { ok: true, sent: 0, changed: false }
 
   const byBotId = runtimeState.byBotId
-  const changedBots: OwnedBotRuntimeEntry[] = []
+  const changedBots: StoredOwnedBotRuntimeEntry[] = []
   const removedBotIds: string[] = []
-  const writeIfChanged = (nextEntry: OwnedBotRuntimeEntry) => {
+  const writeIfChanged = (nextEntry: StoredOwnedBotRuntimeEntry) => {
     if (areEntriesEqual(byBotId.get(nextEntry.botId), nextEntry)) return
     setBoundedMapEntry(byBotId, nextEntry.botId, nextEntry, MAX_OWNED_BOT_RUNTIME_ENTRIES)
     changedBots.push(nextEntry)
@@ -390,29 +496,43 @@ export async function sendOwnedBotRuntimeSnapshot(
     const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
     if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== userId) return
 
-    const bots: OwnedBotRuntimeEntry[] = runtimeState
+    const storedBots: StoredOwnedBotRuntimeEntry[] = runtimeState
       ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
       : []
-    const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, snapshotAt })
+    const wireBots = storedBots.map(toWireRuntimeEntry)
+    const sidechatBots: BotSidechatRuntimeBot[] = storedBots
+      .map((entry) => ({ botId: entry.botId, bindings: extractSidechatBindings(entry) }))
+      .filter((bot) => bot.bindings.length > 0)
+    const sidechatBodies = encodeSidechatRuntimeFrames("snapshot", sidechatBots, [])
+    const sendSidechatBodies = () => {
+      for (const body of sidechatBodies) {
+        try { ws.send(body) } catch { return false }
+      }
+      return true
+    }
+
+    const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: wireBots, snapshotAt })
     if (encoded.ok) {
       try { ws.send(encoded.body) } catch { return }
-      await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
+      if (!sendSidechatBodies()) return
+      await sendBotTasksSyncHint(context, ws, userId, wireBots, socketState, mySeq, nowMs, snapshotAt)
       return
     }
-    if (encoded.reason === "oversized" && bots.length > 0) {
+    if (encoded.reason === "oversized" && wireBots.length > 0) {
       const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], snapshotAt })
       if (emptySnap.ok) {
         try { ws.send(emptySnap.body) } catch { return }
-        for (const entry of bots) {
+        for (const entry of wireBots) {
           const update = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
           if (!update.ok) continue
           try { ws.send(update.body) } catch { break }
         }
-        await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
+        if (!sendSidechatBodies()) return
+        await sendBotTasksSyncHint(context, ws, userId, wireBots, socketState, mySeq, nowMs, snapshotAt)
         return
       }
     }
-    context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.reason, botCount: bots.length })
+    context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.reason, botCount: wireBots.length })
   } finally {
     if (socketState.seq === mySeq) socketState.inFlight = false
   }

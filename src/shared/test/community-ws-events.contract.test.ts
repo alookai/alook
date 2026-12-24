@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 62-event inventory", () => {
-    expect(names).toHaveLength(62)
+  it("locks the exact 63-event inventory", () => {
+    expect(names).toHaveLength(63)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -336,16 +336,17 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Contract rule: any breaking wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
 // Purely additive standalone events (e.g. community:machine.update_status, community:machine_accounts
-// including additive reactive-only pool enum members devin/opencode gated behind accounts-v1-reactive)
-// require WS-DO to deploy before daemon so 5-pool validation and capability gating are live first;
-// pre-reload v25/v26 browser tabs harmlessly drop 5-pool events until reload, and purely additive
+// including additive reactive-only pool enum members devin/opencode gated behind accounts-v1-reactive,
+// and community:bot.sidechat_runtime carrying optional clone sidechat bindings separately from v26
+// strict BotCloneSummarySchema) require WS-DO to deploy before consumers rely on them;
+// pre-reload v25/v26 browser tabs harmlessly drop unknown standalone events until reload, and purely additive
 // optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived},
 // m.authorRole) are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
 // Removing retired zero-producer events (community:work.stream, community:work_thread.updated) after all
 // WS-DO/API emitters were retired in N3 is similarly rolling-safe without bumping v26.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 27,
-  fingerprint: "005203430053683a9062506a49474a56c7dd319a2fe85a5614ca3fb29d372c36",
+  version: 26,
+  fingerprint: "fe3aa7a8dee38ad8b022903b36ce1126e30d0ba39350917b6805e025e3ab0eb4",
 } as const
 
 function assertCommunityWsContractLock(

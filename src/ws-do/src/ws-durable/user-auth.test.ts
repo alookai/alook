@@ -1283,6 +1283,12 @@ describe("current socket frame version admission", () => {
       bots: [{ botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] }],
       removedBotIds: ["bot_ghost"],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{ botId: "bot_1", bindings: [] }],
+      removedBotIds: ["bot_ghost"],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
 
     // offline_machine marks m_1 offline without touching m_2; bot.runtime_resync replies with atomic snapshot
@@ -1291,6 +1297,11 @@ describe("current socket frame version admission", () => {
     expect(readSentFrames(ws1)).toEqual([{
       type: "community:bot.runtime_update",
       bots: [{ botId: "bot_1", machineId: "m_1", online: false, state: "offline", clones: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{ botId: "bot_1", bindings: [] }],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
 
@@ -1305,6 +1316,11 @@ describe("current socket frame version admission", () => {
         { botId: "bot_1", machineId: "m_1", online: false, state: "offline", clones: [] },
       ],
       snapshotAt: expect.any(String),
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "snapshot",
+      bots: [],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }, {
       type: "community:bot_task.update",
@@ -1336,11 +1352,36 @@ describe("current socket frame version admission", () => {
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend })).resolves.toEqual({ sent: 1, changed: true })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend })).resolves.toEqual({ sent: 0, changed: false })
     const withSidechat = [{ ...withBackend[0]!, dmChannelId: "ch_sc_1", dmChannelRef: "/.dm/owner#0001/#2", origin: "owner" as const }]
+    ws.send.mockClear()
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withSidechat })).resolves.toEqual({ sent: 1, changed: true })
+    // Verify runtime_update strips sidechat fields (v26 strict) while companion sidechat_runtime carries them
+    expect(readSentFrames(ws)).toEqual([{
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{
+        botId: "bot_1",
+        bindings: [{ cloneId: withBackend[0]!.id, dmChannelId: "ch_sc_1", dmChannelRef: "/.dm/owner#0001/#2", origin: "owner" }],
+      }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withSidechat })).resolves.toEqual({ sent: 0, changed: false })
+    ws.send.mockClear()
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 1, changed: true })
+    expect(readSentFrames(ws)).toEqual([{
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{ botId: "bot_1", bindings: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 0, changed: false })
-    expect(ws.send).toHaveBeenCalledTimes(4)
   })
 
   it("preserveOnlineState on replace_machine keeps online idle bots idle and working bots working while still clearing stale working bots and handling cold reconnect", async () => {
@@ -1375,6 +1416,11 @@ describe("current socket frame version admission", () => {
       type: "community:bot.runtime_update",
       bots: [{ botId: "bot_stale", machineId: "m_1", online: true, state: "idle", clones: [] }],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{ botId: "bot_stale", bindings: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
 
     // Second identical resend emits 0 updates (bot_idle stays idle, bot_work stays working with clone).
@@ -1406,6 +1452,15 @@ describe("current socket frame version admission", () => {
       bots: [
         { botId: "bot_idle", machineId: "m_1", online: true, state: "idle", clones: [] },
         { botId: "bot_work", machineId: "m_1", online: true, state: "working", clones: [] },
+      ],
+      removedBotIds: ["bot_stale"],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [
+        { botId: "bot_idle", bindings: [] },
+        { botId: "bot_work", bindings: [] },
       ],
       removedBotIds: ["bot_stale"],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
@@ -1458,6 +1513,11 @@ describe("current socket frame version admission", () => {
       type: "community:bot.runtime_update",
       bots: [{ botId: "bot_sc", machineId: "m_1", online: true, state: "idle", clones: [] }],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{ botId: "bot_sc", bindings: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
 
     // Re-populate clone, then go offline and reconnect -> clears stale clones even if preserveExistingClones were true.
@@ -1469,6 +1529,42 @@ describe("current socket frame version admission", () => {
       state: "idle",
       clones: [sidechatClone],
     })
+    // Verify resync snapshot emits strictly v26 runtime_snapshot (no sidechat fields) + companion sidechat_runtime snapshot
+    ws.send.mockClear()
+    await sendWsJson(durable, ws, { type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION })
+    await flushAsyncWork()
+    const resyncFrames = readSentFrames(ws)
+    expect(resyncFrames).toEqual([{
+      type: "community:bot.runtime_snapshot",
+      bots: [{
+        botId: "bot_sc",
+        machineId: "m_1",
+        online: true,
+        state: "idle",
+        clones: [{
+          id: sidechatClone.id,
+          purpose: sidechatClone.purpose,
+          status: sidechatClone.status,
+          createdAt: sidechatClone.createdAt,
+        }],
+      }],
+      snapshotAt: expect.any(String),
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "snapshot",
+      bots: [{
+        botId: "bot_sc",
+        bindings: [{
+          cloneId: sidechatClone.id,
+          dmChannelId: "ch_sc_1",
+          dmChannelRef: "/.dm/gus#1813/#7",
+          origin: "owner",
+        }],
+      }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
+
     await postJson({ op: "offline_machine", machineId: "m_1" })
     ws.send.mockClear()
     await expect(postJson({
@@ -1481,6 +1577,11 @@ describe("current socket frame version admission", () => {
     expect(readSentFrames(ws)).toEqual([{
       type: "community:bot.runtime_update",
       bots: [{ botId: "bot_sc", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot.sidechat_runtime",
+      mode: "update",
+      bots: [{ botId: "bot_sc", bindings: [] }],
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
   })
@@ -1619,7 +1720,10 @@ describe("current socket frame version admission", () => {
     const strangerWs = createAuthUserSocket("u_stranger", { sessionId: "s2" })
     getWebSockets.mockReturnValue([ownerWs, strangerWs])
     expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_priv", machineId: "m_1", online: true, state: "working", clones: [] })).status).toBe(200)
-    expect(ownerWs.send).toHaveBeenCalledTimes(1)
+    expect(readSentFrames(ownerWs).map((f) => f.type)).toEqual([
+      "community:bot.runtime_update",
+      "community:bot.sidechat_runtime",
+    ])
     expect(strangerWs.send).not.toHaveBeenCalled()
 
     // 4. Per-socket resync throttle/coalescing + monotonic seq drop + auth.ok exempt from cooldown
@@ -1692,7 +1796,10 @@ describe("current socket frame version admission", () => {
     expect(revokedWs.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
     expect(revokedWs.send).not.toHaveBeenCalled()
     expect(transientWs.send).not.toHaveBeenCalled()
-    expect(validWs.send).toHaveBeenCalledTimes(1)
+    expect(readSentFrames(validWs).map((f) => f.type)).toEqual([
+      "community:bot.runtime_update",
+      "community:bot.sidechat_runtime",
+    ])
   })
 
   it("single-flights expired session refreshes across multiple tabs and concurrent fetches sharing a sessionId", async () => {

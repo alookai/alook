@@ -18,6 +18,7 @@ import {
   type CommunityBotAuditEvent,
   type CommunityBotRuntimeSnapshot,
   type CommunityBotRuntimeUpdate,
+  type CommunityBotSidechatRuntime,
   type CommunityBotTaskUpdate,
   type CommunityMachineCreated,
   type CommunityMachineQuotaUpdated,
@@ -136,6 +137,10 @@ export function handleBotRuntimeUpdate(event: CommunityBotRuntimeUpdate, { query
   if (event.removedBotIds?.length) {
     void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   }
+}
+
+export function handleBotSidechatRuntime(event: CommunityBotSidechatRuntime, { queryClient }: PresenceMachineEventContext) {
+  getCommunityRuntime(queryClient).ws.actions.applyBotSidechatRuntime(event.mode, event.bots, event.removedBotIds)
 }
 
 export function handleBotTaskUpdate(event: CommunityBotTaskUpdate, { queryClient }: PresenceMachineEventContext) {

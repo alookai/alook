@@ -286,6 +286,88 @@ describe("useCommunityWsStore", () => {
       unsub.unsubscribe()
     }
   })
+
+  it("merges community:bot.sidechat_runtime across both arrival orders, binding-only updates, clearing, removedBotIds, resync, and reset", () => {
+    activate()
+    const clone1 = {
+      id: "c_0123456789abcdef",
+      purpose: "Sidechat task",
+      status: "working" as const,
+      createdAt: "2026-12-25T00:00:00.000Z",
+    }
+    const baseBot = {
+      botId: "bot_1",
+      machineId: "m_1",
+      online: true,
+      state: "working" as const,
+      clones: [clone1],
+    }
+
+    // Order A: runtime_snapshot arrives BEFORE sidechat_runtime(mode:"snapshot")
+    nativeStore.actions.applyBotRuntimeSnapshot([baseBot])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]?.dmChannelId).toBeUndefined()
+
+    nativeStore.actions.applyBotSidechatRuntime("snapshot", [{
+      botId: "bot_1",
+      bindings: [{ cloneId: clone1.id, dmChannelId: "ch_sc_1", dmChannelRef: "/.dm/gus#1813/#7", origin: "owner" }],
+    }])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]).toMatchObject({
+      id: clone1.id,
+      dmChannelId: "ch_sc_1",
+      dmChannelRef: "/.dm/gus#1813/#7",
+      origin: "owner",
+    })
+
+    // Duplicate identical sidechat_runtime update is a strict referential no-op
+    const beforeDup = nativeStore.get().botRuntimeById
+    nativeStore.actions.applyBotSidechatRuntime("update", [{
+      botId: "bot_1",
+      bindings: [{ cloneId: clone1.id, dmChannelId: "ch_sc_1", dmChannelRef: "/.dm/gus#1813/#7", origin: "owner" }],
+    }])
+    expect(nativeStore.get().botRuntimeById).toBe(beforeDup)
+
+    // Binding-only update mutates dmChannelId cleanly
+    nativeStore.actions.applyBotSidechatRuntime("update", [{
+      botId: "bot_1",
+      bindings: [{ cloneId: clone1.id, dmChannelId: "ch_sc_2", dmChannelRef: "/.dm/gus#1813/#8", origin: "bot" }],
+    }])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]).toMatchObject({
+      dmChannelId: "ch_sc_2",
+      dmChannelRef: "/.dm/gus#1813/#8",
+      origin: "bot",
+    })
+
+    // Clearing bindings (bindings: []) strips sidechat fields from projected clone
+    nativeStore.actions.applyBotSidechatRuntime("update", [{ botId: "bot_1", bindings: [] }])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]?.dmChannelId).toBeUndefined()
+
+    // Order B: sidechat_runtime(mode:"snapshot") arrives BEFORE runtime_snapshot
+    nativeStore.actions.reset()
+    activate()
+    nativeStore.actions.applyBotSidechatRuntime("snapshot", [{
+      botId: "bot_1",
+      bindings: [{ cloneId: clone1.id, dmChannelId: "ch_early", dmChannelRef: "/.dm/gus#1813/#10", origin: "owner" }],
+    }])
+    nativeStore.actions.applyBotRuntimeSnapshot([baseBot])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]).toMatchObject({
+      dmChannelId: "ch_early",
+      dmChannelRef: "/.dm/gus#1813/#10",
+      origin: "owner",
+    })
+
+    // Resync with empty sidechat_runtime snapshot clears stale bindings
+    nativeStore.actions.applyBotSidechatRuntime("snapshot", [])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]?.dmChannelId).toBeUndefined()
+
+    // removedBotIds on runtime_update prunes bindings so re-adding bot later does not resurrect stale binding
+    nativeStore.actions.applyBotSidechatRuntime("update", [{
+      botId: "bot_1",
+      bindings: [{ cloneId: clone1.id, dmChannelId: "ch_stale", dmChannelRef: "/.dm/gus#1813/#11", origin: "bot" }],
+    }])
+    nativeStore.actions.applyBotRuntimeUpdate([], ["bot_1"])
+    nativeStore.actions.applyBotRuntimeUpdate([baseBot])
+    expect(nativeStore.get().botRuntimeById.get("bot_1")?.clones[0]?.dmChannelId).toBeUndefined()
+  })
 })
 
 describe("current scoped denial facts",()=>{

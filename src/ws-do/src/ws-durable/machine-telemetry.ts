@@ -1,10 +1,10 @@
-import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type ProviderQuotaSnapshot } from "@alook/shared"
+import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type ProviderQuotaSnapshot } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { flushDaemonAnalyticsEvents, readMachineSocketAnalyticsDefaults } from "./analytics"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
-import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
+import { notifyUserOwnedBotRuntime, type StoredBotCloneSummary } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import {
@@ -37,7 +37,7 @@ async function opaqueCloneId(agentId: string, handle: string): Promise<string> {
 async function sanitizeCloneSnapshots(
   agentId: string,
   clones: readonly HostAgentCloneSnapshot[],
-): Promise<BotCloneSummary[]> {
+): Promise<StoredBotCloneSummary[]> {
   return Promise.all(
     clones.map(async (clone) => ({
       id: await opaqueCloneId(agentId, clone.handle),

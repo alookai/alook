@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
-import type { OwnedBotRuntimeEntry } from "@alook/shared"
+import type { OwnedBotRuntimeEntryWithSidechat } from "@alook/shared"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
 import {
@@ -18,7 +18,7 @@ const EMPTY_BOTS: readonly OwnedBotSessionInput[] = Object.freeze([])
 export const ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS = 1_500
 
 const absentRuntimeStore = createStore<{
-  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntryWithSidechat>
   botRuntimeHydrated: boolean
   profileAccountEpoch: number
 }>({

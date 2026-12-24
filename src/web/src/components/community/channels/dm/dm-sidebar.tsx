@@ -28,7 +28,7 @@ import {
   useDmAttentionScopes,
   useRouteChannelProjection,
 } from "@/lib/community-db/projections"
-import type { BotCloneSummary } from "@alook/shared"
+import type { BotCloneSummaryWithSidechat } from "@alook/shared"
 import type { BotSidechatItem } from "@/lib/community/bots/bot-sidechats"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -79,7 +79,7 @@ function DmSidebarBotSidechatsPanel({
 }: {
   dmChannelId: string
   botId: string
-  liveTasks: readonly BotCloneSummary[]
+  liveTasks: readonly BotCloneSummaryWithSidechat[]
   botRuntime: string | null
   activeSidechatId: string | null
   openSidechat: (botId: string, item: BotSidechatItem) => Promise<void>
