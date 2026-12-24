@@ -12,7 +12,7 @@ import { CommunityPreviewNavigation } from "@/components/community/shell/communi
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
-import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
+import { RailLowerMenuView, RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
@@ -36,13 +36,14 @@ import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
 import { buildActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
 import { applyMessageReaction } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import type { InboxPinnedDm, Marked, Mention } from "@/lib/community/models/inbox"
 import {
   buildDemoUnreadServers, DEMO_ACTIVE_BOT_RUNTIMES, DEMO_ACTIVE_OWNED_BOTS, DEMO_CHANNELS, DEMO_DMS,
-  DEMO_MENTIONS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_UNREADS,
+  DEMO_MENTIONS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_TASKS, DEMO_UNREADS,
 } from "./landing-interactive-shell-data"
 import { LandingBotLog } from "./landing-bot-log"
 import { LandingShellBotAnnotation } from "./landing-shell-bot-annotation"
@@ -114,6 +115,8 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const [threadMessages, setThreadMessages] = useState<Record<string, Msg[]>>({})
   const [annotationDismissed, setAnnotationDismissed] = useState(false)
   const [annotationRemoved, setAnnotationRemoved] = useState(false)
+  const [showRailBots, setShowRailBots] = useState(true)
+  const [showRailTasks, setShowRailTasks] = useState(true)
   const fileUrls = useRef<string[]>([])
   useEffect(() => () => { fileUrls.current.forEach((url) => URL.revokeObjectURL(url)) }, [])
   const dismissAnnotation = useCallback(() => setAnnotationDismissed(true), [])
@@ -184,6 +187,9 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   }
 
   const openUnread = (targetServer: string, id: string) => { setServerId(targetServer); setHomePage(null); pickConversation(id); setUnread((items) => ({ ...items, [id]: 0 })); setPresentVersion((value) => value + 1); setExtension("none") }
+  const selectTask = (task: BotTask) => {
+    if (task.serverId) openUnread(task.serverId, task.channelId)
+  }
   const unreadMentions = (id: string) => unread[id] > 0 ? messages[id].slice(-unread[id]).filter((message) => DEMO_MENTIONS[id]?.includes(message.id)) : []
   const unreadServers = buildDemoUnreadServers(unread, messages)
   const mentions: Mention[] = unreadServers.flatMap((item) => item.channels.flatMap((room) => unreadMentions(room.channelId).map((m) => ({ id: room.channelId, server: item.serverName, serverId: item.serverId, channel: room.channelName, channelId: room.channelId, m }))))
@@ -272,7 +278,27 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]}
       view={homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
       bottomInset={userBarClearancePx}
-      footer={<ActiveSessionsRailCounterView snapshot={activeSessionsSnapshot} onOpenBot={messagePerson} />}
+      renderLowerSection={(content) => (
+        <RailLowerMenuView
+          showCombo={showRailBots}
+          showTasks={showRailTasks}
+          onToggleCombo={setShowRailBots}
+          onToggleTasks={setShowRailTasks}
+        >
+          {content}
+        </RailLowerMenuView>
+      )}
+      footer={(
+        <RailStatusDockView
+          snapshot={activeSessionsSnapshot}
+          tasks={DEMO_TASKS}
+          showCombo={showRailBots}
+          showTasks={showRailTasks}
+          viewerUserId="demo-gus"
+          onOpenBot={messagePerson}
+          onSelectTask={selectTask}
+        />
+      )}
       onHome={() => { showHome("friends"); setSurface("list") }} onServerNavigate={pickServer} />}
     sidebar={sidebar}
     main={<div className="flex min-h-0 flex-1 flex-col bg-background">{homePage && homePage !== "dm" ? <WorkspaceHome page={homePage} onBack={() => setSurface("list")} onDm={messagePerson} onOpenProfile={openProfile} onMachines={() => showHome("machines")} /> : conversationView}</div>}

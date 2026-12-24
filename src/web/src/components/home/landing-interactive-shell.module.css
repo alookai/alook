@@ -9,14 +9,18 @@
 
 .workspaceSkeleton { position: absolute; inset: 0; container-type: inline-size; background: var(--background); }
 .skeletonLayout { display: flex; width: 100%; height: 100%; font-size: 14px; }
-.skeletonRail { display: flex; flex-direction: column; align-items: center; gap: 16px; flex: 0 0 56px; padding-block: 16px; background: var(--app-frame); }
-.skeletonSidebar { display: flex; flex-direction: column; flex: 0 0 240px; min-width: 0; background: var(--sidebar); border-right: 1px solid var(--border); }
+.skeletonRail { display: flex; flex-direction: column; align-items: center; justify-content: space-between; flex: 0 0 56px; padding: 16px 0 68px; background: var(--app-frame); }
+.skeletonRailTop { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.skeletonRailDock { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.skeletonRailDivider { width: 20px; height: 1px; margin-bottom: 2px; background: color-mix(in oklab, var(--border) 60%, transparent); }
+.skeletonSidebar { display: flex; flex-direction: column; flex: 0 0 317px; min-width: 0; background: var(--sidebar); border-right: 1px solid var(--border); }
 .skeletonHeader { display: flex; align-items: center; gap: 8px; flex: 0 0 48px; padding-inline: 16px; border-bottom: 1px solid var(--border); }
 .skeletonChannels { padding: 24px 16px; }
 .skeletonChannel { display: flex; align-items: center; gap: 8px; height: 36px; }
-.skeletonUser { position: absolute; bottom: 0; left: 0; width: 296px; padding: 0 8px 12px; }
+.skeletonUser { position: absolute; bottom: 0; left: 0; width: 375px; padding: 0 8px 12px; }
 .skeletonUserInner { display: flex; align-items: center; gap: 10px; height: 48px; padding-inline: 8px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--muted); }
 .skeletonUserActions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.skeletonUserInbox { width: 80px; height: 34px; flex-shrink: 0; }
 .skeletonUserTarget { display: grid; flex-shrink: 0; place-items: center; width: 34px; height: 34px; }
 .skeletonUserVisual { width: 34px; height: 34px; }
 .skeletonChat { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -25,11 +29,13 @@
 .skeletonMessageText { flex: 1; min-width: 0; }
 .skeletonComposer { padding: 0 16px 12px; }
 @container (max-width: 639px) {
+  .skeletonRail { padding-bottom: 76px; }
   .skeletonSidebar { flex: 1; border-right: 0; }
   .skeletonChat { display: none; }
   .skeletonUser { width: 100%; padding-inline: 12px; }
   .skeletonUserInner { height: 56px; padding-inline: 10px 6px; }
   .skeletonUserActions { gap: 4px; }
+  .skeletonUserInbox { width: 88px; height: 36px; }
   .skeletonUserTarget { width: 36px; height: 36px; }
   .skeletonUserActions .skeletonUserTarget { width: 44px; height: 44px; }
   .skeletonUserVisual { width: 36px; height: 36px; }

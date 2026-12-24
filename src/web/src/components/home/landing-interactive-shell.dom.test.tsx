@@ -2,6 +2,7 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { ReactNode } from "react"
 import type { UnreadServer } from "@/lib/community/models/inbox"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
 import LandingInteractiveShell from "./landing-interactive-shell"
 import {
@@ -159,12 +160,16 @@ describe("interactive landing workspace", () => {
     expect(screen.getByText(DEMO_MESSAGES["demo-design-review"].at(-1)!.content!)).toBeVisible()
   })
 
-  it("renders the bottom-left dot-matrix active sessions counter and jumps to active bots", async () => {
+  it("renders the bottom-left dot-matrix Bots and Tasks rail dock, jumps to active bots and tasks, and suppresses preview telemetry", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
     const user = setupUser()
     render(<LandingInteractiveShell />)
     const counter = screen.getByTestId("community-server-rail-active-sessions")
     expect(counter).toHaveAttribute("aria-label", "3 running")
     expect(counter).toHaveAttribute("data-heat-tier", "warm")
+
+    const tasksTrigger = screen.getByTestId("community-server-rail-tasks")
+    expect(tasksTrigger).toHaveAttribute("data-tasks-state", "blocked-by-you")
 
     await user.click(counter)
     expect(await screen.findByTestId("community-server-rail-active-sessions-popover")).toBeVisible()
@@ -172,6 +177,16 @@ describe("interactive landing workspace", () => {
     await user.click(botRow)
     expect(screen.queryByTestId("community-server-rail-active-sessions-popover")).toBeNull()
     expect(screen.getByText(DEMO_MESSAGES["demo-dm-alli"]!.at(-1)!.content!)).toBeVisible()
+
+    await user.click(tasksTrigger)
+    expect(await screen.findByTestId("community-server-rail-tasks-popover")).toBeVisible()
+    expect(await screen.findByText("Blocked by you")).toBeVisible()
+    await user.click(screen.getByTestId("overview-group-toggle-hold"))
+    expect(screen.getByText("Held by")).toBeVisible()
+    await user.click(screen.getByTestId("overview-task-row-demo-task-coffee-pins"))
+    expect(screen.queryByTestId("community-server-rail-tasks-popover")).toBeNull()
+    expect(screen.getByText(DEMO_MESSAGES["demo-coffee-map"]!.at(-1)!.content!)).toBeVisible()
+    expect(trackSpy).not.toHaveBeenCalled()
   })
 
   it("toggles the user profile cleanly without a legacy running-bots card", async () => {

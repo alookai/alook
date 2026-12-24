@@ -18,6 +18,11 @@ const SHELL_SURFACES = [
     inboxComponent: "InboxPopover",
   },
   {
+    name: "landing motion showcase (LandingShellMotion)",
+    file: path.join(SRC_ROOT, "components/home/landing-shell-motion.tsx"),
+    inboxComponent: "InboxPopover",
+  },
+  {
     name: "/brand-visual showcase (AppComponents)",
     file: path.join(SRC_ROOT, "app/brand-visual/app-components.tsx"),
     inboxComponent: "InboxPopover",
@@ -73,20 +78,18 @@ function getJsxBooleanPropValue(attrs: ts.JsxAttributes, name: string): boolean 
 
 describe("shell chrome synchronization contract", () => {
   for (const surface of SHELL_SURFACES) {
-    it(`keeps ${surface.name} synced with ServerRail ActiveSessions counter, InboxDockTrigger, and InboxPopover`, () => {
+    it(`keeps ${surface.name} synced with ServerRail RailStatusDock (Bots + Tasks), InboxDockTrigger, and InboxPopover`, () => {
       const sf = parseTsx(surface.file)
       const imports = collectImportedIdentifiers(sf)
 
       const rails = collectJsxByName(sf, "ServerRail")
       expect(rails.length, `${surface.name} must render <ServerRail>`).toBeGreaterThan(0)
       for (const rail of rails) {
-        expect(hasJsxProp(rail, "footer"), `${surface.name} <ServerRail> is missing footer (ActiveSessions counter)`).toBe(true)
+        expect(hasJsxProp(rail, "footer"), `${surface.name} <ServerRail> is missing footer (RailStatusDock)`).toBe(true)
       }
       expect(
-        imports.has("RailStatusDock")
-        || imports.has("ActiveSessionsRailCounter")
-        || imports.has("ActiveSessionsRailCounterView"),
-        `${surface.name} must mount RailStatusDock, ActiveSessionsRailCounter, or ActiveSessionsRailCounterView`,
+        imports.has("RailStatusDock") || imports.has("RailStatusDockView"),
+        `${surface.name} must mount RailStatusDock or RailStatusDockView`,
       ).toBe(true)
 
       const userBars = collectJsxByName(sf, "UserBar")

@@ -6,7 +6,14 @@ export function LandingWorkspaceSkeleton() {
   return <div className={styles.workspaceSkeleton} role="status" aria-label="Loading Alook workspace">
     <SkeletonGroup className={styles.skeletonLayout} aria-hidden="true">
       <div className={styles.skeletonRail}>
-        {[0, 1, 2].map((i) => <Skeleton key={i} className="size-9 rounded-xl" />)}
+        <div className={styles.skeletonRailTop}>
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="size-9 rounded-xl" />)}
+        </div>
+        <div className={styles.skeletonRailDock}>
+          <span className={styles.skeletonRailDivider} />
+          <Skeleton className="h-7 w-7 rounded-lg" />
+          <Skeleton className="h-7 w-7 rounded-lg" />
+        </div>
       </div>
       <div className={styles.skeletonSidebar}>
         <div className={styles.skeletonHeader}><Skeleton className="h-4 w-28" /></div>
@@ -19,7 +26,7 @@ export function LandingWorkspaceSkeleton() {
         <div className={styles.skeletonUserTarget}><Skeleton className={`${styles.skeletonUserVisual} rounded-full bg-background/60`} /></div>
         <Skeleton className="h-3 min-w-0 flex-1 bg-background/60" />
         <div className={styles.skeletonUserActions}>
-          <div className={styles.skeletonUserTarget}><Skeleton className={`${styles.skeletonUserVisual} rounded-lg bg-background/60`} /></div>
+          <Skeleton className={`${styles.skeletonUserInbox} rounded-lg bg-background/60`} />
           <div className={styles.skeletonUserTarget}><Skeleton className={`${styles.skeletonUserVisual} rounded-lg bg-background/60`} /></div>
         </div>
       </div></div>

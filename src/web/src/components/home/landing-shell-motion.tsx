@@ -21,7 +21,10 @@ import { Input } from "@/components/ui/input"
 import { AppSurface } from "@/components/ui/app-surface"
 import { SheetBody, SheetFooter, SheetHeader } from "@/components/ui/sheet"
 import { Shell } from "@/components/community/shell/shell"
+import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
+import { RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
+import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
@@ -57,89 +60,23 @@ import {
   type LandingScene, type LandingRoom,
   type SceneSnapshot,
 } from "./landing-shell-motion-timeline"
+import {
+  MOTION_CHANNELS as CHANNELS,
+  MOTION_CONTINUITY_CHANNELS as CONTINUITY_CHANNELS,
+  MOTION_DMS as DMS,
+  MOTION_OVERVIEW_SERVERS as OVERVIEW_SERVERS,
+  MOTION_RAIL_SNAPSHOT,
+  MOTION_RAIL_TASKS,
+  MOTION_SERVERS as SERVERS,
+  MOTION_SPACE_CHANNELS as SPACE_CHANNELS,
+  MOTION_SPACE_SERVERS as SPACE_SERVERS,
+} from "./landing-shell-motion-data"
 import styles from "./landing-shell-motion.module.css"
 import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { useLandingMotionPlayback } from "./use-landing-motion-playback"
 
 const LazyLandingTier1Scene = dynamic(() => import("./landing-tier1-scenes"), { ssr: false })
-
-const SERVERS: NavigationServer[] = [
-  { id: "gus", name: "Gus", initial: "G", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
-]
-
-const SPACE_SERVERS: NavigationServer[] = [
-  { id: "work", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
-  { id: "life", name: "Home", initial: "H", active: false, unread: false, mentions: 0, isOwner: true, icon: null },
-  { id: "play", name: "Game Night", initial: "G", active: false, unread: false, mentions: 0, isOwner: true, icon: null },
-]
-
-const OVERVIEW_SERVERS: NavigationServer[] = [
-  ...SERVERS,
-  ...SPACE_SERVERS.map((server) => ({ ...server, active: false })),
-]
-
-const CHANNELS: Category[] = [
-  {
-    id: "cat_public",
-    name: "Public",
-    channels: [
-      { id: "general", name: "general", active: true, unread: false, type: "text" },
-    ],
-  },
-  {
-    id: "cat_private",
-    name: "Private",
-    private: true,
-    channels: [
-      { id: "launch", name: "launch-room", active: false, unread: false, type: "text" },
-    ],
-  },
-]
-
-const SPACE_CHANNELS: Record<LandingRoom, Category[]> = {
-  work: [
-    { id: "cat_work_public", name: "Public", channels: [{ id: "work-general", name: "general", active: true, unread: false, type: "text" }, { id: "work-design", name: "design-review", active: false, unread: false, type: "text" }] },
-    { id: "cat_work_private", name: "Private", private: true, channels: [{ id: "work-launch", name: "launch-room", active: false, unread: false, type: "text" }, { id: "work-release", name: "release-notes", active: false, unread: false, type: "text" }] },
-  ],
-  life: [
-    { id: "cat_life_public", name: "Public", channels: [{ id: "life-kitchen", name: "kitchen", active: true, unread: false, type: "text" }, { id: "life-photos", name: "photos", active: false, unread: false, type: "text" }] },
-    { id: "cat_life_private", name: "Private", private: true, channels: [{ id: "life-plans", name: "family-plans", active: false, unread: false, type: "text" }, { id: "life-travel", name: "travel", active: false, unread: false, type: "text" }] },
-  ],
-  play: [
-    { id: "cat_play_public", name: "Public", channels: [{ id: "play-lobby", name: "lobby", active: true, unread: false, type: "text" }, { id: "play-clips", name: "clips", active: false, unread: false, type: "text" }] },
-    { id: "cat_play_private", name: "Private", private: true, channels: [{ id: "play-party", name: "party-chat", active: false, unread: false, type: "text" }, { id: "play-strategy", name: "strategy", active: false, unread: false, type: "text" }] },
-  ],
-}
-
-const CONTINUITY_CHANNELS: Record<LandingRoom, Category[]> = {
-  work: [
-    {
-      id: "cat_continuity_work",
-      name: "Public",
-      channels: [
-        { id: "continuity-frontend-design", name: "frontend-design", active: true, unread: false, type: "text" },
-        { id: "continuity-launch", name: "launch", active: false, unread: false, type: "text" },
-      ],
-    },
-  ],
-  life: [
-    {
-      id: "cat_continuity_life",
-      name: "Private",
-      private: true,
-      channels: [
-        { id: "continuity-family", name: "family", active: true, unread: false, type: "text" },
-        { id: "continuity-travel", name: "travel", active: false, unread: false, type: "text" },
-      ],
-    },
-  ],
-  play: SPACE_CHANNELS.play,
-}
-
-const DMS: DM[] = [
-  { id: "dm-alli", userId: "alli", name: "Alli", discriminator: "8145", avatar: "avatar:beam:alli", avatarVersion: 0, status: "online", preview: "Available" },
-]
 
 function chatMsg(
   id: string,
@@ -416,9 +353,11 @@ function LandingPreviewProvider({ children }: { children: ReactNode }) {
 
   return (
     <CommunityPreviewProfileOwner profiles={LANDING_PREVIEW_PROFILES}>
-      <QueryClientProvider client={queryClient}>
-        <CommunityDbProvider registry={registry}>{children}</CommunityDbProvider>
-      </QueryClientProvider>
+      <CommunityPreviewNavigation value={true}>
+        <QueryClientProvider client={queryClient}>
+          <CommunityDbProvider registry={registry}>{children}</CommunityDbProvider>
+        </QueryClientProvider>
+      </CommunityPreviewNavigation>
     </CommunityPreviewProfileOwner>
   )
 }
@@ -810,6 +749,7 @@ function PrototypeUserBar({
         <div className={styles.inboxSurface}>
           <InboxPopover
             surface="extension"
+            showHeaderTitle={false}
             unreads={unreads}
             unreadDms={[]}
             mentions={[]}
@@ -839,9 +779,17 @@ function PrototypeUserBar({
         breakpoint="desktop"
         user={{ id: "gus", name: "Gus", avatar: userAvatar ?? LANDING_HUMAN_AVATARS.gus, runningBotCount: 1 }}
         onEditProfile={() => {}}
-        inbox={scene === "continuity" || scene === "server" || scene === "machine" || scene === "automation" || scene === "schedules" || scene === "chat-apps" ? <span /> : undefined}
-        hasUnread={hasUnread}
-        inboxOpen={false}
+        inboxBar={(
+          <InboxDockTrigger
+            breakpoint="desktop"
+            hasUnread={hasUnread}
+            unreadCount={hasUnread ? unreads.length : 0}
+            todoCount={0}
+            open={inboxOpen}
+          />
+        )}
+        hasUnread={false}
+        inboxOpen={inboxOpen}
         onInboxOpenChange={() => {}}
       />
     </div>
@@ -884,6 +832,15 @@ function PrototypeServerRail({
         activeServerId={activeServerId}
         view={serverView ? "server" : "dm"}
         bottomInset={COMMUNITY_USER_BAR_DESKTOP_HEIGHT}
+        footer={(
+          <RailStatusDockView
+            snapshot={MOTION_RAIL_SNAPSHOT}
+            tasks={MOTION_RAIL_TASKS}
+            showCombo
+            showTasks
+            viewerUserId="gus"
+          />
+        )}
         onHome={() => {}}
         onServer={() => {}}
         onServerNavigate={() => {}}

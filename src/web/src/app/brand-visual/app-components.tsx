@@ -12,7 +12,7 @@ import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
-import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
+import { RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { Message } from "@/components/community/messages/message"
@@ -24,7 +24,7 @@ import { InboxMessagePreview } from "@/components/community/shell/inbox/inbox-me
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import {
   buildDemoUnreadServers, DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS,
-  DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS,
+  DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_TASKS,
 } from "@/components/home/landing-interactive-shell-data"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { MemberList } from "@/components/community/members/member-list"
@@ -329,7 +329,15 @@ export function AppComponents() {
           <div className={s.railHost}>
             <ServerRail servers={DEMO_SERVERS} folders={[]} activeServerId={railView === "server" ? server : ""} view={railView}
               bottomInset={0}
-              footer={<ActiveSessionsRailCounterView snapshot={DEMO_ACTIVE_SESSIONS_SNAPSHOT} />}
+              footer={(
+                <RailStatusDockView
+                  snapshot={DEMO_ACTIVE_SESSIONS_SNAPSHOT}
+                  tasks={DEMO_TASKS}
+                  showCombo
+                  showTasks
+                  viewerUserId="demo-gus"
+                />
+              )}
               onHome={() => setRailView("dm")} onServer={() => setRailView("server")}
               onServerNavigate={(id: string) => { setServer(id); setRailView("server") }} />
           </div>
@@ -432,14 +440,11 @@ export function AppComponents() {
                   onReplyChannel={async (channelId) => {
                     setInboxReadIds((prev) => new Set([...prev, channelId]))
                   }}
-                  onRespondWorkInput={async (channelId) => {
-                    setInboxReadIds((prev) => new Set([...prev, channelId]))
-                  }}
                   onMarkChannelRead={async (channelId) => {
                     setInboxReadIds((prev) => new Set([...prev, channelId]))
                   }}
                   onMarkAllRead={() => {
-                    setInboxReadIds(new Set(["demo-dm-alli", "demo-general", "demo-design-review", "demo-wt-onboarding"]))
+                    setInboxReadIds(new Set(["demo-dm-alli", "demo-general", "demo-design-review"]))
                   }}
                   onUnmark={(messageId) => {
                     setInboxUnmarkedIds((prev) => new Set([...prev, messageId]))
@@ -448,7 +453,7 @@ export function AppComponents() {
               </div>
             ) : null}
             <UserBar breakpoint="desktop" user={{ id: "demo-gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus, runningBotCount: 2 }} onEditProfile={noop}
-              inboxBar={<InboxDockTrigger breakpoint="desktop" hasUnread={inboxReadIds.size < 4} unreadCount={Math.max(0, 4 - inboxReadIds.size)} todoCount={inboxReadIds.has("demo-wt-onboarding") ? 0 : 1} open={inboxOpen} onOpenChange={setInboxOpen} />}
+              inboxBar={<InboxDockTrigger breakpoint="desktop" hasUnread={inboxReadIds.size < 3} unreadCount={Math.max(0, 3 - inboxReadIds.size)} todoCount={0} open={inboxOpen} onOpenChange={setInboxOpen} />}
               hasUnread={false} inboxOpen={inboxOpen} onInboxOpenChange={setInboxOpen} />
           </div>
         </Specimen>
