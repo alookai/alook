@@ -61,9 +61,9 @@ export function createCountingSqliteD1(openDbs: Array<InstanceType<typeof Databa
     },
     prepare(sql: string) {
       let values: SQLInputValue[] = []
+      const stmt = sqlite.prepare(sql)
       const runSelect = (arrays: boolean) => {
         queries.push({ sql, bindings: [...values] })
-        const stmt = sqlite.prepare(sql)
         stmt.setReturnArrays(arrays)
         return stmt.all(...values)
       }
@@ -80,7 +80,7 @@ export function createCountingSqliteD1(openDbs: Array<InstanceType<typeof Databa
         },
         async run() {
           queries.push({ sql, bindings: [...values] })
-          return { success: true, meta: sqlite.prepare(sql).run(...values) }
+          return { success: true, meta: stmt.run(...values) }
         },
       }
       return prepared

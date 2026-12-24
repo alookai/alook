@@ -1,5 +1,5 @@
 import { WS_EVENTS } from "@alook/shared"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
   cleanupHarness,
@@ -18,7 +18,7 @@ import {
 } from "./test-harness"
 import { broadcastWakeTyping } from "./machine-control"
 import { sendPresenceSnapshot } from "./presence-typing"
-import { broadcastBotStatusUpdate, filterPresenceSnapshotBots } from "./ws-actor-egress"
+import { broadcastBotStatusUpdate, broadcastBotStatusUpdates, filterPresenceSnapshotBots } from "./ws-actor-egress"
 
 function createMachineDo() {
   const ctx = createDO()
@@ -42,7 +42,11 @@ function makeWsDoContext(durable: ReturnType<typeof createDO>["durable"], env: R
   } as never
 }
 
-function spyWsDoDispatches(env: ReturnType<typeof createDO>["env"], forwardToOriginal = false) {
+function spyWsDoDispatches(
+  env: ReturnType<typeof createDO>["env"],
+  forwardToOriginal = false,
+  onFetch?: (req: Request, body: string) => Response | undefined,
+) {
   const dispatches: Array<{ doName: string; url: string; body: string }> = []
   const origIdFromName = env.WS_DO.idFromName
   const origGet = env.WS_DO.get
@@ -59,6 +63,8 @@ function spyWsDoDispatches(env: ReturnType<typeof createDO>["env"], forwardToOri
         const body = await req.clone().text().catch(() => "")
         dispatches.push({ doName: String(id), url: req.url, body })
         if (body) sentPayloads.push(JSON.parse(body) as Record<string, unknown>)
+        const custom = onFetch?.(req, body)
+        if (custom) return custom
         return stub ? stub.fetch(req) : new Response(JSON.stringify({ sent: 1 }), { status: 200 })
       },
     }
@@ -350,5 +356,101 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     })
     expect(server.scopeUserIds).toEqual(["bot_visible", "bot_hidden"])
     expect(server.botStatuses.map((s) => s.userId)).toEqual(["bot_visible", "bot_hidden"])
+  })
+
+  it("batches multi-bot broadcastBotStatusUpdates per visible server (with 400 fallback) and per direct peer while preserving hideMyBots", async () => {
+    const { durable, env } = createDO()
+    mockListVisibleServerIdsForBot.mockImplementation(async (_db, botId) => {
+      if (botId === "bot_1") return ["srv_open", "srv_only1"]
+      if (botId === "bot_2") return ["srv_open"]
+      return [] // bot_3 is hidden on all servers
+    })
+    mockGetFriendUserIds.mockImplementation(async (_db, botId) => {
+      if (botId === "bot_1") return ["friend_shared", "owner_u"]
+      if (botId === "bot_2") return ["friend_shared", "owner_u"]
+      return []
+    })
+
+    const spy = spyWsDoDispatches(env)
+    await broadcastBotStatusUpdates(makeWsDoContext(durable, env), [
+      { botUserId: "bot_1", status: { statusEmoji: null, statusText: null }, ownerUserId: "owner_u" },
+      { botUserId: "bot_2", status: { statusEmoji: null, statusText: null }, ownerUserId: "owner_u" },
+      { botUserId: "bot_3", status: { statusEmoji: null, statusText: null }, ownerUserId: "owner_u" },
+    ])
+    spy.restore()
+
+    // srv_open gets 1 batched /room/server-broadcast with bot_1 + bot_2; srv_only1 gets 1 single payload for bot_1; hidden servers get 0
+    const openServerCalls = spy.dispatches.filter((d) => d.doName === "room:server:srv_open")
+    expect(openServerCalls).toHaveLength(1)
+    expect(JSON.parse(openServerCalls[0]!.body)).toEqual({
+      events: [
+        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_1", statusEmoji: null, statusText: null },
+        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_2", statusEmoji: null, statusText: null },
+      ],
+    })
+    const only1ServerCalls = spy.dispatches.filter((d) => d.doName === "room:server:srv_only1")
+    expect(only1ServerCalls).toHaveLength(1)
+    expect(JSON.parse(only1ServerCalls[0]!.body)).toEqual({
+      userId: "bot_1",
+      event: { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_1", statusEmoji: null, statusText: null },
+    })
+
+    // owner_u gets 1 /community-broadcast-batch for all 3 bots (including hidden bot_3); friend_shared gets 1 batch for bot_1 + bot_2 only
+    const ownerCalls = spy.dispatches.filter((d) => d.doName === "user:owner_u")
+    expect(ownerCalls).toHaveLength(1)
+    expect(ownerCalls[0]!.url).toBe("http://internal/community-broadcast-batch")
+    expect((JSON.parse(ownerCalls[0]!.body) as { events: Array<{ userId: string }> }).events.map((e) => e.userId)).toEqual([
+      "bot_1",
+      "bot_2",
+      "bot_3",
+    ])
+    const friendCalls = spy.dispatches.filter((d) => d.doName === "user:friend_shared")
+    expect(friendCalls).toHaveLength(1)
+    expect(friendCalls[0]!.url).toBe("http://internal/community-broadcast-batch")
+    expect((JSON.parse(friendCalls[0]!.body) as { events: Array<{ userId: string }> }).events.map((e) => e.userId)).toEqual([
+      "bot_1",
+      "bot_2",
+    ])
+
+    // Rolling-upgrade fallback: if old Room DO rejects { events } with 400, falls back to per-bot { userId, event }
+    const fallbackSpy = spyWsDoDispatches(env, false, (req, body) => {
+      if (req.url.endsWith("/room/server-broadcast") && body.includes('"events"')) {
+        return new Response(JSON.stringify({ error: "invalid server broadcast payload" }), { status: 400 })
+      }
+      return undefined
+    })
+    await broadcastBotStatusUpdates(makeWsDoContext(durable, env), [
+      { botUserId: "bot_1", status: { statusEmoji: "⚡", statusText: "Working" }, ownerUserId: "owner_u" },
+      { botUserId: "bot_2", status: { statusEmoji: "⚡", statusText: "Working" }, ownerUserId: "owner_u" },
+    ])
+    fallbackSpy.restore()
+
+    const singleServerFallbacks = fallbackSpy.dispatches
+      .filter((d) => d.url.endsWith("/room/server-broadcast"))
+      .map((d) => JSON.parse(d.body) as { userId?: string })
+      .filter((b) => typeof b.userId === "string")
+    expect(singleServerFallbacks.map((b) => b.userId).sort()).toEqual(["bot_1", "bot_1", "bot_2"])
+
+    // Non-400 error responses (e.g. 503) log warn without silent swallowing
+    const warnSpy = vi.fn()
+    const errorSpy = spyWsDoDispatches(env, false, (req) =>
+      req.url.endsWith("/room/server-broadcast") ? new Response("busy", { status: 503 }) : undefined,
+    )
+    const warnCtx = { ...(makeWsDoContext(durable, env) as object), log: { debug: () => {}, info: () => {}, warn: warnSpy, error: () => {} } } as never
+    await broadcastBotStatusUpdates(warnCtx, [
+      { botUserId: "bot_1", status: { statusEmoji: "⚡", statusText: "Working" }, ownerUserId: "owner_u" },
+      { botUserId: "bot_2", status: { statusEmoji: "⚡", statusText: "Working" }, ownerUserId: "owner_u" },
+    ])
+    errorSpy.restore()
+    expect(warnSpy).toHaveBeenCalledWith("server_room_broadcast_failed", {
+      serverId: "srv_open",
+      eventCount: 2,
+      status: 503,
+    })
+    expect(warnSpy).toHaveBeenCalledWith("server_room_broadcast_failed", {
+      serverId: "srv_only1",
+      eventCount: 1,
+      status: 503,
+    })
   })
 })

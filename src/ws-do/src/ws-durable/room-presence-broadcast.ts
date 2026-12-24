@@ -6,7 +6,7 @@ import {
   WS_EVENTS,
   type CommunityWsEvent,
 } from "@alook/shared"
-import { queries, type Database } from "@alook/shared/db"
+import { queries, type Database, type DirectPresencePeerSnapshot } from "@alook/shared/db"
 import {
   chunkEncodedCommunityBodies,
   createInternalCommunityUserBroadcastRequest,
@@ -20,7 +20,7 @@ import type { WsDurableContext } from "./internal"
 
 export const ROOM_HOP_MAX_RECIPIENTS = 399
 export const MAX_RELAY_HOPS = 25
-const MAX_PRESENCE_BATCH_USER_IDS = 200
+export const MAX_PRESENCE_BATCH_USER_IDS = 200
 
 interface EncodedBatchEntry {
   event: CommunityWsEvent
@@ -161,7 +161,7 @@ async function postDirectUserBatchBroadcast(
   return resp.ok ? chunk.count : 0
 }
 
-async function dispatchEncodedEventBatch(
+export async function dispatchEncodedEventBatch(
   context: WsDurableContext,
   viewers: readonly string[],
   entries: readonly EncodedBatchEntry[],
@@ -257,24 +257,37 @@ export async function broadcastRoomPresenceUpdates(
   return dispatchEncodedEventBatch(context, activeViewerIds, entries, 0)
 }
 
+function resolveSelfExcludeUserId(event: CommunityWsEvent): string | null {
+  return event.type === WS_EVENTS.PRESENCE_UPDATE || event.type === WS_EVENTS.STATUS_UPDATE
+    ? event.userId
+    : null
+}
+
+export function encodeBatchEntries(rawPayloads: readonly unknown[]): EncodedBatchEntry[] | null {
+  if (rawPayloads.length === 0 || rawPayloads.length > MAX_PRESENCE_BATCH_USER_IDS) return null
+  const entries: EncodedBatchEntry[] = []
+  for (const rawPayload of rawPayloads) {
+    const normalized = validateCommunityWsEvent(rawPayload)
+    if (!normalized.ok) return null
+    const encoded = encodeCommunityBrowserEvent(normalized.event, BUSINESS_SCHEMA_VERSION)
+    if (!encoded.ok) return null
+    entries.push({
+      event: normalized.event,
+      body: encoded.body,
+      selfExcludeUserId: resolveSelfExcludeUserId(normalized.event),
+    })
+  }
+  return entries
+}
+
 export async function fanOutBatchToRecipientsWithRelay(
   context: WsDurableContext,
   recipients: readonly string[],
   rawPayloads: readonly unknown[],
   hop: number,
 ): Promise<{ ok: true; notified: number } | { ok: false }> {
-  if (rawPayloads.length === 0 || rawPayloads.length > MAX_PRESENCE_BATCH_USER_IDS) return { ok: false }
-  const entries: EncodedBatchEntry[] = []
-  for (const rawPayload of rawPayloads) {
-    const normalized = validateCommunityWsEvent(rawPayload)
-    if (!normalized.ok) return { ok: false }
-    const encoded = encodeCommunityBrowserEvent(normalized.event, BUSINESS_SCHEMA_VERSION)
-    if (!encoded.ok) return { ok: false }
-    const selfExcludeUserId = normalized.event.type === WS_EVENTS.PRESENCE_UPDATE
-      ? normalized.event.userId
-      : null
-    entries.push({ event: normalized.event, body: encoded.body, selfExcludeUserId })
-  }
+  const entries = encodeBatchEntries(rawPayloads)
+  if (!entries) return { ok: false }
   return { ok: true, notified: await dispatchEncodedEventBatch(context, recipients, entries, hop) }
 }
 
@@ -307,17 +320,186 @@ export async function postRoomPresenceChangePayload(
   return status === 400 ? "bad-request" : "failed"
 }
 
-export async function listDirectPresencePeerIds(
+interface PreparedFanoutSlice {
+  recipients: readonly string[]
+  entries: readonly EncodedBatchEntry[]
+  chunks: readonly SerializedBatchChunk[]
+  directCost: number
+  relayMaxRecipients: number
+  minRelayCost: number
+}
+
+function buildPreparedFanoutSlice(
+  recipients: readonly string[],
+  entries: readonly EncodedBatchEntry[],
+): PreparedFanoutSlice {
+  const chunks = toSerializedChunks(entries.map((entry) => entry.body))
+  const directCost = recipients.length * chunks.length
+  const relayMaxRecipients = Math.max(1, Math.floor(ROOM_HOP_MAX_RECIPIENTS / chunks.length))
+  const minRelayCost = Math.ceil(recipients.length / relayMaxRecipients)
+  return { recipients, entries, chunks, directCost, relayMaxRecipients, minRelayCost }
+}
+
+function totalMinSliceCost(slices: readonly PreparedFanoutSlice[]): number {
+  let total = 0
+  for (const slice of slices) total += Math.min(slice.directCost, slice.minRelayCost)
+  return total
+}
+
+export async function fanOutEventsByRecipient(
+  context: WsDurableContext,
+  deliveries: ReadonlyArray<{ recipients: readonly string[]; event: CommunityWsEvent }>,
+): Promise<number> {
+  if (deliveries.length === 0) return 0
+  const normalizedDeliveries: Array<{ entry: EncodedBatchEntry; recipients: string[] }> = []
+  const indicesByRecipient = new Map<string, number[]>()
+
+  for (const delivery of deliveries) {
+    if (delivery.recipients.length === 0) continue
+    const encoded = encodeCommunityBrowserEvent(delivery.event, BUSINESS_SCHEMA_VERSION)
+    if (!encoded.ok) continue
+    const selfExcludeUserId = resolveSelfExcludeUserId(delivery.event)
+    const entry: EncodedBatchEntry = { event: delivery.event, body: encoded.body, selfExcludeUserId }
+    const filteredRecipients: string[] = []
+    const seen = new Set<string>()
+    for (const recipientId of delivery.recipients) {
+      if (!recipientId || recipientId === selfExcludeUserId || seen.has(recipientId)) continue
+      seen.add(recipientId)
+      filteredRecipients.push(recipientId)
+    }
+    if (filteredRecipients.length === 0) continue
+    const entryIndex = normalizedDeliveries.length
+    normalizedDeliveries.push({ entry, recipients: filteredRecipients })
+    for (const recipientId of filteredRecipients) {
+      const list = indicesByRecipient.get(recipientId)
+      if (list) list.push(entryIndex)
+      else indicesByRecipient.set(recipientId, [entryIndex])
+    }
+  }
+  if (indicesByRecipient.size === 0) return 0
+
+  const groups = new Map<string, { recipients: string[]; entryIndices: number[] }>()
+  for (const [recipientId, entryIndices] of indicesByRecipient) {
+    const key = entryIndices.join(",")
+    const group = groups.get(key)
+    if (group) group.recipients.push(recipientId)
+    else groups.set(key, { recipients: [recipientId], entryIndices })
+  }
+
+  if (groups.size === 1) {
+    const only = groups.values().next().value!
+    if (only.entryIndices.length <= MAX_PRESENCE_BATCH_USER_IDS) {
+      return dispatchEncodedEventBatch(
+        context,
+        only.recipients,
+        only.entryIndices.map((idx) => normalizedDeliveries[idx]!.entry),
+        0,
+      )
+    }
+  }
+
+  const groupedSlices: PreparedFanoutSlice[] = []
+  for (const group of groups.values()) {
+    const allEntries = group.entryIndices.map((idx) => normalizedDeliveries[idx]!.entry)
+    for (let eStart = 0; eStart < allEntries.length; eStart += MAX_PRESENCE_BATCH_USER_IDS) {
+      groupedSlices.push(
+        buildPreparedFanoutSlice(group.recipients, allEntries.slice(eStart, eStart + MAX_PRESENCE_BATCH_USER_IDS)),
+      )
+    }
+  }
+
+  let activeSlices = groupedSlices
+  const groupedMinCost = totalMinSliceCost(groupedSlices)
+  if (groupedMinCost > ROOM_HOP_MAX_RECIPIENTS && normalizedDeliveries.length < groupedSlices.length) {
+    const perDeliverySlices = normalizedDeliveries.map((item) =>
+      buildPreparedFanoutSlice(item.recipients, [item.entry]),
+    )
+    if (totalMinSliceCost(perDeliverySlices) < groupedMinCost) activeSlices = perDeliverySlices
+  }
+
+  const minRemainingCost = new Array<number>(activeSlices.length).fill(0)
+  for (let i = activeSlices.length - 2; i >= 0; i -= 1) {
+    const next = activeSlices[i + 1]!
+    minRemainingCost[i] = minRemainingCost[i + 1]! + Math.min(next.directCost, next.minRelayCost)
+  }
+
+  type DeliveryTask =
+    | { kind: "direct"; viewerId: string; chunk: SerializedBatchChunk }
+    | { kind: "relay"; shardHop: number; recipients: readonly string[]; payloads: CommunityWsEvent[] }
+
+  const tasks: DeliveryTask[] = []
+  let remainingBudget = ROOM_HOP_MAX_RECIPIENTS
+  let nextRelayShard = 0
+  let droppedRecipients = 0
+  let droppedSlices = 0
+  for (let si = 0; si < activeSlices.length; si += 1) {
+    const slice = activeSlices[si]!
+    let scheduledRecipients = 0
+    if (remainingBudget > 0) {
+      if (slice.directCost <= remainingBudget - minRemainingCost[si]!) {
+        for (const viewerId of slice.recipients) {
+          for (const chunk of slice.chunks) tasks.push({ kind: "direct", viewerId, chunk })
+        }
+        remainingBudget -= slice.directCost
+        scheduledRecipients = slice.recipients.length
+      } else if (slice.directCost <= slice.minRelayCost) {
+        for (const viewerId of slice.recipients) {
+          if (remainingBudget < slice.chunks.length) break
+          for (const chunk of slice.chunks) tasks.push({ kind: "direct", viewerId, chunk })
+          remainingBudget -= slice.chunks.length
+          scheduledRecipients += 1
+        }
+      } else {
+        const payloads = slice.entries.map((entry) => entry.event)
+        for (
+          let rStart = 0;
+          rStart < slice.recipients.length && remainingBudget > 0;
+          rStart += slice.relayMaxRecipients
+        ) {
+          const shardHop = (nextRelayShard % MAX_RELAY_HOPS) + 1
+          nextRelayShard += 1
+          const batch = slice.recipients.slice(rStart, rStart + slice.relayMaxRecipients)
+          tasks.push({ kind: "relay", shardHop, recipients: batch, payloads })
+          remainingBudget -= 1
+          scheduledRecipients += batch.length
+        }
+      }
+    }
+    if (scheduledRecipients < slice.recipients.length) {
+      droppedSlices += 1
+      droppedRecipients += slice.recipients.length - scheduledRecipients
+    }
+  }
+  if (droppedRecipients > 0) {
+    context.log.warn("fanout_events_subrequest_budget_exhausted", {
+      droppedRecipients,
+      droppedSlices,
+      totalSlices: activeSlices.length,
+      budget: ROOM_HOP_MAX_RECIPIENTS,
+    })
+  }
+
+  const results = await settleWithConcurrency(
+    tasks,
+    (task) =>
+      task.kind === "direct"
+        ? postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
+        : sendRelayBroadcastRequest(
+            context,
+            task.shardHop,
+            JSON.stringify({ recipients: task.recipients, payloads: task.payloads, hop: task.shardHop }),
+          ),
+    context.subrequestBatchSize,
+  )
+  let notified = 0
+  for (const result of results) if (result.status === "fulfilled") notified += result.value
+  return notified
+}
+
+export async function loadDirectPresencePeerSnapshot(
   db: Database,
   userId: string,
-): Promise<string[]> {
-  const [friendIds, dmPeerIds, groupDmPeerIds] = await Promise.all([
-    queries.communityFriendship.getFriendUserIds(db, userId),
-    queries.communityDm.listDmPeerUserIds(db, userId),
-    queries.communityDm.listGroupDmPeerUserIds(db, userId),
-  ])
-  const unique = new Set<string>(friendIds)
-  for (const peerId of dmPeerIds) if (peerId && peerId !== userId) unique.add(peerId)
-  for (const peerId of groupDmPeerIds) if (peerId && peerId !== userId) unique.add(peerId)
-  return [...unique]
+): Promise<DirectPresencePeerSnapshot> {
+  const byUser = await queries.communityFriendship.listDirectPresencePeersForUsers(db, [userId])
+  return byUser.get(userId) ?? { friendIds: [], dmPeerIds: [], groupDmPeerIds: [], allPeerIds: [] }
 }

@@ -6,7 +6,7 @@ import {
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearWorkStateOnMachineOffline } from "./machine-work"
 import { clearPendingTunnels } from "./machine-control"
-import { broadcastBotStatusUpdate } from "./ws-actor-egress"
+import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
@@ -216,16 +216,14 @@ export async function markIdentityOffline(
           for (const { botUserId } of clearedBots) {
             context.telemetryCache?.updateBotProfileStatus(botUserId, null, null, clearedAtMs)
           }
-          await Promise.allSettled(
-            clearedBots.map(({ botUserId }) =>
-              broadcastBotStatusUpdate(
-                context,
-                botUserId,
-                { statusEmoji: null, statusText: null },
-                identity.userId,
-              ),
-            ),
-          )
+          await broadcastBotStatusUpdates(
+            context,
+            clearedBots.map(({ botUserId }) => ({
+              botUserId,
+              status: { statusEmoji: null, statusText: null },
+              ownerUserId: identity.userId,
+            })),
+          ).catch(() => { })
         } else {
           // D1 was already cleared before the replacement socket arrived; invalidate
           // telemetryCache so the reconnected daemon's resyncActivities() writes D1

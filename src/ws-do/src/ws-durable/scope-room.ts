@@ -8,7 +8,10 @@ import { settleWithConcurrency } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import {
   broadcastRoomPresenceUpdates,
+  dispatchEncodedEventBatch,
+  encodeBatchEntries,
   fanOutBatchToRecipientsWithRelay,
+  MAX_PRESENCE_BATCH_USER_IDS,
   MAX_RELAY_HOPS,
   parsePresenceUserIds,
   partitionRelay,
@@ -338,17 +341,20 @@ export async function handleScopeRoomAlarm(context: WsDurableContext): Promise<b
   }
 
   if (expiredOnline.length > 0 && room.activeViewers.size > 0) {
-    for (const expiredUserId of expiredOnline) {
+    for (let start = 0; start < expiredOnline.length; start += MAX_PRESENCE_BATCH_USER_IDS) {
       // Re-check live state before broadcasting offline: the user may have
-      // reconnected while an earlier fan-out awaited network I/O.
-      if (room.onlineUsers.has(expiredUserId)) continue
-      const recipients = [...room.activeViewers.keys()].filter((id) => id !== expiredUserId)
-      if (recipients.length === 0) continue
-      await fanOutToRecipientsWithRelay(context, recipients, {
-        type: WS_EVENTS.PRESENCE_UPDATE,
-        userId: expiredUserId,
-        online: false,
-      })
+      // reconnected while flushScopeRoom or an earlier chunk awaited I/O.
+      const chunk = expiredOnline
+        .slice(start, start + MAX_PRESENCE_BATCH_USER_IDS)
+        .filter((id) => !room.onlineUsers.has(id))
+      if (chunk.length === 0 || room.activeViewers.size === 0) continue
+      await broadcastRoomPresenceUpdates(
+        context,
+        [...room.activeViewers.keys()],
+        chunk,
+        false,
+        (recipients, payload) => fanOutToRecipientsWithRelay(context, recipients, payload),
+      )
     }
   }
 
@@ -750,9 +756,32 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/server-broadcast") {
-    const parsed = await readJsonBody<{ userId?: unknown; event?: unknown }>(request)
+    const parsed = await readJsonBody<{ userId?: unknown; event?: unknown; events?: unknown }>(request)
     if (!parsed.ok) return parsed.response
     const { body } = parsed
+    if (Array.isArray(body.events)) {
+      const entries = encodeBatchEntries(body.events)
+      if (!entries) {
+        return Response.json({ error: "invalid server broadcast event" }, { status: 400 })
+      }
+      const now = Date.now()
+      const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
+      if (!hydrated.ok) return hydrated.response
+      const { room } = hydrated
+      if (pruneStale(room, room.activeViewers, now).length > 0) {
+        await flushScopeRoom(context, room, markScopeRoomDirty(room, { viewers: true }))
+      }
+      if (room.activeViewers.size === 0) {
+        return Response.json({ ok: true, notified: 0 })
+      }
+      const notified = await dispatchEncodedEventBatch(
+        context,
+        [...room.activeViewers.keys()],
+        entries,
+        0,
+      )
+      return Response.json({ ok: true, notified })
+    }
     if (!isValidCommunityUserTarget(body.userId)) {
       return Response.json({ error: "invalid server broadcast payload" }, { status: 400 })
     }

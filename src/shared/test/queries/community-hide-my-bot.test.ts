@@ -400,6 +400,13 @@ describe("hide my bots D1 queries & security invariants", () => {
       "srv_open",
     ])
 
+    // Batched listVisibleServerIdsForBots returns exact per-bot visible servers and excludes hidden/deleted bots
+    sqlite.exec(`UPDATE user SET deletedAt = '2026-12-24T00:00:00Z' WHERE id = 'bot_a2'`)
+    const byBot = await memberQueries.listVisibleServerIdsForBots(db, ["bot_a1", "bot_a2", "bot_b1"])
+    expect((byBot.get("bot_a1") ?? []).sort()).toEqual(["srv_hidden", "srv_open"])
+    expect(byBot.get("bot_a2")).toBeUndefined()
+    expect(byBot.get("bot_b1")).toBeUndefined()
+
     sqlite.close()
   })
 })

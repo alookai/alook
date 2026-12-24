@@ -1,10 +1,10 @@
 import { COMMUNITY_FOCUS_SET_EVENT, WS_EVENTS, encodeCommunityBrowserEvent, type CommunityWsEvent } from "@alook/shared"
-import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { createDb, queries, withD1Retry, type DirectPresencePeerSnapshot } from "@alook/shared/db"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
 import { createInternalBrowserBroadcastRequest, createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
 import {
-  listDirectPresencePeerIds,
+  loadDirectPresencePeerSnapshot,
   postRoomPresenceChangePayload,
 } from "./room-presence-broadcast"
 import {
@@ -216,37 +216,37 @@ function applyClientFocusSet(
       ? [...new Set(msg.channelIds.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, MAX_FOCUSED_CHANNELS_PER_SOCKET)
       : []
 
-    let authorizedServerId: string | null = null
-    if (requestedServerId) {
-      const member = await withD1Retry(
-        () => queries.communityMember.getMember(primaryDb, requestedServerId, state.userId),
-        { route: "ws-do:focus-server-member" },
-      )
-      if (member) authorizedServerId = requestedServerId
+    const now = Date.now()
+    const missingChannels: string[] = []
+    const allowedChannels = new Set<string>()
+    for (const id of rawChannelIds) {
+      if (context.channelAccessCache.getReadable(state.userId, id, now)) {
+        allowedChannels.add(id)
+      } else {
+        missingChannels.push(id)
+      }
     }
 
-    let authorizedChannelIds: string[] = []
-    if (rawChannelIds.length > 0) {
-      const now = Date.now()
-      const missing: string[] = []
-      const allowed = new Set<string>()
-      for (const id of rawChannelIds) {
-        if (context.channelAccessCache.getReadable(state.userId, id, now)) {
-          allowed.add(id)
-        } else {
-          missing.push(id)
-        }
-      }
-      if (missing.length > 0) {
-        const rows = await withD1Retry(
-          () => queries.communityChannel.listReadableChannelsForUser(primaryDb, state.userId, missing),
-          { route: "ws-do:focus-channel-access" },
-        )
-        context.channelAccessCache.setReadable(state.userId, rows, now)
-        for (const row of rows) allowed.add(row.id)
-      }
-      authorizedChannelIds = rawChannelIds.filter((id) => allowed.has(id))
+    const [member, readableRows] = await Promise.all([
+      requestedServerId
+        ? withD1Retry(
+            () => queries.communityMember.getMember(primaryDb, requestedServerId, state.userId),
+            { route: "ws-do:focus-server-member" },
+          )
+        : Promise.resolve(null),
+      missingChannels.length > 0
+        ? withD1Retry(
+            () => queries.communityChannel.listReadableChannelsForUser(primaryDb, state.userId, missingChannels),
+            { route: "ws-do:focus-channel-access" },
+          )
+        : Promise.resolve(null),
+    ])
+    const authorizedServerId = member ? requestedServerId : null
+    if (readableRows) {
+      context.channelAccessCache.setReadable(state.userId, readableRows, now)
+      for (const row of readableRows) allowedChannels.add(row.id)
     }
+    const authorizedChannelIds = rawChannelIds.filter((id) => allowedChannels.has(id))
 
     const commit = focusState.chain.catch(() => { }).then(async () => {
       if (focusState.closed || focusState.seq !== mySeq) return
@@ -608,33 +608,29 @@ export async function renewSocketRoomsIfDue(
   const focusedServerId = current.focusedServerId ?? null
   const focusedChannelIds = current.focusedChannelIds ?? []
 
-  let serverIds: string[] | null = null
-  try {
-    serverIds = await queries.communityMember.listServerIdsForUser(db, current.userId)
-  } catch (err) {
-    context.log.warn("renewSocketRoomsIfDue: server membership check failed", {
-      userId: current.userId,
-      err: String(err),
-    })
-  }
-
-  let readableChannelSet: Set<string> | null = null
-  if (focusedChannelIds.length > 0) {
-    try {
-      const rows = await queries.communityChannel.listReadableChannelsForUser(
-        db,
-        current.userId,
-        focusedChannelIds,
-      )
-      context.channelAccessCache.setReadable(current.userId, rows, now)
-      readableChannelSet = new Set(rows.map((row) => row.id))
-    } catch (err) {
-      context.log.warn("renewSocketRoomsIfDue: channel access check failed", {
+  const [serverIds, readableChannelSet] = await Promise.all([
+    queries.communityMember.listServerIdsForUser(db, current.userId).catch((err) => {
+      context.log.warn("renewSocketRoomsIfDue: server membership check failed", {
         userId: current.userId,
         err: String(err),
       })
-    }
-  }
+      return null as string[] | null
+    }),
+    focusedChannelIds.length > 0
+      ? queries.communityChannel.listReadableChannelsForUser(db, current.userId, focusedChannelIds)
+          .then((rows) => {
+            context.channelAccessCache.setReadable(current.userId, rows, now)
+            return new Set(rows.map((row) => row.id))
+          })
+          .catch((err) => {
+            context.log.warn("renewSocketRoomsIfDue: channel access check failed", {
+              userId: current.userId,
+              err: String(err),
+            })
+            return null as Set<string> | null
+          })
+      : Promise.resolve(null as Set<string> | null),
+  ])
 
   const focusOperations: Promise<unknown>[] = []
   let revokedServerId: string | null = null
@@ -792,8 +788,14 @@ export async function broadcastPresence(
   context: WsDurableContext,
   userId: string,
   online: boolean,
+  preloadedDirectPeers?: Promise<DirectPresencePeerSnapshot>,
 ): Promise<boolean> {
-  return broadcastToAudience(context, userId, { type: WS_EVENTS.PRESENCE_UPDATE, userId, online })
+  return broadcastToAudience(
+    context,
+    userId,
+    { type: WS_EVENTS.PRESENCE_UPDATE, userId, online },
+    preloadedDirectPeers,
+  )
 }
 
 function isLiveAuthenticatedUserSocket(ws: WebSocket, userId: string): boolean {
@@ -834,13 +836,14 @@ export function enqueueUserPresenceTransition(
   userId: string,
   desiredOnline: boolean,
   triggerSocket?: WebSocket,
+  preloadedDirectPeers?: Promise<DirectPresencePeerSnapshot>,
 ): Promise<void> {
   return runSerializedPresenceOp(context, userId, async () => {
     const currentlyOnline = hasLiveUserSocket(context, userId, triggerSocket)
     if (desiredOnline !== currentlyOnline) return
     let ok = false
     try {
-      ok = await broadcastPresence(context, userId, desiredOnline)
+      ok = await broadcastPresence(context, userId, desiredOnline, preloadedDirectPeers)
     } catch {
       ok = false
     }
@@ -862,6 +865,7 @@ export async function broadcastToAudience(
   context: WsDurableContext,
   userId: string,
   payload: unknown,
+  preloadedDirectPeers?: Promise<DirectPresencePeerSnapshot>,
 ): Promise<boolean> {
   const normalized = normalizeBrowserPayload(context, payload)
   if (!normalized.ok) return true
@@ -875,10 +879,12 @@ export async function broadcastToAudience(
       () => queries.communityMember.listServerIdsForUser(db, userId),
       { route: "ws-do:broadcast-audience-servers" },
     ),
-    withD1Retry(
-      () => listDirectPresencePeerIds(db, userId),
-      { route: "ws-do:broadcast-audience-peers" },
-    ),
+    preloadedDirectPeers
+      ? preloadedDirectPeers.then((snap) => snap.allPeerIds)
+      : withD1Retry(
+          () => loadDirectPresencePeerSnapshot(db, userId).then((snap) => snap.allPeerIds),
+          { route: "ws-do:broadcast-audience-peers" },
+        ),
   ])
   const serverIds = serverIdsResult.status === "fulfilled" ? serverIdsResult.value : []
   const peerIds = peerIdsResult.status === "fulfilled" ? peerIdsResult.value : []
@@ -909,13 +915,12 @@ export async function sendPresenceSnapshot(
   context: WsDurableContext,
   ws: WebSocket,
   userId: string,
+  preloadedDirectPeers?: Promise<DirectPresencePeerSnapshot>,
 ): Promise<void> {
   const db = createPrimaryDb(context.env.DB)
   let d1BotStateFailed = false
-  const [friendIds, dmPeerIds, groupDmPeerIds, ownedBotIds] = await Promise.all([
-    queries.communityFriendship.getFriendUserIds(db, userId),
-    queries.communityDm.listDmPeerUserIds(db, userId),
-    queries.communityDm.listGroupDmPeerUserIds(db, userId),
+  const [directPeers, ownedBotIds] = await Promise.all([
+    preloadedDirectPeers ?? loadDirectPresencePeerSnapshot(db, userId),
     withD1Retry(
       () => queries.communityMachine.listOwnedBotIds(db, userId),
       { route: "ws-do:presence-snapshot-owned-bots" },
@@ -928,9 +933,9 @@ export async function sendPresenceSnapshot(
       return [] as string[]
     }),
   ])
-  const revealedBotPeerIds = new Set<string>([...friendIds, ...ownedBotIds])
+  const revealedBotPeerIds = new Set<string>([...directPeers.friendIds, ...ownedBotIds])
   const directIds = [
-    ...new Set([...friendIds, ...dmPeerIds, ...groupDmPeerIds, ...ownedBotIds]),
+    ...new Set([...directPeers.allPeerIds, ...ownedBotIds]),
   ].filter((id) => id !== userId)
   if (directIds.length === 0) return
 

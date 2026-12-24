@@ -24,3 +24,4 @@ export {
   type WorkProjectRow,
   type WorkThreadMetaRow,
 } from "./work-threads-schema";
+export type { DirectPresencePeerSnapshot } from "./queries/community/presence-peers";

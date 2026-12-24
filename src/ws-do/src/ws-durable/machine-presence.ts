@@ -4,13 +4,15 @@ import { logCommunityBrowserEventRejected } from "../community-browser-event-ing
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
-import { broadcastPresence, notifyUserDO } from "./presence-typing"
-import { listDirectPresencePeerIds, postRoomPresenceChangePayload } from "./room-presence-broadcast"
-import { fanOutToRecipientsWithRelay, serverRoomDoName } from "./scope-room"
+import { notifyUserDO } from "./presence-typing"
+import {
+  fanOutEventsByRecipient,
+  MAX_PRESENCE_BATCH_USER_IDS,
+  postRoomPresenceChangePayload,
+} from "./room-presence-broadcast"
+import { serverRoomDoName } from "./scope-room"
 
 export const BOT_PRESENCE_RENEW_INTERVAL_MS = 10 * 60 * 1000
-const DIRECT_PEER_FANOUT_MAX_CONCURRENCY = 4
-const PRESENCE_BATCH_MAX_USERS = 200
 
 function groupBotIdsByServer(
   botIds: readonly string[],
@@ -27,7 +29,7 @@ function groupBotIdsByServer(
   return [...byServer.entries()]
 }
 
-async function publishMultiBotPresence(
+async function publishBotPresenceBatch(
   context: WsDurableContext,
   botIds: readonly string[],
   online: boolean,
@@ -42,11 +44,13 @@ async function publishMultiBotPresence(
       const serverEntries = groupBotIdsByServer(botIds, serverIdsByBot)
       if (serverEntries.length === 0) return
       await settleInBatches(serverEntries, async ([serverId, serverBotIds]) => {
-        for (let start = 0; start < serverBotIds.length; start += PRESENCE_BATCH_MAX_USERS) {
-          const chunk = serverBotIds.slice(start, start + PRESENCE_BATCH_MAX_USERS)
+        for (let start = 0; start < serverBotIds.length; start += MAX_PRESENCE_BATCH_USER_IDS) {
+          const chunk = serverBotIds.slice(start, start + MAX_PRESENCE_BATCH_USER_IDS)
           if (chunk.length === 1) {
             await postRoomPresenceChangePayload(context, serverId, { userId: chunk[0]!, online })
-          } else if ((await postRoomPresenceChangePayload(context, serverId, { userIds: chunk, online })) === "bad-request") {
+          } else if (
+            (await postRoomPresenceChangePayload(context, serverId, { userIds: chunk, online })) === "bad-request"
+          ) {
             await settleInBatches(chunk, async (userId) => {
               await postRoomPresenceChangePayload(context, serverId, { userId, online })
             }, context.subrequestBatchSize)
@@ -62,18 +66,31 @@ async function publishMultiBotPresence(
     }
   })()
 
-  const directPeerFanout = settleInBatches(botIds, async (botId) => {
-    const peerIds = await withD1Retry(
-      () => listDirectPresencePeerIds(db, botId),
-      { route: "ws-do:broadcast-audience-peers" },
-    )
-    if (peerIds.length === 0) return
-    await fanOutToRecipientsWithRelay(context, peerIds, {
-      type: WS_EVENTS.PRESENCE_UPDATE,
-      userId: botId,
-      online,
-    })
-  }, Math.min(DIRECT_PEER_FANOUT_MAX_CONCURRENCY, context.subrequestBatchSize))
+  const directPeerFanout = (async () => {
+    try {
+      const peersByBot = await withD1Retry(
+        () => queries.communityFriendship.listDirectPresencePeersForUsers(db, botIds),
+        { route: "ws-do:broadcast-audience-peers" },
+      )
+      const deliveries = botIds.flatMap((botId) => {
+        const peerIds = peersByBot.get(botId)?.allPeerIds ?? []
+        return peerIds.length > 0
+          ? [{
+              recipients: peerIds,
+              event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: botId, online } as const,
+            }]
+          : []
+      })
+      if (deliveries.length === 0) return
+      await fanOutEventsByRecipient(context, deliveries)
+    } catch (err) {
+      context.log.warn("machine_presence_direct_fanout_failed", {
+        botCount: botIds.length,
+        online,
+        err: String(err),
+      })
+    }
+  })()
 
   await Promise.allSettled([serverFanout, directPeerFanout])
 }
@@ -108,11 +125,7 @@ export async function publishMachinePresence(
   try {
     const bots = prefetchedBots ?? await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
     if (bots.length === 0) return
-    if (bots.length === 1) {
-      await broadcastPresence(context, bots[0]!.id, status.online)
-      return
-    }
-    await publishMultiBotPresence(context, bots.map((bot) => bot.id), status.online)
+    await publishBotPresenceBatch(context, bots.map((bot) => bot.id), status.online)
   } catch (err) {
     context.log.error("machine presence fan-out failed", { err: String(err), userId })
   }
@@ -137,8 +150,8 @@ export async function renewMachineBotsPresence(
 
     await settleInBatches(serverEntries, async ([serverId, serverBotIds]) => {
       const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
-      for (let start = 0; start < serverBotIds.length; start += PRESENCE_BATCH_MAX_USERS) {
-        const chunk = serverBotIds.slice(start, start + PRESENCE_BATCH_MAX_USERS)
+      for (let start = 0; start < serverBotIds.length; start += MAX_PRESENCE_BATCH_USER_IDS) {
+        const chunk = serverBotIds.slice(start, start + MAX_PRESENCE_BATCH_USER_IDS)
         try {
           const payload = chunk.length === 1 ? { userId: chunk[0] } : { userIds: chunk }
           const resp = await roomStub.fetch(new Request("http://internal/room/presence-renew", {

@@ -291,7 +291,14 @@ export async function listServerIdsForUsers(db: Database, userIds: readonly stri
   const uniqueUserIds = [...new Set(userIds.filter((id) => id.length > 0))];
   const byUser = new Map<string, string[]>();
   if (uniqueUserIds.length === 0) return byUser;
-  const rows = await db.select({ userId: communityServerMember.userId, serverId: communityServerMember.serverId }).from(communityServerMember).where(inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds)));
+  const rows = await db
+    .select({ userId: communityServerMember.userId, serverId: communityServerMember.serverId })
+    .from(communityServerMember)
+    .where(
+      uniqueUserIds.length === 1
+        ? eq(communityServerMember.userId, uniqueUserIds[0]!)
+        : inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds)),
+    );
   for (const row of rows) {
     const list = byUser.get(row.userId);
     if (list) list.push(row.serverId);
@@ -693,5 +700,6 @@ export {
   getVisibleBotCoMemberUserIds,
   listOwnerBotsInPrivateChannel,
   listVisibleServerIdsForBot,
+  listVisibleServerIdsForBots,
   setHideMyBots,
 } from "./member-bot-visibility";

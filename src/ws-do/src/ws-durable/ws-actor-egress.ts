@@ -1,8 +1,12 @@
-import { isValidCommunityUserTarget, WS_EVENTS } from "@alook/shared"
+import { isValidCommunityUserTarget, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
-import { fanOutToRecipientsWithRelay, serverRoomDoName } from "./scope-room"
+import {
+  fanOutEventsByRecipient,
+  MAX_PRESENCE_BATCH_USER_IDS,
+  serverRoomDoName,
+} from "./room-presence-broadcast"
 
 export type BotSnapshotStatusEntry = {
   userId: string
@@ -33,48 +37,117 @@ export function filterPresenceSnapshotBots(input: {
   }
 }
 
+export type BotStatusBroadcastUpdate = {
+  botUserId: string
+  status: { statusEmoji: string | null; statusText: string | null }
+  ownerUserId?: string
+}
+
+async function postRoomServerBroadcast(
+  context: WsDurableContext,
+  serverId: string,
+  entries: ReadonlyArray<{ userId: string; event: CommunityWsEvent }>,
+): Promise<void> {
+  const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
+  const postPayload = async (payload: unknown): Promise<{ ok: boolean; status: number }> => {
+    const resp = await roomStub.fetch(
+      new Request("http://internal/room/server-broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    )
+    const { ok, status } = resp
+    void resp.body?.cancel?.().catch?.(() => {})
+    return { ok, status }
+  }
+  const postSingle = async (entry: { userId: string; event: CommunityWsEvent }) => {
+    const { ok, status } = await postPayload(entry)
+    if (!ok) context.log.warn("server_room_broadcast_failed", { serverId, eventCount: 1, status })
+  }
+  for (let start = 0; start < entries.length; start += MAX_PRESENCE_BATCH_USER_IDS) {
+    const chunk = entries.slice(start, start + MAX_PRESENCE_BATCH_USER_IDS)
+    if (chunk.length === 1) {
+      await postSingle(chunk[0]!)
+      continue
+    }
+    const { ok, status } = await postPayload({ events: chunk.map((entry) => entry.event) })
+    if (status === 400) {
+      await settleInBatches(chunk, postSingle, context.subrequestBatchSize)
+    } else if (!ok) {
+      context.log.warn("server_room_broadcast_failed", { serverId, eventCount: chunk.length, status })
+    }
+  }
+}
+
+export async function broadcastBotStatusUpdates(
+  context: WsDurableContext,
+  updates: readonly BotStatusBroadcastUpdate[],
+): Promise<boolean> {
+  if (updates.length === 0) return true
+  const botIds = [...new Set(updates.map((update) => update.botUserId))]
+  const db = createDb(context.env.DB)
+  const [serversByBotResult, friendsByBotResult] = await Promise.allSettled([
+    withD1Retry(() => queries.communityMember.listVisibleServerIdsForBots(db, botIds), {
+      route: "ws-do:broadcast-audience-servers",
+    }),
+    withD1Retry(() => queries.communityFriendship.getFriendUserIdsForUsers(db, botIds), {
+      route: "ws-do:broadcast-audience-peers",
+    }),
+  ])
+  const serversByBot =
+    serversByBotResult.status === "fulfilled" ? serversByBotResult.value : new Map<string, string[]>()
+  const friendsByBot =
+    friendsByBotResult.status === "fulfilled" ? friendsByBotResult.value : new Map<string, string[]>()
+
+  const byServer = new Map<string, Array<{ userId: string; event: CommunityWsEvent }>>()
+  const peerDeliveries: Array<{ recipients: string[]; event: CommunityWsEvent }> = []
+
+  for (const update of updates) {
+    const { botUserId, status, ownerUserId } = update
+    const wirePayload: CommunityWsEvent = {
+      type: WS_EVENTS.STATUS_UPDATE,
+      userId: botUserId,
+      statusEmoji: status.statusEmoji,
+      statusText: status.statusText,
+    }
+    for (const serverId of serversByBot.get(botUserId) ?? []) {
+      const list = byServer.get(serverId)
+      if (list) list.push({ userId: botUserId, event: wirePayload })
+      else byServer.set(serverId, [{ userId: botUserId, event: wirePayload }])
+    }
+    const friendIds = friendsByBot.get(botUserId) ?? []
+    const peerIds = [
+      ...new Set([
+        ...friendIds,
+        ...(typeof ownerUserId === "string" && ownerUserId.length > 0 && ownerUserId !== botUserId
+          ? [ownerUserId]
+          : []),
+      ]),
+    ].filter((id) => id && id !== botUserId)
+    if (peerIds.length > 0) {
+      peerDeliveries.push({ recipients: peerIds, event: wirePayload })
+    }
+  }
+
+  await Promise.all([
+    settleInBatches(
+      [...byServer.entries()],
+      ([serverId, entries]) => postRoomServerBroadcast(context, serverId, entries),
+      context.subrequestBatchSize,
+    ),
+    peerDeliveries.length > 0 ? fanOutEventsByRecipient(context, peerDeliveries) : Promise.resolve(0),
+  ])
+  return serversByBotResult.status === "fulfilled"
+}
+
 export async function broadcastBotStatusUpdate(
   context: WsDurableContext,
   botUserId: string,
   status: { statusEmoji: string | null; statusText: string | null },
   ownerUserId?: string,
 ): Promise<boolean> {
-  const db = createDb(context.env.DB)
-  const [serverIdsResult, friendIdsResult] = await Promise.allSettled([
-    withD1Retry(() => queries.communityMember.listVisibleServerIdsForBot(db, botUserId), {
-      route: "ws-do:broadcast-audience-servers",
-    }),
-    withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, botUserId), {
-      route: "ws-do:broadcast-audience-peers",
-    }),
-  ])
-  const serverIds = serverIdsResult.status === "fulfilled" ? serverIdsResult.value : []
-  const friendIds = friendIdsResult.status === "fulfilled" ? friendIdsResult.value : []
-  const peerIds = [
-    ...new Set([
-      ...friendIds,
-      ...(typeof ownerUserId === "string" && ownerUserId.length > 0 && ownerUserId !== botUserId ? [ownerUserId] : []),
-    ]),
-  ].filter((id) => id && id !== botUserId)
-
-  const wirePayload = {
-    type: WS_EVENTS.STATUS_UPDATE,
-    userId: botUserId,
-    statusEmoji: status.statusEmoji,
-    statusText: status.statusText,
-  }
-  await settleInBatches(serverIds, async (serverId) => {
-    const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
-    await roomStub.fetch(
-      new Request("http://internal/room/server-broadcast", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: botUserId, event: wirePayload }),
-      }),
-    )
-  }, context.subrequestBatchSize)
-  if (peerIds.length > 0) await fanOutToRecipientsWithRelay(context, peerIds, wirePayload)
-  return serverIdsResult.status === "fulfilled"
+  return broadcastBotStatusUpdates(context, [{ botUserId, status, ownerUserId }])
 }
 
 export async function resolveWakeTypingTargets<T extends { agentId: string; channelId: string }>(

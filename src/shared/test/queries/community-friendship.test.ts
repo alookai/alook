@@ -4,147 +4,154 @@ import { user } from "../../src/db/schema";
 import { communityFriendship, communityUserProfile } from "../../src/db/community-schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 
-function createDb(opts: {
-  friendshipRows?: unknown[];
-  selfBotRows?: unknown[];
-  /** Live-owner filter query: which of the resolved "other-side" ids
-   *  survive the `isNull(user.deletedAt)` guard. If omitted, defaults
-   *  to "all ids returned by the selfBot query are live" (i.e., the
-   *  filter is a no-op — historical behavior). */
-  liveOtherIds?: string[];
-} = {}) {
-  const friendshipRows = opts.friendshipRows ?? [];
-  const selfBotRows = opts.selfBotRows ?? [];
-  const liveOtherIds = opts.liveOtherIds;
-  const db: any = {
-    select: vi.fn((cols: Record<string, unknown>) => {
-      const chain: any = {};
-      chain.from = vi.fn(() => chain);
-      chain.union = vi.fn(() => Promise.resolve(selfBotRows));
-      chain.where = vi.fn(() => {
-        if ("requesterId" in cols) return Promise.resolve(friendshipRows);
-        if ("ownerUserId" in cols) return chain;
-        const ids = liveOtherIds ?? (selfBotRows as Array<{ id: string; ownerUserId: string | null }>)
-          .flatMap((row) => [row.id, row.ownerUserId])
-          .filter((id): id is string => !!id);
-        return Promise.resolve(ids.map((id) => ({ id })));
-      });
-      return chain;
-    }),
-  };
-  return db;
-}
-
-describe("getFriendUserIds", () => {
-  it("returns the other side's id when the caller is the requester", async () => {
-    const db = createDb({ friendshipRows: [{ requesterId: "u_me", addresseeId: "u_friend1" }] });
-    const result = await q.getFriendUserIds(db, "u_me");
-    expect(result).toEqual(["u_friend1"]);
-  });
-
-  it("returns the other side's id when the caller is the addressee", async () => {
-    const db = createDb({ friendshipRows: [{ requesterId: "u_friend2", addresseeId: "u_me" }] });
-    const result = await q.getFriendUserIds(db, "u_me");
-    expect(result).toEqual(["u_friend2"]);
-  });
-
-  it("resolves the correct side independently per row when both directions are mixed", async () => {
-    const db = createDb({
-      friendshipRows: [
-        { requesterId: "u_me", addresseeId: "u_friend1" },
-        { requesterId: "u_friend2", addresseeId: "u_me" },
-      ],
-    });
-    const result = await q.getFriendUserIds(db, "u_me");
-    expect(result.sort()).toEqual(["u_friend1", "u_friend2"]);
-  });
-
-  it("returns [] when the user has no accepted friendships and owns/is no bot", async () => {
-    const db = createDb();
-    const result = await q.getFriendUserIds(db, "u_me");
-    expect(result).toEqual([]);
-  });
-
-  it("only runs the live-account lookup when an owner–bot pair exists", async () => {
-    const logQuery = vi.fn();
-    const { sqlite, db } = createMigratedDb({ logQuery });
-    try {
-      sqlite.exec(`
-        INSERT INTO user(id, name, email, discriminator)
-        VALUES ('owner-1', 'Owner', 'owner@example.test', '0001');
-        INSERT INTO user(id, name, email, discriminator, isBot, ownerUserId)
-        VALUES ('bot-1', 'Bot', 'bot@example.test', '0001', 1, 'owner-1');
-      `);
-      expect(await q.getFriendUserIds(db, "unrelated")).toEqual([]);
-      expect(logQuery).toHaveBeenCalledTimes(2);
-      logQuery.mockClear();
-      expect(await q.getFriendUserIds(db, "bot-1")).toEqual(["owner-1"]);
-      expect(logQuery).toHaveBeenCalledTimes(3);
-    } finally {
-      sqlite.close();
-    }
-  });
-
-  it("filters out a soft-deleted OWNER from the returned audience (regression guard)", async () => {
-    // Bot binding still points at a live bot row; the owner has been
-    // soft-deleted. The bot query above (`selfBotRows`) filters
-    // `isNull(user.deletedAt)` on the BOT row only. Without the added
-    // live-owner filter, the tombstoned owner id stays in the returned
-    // audience forever, and every presence flip fires a DO fetch to a
-    // dead account.
+describe("getFriendUserIds, getFriendUserIdsForUsers & listDirectPresencePeersForUsers", () => {
+  it("resolves accepted friendships in both directions without duplicates and excludes non-accepted rows", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
       await db.insert(user).values([
-        { id: "owner-1", name: "Owner", email: "owner-1@example.test", deletedAt: "2026-08-29T00:00:00.000Z" },
-        { id: "bot-1", name: "Bot", email: "bot-1@example.test", isBot: true, ownerUserId: "owner-1" },
+        { id: "u_me", name: "Me", email: "me@example.test" },
+        { id: "u_friend1", name: "F1", email: "f1@example.test" },
+        { id: "u_friend2", name: "F2", email: "f2@example.test" },
+        { id: "u_pending", name: "P", email: "p@example.test" },
+        { id: "u_blocked", name: "B", email: "b@example.test" },
+        { id: "u_lonely", name: "L", email: "l@example.test" },
       ]).run();
-      const result = await q.getFriendUserIds(db, "bot-1");
-      expect(result).not.toContain("owner-1");
-      expect(result).toEqual([]);
+      await db.insert(communityFriendship).values([
+        { id: "f1", requesterId: "u_me", addresseeId: "u_friend1", status: "accepted" },
+        { id: "f2", requesterId: "u_friend2", addresseeId: "u_me", status: "accepted" },
+        { id: "f3", requesterId: "u_me", addresseeId: "u_pending", status: "pending" },
+        { id: "f4", requesterId: "u_me", addresseeId: "u_blocked", status: "blocked", blockerId: "u_me" },
+      ]).run();
+
+      expect((await q.getFriendUserIds(db, "u_me")).sort()).toEqual(["u_friend1", "u_friend2"]);
+      expect(await q.getFriendUserIds(db, "u_friend1")).toEqual(["u_me"]);
+      expect(await q.getFriendUserIds(db, "u_lonely")).toEqual([]);
     } finally {
       sqlite.close();
     }
   });
 
-  // Owner↔own-bot implicit friendship — see `areFriends`/`listFriends`: no
-  // real `communityFriendship` row exists for the pair, but `getFriendUserIds`
-  // must surface it too, since its only two real callers (WS presence
-  // fan-out, `/friends/presence` bulk-check) both need a bot's presence to
-  // reach its owner and vice versa.
-  it("includes the owner when called with a bot's own id", async () => {
-    const db = createDb({ selfBotRows: [{ id: "bot-1", ownerUserId: "owner-1" }] });
-    const result = await q.getFriendUserIds(db, "bot-1");
-    expect(result).toEqual(["owner-1"]);
+  it("resolves owner-bot links in a single batch with zero extra live-account RTT and filters soft-deleted owners/bots", async () => {
+    const logQuery = vi.fn();
+    const { sqlite, db } = createMigratedDb({ logQuery });
+    try {
+      await db.insert(user).values([
+        { id: "owner-1", name: "Owner1", email: "owner-1@example.test" },
+        { id: "owner-dead", name: "DeadOwner", email: "dead@example.test", deletedAt: "2026-08-29T00:00:00.000Z" },
+        { id: "friend-x", name: "FriendX", email: "fx@example.test" },
+        { id: "bot-1", name: "Bot1", email: "bot-1@example.test", isBot: true, ownerUserId: "owner-1" },
+        { id: "bot-2", name: "Bot2", email: "bot-2@example.test", isBot: true, ownerUserId: "owner-1" },
+        { id: "bot-dead", name: "BotDead", email: "bot-dead@example.test", isBot: true, ownerUserId: "owner-1", deletedAt: "2026-08-29T00:00:00.000Z" },
+        { id: "bot-orphan", name: "BotOrphan", email: "bot-orphan@example.test", isBot: true, ownerUserId: "owner-dead" },
+      ]).run();
+      await db.insert(communityFriendship).values([
+        { id: "f-x", requesterId: "owner-1", addresseeId: "friend-x", status: "accepted" },
+        { id: "f-dup", requesterId: "owner-1", addresseeId: "bot-1", status: "accepted" },
+      ]).run();
+
+      logQuery.mockClear();
+      expect(await q.getFriendUserIds(db, "unrelated")).toEqual([]);
+      const unrelatedCount = logQuery.mock.calls.length;
+      expect(unrelatedCount).toBe(3);
+
+      logQuery.mockClear();
+      expect(await q.getFriendUserIds(db, "bot-1")).toEqual(["owner-1"]);
+      expect(logQuery.mock.calls.length).toBe(unrelatedCount);
+
+      logQuery.mockClear();
+      expect((await q.getFriendUserIds(db, "owner-1")).sort()).toEqual(["bot-1", "bot-2", "friend-x"]);
+      expect(logQuery.mock.calls.length).toBe(unrelatedCount);
+
+      // Soft-deleted owner is filtered out for bot-orphan; soft-deleted bot-dead is filtered out for owner-1
+      expect(await q.getFriendUserIds(db, "bot-orphan")).toEqual([]);
+      expect(await q.getFriendUserIds(db, "bot-dead")).toEqual([]);
+
+      // Multi-user batch returns exact per-user sets in the same O(1) statement count
+      logQuery.mockClear();
+      const batch = await q.getFriendUserIdsForUsers(db, ["bot-1", "bot-2", "bot-orphan", "owner-1"]);
+      expect(logQuery.mock.calls.length).toBe(3);
+      expect(batch.get("bot-1")).toEqual(["owner-1"]);
+      expect(batch.get("bot-2")).toEqual(["owner-1"]);
+      expect(batch.get("bot-orphan")).toBeUndefined();
+      expect((batch.get("owner-1") ?? []).sort()).toEqual(["bot-1", "bot-2", "friend-x"]);
+    } finally {
+      sqlite.close();
+    }
   });
 
-  it("includes every owned bot when called with the owner's id", async () => {
-    const db = createDb({
-      selfBotRows: [
-        { id: "bot-1", ownerUserId: "owner-1" },
-        { id: "bot-2", ownerUserId: "owner-1" },
-      ],
-    });
-    const result = await q.getFriendUserIds(db, "owner-1");
-    expect(result.sort()).toEqual(["bot-1", "bot-2"]);
-  });
+  it("batches friends, unblocked DMs, and group DMs across multiple users while respecting blocks and soft deletes", async () => {
+    const logQuery = vi.fn();
+    const { sqlite, db } = createMigratedDb({ logQuery });
+    try {
+      const now = "2026-12-24T05:00:00.000Z";
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId, deletedAt, createdAt, updatedAt) VALUES
+          ('owner-1', 'Owner', 'owner@example.test', '0001', 0, NULL, NULL, '${now}', '${now}'),
+          ('bot-1', 'Bot1', 'b1@example.test', '0001', 1, 'owner-1', NULL, '${now}', '${now}'),
+          ('bot-2', 'Bot2', 'b2@example.test', '0002', 1, 'owner-1', NULL, '${now}', '${now}'),
+          ('friend-1', 'Friend1', 'f1@example.test', '0003', 0, NULL, NULL, '${now}', '${now}'),
+          ('dm-ok', 'DmOk', 'dmok@example.test', '0004', 0, NULL, NULL, '${now}', '${now}'),
+          ('dm-blocked', 'DmBlocked', 'dmb@example.test', '0005', 0, NULL, NULL, '${now}', '${now}'),
+          ('dm-blocked-out', 'DmBlockedOut', 'dmbo@example.test', '0008', 0, NULL, NULL, '${now}', '${now}'),
+          ('dm-history-ok', 'DmHistoryOk', 'dmh@example.test', '0009', 0, NULL, NULL, '${now}', '${now}'),
+          ('dm-deleted', 'DmDeleted', 'dmd@example.test', '0006', 0, NULL, '${now}', '${now}', '${now}'),
+          ('gdm-peer', 'GdmPeer', 'gdm@example.test', '0007', 0, NULL, NULL, '${now}', '${now}');
 
-  it("merges real friends and self-bot links without duplicates", async () => {
-    const db = createDb({
-      friendshipRows: [{ requesterId: "owner-1", addresseeId: "friend-x" }],
-      selfBotRows: [{ id: "bot-1", ownerUserId: "owner-1" }],
-    });
-    const result = await q.getFriendUserIds(db, "owner-1");
-    expect(new Set(result)).toEqual(new Set(["friend-x", "bot-1"]));
-    expect(result).toHaveLength(2);
-  });
+        INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at) VALUES
+          ('fr-1', 'bot-1', 'friend-1', 'accepted', NULL, '${now}', '${now}'),
+          ('bl-in', 'dm-blocked', 'bot-1', 'blocked', 'dm-blocked', '${now}', '${now}'),
+          ('bl-out', 'bot-1', 'dm-blocked-out', 'blocked', 'bot-1', '${now}', '${now}'),
+          ('hist-denied', 'bot-1', 'dm-history-ok', 'denied', NULL, '${now}', '${now}'),
+          ('hist-cancelled', 'dm-history-ok', 'bot-1', 'cancelled', NULL, '${now}', '${now}');
 
-  it("dedupes when a bot is somehow also a real accepted-friendship row", async () => {
-    const db = createDb({
-      friendshipRows: [{ requesterId: "owner-1", addresseeId: "bot-1" }],
-      selfBotRows: [{ id: "bot-1", ownerUserId: "owner-1" }],
-    });
-    const result = await q.getFriendUserIds(db, "owner-1");
-    expect(result).toEqual(["bot-1"]);
+        INSERT INTO community_channel (id, type, created_at) VALUES
+          ('ch-dm-ok', 'dm', '${now}'),
+          ('ch-dm-blocked', 'dm', '${now}'),
+          ('ch-dm-blocked-out', 'dm', '${now}'),
+          ('ch-dm-history-ok', 'dm', '${now}'),
+          ('ch-dm-self', 'dm', '${now}'),
+          ('ch-dm-deleted', 'dm', '${now}'),
+          ('ch-gdm', 'group_dm', '${now}');
+
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('m1', 'ch-dm-ok', 'bot-1', 'access', '${now}'),
+          ('m2', 'ch-dm-ok', 'dm-ok', 'access', '${now}'),
+          ('m3', 'ch-dm-blocked', 'bot-1', 'access', '${now}'),
+          ('m4', 'ch-dm-blocked', 'dm-blocked', 'access', '${now}'),
+          ('m10', 'ch-dm-blocked-out', 'bot-1', 'access', '${now}'),
+          ('m11', 'ch-dm-blocked-out', 'dm-blocked-out', 'access', '${now}'),
+          ('m12', 'ch-dm-history-ok', 'bot-1', 'access', '${now}'),
+          ('m13', 'ch-dm-history-ok', 'dm-history-ok', 'access', '${now}'),
+          ('m14', 'ch-dm-self', 'bot-1', 'access', '${now}'),
+          ('m5', 'ch-dm-deleted', 'bot-1', 'access', '${now}'),
+          ('m6', 'ch-dm-deleted', 'dm-deleted', 'access', '${now}'),
+          ('m7', 'ch-gdm', 'bot-1', 'access', '${now}'),
+          ('m8', 'ch-gdm', 'bot-2', 'access', '${now}'),
+          ('m9', 'ch-gdm', 'gdm-peer', 'access', '${now}');
+      `);
+
+      logQuery.mockClear();
+      const peers = await q.listDirectPresencePeersForUsers(db, ["bot-1", "bot-2"]);
+      expect(logQuery.mock.calls.length).toBe(5);
+
+      const b1 = peers.get("bot-1")!;
+      expect(b1.friendIds.sort()).toEqual(["friend-1", "owner-1"]);
+      expect(b1.dmPeerIds.sort()).toEqual(["dm-history-ok", "dm-ok"]);
+      expect(b1.groupDmPeerIds.sort()).toEqual(["bot-2", "gdm-peer"]);
+      expect(b1.allPeerIds.sort()).toEqual(["bot-2", "dm-history-ok", "dm-ok", "friend-1", "gdm-peer", "owner-1"]);
+
+      const b2 = peers.get("bot-2")!;
+      expect(b2.friendIds).toEqual(["owner-1"]);
+      expect(b2.dmPeerIds).toEqual([]);
+      expect(b2.groupDmPeerIds.sort()).toEqual(["bot-1", "gdm-peer"]);
+      expect(b2.allPeerIds.sort()).toEqual(["bot-1", "gdm-peer", "owner-1"]);
+
+      // Single-user parity check
+      const single = await q.listDirectPresencePeersForUsers(db, ["bot-1"]);
+      expect(single.get("bot-1")?.allPeerIds.sort()).toEqual(b1.allPeerIds.sort());
+    } finally {
+      sqlite.close();
+    }
   });
 });
 
