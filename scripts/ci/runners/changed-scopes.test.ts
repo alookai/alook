@@ -1027,6 +1027,26 @@ describe("canonical execution plan", () => {
   })
 
   it.each([
+    "AGENTS.md",
+    "DESIGN.md",
+    "CONTRIBUTING.md",
+    "src/web/AGENTS.md",
+    "src/web/blog/AGENTS.md",
+    "src/daemon/AGENTS.md",
+    "src/daemon/agent-driver/AGENTS.md",
+    "src/daemon/computer-driver/AGENTS.md",
+    "src/api/AGENTS.md",
+  ])("triggers agents-doc-contract.test.ts for governed doc %s without full fanout", (docPath) => {
+    const result = plan([docPath])
+    expect(result.full).toBe(false)
+    expect(result.docs_only).toBe(true)
+    expect(result.suites.ci_contracts).toEqual(["scripts/ci/contracts/agents-doc-contract.test.ts"])
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.jobs.ui_e2e).toBe(docPath.startsWith("src/web/blog/"))
+    expect(result.jobs.db_query_check).toBe(false)
+  })
+
+  it.each([
     "src/app/README.md",
     "src/daemon/README.md",
     "src/shared/README.md",

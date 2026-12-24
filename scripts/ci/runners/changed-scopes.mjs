@@ -306,11 +306,20 @@ function isScopedScriptPath(path, manifest) {
 export function matchedCiContractTests(paths, manifest = loadScopeManifest()) {
   if (!Array.isArray(paths) || paths.length === 0) return []
   const sourcePaths = paths.filter((path) => !isMarkdown(path))
-  if (sourcePaths.length === 0) return []
+  const declared = new Set((manifest.ci_contract_tests || []).map((entry) => entry.file))
+  const agentsContract = declared.has("scripts/ci/contracts/agents-doc-contract.test.ts")
+    && paths.some((path) => /(?:^|\/)AGENTS\.md$/.test(path))
+    ? ["scripts/ci/contracts/agents-doc-contract.test.ts"]
+    : []
   return sorted([
     ...(manifest.ci_contract_tests || [])
-      .filter((entry) => entry.prefixes.some((prefix) => sourcePaths.some((path) => path.startsWith(prefix))))
+      .filter((entry) => entry.prefixes.some((prefix) => (
+        prefix.endsWith(".md")
+          ? paths.some((path) => path === prefix)
+          : sourcePaths.some((path) => path.startsWith(prefix))
+      )))
       .map((entry) => entry.file),
+    ...agentsContract,
     ...sourcePaths.map((path) => scopedScriptContract(path, manifest)),
   ])
 }
@@ -482,7 +491,7 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     suites.unit = sorted(tasks("test").map((task) => task.package.path))
   }
   suites.smoke = []
-  suites.ci_contracts = !full && !mainSmoke && !docsOnly && !benchmarkOnly
+  suites.ci_contracts = !full && !mainSmoke && !benchmarkOnly
     ? matchedCiContractTests(paths, manifest)
     : []
   const testOwners = nativeTasks

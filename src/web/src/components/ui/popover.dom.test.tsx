@@ -1,7 +1,17 @@
 import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { Popover, PopoverContent, PopoverTrigger } from "./popover"
+import {
+  Popover,
+  PopoverBackdrop,
+  PopoverClose,
+  PopoverContent,
+  PopoverPopup,
+  PopoverPortal,
+  PopoverPositioner,
+  PopoverTitle,
+  PopoverTrigger,
+} from "./popover"
 
 function dispatchMouseSequence(target: Element) {
   const pointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
@@ -166,5 +176,23 @@ describe("Popover unified outside-click dismissal", () => {
     const outside = screen.getByRole("button", { name: "Outside action" })
     dispatchMouseSequence(outside)
     expect(onOutsideClick).toHaveBeenCalledTimes(1)
+  })
+
+  it("exports Base UI composition parts and portals PopoverContent into document.body at z-index 60", async () => {
+    for (const part of [PopoverBackdrop, PopoverClose, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTitle]) {
+      expect(typeof part).toBe("function")
+    }
+    render(
+      <Popover defaultOpen>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent><span>Portaled body</span></PopoverContent>
+      </Popover>,
+    )
+    const body = await screen.findByText("Portaled body")
+    const popup = body.closest('[data-slot="popover-content"]')
+    const positioner = popup?.parentElement as HTMLElement | null
+    expect(popup).not.toBeNull()
+    expect(positioner?.style.zIndex).toBe("60")
+    expect(document.body.contains(body)).toBe(true)
   })
 })

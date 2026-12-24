@@ -3,6 +3,7 @@ export * from "./automation/automation-setup";
 export * from "./contracts/diagnostics-contract";
 export * from "./community/attention";
 export * from "./community/meme";
+export { assertNever } from "./lib/assert-never";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export { guardInternalWorkerHttpRequest, isJsonContentType } from "./lib/internal-worker-http";
 export {

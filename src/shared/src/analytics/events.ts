@@ -1,3 +1,5 @@
+import { assertNever } from "../lib/assert-never"
+
 export const ANALYTICS_EVENT_KINDS = [
   "activity",
   "interaction",
@@ -172,7 +174,17 @@ function parseOptionalSlug(value: unknown): string | null {
 }
 
 export function isPrivacyOptOutExempt(kind: AnalyticsEventKind): boolean {
-  return kind === "operation" || kind === "lifecycle"
+  switch (kind) {
+    case "operation":
+    case "lifecycle":
+      return true
+    case "activity":
+    case "interaction":
+    case "feature":
+      return false
+    default:
+      return assertNever(kind, "AnalyticsEventKind")
+  }
 }
 
 export function isValidAnonymousActorId(value: string): boolean {

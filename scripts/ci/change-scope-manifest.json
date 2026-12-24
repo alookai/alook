@@ -716,6 +716,24 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/agents-doc-contract.test.ts",
+      "prefixes": [
+        "AGENTS.md",
+        "DESIGN.md",
+        "CONTRIBUTING.md",
+        "src/web/AGENTS.md",
+        "src/web/blog/AGENTS.md",
+        "src/daemon/AGENTS.md",
+        "src/daemon/agent-driver/AGENTS.md",
+        "src/daemon/computer-driver/AGENTS.md",
+        "src/shared/package.json",
+        "src/web/package.json",
+        "src/api/package.json",
+        "src/ws-do/package.json",
+        "src/daemon/package.json"
+      ]
+    },
+    {
       "file": "scripts/ci/release/android-toolchain.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"

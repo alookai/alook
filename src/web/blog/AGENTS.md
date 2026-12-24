@@ -10,7 +10,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Blog publishing contract
 
-Read [README.md](README.md) before adding or revising articles. It defines required metadata, images, links, editorial review, and the checks enforced by Blog build. Keep the documentation and build checks in sync when changing this contract.
+Read [README.md](README.md) before adding or revising articles. It defines required metadata, images, links, editorial review, and the checks enforced by `pnpm --filter @alook/web build:blog`. Keep the documentation and build checks in sync when changing this contract.
+
+- **Paths**: Posts live in `src/web/blog/src/content/<slug>.mdx`; images live in `src/web/blog/public/blog/<slug>/<name>.<ext>` and are referenced from MDX as `/blog/<slug>/<name>.<ext>`.
+- **Frontmatter**: Use `export const metadata = { ... }` — NOT YAML `---` frontmatter (no `remark-frontmatter` plugin). Required fields (see `src/web/blog/src/lib/blog/types.ts`): `slug`, `title`, `date`, `author`, `excerpt`, `readingTime`.
+- **Images**: Short semantic names (`hero.png`, `timeline.png`); no date prefix or repeated slug; one format per purpose per post (`.jpg`, `.jpeg`, `.png`, `.svg`, or `.webp`; `<= 2 MiB` each).
+- **Safe margin (anti-crop)**: Keep `>= 8%` of the shorter side (and `>= 64px`) empty background padding on all four edges so `rounded-lg` never clips ink or labels; letterbox heroes on `#FEFDFB` instead of stretch-cropping into OG size.
 
 <!-- BEGIN:nextjs-agent-upgrade -->
 

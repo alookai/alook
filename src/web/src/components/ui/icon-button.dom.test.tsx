@@ -222,9 +222,11 @@ describe("IconButton", () => {
     const trigger = screen.getByRole("button", { name: "More actions" })
     fireEvent.focus(trigger)
     await waitFor(() => {
-      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(
-        "More actions",
-      )
+      const tip = document.querySelector('[data-slot="tooltip-content"]')
+      expect(tip).toHaveTextContent("More actions")
+      expect(tip?.className).toContain("pointer-events-none")
+      expect(tip?.parentElement?.className).toContain("z-80")
+      expect(tip?.parentElement?.className).toContain("pointer-events-none")
     })
 
     fireEvent.click(trigger)

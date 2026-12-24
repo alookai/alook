@@ -46,18 +46,21 @@ pnpm dev:app
 
 ## Project Structure
 
-Alook is a monorepo with nine packages:
+Alook is a pnpm monorepo (see `pnpm-workspace.yaml` for the full workspace list). Core packages:
 
 | Package | Location | What it does |
 |---------|----------|-------------|
-| `@alook/web` | `src/web` | Next.js dashboard, REST API, auth, database |
-| `@alook/shared` | `src/shared` | Types, constants, DB schema, validation |
-| `@alook/email-worker` | `src/email-worker` | Inbound email parsing and storage |
-| `@alook/ws-do` | `src/ws-do` | Real-time WebSocket channels |
-| `@alook/app` | `src/app` | One-command local bootstrap (`npx @alook/app onboard`) |
-| `@alook/daemon` | `src/daemon` | Host-side runtime backend, process manager, credential proxy |
-| `@alook/desktop` | `src/desktop` | Desktop app (Tauri) |
+| `@alook/web` | `src/web` | Next.js web app (+ Blog at `src/web/blog` and Auth at `src/web/auth`) |
+| `@alook/api` | `src/api` | Hono REST API Cloudflare Worker |
+| `@alook/shared` | `src/shared` | Types, constants, Drizzle D1 schema & queries, validators |
+| `@alook/ws-do` | `src/ws-do` | Real-time WebSocket & Durable Object worker |
 | `@alook/queue-worker` | `src/queue-worker` | Handles versioned bot-wake and mobile-push tasks |
+| `@alook/email-worker` | `src/email-worker` | Inbound email parsing and storage |
+| `@alook/page-host` | `src/page-host` | Hosted Alook Page Worker |
+| `@alook/release-host` | `src/release-host` | Daemon/app release manifest Worker |
+| `@alook/daemon` | `src/daemon` | Host-side runtime backend, process manager, credential proxy (`agent-driver` & `computer-driver` subpackages) |
+| `@alook/app` | `src/app` | One-command local bootstrap (`npx @alook/app onboard`) |
+| `@alook/desktop` | `src/desktop` | Desktop & mobile app (Tauri) |
 
 ## Making Changes
 
@@ -127,7 +130,7 @@ Forums are channels with a different presentation. Share account/access qualific
 | Canonical channel, message, membership and read facts | [community DB](src/web/src/lib/community-db/sync.ts). HTTP and WS publish through the same qualified writers. Transport windows contain IDs, cursors and page boundaries. |
 | Entry qualification and selected window | [conversation-entry](src/web/src/lib/community/navigation/conversation-entry.ts) and [use-conversation-entry](src/web/src/hooks/community/use-conversation-entry.ts). Bind account, channel/server, access generation, original request and Query identity. A cached entity or anchor parameter alone does not prove target coverage. |
 | Local reading and PUT confirmation | [read-coordinator](src/web/src/hooks/community/read-coordinator.ts). Keep exact accepted message ID/sequence and original authority. Normal viewport progress survives release, ACK and failed canonical readback; cancel-uncommitted opener handoff does not supply a viewport position. |
-| Initial viewport and active user input | [use-scroll-anchor](src/web/src/hooks/community/use-scroll-anchor.ts). A fresh ordinary entry can consume a newer qualified local target once. Explicit message/sequence navigation wins; active entries and retained parent resume keep their original position ownership. |
+| Initial viewport and active user input | [use-conversation-scroll](src/web/src/hooks/community/use-conversation-scroll.ts). A fresh ordinary entry can consume a newer qualified local target once. Explicit message/sequence navigation wins; active entries and retained parent resume keep their original position ownership. |
 | Navigation completion and role display | [navigation controller](src/web/src/components/community/shell/use-community-navigation-controller.ts), [shell frame](src/web/src/components/community/shell/shell-frame.tsx), [channel route](src/web/src/components/community/channels/channel-route.tsx) and [member VM](src/web/src/components/community/members/channel-member-view-model.tsx). The existing navigation owner completes URL publication plus structural frame; the existing server-role authority supplies display facts. |
 
 Use a qualified cached display window only when its IDs and complete canonical entities are locally readable for the current account and access generation. Reveal it after the existing list owner completes its first local placement, while entry refresh, target coverage and repair continue separately. Target positioning, reading and pagination retain their original coverage, snapshot and geometry requirements; revealing cached content does not grant those qualifications. A missing ordinary-entry key does not retire another valid entry's qualification. Otherwise obtain coverage through the existing entry/window request. Preserve valid older windows and the actual selected Query's pages/page parameters. Landing reconciliation carries its sequence high waterline through the existing [reconnect owner](src/web/src/lib/community/ws/reconnect.ts), including a newer requirement that arrives during an older read.
@@ -158,9 +161,9 @@ The target root in [CommunityPendingFrame](src/web/src/components/community/shel
 
 Keep these existing regression entry points when changing the contract:
 
-- Reading/coverage and canonical roles: `use-conversation-entry.dom.test.tsx`, `read-coordinator.test.ts`, `use-read-observer.dom.test.ts`, `use-messages.window.dom.test.tsx`, `use-scroll-anchor.repin.dom.test.ts`, `use-servers.dom.test.ts` under `src/web/src/hooks/community/`.
-- Boundary display: `message-list-row.dom.test.ts`, `message-list-view.dom.test.ts`, `message-list.older-load.dom.test.ts` under `src/web/src/components/community/messages/`.
-- Content/commands: `forum-preview-live-edit.dom.test.ts`, `accepted-send-lifecycle.dom.test.ts` and `mutations/message-field-owner.dom.test.tsx` under `src/web/src/hooks/community/`.
+- Reading/coverage and canonical roles: `use-conversation-entry.dom.test.tsx`, `read-coordinator.test.ts`, `use-read-observer.dom.test.ts`, `use-messages.window.dom.test.tsx`, `use-conversation-scroll.dom.test.ts`, `use-servers.dom.test.ts` under `src/web/src/hooks/community/`.
+- Boundary display: `message-list-row.dom.test.ts`, `message-list-view.dom.test.ts`, `message-list.older-load.dom.test.ts` under `src/web/src/components/community/messages/list/`.
+- Content/commands: `accepted-send-lifecycle.dom.test.ts` and `mutations/message-field-owner.dom.test.tsx` under `src/web/src/hooks/community/`.
 - Navigation/role/target container: `shell-frame.dom.test.ts`, `use-community-navigation-controller.dom.test.ts`, `community-pending-frame.dom.test.ts`, `channel-route.text-scroll-target.dom.test.ts` and `channel-member-view-model.dom.test.ts` in their corresponding component directories.
 
 Use the normal Web Vitest configs and repository gates. Real QA must also bind target/scope, actual input, visible landing and backend read/message evidence. HTTP body completion, canonical publication and final viewport are different events; component/system-event controls do not establish native bridge behavior.

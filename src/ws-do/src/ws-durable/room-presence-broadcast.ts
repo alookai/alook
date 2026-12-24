@@ -1,4 +1,5 @@
 import {
+  assertNever,
   BUSINESS_SCHEMA_VERSION,
   encodeCommunityBrowserEvent,
   isValidCommunityUserTarget,
@@ -209,14 +210,20 @@ export async function dispatchEncodedEventBatch(
   const relayPayloads = relayChunks.length > 0 ? entries.map((entry) => entry.event) : null
   const results = await settleWithConcurrency(
     tasks,
-    (task) =>
-      task.kind === "direct"
-        ? postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
-        : sendRelayBroadcastRequest(
+    (task) => {
+      switch (task.kind) {
+        case "direct":
+          return postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
+        case "relay":
+          return sendRelayBroadcastRequest(
             context,
             task.shardHop,
             JSON.stringify({ recipients: task.recipients, payloads: relayPayloads, hop: task.shardHop }),
-          ),
+          )
+        default:
+          return assertNever(task, "DispatchEncodedEventBatchTask")
+      }
+    },
     context.subrequestBatchSize,
   )
 
@@ -481,14 +488,20 @@ export async function fanOutEventsByRecipient(
 
   const results = await settleWithConcurrency(
     tasks,
-    (task) =>
-      task.kind === "direct"
-        ? postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
-        : sendRelayBroadcastRequest(
+    (task) => {
+      switch (task.kind) {
+        case "direct":
+          return postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
+        case "relay":
+          return sendRelayBroadcastRequest(
             context,
             task.shardHop,
             JSON.stringify({ recipients: task.recipients, payloads: task.payloads, hop: task.shardHop }),
-          ),
+          )
+        default:
+          return assertNever(task, "FanoutDeliveryTask")
+      }
+    },
     context.subrequestBatchSize,
   )
   let notified = 0

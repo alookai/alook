@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   ALOOK_DOC_MAX_BYTES,
   AlookDocUpdateSchema,
+  assertNever,
   CommunityAgentSendRequestSchema,
   ExternalSendRequestSchema,
   isEmailReplyRef,
@@ -63,13 +64,40 @@ interface PiiFailureContext {
   onPiiError?: (error: unknown) => void;
 }
 
-const RUNTIME_BROKEN_FILTER_CODES = new Set([
+const RUNTIME_BROKEN_FILTER_CODE_LIST = [
   "PII_PLUGIN_FAILED",
   "PII_PLUGIN_TIMEOUT",
   "PII_INVALID_RESULT",
   "PII_CONFIG_UNAVAILABLE",
   "PII_INVALID_SOURCE",
-]);
+] as const
+type RuntimeBrokenPiiErrorCode = (typeof RUNTIME_BROKEN_FILTER_CODE_LIST)[number]
+const RUNTIME_BROKEN_FILTER_CODES = new Set<string>(RUNTIME_BROKEN_FILTER_CODE_LIST)
+
+function isRuntimeBrokenPiiErrorCode(code: string): code is RuntimeBrokenPiiErrorCode {
+  return RUNTIME_BROKEN_FILTER_CODES.has(code)
+}
+
+function formatBrokenPiiAlertText(code: RuntimeBrokenPiiErrorCode, subject: string): string {
+  const alertSuffix = "which blocks this bot from sending messages or uploads. "
+    + "You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters."
+  switch (code) {
+    case "PII_CONFIG_UNAVAILABLE":
+      return "Local privacy filter configuration is missing or unreadable, "
+        + "which blocks this bot from sending messages or uploads. "
+        + "Inspect or restore it in Home -> Privacy -> Privacy filters."
+    case "PII_INVALID_SOURCE":
+      return `${subject} has invalid TypeScript source, ${alertSuffix}`
+    case "PII_PLUGIN_TIMEOUT":
+      return `${subject} timed out, ${alertSuffix}`
+    case "PII_INVALID_RESULT":
+      return `${subject} did not return a boolean (true/false), ${alertSuffix}`
+    case "PII_PLUGIN_FAILED":
+      return `${subject} threw an error, ${alertSuffix}`
+    default:
+      return assertNever(code, "RuntimeBrokenPiiErrorCode")
+  }
+}
 const DEFAULT_OWNER_ALERT_COOLDOWN_MS = 5 * 60_000;
 const MAX_OWNER_ALERT_COOLDOWN_ENTRIES = 256;
 const OWNER_ALERT_IN_FLIGHT = new WeakMap<Map<string, number>, Set<string>>();
@@ -165,7 +193,8 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
     cooldownMs = DEFAULT_OWNER_ALERT_COOLDOWN_MS,
     log,
   } = params;
-  if (!(error instanceof PiiError) || !RUNTIME_BROKEN_FILTER_CODES.has(error.code)) return;
+  if (!(error instanceof PiiError) || !isRuntimeBrokenPiiErrorCode(error.code)) return;
+  const brokenCode = error.code;
   const peer = ownerHandle?.trim().replace(/^@/, "");
   if (!peer || !upstreamToken) {
     log?.warn("pii_owner_alert_skipped", {
@@ -196,21 +225,7 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
       : safeId
         ? `Privacy filter ${safeId}`
         : "A privacy filter";
-  const alertSuffix = "which blocks this bot from sending messages or uploads. "
-    + "You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.";
-  const text = error.code === "PII_CONFIG_UNAVAILABLE"
-    ? "Local privacy filter configuration is missing or unreadable, "
-      + "which blocks this bot from sending messages or uploads. "
-      + "Inspect or restore it in Home -> Privacy -> Privacy filters."
-    : error.code === "PII_INVALID_SOURCE"
-      ? `${subject} has invalid TypeScript source, ${alertSuffix}`
-      : `${subject} ${
-          error.code === "PII_PLUGIN_TIMEOUT"
-            ? "timed out"
-            : error.code === "PII_INVALID_RESULT"
-              ? "did not return a boolean (true/false)"
-              : "threw an error"
-        }, ${alertSuffix}`;
+  const text = formatBrokenPiiAlertText(brokenCode, subject);
 
   void fetch(`${stripTrailingSlashes(upstreamBaseUrl)}/api/community/channels/resolve/messages`, {
     method: "POST",

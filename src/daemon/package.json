@@ -66,6 +66,7 @@
     "@alook/shared": "workspace:*",
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.2",
+    "fast-check": "^5.0.1",
     "sucrase": "^3.35.1",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",

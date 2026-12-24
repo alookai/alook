@@ -29,7 +29,7 @@ import { formatHandle } from "../lib/discriminator"
 
 const BATCH_CONCURRENCY = 6
 const SURFACE_BATCH_MAX_QUERIES = 25
-const STATUS_COMMIT_MAX_STATEMENTS = 50
+export const STATUS_COMMIT_MAX_STATEMENTS = 50
 export const PRIVATE_INBOX_PUSH_BATCH_MAX_COMMANDS = 64
 export const PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES = 512 * 1024
 
@@ -376,9 +376,11 @@ type ReadyEntry = {
   auditPayload: WakeTriggerPayload
 }
 
-function chunkAgentEventEntries(entries: readonly ReadyEntry[]): ReadyEntry[][] {
-  const chunks: ReadyEntry[][] = []
-  let current: ReadyEntry[] = []
+export function chunkAgentEventEntries<T extends { command: AgentEventCommand }>(
+  entries: readonly T[],
+): T[][] {
+  const chunks: T[][] = []
+  let current: T[] = []
   let currentBytes = 32
   for (const entry of entries) {
     const entryBytes = utf8ByteLength(JSON.stringify(entry.command)) + 2
@@ -398,7 +400,7 @@ function chunkAgentEventEntries(entries: readonly ReadyEntry[]): ReadyEntry[][] 
   return chunks
 }
 
-async function commitStatusGroups(
+export async function commitStatusGroups(
   db: Database,
   groups: ReadonlyArray<readonly BatchItem<"sqlite">[]>,
 ): Promise<void> {

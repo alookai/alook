@@ -1,13 +1,11 @@
-import { readFileSync, readdirSync } from "node:fs"
-import { resolve } from "node:path"
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { WORK_THREAD_AUTO_ARCHIVE_TTL_HOURS, WORK_THREAD_AUTO_ARCHIVE_TTL_MS } from "../../../community/work-threads"
 import * as coreSchema from "../../schema"
 import * as communitySchema from "../../community-schema"
 import * as workThreadsSchema from "../../work-threads-schema"
 import type { Database } from "../.."
+import { createD1LikeDb, createMigratedSqlite } from "../../__tests__/test-harness"
 import { deleteChannelWithMedia } from "./delete-media"
 import {
   autoArchiveInactiveWorkThread,
@@ -17,39 +15,6 @@ import {
 } from "./work-thread"
 
 const schema = { ...coreSchema, ...communitySchema, ...workThreadsSchema }
-const migrationsDir = resolve(import.meta.dirname, "../../../../../web/migrations")
-
-function createMigratedSqlite(): Sqlite.Database {
-  const sqlite = new Sqlite(":memory:")
-  sqlite.pragma("foreign_keys = ON")
-  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()
-  for (const file of files) {
-    sqlite.exec(readFileSync(resolve(migrationsDir, file), "utf8"))
-  }
-  return sqlite
-}
-
-function createD1LikeDb(sqlite: Sqlite.Database): Database {
-  const base = drizzle(sqlite, { schema }) as unknown as Database & {
-    batch?: (queries: Array<{ toSQL: () => { sql: string; params: unknown[] } }>) => Promise<unknown[]>
-  }
-  // Emulate D1 db.batch() over better-sqlite3 synchronously inside a single SQLite transaction.
-  ;(base as unknown as { batch: (ops: Array<unknown>) => Promise<unknown[]> }).batch = async (ops) => {
-    const run = sqlite.transaction((items: Array<unknown>) =>
-      items.map((item) => {
-        const exec = item as { all?: () => unknown[]; run?: () => unknown }
-        if (typeof exec.all === "function") {
-          const rows = exec.all()
-          return rows
-        }
-        if (typeof exec.run === "function") return exec.run()
-        return []
-      }),
-    )
-    return run(ops)
-  }
-  return base
-}
 
 function seedWorkThread(
   sqlite: Sqlite.Database,
@@ -100,7 +65,7 @@ describe("work-thread 15-day archived TTL purge & partial index (migration 0163)
 
   beforeEach(() => {
     sqlite = createMigratedSqlite()
-    db = createD1LikeDb(sqlite)
+    db = createD1LikeDb(sqlite, schema)
   })
 
   afterEach(() => {
@@ -179,7 +144,7 @@ describe("work-thread 48-hour inactivity auto-archive & partial index (migration
 
   beforeEach(() => {
     sqlite = createMigratedSqlite()
-    db = createD1LikeDb(sqlite)
+    db = createD1LikeDb(sqlite, schema)
   })
 
   afterEach(() => {

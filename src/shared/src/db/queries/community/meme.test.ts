@@ -1,6 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
-import Sqlite from "better-sqlite3";
+import type Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as coreSchema from "../../schema";
@@ -8,6 +6,7 @@ import * as communitySchema from "../../community-schema";
 import * as pageSchema from "../../page-schema";
 import * as reliabilitySchema from "../../reliability-schema";
 import type { Database } from "../..";
+import { createMigratedSqlite } from "../../__tests__/test-harness";
 import { softDeleteMessage } from "./message-delete";
 import {
   countUserMemes,
@@ -20,17 +19,6 @@ import {
 } from "./meme";
 
 const schema = { ...coreSchema, ...communitySchema, ...pageSchema, ...reliabilitySchema };
-const migrationsDir = resolve(import.meta.dirname, "../../../../../web/migrations");
-
-function createMigratedSqlite(): Sqlite.Database {
-  const sqlite = new Sqlite(":memory:");
-  sqlite.pragma("foreign_keys = ON");
-  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
-  for (const file of files) {
-    sqlite.exec(readFileSync(resolve(migrationsDir, file), "utf8"));
-  }
-  return sqlite;
-}
 
 describe("community_user_meme D1 queries and 0159 trigger guard", () => {
   let sqlite: Sqlite.Database;
