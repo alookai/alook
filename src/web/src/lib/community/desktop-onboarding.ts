@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react"
-import type { WorkTurnTerminalStatus } from "@alook/shared"
 import { isValidAnalyticsSlug, type AnalyticsEventOutcome } from "@alook/shared/analytics"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { randomBeamAvatar } from "@/lib/avatar/seed-url"
+import { randomBotName } from "./bots/bot-random-name"
 import { normalizeRuntimes } from "./bots/machines"
 import { compactRuntimeLabel } from "./bots/runtime-label"
 import {
@@ -17,8 +18,140 @@ export const DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC = [5, 10, 20, 30] as con
 
 export type DesktopOnboardingConnectStage = "initial" | "calm" | "patient" | "skip-ready"
 
-export const DESKTOP_ONBOARDING_SETUP_PROMPT =
-  "I'm new to Alook. Briefly explain what Alook can do for me and what we can set up together right here, then ask one quick question to get started."
+export const MANUAL_BUTLER_BIO =
+  "Your personal Alook butler — helps coordinate your work, add specialist bots, and set up shared workspaces."
+
+export const MANUAL_BUTLER_WAKE_PROMPT =
+  "I just set you up as my first Alook butler. Look around my recent local work on this machine to gather context (or ask me one quick question if nothing is obvious), then skip any intro chatter and suggest the single highest-leverage way Alook's core strengths (parallel specialist bots running asynchronously, stepping away from the terminal to follow up from browser or phone, recurring schedules, or a shared workspace once multi-bot collaboration helps) can lighten my current work — with a quick 1-click choice to start. You can propose new specialist bots or a shared server for me to approve if needed."
+
+export type DesktopOnboardingButlerCheckpoint = {
+  botId?: string
+  dmChannelId?: string
+}
+
+export type DesktopOnboardingButlerStep = "create_bot" | "open_dm" | "send_wake"
+
+export class DesktopOnboardingButlerError extends Error {
+  readonly step: DesktopOnboardingButlerStep
+  readonly causeError: unknown
+
+  constructor(step: DesktopOnboardingButlerStep, causeError: unknown) {
+    super(causeError instanceof Error ? causeError.message : String(causeError))
+    this.name = "DesktopOnboardingButlerError"
+    this.step = step
+    this.causeError = causeError
+  }
+}
+
+export type DesktopOnboardingButlerCreateInput = {
+  name: string
+  description: string
+  machineId: string
+  runtime: string
+  model?: string
+  image: string
+  allowRemoteMachines: true
+  greet: false
+}
+
+export async function initializeDesktopOnboardingButler({
+  machineId,
+  runtime,
+  model,
+  checkpoint = {},
+  onCheckpoint,
+  createBot,
+  openDm,
+  sendWake,
+  isAborted,
+}: {
+  machineId: string
+  runtime: string
+  model?: string | null
+  checkpoint?: DesktopOnboardingButlerCheckpoint
+  onCheckpoint?: (checkpoint: DesktopOnboardingButlerCheckpoint) => void
+  createBot: (
+    input: DesktopOnboardingButlerCreateInput,
+  ) => Promise<{ bot?: { id?: string | null } | null; dmId?: string | null }>
+  openDm: (botId: string) => Promise<string | null | undefined>
+  sendWake: (
+    dmChannelId: string,
+    payload: { content: string; nonce: string },
+  ) => Promise<unknown>
+  isAborted?: () => boolean
+}): Promise<{ botId: string; dmChannelId: string } | null> {
+  if (isAborted?.()) return null
+  let progress: DesktopOnboardingButlerCheckpoint = { ...checkpoint }
+  const save = (next: DesktopOnboardingButlerCheckpoint) => {
+    progress = { ...progress, ...next }
+    onCheckpoint?.(progress)
+  }
+
+  if (!progress.botId) {
+    let created: { bot?: { id?: string | null } | null; dmId?: string | null }
+    try {
+      created = await createBot({
+        name: randomBotName(),
+        description: MANUAL_BUTLER_BIO,
+        machineId,
+        runtime,
+        ...(model ? { model } : {}),
+        image: randomBeamAvatar(),
+        allowRemoteMachines: true,
+        greet: false,
+      })
+    } catch (err) {
+      if (isAborted?.()) return null
+      throw new DesktopOnboardingButlerError("create_bot", err)
+    }
+    if (isAborted?.()) return null
+    const botId = created.bot?.id?.trim()
+    if (!botId) {
+      throw new DesktopOnboardingButlerError("create_bot", new Error("Setup progress could not be restored"))
+    }
+    const dmChannelId = created.dmId?.trim() || undefined
+    save({ botId, ...(dmChannelId ? { dmChannelId } : {}) })
+  }
+
+  const botId = progress.botId
+  if (!botId) {
+    throw new DesktopOnboardingButlerError("create_bot", new Error("Setup progress could not be restored"))
+  }
+
+  if (!progress.dmChannelId) {
+    let openedDmId: string | null | undefined
+    try {
+      openedDmId = await openDm(botId)
+    } catch (err) {
+      if (isAborted?.()) return null
+      throw new DesktopOnboardingButlerError("open_dm", err)
+    }
+    if (isAborted?.()) return null
+    const dmChannelId = openedDmId?.trim()
+    if (!dmChannelId) {
+      throw new DesktopOnboardingButlerError("open_dm", new Error("Could not open chat with your butler"))
+    }
+    save({ dmChannelId })
+  }
+
+  const dmChannelId = progress.dmChannelId
+  if (!dmChannelId) {
+    throw new DesktopOnboardingButlerError("open_dm", new Error("Could not open chat with your butler"))
+  }
+
+  try {
+    await sendWake(dmChannelId, {
+      content: MANUAL_BUTLER_WAKE_PROMPT,
+      nonce: `onboard-butler-wake:${botId}`,
+    })
+  } catch (err) {
+    if (isAborted?.()) return null
+    throw new DesktopOnboardingButlerError("send_wake", err)
+  }
+  if (isAborted?.()) return null
+
+  return { botId, dmChannelId }
+}
 
 export type DesktopOnboardingAgent = {
   id: string
@@ -130,18 +263,13 @@ export function useDesktopOnboardingCompleted(accountId: string): boolean {
   )
 }
 
-export type DesktopOnboardingStage = "connect" | "agents" | "setup_prompt" | "setup_reply"
+export type DesktopOnboardingStage = "connect" | "agents" | "setup_prompt"
 export type DesktopOnboardingConnectErrorCode =
   | "offline"
   | "connection_lost"
   | "runtime_unavailable"
   | "launch_failed"
   | "timeout"
-
-const SETUP_TURN_TTL_MS = 10 * 60_000
-const MAX_PENDING_SETUP_TURNS = 8
-type PendingSetupTurn = { turnId: string | null; runtime: string; startedAtMs: number }
-const pendingSetupTurns = new Map<string, PendingSetupTurn>()
 
 const sanitizeRuntimeSlug = (runtime?: string | null): string | undefined => {
   if (!runtime) return undefined
@@ -187,42 +315,3 @@ export function trackDesktopOnboardingEvent(input: {
     value: input.value,
   })
 }
-
-export function registerDesktopOnboardingSetupTurn(channelId: string, runtime: string, startedAtMs = Date.now()): void {
-  if (!channelId) return
-  const now = Date.now()
-  for (const [key, entry] of pendingSetupTurns) if (now - entry.startedAtMs > SETUP_TURN_TTL_MS) pendingSetupTurns.delete(key)
-  while (pendingSetupTurns.size >= MAX_PENDING_SETUP_TURNS) pendingSetupTurns.delete(pendingSetupTurns.keys().next().value!)
-  pendingSetupTurns.set(channelId, { turnId: null, runtime: sanitizeRuntimeSlug(runtime) ?? "unknown", startedAtMs })
-}
-
-export function bindDesktopOnboardingSetupTurnId(channelId: string, turnId: string | null | undefined): void {
-  if (!channelId || !turnId) return
-  const entry = pendingSetupTurns.get(channelId)
-  if (entry && !entry.turnId) entry.turnId = turnId
-}
-
-export function cancelDesktopOnboardingSetupTurn(channelId: string): void { pendingSetupTurns.delete(channelId) }
-
-export function completeDesktopOnboardingSetupReply(input: {
-  channelId: string
-  turnId?: string | null
-  status: WorkTurnTerminalStatus
-  durationMs?: number
-}): boolean {
-  const entry = pendingSetupTurns.get(input.channelId)
-  if (!entry || (entry.turnId && input.turnId !== entry.turnId)) return false
-  pendingSetupTurns.delete(input.channelId)
-  const elapsedMs = Date.now() - entry.startedAtMs
-  if (elapsedMs > SETUP_TURN_TTL_MS) return false
-  trackDesktopOnboardingEvent({
-    stage: "setup_reply",
-    target: entry.runtime,
-    outcome: input.status === "completed" ? "ok" : input.status === "interrupted" ? "cancelled" : "error",
-    errorCode: input.status === "failed" ? "turn_failed" : input.status === "interrupted" ? "turn_interrupted" : undefined,
-    durationMs: input.durationMs !== undefined && input.durationMs >= 0 ? input.durationMs : Math.max(0, elapsedMs),
-  })
-  return true
-}
-
-export function clearDesktopOnboardingSetupTurns(): void { pendingSetupTurns.clear() }

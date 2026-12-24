@@ -9,9 +9,8 @@ import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import {
-  clearDesktopOnboardingSetupTurns,
-  completeDesktopOnboardingSetupReply,
-  DESKTOP_ONBOARDING_SETUP_PROMPT,
+  MANUAL_BUTLER_BIO,
+  MANUAL_BUTLER_WAKE_PROMPT,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
 } from "@/lib/community/desktop-onboarding"
@@ -83,14 +82,8 @@ const mocks = vi.hoisted(() => ({
     connect: vi.fn(),
   },
   refreshLocalBridgeStatus: vi.fn(),
-  createThreadMutateAsync: vi.fn(),
-  rememberWorkRuntimeDefaults: vi.fn(),
-  acceptMessageIntent: vi.fn(),
-  startOptimisticWorkLiveTurn: vi.fn(),
-  setLastWorkThreadId: vi.fn(),
-  sendWorkTurnLocalFirst: vi.fn(),
-  settleWorkOptimisticLiveTurn: vi.fn(),
-  rollbackWorkChannelOptimisticSend: vi.fn(),
+  createBotMutateAsync: vi.fn(),
+  apiFetch: vi.fn(),
   toastApiError: vi.fn(),
   routerReplace: vi.fn(),
   replacePath: vi.fn() as ReturnType<typeof vi.fn> | undefined,
@@ -116,11 +109,11 @@ vi.mock("@/hooks/community/use-machines", () => ({
 
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => mocks.bots,
+  useCreateBot: () => ({ mutateAsync: mocks.createBotMutateAsync }),
 }))
 
 vi.mock("@/hooks/community/use-work-threads", () => ({
   useWorkThreads: () => mocks.workThreads,
-  useCreateWorkThread: () => ({ mutateAsync: mocks.createThreadMutateAsync }),
 }))
 
 vi.mock("@/hooks/community/use-servers", () => ({
@@ -153,33 +146,9 @@ vi.mock("@/lib/community/notifications/desktop-local-bridge", () => ({
   refreshLocalBridgeStatus: (...args: unknown[]) => mocks.refreshLocalBridgeStatus(...args),
 }))
 
-vi.mock("@/components/community/work/work-draft-store", () => ({
-  rememberWorkRuntimeDefaults: (...args: unknown[]) => mocks.rememberWorkRuntimeDefaults(...args),
-}))
-
-vi.mock("@/lib/community/messages/message-send-intent", () => ({
-  acceptMessageIntent: (...args: unknown[]) => mocks.acceptMessageIntent(...args),
-}))
-
-vi.mock("@/stores/community/work-stream", () => ({
-  startOptimisticWorkLiveTurn: (...args: unknown[]) => mocks.startOptimisticWorkLiveTurn(...args),
-}))
-
-vi.mock("@/lib/community/navigation/last-work-thread", () => ({
-  setLastWorkThreadId: (...args: unknown[]) => mocks.setLastWorkThreadId(...args),
-}))
-
-vi.mock("@/hooks/community/use-work-local-win", () => ({
-  sendWorkTurnLocalFirst: (...args: unknown[]) => mocks.sendWorkTurnLocalFirst(...args),
-}))
-
-vi.mock("@/components/community/work/use-work-thread-send", () => ({
-  settleWorkOptimisticLiveTurn: (...args: unknown[]) => mocks.settleWorkOptimisticLiveTurn(...args),
-  rollbackWorkChannelOptimisticSend: (...args: unknown[]) => mocks.rollbackWorkChannelOptimisticSend(...args),
-}))
-
 vi.mock("@/lib/api/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/api/client")>(),
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
   getErrorMessage: (err: unknown, fallback: string) =>
     err instanceof Error && err.message ? err.message : fallback,
   toastApiError: (...args: unknown[]) => mocks.toastApiError(...args),
@@ -269,13 +238,15 @@ describe("DesktopOnboardingPrompt", () => {
       launchError: null,
       connect: vi.fn().mockResolvedValue({ key: "pair-token-1" }),
     }
-    mocks.createThreadMutateAsync.mockResolvedValue({
-      thread: { id: "wt_1", channelId: "ch_wt_1" },
+    mocks.createBotMutateAsync.mockResolvedValue({
+      bot: { id: "bot_butler_1", name: "Nova", avatarVersion: 1 },
+      dmId: "dm_butler_1",
     })
-    mocks.sendWorkTurnLocalFirst.mockResolvedValue({
-      message: { id: "msg_1" },
-      turnId: "turn_1",
-      dispatched: true,
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/api/community/channels") {
+        return { conversation: { id: "dm_fallback_1" } }
+      }
+      return { message: { id: "msg_wake_1" } }
     })
     mocks.replacePath = vi.fn()
   })
@@ -334,7 +305,7 @@ describe("DesktopOnboardingPrompt", () => {
     view.unmount()
   })
 
-  it("auto-connects once under StrictMode, stays open across machines 0 -> 1, refreshes local bridge, and launches Ideas thread on 1-click", async () => {
+  it("auto-connects once under StrictMode, stays open across machines 0 -> 1, refreshes local bridge, and launches 3-step Butler DM on 1-click", async () => {
     let resolveConnect!: (value: { key: string } | null) => void
     mocks.pair.connect.mockImplementation(
       () => new Promise<{ key: string } | null>((resolve) => {
@@ -391,55 +362,35 @@ describe("DesktopOnboardingPrompt", () => {
     fireEvent.keyDown(document, { key: "Escape" })
     expect(screen.getByTestId(tid.desktopOnboardingDialog)).toBeVisible()
 
-    // 1-click on Claude Code immediately creates Ideas thread, navigates, and sends setup prompt
+    // 1-click on Claude Code creates Butler (greet:false, allowRemoteMachines:true), reuses dmId, wakes w/ nonce, then completes & navigates
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
 
     await waitFor(() => {
-      expect(mocks.createThreadMutateAsync).toHaveBeenCalledWith({
-        projectId: null,
+      expect(mocks.createBotMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+        description: MANUAL_BUTLER_BIO,
         machineId: "machine-local",
-        cwd: null,
-        title: "Welcome to Alook",
         runtime: "claude",
-        model: null,
-        effort: null,
-      })
+        image: expect.stringMatching(/^avatar:beam:/),
+        allowRemoteMachines: true,
+        greet: false,
+      }))
     })
-    expect(mocks.rememberWorkRuntimeDefaults).toHaveBeenCalledWith(null, {
-      runtime: "claude",
-      model: null,
-      effort: null,
-    })
-    expect(mocks.acceptMessageIntent).toHaveBeenCalledWith(
-      expect.anything(),
-      { kind: "dm", id: "ch_wt_1" },
-      expect.objectContaining({
-        content: DESKTOP_ONBOARDING_SETUP_PROMPT,
-        author: expect.objectContaining({ id: "acct-desktop" }),
-      }),
-    )
-    expect(mocks.startOptimisticWorkLiveTurn).toHaveBeenCalledWith(
-      "ch_wt_1",
-      expect.stringMatching(/^opt-/),
-      { sessionPhase: "reading", optimisticPending: true },
-    )
-    expect(mocks.setLastWorkThreadId).toHaveBeenCalledWith("ch_wt_1")
-    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
-    expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/threads/ch_wt_1")
+    expect(mocks.createBotMutateAsync.mock.calls[0]![0]).not.toHaveProperty("model")
     await waitFor(() => {
-      expect(mocks.sendWorkTurnLocalFirst).toHaveBeenCalledWith(
-        expect.anything(),
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/channels/dm_butler_1/messages",
         expect.objectContaining({
-          channelId: "ch_wt_1",
-          content: DESKTOP_ONBOARDING_SETUP_PROMPT,
-          runtime: "claude",
-          model: null,
-          effort: null,
+          method: "POST",
+          body: JSON.stringify({
+            content: MANUAL_BUTLER_WAKE_PROMPT,
+            nonce: "onboard-butler-wake:bot_butler_1",
+          }),
         }),
-        "acct-desktop",
       )
     })
-    expect(mocks.settleWorkOptimisticLiveTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
+    expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_butler_1")
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
   })
 
@@ -581,34 +532,20 @@ describe("DesktopOnboardingPrompt", () => {
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("cursor-sdk")))
 
     await waitFor(() => {
-      expect(mocks.createThreadMutateAsync).toHaveBeenCalledWith({
-        projectId: null,
+      expect(mocks.createBotMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
         machineId: "machine-local",
-        cwd: null,
-        title: "Welcome to Alook",
         runtime: "cursor-sdk",
         model: "cursor-default-model",
-        effort: null,
-      })
-    })
-    expect(mocks.rememberWorkRuntimeDefaults).toHaveBeenCalledWith(null, {
-      runtime: "cursor-sdk",
-      model: "cursor-default-model",
-      effort: null,
+        allowRemoteMachines: true,
+        greet: false,
+      }))
     })
     await waitFor(() => {
-      expect(mocks.sendWorkTurnLocalFirst).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          runtime: "cursor-sdk",
-          model: "cursor-default-model",
-        }),
-        "acct-desktop",
-      )
+      expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_butler_1")
     })
   })
 
-  it("does not fire first_human_message activation when desktop onboarding sends the automated setup prompt", async () => {
+  it("does not fire first_human_message activation when desktop onboarding sends the automated butler wake prompt", async () => {
     const analytics = await import("@/lib/product-analytics")
     const captureSpy = vi.spyOn(analytics, "captureFirstHumanMessage")
     mocks.pair.connect.mockResolvedValue(null)
@@ -626,14 +563,14 @@ describe("DesktopOnboardingPrompt", () => {
       ]
       rerender()
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
-      await waitFor(() => expect(mocks.sendWorkTurnLocalFirst).toHaveBeenCalledOnce())
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
       expect(captureSpy).not.toHaveBeenCalled()
     } finally {
       captureSpy.mockRestore()
     }
   })
 
-  it("shows an inline alert and allows retrying when creating the welcome thread fails, and passes defaultModelId for explicit-model runtimes", async () => {
+  it("checkpoints {botId, dmChannelId} across retries when DM fallback or wake fails, and forwards defaultModelId for explicit-model runtimes", async () => {
     mocks.pair.connect.mockResolvedValue(null)
     const { rerender } = renderPrompt()
     await act(async () => {
@@ -659,31 +596,65 @@ describe("DesktopOnboardingPrompt", () => {
     ]
     rerender()
 
-    mocks.createThreadMutateAsync.mockRejectedValueOnce(new Error("Temporary thread error"))
+    // Step 1 fails -> dialog stays open, not completed
+    mocks.createBotMutateAsync.mockRejectedValueOnce(new Error("Temporary bot error"))
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Temporary thread error")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Temporary bot error")
     expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(false)
     expect(screen.getByTestId(tid.desktopOnboardingDialog)).toBeVisible()
 
-    // Clicking again succeeds and forwards the explicit defaultModelId
-    mocks.createThreadMutateAsync.mockResolvedValueOnce({
-      thread: { id: "wt_2", channelId: "ch_wt_2" },
+    // Retry succeeds Step 1 (dmId: null -> falls back to POST /api/community/channels) then fails Step 3 wake
+    mocks.createBotMutateAsync.mockResolvedValueOnce({
+      bot: { id: "bot_open_2", name: "Atlas", avatarVersion: 1 },
+      dmId: null,
     })
+    mocks.apiFetch
+      .mockResolvedValueOnce({ conversation: { id: "dm_open_2" } })
+      .mockRejectedValueOnce(new Error("Wake 503"))
+      .mockResolvedValueOnce({ message: { id: "msg_open_2" } })
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wake 503")
+    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(false)
+    expect(mocks.replacePath).not.toHaveBeenCalled()
+
+    // Final retry resumes from checkpoint: does NOT call createBot or openDm again, reuses exact same wake nonce
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
 
     await waitFor(() => {
-      expect(mocks.createThreadMutateAsync).toHaveBeenLastCalledWith({
-        projectId: null,
-        machineId: "machine-local",
-        cwd: null,
-        title: "Welcome to Alook",
-        runtime: "opencode",
-        model: "openai/gpt-5",
-        effort: null,
-      })
+      expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_open_2")
     })
-    expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/threads/ch_wt_2")
+    expect(mocks.createBotMutateAsync).toHaveBeenCalledTimes(2)
+    expect(mocks.createBotMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
+      machineId: "machine-local",
+      runtime: "opencode",
+      model: "openai/gpt-5",
+      allowRemoteMachines: true,
+      greet: false,
+    }))
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(3)
+    expect(mocks.apiFetch).toHaveBeenNthCalledWith(
+      1,
+      "/api/community/channels",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ type: "dm", userId: "bot_open_2" }),
+      }),
+    )
+    expect(mocks.apiFetch).toHaveBeenNthCalledWith(
+      3,
+      "/api/community/channels/dm_open_2/messages",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          content: MANUAL_BUTLER_WAKE_PROMPT,
+          nonce: "onboard-butler-wake:bot_open_2",
+        }),
+      }),
+    )
+    expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
   })
 
   it("locks DesktopOnboardingDialog radio selection while startingAgentId is active", () => {
@@ -816,14 +787,13 @@ describe("DesktopOnboardingPrompt", () => {
     third.view.unmount()
   })
 
-  it("emits deduplicated WAE desktop.onboarding lifecycle signals across connect, no-agents -> agents, setup_prompt, and setup_reply without firing first_human_message", async () => {
-    clearDesktopOnboardingSetupTurns()
+  it("emits deduplicated WAE desktop.onboarding lifecycle signals across connect, no-agents -> agents, and setup_prompt without firing first_human_message", async () => {
     const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
     const analytics = await import("@/lib/product-analytics")
     const firstHumanSpy = vi.spyOn(analytics, "captureFirstHumanMessage")
 
     try {
-      // 1. Timeout -> Retry -> Connected (no_agents) -> Agents found -> Pick agent -> setup_reply dedup
+      // 1. Timeout -> Retry -> Connected (no_agents) -> Agents found -> Pick agent -> setup_prompt ok
       mocks.pair.connectTimedOut = true
       const { rerender, view } = renderPrompt({ accountId: "acct-wae-flow" })
       await waitFor(() => {
@@ -879,8 +849,7 @@ describe("DesktopOnboardingPrompt", () => {
         }))
       })
 
-      mocks.createThreadMutateAsync.mockResolvedValue({ thread: { channelId: "ch-welcome-wae" } })
-      mocks.sendWorkTurnLocalFirst.mockResolvedValue({ turnId: "turn-wae-1" })
+      mocks.createBotMutateAsync.mockResolvedValueOnce({ bot: { id: "bot-wae-1" }, dmId: "dm-wae-1" })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
         expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -892,16 +861,13 @@ describe("DesktopOnboardingPrompt", () => {
         }))
       })
 
-      expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome-wae", turnId: "turn-wae-1", status: "completed", durationMs: 1400 })).toBe(true)
-      expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome-wae", turnId: "turn-wae-1", status: "completed" })).toBe(false)
-      expect(trackSpy.mock.calls.filter(([e]) => e.surface === "setup_reply")).toHaveLength(1)
       expect(firstHumanSpy).not.toHaveBeenCalled()
       view.unmount()
 
-      // 2. create_thread_failed & send_failed (cancels pending setup turn)
+      // 2. create_bot_failed, open_dm_failed, and send_failed
       trackSpy.mockClear()
       mocks.machines.machines = []
-      mocks.createThreadMutateAsync.mockRejectedValueOnce(new Error("thread boom"))
+      mocks.createBotMutateAsync.mockRejectedValueOnce(new Error("bot boom"))
       const errView = renderPrompt({ accountId: "acct-wae-err" })
       mocks.machines.machines = [
         machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] }),
@@ -913,12 +879,25 @@ describe("DesktopOnboardingPrompt", () => {
           surface: "setup_prompt",
           target: "claude",
           outcome: "error",
-          errorCode: "create_thread_failed",
+          errorCode: "create_bot_failed",
         }))
       })
 
-      mocks.createThreadMutateAsync.mockResolvedValueOnce({ thread: { channelId: "ch-send-fail" } })
-      mocks.sendWorkTurnLocalFirst.mockRejectedValueOnce(new Error("send boom"))
+      mocks.createBotMutateAsync.mockResolvedValueOnce({ bot: { id: "bot-dm-fail" }, dmId: null })
+      mocks.apiFetch.mockRejectedValueOnce(new Error("dm boom"))
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          surface: "setup_prompt",
+          target: "claude",
+          outcome: "error",
+          errorCode: "open_dm_failed",
+        }))
+      })
+
+      mocks.apiFetch
+        .mockResolvedValueOnce({ conversation: { id: "dm-send-fail" } })
+        .mockRejectedValueOnce(new Error("send boom"))
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
         expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -928,7 +907,6 @@ describe("DesktopOnboardingPrompt", () => {
           errorCode: "send_failed",
         }))
       })
-      expect(completeDesktopOnboardingSetupReply({ channelId: "ch-send-fail", status: "completed" })).toBe(false)
       errView.view.unmount()
 
       // 3. Skip from no-agents emits stage: "agents", target: "no_agents"; skip from connect error emits connectErrorCode
@@ -965,7 +943,6 @@ describe("DesktopOnboardingPrompt", () => {
       }))
       skipErrView.view.unmount()
     } finally {
-      clearDesktopOnboardingSetupTurns()
       trackSpy.mockRestore()
       firstHumanSpy.mockRestore()
     }

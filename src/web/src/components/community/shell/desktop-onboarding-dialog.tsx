@@ -37,11 +37,6 @@ import {
 } from "@/lib/community/desktop-onboarding"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import {
-  rollbackWorkChannelOptimisticSend,
-  settleWorkOptimisticLiveTurn,
-} from "../work/use-work-thread-send"
-import { rememberWorkRuntimeDefaults } from "../work/work-draft-store"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 
 const CONNECT_STAGE_COPY: Record<DesktopOnboardingConnectStage, string | null> = {
@@ -392,9 +387,6 @@ function DesktopOnboardingPromptLive({
   } = useDesktopOnboarding({
     accountId,
     hasActiveShellOverlay,
-    rememberRuntimeDefaults: rememberWorkRuntimeDefaults,
-    settleOptimisticLiveTurn: settleWorkOptimisticLiveTurn,
-    rollbackOptimisticSend: rollbackWorkChannelOptimisticSend,
   })
 
   return (
