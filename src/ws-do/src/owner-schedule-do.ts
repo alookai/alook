@@ -138,7 +138,12 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
           )
           if (!res.ok) {
             void res.body?.cancel()
-            if (destination === "/push-batch" && res.status === 426) sawUnsupported = true
+            if (
+              destination === "/push-batch" &&
+              (res.status === 426 || res.status === 404 || res.status === 405)
+            ) {
+              sawUnsupported = true
+            }
             return 0
           }
           const receipt = (await res.json()) as { sent?: unknown }
@@ -322,7 +327,11 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
             const scheduledAtMs = scheduledAtByEventId.get(ev.id)
             if (scheduledAtMs !== undefined) {
               scheduledAtByEventId.delete(ev.id)
-              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, outcome)
+              const normalized =
+                outcome === "dispatched" || outcome === "blocked_access" || outcome === "pending"
+                  ? outcome
+                  : "skipped"
+              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, normalized)
             }
           },
         },
