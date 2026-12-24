@@ -4,7 +4,6 @@ import {
   PII_ATTACHMENT_FILTERED_HEADER,
   PII_ATTACHMENT_FILTERS_HEADER,
 } from "@alook/shared";
-import { WORK_THREAD_HEADER } from "@alook/shared/community-cli-contract";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
@@ -30,7 +29,7 @@ import {
 } from "./proxy-inbox-observer.js";
 import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { isWorkThreadPageArchiveWrite, type MatchedProxyRoute } from "./route-policy.js";
+import type { MatchedProxyRoute } from "./route-policy.js";
 
 export interface ForwardProxyRequestParams {
   req: http.IncomingMessage;
@@ -66,9 +65,6 @@ export interface ForwardProxyRequestParams {
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   onPull: CredentialProxyOptions["onInboxPullResponse"];
   onPullSettled: CredentialProxyOptions["onInboxPullSettled"];
-  sentAttachmentIds?: readonly string[];
-  onWorkThreadAttachmentUploaded?: CredentialProxyOptions["onWorkThreadAttachmentUploaded"];
-  onWorkThreadAttachmentsConsumed?: CredentialProxyOptions["onWorkThreadAttachmentsConsumed"];
   upstreamOverride?: {
     rawUrl: string;
     authToken: string;
@@ -118,9 +114,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     pullSendAlignmentGuard,
     onPull,
     onPullSettled,
-    sentAttachmentIds,
-    onWorkThreadAttachmentUploaded,
-    onWorkThreadAttachmentsConsumed,
     upstreamOverride,
     pendingPullObservations,
     reportInboxPullObservationError,
@@ -145,7 +138,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   const responseTransforms: JsonResponseTransform[] = [];
-  if (declaredResponseTransforms.includes("syncChannelFollow") && !reg.workThread) {
+  if (declaredResponseTransforms.includes("syncChannelFollow")) {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
@@ -161,30 +154,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   }
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
-  }
-  if (reg.workThread && matched?.spec.id === "channels.attachments.upload" && onWorkThreadAttachmentUploaded) {
-    const workChannelId = reg.workThread.channelId;
-    responseTransforms.push((ctx) => {
-      const attachmentId = typeof ctx.body.id === "string" ? ctx.body.id.trim() : "";
-      if (attachmentId) {
-        onWorkThreadAttachmentUploaded(workChannelId, attachmentId);
-      }
-    });
-  }
-  const isWorkThreadPageArchive = isWorkThreadPageArchiveWrite(matched?.spec.id, method);
-  if (
-    reg.workThread
-    && (isCommunitySend || isWorkThreadPageArchive)
-    && sentAttachmentIds
-    && sentAttachmentIds.length > 0
-    && onWorkThreadAttachmentsConsumed
-  ) {
-    const workChannelId = reg.workThread.channelId;
-    responseTransforms.push((ctx) => {
-      if (isCommunitySend ? ctx.body.state === "sent" : typeof ctx.body.id === "string" && ctx.body.id.trim().length > 0) {
-        onWorkThreadAttachmentsConsumed(workChannelId, sentAttachmentIds);
-      }
-    });
   }
 
   const uploadCapture = createSelfUploadCapture(
@@ -210,7 +179,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders["keep-alive"];
   delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
   delete outHeaders["x-alook-shell-ppid"];
-  delete outHeaders[WORK_THREAD_HEADER.toLowerCase()];
+  delete outHeaders["x-work-thread-id"];
   delete outHeaders[COMMUNITY_BOT_ACTOR_HEADER.toLowerCase()];
   delete outHeaders[PII_ATTACHMENT_FILTERS_HEADER];
   delete outHeaders[PII_ATTACHMENT_FILTERED_HEADER];
@@ -220,12 +189,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       outHeaders[k.toLowerCase()] = v;
     }
   }
-  if (reg.workThread) {
-    delete outHeaders[broker.headerNames.agentId.toLowerCase()];
-    outHeaders[WORK_THREAD_HEADER.toLowerCase()] = reg.workThread.channelId;
-  } else {
-    outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
-  }
+  outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
   outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
   outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {
@@ -294,8 +258,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
           agentId: reg.agentId,
           isInboxPull,
           isInboxAck,
-          isWorkThread: Boolean(reg.workThread),
-          ackBeacons,
           requestAckPulled,
           shouldObserveInboxPull,
           shouldTrackInboxPullStart,

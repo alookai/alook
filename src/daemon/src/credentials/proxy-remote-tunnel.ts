@@ -17,7 +17,6 @@ import {
   sameHostForbiddenBody,
   type MachineTunnelResFrame,
 } from "../server/contract.js";
-import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
@@ -61,9 +60,6 @@ interface CachedPeerInfo {
   hostFingerprint?: string;
 }
 
-const WORK_THREAD_KEY_MISMATCH_ERROR =
-  "Target machine's E2EE key changed (reinstalled or rotated). Remove the stale peer pin or re-pair the target machine to trust the new key.";
-
 export function createRemoteTunnelClient(deps: {
   fetchUpstream: (pathname: string, init: UpstreamFetchInit) => Promise<UpstreamFetchResponse>;
   broker: CredentialBroker;
@@ -83,7 +79,6 @@ export function createRemoteTunnelClient(deps: {
     [deps.broker.headerNames.agentId.toLowerCase()]: reg.agentId,
     [deps.broker.headerNames.client.toLowerCase()]: deps.broker.clientLabel,
     [deps.broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
-    ...(reg.workThread ? { "x-work-thread-id": reg.workThread.channelId } : {}),
     ...(extra ?? {}),
   });
 
@@ -107,17 +102,11 @@ export function createRemoteTunnelClient(deps: {
     );
   };
 
-  const pinNamespaceFor = (reg: InternalRegistration): string =>
-    reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
-
-  const keyMismatchMsg = (reg: InternalRegistration): string =>
-    reg.workThread ? WORK_THREAD_KEY_MISMATCH_ERROR : E2EE_KEY_MISMATCH_ACTIONABLE_ERROR;
-
   const resolvePeerInfo = async (
     targetMachineId: string,
     reg: InternalRegistration,
   ): Promise<{ ok: true; peer: CachedPeerInfo } | { ok: false; status: number; body: unknown }> => {
-    const pinAgentId = pinNamespaceFor(reg);
+    const pinAgentId = reg.agentId;
     const cacheKey = `${pinAgentId}\0${targetMachineId}`;
     let pinned: string | undefined;
     try {
@@ -135,7 +124,7 @@ export function createRemoteTunnelClient(deps: {
       if (!pinned) {
         peerCache.delete(cacheKey);
       } else if (cached.pubKey !== pinned) {
-        return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg)) };
+        return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) };
       } else {
         return { ok: true, peer: cached };
       }
@@ -161,7 +150,7 @@ export function createRemoteTunnelClient(deps: {
       return { ok: false, ...tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR) };
     }
     if (pinned && json.e2eePubKey !== pinned) {
-      return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg)) };
+      return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) };
     }
     return {
       ok: true,
@@ -190,9 +179,7 @@ export function createRemoteTunnelClient(deps: {
         return { ok: false, ...tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable") };
       }
       try {
-        const ticketPath = reg.workThread
-          ? `/api/community/machines/${encodeURIComponent(targetMachineId)}/work-transfer-ticket`
-          : `/api/community/machines/${encodeURIComponent(targetMachineId)}/transfer-ticket`;
+        const ticketPath = `/api/community/machines/${encodeURIComponent(targetMachineId)}/transfer-ticket`;
         const up = await deps.fetchUpstream(ticketPath, {
           method: "POST",
           headers: botHeaders(reg, { "content-type": "application/json" }),
@@ -260,9 +247,7 @@ export function createRemoteTunnelClient(deps: {
           kind: "rpc" as const,
         };
         const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, inner);
-        const tunnelPath = reg.workThread
-          ? `/api/community/machines/${encodeURIComponent(targetMachineId)}/work-tunnel`
-          : `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`;
+        const tunnelPath = `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`;
         const up = await deps.fetchUpstream(
           tunnelPath,
           {
@@ -280,10 +265,10 @@ export function createRemoteTunnelClient(deps: {
           return reportClientTunnelError(tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR), startedAt);
         }
         if (up.status === 409 && wire.code === "E2EE_KEY_MISMATCH") {
-          return tunnelErr(409, "E2EE_KEY_MISMATCH", keyMismatchMsg(reg));
+          return tunnelErr(409, "E2EE_KEY_MISMATCH", E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
         }
         if (up.status === 403 && wire.code === E2EE_KEY_PIN_MISMATCH_CODE) {
-          return reportClientTunnelError(tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg)), startedAt);
+          return reportClientTunnelError(tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR), startedAt);
         }
         if (up.status !== 200 || !wire.envelope) {
           return reportClientTunnelError(
@@ -318,7 +303,7 @@ export function createRemoteTunnelClient(deps: {
         ) {
           return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid tunnel response");
         }
-        const pinAgentId = pinNamespaceFor(reg);
+        const pinAgentId = reg.agentId;
         peerKeyPinStore.pin(pinAgentId, targetMachineId, resolved.peer.pubKey);
         peerCache.set(`${pinAgentId}\0${targetMachineId}`, resolved.peer);
         return { status: decrypted.status, body: decrypted.body };

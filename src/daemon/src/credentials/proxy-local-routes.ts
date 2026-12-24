@@ -80,7 +80,7 @@ export interface LocalOnlyRouteContext {
   ) => void;
   observeOutboundSendResponse?: (
     res: http.ServerResponse,
-    reg: { agentId: string; clone?: unknown; workThread?: unknown },
+    reg: { agentId: string; clone?: unknown },
     matched: MatchedProxyRoute,
   ) => void;
 }
@@ -148,14 +148,6 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  if (localVerdict.reg.workThread && matched.spec.locality.handler !== "computerLocal") {
-    writeJson(res, 403, {
-      error: "work thread voucher cannot access local bot routes",
-      code: "work_thread_scope_denied",
-    });
-    req.resume();
-    return;
-  }
   const isCloneAllowedLocal =
     matched.spec.locality.handler === "clonesChat"
     || matched.spec.locality.handler === "computerLocal"
@@ -176,7 +168,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  if (!localVerdict.reg.clone && !localVerdict.reg.workThread && matched.auditOperation) {
+  if (!localVerdict.reg.clone && matched.auditOperation) {
     emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
   }
   observeOutboundSendResponse?.(res, localVerdict.reg, matched);
@@ -343,7 +335,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
   };
   if (!matched.spec.locality.shouldHandleLocally(predicateCtx)) return false;
 
-  if (!reg.clone && !reg.workThread) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+  if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
   switch (matched.spec.locality.handler) {
     case "localExternalSend": {
       if (!extFiltered) {

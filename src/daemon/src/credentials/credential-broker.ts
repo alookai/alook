@@ -34,10 +34,6 @@ export interface CloneVoucherIdentity {
   cloneHandle: string;
 }
 
-export interface WorkThreadVoucherIdentity {
-  channelId: string;
-}
-
 export interface VoucherRegistration {
   voucher: string;
   agentId: string;
@@ -45,7 +41,6 @@ export interface VoucherRegistration {
   capabilities: Capability[];
   voucherFile: string;
   clone?: CloneVoucherIdentity;
-  workThread?: WorkThreadVoucherIdentity;
 }
 
 export interface InternalRegistration {
@@ -55,7 +50,6 @@ export interface InternalRegistration {
   voucherFile: string;
   runnerKey: string;
   clone?: CloneVoucherIdentity;
-  workThread?: WorkThreadVoucherIdentity;
 }
 
 export type VoucherCheck =
@@ -173,36 +167,13 @@ export class CredentialBroker {
     return { voucher, agentId, launchId, capabilities, voucherFile, clone };
   }
 
-  mintWorkThread(channelId: string, machineKey: string): VoucherRegistration {
-    if (!machineKey) throw new Error("CredentialBroker.mintWorkThread: machineKey is required");
-    const voucher = randomVoucher(this.voucherPrefix);
-    const launchId = `work-${sanitizePathSegment(channelId, "identifier")}-${crypto.randomBytes(4).toString("hex")}`;
-    const rootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-work-threads`);
-    ensurePrivateDir(rootDir, VOUCHER_DIR_OPTS);
-    const dir = path.join(rootDir, launchId);
-    ensurePrivateDir(dir, VOUCHER_DIR_OPTS);
-    const voucherFile = path.join(dir, "voucher.token");
-    writeVoucherFileStrict(voucherFile, voucher);
-    const capabilities: Capability[] = ["read", "attach", "send", "server", "friend", "profile"];
-    const workThread: WorkThreadVoucherIdentity = { channelId };
-    this.registrations.set(voucher, {
-      agentId: `work:${channelId}`,
-      launchId,
-      capabilities: new Set(capabilities),
-      voucherFile,
-      runnerKey: machineKey,
-      workThread,
-    });
-    return { voucher, agentId: `work:${channelId}`, launchId, capabilities, voucherFile, workThread };
-  }
-
   revoke(voucher: string): boolean {
     const reg = this.registrations.get(voucher);
     if (!reg) return false;
     this.registrations.delete(voucher);
     try {
       fs.rmSync(reg.voucherFile, { force: true });
-      if (reg.clone || reg.workThread) {
+      if (reg.clone) {
         removeDirectoryIfReal(path.dirname(reg.voucherFile));
       }
     } catch {
@@ -214,7 +185,7 @@ export class CredentialBroker {
   revokeAgent(agentId: string): number {
     let n = 0;
     for (const [voucher, reg] of this.registrations) {
-      if (reg.agentId === agentId && !reg.clone && !reg.workThread && this.revoke(voucher)) n++;
+      if (reg.agentId === agentId && !reg.clone && this.revoke(voucher)) n++;
     }
     return n;
   }
@@ -241,30 +212,11 @@ export class CredentialBroker {
     return n;
   }
 
-  revokeWorkThread(channelId: string): number {
-    let n = 0;
-    for (const [voucher, reg] of this.registrations) {
-      if (reg.workThread?.channelId === channelId && this.revoke(voucher)) n++;
-    }
-    const rootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-work-threads`);
-    const prefix = `work-${sanitizePathSegment(channelId, "identifier")}-`;
-    try {
-      for (const entry of fs.readdirSync(rootDir)) {
-        if (!entry.startsWith(prefix)) continue;
-        if (!/^[0-9a-f]{8}$/.test(entry.slice(prefix.length))) continue;
-        removeDirectoryIfReal(path.join(rootDir, entry));
-      }
-    } catch {
-      // ignore missing rootDir
-    }
-    return n;
-  }
-
   updateRunnerKey(agentId: string, runnerKey: string): number {
     if (!runnerKey) throw new Error("CredentialBroker.updateRunnerKey: runnerKey is required (per-agent tier-2 credential)");
     let n = 0;
     for (const reg of this.registrations.values()) {
-      if (reg.agentId === agentId && !reg.workThread) {
+      if (reg.agentId === agentId) {
         reg.runnerKey = runnerKey;
         n++;
       }

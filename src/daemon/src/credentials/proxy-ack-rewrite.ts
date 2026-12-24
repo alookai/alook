@@ -1,6 +1,5 @@
 import type * as http from "http";
 import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
-import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
@@ -26,7 +25,7 @@ import {
   readBoundedRawBody,
   writeJson,
 } from "./proxy-body-helpers.js";
-import { isWorkThreadPageArchiveWrite, type MatchedProxyRoute } from "./route-policy.js";
+import type { MatchedProxyRoute } from "./route-policy.js";
 
 export type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
 
@@ -73,9 +72,10 @@ export async function prepareRequestBodyAndAckState(params: {
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
   const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
-  const isPageArchiveWrite = isWorkThreadPageArchiveWrite(matched?.spec.id, req.method);
-  const isWorkThreadPageArchive = Boolean(reg.workThread && isPageArchiveWrite);
-  const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+  const isPageArchiveWrite =
+    (matched?.spec.id === "pages.collection" && req.method === "POST")
+    || (matched?.spec.id === "pages.update" && req.method === "PUT");
+  const piiSubjectId = reg.agentId;
   const failPii = (error: unknown): { handled: true } => {
     logPiiFailure(error, { botId: piiSubjectId, route: matched?.spec.id ?? "proxy.request", log });
     writePiiError(res, error);
@@ -179,7 +179,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return failPii(error);
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isCommunityInboxPull || isWorkThreadPageArchive) {
+  } else if (isCommunitySend || isCommunityInboxPull) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
@@ -228,9 +228,6 @@ export async function prepareRequestBodyAndAckState(params: {
             filteredSendChannel = bodyObj.channel;
           }
           sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
-        }
-        if (isWorkThreadPageArchive && typeof bodyObj.archiveAttachmentId === "string" && bodyObj.archiveAttachmentId.trim()) {
-          sentAttachmentIds = [bodyObj.archiveAttachmentId.trim()];
         }
         const hasRawAck = "ack" in bodyObj;
         const hasRawAckCursors = "ackCursors" in bodyObj;

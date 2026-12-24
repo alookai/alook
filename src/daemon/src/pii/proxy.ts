@@ -36,7 +36,7 @@ export function createBotPiiErrorReporter(params: {
   log?: PiiLogSink;
 }): (error: unknown) => void {
   const { broker, reg, resolveOwnerHandle, cooldowns, cooldownMs, log } = params;
-  if (!broker || !reg || reg.workThread || !cooldowns) return () => {};
+  if (!broker || !reg || !cooldowns) return () => {};
   const extraHeaders = {
     [broker.headerNames.agentId]: reg.agentId,
     [broker.headerNames.client]: broker.clientLabel,

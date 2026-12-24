@@ -497,18 +497,6 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     const dupRec = await req("POST", `/__alook/local/clones/${enc}/recover`, h.mainVch.voucher);
     expect(dupRec.status).toBe(409);
     expect(((await dupRec.json()) as { code: string }).code).toBe("clone_already_active");
-
-    // Work Thread vouchers are rejected with 403 work_thread_scope_denied on deleted-list & recover
-    const wtVch = h.broker.mintWorkThread("wt_1", "cmk_test").voucher;
-    for (const [method, urlPath] of [
-      ["GET", "/__alook/local/clones"],
-      ["GET", "/__alook/local/clones/deleted"],
-      ["POST", `/__alook/local/clones/${enc}/recover`],
-    ] as const) {
-      const r = await req(method, urlPath, wtVch);
-      expect(r.status, `WT ${method} ${urlPath}`).toBe(403);
-      expect(((await r.json()) as { code: string }).code).toBe("work_thread_scope_denied");
-    }
   });
 
   it("validates cross-agent POST /clones payloads, serves clone-readable GET /clones, and handles /machines/self locally or fails closed", async () => {

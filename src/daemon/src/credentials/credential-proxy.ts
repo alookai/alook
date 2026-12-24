@@ -1,7 +1,6 @@
 import * as http from "http";
 import * as https from "https";
 import { URL } from "url";
-import { parseRef, WORK_SERVER } from "@alook/shared/community-cli-contract";
 import {
   CredentialBroker,
   type Capability,
@@ -14,7 +13,6 @@ import {
 import { isLocalRef } from "../server/contract.js";
 import { PiiError } from "../pii/evaluator.js";
 import { createBotPiiErrorReporter, handlePiiFailure, writePiiError } from "../pii/proxy.js";
-import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
   checkLocalRefBodyBarrier,
@@ -81,20 +79,6 @@ const OUTBOUND_SYNC_ROUTE_IDS = new Set([
   "messages.externalSend",
   "local.mail.send",
 ]);
-
-const WORK_THREAD_SEND_FORBIDDEN_BODY = {
-  error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
-  code: "work_thread_send_forbidden",
-};
-
-function isWorkThreadRef(ref: string | undefined | null): boolean {
-  if (!ref) return false;
-  try {
-    return parseRef(ref.trim()).server === WORK_SERVER;
-  } catch {
-    return false;
-  }
-}
 
 export async function startCredentialProxy(
   broker: CredentialBroker,
@@ -173,10 +157,10 @@ export async function startCredentialProxy(
 
   const observeOutboundSendResponse = (
     res: http.ServerResponse,
-    reg: { agentId: string; clone?: unknown; workThread?: unknown },
+    reg: { agentId: string; clone?: unknown },
     matched: MatchedProxyRoute,
   ): void => {
-    if (!options.onOutboundMessageSent || reg.clone || reg.workThread) return;
+    if (!options.onOutboundMessageSent || reg.clone) return;
     if (!OUTBOUND_SYNC_ROUTE_IDS.has(matched.spec.id)) return;
     res.once("finish", () => {
       if (!res.destroyed && res.statusCode >= 200 && res.statusCode < 300) {
@@ -271,36 +255,6 @@ export async function startCredentialProxy(
           return;
         }
       }
-      if (reg.workThread) {
-        const workRule = matched?.spec.workThreadAllowed;
-        const allowed =
-          workRule === true
-          || (Array.isArray(workRule) && workRule.includes(method))
-          || (method === "GET" && matched?.spec.cloneReadAllowed === true);
-        const pathChannelId = matched?.params.channelId;
-        const isAttachmentUpload = matched?.spec.id === "channels.attachments.upload";
-        const hasCrossTargetQuery = isAttachmentUpload && [...requestUrl.searchParams.keys()].some((k) => /^(?:target|ref|channel|channelid|channel_id)$/i.test(k));
-        const hasCrossChannelUpload = isAttachmentUpload && Boolean(pathChannelId && pathChannelId !== "resolve" && pathChannelId !== reg.workThread.channelId);
-        if (!allowed || hasCrossTargetQuery || hasCrossChannelUpload) {
-          writeJson(res, 403, {
-            error: "work thread voucher is restricted to owner-readable cloud GET endpoints, its own thread uploads, and owner actions",
-            code: "work_thread_scope_denied",
-          });
-          req.resume();
-          return;
-        }
-        if (
-          matched?.spec.id === "channels.messages.send"
-          && (
-            (pathChannelId && pathChannelId !== "resolve" && pathChannelId === reg.workThread.channelId)
-            || [...requestUrl.searchParams.entries()].some(([k, v]) => k.toLowerCase() === "ref" && isWorkThreadRef(v))
-          )
-        ) {
-          writeJson(res, 403, WORK_THREAD_SEND_FORBIDDEN_BODY);
-          req.resume();
-          return;
-        }
-      }
       const requiredCap = resolveCap ? resolveCap(method, pathname) : matched?.capability;
       if (requiredCap && !reg.capabilities.has(requiredCap)) {
         writeJson(res, 403, {
@@ -331,11 +285,10 @@ export async function startCredentialProxy(
       observeOutboundSendResponse(res, reg, matched);
 
       // ── 4. Request transforms (PII send / external-send / ack beacons) ───
-      const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
       let piiPolicyRevision: string | undefined;
       if (piiProxy?.policyRevision) {
         try {
-          piiPolicyRevision = piiProxy.policyRevision(piiSubjectId);
+          piiPolicyRevision = piiProxy.policyRevision(reg.agentId);
         } catch {
           piiPolicyRevision = undefined;
         }
@@ -379,10 +332,6 @@ export async function startCredentialProxy(
         writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
         return;
       }
-      if (reg.workThread && isCommunitySend && isWorkThreadRef(filteredSendChannel)) {
-        writeJson(res, 403, WORK_THREAD_SEND_FORBIDDEN_BODY);
-        return;
-      }
       const bodyBarrier = await checkLocalRefBodyBarrier({
         req,
         res,
@@ -394,7 +343,7 @@ export async function startCredentialProxy(
       if (!filteredBody && bodyBarrier.bufferedBody) filteredBody = bodyBarrier.bufferedBody;
 
       // Main-bot `inbox pull --ack <localBeacon>` is resolved locally.
-      if (!reg.clone && !reg.workThread && matched.spec.id === "users.inbox.pull" && rawPullAck) {
+      if (!reg.clone && matched.spec.id === "users.inbox.pull" && rawPullAck) {
         const handled = await dispatchLocalInboxPull({
           req,
           res,
@@ -465,14 +414,14 @@ export async function startCredentialProxy(
         if (!attCheck.ok) {
           if (attCheck.kind === "pii") {
             handlePiiFailure(res, attCheck.error, {
-              botId: piiSubjectId,
+              botId: reg.agentId,
               route: `${matched.spec.id}.attachments`,
               log: options.log,
               onPiiError: reportPiiError,
             });
           } else {
             options.log?.warn("pii_referenced_attachment_fetch_failed", {
-              botId: piiSubjectId,
+              botId: reg.agentId,
               route: `${matched.spec.id}.attachments`,
               status: attCheck.status,
               ...(attCheck.code ? { code: attCheck.code } : {}),
@@ -517,8 +466,8 @@ export async function startCredentialProxy(
       const observer = matched.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
-      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone && !reg.workThread);
-      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone && !reg.workThread);
+      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone);
+      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone);
       let inboxPullObservationToken: unknown;
       if (shouldTrackInboxPullStart) {
         try {
@@ -531,9 +480,9 @@ export async function startCredentialProxy(
           });
         }
       }
-      if (!reg.clone && !reg.workThread) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
-      if (matched.spec.id === "channels.messages.send" && !reg.workThread) {
+      if (matched.spec.id === "channels.messages.send") {
         await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
         if (res.destroyed) return;
         const alignment = pullSendAlignmentGuard.checkSend(reg.agentId, {
@@ -596,12 +545,9 @@ export async function startCredentialProxy(
         pullSendAlignmentGuard,
         onPull,
         onPullSettled,
-        sentAttachmentIds,
-        onWorkThreadAttachmentUploaded: options.onWorkThreadAttachmentUploaded,
-        onWorkThreadAttachmentsConsumed: options.onWorkThreadAttachmentsConsumed,
         pendingPullObservations,
         reportInboxPullObservationError,
-        ...(isInboxPull && !reg.clone && !reg.workThread && clonesService
+        ...(isInboxPull && !reg.clone && clonesService
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {
