@@ -2,7 +2,6 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { BUSINESS_SCHEMA_VERSION } from '../../../src/shared/src/business-schema-version.ts'
 import { slugify } from '../../../src/shared/src/lib/slugify.ts'
-import { seedWorkThreads } from './work-threads-probe.mjs'
 
 export const BENCH_PASSWORD = 'PerfBenchPassword123!'
 export const OWNER_EMAIL = 'perf-check-owner@alook.local'
@@ -534,6 +533,5 @@ export async function seedDataset(baseUrl, root) {
     railFolder,
     dm1: dm1.id,
     dm2: dm2.id,
-    workThreads: await seedWorkThreads(owner, { machineId: offlineMachineId, root }),
   }
 }

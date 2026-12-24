@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const UI_PERF_SEED_CACHE_VERSION = 2
+export const UI_PERF_SEED_CACHE_VERSION = 3
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -13,8 +13,6 @@ const SEED_INPUT_FILES = [
   'src/api/wrangler.toml',
   'scripts/ci/runners/write-ui-fixture-env.mjs',
   'scripts/ui-perf-check/probes/dataset-seeder.mjs',
-  'scripts/ui-perf-check/probes/work-threads-probe.mjs',
-  'scripts/ui-perf-check/probes/work-threads-stream-probe.mjs',
 ]
 
 function collectFilesRecursive(directory, out = []) {

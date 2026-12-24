@@ -3,13 +3,11 @@
 import { useCallback, useMemo, useState } from "react"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useCommunityRuntime } from "@/stores/community/runtime"
-import { dmHref, resolveCommunityModulePlan, workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
-import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
+import { dmHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
-import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -21,43 +19,11 @@ import { toastApiError } from "@/lib/api/client"
 export function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommitted: boolean }) {
   const communityRuntime = useCommunityRuntime()
   const main = resolveCommunityModulePlan(pathname).main
-  const routeThreadId = main.kind === "work-thread" ? main.channelId : null
-  const routeIsThreads = main.kind === "work-threads" || main.kind === "work-thread"
-
-  const enterWorkThread = useCallback((id: string) => {
-    const href = workThreadHref(id)
-    if (id !== "new" && pathname !== href) {
-      startAnalyticsTimer("nav", "channel.switch", { surface: "workbench", matchId: id })
-    }
-    communityRuntime.ui.actions.setCurrentChannelId(null)
-    communityRuntime.ui.get().uiHandlers.navigatePath?.(href)
-  }, [communityRuntime.ui, pathname])
-
-  const handleDeletedActiveThread = useCallback((nextChannelId: string | null) => {
-    if (nextChannelId) setLastWorkThreadId(nextChannelId)
-    else clearLastWorkThreadId()
-    communityRuntime.ui.actions.setCurrentChannelId(null)
-    const targetHref = nextChannelId ? workThreadHref(nextChannelId) : workThreadsHref()
-    const handlers = communityRuntime.ui.get().uiHandlers
-    if (handlers.replacePath) handlers.replacePath(targetHref)
-    else handlers.navigatePath?.(targetHref)
-  }, [communityRuntime.ui])
 
   const onShowMachines = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)
     communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/machines")
   }, [communityRuntime.ui])
-
-  if (routeIsThreads) {
-    return (
-      <WorkThreadsSidebar
-        activeChannelId={routeThreadId}
-        onSelectThread={enterWorkThread}
-        onDeletedActiveThread={handleDeletedActiveThread}
-        onOpenMachines={onShowMachines}
-      />
-    )
-  }
 
   return (
     <MeDmSidebar

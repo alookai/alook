@@ -58,15 +58,6 @@ vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
     <RemoteIdentityImage src={dms[0].avatar} identityKey={dms[0].userId} alt="Peer" />
   </aside>,
 }))
-vi.mock("@/components/community/work/work-threads-sidebar", () => ({
-  WorkThreadsSidebar: ({ activeChannelId, onSelectThread }: { activeChannelId: string | null; onSelectThread?: (id: string) => void }) => (
-    <aside data-testid="work-threads-sidebar" data-active-thread={activeChannelId ?? ""}>
-      <button type="button" data-testid="select-wt-2" onClick={() => onSelectThread?.("wt_2")} />
-      <button type="button" data-testid="select-wt-same" onClick={() => onSelectThread?.("wt_1")} />
-      <button type="button" data-testid="select-wt-draft" onClick={() => onSelectThread?.("new")} />
-    </aside>
-  ),
-}))
 vi.mock("./community-me-routes-bundle", async () => ({
   MeSidebar: (await import("./me-sidebar")).MeSidebar,
 }))
@@ -197,26 +188,22 @@ it("shows the selected Me sidebar before the committed server frame moves and ke
   expect(input).toHaveValue("Target sidebar state")
 })
 
-it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSidebar on Threads routes without DMs/Threads tabs", async () => {
+it("renders full-height DmSidebar on Home and legacy work redirect routes without DMs/Threads tabs", async () => {
   mocks.scope = "me"
   const view = render(<DmSidebarSlot href="/c/me/friends" routeCommitted />)
   expect(await view.findByTestId("dm-sidebar-mock")).toBeInTheDocument()
   expect(view.queryByRole("tab")).toBeNull()
-  expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
 
   view.rerender(<DmSidebarSlot href="/c/me/threads" routeCommitted />)
-  expect(view.getByTestId("work-threads-sidebar")).toBeInTheDocument()
-  expect(view.getByTestId("work-threads-sidebar")).toHaveAttribute("data-active-thread", "")
-  expect(view.queryByTestId("dm-sidebar-mock")).toBeNull()
+  expect(view.getByTestId("dm-sidebar-mock")).toBeInTheDocument()
   expect(view.queryByRole("tab")).toBeNull()
 
   view.rerender(<DmSidebarSlot href="/c/me/threads/wt-42" routeCommitted />)
-  expect(view.getByTestId("work-threads-sidebar")).toHaveAttribute("data-active-thread", "wt-42")
+  expect(view.getByTestId("dm-sidebar-mock")).toBeInTheDocument()
   expect(view.queryByRole("tab")).toBeNull()
 
   view.rerender(<DmSidebarSlot href="/c/me/dm-a" routeCommitted />)
   expect(view.getByTestId("dm-sidebar-mock")).toHaveAttribute("data-active-dm", "dm-a")
-  expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
   expect(view.queryByRole("tab")).toBeNull()
 })
 
@@ -315,23 +302,10 @@ it("recovers a rejecting MeSidebar via Try again and via navigating away and bac
   }
 })
 
-it("arms channel.switch (surface: workbench) when selecting a different concrete work thread in MeSidebar", async () => {
-  const analytics = await import("@/lib/analytics-foundation")
+it("renders MeDmSidebar (never WorkThreadsSidebar) even when passed a legacy /c/me/threads path", async () => {
   const { MeSidebar } = await import("./me-sidebar")
-  const startSpy = vi.spyOn(analytics, "startAnalyticsTimer")
-  try {
-    const view = render(<MeSidebar pathname="/c/me/threads/wt_1" routeCommitted />)
-    fireEvent.click(view.getByTestId("select-wt-2"))
-    expect(startSpy).toHaveBeenCalledExactlyOnceWith("nav", "channel.switch", { surface: "workbench", matchId: "wt_2" })
-    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/threads/wt_2")
-
-    startSpy.mockClear()
-    fireEvent.click(view.getByTestId("select-wt-same"))
-    fireEvent.click(view.getByTestId("select-wt-draft"))
-    expect(startSpy).not.toHaveBeenCalled()
-    view.unmount()
-  } finally {
-    startSpy.mockRestore()
-    analytics.resetAnalyticsFoundationForTests()
-  }
+  const view = render(<MeSidebar pathname="/c/me/threads/wt_1" routeCommitted />)
+  expect(view.getByTestId("dm-sidebar-mock")).toBeInTheDocument()
+  expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
+  view.unmount()
 })

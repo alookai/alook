@@ -30,7 +30,6 @@ import {
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
 import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from './probes/thread-and-inbox-jump-probes.mjs'
-import { runWorkThreadsProbe } from './probes/work-threads-probe.mjs'
 
 export {
   ALL_DECLARED_SURFACES,
@@ -48,7 +47,6 @@ export {
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
   runServerRailFolderProbe,
-  runWorkThreadsProbe,
 }
 
 export async function runRuntimeProbe({ root, webUrl }) {
@@ -178,20 +176,6 @@ export async function runRuntimeProbe({ root, webUrl }) {
     docsSheetProbe = forumAndDm.docsSheetProbe
 
     await runHomeModuleRoutesProbe({ page, cdp, coveredSurfaces, scenarioTraces })
-    await runWorkThreadsProbe({
-      page,
-      cdp,
-      baseUrl,
-      root,
-      dataset,
-      coveredSurfaces,
-      scenarioTraces,
-      scalingProbes,
-      leakProbes,
-      settleFramesFn: settleFrames,
-      withCdpTraceFn: withAlookCdpTrace,
-      sampleCdpMetricsFn: sampleCdpMetrics,
-    })
 
     await runMobileViewportNavigation({
       page,

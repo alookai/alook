@@ -1,6 +1,6 @@
 "use client"
 
-import { useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
+import { useLegacyWorkRedirect, useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { useMemo } from "react"
@@ -19,7 +19,6 @@ const loadMeRoutesBundle = () => import("./community-me-routes-bundle")
 const FriendsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.FriendsRoute), undefined, { view: ViewRecovery }).Component
 const BotsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.BotsRoute), undefined, { view: ViewRecovery }).Component
 const MachinesRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MachinesRoute), undefined, { view: ViewRecovery }).Component
-const WorkThreadsRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.WorkThreadsRoute), undefined, { view: ViewRecovery }).Component
 const MessageRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.MessageRoute), undefined, { view: ViewRecovery }).Component
 const PrivacyRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.PrivacyRoute), undefined, { view: ViewRecovery }).Component
 const ScheduleRoute = createPreloadableLazy(() => loadMeRoutesBundle().then(m => m.ScheduleRoute), undefined, { view: ViewRecovery }).Component
@@ -29,6 +28,7 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
   const target = normalizeCommunityHref(href)
   const plan = resolveCommunityModulePlan(target.href)
   useMeRouteMemory(target.pathname, routeCommitted)
+  useLegacyWorkRedirect(plan.route === "legacy-work-redirect" && routeCommitted)
   const landingServerId = plan.main.kind === "server-landing" ? plan.main.serverId : null
   const serverRouteContextValue = useMemo(
     () => landingServerId ? { serverId: landingServerId, serverParam: encodeURIComponent(landingServerId) } : null,
@@ -50,8 +50,7 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
   ) : plan.main.kind === "friends" ? <FriendsRoute loadControl={loadControl} />
     : plan.main.kind === "privacy" ? <PrivacyRoute loadControl={loadControl} />
     : plan.main.kind === "schedule" ? <ScheduleRoute loadControl={loadControl} />
-    : plan.main.kind === "work-threads" ? <WorkThreadsRoute loadControl={loadControl} routeCommitted={routeCommitted} />
-    : plan.main.kind === "work-thread" ? <WorkThreadsRoute loadControl={loadControl} channelId={plan.main.channelId} routeCommitted={routeCommitted} />
+    : plan.main.kind === "legacy-work-redirect" ? null
     : plan.main.kind === "bots" ? <BotsRoute loadControl={loadControl} />
       : plan.main.kind === "machines" ? <MachinesRoute loadControl={loadControl} />
         : plan.main.kind === "me-root" ? <MeRootRoute />

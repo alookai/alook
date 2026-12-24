@@ -101,6 +101,7 @@ function matchBuiltInCommunityRoute(
   if (
     plan.route === "unknown"
     || plan.route === "community-root-redirect"
+    || plan.route === "legacy-work-redirect"
     || plan.route === "public-invite"
     || plan.route === "message-resolution"
   ) {

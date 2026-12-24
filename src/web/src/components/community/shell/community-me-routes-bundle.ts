@@ -3,7 +3,6 @@
 export { default as FriendsRoute } from "../social/friends-route"
 export { default as BotsRoute } from "../bots/me-bots-route"
 export { default as MachinesRoute } from "../machines/me-machines-route"
-export { default as WorkThreadsRoute } from "../work/me-work-threads-route"
 export { MessageRoute } from "../messages/message-route"
 export { default as PrivacyRoute } from "../bots/me-privacy-route"
 export { default as ScheduleRoute } from "../schedule/me-schedule-route"

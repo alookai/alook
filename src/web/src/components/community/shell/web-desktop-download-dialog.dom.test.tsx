@@ -45,11 +45,6 @@ const mocks = vi.hoisted(() => ({
       | { complete?: boolean; source?: string }
       | undefined,
   },
-  workThreads: {
-    isPending: false,
-    isError: false,
-    data: { threads: [] as Array<{ id: string }> } as { threads: Array<{ id: string }> } | undefined,
-  },
   useServersSpy: vi.fn(),
   servers: {
     servers: [] as Array<{ id: string }>,
@@ -113,10 +108,6 @@ vi.mock("@/hooks/community/use-bots", () => ({
   },
 }))
 
-vi.mock("@/hooks/community/use-work-threads", () => ({
-  useWorkThreads: () => mocks.workThreads,
-}))
-
 vi.mock("@/hooks/community/use-servers", () => ({
   useServers: () => {
     mocks.useServersSpy()
@@ -138,7 +129,6 @@ import {
 function resetActivityMocks() {
   mocks.machines = { machines: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
   mocks.bots = { bots: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
-  mocks.workThreads = { isPending: false, isError: false, data: { threads: [] } }
   mocks.servers = { servers: [], isPending: false, isError: false, data: [] }
   mocks.dms = { dms: [], isPending: false, isError: false, data: { ids: [] } }
 }
@@ -393,7 +383,6 @@ describe("WebDesktopDownloadPrompt", () => {
     ["machines", () => { mocks.machines.machines = [{ id: "m1", hostname: "MacBook", status: "online" }] }],
     ["servers", () => { mocks.servers = { servers: [{ id: "srv-1" }], isPending: false, isError: false, data: ["srv-1"] } }],
     ["dms", () => { mocks.dms = { dms: [{ id: "dm-1" }], isPending: false, isError: false, data: { ids: ["dm-1"] } } }],
-    ["workThreads", () => { mocks.workThreads = { isPending: false, isError: false, data: { threads: [{ id: "wt-1" }] } } }],
   ])("suppresses and latches web prompt when %s already exist so later deletion never opens it", (label, seed) => {
     seed()
     const accountId = `acct-${label}`

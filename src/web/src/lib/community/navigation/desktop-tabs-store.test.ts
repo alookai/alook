@@ -256,33 +256,41 @@ describe("desktop-tabs-store", () => {
     expect(reopened.activatedTab?.anchorSeq).toBe(42)
   })
 
-  it("excludes ephemeral /c/me/threads/new from persistence and closedStack, and promotes it in-place even when pinned", () => {
-    const owner = createDesktopTabsStore("acc_1", "/c/channels/s1/c1", { now: 10 })
-    owner.dispatch({ type: "open-tab", pathname: WORK_DRAFT_TAB_ROUTE_KEY, activate: true, now: 20 })
-    const draftTab = owner.store.state.tabs.find((tab) => tab.routeKey === WORK_DRAFT_TAB_ROUTE_KEY)!
-    expect(draftTab.ephemeral).toBe(true)
+  it("prunes persisted legacy /c/me/threads* and /c/work* tabs and migrates legacy home to /c/me/bots", () => {
+    const legacyWorkTab = {
+      id: "tab_legacy_1", routeKey: "/c/me/threads/wt_1", lastHref: "/c/me/threads/wt_1", kind: "work", pinned: true,
+      anchorSeq: null, cachedTitle: "Old Work", cachedServerId: null, lastActivatedAt: 1,
+    }
+    const legacyWork2 = {
+      id: "tab_legacy_2", routeKey: "/c/work/wt_2", lastHref: "/c/work/wt_2", kind: "work", pinned: false,
+      anchorSeq: null, cachedTitle: "Old Work 2", cachedServerId: null, lastActivatedAt: 2,
+    }
+    const dmTab = {
+      id: "tab_dm_1", routeKey: "/c/me/dm_1", lastHref: "/c/me/dm_1", kind: "dm", pinned: false,
+      anchorSeq: 12, cachedTitle: "Peer", cachedServerId: null, lastActivatedAt: 3,
+    }
+    backing.set(desktopTabsStorageKey("acc_1"), JSON.stringify({
+      version: 1,
+      accountId: "acc_1",
+      home: { lastHref: "/c/me/threads", anchorSeq: null },
+      tabs: [legacyWorkTab, legacyWork2, dmTab],
+      activeTabId: legacyWorkTab.id,
+      closedStack: [{ ...legacyWorkTab, closedAt: 4, previousIndex: 0 }],
+    }))
 
-    // Persisted snapshot omits ephemeral draft tab.
-    const persisted = JSON.parse(backing.get(desktopTabsStorageKey("acc_1"))!)
-    expect(persisted.tabs.some((tab: { routeKey: string }) => tab.routeKey === WORK_DRAFT_TAB_ROUTE_KEY)).toBe(false)
+    const restored = loadPersistedDesktopTabsState("acc_1", "/c/me/threads/wt_1", 10)
+    expect(restored.home.routeKey).toBe("/c/me/bots")
+    expect(restored.activeTabId).toBe(DESKTOP_HOME_ID)
+    expect(restored.tabs.map((tab) => tab.routeKey)).toEqual(["/c/me/dm_1"])
+    expect(restored.closedStack).toEqual([])
 
-    // Pin draft tab and promote on creation -> promotes in-place and preserves pin.
-    owner.dispatch({ type: "toggle-pin", tabId: draftTab.id })
-    owner.dispatch({ type: "promote-work-draft", channelId: "wt_created_1", title: "Ship tabs", now: 30 })
-    const promoted = owner.store.state.tabs.find((tab) => tab.routeKey === "/c/me/threads/wt_created_1")
-    expect(promoted).toBeDefined()
-    expect(promoted?.pinned).toBe(true)
-    expect(promoted?.ephemeral).toBe(false)
-    expect(promoted?.cachedTitle).toBe("Ship tabs")
-  })
-
-  it("promotes only the originating Work slot when Home and a tab share the new thread route", () => {
-    const { dispatch, store } = createDesktopTabsStore("acc_1", WORK_DRAFT_TAB_ROUTE_KEY)
-    dispatch({ type: "open-tab", pathname: WORK_DRAFT_TAB_ROUTE_KEY, activate: false, now: 1 })
-    dispatch({ type: "promote-work-draft", channelId: "created", now: 2 })
-    expect(store.state.activeTabId).toBe(DESKTOP_HOME_ID)
-    expect(store.state.home.routeKey).toBe("/c/me/threads/created")
-    expect(store.state.tabs[0]?.routeKey).toBe(WORK_DRAFT_TAB_ROUTE_KEY)
+    const noop = reduceDesktopTabsState(restored, {
+      type: "promote-work-draft",
+      channelId: "wt_created_1",
+      title: "Ship tabs",
+      now: 20,
+    })
+    expect(noop.state).toBe(restored)
   })
 
   it("keeps legacy tabs and pins intact when opening a new Home route", () => {
@@ -304,7 +312,7 @@ describe("desktop-tabs-store", () => {
     let state = withChannelTab(10)
     state = reduceDesktopTabsState(state, {
       type: "open-tab",
-      pathname: "/c/me/threads/wt_1",
+      pathname: "/c/me/bots",
       activate: false,
       now: 20,
     }).state
@@ -324,7 +332,7 @@ describe("desktop-tabs-store", () => {
     const restored = loadPersistedDesktopTabsState("acc_1", "/c/channels/s1/c1", 30)
     expect(restored.tabs.map((tab) => tab.routeKey)).toEqual([
       "/c/channels/s1/c1",
-      "/c/me/threads/wt_1",
+      "/c/me/bots",
       "/c/me/dm_1",
     ])
 

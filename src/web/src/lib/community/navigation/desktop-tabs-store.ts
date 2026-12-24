@@ -1,5 +1,6 @@
 import { createStore } from "@tanstack/store"
 import { z } from "zod"
+import { resolveCommunityModulePlan } from "./community-route"
 import {
   clearNavigationMemory,
   readNavigationMemory,
@@ -242,7 +243,11 @@ export function createInitialDesktopTabsState(
   now: number,
   registry: TabKindRegistry = defaultTabKindRegistry,
 ): DesktopTabsState {
-  const target = registry.normalize(initialHref) ?? registry.normalize("/c/me")!
+  const fallback =
+    resolveCommunityModulePlan(initialHref).route === "legacy-work-redirect"
+      ? "/c/me/bots"
+      : "/c/me"
+  const target = registry.normalize(initialHref) ?? registry.normalize(fallback)!
   return {
     version: DESKTOP_TABS_SCHEMA_VERSION,
     accountId,
@@ -619,49 +624,8 @@ export function reduceDesktopTabsState(
       return { state: { ...state, tabs: nextTabs } }
     }
 
-    case "promote-work-draft": {
-      const target = registry.normalize(`/c/me/threads/${encodeURIComponent(action.channelId)}`)
-      if (!target || target.ephemeral) return { state }
-      if (state.activeTabId === DESKTOP_HOME_ID && state.home.routeKey === WORK_DRAFT_TAB_ROUTE_KEY) {
-        const home = createTabFromTarget(target, action.now, DESKTOP_HOME_ID)
-        return { state: { ...state, home }, activatedTab: home }
-      }
-      const draftIndex = state.tabs.findIndex(tab => tab.id === state.activeTabId && tab.routeKey === WORK_DRAFT_TAB_ROUTE_KEY)
-      if (draftIndex === -1) return { state }
-      const existingRealIndex = state.tabs.findIndex((tab) => tab.routeKey === target.routeKey)
-      const draftTab = state.tabs[draftIndex]!
-      if (existingRealIndex >= 0 && existingRealIndex !== draftIndex) {
-        const existingReal = state.tabs[existingRealIndex]!
-        const updatedReal: DesktopTab = {
-          ...existingReal,
-          cachedTitle: action.title?.trim() || existingReal.cachedTitle,
-          lastActivatedAt: action.now,
-        }
-        const nextTabs = state.tabs
-          .filter((_, idx) => idx !== draftIndex)
-          .map((tab) => (tab.id === existingReal.id ? updatedReal : tab))
-        return {
-          state: { ...state, tabs: nextTabs, activeTabId: updatedReal.id },
-          activatedTab: updatedReal,
-        }
-      }
-
-      const promoted: DesktopTab = {
-        ...draftTab,
-        routeKey: target.routeKey,
-        lastHref: target.href,
-        kind: "work",
-        ephemeral: false,
-        anchorSeq: null,
-        cachedTitle: action.title?.trim() || target.defaultTitle,
-        lastActivatedAt: action.now,
-      }
-      const nextTabs = state.tabs.map((tab, idx) => (idx === draftIndex ? promoted : tab))
-      return {
-        state: { ...state, tabs: nextTabs, activeTabId: promoted.id },
-        activatedTab: promoted,
-      }
-    }
+    case "promote-work-draft":
+      return { state }
   }
 }
 

@@ -588,12 +588,12 @@ describe("useShellRailController", () => {
       })
       expect(finishAnalyticsTimer("nav")).toBe(false)
 
-      // Workbench rail switch arms channel.switch (surface: workbench) when landing on a concrete thread
+      // Legacy Workbench rail redirect must not arm a dangling work-thread nav timer
       setLastWorkThreadId("wt_1")
       await act(async () => {
         hook.current.railProps.onThreads()
       })
-      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(true)
+      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(false)
 
       hook.navigation.publishedHref = "/c/me/threads/wt_1"
       await hook.rerender()

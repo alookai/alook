@@ -9,10 +9,15 @@ import { CommunityModuleRoute } from "./community-module-route"
 const mocks = vi.hoisted(() => ({
   rememberMe: vi.fn(),
   rememberCommunity: vi.fn(),
+  routerReplace: vi.fn(),
+  toastInfo: vi.fn(),
   capturedModContexts: [] as unknown[],
   capturedServerContexts: [] as unknown[],
   recoverChunkLoad: vi.fn(async () => false),
   reloadLatestBuild: vi.fn(async () => undefined),
+}))
+vi.mock("sonner", () => ({
+  toast: { info: (...args: unknown[]) => mocks.toastInfo(...args) },
 }))
 vi.mock("@/lib/business-schema-lifecycle", async (original) => {
   const mod = await original<typeof import("@/lib/business-schema-lifecycle")>()
@@ -22,7 +27,7 @@ vi.mock("@/lib/business-schema-lifecycle", async (original) => {
     reloadForLatestDocument: () => mocks.reloadLatestBuild(),
   }
 })
-vi.mock("next/navigation", () => ({ useRouter: () => ({push: vi.fn(), replace: vi.fn()}), useSearchParams: () => new URLSearchParams("old=1") }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({push: vi.fn(), replace: mocks.routerReplace}), useSearchParams: () => new URLSearchParams("old=1") }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({id: "viewer"}) }))
 vi.mock("@/lib/community/navigation/last-me-location", () => ({isRememberableMeLocation: () => true, setLastMeLocation: (...args: unknown[]) => mocks.rememberMe(...args)}))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({commitLastCommunityRoute: (...args: unknown[]) => mocks.rememberCommunity(...args)}))
@@ -38,7 +43,6 @@ vi.mock("../bots/me-bots-route", () => ({default: Module}))
 vi.mock("../bots/me-privacy-route", () => ({default: Module}))
 vi.mock("../schedule/me-schedule-route", () => ({default: Module}))
 vi.mock("../machines/me-machines-route", () => ({default: Module}))
-vi.mock("../work/me-work-threads-route", () => ({default: Module}))
 vi.mock("../messages/message-route", () => ({MessageRoute: Module}))
 vi.mock("./server-landing-route", () => ({default: Module}))
 vi.mock("./server-settings-route", () => ({default: Module}))
@@ -95,8 +99,6 @@ describe("shared module delivery and committed route memory", () => {
   it.each([
     ["privacy", "/c/me/privacy?tab=rules"],
     ["schedule", "/c/me/schedule?view=week"],
-    ["work threads", "/c/me/threads"],
-    ["work thread detail", "/c/me/threads/wt_1"],
     ["message resolution", "/c/messages/msg_1"],
     ["server settings redirect", "/c/channels/s1/settings?tab=overview"],
   ] as const)("lazy-loads %s through the Suspense boundary", async (_label, href) => {
@@ -106,6 +108,23 @@ describe("shared module delivery and committed route memory", () => {
       await Promise.resolve()
     })
     expect(view.getByRole("main")).toHaveAttribute("data-committed", "true")
+    view.unmount()
+  })
+
+  it.each([
+    "/c/me/threads",
+    "/c/me/threads/wt_1",
+    "/c/work",
+    "/c/work/wt_2",
+  ])("redirects legacy Workbench route %s to /c/me/bots with a deduplicated notice without remembering it", (href) => {
+    const view = render(<CommunityModuleRoute href={href} routeCommitted />)
+    expect(mocks.toastInfo).toHaveBeenCalledExactlyOnceWith(
+      "Workbench has moved to My Bots",
+      { id: "legacy-work-redirect" },
+    )
+    expect(mocks.routerReplace).toHaveBeenCalledExactlyOnceWith("/c/me/bots")
+    expect(mocks.rememberMe).not.toHaveBeenCalled()
+    expect(mocks.rememberCommunity).not.toHaveBeenCalled()
     view.unmount()
   })
 

@@ -26,7 +26,6 @@ export const ALL_DECLARED_SURFACES = [
   'member_sidebar',
   'member_profile_card',
   'home_module_routes',
-  'work_threads',
   'mobile_viewport',
 ]
 
@@ -284,7 +283,6 @@ export const alookConfig = defineUiPerfCheckConfig({
     styleRecalcBlastBudgets: {
       thread_panel_toggle: { maxRatio: 0.5, minElements: 200 },
       thread_first_open_and_create: { maxRatio: 0.5, minElements: 200 },
-      work_threads_mobile_viewport: { maxRatio: 0.5, minElements: 200 },
       mobile_viewport_navigation: { maxRatio: 0.5, minElements: 200 },
       member_sidebar_toggle: { maxRatio: 0.5, minElements: 200 },
     },
@@ -318,10 +316,6 @@ export const alookConfig = defineUiPerfCheckConfig({
       'forum_channel_switch_and_scroll',
       'docs_sheet_open_50kb',
       'home_module_routes',
-      'work_threads',
-      'work_threads_heavy_turn',
-      'work_threads_streaming',
-      'work_threads_mobile_viewport',
       'mobile_viewport_navigation',
     ],
     forcedReflowLoopMinCount: 6,

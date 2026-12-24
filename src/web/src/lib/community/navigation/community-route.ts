@@ -10,6 +10,7 @@ type CommunityModuleRoute =
   | "me-schedule"
   | "me-threads"
   | "me-thread-detail"
+  | "legacy-work-redirect"
   | "dm-detail"
   | "message-resolution"
   | "server-root"
@@ -27,6 +28,7 @@ type CommunityModuleMain =
   | { kind: "schedule" }
   | { kind: "work-threads" }
   | { kind: "work-thread"; channelId: string }
+  | { kind: "legacy-work-redirect" }
   | { kind: "dm"; dmId: string }
   | { kind: "server-landing"; serverId: string }
   | { kind: "server-conversation"; serverId: string; leafId: string }
@@ -79,7 +81,7 @@ export type CommunityCheckpointPlan = {
     | { kind: "keep" }
     | { kind: "server-skeleton"; serverId: string }
     | { kind: "me-skeleton" }
-  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "work-threads" | "work-thread" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
+  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "work-threads" | "work-thread" | "legacy-work-redirect" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
     kind: "target-skeleton"
     href: string
   }
@@ -147,6 +149,17 @@ export function resolveCommunityModulePlan(href: string): CommunityModulePlan {
       sidebar: { kind: "none" }, main: { kind: "route-resolution" } }
   }
 
+  if (segments[1] === "work" && segments.length >= 2) {
+    return {
+      route: "legacy-work-redirect",
+      canonicalHref: "/c/me/bots",
+      surface: "neutral",
+      rail: "community",
+      sidebar: { kind: "me" },
+      main: { kind: "legacy-work-redirect" },
+    }
+  }
+
   if (segments[1] === "me") {
     if (segments.length === 2) {
       return {
@@ -157,26 +170,18 @@ export function resolveCommunityModulePlan(href: string): CommunityModulePlan {
         main: { kind: "me-root" },
       }
     }
-    if (segments.length === 4 && segments[2] === "threads") {
+    if (segments[2] === "threads" && segments.length >= 3) {
       return {
-        route: "me-thread-detail",
-        surface: "detail",
+        route: "legacy-work-redirect",
+        canonicalHref: "/c/me/bots",
+        surface: "neutral",
         rail: "community",
         sidebar: { kind: "me" },
-        main: { kind: "work-thread", channelId: segments[3]! },
+        main: { kind: "legacy-work-redirect" },
       }
     }
     if (segments.length !== 3) return unknownCommunityModulePlan()
     const leaf = segments[2]!
-    if (leaf === "threads") {
-      return {
-        route: "me-threads",
-        surface: "list",
-        rail: "community",
-        sidebar: { kind: "me" },
-        main: { kind: "work-threads" },
-      }
-    }
     if (leaf === "friends") {
       return {
         route: "me-friends",
