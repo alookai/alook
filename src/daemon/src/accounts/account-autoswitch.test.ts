@@ -8,7 +8,6 @@ import { makeRuntimeConfig } from "@alook/shared";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
 import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
 import { fakeDriver, fakeSession, stubLogger, type FakeSession } from "../test-utils/daemon-test-harness.js";
-import { WorkThreadManager } from "../work-threads/manager.js";
 import { AccountAutoSwitchCoordinator, deriveAccountSourceEpoch } from "./account-autoswitch.js";
 import { AccountStore } from "./account-store.js";
 
@@ -213,7 +212,7 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(probeQuota).not.toHaveBeenCalled();
   });
 
-  it("clears stale Codex quota on applyAccountSwitchedQuota(null) and defers busy WorkThreadManager rollover + forwards rate_limited", async () => {
+  it("clears stale Codex quota on applyAccountSwitchedQuota(null)", () => {
     const telemetry = createDaemonTelemetry({
       opts: { runtimeReport: [], sessionFactory: vi.fn() as never },
       workingDirectoryBase: makeTmp(),
@@ -227,54 +226,6 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(telemetry.providerQuotaSnapshots()).toHaveLength(1);
     telemetry.applyAccountSwitchedQuota("codex-cli", null);
     expect(telemetry.providerQuotaSnapshots()).toHaveLength(0);
-
-    // WorkThreadManager busy rollover + rate-limit forwarding
-    const workSession = fakeSession();
-    const stopSpy = vi.spyOn(workSession, "stop");
-    const onRuntimeError = vi.fn();
-    const wt = new WorkThreadManager({
-      sendFrame: vi.fn(),
-      resolveAccountEnv: () => ({ pool: "claude", accountId: "acc_wt", env: {}, stripKeys: [] }),
-      openSession: async () => ({ ok: true, session: workSession as never }),
-      onRuntimeError,
-      logger: stubLogger(),
-    });
-    try {
-      const startPromise = wt.handleCommand({
-        type: "work:start",
-        channelId: "ch_1",
-        turnId: "t_1",
-        prompt: "hello",
-        runtime: "claude",
-        cwd: makeTmp(),
-      });
-      await vi.waitFor(() => { expect(workSession.startResolver).toBeTruthy(); });
-      workSession.startResolver?.();
-      await startPromise;
-
-      // Request rollover while turn is busy -> deferred (not stopped immediately)
-      wt.rolloverIdleSessions(["claude"]);
-      await drainEventTasks();
-      expect(stopSpy).not.toHaveBeenCalled();
-
-      // Turn completes with rate_limited error -> forwards onRuntimeError with bound accountId AND rolls over session
-      await workSession.pushAgentEvent({
-        type: "turn_completed",
-        turnId: "t_1",
-        commandIds: ["t_1"],
-        result: { outcome: "failed", error: { category: "runtime", code: "rate_limited", message: "HTTP 429", retryable: true } },
-      });
-      await vi.waitFor(() => { expect(stopSpy).toHaveBeenCalledWith(expect.objectContaining({ reason: "reset" })); });
-      expect(onRuntimeError).toHaveBeenCalledWith({
-        channelId: "ch_1",
-        backendId: "claude",
-        code: "rate_limited",
-        message: "HTTP 429",
-        accountId: "acc_wt",
-      });
-    } finally {
-      await wt.closeAll();
-    }
   });
 
   it("lets a concurrent manual switch win via revision check while auto-switch is probing backups", async () => {

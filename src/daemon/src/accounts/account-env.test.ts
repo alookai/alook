@@ -8,7 +8,6 @@ import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
 import { createLogger } from "../logger.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
-import { createWorkDriverHost } from "../work-threads/session-helpers.js";
 import { applyAccountEnvToBase, createAccountEnvResolver, mirrorCodexConfigToml, resolveAccountEnvPatch } from "./account-env.js";
 import { AccountStore, AccountStoreError } from "./account-store.js";
 
@@ -55,7 +54,7 @@ describe("account-env & dual launch injection", () => {
     expect(resolveAccountEnvPatch(store, "agy")).toEqual({ pool: "agy", accountId: null, env: {}, stripKeys: [] });
   });
 
-  it("injects Claude account env into both agent-driver-host and work-threads, strips CLAUDE_CODE_OAUTH_TOKEN case-insensitively, and yields to custom_endpoint", async () => {
+  it("injects Claude account env into agent-driver-host, strips CLAUDE_CODE_OAUTH_TOKEN case-insensitively, and yields to custom_endpoint", async () => {
     const root = makeTmp();
     const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
     const { account, homeDir } = store.addOrUpdateAccount("claude", { id: "acc_c1", label: "Claude 1" });
@@ -103,37 +102,6 @@ describe("account-env & dual launch injection", () => {
     expect(customPrepared.resource.environmentLayers.hostStatic).toEqual({});
     expect(customPrepared.resource.environmentLayers.base.CLAUDE_CODE_OAUTH_TOKEN).toBe("host-oauth-token");
     await customPrepared.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
-
-    // 3. Work thread launch (both with and without CLI credential)
-    const patch = resolveAccountEnv("claude", { hasCustomEndpoint: false });
-    const workHostWithCli = createWorkDriverHost("wt_1", {
-      broker,
-      proxyUrl: "http://127.0.0.1:9/proxy",
-      machineKey: "cmk_test",
-    }, patch);
-    const workPrepared = await workHostWithCli.prepareExecution({
-      backend: "claude",
-      launchId: "w1",
-      workingDirectory: root,
-    });
-    expect(workPrepared.ok).toBe(true);
-    if (!workPrepared.ok) return;
-    expect(workPrepared.resource.environmentLayers.hostStatic).toEqual({ CLAUDE_CONFIG_DIR: homeDir });
-    expect(workPrepared.resource.environmentLayers.base).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-    expect(workPrepared.resource.environmentLayers.base).not.toHaveProperty("claude_config_dir");
-    await workPrepared.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
-
-    const workHostDefault = createWorkDriverHost("wt_2", undefined, patch);
-    const workDefaultPrepared = await workHostDefault.prepareExecution({
-      backend: "claude",
-      launchId: "w2",
-      workingDirectory: root,
-    });
-    expect(workDefaultPrepared.ok).toBe(true);
-    if (!workDefaultPrepared.ok) return;
-    expect(workDefaultPrepared.resource.environmentLayers.base.CLAUDE_CONFIG_DIR).toBe(homeDir);
-    expect(workDefaultPrepared.resource.environmentLayers.base).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-    await workDefaultPrepared.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
   });
 
   it("shares Codex pool across codex-cli/codex-app, strips API keys, copies config.toml atomically at 0600 without following symlinks", () => {
@@ -310,7 +278,7 @@ describe("account-env & dual launch injection", () => {
     });
   });
 
-  it("merges NO_PROXY cleanly, scopes SOCKS mirroring to agy across driver-host/work-threads/telemetry, and does not mutate work-thread baseEnv", async () => {
+  it("merges NO_PROXY cleanly and scopes SOCKS mirroring to agy across driver-host and telemetry", async () => {
     vi.stubEnv("HTTP_PROXY", "");
     vi.stubEnv("HTTPS_PROXY", "");
     vi.stubEnv("ALL_PROXY", "socks5h://127.0.0.1:1080");
@@ -342,29 +310,6 @@ describe("account-env & dual launch injection", () => {
     if (!claudePrep.ok) return;
     expect(claudePrep.resource.environmentLayers.base.HTTPS_PROXY || undefined).toBeUndefined();
     await claudePrep.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
-
-    // Work thread with & without CLI credential: clones baseEnv per prepareExecution and mirrors SOCKS only for agy
-    const workAgyNoCli = createWorkDriverHost("wt_agy_nocli", undefined, undefined, "agy");
-    const noCliPrep1 = await workAgyNoCli.prepareExecution({ backend: "agy", launchId: "w1", workingDirectory: makeTmp() });
-    expect(noCliPrep1.ok).toBe(true);
-    if (noCliPrep1.ok) {
-      expect(noCliPrep1.resource.environmentLayers.base.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
-      noCliPrep1.resource.environmentLayers.base.MUTATED = "1";
-    }
-    const noCliPrep2 = await workAgyNoCli.prepareExecution({ backend: "agy", launchId: "w2", workingDirectory: makeTmp() });
-    expect(noCliPrep2.ok).toBe(true);
-    if (noCliPrep2.ok) expect(noCliPrep2.resource.environmentLayers.base.MUTATED).toBeUndefined();
-
-    const workAgyCli = createWorkDriverHost("wt_agy_cli", {
-      broker, proxyUrl: "http://127.0.0.1:9/proxy", machineKey: "cmk_test",
-    }, undefined, "agy");
-    const cliPrep = await workAgyCli.prepareExecution({ backend: "agy", launchId: "w3", workingDirectory: makeTmp() });
-    expect(cliPrep.ok).toBe(true);
-    if (cliPrep.ok) {
-      expect(cliPrep.resource.environmentLayers.base.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
-      expect(cliPrep.resource.environmentLayers.networkProtected.NO_PROXY).toContain("*.corp.local");
-      await cliPrep.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
-    }
 
     // Daemon telemetry injects mirrored SOCKS env for agy quota reads (both with & without prebuilt readOptions.env)
     const seenEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
