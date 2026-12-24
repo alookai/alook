@@ -139,6 +139,46 @@ describe("ws-do router", () => {
     })
   })
 
+  describe("POST /community-machine/by-id/:machineId/push-batch", () => {
+    beforeEach(() => resetMachineMocks())
+
+    it("rejects empty, non-agent:event, unknown-key, >64 command, or >512 KiB payloads with 400 before querying D1", async () => {
+      const validCmd = { type: "agent:event", agentId: "bot-1", launchId: "ev-1", prompt: "ok" }
+      const payloads = [
+        { commands: [] },
+        { commands: [{ type: "bot:removed", botId: "bot-1" }] },
+        { commands: [validCmd], extra: true },
+        { commands: Array.from({ length: 65 }, (_, i) => ({ ...validCmd, launchId: `ev-${i}` })) },
+        { commands: [{ ...validCmd, prompt: "x".repeat(520 * 1024) }] },
+      ]
+      for (const payload of payloads) {
+        const badRes = await postMachine("machine-1", "push-batch", payload)
+        expect(badRes.status).toBe(400)
+      }
+      expect(mockGetActiveDoNamesForMachine).not.toHaveBeenCalled()
+    })
+
+    it("fans out validated agent:event batches to /push-batch across active DOs", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b"])
+      suite.doMock.stubFetch
+        .mockResolvedValueOnce(jsonRes({ sent: 1 }))
+        .mockResolvedValueOnce(jsonRes({ sent: 2 }))
+      const payload = {
+        commands: [
+          { type: "agent:event", agentId: "bot-1", launchId: "ev-1", prompt: "one" },
+          { type: "agent:event", agentId: "bot-2", launchId: "ev-2", prompt: "two" },
+        ],
+      }
+      const res = await postMachine("machine-1", "push-batch", payload)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ sent: 3 })
+      expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(2)
+      const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
+      expect(internal.url).toBe("http://internal/push-batch")
+      expect(JSON.parse(await internal.text())).toEqual(payload)
+    })
+  })
+
   describe("POST /community-machine/by-id/:machineId/forward-agent-wake", () => {
     beforeEach(() => resetMachineMocks(true))
 

@@ -119,7 +119,7 @@ export async function handleUserBroadcastBatch(
 }
 
 export async function notifyUserDOBatch(
-  context: WsDurableContext,
+  context: Pick<WsDurableContext, "env" | "log">,
   userId: string,
   payloads: readonly unknown[],
   opts?: { shouldContinue?: () => boolean },
@@ -160,6 +160,13 @@ export async function notifyUserDOBatch(
         : createInternalCommunityUserBatchRequest(userId, chunk)
       const resp = await userStub.fetch(req)
       void resp.body?.cancel?.()?.catch?.(() => {})
+      if (chunk.length > 1 && resp.status === 426) {
+        for (const body of chunk) {
+          if (opts?.shouldContinue && !opts.shouldContinue()) break
+          if (!(await notifyUserDO(context, userId, null, body))) allOk = false
+        }
+        continue
+      }
       if (!resp.ok) {
         context.log.warn("notifyUserDOBatch: owner notify non-ok response", { userId, status: resp.status, count: chunk.length })
         allOk = false

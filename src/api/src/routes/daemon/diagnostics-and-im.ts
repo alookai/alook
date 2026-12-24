@@ -341,6 +341,7 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
       && typeof queries.communityBatchResync?.getLatestUnreadMessagesForAgents === "function"
       && typeof queries.communityBatchResync?.listMarkedBotIdsWithVisibleMarks === "function"
 
+    const executionCtx = tryGetExecutionCtx(c)
     const [settingsByBot, botIdsWithAnyMarks, privateInboxResync, batchedScopes] =
       await Promise.all([
         canBatchSettings
@@ -360,7 +361,9 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
               { route: "community/daemon/resync-wakes:mark-prefilter" },
             ).catch(() => null)
           : Promise.resolve(null),
-        resyncSystemPrivateInboxForBots(db, c.env, daemon.userId, botIds),
+        resyncSystemPrivateInboxForBots(db, c.env, daemon.userId, botIds, {
+          ...(executionCtx ? { waitUntil: (promise) => executionCtx.waitUntil(promise) } : {}),
+        }),
         canBatchResync
           ? withD1Retry(
               () => queries.communityBatchResync.listAccessVisibleAnchorScopesForUsers(db, botIds),
@@ -391,7 +394,6 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
       if (botsWithUnread.length === 0) {
         unreadOutcomes = []
       } else {
-        const executionCtx = tryGetExecutionCtx(c)
         const unreadInputs = botsWithUnread.map((bot) => ({
           messageId: latestUnreadByBot.get(bot.id)!.messageId,
           botUserId: bot.id,

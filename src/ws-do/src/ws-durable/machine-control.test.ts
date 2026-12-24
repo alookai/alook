@@ -498,6 +498,45 @@ describe("WebSocketDurableObject", () => {
         await expect(res.json()).resolves.toEqual({ attempted: 0, sent: 0 })
       })
 
+      it("forwards agent:event frames in /push-batch and rejects invalid, unknown-key, >64 command, or >512 KiB payloads with 400", async () => {
+        const { durable, getWebSockets } = createDO()
+        const daemonWs = createMachineSocket()
+        getWebSockets.mockReturnValue([daemonWs])
+
+        const validCmd = { type: "agent:event", agentId: "bot_1", launchId: "ev_1", prompt: "hi 1" }
+        const invalidPayloads = [
+          { commands: [] },
+          { commands: [{ type: "bot:removed", botId: "bot_1" }] },
+          { commands: [validCmd], extra: true },
+          { commands: Array.from({ length: 65 }, (_, i) => ({ ...validCmd, launchId: `ev_${i}` })) },
+          { commands: [{ ...validCmd, prompt: "x".repeat(520 * 1024) }] },
+        ]
+        for (const payload of invalidPayloads) {
+          const badRes = await durable.fetch(new Request("http://internal/push-batch", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          }))
+          expect(badRes.status).toBe(400)
+        }
+        expect(daemonWs.send).not.toHaveBeenCalled()
+
+        const commands = [
+          validCmd,
+          { type: "agent:event", agentId: "bot_2", launchId: "ev_2", prompt: "hi 2" },
+        ]
+        const okRes = await durable.fetch(new Request("http://internal/push-batch", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ commands }),
+        }))
+        expect(okRes.status).toBe(200)
+        await expect(okRes.json()).resolves.toEqual({ sent: 1 })
+        expect(daemonWs.send).toHaveBeenCalledTimes(2)
+        expect(JSON.parse(daemonWs.send.mock.calls[0]![0] as string)).toEqual(commands[0])
+        expect(JSON.parse(daemonWs.send.mock.calls[1]![0] as string)).toEqual(commands[1])
+      })
+
       it("strictly parses and forwards only the exact diagnostics HostCommand", async () => {
         const { durable, getWebSockets } = createDO()
         const ws = createMachineSocket()

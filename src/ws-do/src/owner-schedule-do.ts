@@ -2,14 +2,11 @@ import { DurableObject } from "cloudflare:workers"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { createLogger, WS_EVENTS, type HostCommand } from "@alook/shared"
 import {
-  createPrivateInboxDispatchCache,
-  dispatchBotPrivateInboxEvent,
+  dispatchBotPrivateInboxEventsBatch,
   resyncBotPrivateInboxForBots,
   type BotAuditWakeBroadcastEvent,
-  type PrivateInboxDispatchCache,
 } from "@alook/shared/bot-private-inbox-dispatch"
-import { createInternalBrowserBroadcastRequest } from "./internal-user-broadcast"
-import { settleWithConcurrency } from "./settle-in-batches"
+import { notifyUserDOBatch } from "./ws-durable/user-broadcast-batch"
 import { recordWsDoAnalyticsEvent } from "./ws-durable/analytics"
 
 const log = createLogger({ service: "owner-schedule-do" })
@@ -19,6 +16,7 @@ const ALARM_EVENT_BATCH_LIMIT = 25
 const RESYNC_RUN_BATCH_LIMIT = 50
 
 type ScheduleChangeReason = "created" | "updated" | "deleted" | "run_updated"
+type ScheduleChange = { ownerUserId: string; eventId: string; reason: ScheduleChangeReason }
 
 export class OwnerScheduleDurableObject extends DurableObject<Env> {
   private readonly inFlightRuns = new Set<string>()
@@ -43,56 +41,63 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     return null
   }
 
-  private async notifyOwnerChanged(
-    ownerUserId: string,
-    eventId: string,
-    reason: ScheduleChangeReason,
+  private async broadcastByOwner<T>(
+    items: ReadonlyArray<T>,
+    toTarget: (item: T) => { ownerUserId: string; frame: unknown },
   ): Promise<void> {
-    try {
-      const doId = this.env.WS_DO.idFromName("user:" + ownerUserId)
-      const stub = this.env.WS_DO.get(doId)
-      await stub.fetch(
-        createInternalBrowserBroadcastRequest(ownerUserId, {
-          type: WS_EVENTS.SCHEDULE_CHANGED,
-          eventId,
-          reason,
-        }),
-      )
-    } catch (err) {
-      log.warn("schedule_owner_broadcast_failed", { ownerUserId, eventId, reason, err: String(err) })
+    const byOwner = new Map<string, unknown[]>()
+    for (const item of items) {
+      const { ownerUserId, frame } = toTarget(item)
+      const list = byOwner.get(ownerUserId)
+      if (list) list.push(frame)
+      else byOwner.set(ownerUserId, [frame])
     }
+    const broadcastCtx = { env: this.env, log }
+    await Promise.all(
+      [...byOwner.entries()].map(([ownerUserId, frames]) =>
+        notifyUserDOBatch(broadcastCtx, ownerUserId, frames),
+      ),
+    )
   }
 
-  private async broadcastBotAuditEvent(event: BotAuditWakeBroadcastEvent): Promise<void> {
-    try {
-      const doId = this.env.WS_DO.idFromName("user:" + event.ownerUserId)
-      const stub = this.env.WS_DO.get(doId)
-      await stub.fetch(
-        createInternalBrowserBroadcastRequest(event.ownerUserId, {
-          type: WS_EVENTS.BOT_AUDIT_EVENT,
-          botId: event.botId,
-          id: event.id,
-          kind: event.kind,
-          payload: event.payload,
-          sessionId: null,
-          launchId: event.launchId,
-          createdAt: event.createdAt,
-        }),
-      )
-    } catch (err) {
-      log.warn("private_inbox_audit_broadcast_failed", {
-        ownerUserId: event.ownerUserId,
+  private notifyOwnerChangedBatch(changes: ReadonlyArray<ScheduleChange>): Promise<void> {
+    const seen = new Set<string>()
+    const deduped = changes.filter((ch) => {
+      const key = `${ch.ownerUserId}\0${ch.eventId}\0${ch.reason}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return this.broadcastByOwner(deduped, (ch) => ({
+      ownerUserId: ch.ownerUserId,
+      frame: { type: WS_EVENTS.SCHEDULE_CHANGED, eventId: ch.eventId, reason: ch.reason },
+    }))
+  }
+
+  private broadcastBotAuditEventsBatch(
+    events: ReadonlyArray<BotAuditWakeBroadcastEvent>,
+  ): Promise<void> {
+    return this.broadcastByOwner(events, (event) => ({
+      ownerUserId: event.ownerUserId,
+      frame: {
+        type: WS_EVENTS.BOT_AUDIT_EVENT,
         botId: event.botId,
-        err: String(err),
-      })
-    }
+        id: event.id,
+        kind: event.kind,
+        payload: event.payload,
+        sessionId: null,
+        launchId: event.launchId,
+        createdAt: event.createdAt,
+      },
+    }))
   }
 
-  private async pushAgentEventToMachine(
+  private async pushMachineInternal(
     machineId: string,
-    command: Extract<HostCommand, { type: "agent:event" }>,
+    destination: "/push" | "/push-batch",
+    bodyText: string,
     doNamesCache?: Map<string, Promise<string[]>>,
-  ): Promise<{ sent: number }> {
+  ): Promise<{ sent: number; unsupported?: boolean }> {
     const db = createDb(this.env.DB)
     let doNamesPromise = doNamesCache?.get(machineId)
     if (!doNamesPromise) {
@@ -110,25 +115,43 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
         })
       }
     }
-    const doNames = await doNamesPromise
+    let doNames: string[]
+    try {
+      doNames = await doNamesPromise
+    } catch (err) {
+      log.warn("schedule_machine_do_names_failed", { machineId, err: String(err) })
+      return { sent: 0 }
+    }
     if (doNames.length === 0) return { sent: 0 }
 
-    const bodyText = JSON.stringify(command)
+    let sawUnsupported = false
     const counts = await Promise.all(
       doNames.map(async (doName) => {
-        const doId = this.env.WS_DO.idFromName("community-machine:" + doName)
-        const stub = this.env.WS_DO.get(doId)
+        const stub = this.env.WS_DO.get(this.env.WS_DO.idFromName("community-machine:" + doName))
         try {
           const res = await stub.fetch(
-            new Request("http://internal/push", {
+            new Request(`http://internal${destination}`, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: bodyText,
             }),
           )
-          if (!res.ok) return 0
+          if (!res.ok) {
+            void res.body?.cancel()
+            if (
+              destination === "/push-batch" &&
+              (res.status === 426 || res.status === 404 || res.status === 405)
+            ) {
+              sawUnsupported = true
+            }
+            return 0
+          }
           const receipt = (await res.json()) as { sent?: unknown }
-          if (typeof receipt.sent === "number" && Number.isSafeInteger(receipt.sent) && receipt.sent >= 0) {
+          if (
+            typeof receipt.sent === "number" &&
+            Number.isSafeInteger(receipt.sent) &&
+            receipt.sent >= 0
+          ) {
             return receipt.sent
           }
           return 0
@@ -140,65 +163,77 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     )
     let sent = 0
     for (const count of counts) sent += count
-    return { sent }
+    return sent === 0 && sawUnsupported ? { sent: 0, unsupported: true } : { sent }
   }
 
-  private async dispatchPendingRun(
-    claimed: queries.communitySchedule.ClaimedScheduleOccurrence,
-    ownerUserId: string,
+  private pushAgentEventToMachine(
+    machineId: string,
+    command: Extract<HostCommand, { type: "agent:event" }>,
     doNamesCache?: Map<string, Promise<string[]>>,
-    dispatchCache?: PrivateInboxDispatchCache,
-  ): Promise<"dispatched" | "pending" | "blocked_access" | "skipped"> {
-    const { run } = claimed
-    if (this.inFlightRuns.has(run.id)) return "skipped"
-    this.inFlightRuns.add(run.id)
-    try {
-      const db = createDb(this.env.DB)
-      const event =
-        claimed.inboxEvent
-        ?? (
-          await withD1Retry(
-            () =>
-              queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-                ownerUserId,
-                botUserId: run.botUserId,
-                sourceKind: "schedule",
-                sourceId: run.eventId,
-                sourceRefId: run.id,
-                dedupeKey: String(run.scheduledAtMs),
-                eventType: "schedule.triggered",
-                summary: run.titleSnapshot,
-                promptText: "",
-                status: "pending",
-                nowMs: run.createdAtMs,
-              }),
-            { route: "owner-schedule:enqueue-private-inbox" },
-          )
-        ).event
-      if (event.status !== "pending") return "skipped"
+  ): Promise<{ sent: number }> {
+    return this.pushMachineInternal(machineId, "/push", JSON.stringify(command), doNamesCache)
+  }
 
-      const result = await dispatchBotPrivateInboxEvent(
-        db,
-        (machineId, command) => this.pushAgentEventToMachine(machineId, command, doNamesCache),
-        event,
-        {
-          notifyScheduleChange: (ownerId, eventId, reason) =>
-            this.notifyOwnerChanged(ownerId, eventId, reason),
-          broadcastBotAuditEvent: (auditEvent) => this.broadcastBotAuditEvent(auditEvent),
-          dispatchCache,
-          prefetchedEvent: claimed.event,
-        },
-      )
-      if (result.outcome === "dispatched") return "dispatched"
-      if (result.outcome === "blocked_access") return "blocked_access"
-      if (result.outcome === "pending") return "pending"
-      return "skipped"
-    } catch (err) {
-      log.warn("schedule_run_dispatch_failed", { runId: run.id, eventId: run.eventId, err: String(err) })
-      return "pending"
-    } finally {
-      this.inFlightRuns.delete(run.id)
+  private enqueueScheduleInboxEvent(
+    db: ReturnType<typeof createDb>,
+    ownerUserId: string,
+    run: queries.communitySchedule.StoredScheduleRun,
+  ) {
+    return withD1Retry(
+      () =>
+        queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+          ownerUserId,
+          botUserId: run.botUserId,
+          sourceKind: "schedule",
+          sourceId: run.eventId,
+          sourceRefId: run.id,
+          dedupeKey: String(run.scheduledAtMs),
+          eventType: "schedule.triggered",
+          summary: run.titleSnapshot,
+          promptText: "",
+          status: "pending",
+          nowMs: run.createdAtMs,
+        }),
+      { route: "owner-schedule:enqueue-private-inbox" },
+    )
+  }
+
+  private buildDispatchCallbacks(doNamesCache: Map<string, Promise<string[]>>) {
+    return {
+      pushAgentEventsBatch: (
+        machineId: string,
+        commands: ReadonlyArray<Extract<HostCommand, { type: "agent:event" }>>,
+      ) =>
+        this.pushMachineInternal(
+          machineId,
+          "/push-batch",
+          JSON.stringify({ commands }),
+          doNamesCache,
+        ),
+      notifyScheduleChangesBatch: (
+        changes: ReadonlyArray<{ ownerUserId: string; eventId: string; reason: "run_updated" }>,
+      ) => this.notifyOwnerChangedBatch(changes),
+      broadcastBotAuditEventsBatch: (auditEvents: ReadonlyArray<BotAuditWakeBroadcastEvent>) =>
+        this.broadcastBotAuditEventsBatch(auditEvents),
     }
+  }
+
+  private recordAlarmOutcome(
+    ownerUserId: string,
+    scheduledAtMs: number,
+    nowMs: number,
+    outcome: string,
+  ): void {
+    recordWsDoAnalyticsEvent(this.env, {
+      kind: "operation",
+      name: "schedule.alarm_fire",
+      actorId: ownerUserId,
+      surface: "schedule",
+      target: outcome,
+      outcome: outcome === "dispatched" ? "ok" : outcome === "skipped" ? "cancelled" : "error",
+      ...(outcome !== "dispatched" && outcome !== "skipped" ? { errorCode: outcome } : {}),
+      durationMs: Math.max(0, nowMs - scheduledAtMs),
+    })
   }
 
   async alarm(): Promise<void> {
@@ -211,42 +246,111 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     const db = createDb(this.env.DB)
     const nowMs = Date.now()
     const dueEvents = await withD1Retry(
-      () => queries.communitySchedule.listDueEventsForOwner(db, ownerUserId, nowMs, ALARM_EVENT_BATCH_LIMIT),
+      () =>
+        queries.communitySchedule.listDueEventsForOwner(
+          db,
+          ownerUserId,
+          nowMs,
+          ALARM_EVENT_BATCH_LIMIT,
+        ),
       { route: "owner-schedule:list-due" },
     )
 
-    const claimed = dueEvents.length > 0
-      ? await queries.communitySchedule.claimDueEventOccurrences(db, dueEvents, nowMs, {
-          withRetry: (op, route) => withD1Retry(op, { route }),
-        })
-      : []
+    const claimed =
+      dueEvents.length > 0
+        ? await queries.communitySchedule.claimDueEventOccurrences(db, dueEvents, nowMs, {
+            withRetry: (op, route) => withD1Retry(op, { route }),
+          })
+        : []
     const runsToDispatch = claimed.filter((item) => item.run.status === "pending")
 
     await this.syncAlarmFromD1(ownerUserId, nowMs)
+    if (runsToDispatch.length === 0) return
+
+    const eligible: queries.communitySchedule.ClaimedScheduleOccurrence[] = []
+    for (const item of runsToDispatch) {
+      if (this.inFlightRuns.has(item.run.id)) {
+        this.recordAlarmOutcome(ownerUserId, item.run.scheduledAtMs, nowMs, "skipped")
+        continue
+      }
+      this.inFlightRuns.add(item.run.id)
+      eligible.push(item)
+    }
+    if (eligible.length === 0) return
 
     const doNamesCache = new Map<string, Promise<string[]>>()
-    const dispatchCache = createPrivateInboxDispatchCache()
-    const runsByBot = new Map<string, queries.communitySchedule.ClaimedScheduleOccurrence[]>()
-    for (const item of runsToDispatch) {
-      const list = runsByBot.get(item.run.botUserId)
-      if (list) list.push(item)
-      else runsByBot.set(item.run.botUserId, [item])
-    }
-    await settleWithConcurrency([...runsByBot.values()], async (queue) => {
-      for (const item of queue) {
-        const outcome = await this.dispatchPendingRun(item, ownerUserId, doNamesCache, dispatchCache)
-        recordWsDoAnalyticsEvent(this.env, {
-          kind: "operation",
-          name: "schedule.alarm_fire",
-          actorId: ownerUserId,
-          surface: "schedule",
-          target: outcome,
-          outcome: outcome === "dispatched" ? "ok" : outcome === "skipped" ? "cancelled" : "error",
-          ...(outcome !== "dispatched" && outcome !== "skipped" ? { errorCode: outcome } : {}),
-          durationMs: Math.max(0, nowMs - item.run.scheduledAtMs),
-        })
+    const pendingItems: queries.communitySchedule.ClaimedScheduleOccurrence[] = []
+    try {
+      const settled = await Promise.allSettled(
+        eligible.map(async (item) => ({
+          item,
+          event:
+            item.inboxEvent ??
+            (await this.enqueueScheduleInboxEvent(db, ownerUserId, item.run)).event,
+        })),
+      )
+      const inboxEvents: queries.communityBotPrivateInbox.StoredBotPrivateInboxEvent[] = []
+      const prefetchedEventsById = new Map<string, queries.communitySchedule.StoredScheduleEvent>()
+      for (let i = 0; i < settled.length; i++) {
+        const outcome = settled[i]!
+        if (outcome.status === "rejected") {
+          const failed = eligible[i]!
+          log.warn("schedule_run_enqueue_failed", {
+            runId: failed.run.id,
+            eventId: failed.run.eventId,
+            err: String(outcome.reason),
+          })
+          this.recordAlarmOutcome(ownerUserId, failed.run.scheduledAtMs, nowMs, "error")
+          continue
+        }
+        const { item, event } = outcome.value
+        if (event.status !== "pending") {
+          this.recordAlarmOutcome(ownerUserId, item.run.scheduledAtMs, nowMs, "skipped")
+          continue
+        }
+        pendingItems.push(item)
+        inboxEvents.push(event)
+        prefetchedEventsById.set(item.event.id, item.event)
       }
-    }, 6)
+      if (inboxEvents.length === 0) return
+      const scheduledAtByEventId = new Map<string, number>(
+        pendingItems.map((item, idx) => [inboxEvents[idx]!.id, item.run.scheduledAtMs]),
+      )
+      await dispatchBotPrivateInboxEventsBatch(
+        db,
+        (machineId, command) => this.pushAgentEventToMachine(machineId, command, doNamesCache),
+        inboxEvents,
+        {
+          ...this.buildDispatchCallbacks(doNamesCache),
+          prefetchedEventsById,
+          onEventOutcome: (ev, outcome) => {
+            const scheduledAtMs = scheduledAtByEventId.get(ev.id)
+            if (scheduledAtMs !== undefined) {
+              scheduledAtByEventId.delete(ev.id)
+              const normalized =
+                outcome === "dispatched" || outcome === "blocked_access" || outcome === "pending"
+                  ? outcome
+                  : "skipped"
+              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, normalized)
+            }
+          },
+        },
+      )
+      for (const scheduledAtMs of scheduledAtByEventId.values()) {
+        this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, "error")
+      }
+    } catch (err) {
+      log.warn("schedule_run_batch_dispatch_failed", {
+        ownerUserId,
+        count: eligible.length,
+        err: String(err),
+      })
+      for (const item of pendingItems) {
+        this.recordAlarmOutcome(ownerUserId, item.run.scheduledAtMs, nowMs, "error")
+      }
+    } finally {
+      for (const item of eligible) this.inFlightRuns.delete(item.run.id)
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -266,8 +370,8 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     bodyOwnerUserId: string | undefined,
   ): Promise<boolean> {
     const expectedOwnerUserId =
-      request.headers.get("X-Alook-Schedule-Owner")?.trim()
-      || (await this.ctx.storage.get<string>(OWNER_USER_ID_KEY))
+      request.headers.get("X-Alook-Schedule-Owner")?.trim() ||
+      (await this.ctx.storage.get<string>(OWNER_USER_ID_KEY))
     return Boolean(expectedOwnerUserId && bodyOwnerUserId !== expectedOwnerUserId)
   }
 
@@ -275,6 +379,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     let body: {
       ownerUserId?: string
       eventId?: string
+      eventIds?: string[]
       reason?: ScheduleChangeReason
     }
     try {
@@ -290,8 +395,20 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     }
 
     const nextAlarmMs = await this.syncAlarmFromD1(body.ownerUserId, Date.now())
-    if (body.eventId && body.reason) {
-      await this.notifyOwnerChanged(body.ownerUserId, body.eventId, body.reason)
+    if (body.reason) {
+      const batchEventIds = Array.isArray(body.eventIds)
+        ? body.eventIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : []
+      const eventIds = batchEventIds.length > 0 ? batchEventIds : body.eventId ? [body.eventId] : []
+      if (eventIds.length > 0) {
+        await this.notifyOwnerChangedBatch(
+          eventIds.map((eventId) => ({
+            ownerUserId: body.ownerUserId!,
+            eventId,
+            reason: body.reason!,
+          })),
+        )
+      }
     }
     return Response.json({ nextAlarmMs })
   }
@@ -324,9 +441,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       botIds,
       {
         limitPerBot: RESYNC_RUN_BATCH_LIMIT,
-        notifyScheduleChange: (ownerId, eventId, reason) =>
-          this.notifyOwnerChanged(ownerId, eventId, reason),
-        broadcastBotAuditEvent: (auditEvent) => this.broadcastBotAuditEvent(auditEvent),
+        ...this.buildDispatchCallbacks(doNamesCache),
       },
     )
 

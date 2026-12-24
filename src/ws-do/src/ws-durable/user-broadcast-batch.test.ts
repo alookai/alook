@@ -359,6 +359,32 @@ describe("user-broadcast-batch", () => {
     mode = "throw"
     await expect(notifyUserDOBatch(context, "u_owner", [valid1, valid2])).resolves.toBe(false)
 
+    // Rolling-upgrade 426 on /community-broadcast-batch falls back to single /community-broadcast per frame
+    const fallbackCalls: string[] = []
+    const fallbackCtx = {
+      env: {
+        WS_DO: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            fetch: async (req: Request) => {
+              const pathname = new URL(req.url).pathname
+              fallbackCalls.push(pathname)
+              return pathname === "/community-broadcast-batch"
+                ? new Response("Expected WebSocket", { status: 426 })
+                : Response.json({ sent: 1 })
+            },
+          }),
+        },
+      } as unknown as Env,
+      log: context.log,
+    }
+    await expect(notifyUserDOBatch(fallbackCtx, "u_owner", [valid1, valid2])).resolves.toBe(true)
+    expect(fallbackCalls).toEqual([
+      "/community-broadcast-batch",
+      "/community-broadcast",
+      "/community-broadcast",
+    ])
+
     // chunkEncodedCommunityBodies enforces maxBytes cap
     const split = chunkEncodedCommunityBodies(['{"a":"123456"}', '{"b":"123456"}', '{"c":"123456"}'], 10, 40)
     expect(split).toEqual([['{"a":"123456"}'], ['{"b":"123456"}'], ['{"c":"123456"}']])

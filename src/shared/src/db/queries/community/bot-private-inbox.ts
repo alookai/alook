@@ -211,7 +211,7 @@ export async function backfillSchedulePrivateInboxEventsBatch(
   await runBatchDynamic(db, statements)
 }
 
-export async function updatePrivateInboxEventStatus(
+export function buildUpdatePrivateInboxEventStatusStatement(
   db: Database,
   id: string,
   patch: {
@@ -222,8 +222,8 @@ export async function updatePrivateInboxEventStatus(
     promptText?: string
     onlyIfStatus?: BotPrivateInboxStatus
   },
-): Promise<StoredBotPrivateInboxEvent | null> {
-  const rows = await db
+) {
+  return db
     .update(communityBotPrivateInbox)
     .set({
       status: patch.status,
@@ -240,7 +240,14 @@ export async function updatePrivateInboxEventStatus(
           )
         : eq(communityBotPrivateInbox.id, id),
     )
-    .returning()
+}
+
+export async function updatePrivateInboxEventStatus(
+  db: Database,
+  id: string,
+  patch: Parameters<typeof buildUpdatePrivateInboxEventStatusStatement>[2],
+): Promise<StoredBotPrivateInboxEvent | null> {
+  const rows = await buildUpdatePrivateInboxEventStatusStatement(db, id, patch).returning()
   return rows[0] ? mapInboxRow(rows[0]) : null
 }
 

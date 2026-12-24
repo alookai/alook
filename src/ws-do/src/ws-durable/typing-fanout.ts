@@ -6,7 +6,7 @@ import type { UserConnectionState, WsDurableContext } from "./internal"
 import { channelRoomDoName } from "./scope-room"
 
 export function normalizeBrowserPayload(
-  context: WsDurableContext,
+  context: Pick<WsDurableContext, "log">,
   payload: unknown,
 ): { ok: true; payload: unknown } | { ok: false } {
   if (!isCommunityEventCandidate(payload)) return { ok: true, payload }

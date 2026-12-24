@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, getTableColumns, gt, isNotNull, lt, lte, sql } from "drizzle-orm"
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, lt, lte, sql } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import type { Database } from "../.."
 import { runBatch, runBatchDynamic } from "../../batch"
+import { jsonTextSet } from "../json-set"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
 import {
@@ -269,6 +270,29 @@ export async function getScheduleEventById(
   if (!row) return null
   const latestRun = await getLatestRunForEvent(db, row.id)
   return { event: mapEventRow(row), latestRun }
+}
+
+export async function getScheduleEventsByIds(
+  db: Database,
+  ownerUserId: string,
+  eventIds: readonly string[],
+): Promise<Map<string, StoredScheduleEvent>> {
+  const uniqueIds = [...new Set(eventIds.filter((id) => id.length > 0))]
+  const out = new Map<string, StoredScheduleEvent>()
+  if (uniqueIds.length === 0) return out
+  const rows = await db
+    .select()
+    .from(communityScheduleEvent)
+    .where(
+      and(
+        uniqueIds.length === 1
+          ? eq(communityScheduleEvent.id, uniqueIds[0]!)
+          : inArray(communityScheduleEvent.id, jsonTextSet(db, uniqueIds)),
+        sql`+${communityScheduleEvent.ownerUserId} = ${ownerUserId}`,
+      ),
+    )
+  for (const row of rows) out.set(row.id, mapEventRow(row))
+  return out
 }
 
 export async function createScheduleEvent(
@@ -837,6 +861,25 @@ export async function getScheduleRunById(
   return rows[0] ? mapRunRow(rows[0]) : null
 }
 
+export async function getScheduleRunsByIds(
+  db: Database,
+  runIds: readonly string[],
+): Promise<Map<string, StoredScheduleRun>> {
+  const uniqueIds = [...new Set(runIds.filter((id) => id.length > 0))]
+  const out = new Map<string, StoredScheduleRun>()
+  if (uniqueIds.length === 0) return out
+  const rows = await db
+    .select()
+    .from(communityScheduleRun)
+    .where(
+      uniqueIds.length === 1
+        ? eq(communityScheduleRun.id, uniqueIds[0]!)
+        : inArray(communityScheduleRun.id, jsonTextSet(db, uniqueIds)),
+    )
+  for (const row of rows) out.set(row.id, mapRunRow(row))
+  return out
+}
+
 export async function listPendingRunsForBot(
   db: Database,
   ownerUserId: string,
@@ -889,7 +932,7 @@ export async function listPendingRunsForBots(
   return out
 }
 
-export async function updatePendingRunStatus(
+export function buildUpdatePendingRunStatusStatement(
   db: Database,
   runId: string,
   next: {
@@ -897,9 +940,9 @@ export async function updatePendingRunStatus(
     lastError: string | null
     updatedAtMs: number
   },
-): Promise<boolean> {
+) {
   assertValidScheduleRunTransition("pending", next.status)
-  const updated = await db
+  return db
     .update(communityScheduleRun)
     .set({
       status: next.status,
@@ -913,5 +956,17 @@ export async function updatePendingRunStatus(
       ),
     )
     .returning({ id: communityScheduleRun.id })
+}
+
+export async function updatePendingRunStatus(
+  db: Database,
+  runId: string,
+  next: {
+    status: "pending" | "dispatched" | "blocked_access"
+    lastError: string | null
+    updatedAtMs: number
+  },
+): Promise<boolean> {
+  const updated = await buildUpdatePendingRunStatusStatement(db, runId, next)
   return updated.length > 0
 }
