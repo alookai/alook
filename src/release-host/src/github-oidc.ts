@@ -113,7 +113,8 @@ async function fetchJwksKeys(
   try {
     response = await fetchFn(RELEASE_HOST_GITHUB_OIDC_JWKS_URL, {
       method: "GET",
-      redirect: "error",
+      // Cloudflare Workers (workerd) only accepts "follow" | "manual"; status !== 200 below rejects 3xx.
+      redirect: "manual",
       headers: {
         Accept: "application/json",
         "User-Agent": RELEASE_HOST_USER_AGENT,
