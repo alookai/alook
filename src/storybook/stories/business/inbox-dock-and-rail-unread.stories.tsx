@@ -40,8 +40,6 @@ import {
   SAMPLE_INBOX_FORUM_POSTS,
   SAMPLE_INBOX_MESSAGES,
   SAMPLE_MAIN_MESSAGES,
-  SAMPLE_TRIAGE_OVERFLOW_DMS,
-  SAMPLE_TRIAGE_OVERFLOW_UNREADS,
   SAMPLE_UNREAD_DMS,
   SAMPLE_UNREADS,
   SAMPLE_UPDATE_STATE,
@@ -76,10 +74,8 @@ export function ShellPreview({
   initialExtension?: UserBarExtensionKind
   showUpdateBadge?: boolean
   initialInboxTab?: InboxTab
-  inboxScenario?: "default" | "forum-archived" | "single-unread" | "friend-requests" | "triage-overflow"
+  inboxScenario?: "default" | "forum-archived" | "single-unread" | "friend-requests"
 }) {
-  const [triageDismissed, setTriageDismissed] = useState(false)
-  const [triagePending, setTriagePending] = useState(false)
   const [activeExtension, setActiveExtension] = useState<UserBarExtensionKind>(
     initialExtension ?? (initialInboxOpen ? "inbox" : "none"),
   )
@@ -118,32 +114,28 @@ export function ShellPreview({
   const clearancePx = resolveCommunityUserBarClearancePx(breakpoint)
 
   const friendRequests = friendRequestCount > 0 ? SAMPLE_FRIEND_REQUESTS.slice(0, friendRequestCount) : []
-  const scenarioUnreadDms = inboxScenario === "triage-overflow"
-    ? SAMPLE_TRIAGE_OVERFLOW_DMS
-    : inboxScenario === "friend-requests"
-      ? inboxUnreadCount >= 4
-        ? SAMPLE_FRIEND_SCENARIO_DMS
-        : inboxUnreadCount >= 1
-          ? SAMPLE_FRIEND_SCENARIO_DMS.slice(0, 1)
-          : []
-      : inboxUnreadCount > 0 && inboxScenario === "default"
-        ? SAMPLE_UNREAD_DMS
+  const scenarioUnreadDms = inboxScenario === "friend-requests"
+    ? inboxUnreadCount >= 4
+      ? SAMPLE_FRIEND_SCENARIO_DMS
+      : inboxUnreadCount >= 1
+        ? SAMPLE_FRIEND_SCENARIO_DMS.slice(0, 1)
         : []
-  const scenarioUnreads = inboxScenario === "triage-overflow"
-    ? SAMPLE_TRIAGE_OVERFLOW_UNREADS
-    : inboxScenario === "friend-requests"
-      ? inboxUnreadCount >= 3
-        ? SAMPLE_UNREADS
-        : inboxUnreadCount === 2
+    : inboxUnreadCount > 0 && inboxScenario === "default"
+      ? SAMPLE_UNREAD_DMS
+      : []
+  const scenarioUnreads = inboxScenario === "friend-requests"
+    ? inboxUnreadCount >= 3
+      ? SAMPLE_UNREADS
+      : inboxUnreadCount === 2
+        ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
+        : []
+    : inboxUnreadCount > 0
+      ? inboxScenario === "forum-archived"
+        ? SAMPLE_FORUM_UNREADS
+        : inboxScenario === "single-unread"
           ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
-          : []
-      : inboxUnreadCount > 0
-        ? inboxScenario === "forum-archived"
-          ? SAMPLE_FORUM_UNREADS
-          : inboxScenario === "single-unread"
-            ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
-            : SAMPLE_UNREADS
-        : []
+          : SAMPLE_UNREADS
+      : []
 
   const inboxPopover = (
     <InboxPopover
@@ -164,16 +156,9 @@ export function ShellPreview({
       onUnpinDm={(channelId) => {
         setPinnedDms((current) => current.filter((item) => item.channelId !== channelId))
       }}
-      todos={inboxScenario === "default" || inboxScenario === "triage-overflow" ? todos : []}
+      todos={inboxScenario === "default" ? todos : []}
       unreads={scenarioUnreads}
       unreadDms={scenarioUnreadDms}
-      triage={inboxScenario === "triage-overflow" ? {
-        available: !triageDismissed,
-        pending: triagePending,
-        onAccept: () => setTriagePending(true),
-        onDismiss: () => setTriageDismissed(true),
-        onMute: () => setTriageDismissed(true),
-      } : undefined}
       mentions={[]}
       marked={[]}
       hasProjectedUnreads={inboxUnreadCount > 0}

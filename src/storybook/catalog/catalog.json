@@ -7136,25 +7136,6 @@
       "reason": "Authenticated Inbox preview requires the original account-qualified read-state snapshot, channel-access lifecycle and canonical message/profile collections. Isolated workbench stories mount the empty Inbox with local inputs and do not mount this connected preview; its loading, message, pagination, retry and access branches require real application QA."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox/inbox-unread-triage-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "InboxUnreadTriageCard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-inboxunreadtriagecard--desktop-light",
-          "region": "Index-0 triage card over fanned unread deck in InboxPopover"
-        },
-        {
-          "story": "web-business-inboxunreadtriagecard--desktop-dark",
-          "region": "Dark-mode index-0 triage card in InboxPopover"
-        }
-      ],
-      "reason": "Unread overflow triage card composed at index 0 of the InboxPopover unread deck when 8 or more unread cards are pending."
-    },
-    {
       "source": "src/web/src/components/community/shell/inbox/inbox-work-pending-input-skeleton.tsx",
       "application": "Web",
       "candidates": [
@@ -13744,30 +13725,6 @@
       "title": "Web/Business/InboxDockAndRailUnread",
       "name": "Desktop Dark Friend Request Fanned Unreads",
       "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
-    },
-    {
-      "id": "web-business-inboxunreadtriagecard--desktop-light",
-      "title": "Web/Business/InboxUnreadTriageCard",
-      "name": "Desktop Light",
-      "source": "src/storybook/stories/business/inbox-unread-triage.stories.tsx"
-    },
-    {
-      "id": "web-business-inboxunreadtriagecard--desktop-dark",
-      "title": "Web/Business/InboxUnreadTriageCard",
-      "name": "Desktop Dark",
-      "source": "src/storybook/stories/business/inbox-unread-triage.stories.tsx"
-    },
-    {
-      "id": "web-business-inboxunreadtriagecard--mobile-light",
-      "title": "Web/Business/InboxUnreadTriageCard",
-      "name": "Mobile Light",
-      "source": "src/storybook/stories/business/inbox-unread-triage.stories.tsx"
-    },
-    {
-      "id": "web-business-inboxunreadtriagecard--mobile-dark",
-      "title": "Web/Business/InboxUnreadTriageCard",
-      "name": "Mobile Dark",
-      "source": "src/storybook/stories/business/inbox-unread-triage.stories.tsx"
     },
     {
       "id": "web-business-invite-dialog--existing-local-invite",

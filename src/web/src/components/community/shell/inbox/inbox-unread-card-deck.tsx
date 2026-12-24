@@ -71,7 +71,6 @@ type InboxUnreadCardDeckProps<T> = {
     },
   ) => ReactNode
   promotedKey?: string | null
-  leadingCardOffset?: number
   itemLabel?: string
   activeSlotRef?: (node: HTMLDivElement | null) => void
   onSwipeUpAction?: (() => void) | null
@@ -85,7 +84,6 @@ export function InboxUnreadCardDeck<T>({
   onActiveIndexChange,
   renderCard,
   promotedKey,
-  leadingCardOffset = 0,
   itemLabel = "unread channel",
   activeSlotRef,
   onSwipeUpAction = null,
@@ -700,14 +698,12 @@ export function InboxUnreadCardDeck<T>({
     hiddenAfter,
     hiddenBefore,
     countedTotal,
-    isLeadingUtilityCard,
     countedIndex,
   } = computeVisibleDeckSlots({
     items,
     getKey,
     clampedIndex,
     mountStage,
-    leadingCardOffset,
   })
 
   const { nextMountedKeys, changed: mountedKeysChanged } = reconcileMountedKeys(
@@ -771,7 +767,6 @@ export function InboxUnreadCardDeck<T>({
             const { isRearRim, isInteractivePeek, tailCount, hoverKey, peekAriaLabel } = resolveDeckPeekMeta({
               slot,
               index,
-              leadingCardOffset,
               itemLabel,
               countedTotal,
               hiddenAfter,
@@ -906,9 +901,7 @@ export function InboxUnreadCardDeck<T>({
             <div
               data-testid={tid.inboxDeckDots}
               data-slot="inbox-deck-dots"
-              aria-label={isLeadingUtilityCard
-                ? `Inbox triage suggestion, ${countedTotal} unread ${countedTotal === 1 ? "card" : "cards"}`
-                : `${itemLabel === "unread channel" ? "Unread card" : "Marked card"} ${countedIndex} of ${countedTotal}`}
+              aria-label={`${itemLabel === "unread channel" ? "Unread card" : "Marked card"} ${countedIndex} of ${countedTotal}`}
               className="pointer-events-auto flex shrink-0 items-center"
             >
               <div
@@ -936,9 +929,7 @@ export function InboxUnreadCardDeck<T>({
                     <button
                       key={getKey(item)}
                       type="button"
-                      aria-label={leadingCardOffset > 0 && index < leadingCardOffset
-                        ? "Inbox triage suggestion"
-                        : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1 - leadingCardOffset} of ${countedTotal}`}
+                      aria-label={`${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${countedTotal}`}
                       aria-current={active ? "true" : undefined}
                       onClick={() => {
                         const currentIndex = flushPendingSettle()
@@ -958,7 +949,7 @@ export function InboxUnreadCardDeck<T>({
                     />
                   )
                 })}
-                {countedTotal > 3 && !isLeadingUtilityCard && (
+                {countedTotal > 3 && (
                   <span
                     aria-hidden="true"
                     className="ml-1 text-xs font-medium leading-none tabular-nums text-muted-foreground"

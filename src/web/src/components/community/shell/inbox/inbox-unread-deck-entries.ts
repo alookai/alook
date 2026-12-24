@@ -17,13 +17,10 @@ export type UnreadRowEntry =
   | { kind: "channel"; key: string; server: UnreadServer; channel: UnreadChannel }
   | { kind: "child"; key: string; server: UnreadServer; channel: UnreadChannel; child: UnreadChild }
 
-export type UnreadDeckEntry =
-  | UnreadRowEntry
-  | { kind: "triage"; key: string; unreadCount: number }
+export type UnreadDeckEntry = UnreadRowEntry
 
-export function unreadEntryChannelId(entry: UnreadDeckEntry): string | null {
+export function unreadEntryChannelId(entry: UnreadDeckEntry): string {
   switch (entry.kind) {
-    case "triage": return null
     case "work_thread": return entry.workThread.channelId
     case "dm": return entry.dm.channelId
     case "channel": return entry.channel.channelId

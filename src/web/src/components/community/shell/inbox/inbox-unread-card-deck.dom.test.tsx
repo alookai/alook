@@ -20,7 +20,7 @@ import {
 import { InboxPopover, type InboxTab } from "./community-inbox-popover"
 import { attachDeckBlurGuard, watchDeckTransformTransition } from "./inbox-deck-gesture"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
-import { resolveMarkableUnreadTarget } from "./inbox-unread-deck-entries"
+import { resolveMarkableUnreadTarget, unreadEntryChannelId } from "./inbox-unread-deck-entries"
 
 function dispatchPointer(
   target: Element,
@@ -1543,7 +1543,6 @@ describe("Inbox Unreads live reply stability", () => {
 
       // E) Pure projection coverage for all UnreadDeckEntry kinds (including todo).
       expect(resolveMarkableUnreadTarget(null)).toBeNull()
-      expect(resolveMarkableUnreadTarget({ kind: "triage", key: "triage", unreadCount: 5 })).toBeNull()
       expect(resolveMarkableUnreadTarget({ kind: "todo", key: todoFixture.id, todo: todoFixture })).toBeNull()
       expect(resolveMarkableUnreadTarget({
         kind: "dm",
@@ -1567,6 +1566,31 @@ describe("Inbox Unreads live reply stability", () => {
         key: "wt:w2",
         workThread: { channelId: "w2", title: "Needs input", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: true },
       })).toBeNull()
+
+      expect(unreadEntryChannelId({
+        kind: "work_thread",
+        key: "wt:w1",
+        workThread: { channelId: "w1", title: "Done", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: false },
+      })).toBe("w1")
+      expect(unreadEntryChannelId({
+        kind: "dm",
+        key: "dm:d1",
+        dm: { channelId: "d1", otherUserId: "u2", otherUserName: "Bob", otherUserDiscriminator: "0001", otherUserAvatar: "B", otherUserAvatarVersion: 0, lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 9 },
+      })).toBe("d1")
+      expect(unreadEntryChannelId({
+        kind: "channel",
+        key: "ch:ch1",
+        server: serverFixture,
+        channel: serverFixture.channels[0]!,
+      })).toBe("ch1")
+      expect(unreadEntryChannelId({
+        kind: "child",
+        key: "child:th1",
+        server: serverFixture,
+        channel: serverFixture.channels[0]!,
+        child: { channelId: "th1", channelName: "thread", type: "thread", lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 4, mentionCount: 0 },
+      })).toBe("th1")
+      expect(unreadEntryChannelId({ kind: "todo", key: todoFixture.id, todo: todoFixture })).toBe(todoFixture.channelId)
 
       // F) Desktop (>= 640px) -> no swipe-up cue even on markable unread card.
       mobileMatches = false

@@ -278,62 +278,6 @@ export const SAMPLE_UNREAD_DMS: UnreadDm[] = [
   },
 ]
 
-export const SAMPLE_TRIAGE_OVERFLOW_DMS: UnreadDm[] = [
-  ...SAMPLE_UNREAD_DMS,
-  ...(
-    [
-      ["dm-nora", "demo-nora", "Nora", "3102", 4, 21, "2026-12-14T09:02:00.000Z"],
-      ["dm-devin", "demo-devin", "Devin", "4412", 1, 15, "2026-12-14T08:54:00.000Z"],
-    ] as const
-  ).map(([channelId, otherUserId, otherUserName, otherUserDiscriminator, unreadCount, lastUnreadSeq, lastMessageAt]) => ({
-    channelId,
-    otherUserId,
-    otherUserName,
-    otherUserDiscriminator,
-    otherUserAvatar: `avatar:beam:${otherUserName}`,
-    otherUserAvatarVersion: 0,
-    unreadCount,
-    lastUnreadSeq,
-    lastMessageAt,
-  })),
-]
-
-export const SAMPLE_TRIAGE_OVERFLOW_UNREADS: UnreadServer[] = [
-  {
-    serverId: "demo-studio",
-    serverName: "Alook",
-    channels: (
-      [
-        ["ch-design-review", "design-review", "2026-12-14T09:12:00.000Z", 43, 3, 1, [{
-          channelId: "th-triage-copy",
-          channelName: "Inbox triage copy review",
-          type: "thread" as const,
-          lastMessageAt: "2026-12-14T09:11:00.000Z",
-          lastUnreadSeq: 9,
-          unreadCount: 2,
-          mentionCount: 1,
-          parentChannelId: "ch-design-review",
-        }]],
-        ["ch-release-notes", "release-notes", "2026-12-14T09:04:00.000Z", 18, 2, 0, []],
-        ["ch-engineering", "engineering", "2026-12-14T08:58:00.000Z", 76, 6, 2, []],
-        ["ch-bug-triage", "bug-triage", "2026-12-14T08:49:00.000Z", 31, 4, 0, []],
-        ["ch-ship-log", "ship-log", "2026-12-14T08:30:00.000Z", 12, 1, 0, []],
-        ["ch-mobile-qa", "mobile-qa", "2026-12-14T08:15:00.000Z", 19, 3, 1, []],
-      ] as const
-    ).map(([channelId, channelName, lastMessageAt, lastUnreadSeq, unreadCount, mentionCount, children]) => ({
-      channelId,
-      channelName,
-      type: "text" as const,
-      lastMessageAt,
-      lastUnreadSeq,
-      unreadCount,
-      mentionCount,
-      hasDirectUnread: true,
-      children: [...children],
-    })),
-  },
-]
-
 export const SAMPLE_INBOX_MESSAGES: Record<string, RenderMsg[]> = {
   "demo-dm-shelly": [
     {

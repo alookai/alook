@@ -45,8 +45,6 @@ import {
   type UnreadRowEntry,
 } from "./inbox-unread-deck-entries"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
-import { INBOX_TRIAGE_ENTRY_KEY, INBOX_TRIAGE_MIN_UNREAD_CARDS, type InboxTriageProps } from "./inbox-unread-triage"
-import { InboxUnreadTriageCard } from "./inbox-unread-triage-card"
 import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
@@ -112,11 +110,9 @@ const INITIAL_UNREAD_SELECTION = {
   fallbackIndex: 0,
   promotedKey: null as string | null,
   seenErrorKeys: [] as readonly string[],
-  userSelected: false,
 }
 
 type InboxUnreadPassthroughProps = {
-  triage?: InboxTriageProps
   loading?: boolean
   onOpenFriendRequests?: () => void
   onAcceptFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
@@ -413,7 +409,6 @@ function UnreadDeckCard({
 function UnreadsTab({
   friendRequests,
   unreadEntries,
-  triage,
   todosByMessageId,
   loading,
   error,
@@ -532,22 +527,12 @@ function UnreadsTab({
     )
   })
 
-  const showTriageCard = Boolean(triage?.available && unreadEntries.length >= INBOX_TRIAGE_MIN_UNREAD_CARDS)
-  const deckEntries = useMemo<readonly UnreadDeckEntry[]>(
-    () => (showTriageCard
-      ? [{ kind: "triage", key: INBOX_TRIAGE_ENTRY_KEY, unreadCount: unreadEntries.length }, ...unreadEntries]
-      : unreadEntries),
-    [showTriageCard, unreadEntries],
-  )
-  const leadingCardOffset = showTriageCard ? 1 : 0
-
   const errorKeys: string[] = []
   let rollbackIndex = -1
   if (channelReadActions && channelReadActions.size > 0) {
-    for (let index = 0; index < deckEntries.length; index += 1) {
-      const entry = deckEntries[index]!
+    for (let index = 0; index < unreadEntries.length; index += 1) {
+      const entry = unreadEntries[index]!
       const entryChannelId = unreadEntryChannelId(entry)
-      if (!entryChannelId) continue
       if (channelReadActions.get(entryChannelId)?.status === "error") {
         errorKeys.push(entry.key)
         if (rollbackIndex === -1 && !selection.seenErrorKeys.includes(entry.key)) {
@@ -559,22 +544,19 @@ function UnreadsTab({
   const seenErrorKeysChanged = errorKeys.length !== selection.seenErrorKeys.length
     || errorKeys.some((key, index) => selection.seenErrorKeys[index] !== key)
   const matchedIndex = selection.key
-    ? deckEntries.findIndex((entry) => entry.key === selection.key)
+    ? unreadEntries.findIndex((entry) => entry.key === selection.key)
     : -1
-  const promoteTriage = showTriageCard && !selection.userSelected && selection.key !== INBOX_TRIAGE_ENTRY_KEY
-  const activeIndex = deckEntries.length === 0
+  const activeIndex = unreadEntries.length === 0
     ? 0
     : rollbackIndex !== -1
       ? rollbackIndex
-      : promoteTriage
-        ? 0
-        : matchedIndex !== -1
-          ? matchedIndex
-          : Math.max(0, Math.min(selection.fallbackIndex, deckEntries.length - 1))
-  const activeEntry = deckEntries[activeIndex] ?? null
-  const resetSelection = rollbackIndex === -1 && (promoteTriage || selection.key === null)
-  const nextSelection = deckEntries.length === 0
-    ? (selection.key !== null || selection.fallbackIndex !== 0 || selection.promotedKey !== null || selection.seenErrorKeys.length > 0 || selection.userSelected
+      : matchedIndex !== -1
+        ? matchedIndex
+        : Math.max(0, Math.min(selection.fallbackIndex, unreadEntries.length - 1))
+  const activeEntry = unreadEntries[activeIndex] ?? null
+  const resetSelection = rollbackIndex === -1 && selection.key === null
+  const nextSelection = unreadEntries.length === 0
+    ? (selection.key !== null || selection.fallbackIndex !== 0 || selection.promotedKey !== null || selection.seenErrorKeys.length > 0
       ? INITIAL_UNREAD_SELECTION
       : null)
     : activeEntry && (rollbackIndex !== -1 || resetSelection || matchedIndex === -1 || selection.fallbackIndex !== matchedIndex || seenErrorKeysChanged)
@@ -583,7 +565,6 @@ function UnreadsTab({
           fallbackIndex: activeIndex,
           promotedKey: rollbackIndex !== -1 || resetSelection ? null : matchedIndex === -1 ? activeEntry.key : selection.promotedKey,
           seenErrorKeys: errorKeys,
-          userSelected: resetSelection ? false : selection.userSelected,
         }
       : null
   if (nextSelection) setSelection(nextSelection)
@@ -592,21 +573,20 @@ function UnreadsTab({
     : null
 
   const handleActiveIndexChange = useCallback((nextIndex: number) => {
-    const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, deckEntries.length - 1)))
-    const nextEntry = deckEntries[clamped]
+    const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, unreadEntries.length - 1)))
+    const nextEntry = unreadEntries[clamped]
     setSelection((current) => ({
       key: nextEntry?.key ?? null,
       fallbackIndex: clamped,
       promotedKey: null,
       seenErrorKeys: current.seenErrorKeys,
-      userSelected: true,
     }))
-  }, [deckEntries])
+  }, [unreadEntries])
 
   const handleSelectTodo = useCallback((todoId: string) => {
-    const targetIndex = deckEntries.findIndex((entry) => entry.kind === "todo" && entry.key === todoId)
+    const targetIndex = unreadEntries.findIndex((entry) => entry.kind === "todo" && entry.key === todoId)
     if (targetIndex !== -1) handleActiveIndexChange(targetIndex)
-  }, [deckEntries, handleActiveIndexChange])
+  }, [unreadEntries, handleActiveIndexChange])
 
   const latchActiveSelection = useCallback(() => {
     if (activeEntry) handleActiveIndexChange(activeIndex)
@@ -626,7 +606,7 @@ function UnreadsTab({
   const getUnreadEntryKey = useCallback((entry: UnreadDeckEntry) => entry.key, [])
   const bindActiveUnreadSlot = useInboxCardExit({
     hostRef: unreadsHostRef,
-    items: deckEntries,
+    items: unreadEntries,
     getKey: getUnreadEntryKey,
     activeKey: activeEntry?.key ?? null,
     suppressExitRef,
@@ -777,17 +757,7 @@ function UnreadsTab({
     entry: UnreadDeckEntry,
     meta: { isActive: boolean; isPreviewOnly: boolean },
   ) => (
-    entry.kind === "triage" ? (
-      <InboxUnreadTriageCard
-        unreadCount={entry.unreadCount}
-        isActive={meta.isActive}
-        pending={triage?.pending}
-        error={triage?.error}
-        onAccept={triage?.onAccept}
-        onDismiss={() => { latchActiveSelection(); triage?.onDismiss?.() }}
-        onMute={() => { latchActiveSelection(); triage?.onMute?.() }}
-      />
-    ) : entry.kind === "work_thread" ? (
+    entry.kind === "work_thread" ? (
       <LazyInboxWorkThreadCard
         workThread={entry.workThread}
         isActive={meta.isActive}
@@ -1079,14 +1049,13 @@ function UnreadsTab({
           description="New mentions and replies land here."
         />
       )}
-      {deckEntries.length > 0 && (
+      {unreadEntries.length > 0 && (
         <InboxUnreadCardDeck
-          items={deckEntries}
+          items={unreadEntries}
           getKey={getUnreadEntryKey}
           activeIndex={activeIndex}
           onActiveIndexChange={handleActiveIndexChange}
           promotedKey={promotedKey}
-          leadingCardOffset={leadingCardOffset}
           activeSlotRef={bindActiveUnreadSlot}
           onSwipeUpAction={activeSwipeUpAction}
           renderCard={renderUnreadEntry}

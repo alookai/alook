@@ -13,7 +13,6 @@ import { getLastMeLeaf, setLastMeLocation } from "./navigation/last-me-location"
 import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./navigation/last-work-thread"
 import { desktopTabsStorageKey } from "./navigation/desktop-tabs-store"
 import { gentleReminderDismissStorageKey } from "./rail/gentle-reminders"
-import { inboxTriageMutedKey } from "@/components/community/shell/inbox/inbox-unread-triage"
 import { dmMentionGroupMutedKey } from "@/components/community/channels/dm/dm-mention-group"
 import { daemonUpdateCollapseStorageKey } from "@/components/community/shell/user-bar/use-shell-daemon-update-controller"
 import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
@@ -73,7 +72,7 @@ describe("account-local-storage", () => {
     backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_1"], threads: {} }))
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
-    backing.set(inboxTriageMutedKey("user-a"), "1")
+    backing.set("community:inboxTriageMuted:user-a", "1")
     backing.set(dmMentionGroupMutedKey("user-a"), "1")
     backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_1"]))
     backing.set(forumTagSelectionKey("ch_forum_1"), "bugs")
@@ -112,7 +111,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
-    expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
+    expect(backing.has("community:inboxTriageMuted:user-a")).toBe(false)
     expect(backing.has(dmMentionGroupMutedKey("user-a"))).toBe(false)
     expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
     expect(backing.has(forumTagSelectionKey("ch_forum_1"))).toBe(false)
@@ -137,7 +136,7 @@ describe("account-local-storage", () => {
     backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_secret"], threads: {} }))
     backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set(gentleReminderDismissStorageKey("user-a"), JSON.stringify({ "k1": 123 }))
-    backing.set(inboxTriageMutedKey("user-a"), "1")
+    backing.set("community:inboxTriageMuted:user-a", "1")
     backing.set(dmMentionGroupMutedKey("user-a"), "1")
     backing.set(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["msg_secret_2"]))
     backing.set(forumTagSelectionKey("ch_forum_secret"), "private-tag")
@@ -162,7 +161,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
     expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.has(gentleReminderDismissStorageKey("user-a"))).toBe(false)
-    expect(backing.has(inboxTriageMutedKey("user-a"))).toBe(false)
+    expect(backing.has("community:inboxTriageMuted:user-a")).toBe(false)
     expect(backing.has(dmMentionGroupMutedKey("user-a"))).toBe(false)
     expect(backing.has(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBe(false)
     expect(backing.has(forumTagSelectionKey("ch_forum_secret"))).toBe(false)
