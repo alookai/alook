@@ -28,9 +28,9 @@ const STATE_MATRICES: Readonly<Record<TasksRailGlyphState, readonly string[]>> =
   "blocked-by-you": [
     "01110",
     "01110",
-    "00100",
+    "01110",
     "00000",
-    "00100",
+    "01110",
   ],
   blocked: [
     "11111",

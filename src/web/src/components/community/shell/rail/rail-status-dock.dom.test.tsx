@@ -198,15 +198,15 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--status-online)")
     expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "false")
 
-    // Transition running -> blocked-by-you: same <svg> & 25 persistent cells, bold 8-dot ! + radiant backlight + morph layer
+    // Transition running -> blocked-by-you: same <svg> & 25 persistent cells, bold 3-column 12-dot ! + radiant backlight + morph layer
     view.rerender(<TasksRailGlyph state="blocked-by-you" />)
     expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
     expect([...svg.querySelectorAll('[data-glyph-cell]')]).toEqual(initialCells)
     expect(svg.getAttribute("data-tasks-state")).toBe("blocked-by-you")
     expect(svg.getAttribute("data-transition-seq")).toBe("1")
     expect(svg.querySelector('[data-glyph-morph="true"]')).not.toBeNull()
-    expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(8)
-    expect(svg.querySelectorAll('[data-glyph-halo="blocked-by-you"]')).toHaveLength(8)
+    expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(12)
+    expect(svg.querySelectorAll('[data-glyph-halo="blocked-by-you"]')).toHaveLength(12)
     expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "true")
     expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--tb-urgent-fill, var(--tb-dot-bg))")
 
