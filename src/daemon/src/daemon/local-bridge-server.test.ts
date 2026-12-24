@@ -1050,4 +1050,183 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       ownerUserId: "u_alice",
     });
   });
+
+  it("parallelizes POST /v1/wake across distinct bots while preserving strict per-bot FIFO ordering and error isolation", async () => {
+    const dir = makeTempDir();
+    const socketPath = resolveLocalBridgePath({ daemonDataDir: path.join(dir, "parallel-wake"), env: {} })!;
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let active = 0;
+    let peak = 0;
+    const perBotOrder: Record<string, number[]> = {};
+    let wakeErrors = 0;
+
+    const bridge = await startLocalBridgeServer({
+      socketPath,
+      authTokenPath: null,
+      localServices: {
+        machineId: "cm_par",
+        wakeIngress: async (frame) => {
+          const f = frame as { agentId: string; unreadNotice: { latestSeq: number } };
+          active += 1;
+          peak = Math.max(peak, active);
+          try {
+            if (f.agentId === "bot_a" && f.unreadNotice.latestSeq === 1) await delay(30);
+            else await delay(10);
+            (perBotOrder[f.agentId] ??= []).push(f.unreadNotice.latestSeq);
+            if (f.agentId === "bot_err") throw new Error("boom");
+            if (f.agentId === "bot_a" && f.unreadNotice.latestSeq === 2) return "suppressed";
+            return "accepted";
+          } finally {
+            active -= 1;
+          }
+        },
+        recordLocalWakeError: () => { wakeErrors += 1; },
+      },
+    });
+    expect(bridge).not.toBeNull();
+    cleanups.push(() => bridge!.close());
+
+    const res = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/wake",
+      token: bridge!.authToken,
+      body: JSON.stringify({
+        machineId: "cm_par",
+        frames: [
+          makeWakeFrame({ agentId: "bot_a", launchId: "l_a1", latestSeq: 1 }),
+          makeWakeFrame({ agentId: "bot_b", launchId: "l_b1", latestSeq: 10 }),
+          makeWakeFrame({ agentId: "bot_err", launchId: "l_e1", latestSeq: 5 }),
+          { type: "agent:stop", agentId: "bot_bad" },
+          makeWakeFrame({ agentId: "bot_a", launchId: "l_a2", latestSeq: 2 }),
+          makeWakeFrame({ agentId: "bot_c", launchId: "l_c1", latestSeq: 20 }),
+        ],
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ accepted: 3, suppressed: 1, rejected: 2 });
+    expect(peak).toBeGreaterThan(1);
+    expect(perBotOrder.bot_a).toEqual([1, 2]);
+    expect(perBotOrder.bot_b).toEqual([10]);
+    expect(perBotOrder.bot_c).toEqual([20]);
+    expect(wakeErrors).toBe(2);
+  });
+
+  it("coalesces concurrent ensureBotEnrolled deferred warmups, resets on throw, and overlaps marked recovery with slow interrupted turns", async () => {
+    const { createDaemonBotSync } = await import("./daemon-bot-sync.js");
+    const { createDaemonRecovery } = await import("./daemon-recovery.js");
+    const { createLogger } = await import("../logger.js");
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const makeBotSync = () =>
+      createDaemonBotSync({
+        serverUrl: "https://api.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: createLogger({ header: "test" }),
+        timeline: { pendingIdleResetEvents: () => [] } as never,
+        isStopping: () => false,
+        getBroker: () => null,
+        getManager: () => null,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: () => {},
+      });
+
+    let getBotsCalls = 0;
+    let releaseFirstBotsFetch!: () => void;
+    const firstBotsGate = new Promise<void>((r) => { releaseFirstBotsFetch = r; });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("/api/community/daemon/bots")) {
+        getBotsCalls += 1;
+        if (getBotsCalls === 1) await firstBotsGate;
+        const ids = getBotsCalls === 1 ? ["bot_1", "bot_2", "bot_3", "bot_4"] : ["bot_1", "bot_2", "bot_3", "bot_4", "bot_5"];
+        return Response.json({ bots: ids.map((id) => ({ id, name: id, discriminator: "0001", runtime: "codex" })) });
+      }
+      return Response.json({ runnerKey: `crk_${JSON.parse(String(init?.body ?? "{}")).agentId}` });
+    }) as unknown as typeof fetch;
+
+    try {
+      const sync = makeBotSync();
+      const p14 = Promise.all(["bot_1", "bot_2", "bot_3", "bot_4"].map((id) => sync.ensureBotEnrolled(id)));
+      const p5 = sync.ensureBotEnrolled("bot_5");
+      await vi.waitFor(() => expect(getBotsCalls).toBe(1));
+      releaseFirstBotsFetch();
+      await Promise.all([p14, p5]);
+      expect(getBotsCalls).toBe(2);
+      expect(sync.getEnrolledKey("bot_5")).toBe("crk_bot_5");
+
+      // Transient listMyBotsHttp throw resets inFlightBotCacheRefresh so subsequent call succeeds
+      let failOnce = true;
+      let retryBotCalls = 0;
+      globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes("/api/community/daemon/bots")) {
+          retryBotCalls += 1;
+          if (failOnce) {
+            failOnce = false;
+            throw new Error("transient network drop");
+          }
+          return Response.json({ bots: [{ id: "bot_retry", name: "RetryBot", discriminator: "0001", runtime: "codex" }] });
+        }
+        return Response.json({ runnerKey: "crk_bot_retry" });
+      }) as unknown as typeof fetch;
+      const retrySync = makeBotSync();
+      await expect(retrySync.ensureBotEnrolled("bot_retry")).rejects.toThrow();
+      await retrySync.ensureBotEnrolled("bot_retry");
+      expect(retryBotCalls).toBe(2);
+      expect(retrySync.getEnrolledKey("bot_retry")).toBe("crk_bot_retry");
+
+      // DaemonRecovery: overlaps bot_marked with slow bot_both interrupted_turn while preserving per-bot priority
+      const recDir = makeTempDir("alook-rec-par-");
+      fs.writeFileSync(path.join(recDir, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_both", sessionId: null, interruptedAt: Date.now() }]), { mode: 0o600 });
+      const delivered: string[] = [];
+      let markedWhileBlocked = false;
+      let releaseBoth!: () => void;
+      const bothGate = new Promise<void>((r) => { releaseBoth = r; });
+      const registered: Record<string, { status: string }> = {};
+      const fakeBots = new Map([
+        ["bot_both", { runtime: "codex", name: "Both", discriminator: "0001" }],
+        ["bot_marked", { runtime: "codex", name: "Marked", discriminator: "0002" }],
+      ]);
+      globalThis.fetch = vi.fn(async () => Response.json({ attempted: 0, markedBotIds: ["bot_both", "bot_marked"] })) as unknown as typeof fetch;
+      const recovery = createDaemonRecovery({
+        serverUrl: "https://api.test",
+        machineKey: "cmk_test",
+        daemonDir: recDir,
+        stopSignal: new AbortController().signal,
+        log: createLogger({ header: "test" }),
+        botSync: {
+          coldStartWarmup: async () => true,
+          hasBot: (id: string) => fakeBots.has(id),
+          getBot: (id: string) => fakeBots.get(id),
+          enrollAgent: async (id: string) => {
+            if (id === "bot_both") await bothGate;
+            else await delay(5);
+            return `crk_${id}`;
+          },
+        } as never,
+        isStopping: () => false,
+        getManager: () => ({
+          snapshot: () => ({ agents: registered }),
+          register: (id: string) => { registered[id] = { status: "running" }; },
+          deliver: (agentId: string) => {
+            delivered.push(agentId);
+            if (agentId === "bot_marked" && !delivered.includes("bot_both")) markedWhileBlocked = true;
+            return true;
+          },
+        }) as never,
+        cancelFollowHydrationRetry: () => {},
+        getFollowMutationGeneration: () => 0,
+        fetchBotFollowsHttp: async () => ({ ok: true, follows: {} }),
+        applyFollowSnapshot: () => {},
+        scheduleFollowHydrationRetry: () => {},
+      });
+      const restorePromise = recovery.restoreLocalWork();
+      await vi.waitFor(() => expect(markedWhileBlocked).toBe(true));
+      releaseBoth();
+      await restorePromise;
+      expect(delivered.filter((id) => id === "bot_both")).toHaveLength(1);
+      expect(delivered.filter((id) => id === "bot_marked")).toHaveLength(1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

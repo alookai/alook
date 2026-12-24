@@ -1,6 +1,9 @@
 import { and, asc, desc, eq, exists, gt, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
+import { runAtomicBatch, runBatchDynamic } from "../../batch";
 import { communityChannel, communityMessage } from "../../community-schema";
 import { communityMachine } from "../../community-machine-schema";
 import { workProject, workThreadMeta, type WorkThreadMetaRow } from "../../work-threads-schema";
@@ -311,6 +314,7 @@ export async function startWorkTurn(
   const [prevRows, claimed] = await db.batch([
     db
       .select({
+        name: communityChannel.name,
         status: workThreadMeta.status,
         lastError: workThreadMeta.lastError,
         runtime: workThreadMeta.runtime,
@@ -352,11 +356,12 @@ export async function startWorkTurn(
           ...(runtimeAllowed ? [runtimeAllowed] : []),
         ),
       )
-      .returning({ channelId: workThreadMeta.channelId }),
+      .returning(),
   ]);
   const prev = prevRows[0];
   if (!prev) return null;
-  if (claimed.length === 0) {
+  const updatedMeta = claimed[0];
+  if (!updatedMeta) {
     if (
       prev.status !== "running"
       && prev.status !== "waiting_input"
@@ -368,8 +373,7 @@ export async function startWorkTurn(
     }
     return null;
   }
-  const thread = await getWorkThreadForOwner(db, input.ownerUserId, input.channelId);
-  if (!thread) return null;
+  const thread = toWorkThreadRecord(updatedMeta, { name: prev.name, lastMessageAt: prev.lastMessageAt });
   return {
     thread,
     previous: {
@@ -430,36 +434,79 @@ async function getWorkThreadForMachine(
   };
 }
 
+export async function runWorkThreadUpdateAndReload(
+  db: Database,
+  statements: readonly [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
+  where: SQL,
+  opts?: { requireFirstRow?: boolean; dynamic?: boolean },
+): Promise<WorkThreadRecord | null> {
+  const selectQuery = selectWorkThreadJoined(db).where(where).limit(1);
+  const all = [...statements, selectQuery] as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]];
+  const results = opts?.dynamic ? await runBatchDynamic(db, all) : await runAtomicBatch(db, all);
+  if (opts?.requireFirstRow && ((results[0] as unknown[])?.length ?? 0) === 0) return null;
+  const row = (results[results.length - 1] as Awaited<typeof selectQuery>)?.[0];
+  return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
+}
+
+export async function getWorkThreadForMachineWithPriors(
+  db: Database,
+  channelId: string,
+  machineId: string,
+  assistantNonce: string,
+  userNonce?: string,
+) {
+  const priorAssistantMsg = alias(communityMessage, "wt_prior_asst");
+  const priorUserMsg = userNonce ? alias(communityMessage, "wt_prior_user") : null;
+  const nonceJoin = (
+    tbl: typeof priorAssistantMsg | NonNullable<typeof priorUserMsg>,
+    nonce: string,
+  ) => and(eq(tbl.authorId, workThreadMeta.ownerUserId), eq(tbl.clientNonce, nonce), isNotNull(tbl.clientNonce));
+  const baseQuery = db
+    .select({
+      meta: workThreadMeta,
+      name: communityChannel.name,
+      lastMessageAt: communityChannel.lastMessageAt,
+      priorAssistantId: sql<string | null>`${priorAssistantMsg.id}`.as("wt_prior_asst_id"),
+      priorAssistantSeq: sql<number | null>`${priorAssistantMsg.seq}`.as("wt_prior_asst_seq"),
+      ...(priorUserMsg ? { priorUserId: sql<string | null>`${priorUserMsg.id}`.as("wt_prior_user_id") } : {}),
+    })
+    .from(workThreadMeta)
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .leftJoin(priorAssistantMsg, nonceJoin(priorAssistantMsg, assistantNonce));
+  const query = priorUserMsg ? baseQuery.leftJoin(priorUserMsg, nonceJoin(priorUserMsg, userNonce!)) : baseQuery;
+  const rows = await query
+    .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.machineId, machineId)))
+    .limit(1);
+  const row = rows[0] as (typeof rows)[number] & { priorUserId?: string | null } | undefined;
+  if (!row) return null;
+  return {
+    thread: toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }),
+    metaMessageIdsJson: row.meta.metaMessageIdsJson,
+    priorAssistant:
+      row.priorAssistantId !== null && row.priorAssistantSeq !== null
+        ? { id: row.priorAssistantId, seq: row.priorAssistantSeq }
+        : null,
+    hasPriorUser: Boolean(row.priorUserId),
+  };
+}
+
 export async function reconcileUnsyncedLocalWorkTurn(
   db: Database,
   input: ReconcileUnsyncedLocalWorkTurnInput,
 ): Promise<ReconcileUnsyncedLocalWorkTurnResult | null> {
-  const existingRow = await getWorkThreadForMachine(db, input.channelId, input.machineId);
-  if (!existingRow) return null;
-  const existing = existingRow.thread;
-
   const assistantNonce = `${WORK_TURN_NONCE_PREFIX}${input.turnId}`;
   const userNonce = input.localOrigin.clientNonce ?? `srv:work-local-user:${input.turnId}`;
-  const requestedAttachments = input.localOrigin.attachments ?? [];
-  const uniqueAttachmentIds = [...new Set(requestedAttachments.map((att) => att.id))];
-  const [priorAssistant, priorUser, ownedRows] = await Promise.all([
-    getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce),
-    getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce),
-    uniqueAttachmentIds.length > 0
-      ? listOwnedAttachmentsByIds(db, uniqueAttachmentIds, existing.ownerUserId, {
-          excludeUploadScope: "remote_clone",
-          disallowOtherChannelId: input.channelId,
-        })
-      : Promise.resolve([]),
-  ]);
-  if (ownedRows.length < uniqueAttachmentIds.length) {
-    const validSet = new Set(ownedRows.map((row) => row.id));
-    workLog.warn("work_local_origin_attachments_dropped", {
-      channelId: input.channelId,
-      ownerUserId: existing.ownerUserId,
-      droppedIds: uniqueAttachmentIds.filter((id) => !validSet.has(id)),
-    });
-  }
+  const existingRow = await getWorkThreadForMachineWithPriors(
+    db,
+    input.channelId,
+    input.machineId,
+    assistantNonce,
+    userNonce,
+  );
+  if (!existingRow) return null;
+  const existing = existingRow.thread;
+  const { priorAssistant, hasPriorUser } = existingRow;
+
   if (priorAssistant) {
     return {
       alreadyPersisted: true,
@@ -477,12 +524,30 @@ export async function reconcileUnsyncedLocalWorkTurn(
     };
   }
 
+  const requestedAttachments = input.localOrigin.attachments ?? [];
+  const uniqueAttachmentIds = [...new Set(requestedAttachments.map((att) => att.id))];
+  const ownedRows =
+    uniqueAttachmentIds.length > 0
+      ? await listOwnedAttachmentsByIds(db, uniqueAttachmentIds, existing.ownerUserId, {
+          excludeUploadScope: "remote_clone",
+          disallowOtherChannelId: input.channelId,
+        })
+      : [];
+  if (uniqueAttachmentIds.length > 0 && ownedRows.length < uniqueAttachmentIds.length) {
+    const validSet = new Set(ownedRows.map((row) => row.id));
+    workLog.warn("work_local_origin_attachments_dropped", {
+      channelId: input.channelId,
+      ownerUserId: existing.ownerUserId,
+      droppedIds: uniqueAttachmentIds.filter((id) => !validSet.has(id)),
+    });
+  }
+
   const hasUserContent = input.localOrigin.prompt.trim().length > 0 || (input.localOrigin.attachments?.length ?? 0) > 0;
 
   let userMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
   let userAttachments: WorkAttachmentRef[] = [];
 
-  if (!priorUser && hasUserContent) {
+  if (!hasPriorUser && hasUserContent) {
     const hydratedAttachments: WorkAttachmentRef[] = [];
     for (const row of ownedRows) {
       if (!row) continue;
@@ -580,6 +645,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
     && (input.finalText.length > 0 || rawBlocks.length > 0 || assistantAttachmentIds.length > 0 || Boolean(clampedError));
   let assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
 
+  let refreshed: WorkThreadRecord;
   if (hasAssistantPayload) {
     const sanitized = sanitizeWorkTurnSilentSentinel(rawBlocks, input.finalText);
     const embed = buildWorkTurnEmbed(existing, input, clampedError, sanitized.blocks);
@@ -611,29 +677,23 @@ export async function reconcileUnsyncedLocalWorkTurn(
     } catch (error) {
       const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce);
       if (winner) {
-        const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
-        return {
-          alreadyPersisted: true,
-          assistantMessageId: winner.id,
-          assistantSeq: winner.seq,
-          thread: refreshed,
-        };
+        const afterRace = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
+        return { alreadyPersisted: true, assistantMessageId: winner.id, assistantSeq: winner.seq, thread: afterRace };
       }
       throw error;
     }
+    refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
   } else {
-    if (!userMessage && priorUser && existing.activeTurnId !== input.turnId) {
-      return {
-        alreadyPersisted: true,
-        assistantMessageId: null,
-        assistantSeq: null,
-        thread: existing,
-      };
+    if (!userMessage && hasPriorUser && existing.activeTurnId !== input.turnId) {
+      return { alreadyPersisted: true, assistantMessageId: null, assistantSeq: null, thread: existing };
     }
-    const metaUpdate = buildMetaUpdate(undefined, true);
-    await db.batch([metaUpdate, ...projectUpdate] as never);
-    if (!userMessage && priorUser) {
-      const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
+    refreshed =
+      (await runWorkThreadUpdateAndReload(
+        db,
+        [buildMetaUpdate(undefined, true), ...projectUpdate],
+        and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId))!,
+      )) ?? existing;
+    if (!userMessage && hasPriorUser) {
       return {
         alreadyPersisted: true,
         assistantMessageId: null,
@@ -644,7 +704,6 @@ export async function reconcileUnsyncedLocalWorkTurn(
     }
   }
 
-  const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
   return {
     alreadyPersisted: false,
     userMessage,

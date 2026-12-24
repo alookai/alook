@@ -513,6 +513,35 @@ export async function getActiveDoNamesForMachine(
   return rows.map((r) => r.doName);
 }
 
+export async function getActiveDoNamesForMachines(
+  db: Database,
+  machineIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const uniqueIds = [...new Set(machineIds.filter(Boolean))];
+  const byMachine = new Map<string, string[]>();
+  if (uniqueIds.length === 0) return byMachine;
+  const targetMachineIds = jsonTextSet(db, uniqueIds).as("target_machine_ids");
+  const rows = await db
+    .select({
+      machineId: communityMachineCredential.machineId,
+      doName: communityMachineCredential.doName,
+    })
+    .from(targetMachineIds)
+    .crossJoin(communityMachineCredential)
+    .where(
+      and(
+        eq(communityMachineCredential.machineId, targetMachineIds.value),
+        isNull(communityMachineCredential.revokedAt),
+      ),
+    );
+  for (const row of rows) {
+    const list = byMachine.get(row.machineId);
+    if (list) list.push(row.doName);
+    else byMachine.set(row.machineId, [row.doName]);
+  }
+  return byMachine;
+}
+
 /**
  * Soft-revoke every active credential for a machine. Returns the DO-name
  * suffixes of the revoked credentials so the caller can force-close each

@@ -1,4 +1,5 @@
 import type { BotImFeishuRegion } from "@alook/shared"
+import { mapWithConcurrency, pipelineBounded } from "@alook/shared/concurrency"
 import { asString } from "./webhooks/bot-im-shared"
 import { telegramApiCall } from "./webhooks/bot-im-telegram"
 
@@ -317,6 +318,50 @@ export async function sendFeishuMessage(
   return { ok: false, error: "Feishu send failed" }
 }
 
+async function uploadFeishuAttachment(
+  base: string,
+  token: string,
+  att: ApiImOutboundAttachment,
+  fetchImpl: typeof fetch,
+): Promise<
+  | { ok: true; keyField: "image_key" | "file_key"; mediaKey: string; msgType: string }
+  | { ok: false; error: string }
+> {
+  try {
+    const isImage = isRasterImageMime(att.contentType)
+    const fileType = isImage ? null : mapFeishuFileType(att.filename, att.contentType)
+    const form = new FormData()
+    const blob = new Blob([toArrayBuffer(att.bytes)], { type: att.contentType })
+    if (isImage) {
+      form.set("image_type", "message")
+      form.set("image", blob, att.filename)
+    } else {
+      form.set("file_type", fileType!)
+      form.set("file_name", att.filename)
+      form.set("file", blob, att.filename)
+    }
+    const upRes = await fetchImpl(`${base}/open-apis/im/v1/${isImage ? "images" : "files"}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: form,
+    })
+    const upJson = (await upRes.json().catch(() => null)) as {
+      code?: number
+      msg?: string
+      data?: { image_key?: string; file_key?: string }
+    } | null
+    const keyField = isImage ? "image_key" : "file_key"
+    const mediaKey = asString(upJson?.data?.[keyField])
+    if (!upRes.ok || !upJson || upJson.code !== 0 || !mediaKey) {
+      return { ok: false, error: upJson?.msg || `Feishu ${isImage ? "image" : "file"} upload failed (${upRes.status})` }
+    }
+    const msgType = isImage ? "image" : fileType === "opus" ? "audio" : fileType === "mp4" ? "media" : "file"
+    return { ok: true, keyField, mediaKey, msgType }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Feishu attachment send failed" }
+  }
+}
+
 export async function sendFeishuAttachments(
   env: ApiExternalSendEnv,
   triggerId: string,
@@ -353,63 +398,32 @@ export async function sendFeishuAttachments(
     lastMessageId = textRes.messageId
   }
 
-  for (const att of attachments) {
-    try {
-      const isImage = isRasterImageMime(att.contentType)
-      const fileType = isImage ? null : mapFeishuFileType(att.filename, att.contentType)
-      const form = new FormData()
-      const blob = new Blob([toArrayBuffer(att.bytes)], { type: att.contentType })
-      if (isImage) {
-        form.set("image_type", "message")
-        form.set("image", blob, att.filename)
-      } else {
-        form.set("file_type", fileType!)
-        form.set("file_name", att.filename)
-        form.set("file", blob, att.filename)
+  if (attachments.length === 0) return { ok: true, messageId: lastMessageId }
+  const failed = await pipelineBounded(
+    attachments,
+    4,
+    (att) => uploadFeishuAttachment(base, tokenResult.token, att, fetchImpl),
+    async (uploaded): Promise<{ ok: false; error: string } | undefined> => {
+      if (!uploaded.ok) return uploaded
+      try {
+        const sent = await sendFeishuTypedMessage(
+          base,
+          tokenResult.token,
+          target,
+          uploaded.msgType,
+          { [uploaded.keyField]: uploaded.mediaKey },
+          fetchImpl,
+        )
+        if (!sent.ok) return { ok: false, error: sent.error }
+        lastMessageId = sent.messageId
+        return undefined
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Feishu attachment send failed" }
       }
-      const upRes = await fetchImpl(`${base}/open-apis/im/v1/${isImage ? "images" : "files"}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tokenResult.token}` },
-        body: form,
-      })
-      const upJson = (await upRes.json().catch(() => null)) as {
-        code?: number
-        msg?: string
-        data?: { image_key?: string; file_key?: string }
-      } | null
-      const keyField = isImage ? "image_key" : "file_key"
-      const mediaKey = asString(upJson?.data?.[keyField])
-      if (!upRes.ok || !upJson || upJson.code !== 0 || !mediaKey) {
-        return {
-          ok: false,
-          error:
-            upJson?.msg || `Feishu ${isImage ? "image" : "file"} upload failed (${upRes.status})`,
-        }
-      }
-      const msgType = isImage
-        ? "image"
-        : fileType === "opus"
-          ? "audio"
-          : fileType === "mp4"
-            ? "media"
-            : "file"
-      const sent = await sendFeishuTypedMessage(
-        base,
-        tokenResult.token,
-        target,
-        msgType,
-        { [keyField]: mediaKey },
-        fetchImpl,
-      )
-      if (!sent.ok) return sent
-      lastMessageId = sent.messageId
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : "Feishu attachment send failed",
-      }
-    }
-  }
+    },
+    { shouldStop: (uploaded) => !uploaded.ok },
+  )
+  if (failed) return failed
 
   return { ok: true, messageId: lastMessageId }
 }
@@ -447,6 +461,45 @@ export async function sendSlackMessage(
   }
 }
 
+async function uploadSlackAttachment(
+  botToken: string,
+  att: ApiImOutboundAttachment,
+  fetchImpl: typeof fetch,
+): Promise<{ ok: true; file: { id: string; title: string } } | { ok: false; error: string }> {
+  try {
+    const urlRes = await fetchImpl("https://slack.com/api/files.getUploadURLExternal", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Bearer ${botToken}` },
+      body: new URLSearchParams({ filename: att.filename, length: String(att.bytes.byteLength) }).toString(),
+    })
+    const urlJson = (await urlRes.json().catch(() => null)) as {
+      ok?: boolean
+      error?: string
+      upload_url?: string
+      file_id?: string
+    } | null
+    if (!urlRes.ok || !urlJson?.ok || !urlJson.upload_url || !urlJson.file_id) {
+      const errCode = urlJson?.error || `HTTP ${urlRes.status}`
+      return {
+        ok: false,
+        error: errCode === "missing_scope"
+          ? "Slack missing_scope (ensure files:write scope is granted)"
+          : `Slack files.getUploadURLExternal failed: ${errCode}`,
+      }
+    }
+    const putRes = await fetchImpl(urlJson.upload_url, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: toArrayBuffer(att.bytes),
+    })
+    void putRes.body?.cancel()
+    if (!putRes.ok) return { ok: false, error: `Slack upload_url transfer failed (${putRes.status})` }
+    return { ok: true, file: { id: urlJson.file_id, title: att.filename } }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Slack attachment upload failed" }
+  }
+}
+
 export async function sendSlackAttachments(
   botToken: string,
   target: Extract<ApiCloudImReplyTarget, { platform: "slack" }>,
@@ -456,47 +509,16 @@ export async function sendSlackAttachments(
 ): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
   const uploaded: Array<{ id: string; title: string }> = []
   try {
-    for (const att of attachments) {
-      const params = new URLSearchParams({
-        filename: att.filename,
-        length: String(att.bytes.byteLength),
-      })
-      const urlRes = await fetchImpl("https://slack.com/api/files.getUploadURLExternal", {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          authorization: `Bearer ${botToken}`,
-        },
-        body: params.toString(),
-      })
-      const urlJson = (await urlRes.json().catch(() => null)) as {
-        ok?: boolean
-        error?: string
-        upload_url?: string
-        file_id?: string
-      } | null
-      if (!urlRes.ok || !urlJson?.ok || !urlJson.upload_url || !urlJson.file_id) {
-        const errCode = urlJson?.error || `HTTP ${urlRes.status}`
-        return {
-          ok: false,
-          error:
-            errCode === "missing_scope"
-              ? "Slack missing_scope (ensure files:write scope is granted)"
-              : `Slack files.getUploadURLExternal failed: ${errCode}`,
-        }
-      }
-
-      const putRes = await fetchImpl(urlJson.upload_url, {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream" },
-        body: toArrayBuffer(att.bytes),
-      })
-      if (!putRes.ok) {
-        void putRes.body?.cancel()
-        return { ok: false, error: `Slack upload_url transfer failed (${putRes.status})` }
-      }
-      void putRes.body?.cancel()
-      uploaded.push({ id: urlJson.file_id, title: att.filename })
+    const outcomes = await mapWithConcurrency(
+      attachments,
+      4,
+      (att) => uploadSlackAttachment(botToken, att, fetchImpl),
+      { shouldStop: (res) => !res.ok },
+    )
+    for (const outcome of outcomes) {
+      if (!outcome) break
+      if (!outcome.ok) return outcome
+      uploaded.push(outcome.file)
     }
 
     const completeRes = await fetchImpl("https://slack.com/api/files.completeUploadExternal", {

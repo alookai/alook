@@ -2,6 +2,7 @@ import { BOT_WEBHOOK_SUMMARY_MAX_LENGTH, ExternalSendRequestSchema, isFeishuFami
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
+import { mapWithConcurrency } from "@alook/shared/concurrency"
 import {
   sendFeishuAttachments,
   sendFeishuMessage,
@@ -92,40 +93,51 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       if (!c.env.COMMUNITY_MEDIA) {
         return c.json({ error: "Attachment storage unavailable" }, 503)
       }
-      for (const attachmentId of attachmentIds) {
-        const row = await queries.communityAttachment.getBotAttachableAttachmentById(
-          db,
-          attachmentId,
-          botUserId,
-          { ownUploadScope: "bot" },
-        )
-        if (!row || row.uploadScope === "remote_clone") {
-          return c.json(
-            {
-              error: `Attachment cannot be forwarded outward: ${attachmentId}`,
-              code: "ATTACHMENT_FORWARD_FORBIDDEN",
-              hint: ATTACHMENT_REUPLOAD_HINT,
-            },
-            403,
+      const mediaBucket = c.env.COMMUNITY_MEDIA
+      type AttOutcome =
+        | { ok: true; att: ApiImOutboundAttachment }
+        | { ok: false; status: 403 | 413 | 502; body: Record<string, unknown> }
+      const outcomes = await mapWithConcurrency(
+        attachmentIds,
+        4,
+        async (attachmentId): Promise<AttOutcome> => {
+          const row = await queries.communityAttachment.getBotAttachableAttachmentById(
+            db,
+            attachmentId,
+            botUserId,
+            { ownUploadScope: "bot" },
           )
-        }
-        if (row.size !== null && row.size > MAX_ATTACHMENT_SIZE_BYTES) {
-          return c.json({ error: `Attachment exceeds max size: ${row.filename}` }, 413)
-        }
-        const obj = await c.env.COMMUNITY_MEDIA.get(row.r2Key)
-        if (!obj) {
-          return c.json({ error: `Attachment storage unavailable: ${attachmentId}` }, 502)
-        }
-        const bytes = new Uint8Array(await obj.arrayBuffer())
-        if (bytes.byteLength > MAX_ATTACHMENT_SIZE_BYTES) {
-          return c.json({ error: `Attachment exceeds max size: ${row.filename}` }, 413)
-        }
-        resolvedAttachments.push({
-          bytes,
-          filename: row.filename,
-          contentType: row.contentType || obj.httpMetadata?.contentType || "application/octet-stream",
-          size: bytes.byteLength,
-        })
+          if (!row || row.uploadScope === "remote_clone") {
+            return {
+              ok: false,
+              status: 403,
+              body: {
+                error: `Attachment cannot be forwarded outward: ${attachmentId}`,
+                code: "ATTACHMENT_FORWARD_FORBIDDEN",
+                hint: ATTACHMENT_REUPLOAD_HINT,
+              },
+            }
+          }
+          if (row.size !== null && row.size > MAX_ATTACHMENT_SIZE_BYTES) {
+            return { ok: false, status: 413, body: { error: `Attachment exceeds max size: ${row.filename}` } }
+          }
+          const obj = await mediaBucket.get(row.r2Key)
+          if (!obj) {
+            return { ok: false, status: 502, body: { error: `Attachment storage unavailable: ${attachmentId}` } }
+          }
+          const bytes = new Uint8Array(await obj.arrayBuffer())
+          if (bytes.byteLength > MAX_ATTACHMENT_SIZE_BYTES) {
+            return { ok: false, status: 413, body: { error: `Attachment exceeds max size: ${row.filename}` } }
+          }
+          const contentType = row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
+          return { ok: true, att: { bytes, filename: row.filename, contentType, size: bytes.byteLength } }
+        },
+        { shouldStop: (res) => !res.ok },
+      )
+      for (const outcome of outcomes) {
+        if (!outcome) break
+        if (!outcome.ok) return c.json(outcome.body, outcome.status)
+        resolvedAttachments.push(outcome.att)
       }
     }
 

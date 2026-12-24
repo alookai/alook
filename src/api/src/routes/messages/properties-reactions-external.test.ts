@@ -732,4 +732,151 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     })
     expect(followEvents().slice(beforeForum)[0]).toMatchObject({ channelId: "post_1", state: "following" })
   })
+
+  it("bound-parallelizes external-send attachment fetch & Slack/Feishu uploads with exact order, error precedence, and error-branch coverage", async () => {
+    const { sendFeishuAttachments, sendSlackAttachments } = await import("../../services/bot-external-send")
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const makeAtt = (filename: string, contentType = "text/plain") => ({
+      bytes: new Uint8Array([1, 2, 3]), filename, contentType, size: 3,
+    })
+    const callSlack = (atts: ReturnType<typeof makeAtt>[], fetchImpl: typeof fetch, text = "ordered") =>
+      sendSlackAttachments("xoxb-1", { platform: "slack", channel: "C1" }, text, atts, fetchImpl)
+    const callFeishu = (atts: ReturnType<typeof makeAtt>[], fetchImpl: typeof fetch, text = "hello") =>
+      sendFeishuAttachments({}, "trig_1", "cn", "app_1", "sec_1", { platform: "feishu", chatId: "oc_1" }, text, atts, fetchImpl)
+
+    // 1. /external-send: Index 0 fails 403 slowly while Index 1 fails 502 quickly -> Index 0's 403 wins
+    const credsEnc = await encryptCredsForTest("test-encryption-key-material", { platform: "slack", botToken: "xoxb-test" })
+    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+      ref: "ext_sl_ref_1", ownerUserId: "human_1", triggerId: "wh_sl_1", platform: "slack",
+      targetJson: JSON.stringify({ platform: "slack", channel: "C123" }), expiresAtMs: Date.now() + 60_000,
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+      id: "wh_sl_1", ownerUserId: "human_1", enabled: true, provider: "slack", config: {}, outboundCredsEnc: credsEnc,
+    })
+    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({ inserted: true })
+    q.communityAttachment.getBotAttachableAttachmentById.mockImplementation(async (_db: unknown, id: string) => {
+      await delay(id === "att_0" ? 30 : 5)
+      if (id === "att_0") return null
+      return { id, r2Key: `r2/${id}`, filename: `${id}.txt`, contentType: "text/plain", size: 4, uploadScope: "bot" }
+    })
+    const errEnv = makeApiEnv(SECRET, {
+      overrides: { ENCRYPTION_KEY: "test-encryption-key-material", COMMUNITY_MEDIA: { get: async () => null } as unknown as R2Bucket },
+    })
+    const errRes = await req.bot("POST", "/api/community/messages/external-send", {
+      env: errEnv,
+      body: { externalRef: "ext_sl_ref_1", text: "hi", attachments: ["att_0", "att_1"] },
+    })
+    expect(errRes.status).toBe(403)
+    expect(await errRes.json()).toMatchObject({ code: "ATTACHMENT_FORWARD_FORBIDDEN" })
+
+    // 2. Slack multi-attachment upload order + out-of-order failure precedence + transfer/scope/throw error branches
+    const slackUploadOrder: string[] = []
+    let slackActive = 0
+    let slackPeak = 0
+    const slackOk = await callSlack([makeAtt("a.txt"), makeAtt("b.txt"), makeAtt("c.txt")], vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url)
+      if (s.includes("getUploadURLExternal")) {
+        slackActive += 1
+        slackPeak = Math.max(slackPeak, slackActive)
+        const name = new URLSearchParams(String(init?.body ?? "")).get("filename") ?? ""
+        await delay(name === "a.txt" ? 30 : name === "b.txt" ? 15 : 5)
+        slackActive -= 1
+        return Response.json({ ok: true, upload_url: `https://files.slack.com/${name}`, file_id: `F_${name}` })
+      }
+      if (s.includes("files.slack.com/")) return new Response("ok", { status: 200 })
+      const files = (JSON.parse(String(init?.body ?? "{}")) as { files: Array<{ id: string; title: string }> }).files
+      slackUploadOrder.push(...files.map((f) => f.title))
+      return Response.json({ ok: true, files })
+    }) as unknown as typeof fetch)
+    expect(slackOk).toEqual({ ok: true, messageId: "F_a.txt" })
+    expect(slackPeak).toBeGreaterThan(1)
+    expect(slackUploadOrder).toEqual(["a.txt", "b.txt", "c.txt"])
+
+    let completeCalled = false
+    const slackFailRes = await callSlack([makeAtt("a.txt"), makeAtt("b.txt"), makeAtt("c.txt")], vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("completeUploadExternal")) {
+        completeCalled = true
+        return Response.json({ ok: true })
+      }
+      const name = new URLSearchParams(String(init?.body ?? "")).get("filename") ?? ""
+      await delay(name === "a.txt" ? 30 : 5)
+      return Response.json({ ok: false, error: name === "a.txt" ? "missing_scope" : "err_1" })
+    }) as unknown as typeof fetch)
+    expect(slackFailRes).toEqual({ ok: false, error: "Slack missing_scope (ensure files:write scope is granted)" })
+    expect(completeCalled).toBe(false)
+
+    // Slack upload_url transfer non-ok + fetch throw
+    expect(await callSlack([makeAtt("x.txt")], vi.fn(async (url: string | URL | Request) =>
+      String(url).includes("getUploadURLExternal")
+        ? Response.json({ ok: true, upload_url: "https://files.slack.com/x", file_id: "F_x" })
+        : new Response("fail", { status: 500 }),
+    ) as unknown as typeof fetch)).toEqual({ ok: false, error: "Slack upload_url transfer failed (500)" })
+    expect(await callSlack([makeAtt("x.txt")], vi.fn(async () => { throw new Error("slack net down") }) as unknown as typeof fetch))
+      .toEqual({ ok: false, error: "slack net down" })
+
+    // 3. Feishu pipelined upload (image + opus + mp4 + file types), mid-pipeline cancel, send fail & throw
+    const feishuSent: string[] = []
+    let fsActive = 0
+    let fsPeak = 0
+    const feishuOk = await callFeishu(
+      [makeAtt("pic.png", "image/png"), makeAtt("voice.opus", "audio/ogg"), makeAtt("clip.mp4", "video/mp4"), makeAtt("doc.txt", "text/plain")],
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const s = String(url)
+        if (s.includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_1", expire: 7200 })
+        if (s.includes("/im/v1/images") || s.includes("/im/v1/files")) {
+          fsActive += 1
+          fsPeak = Math.max(fsPeak, fsActive)
+          const isImg = s.includes("/images")
+          const name = isImg ? "pic.png" : String((init?.body as FormData).get("file_name") ?? "")
+          await delay(isImg ? 30 : name === "voice.opus" ? 15 : 5)
+          fsActive -= 1
+          return Response.json({ code: 0, data: isImg ? { image_key: "ik_pic" } : { file_key: `fk_${name}` } })
+        }
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { msg_type: string; content: string }
+        const inner = JSON.parse(parsed.content) as { text?: string; file_key?: string; image_key?: string }
+        feishuSent.push(`${parsed.msg_type}:${inner.text ?? inner.image_key ?? inner.file_key}`)
+        return Response.json({ code: 0, data: { message_id: `om_${feishuSent.length}` } })
+      }) as unknown as typeof fetch,
+    )
+    expect(feishuOk).toEqual({ ok: true, messageId: "om_5" })
+    expect(fsPeak).toBeGreaterThan(1)
+    expect(feishuSent).toEqual(["text:hello", "image:ik_pic", "audio:fk_voice.opus", "media:fk_clip.mp4", "file:fk_doc.txt"])
+
+    const fsUploaded: string[] = []
+    const fsFailRes = await callFeishu(
+      ["f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt"].map((n) => makeAtt(n)),
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_2", expire: 7200 })
+        const name = String((init?.body as FormData).get("file_name") ?? "")
+        fsUploaded.push(name)
+        if (name === "f0.txt") return Response.json({ code: 99, msg: "f0 upload failed" })
+        await delay(25)
+        return Response.json({ code: 0, data: { file_key: `fk_${name}` } })
+      }) as unknown as typeof fetch,
+      "",
+    )
+    expect(fsFailRes).toEqual({ ok: false, error: "f0 upload failed" })
+    expect(fsUploaded).not.toContain("f4.txt")
+    expect(fsUploaded).not.toContain("f5.txt")
+
+    // Feishu upload throw + send failure + send throw
+    expect(await callFeishu([makeAtt("t.txt")], vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_3", expire: 7200 })
+      throw new Error("feishu upload net err")
+    }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "feishu upload net err" })
+
+    expect(await callFeishu([makeAtt("s.txt")], vi.fn(async (url: string | URL | Request) => {
+      const s = String(url)
+      if (s.includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_4", expire: 7200 })
+      if (s.includes("/im/v1/files")) return Response.json({ code: 0, data: { file_key: "fk_s" } })
+      throw new Error("feishu send net err")
+    }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "feishu send net err" })
+
+    expect(await callFeishu([makeAtt("s2.txt")], vi.fn(async (url: string | URL | Request) => {
+      const s = String(url)
+      if (s.includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_5", expire: 7200 })
+      if (s.includes("/im/v1/files")) return Response.json({ code: 0, data: { file_key: "fk_s2" } })
+      return Response.json({ code: 400, msg: "send rejected" }, { status: 400 })
+    }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "send rejected" })
+  })
 })

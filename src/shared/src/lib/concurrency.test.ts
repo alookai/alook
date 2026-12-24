@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { mapWithConcurrency, runBoundedSettled, runBoundedTasks } from "./concurrency"
+import { mapWithConcurrency, pipelineBounded, runBoundedSettled, runBoundedTasks } from "./concurrency"
 
 const tick = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -108,5 +108,130 @@ describe("concurrency helpers", () => {
     expect(maxActive).toBeLessThanOrEqual(2)
     expect(failures).toBe(2)
     expect(completed.sort((a, b) => a - b)).toEqual([0, 2, 4])
+  })
+
+  it("stops launching remaining items and settles in-flight workers before rethrowing on worker throw", async () => {
+    const started: number[] = []
+    let inFlightFinished = false
+    await expect(
+      mapWithConcurrency([0, 1, 2, 3, 4], 2, async (item) => {
+        started.push(item)
+        if (item === 0) {
+          await tick(25)
+          inFlightFinished = true
+          return item
+        }
+        if (item === 1) {
+          await tick(5)
+          throw new Error("boom-1")
+        }
+        return item
+      }),
+    ).rejects.toThrow("boom-1")
+    // In-flight worker (item 0) settled BEFORE mapWithConcurrency rejected,
+    // and remaining items (2, 3, 4) were NEVER launched after rejection.
+    expect(inFlightFinished).toBe(true)
+    expect(started).toEqual([0, 1])
+  })
+
+  it("honors shouldStop in mapWithConcurrency while completing earlier indices", async () => {
+    const started: number[] = []
+    const res = await mapWithConcurrency(
+      [0, 1, 2, 3, 4, 5],
+      2,
+      async (item) => {
+        started.push(item)
+        await tick(item === 0 ? 25 : 5)
+        return item === 1 ? { ok: false, idx: item } : { ok: true, idx: item }
+      },
+      { shouldStop: (r) => !r.ok },
+    )
+    expect(started).toEqual([0, 1])
+    expect(res[0]).toEqual({ ok: true, idx: 0 })
+    expect(res[1]).toEqual({ ok: false, idx: 1 })
+    expect(res[2]).toBeUndefined()
+  })
+
+  it("pipelineBounded overlaps prepares, consumes in strict order, cancels on stop, and never deadlocks on prepare throw", async () => {
+    // 1. Overlaps prepare while consuming strictly sequentially + stops early
+    const prepared: number[] = []
+    const consumed: number[] = []
+    const stopped = await pipelineBounded(
+      [0, 1, 2, 3, 4, 5],
+      2,
+      async (item) => {
+        prepared.push(item)
+        await tick(item <= 1 ? 5 : 40)
+        return item * 10
+      },
+      async (val, idx) => {
+        consumed.push(val)
+        return idx === 1 ? "stopped-at-1" : undefined
+      },
+    )
+    expect(stopped).toBe("stopped-at-1")
+    expect(consumed).toEqual([0, 10])
+    expect(prepared.length).toBeLessThan(6)
+
+    // 2. Unexpected throw in prepare settles all workers without deadlocking await preparedPromises[i]
+    const startedBeforeThrow: number[] = []
+    let item0Settled = false
+    await expect(
+      pipelineBounded(
+        [0, 1, 2, 3, 4],
+        2,
+        async (item) => {
+          startedBeforeThrow.push(item)
+          if (item === 0) {
+            await tick(20)
+            item0Settled = true
+            return "ok-0"
+          }
+          if (item === 1) {
+            await tick(5)
+            throw new Error("prepare-boom-1")
+          }
+          return `ok-${item}`
+        },
+        async () => undefined,
+      ),
+    ).rejects.toThrow("prepare-boom-1")
+    expect(item0Settled).toBe(true)
+    expect(startedBeforeThrow).toEqual([0, 1])
+
+    // 3. P1-2 regression: shouldStop triggering while consume returns undefined returns undefined (NEVER throws null!)
+    const seen: number[] = []
+    const res = await pipelineBounded(
+      [0, 1, 2, 3],
+      2,
+      async (item) => item,
+      async (val) => {
+        seen.push(val)
+        return undefined
+      },
+      { shouldStop: (val) => val === 1 },
+    )
+    expect(res).toBeUndefined()
+    expect(seen).toEqual([0, 1])
+
+    // 4. Backpressure: fast prepare + slow consume never buffers more than maxConcurrency ahead
+    let maxAhead = 0
+    let preparedCount = 0
+    let consumedCount = 0
+    await pipelineBounded(
+      [0, 1, 2, 3, 4, 5],
+      2,
+      async (item) => {
+        preparedCount += 1
+        maxAhead = Math.max(maxAhead, preparedCount - consumedCount)
+        return item
+      },
+      async () => {
+        await tick(10)
+        consumedCount += 1
+        return undefined
+      },
+    )
+    expect(maxAhead).toBeLessThanOrEqual(2)
   })
 })

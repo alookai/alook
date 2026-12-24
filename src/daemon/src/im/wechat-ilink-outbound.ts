@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { pipelineBounded } from "@alook/shared/concurrency";
 import type { DaemonImTriggerConfig } from "../server/contract.js";
 import {
   ILINK_CHANNEL_VERSION,
@@ -141,22 +142,32 @@ export async function sendWeChatMessage(
     lastMessageId = textRes.messageId;
   }
 
-  for (const att of attachments) {
-    const uploaded = await uploadOutboundMediaToCdn(
-      {
-        state: ctx.state,
-        cdnBaseUrl: ctx.cdnBaseUrl,
-        fetchImpl: ctx.fetchImpl,
-        onSessionExpired: ctx.onSessionExpired,
-      },
-      entry,
-      att,
-    );
-    if (!uploaded.ok) return uploaded;
-    const mediaRes = await postSendMessageItems(ctx, entry, [uploaded.item]);
-    if (!mediaRes.ok) return mediaRes;
-    lastMessageId = mediaRes.messageId;
-  }
+  if (attachments.length === 0) return { ok: true, messageId: lastMessageId };
+
+  let sessionExpiredNotified = false;
+  const guardedCtx: WeChatOutboundContext = {
+    ...ctx,
+    onSessionExpired: () => {
+      if (sessionExpiredNotified) return;
+      sessionExpiredNotified = true;
+      ctx.onSessionExpired();
+    },
+  };
+
+  const failed = await pipelineBounded(
+    attachments,
+    4,
+    (att) => uploadOutboundMediaToCdn(guardedCtx, entry, att),
+    async (uploaded): Promise<Extract<WeChatSendResult, { ok: false }> | undefined> => {
+      if (!uploaded.ok) return uploaded;
+      const mediaRes = await postSendMessageItems(guardedCtx, entry, [uploaded.item]);
+      if (!mediaRes.ok) return mediaRes;
+      lastMessageId = mediaRes.messageId;
+      return undefined;
+    },
+    { shouldStop: (uploaded) => !uploaded.ok },
+  );
+  if (failed) return failed;
 
   return { ok: true, messageId: lastMessageId };
 }

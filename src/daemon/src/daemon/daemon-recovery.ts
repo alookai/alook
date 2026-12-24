@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { DaemonFollowedChannelEntry } from "@alook/shared";
+import { mapWithConcurrency } from "@alook/shared/concurrency";
 import { writePrivateJsonAtomic } from "../cli/private-json-file.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { Logger } from "../logger.js";
@@ -217,41 +218,42 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     }
     const manager = deps.getManager();
     if (!manager) return;
-    const runBounded = async <T>(items: readonly T[], fn: (item: T) => Promise<void>, concurrency = 4) => {
-      let nextIdx = 0;
-      const workerCount = Math.min(concurrency, items.length);
-      await Promise.all(
-        Array.from({ length: workerCount }, async () => {
-          while (nextIdx < items.length) {
-            if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
-            const item = items[nextIdx++]!;
-            await fn(item);
-          }
-        }),
-      );
-    };
-    const recovered = new Set<string>();
-    await runBounded([...interruptedTurns], async (record) => {
-      const age = Date.now() - record.interruptedAt;
-      if (age < 0 || age >= RECOVERY_TTL_MS || !botSync.hasBot(record.agentId) || manager.snapshot().agents[record.agentId]) {
-        clearInterruptedTurn(record.agentId);
-        return;
-      }
-      try {
-        const delivered = await deliverLocalMessage(
-          record.agentId,
-          interruptedTurnMessage(record.agentId, "daemon_restart", record.interruptedAt),
-          "interrupted_turn",
-        );
-        if (delivered) recovered.add(record.agentId);
-      } catch (error) {
-        log.warn("interrupted turn recovery failed", { agentId: record.agentId, error: String(error) });
-      }
-    });
-    if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
+    const interruptedByAgent = new Map<string, z.infer<typeof interruptedTurn>[]>();
+    for (const record of [...interruptedTurns]) {
+      const list = interruptedByAgent.get(record.agentId);
+      if (list) list.push(record);
+      else interruptedByAgent.set(record.agentId, [record]);
+    }
+    const markedSet = new Set(resync.markedBotIds);
+    const agentIds = [...new Set([...interruptedByAgent.keys(), ...markedSet])];
+    if (agentIds.length === 0) return;
+
     const markedNow = Date.now();
-    await runBounded([...new Set(resync.markedBotIds)], async (agentId) => {
-      if (recovered.has(agentId) || !botSync.hasBot(agentId)) return;
+    const recoverAgent = async (agentId: string) => {
+      let wasRecovered = false;
+      const records = interruptedByAgent.get(agentId);
+      if (records) {
+        for (const record of records) {
+          if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
+          const age = Date.now() - record.interruptedAt;
+          if (age < 0 || age >= RECOVERY_TTL_MS || !botSync.hasBot(agentId) || manager.snapshot().agents[agentId]) {
+            clearInterruptedTurn(agentId);
+            continue;
+          }
+          try {
+            const delivered = await deliverLocalMessage(
+              agentId,
+              interruptedTurnMessage(agentId, "daemon_restart", record.interruptedAt),
+              "interrupted_turn",
+            );
+            if (delivered) wasRecovered = true;
+          } catch (error) {
+            log.warn("interrupted turn recovery failed", { agentId, error: String(error) });
+          }
+        }
+      }
+      if (wasRecovered || !markedSet.has(agentId)) return;
+      if (deps.isStopping() || myRestoreEpoch !== restoreEpoch || !botSync.hasBot(agentId)) return;
       if ((localMessageEpochs.get(agentId) ?? 0) !== (startLocalEpochs.get(agentId) ?? 0)) return;
       if ((serverWakeEpochs.get(agentId) ?? 0) !== (startWakeEpochs.get(agentId) ?? 0)) return;
       if (isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) return;
@@ -260,7 +262,17 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       } catch (error) {
         log.warn("marked reconnect recovery failed", { agentId, error: String(error) });
       }
-    });
+    };
+
+    await mapWithConcurrency(
+      agentIds,
+      6,
+      async (agentId) => {
+        if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
+        await recoverAgent(agentId);
+      },
+      { shouldStop: () => deps.isStopping() || myRestoreEpoch !== restoreEpoch },
+    );
   }
 
   return {

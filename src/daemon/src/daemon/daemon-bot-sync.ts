@@ -73,6 +73,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   let lastRemoteBotSyncMs = 0;
   let lastRemoteBotRefreshMs = 0;
   let inFlightRemoteBotRefresh: Promise<void> | null = null;
+  let inFlightBotCacheRefresh: Promise<void> | null = null;
 
   function replaceAllowedRemoteAuth(
     botIds: readonly string[] | undefined,
@@ -426,15 +427,31 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {
-      if (!botsById.has(agentId)) {
-        // Try one deferred warmup pass — the ceiling-exhaustion case parks
-        // the daemon with an empty cache; the first real frame should retry
-        // the fetch once before erroring out.
+      const refreshBotCacheOnce = async () => {
+        if (inFlightBotCacheRefresh) {
+          await inFlightBotCacheRefresh;
+          return;
+        }
+        const promise = (async () => {
+          try {
+            const bots = await listMyBotsHttp();
+            replaceBotCache(bots);
+          } catch {
+            // Best effort deferred warmup; unknown bot error thrown below if still missing.
+          }
+        })();
+        inFlightBotCacheRefresh = promise;
         try {
-          const bots = await listMyBotsHttp();
-          replaceBotCache(bots);
-        } catch {
-          // Best effort deferred warmup; unknown bot error thrown below if still missing.
+          await promise;
+        } finally {
+          if (inFlightBotCacheRefresh === promise) inFlightBotCacheRefresh = null;
+        }
+      };
+      if (!botsById.has(agentId)) {
+        const joinedInFlight = inFlightBotCacheRefresh !== null;
+        await refreshBotCacheOnce();
+        if (!botsById.has(agentId) && joinedInFlight) {
+          await refreshBotCacheOnce();
         }
       }
       if (!botsById.has(agentId)) {

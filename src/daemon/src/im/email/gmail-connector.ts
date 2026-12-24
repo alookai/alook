@@ -22,13 +22,20 @@ import type { Logger } from "../../logger.js";
 import type { DaemonImTriggerConfig } from "../../server/contract.js";
 import { GMAIL_DRAFTS_MAILBOX, isEmailSenderAllowed, reconcileImapCursor, sanitizeEmailTransportError } from "./email-protocol.js";
 import { EmailStore, type StoredEmailCredentials, type StoredEmailReplyRef } from "./email-store.js";
-import { GmailImapClient, IMAP_MAX_LITERAL_BYTES, type ImapSelectInfo, type ImapTransportOverride } from "./imap-client.js";
+import {
+  GmailImapClient,
+  IMAP_MAX_LITERAL_BYTES,
+  type ImapSelectInfo,
+  type ImapTransportOverride,
+} from "./imap-client.js";
 import { parseEmailHeaderBlock, parseRawEmail, type ParsedEmailHeaders } from "./mime-parser.js";
 import { GmailSmtpClient, buildRfc5322Message, type SmtpAttachmentInput, type SmtpTransportOverride } from "./smtp-client.js";
 
 const DEFAULT_POLL_INTERVAL_MS = 30_000;
 const LIST_SCAN_WINDOW_UIDS = 200;
 const MAX_SCAN_WINDOWS = 15;
+const IMAP_BODY_BATCH_MAX_COUNT = 16;
+const IMAP_BODY_BATCH_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface GmailInboundEvent { trigger: DaemonImTriggerConfig; wakeupLine: string; payload: EmailWakeupPayload; externalDeliveryId: string; }
 export interface GmailBlockedEvent { trigger: DaemonImTriggerConfig; senderAddress: string; senderLabel: string; subject: string; externalDeliveryId: string; }
@@ -322,47 +329,75 @@ export class GmailConnector {
           pendingSkippedUid = null;
         };
 
-        try {
-          for (const hdr of headers) {
-            let parsedHdr: ParsedEmailHeaders;
-            try {
-              parsedHdr = parseEmailHeaderBlock(hdr.rawHeaders);
-            } catch {
-              this.opts.logger?.warn("skipping malformed inbound email headers", { triggerId: this.config.triggerId, uid: hdr.uid });
-              pendingSkippedUid = hdr.uid;
-              continue;
+        type ClassifiedHeader =
+          | { kind: "malformed" | "auto" | "oversized" }
+          | { kind: "blocked" | "fetch"; parsed: ParsedEmailHeaders };
+        type PreparedBody =
+          | { kind: "missing" }
+          | { kind: "poison" }
+          | { kind: "blocked"; parsed: ParsedEmailHeaders }
+          | { kind: "ready"; wakeupLine: string; payload: EmailWakeupPayload };
+
+        const headerCache = new Array<ClassifiedHeader | undefined>(headers.length);
+        const classifyHeaderAt = (idx: number): ClassifiedHeader => {
+          const cached = headerCache[idx];
+          if (cached) return cached;
+          const hdr = headers[idx]!;
+          let result: ClassifiedHeader = { kind: "malformed" };
+          try {
+            const parsed = parseEmailHeaderBlock(hdr.rawHeaders);
+            result = isAutoOrLoopMessage(parsed, this.store)
+              ? { kind: "auto" }
+              : !folderScope && !isAuthenticatedAllowedSender(parsed, this.config.allowedSenders, ownAccountEmail)
+                ? { kind: "blocked", parsed }
+                : hdr.size > IMAP_MAX_LITERAL_BYTES
+                  ? { kind: "oversized" }
+                  : { kind: "fetch", parsed };
+          } catch { /* malformed */ }
+          headerCache[idx] = result;
+          return result;
+        };
+        const preparedBodies = new Map<number, PreparedBody>();
+        const prepareBodyChunk = async (idx: number): Promise<PreparedBody> => {
+          const current = headers[idx]!;
+          const cached = preparedBodies.get(current.uid);
+          if (cached) return cached;
+
+          const chunkEntries = [{ uid: current.uid, threadId: current.threadId }];
+          let chunkBytes = current.size;
+          if (current.size > 0) {
+            for (let j = idx + 1; j < headers.length && chunkEntries.length < IMAP_BODY_BATCH_MAX_COUNT; j += 1) {
+              const cls = classifyHeaderAt(j);
+              if (cls.kind === "blocked") break;
+              if (cls.kind !== "fetch") continue;
+              const candidate = headers[j]!;
+              if (candidate.size <= 0 || chunkBytes + candidate.size > IMAP_BODY_BATCH_MAX_BYTES) break;
+              chunkEntries.push({ uid: candidate.uid, threadId: candidate.threadId });
+              chunkBytes += candidate.size;
             }
-            const deliveryId = `imap:${info.uidValidity}:${hdr.uid}`;
-            if (isAutoOrLoopMessage(parsedHdr, this.store)) {
-              pendingSkippedUid = hdr.uid;
-              continue;
-            }
-            if (!folderScope && !isAuthenticatedAllowedSender(parsedHdr, this.config.allowedSenders, ownAccountEmail)) {
-              await blockEmail(parsedHdr, deliveryId, hdr.uid);
-              continue;
-            }
-            if (hdr.size > IMAP_MAX_LITERAL_BYTES) {
-              this.opts.logger?.warn("skipping oversized inbound email", { triggerId: this.config.triggerId, uid: hdr.uid, size: hdr.size });
-              pendingSkippedUid = hdr.uid;
-              continue;
-            }
-            const fetched = await client.fetchMessage(hdr.uid);
+          }
+
+          const batch = chunkEntries.length === 1
+            ? { byUid: new Map([[current.uid, await client.fetchMessage(current.uid)]]), hadUnkeyed: false }
+            : await client.fetchMessages(chunkEntries.map((e) => e.uid));
+
+          for (const entry of chunkEntries) {
+            let fetched = batch.byUid.get(entry.uid) ?? null;
+            if (!fetched && batch.hadUnkeyed) fetched = await client.fetchMessage(entry.uid);
             if (!fetched) {
-              pendingSkippedUid = hdr.uid;
+              preparedBodies.set(entry.uid, { kind: "missing" });
               continue;
             }
-            let wakeupLine: string;
-            let payload: EmailWakeupPayload;
-            let blockedAfterBodyFetch = false;
             try {
               const parsed = parseRawEmail(fetched.raw);
               if (!folderScope && !isAuthenticatedAllowedSender(parsed, this.config.allowedSenders, ownAccountEmail)) {
-                blockedAfterBodyFetch = true;
-                await blockEmail(parsed, deliveryId, hdr.uid);
+                preparedBodies.set(entry.uid, { kind: "blocked", parsed });
                 continue;
               }
-              const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, fetched.threadId ?? hdr.threadId);
-              payload = {
+              const replyRef = this.upsertReplyRef(
+                parsed, entry.uid, info.uidValidity, fetched.threadId ?? entry.threadId, true,
+              );
+              const payload: EmailWakeupPayload = {
                 kind: "email",
                 platform: "gmail",
                 trigger: this.config.name || "Gmail",
@@ -380,14 +415,58 @@ export class GmailConnector {
                 untrustedExternalContent: true,
                 ...(this.config.instruction.trim() ? { instruction: this.config.instruction.trim() } : {}),
               };
-              wakeupLine = buildEmailWakeupLine(payload);
-            } catch (err) {
-              if (blockedAfterBodyFetch) throw err;
-              this.opts.logger?.warn("skipping unparseable inbound email poison pill", { triggerId: this.config.triggerId, uid: hdr.uid });
+              preparedBodies.set(entry.uid, { kind: "ready", wakeupLine: buildEmailWakeupLine(payload), payload });
+            } catch {
+              preparedBodies.set(entry.uid, { kind: "poison" });
+            }
+          }
+          // Flush all reply-refs for this chunk once BEFORE delivering or advancing cursor.
+          this.store.flushReplyRefs();
+          return preparedBodies.get(current.uid) ?? { kind: "missing" };
+        };
+
+        try {
+          for (let idx = 0; idx < headers.length; idx += 1) {
+            const hdr = headers[idx]!;
+            const cls = classifyHeaderAt(idx);
+            const deliveryId = `imap:${info.uidValidity}:${hdr.uid}`;
+            if (cls.kind === "malformed" || cls.kind === "auto" || cls.kind === "oversized") {
+              if (cls.kind === "malformed") {
+                this.opts.logger?.warn("skipping malformed inbound email headers", {
+                  triggerId: this.config.triggerId, uid: hdr.uid,
+                });
+              } else if (cls.kind === "oversized") {
+                this.opts.logger?.warn("skipping oversized inbound email", {
+                  triggerId: this.config.triggerId, uid: hdr.uid, size: hdr.size,
+                });
+              }
               pendingSkippedUid = hdr.uid;
               continue;
             }
-            await this.opts.onInboundEmail({ trigger: this.config, wakeupLine, payload, externalDeliveryId: deliveryId });
+            if (cls.kind === "blocked") {
+              await blockEmail(cls.parsed, deliveryId, hdr.uid);
+              continue;
+            }
+            const prepared = await prepareBodyChunk(idx);
+            if (prepared.kind === "missing" || prepared.kind === "poison") {
+              if (prepared.kind === "poison") {
+                this.opts.logger?.warn("skipping unparseable inbound email poison pill", {
+                  triggerId: this.config.triggerId, uid: hdr.uid,
+                });
+              }
+              pendingSkippedUid = hdr.uid;
+              continue;
+            }
+            if (prepared.kind === "blocked") {
+              await blockEmail(prepared.parsed, deliveryId, hdr.uid);
+              continue;
+            }
+            await this.opts.onInboundEmail({
+              trigger: this.config,
+              wakeupLine: prepared.wakeupLine,
+              payload: prepared.payload,
+              externalDeliveryId: deliveryId,
+            });
             delivered += 1;
             this.advanceCursor(info.uidValidity, hdr.uid);
             pendingSkippedUid = null;

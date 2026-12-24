@@ -9,6 +9,7 @@
     "./client-errors": "./src/client-errors/events.ts",
     "./client-errors/collector": "./src/client-errors/collector.ts",
     "./crypto": "./src/lib/crypto.ts",
+    "./concurrency": "./src/lib/concurrency.ts",
     "./business-schema-version": "./src/business-schema-version.ts",
     "./automation": "./src/automation/automation.ts",
     "./community-cache": "./src/community/cache.ts",

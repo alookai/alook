@@ -5,12 +5,10 @@
     "src/api/src/routes/automation/operations.ts#GET /machines": 1,
     "src/api/src/routes/bots/tasks.ts#resolveVisiblePeerBotsByScope": 1,
     "src/api/src/routes/machines/core.ts#DELETE /:id": 3,
-    "src/api/src/routes/messages/external-send.ts#POST /external-send": 1,
     "src/api/src/routes/messages/forward.ts#POST /forward": 1,
     "src/api/src/routes/messages/properties.ts#GET /:id/properties": 1,
     "src/api/src/routes/servers/preferences-and-setup.ts#POST /:id/onboard": 3,
     "src/api/src/routes/users/inbox.ts#GET /me/marks": 1,
-    "src/api/src/routes/work/threads-send.ts#POST /:id/send": 1,
     "src/api/src/routes/work/threads-send.ts#clearFailedWorkTurnMessagesAfterRetry": 1,
     "src/api/src/services/account-maintenance/maintain.ts#autoArchiveInactiveWorkThreads": 1,
     "src/api/src/services/account-maintenance/maintain.ts#maintainAccounts": 3,
@@ -41,11 +39,10 @@
     "src/shared/src/db/queries/community/thread.ts#listParticipantsForChannels": 1,
     "src/shared/src/db/queries/community/user-profile.ts#resolveHiddenBotIdsForViewer": 3,
     "src/shared/src/db/queries/community/work-thread.ts#createWorkThread": 1,
-    "src/shared/src/db/queries/community/work-thread.ts#dequeueWorkPrompt": 2,
+    "src/shared/src/db/queries/community/work-thread.ts#dequeueWorkPrompt": 1,
     "src/shared/src/db/queries/community/work-thread.ts#enqueueWorkPrompt": 2,
     "src/shared/src/db/queries/community/work-thread.ts#popAndStartQueuedWorkTurn": 2,
     "src/ws-do/src/ws-durable/machine-lifecycle.ts#handleMachineAlarm": 1,
-    "src/ws-do/src/ws-durable/machine-work-broadcast.ts#notifyWorkMentions": 1,
     "src/ws-do/src/ws-durable/presence-typing.ts#sendPresenceSnapshot": 1
   }
 }

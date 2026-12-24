@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   getSessionWithUserByToken: vi.fn(),
   deleteSessionById: vi.fn(),
   getMachineByIdForUser: vi.fn(),
-  getOwnedAttachmentById: vi.fn(),
+  listOwnedAttachmentsByIds: vi.fn(),
   listWorkProjectsForOwner: vi.fn(),
   getWorkProjectForOwner: vi.fn(),
   upsertWorkProject: vi.fn(),
@@ -59,7 +59,7 @@ vi.mock("@alook/shared/db", () =>
       deleteSessionById: mocks.deleteSessionById,
     },
     communityMachine: { getMachineByIdForUser: mocks.getMachineByIdForUser },
-    communityAttachment: { getOwnedAttachmentById: mocks.getOwnedAttachmentById },
+    communityAttachment: { listOwnedAttachmentsByIds: mocks.listOwnedAttachmentsByIds },
     communityWorkThread: {
       listWorkProjectsForOwner: mocks.listWorkProjectsForOwner,
       getWorkProjectForOwner: mocks.getWorkProjectForOwner,
@@ -1043,5 +1043,52 @@ describe("Hono /api/work/* routes", () => {
       { Origin: "https://alook.ai", "Sec-Fetch-Site": "same-origin" },
     )
     expect(okRes.status).toBe(200)
+  })
+
+  it("batches queued-turn attachment ownership via listOwnedAttachmentsByIds preserving order, duplicates, 1-item parity, and 404 on missing/unauthorized", async () => {
+    const busyThread = { ...sampleThread, status: "running" as const, activeTurnId: "turn-busy-1" }
+    const queueWith = (
+      rows: Array<{ id: string; filename: string; contentType: string | null; size: number | null }>,
+      attachments: string[],
+      ok = true,
+    ) => {
+      mocks.listOwnedAttachmentsByIds.mockClear()
+      mocks.enqueueWorkPrompt.mockClear()
+      mocks.getWorkThreadForOwner.mockResolvedValueOnce(busyThread)
+      mocks.listOwnedAttachmentsByIds.mockResolvedValueOnce(rows)
+      if (ok) mocks.enqueueWorkPrompt.mockResolvedValueOnce({ ok: true, thread: busyThread })
+      return postWork("/api/work/threads/wt-1/send", { mode: "queue", content: "follow up", attachments })
+    }
+
+    // 1. Multi-item batching: 1 call preserving exact order + duplicates
+    const multiRes = await queueWith(
+      [
+        { id: "att-2", filename: "b.png", contentType: "image/png", size: 200 },
+        { id: "att-1", filename: "a.txt", contentType: null, size: null },
+      ],
+      ["att-1", "att-2", "att-1"],
+    )
+    expect(multiRes.status).toBe(201)
+    expect(mocks.listOwnedAttachmentsByIds).toHaveBeenCalledTimes(1)
+    expect(mocks.listOwnedAttachmentsByIds).toHaveBeenCalledWith(expect.anything(), ["att-1", "att-2", "att-1"], "owner-1")
+    expect(mocks.enqueueWorkPrompt).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      item: expect.objectContaining({
+        attachments: [
+          { id: "att-1", filename: "a.txt", contentType: "application/octet-stream", size: 0 },
+          { id: "att-2", filename: "b.png", contentType: "image/png", size: 200 },
+          { id: "att-1", filename: "a.txt", contentType: "application/octet-stream", size: 0 },
+        ],
+      }),
+    }))
+
+    // 2. Single-item parity
+    expect((await queueWith([{ id: "att-solo", filename: "solo.md", contentType: "text/markdown", size: 42 }], ["att-solo"])).status).toBe(201)
+    expect(mocks.listOwnedAttachmentsByIds).toHaveBeenCalledTimes(1)
+
+    // 3. Missing or unauthorized attachment returns 404 without enqueuing
+    const missingRes = await queueWith([{ id: "att-1", filename: "a.txt", contentType: "text/plain", size: 10 }], ["att-1", "att-foreign"], false)
+    expect(missingRes.status).toBe(404)
+    expect(await missingRes.json()).toEqual({ error: "attachment not found" })
+    expect(mocks.enqueueWorkPrompt).not.toHaveBeenCalled()
   })
 })
