@@ -17,6 +17,7 @@ import {
 } from "@/lib/community/desktop-onboarding"
 import {
   recordAutoPairedLocalMachine,
+  recordAutoPairGuardBlocked,
   resetDesktopLocalDaemonForTest,
 } from "@/lib/community/desktop-local-daemon"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
@@ -1014,6 +1015,22 @@ describe("DesktopOnboardingPrompt", () => {
       const existingView = renderPrompt({ accountId: "acct-logo-existing" })
       expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
       existingView.view.unmount()
+    } finally {
+      resetDesktopLocalDaemonForTest()
+    }
+  })
+
+  it("P1-2: does not open onboarding or auto-connect when Logo boot recorded pair_guard_blocked for the active account, while isolating other accounts", () => {
+    try {
+      recordAutoPairGuardBlocked("acct-guarded")
+      const guardedView = renderPrompt({ accountId: "acct-guarded" })
+      expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+      expect(mocks.pair.connect).not.toHaveBeenCalled()
+      guardedView.view.unmount()
+
+      const otherView = renderPrompt({ accountId: "acct-other" })
+      expect(screen.getByTestId(tid.desktopOnboardingDialog)).toBeInTheDocument()
+      otherView.view.unmount()
     } finally {
       resetDesktopLocalDaemonForTest()
     }

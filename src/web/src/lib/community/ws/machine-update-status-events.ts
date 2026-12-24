@@ -8,6 +8,7 @@ import {
   type CommunityMachineUpdateStatus,
   type DaemonUpdateStatusCode,
 } from "@alook/shared"
+import { CLIENT_ERROR_SEMVER_RE } from "@alook/shared/client-errors"
 import { reportClientError } from "@alook/shared/client-errors/collector"
 import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
@@ -92,6 +93,12 @@ interface InternalEntry extends MachineUpdateEntry {
   readonly startedAtMs?: number
 }
 
+function sanitizeTelemetryVersion(version: string | null | undefined): string | undefined {
+  return typeof version === "string" && version.length <= 32 && CLIENT_ERROR_SEMVER_RE.test(version)
+    ? version
+    : undefined
+}
+
 function reportDaemonUpdateOutcome(
   updateOutcome: "updated" | "failed" | "rolled_back" | "timed_out",
   code: string,
@@ -99,8 +106,8 @@ function reportDaemonUpdateOutcome(
   toVersion?: string | null,
   startedAtMs?: number,
 ): void {
-  const from = fromVersion && parseReleaseVersion(fromVersion) ? fromVersion : undefined
-  const to = toVersion && parseReleaseVersion(toVersion) ? toVersion : undefined
+  const from = sanitizeTelemetryVersion(fromVersion)
+  const to = sanitizeTelemetryVersion(toVersion)
   const rawMs = startedAtMs !== undefined ? Math.round(Math.max(0, nowMonotonic() - startedAtMs)) : undefined
   const durationMs = rawMs !== undefined && Number.isFinite(rawMs) ? Math.min(86_400_000, rawMs) : undefined
   reportClientError("Daemon update outcome", {
@@ -273,7 +280,7 @@ export function clearMachineUpdates(
   if (changed) commitStore(store)
 }
 
-function reconcileMachineUpdates(
+export function reconcileMachineUpdates(
   queryClient: QueryClient,
   machines: readonly { id: string; daemonVersion?: string | null }[],
   latestVersion: string | null | undefined,
@@ -302,7 +309,9 @@ function reconcileMachineUpdates(
     if (reachedLatest || advancedPastBaseline) {
       store.entries.delete(id)
       changed = true
-      reportDaemonUpdateOutcome("updated", "updated", entry.baselineVersion, currentVersion, entry.startedAtMs)
+      if (isMachineUpdateActive(entry)) {
+        reportDaemonUpdateOutcome("updated", "updated", entry.baselineVersion, currentVersion, entry.startedAtMs)
+      }
     }
   }
   if (changed) commitStore(store)

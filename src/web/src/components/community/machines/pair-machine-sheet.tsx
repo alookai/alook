@@ -551,8 +551,8 @@ function Step1({
                     : connectTimedOut
                       ? "Alook started on this computer, but hasn't connected yet. Retry or run the terminal command below."
                       : checkingRuntime
-                        ? "Checking this computer for Node.js and npm…"
-                        : runtimeCapability?.reason ?? "Node.js 22.12+ and npm 10+ are required for one-click connection."}
+                        ? "Checking Alook's local runtime on this computer…"
+                        : runtimeCapability?.reason ?? "Alook's local runtime is unavailable on this computer. Use the terminal command below."}
                 </p>
               )}
             </div>

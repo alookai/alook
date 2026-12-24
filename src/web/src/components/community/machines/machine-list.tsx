@@ -20,7 +20,6 @@ import {
   cleanupDeletedLocalMachine,
   findOwnedLocalMachine,
   isDesktopLocalDaemonSupported,
-  reserveLocalDaemonOperation,
 } from "@/lib/community/desktop-local-daemon"
 import { ArrowUpRight, HelpCircle } from "@/components/icons/lucide"
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
@@ -322,7 +321,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     const localOwned = isDesktopLocalDaemonSupported()
       ? await findOwnedLocalMachine(id, accountId)
       : null
-    const releaseOp = localOwned ? reserveLocalDaemonOperation() : null
     try {
       await machineCommand.mutateAsync({ kind: "delete", id, token, assert })
       if (localOwned) {
@@ -333,8 +331,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       if (error instanceof DOMException && error.name === "AbortError") return
       toast.error(error instanceof Error && error.message === "MACHINE_HAS_BOTS"
         ? "This machine now has bots on it — delete or move them first" : getErrorMessage(error, "Couldn't delete the machine"))
-    } finally {
-      releaseOp?.()
     }
   }
 

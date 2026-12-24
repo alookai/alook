@@ -17,15 +17,12 @@ export type DesktopRuntimeBootPhase = NativeRuntimeBootPhase | "starting"
 
 export type DesktopRuntimeStartingStage = "start_local" | "auto_pair"
 
-type DesktopRuntimeBootAsset = "runtime" | "connector"
-
 export const DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS = 500
 
 export interface DesktopRuntimeBootSnapshot {
   phase: NativeRuntimeBootPhase
   downloadedBytes: number
   totalBytes: number | null
-  currentAsset: DesktopRuntimeBootAsset | null
   errorMessage: string | null
   retryable: boolean
 }
@@ -36,7 +33,6 @@ const READY_SNAPSHOT: DesktopRuntimeBootSnapshot = {
   phase: "ready",
   downloadedBytes: 0,
   totalBytes: null,
-  currentAsset: null,
   errorMessage: null,
   retryable: false,
 }
@@ -45,7 +41,6 @@ const INITIAL_CHECKING_SNAPSHOT: DesktopRuntimeBootSnapshot = {
   phase: "checking",
   downloadedBytes: 0,
   totalBytes: null,
-  currentAsset: null,
   errorMessage: null,
   retryable: false,
 }
@@ -54,7 +49,6 @@ const CORRUPT_BOOT_SNAPSHOT_ERROR: DesktopRuntimeBootSnapshot = {
   phase: "error",
   downloadedBytes: 0,
   totalBytes: null,
-  currentAsset: null,
   errorMessage: "Check your connection and try again.",
   retryable: true,
 }
@@ -84,6 +78,8 @@ let activeChannel: TauriChannel<unknown> | null = null
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null
 let connectGeneration = 0
+let retryInFlight: Promise<DesktopRuntimeBootSnapshot> | null = null
+let retrySeq = 0
 const listeners = new Set<() => void>()
 
 function isTerminalBootPhase(phase: DesktopRuntimeBootPhase): boolean {
@@ -121,10 +117,6 @@ function isNativeBootPhase(value: unknown): value is NativeRuntimeBootPhase {
   )
 }
 
-function isBootAsset(value: unknown): value is DesktopRuntimeBootAsset {
-  return value === "runtime" || value === "connector"
-}
-
 export function normalizeBootSnapshot(raw: unknown): DesktopRuntimeBootSnapshot {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return CORRUPT_BOOT_SNAPSHOT_ERROR
@@ -151,7 +143,6 @@ export function normalizeBootSnapshot(raw: unknown): DesktopRuntimeBootSnapshot 
       ? Math.floor(rawTotal)
       : null
   const clampedDownloaded = totalBytes !== null ? Math.min(downloadedBytes, totalBytes) : downloadedBytes
-  const currentAsset = isBootAsset(record.currentAsset) ? record.currentAsset : null
   const errorMessage =
     typeof record.errorMessage === "string" && record.errorMessage.trim().length > 0
       ? record.errorMessage.trim()
@@ -161,7 +152,6 @@ export function normalizeBootSnapshot(raw: unknown): DesktopRuntimeBootSnapshot 
     phase,
     downloadedBytes: clampedDownloaded,
     totalBytes,
-    currentAsset,
     errorMessage,
     retryable,
   }
@@ -172,7 +162,6 @@ function snapshotsEqual(a: DesktopRuntimeBootSnapshot, b: DesktopRuntimeBootSnap
     a.phase === b.phase
     && a.downloadedBytes === b.downloadedBytes
     && a.totalBytes === b.totalBytes
-    && a.currentAsset === b.currentAsset
     && a.errorMessage === b.errorMessage
     && a.retryable === b.retryable
   )
@@ -245,11 +234,12 @@ function armNonTerminalWatchdog(generation: number): void {
       return
     }
     clearStatusPollTimer()
+    retryInFlight = null
+    retrySeq += 1
     commitSnapshot({
       phase: "error",
       downloadedBytes: currentSnapshot.downloadedBytes,
       totalBytes: currentSnapshot.totalBytes,
-      currentAsset: currentSnapshot.currentAsset,
       errorMessage: "Check your connection and try again.",
       retryable: true,
     })
@@ -259,6 +249,8 @@ function armNonTerminalWatchdog(generation: number): void {
 function detachActiveChannel(): void {
   clearStatusPollTimer()
   clearWatchdogTimer()
+  retryInFlight = null
+  retrySeq += 1
   const regId = activeRegistrationId
   const ch = activeChannel
   activeRegistrationId = null
@@ -295,7 +287,6 @@ function startBoundedStatusPolling(generation: number): void {
             phase: "error",
             downloadedBytes: currentSnapshot.downloadedBytes,
             totalBytes: currentSnapshot.totalBytes,
-            currentAsset: currentSnapshot.currentAsset,
             errorMessage: "Check your connection and try again.",
             retryable: true,
           })
@@ -315,7 +306,6 @@ function startBoundedStatusPolling(generation: number): void {
           phase: "error",
           downloadedBytes: currentSnapshot.downloadedBytes,
           totalBytes: currentSnapshot.totalBytes,
-          currentAsset: currentSnapshot.currentAsset,
           errorMessage: "Check your connection and try again.",
           retryable: true,
         })
@@ -408,44 +398,56 @@ export function getDesktopRuntimeBootSnapshot(): DesktopRuntimeBootSnapshot {
   return currentSnapshot
 }
 
-export async function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnapshot> {
+export function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnapshot> {
   if (!isDesktopBootRuntime() || bootOutdated) {
     commitSnapshot(READY_SNAPSHOT)
-    return READY_SNAPSHOT
+    return Promise.resolve(READY_SNAPSHOT)
   }
+  if (retryInFlight) return retryInFlight
+  const retryGen = connectGeneration
+  const myRetrySeq = ++retrySeq
   clearStatusPollTimer()
   commitSnapshot(INITIAL_CHECKING_SNAPSHOT, { allowReset: true })
-  armNonTerminalWatchdog(connectGeneration)
+  armNonTerminalWatchdog(retryGen)
   const retryVersion = snapshotVersion
-  try {
-    const res = await tauriInvoke<unknown>("desktop_runtime_boot_retry")
-    const normalized = normalizeBootSnapshot(res)
-    if (snapshotVersion === retryVersion) {
-      commitSnapshot(normalized)
+  let run: Promise<DesktopRuntimeBootSnapshot> | null = null
+  const isStaleRetry = () => retryGen !== connectGeneration || myRetrySeq !== retrySeq || retryInFlight !== run
+  run = (async (): Promise<DesktopRuntimeBootSnapshot> => {
+    try {
+      const res = await tauriInvoke<unknown>("desktop_runtime_boot_retry")
+      if (isStaleRetry()) return getDesktopRuntimeBootSnapshot()
+      const normalized = normalizeBootSnapshot(res)
+      if (snapshotVersion === retryVersion) {
+        commitSnapshot(normalized)
+      }
+      if (activeChannel === null && refCount > 0 && !isTerminalBootPhase(currentSnapshot.phase)) {
+        startBoundedStatusPolling(retryGen)
+      }
+      return currentSnapshot
+    } catch (error: unknown) {
+      if (isStaleRetry()) return getDesktopRuntimeBootSnapshot()
+      if (isOutdatedNativeError(error)) {
+        bootOutdated = true
+        commitSnapshot(READY_SNAPSHOT)
+        return READY_SNAPSHOT
+      }
+      const failed: DesktopRuntimeBootSnapshot = {
+        phase: "error",
+        downloadedBytes: currentSnapshot.downloadedBytes,
+        totalBytes: currentSnapshot.totalBytes,
+        errorMessage: "Check your connection and try again.",
+        retryable: true,
+      }
+      if (snapshotVersion === retryVersion) {
+        commitSnapshot(failed)
+      }
+      return currentSnapshot
+    } finally {
+      if (retryInFlight === run) retryInFlight = null
     }
-    if (activeChannel === null && refCount > 0 && !isTerminalBootPhase(currentSnapshot.phase)) {
-      startBoundedStatusPolling(connectGeneration)
-    }
-    return currentSnapshot
-  } catch (error: unknown) {
-    if (isOutdatedNativeError(error)) {
-      bootOutdated = true
-      commitSnapshot(READY_SNAPSHOT)
-      return READY_SNAPSHOT
-    }
-    const failed: DesktopRuntimeBootSnapshot = {
-      phase: "error",
-      downloadedBytes: currentSnapshot.downloadedBytes,
-      totalBytes: currentSnapshot.totalBytes,
-      currentAsset: currentSnapshot.currentAsset,
-      errorMessage: "Check your connection and try again.",
-      retryable: true,
-    }
-    if (snapshotVersion === retryVersion) {
-      commitSnapshot(failed)
-    }
-    return currentSnapshot
-  }
+  })()
+  retryInFlight = run
+  return run
 }
 
 /**

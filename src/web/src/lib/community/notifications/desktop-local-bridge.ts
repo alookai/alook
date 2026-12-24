@@ -213,6 +213,10 @@ export function getSyncedDesktopAccountSnapshot(): SyncedDesktopAccountSnapshot 
   return lastSyncedAccount
 }
 
+export function isDesktopAccountSyncOutdated(): boolean {
+  return accountSyncOutdated
+}
+
 export function syncDesktopActiveAccount(userId: string | null): Promise<void> {
   if (!isDesktopBridgeRuntime()) return Promise.resolve()
   const normalized = typeof userId === "string" && userId.trim().length > 0 ? userId.trim() : null
