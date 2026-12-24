@@ -51,6 +51,7 @@ export interface CredentialProxyOptions {
     metadata?: { propertyType: "emoji" | "tag" | "mark" },
     operation?: string | null,
   ) => void;
+  onOutboundMessageSent?: (agentId: string) => void;
   onChannelFollowMutation?: (input: ChannelFollowMutation) => void;
   onWorkThreadAttachmentUploaded?: (channelId: string, attachmentId: string) => void;
   onWorkThreadAttachmentsConsumed?: (channelId: string, attachmentIds: readonly string[]) => void;

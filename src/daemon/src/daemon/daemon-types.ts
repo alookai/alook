@@ -26,6 +26,7 @@ import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js";
 import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
+import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
 import type { RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 
 export type DaemonBot = {
@@ -188,6 +189,8 @@ export interface CreateDaemonOptions {
   reportDiagnosticFailure?: (failure: DiagnosticFailureReport) => void | Promise<void>;
   /** Injectable daemon-local channel follow clock; tests only, defaults to Node timers. */
   channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
+  /** Injectable running liveness reminder clock; tests only, defaults to Node timers. */
+  runningLivenessClock?: Pick<RunningLivenessReminderOptions, "now" | "setTimer" | "clearTimer" | "intervalMs" | "maxConsecutiveErrors">;
   /** Override managed multi-account storage root (defaults to `<alookHome>/accounts`). */
   accountsDir?: string;
   /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */
