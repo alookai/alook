@@ -22,16 +22,11 @@ import {
   setReactionForActor,
 } from "../../services/message-properties"
 import { resolveMessageRefForBot } from "../../services/resolve-ref"
-import {
-  emitWorkThreadSystemEvent,
-  formatWorkThreadPropertySummary,
-} from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import {
-  makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
-  requireBotOrWorkThreadActor,
+  requireBotActor,
   tryGetExecutionCtx,
 } from "../route-helpers"
 import {
@@ -436,10 +431,9 @@ function unsupportedProperty(
 
 async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Promise<Response> {
   const actor = c.get("actor")!
-  const gate = requireBotOrWorkThreadActor(actor)
+  const gate = requireBotActor(actor)
   if (!gate.ok) return gate.response
-  const agentActor = gate.actor
-  const isWorkThread = agentActor.kind === "work_thread_machine"
+  const agentActor = gate.bot
   if (c.req.param("id") !== "resolve") return c.json({ error: "not found" }, 404)
 
   const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
@@ -461,15 +455,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     return unsupportedProperty(parsed.property.type, target.channelType, capabilities)
   }
 
-  const emitPropertyReceipt = async (type: "emoji" | "tag", value: unknown) => {
-    if (!isWorkThread) return
-    await emitWorkThreadSystemEvent(
-      makeDispatchDeps(c, db),
-      agentActor,
-      formatWorkThreadPropertySummary({ action, channel: raw.channel.trim(), seq: raw.seq, type, value }),
-    )
-  }
-
   if (parsed.property.type === "tag") {
     const auth = await resolveAndAuthorize(db, {
       kind: "channel_id",
@@ -487,7 +472,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       skipWriteCheck: true,
     })
     if (!result.ok) return c.json({ error: result.error }, result.status)
-    if (result.value.changed) await emitPropertyReceipt("tag", parsed.property.value)
     return c.json({
       type: "tag",
       value: result.value.tags,
@@ -496,9 +480,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   }
 
   if (parsed.property.type === "mark") {
-    if (isWorkThread) {
-      return c.json({ error: "forbidden: work threads may only set or remove emoji and tag properties" }, 403)
-    }
     if (parsed.property.value !== true) {
       return c.json({ error: "mark value must be true" }, 400)
     }
@@ -863,7 +844,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           emoji: parsed.property.value,
         })
   if (!result.ok) return c.json({ error: result.error }, result.status)
-  if (result.value.changed) await emitPropertyReceipt("emoji", result.value.emoji)
   return c.json({ type: "emoji", value: result.value.emoji, changed: result.value.changed })
 }
 

@@ -56,9 +56,6 @@ export async function resolveBotTriggerTarget(
   | { ok: true; ownerUserId: string; botId: string; bot: ApiOwnedTriggerBot }
   | { ok: false; status: 403 | 404; error: string }
 > {
-  if (actor.kind === "work_thread_machine") {
-    return { ok: false, status: 403, error: "forbidden: not available to work threads" }
-  }
   if (actor.kind === "bot" && rawBotId !== "me") {
     return { ok: false, status: 403, error: "Bots can only access their own triggers" }
   }

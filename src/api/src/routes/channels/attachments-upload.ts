@@ -45,40 +45,6 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
     const rateLimitPromise = checkRateLimit(c.env, "community:upload", ownerId)
     void rateLimitPromise.catch(() => undefined)
 
-    if (actor.kind === "work_thread_machine") {
-      const pathChannelId = c.req.param("id")
-      const hasCrossChannelPath = Boolean(
-        pathChannelId && pathChannelId !== "resolve" && pathChannelId !== actor.workThreadId,
-      )
-      const hasCrossTargetQuery = [...new URL(c.req.url).searchParams.keys()].some((k) =>
-        /^(?:target|ref|channel|channelid|channel_id)$/i.test(k),
-      )
-      if (hasCrossChannelPath || hasCrossTargetQuery) {
-        await rateLimitPromise.catch(() => undefined)
-        return c.json(
-          { error: "forbidden: work thread uploads are restricted to the bound work thread" },
-          403,
-        )
-      }
-      try {
-        const rate = await rateLimitPromise
-        if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
-        return await uploadAndPersistAttachment(
-          c.req.raw,
-          getPrimaryDb(c.env.DB),
-          c.env.COMMUNITY_MEDIA,
-          actor.ownerUserId,
-          "application/octet-stream",
-          { uploadScope: "work_thread" },
-        )
-      } catch (err) {
-        return handleRouteInternalError(c, log, "attachment_route_failure", {
-          route: "channels/[id]/attachments",
-          workThreadId: actor.workThreadId,
-        }, err)
-      }
-    }
-
     if (actor.kind === "bot") {
       const botUserId = actor.userId
       try {

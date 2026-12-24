@@ -12,14 +12,12 @@ import {
 } from "./route-test-helpers"
 
 const mockResolveBotActor = vi.fn()
-const mockResolveWorkThreadMachineActor = vi.fn()
 const mockCheckRateLimit = vi.fn()
 
 vi.mock("../services/db", () => makeMockDbServices())
 
 vi.mock("../services/bot-auth", () => ({
   resolveBotActor: (...args: unknown[]) => mockResolveBotActor(...args),
-  resolveWorkThreadMachineActor: (...args: unknown[]) => mockResolveWorkThreadMachineActor(...args),
 }))
 
 vi.mock("../services/rate-limit", () => ({
@@ -151,7 +149,7 @@ describe("pages & public-pages routes", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "not_allowed",
-        message: "forbidden: bot or work thread required",
+        message: "forbidden: bot-only endpoint",
         retryable: false,
       },
     })

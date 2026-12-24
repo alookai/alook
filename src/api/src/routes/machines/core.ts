@@ -44,7 +44,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
   .get("/", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
-    if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+    if (actor.kind === "bot") {
       return c.json(await readPlatformMachines(db, actor.ownerUserId, actor.machineId), 200)
     }
     try {
@@ -279,9 +279,6 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     async (c) => {
       const actor = c.get("actor")!
       const targetMachineId = c.req.param("id")
-      if (actor.kind === "work_thread_machine" && actor.machineId !== targetMachineId) {
-        return c.json({ error: "forbidden: machine mismatch", code: "MACHINE_MISMATCH" }, 403)
-      }
       const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
       const rate = await checkRateLimit(c.env, "community:discoverModels", ownerId)
       if (!rate.allowed) {

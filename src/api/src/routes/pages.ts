@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { Hono, type Context } from "hono"
+import { Hono } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
@@ -48,10 +48,9 @@ import {
   syncPageHostPublicShare,
 } from "@alook/shared/page-viewer"
 import { checkRateLimit } from "../services/rate-limit"
-import { emitWorkThreadSystemEvent } from "../services/work-thread-system-event"
 import type { ApiCommunityActor, AppEnv } from "../types"
 import { pagesInteractiveRoutes } from "./pages-interactive"
-import { makeDispatchDeps, rateLimitExceededResponse, requireBotOrWorkThreadActor } from "./route-helpers"
+import { rateLimitExceededResponse, requireBotActor } from "./route-helpers"
 
 function parsePageQuery<T>(
   reqUrl: string,
@@ -110,17 +109,6 @@ const PRIVATE_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" }
 const DOC_NO_CACHE_HEADERS = {
   "Cache-Control": "private, no-cache",
   "X-Content-Type-Options": "nosniff",
-}
-
-const emitPageReceipt = async (
-  c: Context<AppEnv>,
-  db: ReturnType<typeof getPrimaryDb>,
-  actor: ApiCommunityActor,
-  summary: string,
-) => {
-  if (actor.kind === "work_thread_machine") {
-    await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, summary)
-  }
 }
 
 function buildHumanDocAst(
@@ -257,15 +245,14 @@ export const pagesRoutes = new Hono<AppEnv>()
     )
   })
   .post("/", requireCommunityActor(), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const agent = gate.actor
+    const agent = gate.bot
     const rate = await checkRateLimit(c.env, "community:upload", agent.ownerUserId)
     if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", PRIVATE_NO_STORE_HEADERS)
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, createPageBodySchema, "Invalid Page archive")
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
-    const requiredUploadScope = agent.kind === "work_thread_machine" ? "work_thread" : "bot"
     const register = body.type === "slides"
       ? registerSlidesAttachment
       : body.type === "docs"
@@ -279,15 +266,13 @@ export const pagesRoutes = new Hono<AppEnv>()
       agent.userId,
       body.archiveAttachmentId,
       body.title,
-      { requiredUploadScope },
+      { requiredUploadScope: "bot" },
     )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
       responseHeaders.ETag = `"${result.etag}"`
     }
     if (result.ok) {
-      const label = result.page.type === "docs" ? "Doc" : "Page"
-      await emitPageReceipt(c, db, agent, `Created ${label} "${result.page.title}"`)
       recordAnalyticsEvent(c.env, {
         kind: "operation",
         name: "page.upload",
@@ -328,15 +313,14 @@ export const pagesRoutes = new Hono<AppEnv>()
     )
   })
   .put("/:id", requireCommunityActor(), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const agent = gate.actor
+    const agent = gate.bot
     const rate = await checkRateLimit(c.env, "community:upload", agent.ownerUserId)
     if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", PRIVATE_NO_STORE_HEADERS)
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, updatePageBodySchema, "Invalid Page archive", PRIVATE_NO_STORE_HEADERS)
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
-    const requiredUploadScope = agent.kind === "work_thread_machine" ? "work_thread" : "bot"
     const result = await updatePageArchive(
       db,
       c.env,
@@ -345,11 +329,8 @@ export const pagesRoutes = new Hono<AppEnv>()
       c.req.param("id"),
       body.archiveAttachmentId,
       body.title,
-      { requiredUploadScope },
+      { requiredUploadScope: "bot" },
     )
-    if (result.ok) {
-      await emitPageReceipt(c, db, agent, `Updated Page "${result.page.title}"`)
-    }
     return Response.json(
       result.ok
         ? result.page
@@ -392,9 +373,6 @@ export const pagesRoutes = new Hono<AppEnv>()
   })
   .delete("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "work_thread_machine") {
-      return Response.json({ error: "forbidden" }, { status: 403 })
-    }
     const pageId = c.req.param("id")
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
     const rate = await checkRateLimit(c.env, "community:pageStateWrite", ownerUserId)
@@ -425,7 +403,6 @@ export const pagesRoutes = new Hono<AppEnv>()
         await purgePublicDocEdgeCache(page.publicShareToken)
         await queries.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource(db, "page", page.id)
         await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
-        await emitPageReceipt(c, db, actor, `Deleted Doc "${page.title}"`)
         return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
       } catch {
         return Response.json({ error: "Doc deletion failed; retry" }, { status: 503 })
@@ -467,7 +444,6 @@ export const pagesRoutes = new Hono<AppEnv>()
       await queries.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource(db, "page", page.id)
       await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
-      await emitPageReceipt(c, db, actor, `Deleted Page "${page.title}"`)
       return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
     } catch {
       return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
@@ -650,7 +626,6 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (publicShareToken) {
       await purgePublicDocEdgeCache(publicShareToken)
     }
-    await emitPageReceipt(c, primaryDb, actor, `Updated ${access.page.type === "slides" ? "Slides" : "Doc"} "${written.title}"`)
     const httpEtag = access.page.type === "slides"
       ? buildSlideCompositeEtag(written.etag, themeSha256)
       : written.etag
@@ -774,9 +749,9 @@ export const pagesRoutes = new Hono<AppEnv>()
     return new Response(image.body, { headers })
   })
   .put("/:id/cover", requireCommunityActor(), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const agent = gate.actor
+    const agent = gate.bot
     const rate = await checkRateLimit(c.env, "community:upload", agent.ownerUserId)
     if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", DOC_NO_CACHE_HEADERS)
     const pageId = c.req.param("id")
@@ -806,7 +781,6 @@ export const pagesRoutes = new Hono<AppEnv>()
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
       return failure(404, "Page not found")
     }
-    await emitPageReceipt(c, db, agent, `Updated cover for "${page.title}"`)
     return Response.json({ id: page.id, etag: `"${sha256}"` }, { headers: DOC_NO_CACHE_HEADERS })
   })
   .get("/:id/share", requireHumanAuth(), async (c) => {

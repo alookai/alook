@@ -1,7 +1,6 @@
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { advanceCursor, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
-import { WS_EVENTS, mapWithConcurrency, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
-import { broadcastToUserSafe, type ApiFanoutDeps } from "./fanout"
+import { mapWithConcurrency, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
 
 const ACK_CONCURRENCY = 6
 
@@ -102,34 +101,6 @@ async function resolveTargetAuth(
   }
 }
 
-async function syncOwnerAckReadState(
-  db: Database,
-  userId: string,
-  ownerSync: { fanoutDeps: ApiFanoutDeps; changedChannelIds?: Set<string> },
-  targets: ReadonlyArray<{ id: string; channelId: string; createdAt: string; seq: number }>,
-): Promise<boolean> {
-  if (
-    targets.length === 0
-    || typeof db.batch !== "function"
-    || typeof queries.communityReadState?.syncOwnerAckReadStateBatch !== "function"
-  ) {
-    return false
-  }
-  const synced = await withD1Retry(
-    () => queries.communityReadState.syncOwnerAckReadStateBatch(db, userId, targets),
-    { route: "community/users/me/inbox/ack:owner-sync" },
-  )
-  for (const channelId of synced.changedChannelIds) ownerSync.changedChannelIds?.add(channelId)
-  if (synced.changed) {
-    await broadcastToUserSafe(ownerSync.fanoutDeps, userId, {
-      type: WS_EVENTS.READ_STATE_ADVANCED,
-      revision: synced.revision,
-      inboxChanged: true,
-    })
-  }
-  return true
-}
-
 export async function applyBotAckCursors(
   db: Database,
   botUserId: string,
@@ -137,11 +108,9 @@ export async function applyBotAckCursors(
   options: {
     isolateTransientErrors?: boolean
     callerKind?: "bot" | "human"
-    syncOwnerReadState?: { fanoutDeps: ApiFanoutDeps; changedChannelIds?: Set<string> }
   } = {},
 ): Promise<CommunityCliAckResponse> {
   const isolateTransientErrors = options.isolateTransientErrors === true
-  const ownerSync = options.syncOwnerReadState
   if (cursors.length === 0) return { ok: true, applied: [], failed: [] }
 
   const resolutionKeyFor = (cursor: { channel: string; channelId?: string }) =>
@@ -217,7 +186,7 @@ export async function applyBotAckCursors(
   }
 
   let batchedBumpDone = false
-  if (canBatchDb && (authorizedCursorCount > 1 || (authorizedCursorCount > 0 && Boolean(ownerSync)))) {
+  if (canBatchDb && authorizedCursorCount > 1) {
     try {
       const pairs: Array<{ channelId: string; seq: number }> = []
       for (const [channelId, group] of cursorsByChannelId.entries()) {
@@ -259,43 +228,19 @@ export async function applyBotAckCursors(
       }
       if (maxMessageByChannel.size > 0) {
         const targets = [...maxMessageByChannel.values()]
-        if (ownerSync) {
-          const synced = await syncOwnerAckReadState(db, botUserId, ownerSync, targets)
-          if (!synced) {
-            throw new Error("owner read-state sync unavailable")
-          }
-        } else {
-          await withD1Retry(
-            () => queries.communityReadState.bumpReadCursorsBatch(db, botUserId, targets),
-            { route: "community/users/me/inbox/ack:bump-batch" },
-          )
-        }
+        await withD1Retry(
+          () => queries.communityReadState.bumpReadCursorsBatch(db, botUserId, targets),
+          { route: "community/users/me/inbox/ack:bump-batch" },
+        )
       }
       for (const item of pendingOutcomes) outcomes[item.index] = item.outcome
       batchedBumpDone = true
     } catch (err) {
       if (!isolateTransientErrors) throw err
-      if (ownerSync) {
-        const message = err instanceof Error ? err.message : String(err)
-        for (const [channelId, group] of cursorsByChannelId.entries()) {
-          for (const entry of group) {
-            outcomes[entry.index] = failOutcome({ ...entry, channelId }, "transient_error", message)
-          }
-        }
-        batchedBumpDone = true
-      }
     }
   }
 
-  if (!batchedBumpDone && ownerSync && authorizedCursorCount > 0) {
-    const err = new Error("owner read-state sync requires batch database support")
-    if (!isolateTransientErrors) throw err
-    for (const [channelId, group] of cursorsByChannelId.entries()) {
-      for (const entry of group) {
-        outcomes[entry.index] = failOutcome({ ...entry, channelId }, "transient_error", err.message)
-      }
-    }
-  } else if (!batchedBumpDone && !ownerSync) {
+  if (!batchedBumpDone) {
     await mapWithConcurrency(
       [...cursorsByChannelId.entries()],
       ACK_CONCURRENCY,

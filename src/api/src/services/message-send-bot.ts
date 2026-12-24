@@ -1,7 +1,6 @@
 import {
   CommunityAgentSendRequestSchema,
   createLogger,
-  formatCanonicalMessageRef,
   formatHandle,
   formatSeq,
   PARTICIPANT_SOURCE,
@@ -11,7 +10,6 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { flattenError } from "zod"
-import type { ApiWorkThreadMachineActor } from "../types"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToUsers } from "./fanout"
@@ -36,7 +34,6 @@ import {
   resolveMessageTarget,
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
-import { emitWorkThreadAckReceipt, emitWorkThreadSystemEvent } from "./work-thread-system-event"
 
 const log = createLogger({ service: "api-community-message-send" })
 
@@ -50,12 +47,10 @@ export async function handleBotSend(
     localMachineId?: string
     verifiedBotBinding?: { machineId: string; isActive: boolean }
     authorKind?: "bot" | "human"
-    workThreadActor?: ApiWorkThreadMachineActor
   } = {},
 ): Promise<Response> {
   const { db, env } = deps
   const authorKind = options.authorKind ?? "bot"
-  const workThreadActor = options.workThreadActor
   const parsed = CommunityAgentSendRequestSchema.safeParse(raw)
   if (!parsed.success) {
     return Response.json(
@@ -100,15 +95,6 @@ export async function handleBotSend(
     && target.otherUserId === options.ownerUserId,
   )
   const requireAlignment = options.requireAlignment !== false && !skipOwnerDmAlignment
-  if (workThreadActor && target.kind === "work_thread") {
-    return Response.json(
-      {
-        error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
-        code: "work_thread_send_forbidden",
-      },
-      { status: 403 },
-    )
-  }
   if (body.nonce?.startsWith("srv:")) {
     return Response.json({ error: "invalid nonce" }, { status: 400 })
   }
@@ -130,7 +116,6 @@ export async function handleBotSend(
     }
   }
 
-  const piggybackChangedChannelIds = workThreadActor ? new Set<string>() : undefined
   const applyPiggybackedAcks = async (
     committedTargetSeq: number | null,
     isReplay: boolean,
@@ -140,8 +125,7 @@ export async function handleBotSend(
     const unverifiedTargetCursors: CommunityAgentCursor[] = []
     for (const cursor of targetAckCursors) {
       if (
-        !workThreadActor
-        && !skipOwnerDmAlignment
+        !skipOwnerDmAlignment
         && !isReplay
         && committedTargetSeq !== null
         && cursor.seq < committedTargetSeq
@@ -161,27 +145,11 @@ export async function handleBotSend(
       const bumpedResult = await applyBotAckCursors(db, botUserId, cursorsToBump, {
         isolateTransientErrors: true,
         callerKind: authorKind,
-        ...(workThreadActor
-          ? { syncOwnerReadState: { fanoutDeps: deps, changedChannelIds: piggybackChangedChannelIds } }
-          : {}),
       })
       return mergeAckCursorResults(targetApplied, bumpedResult)
     } catch (err) {
       log.warn("bot_send_piggyback_ack_failed", { botUserId, channelId, err: String(err) })
       return targetApplied ?? undefined
-    }
-  }
-
-  const emitWorkThreadSendReceipts = async (
-    channelRef: string,
-    seq: number,
-    piggybackAck: CommunityCliAckResponse | undefined,
-  ) => {
-    if (!workThreadActor) return
-    const msgRef = formatCanonicalMessageRef(channelRef, seq)
-    await emitWorkThreadSystemEvent(deps, workThreadActor, `Sent message to ${msgRef}`)
-    if (piggybackAck) {
-      await emitWorkThreadAckReceipt(deps, workThreadActor, piggybackAck.applied, piggybackChangedChannelIds)
     }
   }
 
@@ -224,7 +192,7 @@ export async function handleBotSend(
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
-      ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
+      ...(skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
       ...(pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
       ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
@@ -583,9 +551,6 @@ export async function handleBotSend(
           ),
       applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
     ])
-    if (!created.deduped) {
-      await emitWorkThreadSendReceipts(message.channel, created.message.seq, piggybackAck)
-    }
     return botSentResponse(message, {
       threadId: created.thread.id,
       deduped: created.deduped,
@@ -628,7 +593,7 @@ export async function handleBotSend(
       body: { content: effectiveContent, replyToId },
       source: "cli",
       deferBroadcast: true,
-      ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
+      ...(skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
       ...(resolvedChannel ? { resolvedChannel } : {}),
       ...(resolvedChannelAccess?.isPrivate !== undefined
         ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
@@ -647,7 +612,6 @@ export async function handleBotSend(
         : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
-      ...(workThreadActor ? { attachmentUploadScope: "work_thread" as const } : {}),
       clientNonce: body.nonce,
       skipNoncePrecheck: true,
       ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
@@ -735,9 +699,6 @@ export async function handleBotSend(
         ),
     applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
   ])
-  if (!result.deduped) {
-    await emitWorkThreadSendReceipts(message.channel, result.row.seq, piggybackAck)
-  }
   const response = botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response

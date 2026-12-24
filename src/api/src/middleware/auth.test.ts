@@ -71,11 +71,6 @@ function buildApp() {
       requireCommunityActor({ allowInactiveBot: true }),
       (c) => c.json(c.get("actor")!, 200),
     )
-    .get(
-      "/community/work-thread-allowed",
-      requireCommunityActor({ allowWorkThreadMachine: true }),
-      (c) => c.json(c.get("actor")!, 200),
-    )
     .post("/community/cookie-human", requireCookieHumanAuth(), (c) =>
       c.json(c.get("humanAuth")!, 200),
     )
@@ -468,104 +463,19 @@ describe("Hono community auth middleware", () => {
     expect(q.communityMachine.findActiveCredentialByBearer).not.toHaveBeenCalled()
   })
 
-  it("admits valid Bearer cmk_ on allowWorkThreadMachine routes and enforces scope, headers, contract, and D1 503", async () => {
+  it("unconditionally fails closed with 403 for Bearer cmk_ across requireHumanAuth and requireCommunityActor routes without querying DB", async () => {
     const app = buildApp()
-
-    const withBotHeader = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_1",
-          [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1",
-        },
-      },
-      testEnv,
-    )
-    expect(withBotHeader.status).toBe(403)
-
-    const missingThread = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      { headers: { Authorization: "Bearer cmk_valid" } },
-      testEnv,
-    )
-    expect(missingThread.status).toBe(400)
-
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValueOnce(null)
-    const invalidKey = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      {
-        headers: {
-          Authorization: "Bearer cmk_revoked",
-          [WORK_THREAD_HEADER]: "wt_1",
-        },
-      },
-      testEnv,
-    )
-    expect(invalidKey.status).toBe(401)
-
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
-      channelId: "wt_1",
-      ownerUserId: "owner_1",
-      machineId: "machine_other",
-    })
-    const wrongMachine = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_1",
-        },
-      },
-      testEnv,
-    )
-    expect(wrongMachine.status).toBe(404)
-
-    const badContract = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_1",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1),
-        },
-      },
-      testEnv,
-    )
-    expect(badContract.status).toBe(400)
-
-    q.communityMachine.findActiveCredentialByBearer.mockRejectedValueOnce(new Error("d1 blip"))
-    const transient503 = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_1",
-        },
-      },
-      testEnv,
-    )
-    expect(transient503.status).toBe(503)
-    expect(transient503.headers.get("Retry-After")).toBe("1")
-
-    const ok = await app.request(
-      "https://alook.ai/api/community/work-thread-allowed",
-      {
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          [WORK_THREAD_HEADER]: "wt_1",
-        },
-      },
-      testEnv,
-    )
-    expect(ok.status).toBe(200)
-    await expect(ok.json()).resolves.toEqual({
-      kind: "work_thread_machine",
-      userId: "owner_1",
-      ownerUserId: "owner_1",
-      machineId: "machine_1",
-      workThreadId: "wt_1",
-    })
+    for (const [method, path, headers] of [
+      ["GET", "/api/community/human-only", { Authorization: "Bearer cmk_valid" }],
+      ["GET", "/api/community/dual", { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" }],
+      ["POST", "/api/community/dual", { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" }],
+      ["GET", "/api/community/dual-inactive", { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1", [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" }],
+    ] as const) {
+      const res = await app.request(`https://alook.ai${path}`, { method, headers }, testEnv)
+      expect(res.status).toBe(403)
+    }
+    expect(q.communityMachine.findActiveCredentialByBearer).not.toHaveBeenCalled()
+    expect(q.communityWorkThread.getWorkThreadByChannelId).not.toHaveBeenCalled()
   })
 
   it("enforces requireCookieHumanAuth CSRF, no Authorization, live session, and invalid cookie clear", async () => {
