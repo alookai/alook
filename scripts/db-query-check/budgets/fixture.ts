@@ -26,7 +26,6 @@ interface HotPathPreset {
     readonly sidebarThreads: number
     readonly attentionProjection: number
     readonly resyncWakesPrefilter: number
-    readonly workThreadListAndArchive: number
     readonly botTaskDoneParticipants: number
     readonly messageReadPagination: number
     readonly messageSendAndCursor: number
@@ -58,7 +57,6 @@ export const HOT_PATH_PRESETS: Record<HotPathPresetName, HotPathPreset> = {
       sidebarThreads: 20,
       attentionProjection: 10,
       resyncWakesPrefilter: 20,
-      workThreadListAndArchive: 20,
       botTaskDoneParticipants: 20,
       messageReadPagination: 40,
       messageSendAndCursor: 20,
@@ -88,7 +86,6 @@ export const HOT_PATH_PRESETS: Record<HotPathPresetName, HotPathPreset> = {
       sidebarThreads: 200,
       attentionProjection: 100,
       resyncWakesPrefilter: 200,
-      workThreadListAndArchive: 200,
       botTaskDoneParticipants: 200,
       messageReadPagination: 500,
       messageSendAndCursor: 200,

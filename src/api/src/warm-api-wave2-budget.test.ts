@@ -552,42 +552,25 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(resBefore.status).toBe(200)
     const wavesBaseline = budgeted.counters.d1Waves
 
-    // Seed an unread completed work_thread and a waiting_input work_thread for alice using her existing machine m-1
-    const db = createDb(budgeted.d1)
-    const wtDone = await queries.communityWorkThread.createWorkThread(db, "alice", {
-      machineId: "m-1",
-      runtime: "claude",
-      title: "Wave budget done",
-    })
-    await queries.communityWorkThread.startWorkTurn(db, {
-      channelId: wtDone.channelId,
-      ownerUserId: "alice",
-      turnId: "t-w2-1",
-    })
-    await queries.communityWorkThread.completeWorkTurn(db, {
-      channelId: wtDone.channelId,
-      machineId: "m-1",
-      turnId: "t-w2-1",
-      status: "completed",
-      finalText: "Finished cleanly",
-      blocks: [{ kind: "text", text: "Finished cleanly" }],
-    })
-    const wtWait = await queries.communityWorkThread.createWorkThread(db, "alice", {
-      machineId: "m-1",
-      runtime: "claude",
-      title: "Wave budget waiting",
-    })
-    await queries.communityWorkThread.startWorkTurn(db, {
-      channelId: wtWait.channelId,
-      ownerUserId: "alice",
-      turnId: "t-w2-2",
-    })
-    await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
-      channelId: wtWait.channelId,
-      machineId: "m-1",
-      turnId: "t-w2-2",
-      waiting: true,
-    })
+    // Seed legacy unread completed and waiting_input work_thread rows directly in SQLite (queries retired in N4b)
+    const wtDoneId = "wt-w2-done"
+    const wtWaitId = "wt-w2-wait"
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
+       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z')`,
+    ).run(wtDoneId, "Wave budget done")
+    sqlite.prepare(
+      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
+       VALUES (?, 'alice', 'm-1', 'claude', 'idle', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:01.000Z')`,
+    ).run(wtDoneId)
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
+       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 0, 0, 0, '2026-06-01T00:00:00.000Z')`,
+    ).run(wtWaitId, "Wave budget waiting")
+    sqlite.prepare(
+      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
+       VALUES (?, 'alice', 'm-1', 'claude', 'waiting_input', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:02.000Z')`,
+    ).run(wtWaitId)
 
     budgeted.reset()
     const resAfter = await callApi("/api/community/users/me/attention?limit=50", {
@@ -600,8 +583,8 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       resources: { channels: Array<{ id: string; type: string }> }
     }
     expect(body.included.workThreads).toBeUndefined()
-    expect(body.scopes.some((s) => s.channelId === wtDone.channelId || s.channelId === wtWait.channelId)).toBe(false)
-    expect(body.resources.channels.some((c) => c.id === wtDone.channelId || c.id === wtWait.channelId)).toBe(false)
+    expect(body.scopes.some((s) => s.channelId === wtDoneId || s.channelId === wtWaitId)).toBe(false)
+    expect(body.resources.channels.some((c) => c.id === wtDoneId || c.id === wtWaitId)).toBe(false)
     expect(budgeted.counters.d1Waves).toBe(wavesBaseline)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
   })
@@ -981,30 +964,20 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     )
     expect(overflowNewRes.status).toBe(400)
 
-    // 6. Work thread (owner 200 <=4 waves/RPCs; foreign user 404 <=2 waves)
-    const db = createDb(budgeted.d1)
-    const wt = await queries.communityWorkThread.createWorkThread(db, "alice", {
-      machineId: "m-1",
-      runtime: "claude",
-      title: "Entry work thread",
-    })
-    await queries.communityWorkThread.startWorkTurn(db, {
-      channelId: wt.channelId,
-      ownerUserId: "alice",
-      turnId: "turn-entry-1",
-    })
-    await queries.communityWorkThread.completeWorkTurn(db, {
-      channelId: wt.channelId,
-      machineId: "m-1",
-      turnId: "turn-entry-1",
-      status: "completed",
-      finalText: "All checks green",
-      blocks: [{ kind: "text", text: "All checks green" }],
-    })
+    // 6. Legacy work_thread channel (both owner & foreign user fail closed 404 <=2 waves)
+    const wtEntryId = "wt-w2-entry"
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
+       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z')`,
+    ).run(wtEntryId, "Entry work thread")
+    sqlite.prepare(
+      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
+       VALUES (?, 'alice', 'm-1', 'claude', 'idle', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:01.000Z')`,
+    ).run(wtEntryId)
 
     budgeted.reset()
     const wtOwnerRes = await callApi(
-      `/api/community/channels/${wt.channelId}/messages?entry=1&window=tail`,
+      `/api/community/channels/${wtEntryId}/messages?entry=1&window=tail`,
       { headers: humanHeaders() },
     )
     expect(wtOwnerRes.status).toBe(404)
@@ -1012,7 +985,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
 
     budgeted.reset()
     const wtForeignRes = await callApi(
-      `/api/community/channels/${wt.channelId}/messages?entry=1&window=tail`,
+      `/api/community/channels/${wtEntryId}/messages?entry=1&window=tail`,
       { headers: humanHeaders("tok-outsider") },
     )
     expect(wtForeignRes.status).toBe(404)

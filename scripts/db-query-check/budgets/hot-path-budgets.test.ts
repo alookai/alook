@@ -64,10 +64,9 @@ describe("db-query-check hot-path budgets", () => {
       console.log("\n" + formatHotPathBudgetTable(report) + "\n")
     }
     assertHotPathBudgets(report)
-    expect(report.budgets).toHaveLength(21)
+    expect(report.budgets).toHaveLength(20)
     expect(report.budgets.some((budget) => budget.id === "attention.passive_unread_scaling" && budget.pass)).toBe(true)
     for (const id of [
-      "work_thread.list_and_archive",
       "bot_task.done_participants",
       "message.read_pagination",
       "message.send_and_cursor_clear",

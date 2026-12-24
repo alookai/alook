@@ -16,7 +16,6 @@ const m = vi.hoisted(() => ({
   getSessionWithUserByToken: vi.fn(),
   findActiveAgentRunnerKeyByBearer: vi.fn(),
   findActiveCredentialByBearer: vi.fn(),
-  getWorkThreadByChannelId: vi.fn(),
   getUserInternal: vi.fn(),
   getUsersByIds: vi.fn(),
   getBotBinding: vi.fn(),
@@ -67,7 +66,6 @@ vi.mock("@alook/shared/messaging-kernel", () =>
       getServer: m.getServer,
       resolveServerByNameForMember: m.resolveServerByNameForMember,
     },
-    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
   }),
 )
 vi.mock("@alook/shared/db", () =>
@@ -78,7 +76,6 @@ vi.mock("@alook/shared/db", () =>
       findActiveCredentialByBearer: m.findActiveCredentialByBearer,
       isBotOnline: m.isBotOnline,
     },
-    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
     user: { getUserInternal: m.getUserInternal, getUsersByIds: m.getUsersByIds },
     communityBot: { getBotBinding: m.getBotBinding, listBotsForOwner: m.listBotsForOwner },
     communityInvite: {

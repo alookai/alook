@@ -583,6 +583,11 @@ describe("markAllServerChannelsRead", () => {
         { channelId: "bc1", id: "bm2", at: "2026-09-07T02:00:00.000Z", seq: 2 },
         { channelId: "bc2", id: "bm3", at: "2026-09-07T03:00:00.000Z", seq: 5 },
       ]);
+      expect(await readStateQueries.getReadState(db, { userId: botId, channelId: "bc1" })).toMatchObject({
+        channelId: "bc1",
+        lastReadSeq: 2,
+      });
+      expect(await readStateQueries.getReadState(db, { userId: botId, channelId: "bc_missing" })).toBeNull();
     } finally {
       sqlite.close();
     }

@@ -44,9 +44,6 @@ const q = vi.hoisted(() => ({
   communityBot: {
     getBotBinding: vi.fn(),
   },
-  communityWorkThread: {
-    isActiveOwnerBot: vi.fn().mockResolvedValue(false),
-  },
   communityServer: {
     getServer: vi.fn(),
   },

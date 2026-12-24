@@ -8,7 +8,6 @@ import * as machine from "../../src/db/queries/community/machine"
 import * as marks from "../../src/db/queries/community/mark"
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member"
 import * as rail from "../../src/db/queries/community/server-rail"
-import * as workThread from "../../src/db/queries/community/work-thread"
 import * as users from "../../src/db/queries/user"
 import * as plans from "../../src/db/queries/product-plan"
 import * as billing from "../../src/db/queries/billing"
@@ -64,7 +63,6 @@ describe("database query plans on current migrations", () => {
       await dm.createOrGetDM(db, { userId1: "owner", userId2: botId })
       sqlite.prepare("UPDATE community_user_profile SET status_emoji=?,status_text=? WHERE user_id=?").run(BOT_ACTIVITY_PRESETS.starting.emoji, BOT_ACTIVITY_PRESETS.starting.text, botId)
       await machine.reconcileBotActivityFromRunningAgents(db, "machine", [])
-      await workThread.listRunningWorkThreadsForOwner(db, "owner")
       await users.searchUsersByName(db, "Own")
       expect(await users.searchUsersByName(db, "Owner", { discriminator: "9999" })).toHaveLength(1)
       expect(await users.searchUsersByName(db, "owner", { discriminator: "9999" })).toEqual([])

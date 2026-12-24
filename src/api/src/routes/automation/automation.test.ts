@@ -83,10 +83,6 @@ const q = vi.hoisted(() => ({
   communityAttachment: {
     listByMessageIds: vi.fn(),
   },
-  communityWorkThread: {
-    getWorkThreadByChannelId: vi.fn(),
-    isActiveOwnerBot: vi.fn(),
-  },
 }))
 
 vi.mock("../../services/db", () => makeMockDbServices())
@@ -780,10 +776,6 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       expect(res.status).toBe(400)
     }
 
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
-      channelId: "wt_abcd1",
-      ownerUserId: "u_owner",
-    })
     q.communityChannel.getChannel.mockResolvedValueOnce({
       id: "wt_abcd1",
       type: "work_thread",

@@ -23,9 +23,6 @@ const q = vi.hoisted(() => ({
     isBotOnline: vi.fn(),
     listMachinesForUser: vi.fn(),
   },
-  communityWorkThread: {
-    getWorkThreadByChannelId: vi.fn(),
-  },
   communityBot: {
     getBotBinding: vi.fn(),
     listBotsForOwner: vi.fn(),

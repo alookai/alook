@@ -21,9 +21,6 @@ const q = vi.hoisted(() => ({
     findActiveCredentialByBearer: vi.fn(),
     getMachineByIdForUser: vi.fn(),
   },
-  communityWorkThread: {
-    getWorkThreadByChannelId: vi.fn(),
-  },
   user: {
     getUserPublic: vi.fn(),
     getUserInternal: vi.fn(),

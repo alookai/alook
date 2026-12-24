@@ -996,21 +996,6 @@
     "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotServerIds:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/work-thread-channel.ts:listExistingWorkThreadChannelIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/work-thread.ts:enqueueWorkPrompt:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:3"
-  },
-  {
     "key": "src/shared/src/db/queries/native-oauth.ts:cancelAttempt:inArray:1"
   },
   {

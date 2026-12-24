@@ -3,11 +3,6 @@ import type { Database } from "../../../src/shared/src/db"
 import { batchEnrichChannelMessages } from "../../../src/shared/src/db/queries/community/batch-reads"
 import { listOwnerBotTaskData } from "../../../src/shared/src/db/queries/community/bot-task"
 import { createMessage, listMessages } from "../../../src/shared/src/db/queries/community/message"
-import {
-  listExpiredArchivedWorkThreads,
-  listInactiveWorkThreadsForAutoArchive,
-  listWorkThreadsForOwner,
-} from "../../../src/shared/src/db/queries/community/work-thread"
 import { advanceCursor } from "../../../src/shared/src/community/kernel"
 import type { HotPathPreset } from "./fixture"
 import {
@@ -31,64 +26,7 @@ export async function runExtraHotPathBudgets(ctx: {
   const { sqlite, db, preset, captured, setCapturing, budgets } = ctx
   const capture = <T>(fn: () => Promise<T>) => captureSql(captured, setCapturing, fn)
 
-  // 18. work_thread.list_and_archive (Workbench)
-  {
-    const failures: string[] = []
-    const insWtCh = sqlite.prepare(
-      `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, created_at)
-       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'owner_1', ?, '2026-06-01T00:00:00.000Z')`,
-    )
-    const insWtMem = sqlite.prepare(
-      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
-       VALUES (?, ?, 'owner_1', 'access', 'creator', '2026-06-01T00:00:00.000Z')`,
-    )
-    const insWtMeta = sqlite.prepare(
-      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, archived_at, created_at, updated_at)
-       VALUES (?, 'owner_1', 'machine_1', 'claude', 'idle', ?, '2026-06-01T00:00:00.000Z', ?)`,
-    )
-    const seedWorkThreads = (start: number, end: number) => {
-      sqlite.exec("BEGIN")
-      for (let i = start; i < end; i++) {
-        const id = `wt_act_${i}`
-        insWtCh.run(id, `Work ${i}`, 0)
-        insWtMem.run(`wt_cm_${i}`, id)
-        insWtMeta.run(id, null, `2026-06-01T00:00:${String(i).padStart(2, "0")}.000Z`)
-        const arcId = `wt_arc_${i}`
-        insWtCh.run(arcId, `Archived ${i}`, 1)
-        insWtMem.run(`wt_cm_a_${i}`, arcId)
-        insWtMeta.run(arcId, `2026-05-02T00:00:${String(i).padStart(2, "0")}.000Z`, "2026-05-01T00:00:00.000Z")
-      }
-      sqlite.exec("COMMIT")
-    }
-    const runWorkbenchProbe = () =>
-      Promise.all([
-        listWorkThreadsForOwner(db, "owner_1", { limit: 50 }),
-        listInactiveWorkThreadsForAutoArchive(db, "2026-06-01T12:00:00.000Z", 50),
-        listExpiredArchivedWorkThreads(db, "2026-06-01T00:00:00.000Z", 50),
-      ])
-
-    seedWorkThreads(0, 2)
-    const small = await capture(runWorkbenchProbe)
-    seedWorkThreads(2, 20)
-    const large = await capture(runWorkbenchProbe)
-    const [listed, inactive, expired] = large.result
-    const plans = large.queries.flatMap((q) => explainDetails(sqlite, q))
-    if (small.result[0].length !== 2 || listed.length !== 20) failures.push(`expected 2/20 active work threads, got ${small.result[0].length}/${listed.length}`)
-    if (small.result[1].length !== 2 || inactive.length !== 20) failures.push(`expected 2/20 inactive work threads, got ${small.result[1].length}/${inactive.length}`)
-    if (small.result[2].length !== 2 || expired.length !== 20) failures.push(`expected 2/20 expired archived work threads, got ${small.result[2].length}/${expired.length}`)
-    if (large.sqlCount > 3) failures.push(`expected <= 3 SQLs for workbench list+archive probes, got ${large.sqlCount}`)
-    assertConstantQueryScaling("work_thread.list_and_archive", { n: 2, sqlCount: small.sqlCount }, { n: 20, sqlCount: large.sqlCount }, failures)
-    if (plans.some((line) => /\bSCAN\s+work_thread_meta\b/.test(line))) {
-      failures.push(`unexpected full table SCAN on work_thread_meta: ${plans.join(" | ")}`)
-    }
-
-    const elapsed = await benchLoop(preset.iterations.workThreadListAndArchive, runWorkbenchProbe)
-    budgets.push(
-      recordMetric("work_thread.list_and_archive", preset.iterations.workThreadListAndArchive, large.sqlCount, 0, "idx_work_thread_meta_owner_state_activity + archived_at/auto_archive idx", elapsed, failures),
-    )
-  }
-
-  // 19. bot_task.done_participants
+  // 18. bot_task.done_participants
   {
     const failures: string[] = []
     sqlite.exec("BEGIN")

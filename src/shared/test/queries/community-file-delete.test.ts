@@ -72,4 +72,13 @@ describe("community file deletion with migrated SQLite", () => {
     expect(sqlite.prepare("SELECT message_count FROM community_channel WHERE id='source-channel'").get()).toEqual({ message_count: 1 });
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
+
+  it("deleteChannelWithMedia preserves legacy work_thread archived-before guard cleanup", async () => {
+    sqlite.prepare("INSERT INTO community_channel (id,server_id,name,type,creator_id,archived,created_at) VALUES ('wt-arc',NULL,'Legacy Work','work_thread','owner',1,?)").run(now);
+    sqlite.prepare("INSERT INTO work_thread_meta (channel_id,owner_user_id,runtime,status,archived_at,created_at,updated_at) VALUES ('wt-arc','owner','claude','idle','2026-09-01T00:00:00.000Z',?,?)").run(now, now);
+    expect(await deleteChannelWithMedia(db, { channelId: "wt-arc", serverId: null, requireWorkThreadArchivedBefore: "2026-08-01T00:00:00.000Z" })).toMatchObject({ deleted: false });
+    expect(await deleteChannelWithMedia(db, { channelId: "wt-arc", serverId: null, requireWorkThreadArchivedBefore: "2026-10-01T00:00:00.000Z" })).toMatchObject({ deleted: true });
+    expect(sqlite.prepare("SELECT id FROM community_channel WHERE id='wt-arc'").all()).toEqual([]);
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
 });

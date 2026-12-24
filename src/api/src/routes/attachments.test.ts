@@ -18,7 +18,6 @@ const m = vi.hoisted(() => ({
   getSessionWithUserByToken: vi.fn(),
   findActiveAgentRunnerKeyByBearer: vi.fn(),
   findActiveCredentialByBearer: vi.fn(),
-  getWorkThreadByChannelId: vi.fn(),
   getUserInternal: vi.fn(),
   getBotBinding: vi.fn(),
 }))
@@ -35,7 +34,6 @@ vi.mock("@alook/shared/db", () =>
       findActiveAgentRunnerKeyByBearer: m.findActiveAgentRunnerKeyByBearer,
       findActiveCredentialByBearer: m.findActiveCredentialByBearer,
     },
-    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
     user: { getUserInternal: m.getUserInternal },
     communityBot: { getBotBinding: m.getBotBinding },
   }),

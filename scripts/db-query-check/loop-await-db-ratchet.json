@@ -35,10 +35,6 @@
     "src/shared/src/db/queries/community/schedule.ts#claimDueEventOccurrences": 2,
     "src/shared/src/db/queries/community/thread.ts#listParticipantsForChannels": 1,
     "src/shared/src/db/queries/community/user-profile.ts#resolveHiddenBotIdsForViewer": 3,
-    "src/shared/src/db/queries/community/work-thread.ts#createWorkThread": 1,
-    "src/shared/src/db/queries/community/work-thread.ts#dequeueWorkPrompt": 1,
-    "src/shared/src/db/queries/community/work-thread.ts#enqueueWorkPrompt": 2,
-    "src/shared/src/db/queries/community/work-thread.ts#popAndStartQueuedWorkTurn": 2,
     "src/ws-do/src/ws-durable/machine-lifecycle.ts#handleMachineAlarm": 1,
     "src/ws-do/src/ws-durable/presence-typing.ts#sendPresenceSnapshot": 1
   }
