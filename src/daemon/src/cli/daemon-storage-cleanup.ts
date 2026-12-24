@@ -7,7 +7,6 @@ import {
   credentialFilePathByMachineId,
   daemonDirById,
   daemonsDir,
-  MACHINE_ID_PATTERN,
   probeRawPidLiveness,
   readPidFile,
   validateMachineId,
@@ -16,12 +15,6 @@ import {
 export const DEFAULT_STALE_DAEMON_LOG_TTL_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
 const RM_RETRY_OPTS = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
-const ROTATING_DAEMON_LOG_FILES = [
-  "fsm-trace.jsonl",
-  "fsm-trace.jsonl.1",
-  "daemon.log",
-  "daemon.log.1",
-] as const;
 const LOCK_AND_PID_FILES = ["daemon.pid", "daemon.launch.lock", "daemon.replace.lock"] as const;
 const RESERVED_MANAGED_BOT_DIRS = new Set([
   "daemons",
@@ -66,69 +59,6 @@ function hasLiveOwnerInDir(
     }
   }
   return false;
-}
-
-function maxEntryMtimeMs(dirPath: string): number | null {
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(dirPath);
-  } catch {
-    return null;
-  }
-  let maxMtime = -1;
-  for (const name of entries) {
-    const stat = lstatOrNull(path.join(dirPath, name));
-    if (!stat) return null;
-    if (stat.mtimeMs > maxMtime) maxMtime = stat.mtimeMs;
-  }
-  return maxMtime >= 0 ? maxMtime : null;
-}
-
-export function cleanupStaleDaemonLogs(opts: {
-  baseDir: string;
-  currentMachineId?: string;
-  now?: number;
-  retentionDays?: number;
-  isPidAlive?: (pid: number) => boolean;
-}): string[] {
-  const removed: string[] = [];
-  const root = daemonsDir(opts.baseDir);
-  if (!isRealDirectory(root)) return removed;
-
-  const days = opts.retentionDays !== undefined && Number.isFinite(opts.retentionDays) && opts.retentionDays >= 1
-    ? Math.floor(opts.retentionDays)
-    : DEFAULT_STALE_DAEMON_LOG_TTL_DAYS;
-  const cutoffMs = (opts.now ?? Date.now()) - days * MS_PER_DAY;
-  const checkAlive = opts.isPidAlive;
-  const currentLower = opts.currentMachineId?.toLowerCase();
-
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(root);
-  } catch {
-    return removed;
-  }
-
-  for (const entry of entries) {
-    if (entry.toLowerCase() === currentLower || !MACHINE_ID_PATTERN.test(entry)) continue;
-    const machineDir = path.join(root, entry);
-    if (!isRealDirectory(machineDir) || hasLiveOwnerInDir(machineDir, checkAlive)) continue;
-
-    const latestMtime = maxEntryMtimeMs(machineDir);
-    if (latestMtime === null || latestMtime >= cutoffMs) continue;
-
-    for (const fileName of ROTATING_DAEMON_LOG_FILES) {
-      const filePath = path.join(machineDir, fileName);
-      if (!lstatOrNull(filePath)?.isFile()) continue;
-      try {
-        fs.unlinkSync(filePath);
-        removed.push(filePath);
-      } catch {
-        /* ignore ENOENT/EPERM/EBUSY */
-      }
-    }
-  }
-  return removed;
 }
 
 const ROTATED_BACKUP_LOG_FILES = ["fsm-trace.jsonl.1", "daemon.log.1"] as const;
@@ -271,12 +201,4 @@ export function purgeDeletedMachineStorageDetailed(opts: {
     return { status: "partial_fail", failedCount };
   }
   return { status: "cleaned", failedCount: 0 };
-}
-
-export function purgeDeletedMachineStorage(opts: {
-  baseDir: string; machineId: string; deletedBotIds?: readonly string[];
-  isPidAlive?: (pid: number) => boolean; log?: Pick<Logger, "warn">;
-}): boolean {
-  const result = purgeDeletedMachineStorageDetailed(opts);
-  return result.status === "cleaned" || result.status === "partial_fail";
 }

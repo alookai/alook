@@ -6,15 +6,21 @@ import * as zlib from "node:zlib";
 import { execFile } from "node:child_process";
 import { parseReleaseVersion, releaseVersionGte } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { isValidExternalPid, probeRawPidLiveness, type ProcessLiveness } from "./daemon-state.js";
+import { DEFAULT_MANAGED_IDLE_TIMEOUT_MS, DEFAULT_MANAGED_TOTAL_TIMEOUT_MS, fetchManagedSlotBytes, resolveManagedProxyConfig } from "./managed-slot-http.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
 
 export const DAEMON_MINISIGN_PUBLIC_KEYS: readonly string[] = ["RWT8m33rlQbJLuXevzbPAf4wXnykOLORd9WOMEhyIQz6fVq7ebHx/a9W"];
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
-const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const SLOT_MAX_BYTES = 32 * 1024 * 1024;
 const SLOT_EXEC_ALLOWLIST = new Set(["dist/cli/index.js", "dist/assets/computer-driver/macos/alook-computer-macos"]);
 const REQUIRED_SLOT_FILES = ["package.json", "dist/cli/index.js", "dist/assets/quickjs/package.json"] as const;
 const WIN_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const MAX_TAR_META_BYTES = 4_096;
+const LOCK_STALE_DEAD_AGE_MS = 15_000;
+const LOCK_STALE_CORRUPT_AGE_MS = 20_000;
+const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
+export const DIR_RENAME_RETRY_DELAYS_MS: readonly number[] = [50, 100, 200, 350, 500, 750, 1_000];
 
 export interface ManagedCurrentPointer {
   schemaVersion: 1; nodeVersion?: string; currentSlot: string; previousSlot?: string;
@@ -26,8 +32,13 @@ interface SignedDaemonManifest {
 }
 export interface ManagedSlotCommitArgs {
   managedRoot: string; livePriorVersion: string; nextVersion: string;
-  minSecurityVersion: string; manifestTimestamp: number; publishedAt: string; dryRun?: boolean;
+  minSecurityVersion: string; manifestTimestamp: number; publishedAt: string;
 }
+export interface AcquireManagedLockOptions {
+  now?: () => number; staleAgeMs?: number; corruptAgeMs?: number; pollIntervalMs?: number;
+  probePidLiveness?: (pid: number) => ProcessLiveness; unlinkSync?: (p: string) => void; sleepFn?: (ms: number) => Promise<void>;
+}
+export interface StagedManagedSlot { stageDir: string; stagedHashes: Map<string, string> }
 
 export function resolveManagedRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const explicit = env.ALOOK_MANAGED_ROOT?.trim();
@@ -99,40 +110,6 @@ export function verifyMinisignBytes(
   if (expected?.minSecurityVersion && trusted.minSecurityVersion !== expected.minSecurityVersion) throw new Error("Minisign trusted min_security_version mismatch");
   return trusted;
 }
-function validateReleaseUrl(rawUrl: string, allowLocal: boolean, isRedirect = false): URL {
-  const u = new URL(rawUrl);
-  const host = u.hostname.toLowerCase();
-  if (u.username || u.password) throw new Error("release URL must not embed credentials");
-  if (allowLocal && u.protocol === "http:" && LOCAL_HOSTS.has(host)) return u;
-  if (u.protocol !== "https:") throw new Error(`release URL must use HTTPS: ${rawUrl}`);
-  if ((host === "releases.alook.ai" && u.pathname.startsWith("/daemon/")) || (host === "github.com" && u.pathname.startsWith("/alookai/alook/releases/download/daemon-v"))) return u;
-  if (isRedirect && (host === "release-assets.githubusercontent.com" || host === "objects.githubusercontent.com")) return u;
-  throw new Error(`release URL not allowlisted: ${rawUrl}`);
-}
-async function fetchBoundedBytes(initialUrl: string, maxBytes: number, allowLocal: boolean, fetchFn: typeof fetch, signal?: AbortSignal): Promise<Buffer> {
-  let current = validateReleaseUrl(initialUrl, allowLocal);
-  for (let hop = 0; hop <= 2; hop += 1) {
-    const r = await fetchFn(current.toString(), { redirect: "manual", signal });
-    if (r.status >= 300 && r.status < 400) {
-      await r.body?.cancel().catch(() => {});
-      const loc = hop < 2 ? r.headers.get("location") : null;
-      if (!loc) throw new Error(`invalid redirect fetching ${initialUrl}`);
-      current = validateReleaseUrl(new URL(loc, current).toString(), allowLocal, true);
-      continue;
-    }
-    if (!r.ok) throw new Error(`HTTP ${r.status} fetching ${current.toString()}`);
-    if (Number(r.headers.get("content-length") ?? "0") > maxBytes) throw new Error("download exceeds byte cap");
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of (r.body ? (r.body as AsyncIterable<Uint8Array>) : [new Uint8Array(await r.arrayBuffer())])) {
-      const buf = Buffer.from(chunk);
-      if ((total += buf.length) > maxBytes) throw new Error("download exceeds byte cap");
-      chunks.push(buf);
-    }
-    return Buffer.concat(chunks, total);
-  }
-  throw new Error("redirect loop exhausted");
-}
 function writeExclusiveFile(dest: string, data: Buffer | string, mode: number, sync = false): void {
   const fd = fs.openSync(dest, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0), mode);
   try {
@@ -156,8 +133,41 @@ function validateArchivePath(rawPath: string, isDir: boolean): string {
   }
   return segs.join("/");
 }
-const parseOctal = (buf: Buffer): number => parseInt(buf.toString("ascii").replace(/\0.*$/, "").trim() || "0", 8);
-export function extractManagedSlotTarGz(compressed: Buffer, managedRoot: string, version: string): string {
+function parseOctal(buf: Buffer): number {
+  const raw = buf.toString("ascii").replace(/\0.*$/, "").trim();
+  return /^[0-7]*$/.test(raw) ? (raw ? parseInt(raw, 8) : 0) : NaN;
+}
+function parsePaxExtendedHeader(data: Buffer): string | undefined {
+  if (data.length > MAX_TAR_META_BYTES) throw new Error("PAX extended header exceeds max size");
+  let paxPath: string | undefined;
+  for (let pos = 0; pos < data.length;) {
+    const sp = data.indexOf(0x20, pos);
+    const lenStr = sp > pos ? data.subarray(pos, sp).toString("ascii") : "";
+    const len = /^[1-9]\d*$/.test(lenStr) ? Number(lenStr) : NaN;
+    if (!Number.isSafeInteger(len) || len < 5 || pos + len > data.length || data[pos + len - 1] !== 0x0a) throw new Error("malformed PAX header framing");
+    const body = data.subarray(sp + 1, pos + len - 1);
+    const eq = body.includes(0) ? -1 : body.indexOf(0x3d);
+    if (eq <= 0) throw new Error("malformed PAX key/value");
+    const key = body.subarray(0, eq).toString("utf8");
+    const val = body.subarray(eq + 1).toString("utf8");
+    if (key === "linkpath" || key === "size") throw new Error(`forbidden PAX header key: ${key}`);
+    if (key === "path") {
+      if (paxPath !== undefined || !val) throw new Error("invalid or duplicate PAX path header");
+      paxPath = val;
+    }
+    pos += len;
+  }
+  return paxPath;
+}
+function parseGnuLongName(data: Buffer): string {
+  if (data.length > MAX_TAR_META_BYTES) throw new Error("GNU LongName header exceeds max size");
+  let end = data.length;
+  while (end > 0 && data[end - 1] === 0) end -= 1;
+  const trimmed = data.subarray(0, end);
+  if (trimmed.length === 0 || trimmed.includes(0)) throw new Error("invalid GNU LongName tar entry");
+  return trimmed.toString("utf8");
+}
+export function extractManagedSlotToStaging(compressed: Buffer, managedRoot: string, version: string): StagedManagedSlot {
   if (!parseReleaseVersion(version)) throw new Error(`invalid managed slot version: ${version}`);
   if (compressed.length > SLOT_MAX_BYTES) throw new Error("slot archive exceeds byte cap");
   const tarBuf = zlib.gunzipSync(compressed, { maxOutputLength: SLOT_MAX_BYTES });
@@ -170,7 +180,7 @@ export function extractManagedSlotTarGz(compressed: Buffer, managedRoot: string,
     const stagedHashes = new Map<string, string>();
     let entries = 0;
     let totalBytes = 0;
-    let paxPath: string | undefined;
+    let pendingPathOverride: string | undefined;
     for (let off = 0; off + 512 <= tarBuf.length;) {
       const hdr = tarBuf.subarray(off, off + 512);
       off += 512;
@@ -183,17 +193,17 @@ export function extractManagedSlotTarGz(compressed: Buffer, managedRoot: string,
       const data = tarBuf.subarray(off, off + size);
       off += Math.ceil(size / 512) * 512;
       const typeFlag = hdr[156] === 0 ? "0" : String.fromCharCode(hdr[156]!);
-      if (typeFlag === "x") {
-        paxPath = data.toString("utf8").match(/^\d+ path=([^\n]+)\n/m)?.[1];
+      if (++entries > 256) throw new Error("archive exceeded max entries");
+      if (typeFlag === "x" || typeFlag === "L") {
+        if (pendingPathOverride !== undefined) throw new Error("chained tar path override rejected");
+        pendingPathOverride = typeFlag === "x" ? parsePaxExtendedHeader(data) : parseGnuLongName(data);
         continue;
       }
-      if (typeFlag === "g") continue;
-      if (++entries > 256) throw new Error("archive exceeded max entries");
       if (typeFlag !== "0" && typeFlag !== "5") throw new Error(`forbidden tar entry type '${typeFlag}'`);
       const prefix = hdr.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
       const name = hdr.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
-      const rel = validateArchivePath(paxPath ?? (prefix ? `${prefix}/${name}` : name), typeFlag === "5");
-      paxPath = undefined;
+      const rel = validateArchivePath(pendingPathOverride ?? (prefix ? `${prefix}/${name}` : name), typeFlag === "5");
+      pendingPathOverride = undefined;
       if (!rel) continue;
       if (seen.has(rel.toLowerCase())) throw new Error(`duplicate archive path: ${rel}`);
       seen.add(rel.toLowerCase());
@@ -209,42 +219,179 @@ export function extractManagedSlotTarGz(compressed: Buffer, managedRoot: string,
       if (process.platform !== "win32") fs.chmodSync(dest, mode);
       stagedHashes.set(rel, crypto.createHash("sha256").update(data).digest("hex"));
     }
+    if (pendingPathOverride !== undefined) throw new Error("dangling tar path override at EOF");
     if (!hasRequiredSlotFiles(stageDir)) throw new Error("extracted slot missing required files");
-    const finalDir = path.join(slotsDir, version);
-    try {
-      fs.renameSync(stageDir, finalDir);
-      return finalDir;
-    } catch (renameErr) {
-      const intact = hasRequiredSlotFiles(finalDir) && [...stagedHashes].every(([rel, hash]) => {
-        const target = path.join(finalDir, rel);
-        return isRegularFile(target) && crypto.createHash("sha256").update(fs.readFileSync(target)).digest("hex") === hash;
-      });
-      if (intact) {
-        fs.rmSync(stageDir, { recursive: true, force: true });
-        return finalDir;
+    return { stageDir, stagedHashes };
+  } catch (err) {
+    safeRmStageDir(stageDir);
+    throw err;
+  }
+}
+function safeRmStageDir(dir: string): void {
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch { /* best-effort */ }
+}
+const isIntactSlot = (finalDir: string, stagedHashes: ReadonlyMap<string, string>): boolean =>
+  hasRequiredSlotFiles(finalDir) && [...stagedHashes].every(([rel, hash]) => {
+    const target = path.join(finalDir, rel);
+    return isRegularFile(target) && crypto.createHash("sha256").update(fs.readFileSync(target)).digest("hex") === hash;
+  });
+export async function publishStagedManagedSlot(options: {
+  managedRoot: string; version: string; stageDir: string; stagedHashes: ReadonlyMap<string, string>;
+  platform?: NodeJS.Platform; renameFn?: (src: string, dst: string) => void; sleepFn?: (ms: number) => Promise<void>;
+}): Promise<string> {
+  const { managedRoot, version, stageDir, stagedHashes, platform = process.platform, renameFn = fs.renameSync, sleepFn = (ms: number) => new Promise((r) => setTimeout(r, ms)) } = options;
+  const finalDir = path.join(managedRoot, "slots", version);
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try { renameFn(stageDir, finalDir); return finalDir; }
+      catch (renameErr) {
+        const code = (renameErr as NodeJS.ErrnoException | undefined)?.code;
+        if (platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY") && attempt < DIR_RENAME_RETRY_DELAYS_MS.length) {
+          await sleepFn(DIR_RENAME_RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        if (isIntactSlot(finalDir, stagedHashes)) { safeRmStageDir(stageDir); return finalDir; }
+        throw renameErr;
       }
-      throw renameErr;
     }
   } catch (err) {
-    fs.rmSync(stageDir, { recursive: true, force: true });
+    safeRmStageDir(stageDir);
     throw err;
+  }
+}
+export function extractManagedSlotTarGz(compressed: Buffer, managedRoot: string, version: string): string {
+  const { stageDir, stagedHashes } = extractManagedSlotToStaging(compressed, managedRoot, version);
+  const finalDir = path.join(managedRoot, "slots", version);
+  try {
+    fs.renameSync(stageDir, finalDir);
+    return finalDir;
+  } catch (renameErr) {
+    if (isIntactSlot(finalDir, stagedHashes)) { safeRmStageDir(stageDir); return finalDir; }
+    safeRmStageDir(stageDir);
+    throw renameErr;
   }
 }
 export function readManagedCurrentPointer(managedRoot: string): ManagedCurrentPointer | null {
   const filePath = path.join(managedRoot, "current.json");
-  if (!fs.existsSync(filePath)) return null;
-  const stat = fs.lstatSync(filePath);
+  let stat: fs.Stats;
+  try { stat = fs.lstatSync(filePath); }
+  catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null; throw err; }
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 65536) throw new Error("unsafe current.json");
   const p = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<ManagedCurrentPointer>;
-  if (p.schemaVersion !== 1 || typeof p.currentSlot !== "string" || !parseReleaseVersion(p.currentSlot) || typeof p.minSecurityVersion !== "string" || !parseReleaseVersion(p.minSecurityVersion) || typeof p.highestManifestTimestamp !== "number" || !Number.isFinite(p.highestManifestTimestamp)) throw new Error("invalid current.json");
+  if (
+    p.schemaVersion !== 1 || typeof p.currentSlot !== "string" || !parseReleaseVersion(p.currentSlot)
+    || typeof p.minSecurityVersion !== "string" || !parseReleaseVersion(p.minSecurityVersion)
+    || (p.previousSlot !== undefined && (typeof p.previousSlot !== "string" || !parseReleaseVersion(p.previousSlot)))
+    || (p.nodeVersion !== undefined && (typeof p.nodeVersion !== "string" || !parseReleaseVersion(p.nodeVersion)))
+    || typeof p.highestManifestTimestamp !== "number" || !Number.isSafeInteger(p.highestManifestTimestamp) || p.highestManifestTimestamp < 0
+    || typeof p.updatedAt !== "string" || p.updatedAt.trim().length === 0
+  ) throw new Error("invalid current.json");
   return p as ManagedCurrentPointer;
 }
-export async function acquireManagedCurrentLock(managedRoot: string, timeoutMs = 35_000): Promise<() => void> {
+function probeManagedLockPidLiveness(pid: number): ProcessLiveness {
+  const base = probeRawPidLiveness(pid);
+  if (base !== "alive" || process.platform !== "linux") return base;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const rp = stat.lastIndexOf(")");
+    if (rp !== -1 && stat.slice(rp + 1).trimStart().startsWith("Z")) return "dead";
+  } catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return "dead"; }
+  return base;
+}
+interface StaleLockObs { dev: number; ino: number; mtimeMs: number; rawBytes: Buffer }
+function parseLockRecord(rawBytes: Buffer): { pid: number; ownerToken: string; acquiredAt: string } | null {
+  try {
+    const r = JSON.parse(rawBytes.toString("utf8")) as Record<string, unknown>;
+    if (isValidExternalPid(r.pid) && typeof r.ownerToken === "string" && r.ownerToken && typeof r.acquiredAt === "string" && r.acquiredAt) {
+      return { pid: r.pid, ownerToken: r.ownerToken, acquiredAt: r.acquiredAt };
+    }
+  } catch { /* corrupt */ }
+  return null;
+}
+function inspectStaleLock(lockPath: string, nowMs: number, staleAgeMs: number, corruptAgeMs: number, probePid: (pid: number) => ProcessLiveness): StaleLockObs | null {
+  let stat: fs.Stats;
+  try { stat = fs.lstatSync(lockPath); }
+  catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null; throw err; }
+  if (stat.isSymbolicLink()) throw new Error(`symlink_rejected: ${lockPath}`);
+  if (!stat.isFile() || stat.size > 65536) return null;
+  let rawBytes: Buffer;
+  try { rawBytes = fs.readFileSync(lockPath); } catch { return null; }
+  const age = nowMs - stat.mtimeMs;
+  const rec = parseLockRecord(rawBytes);
+  if (rec) return probePid(rec.pid) === "dead" && age >= staleAgeMs ? { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs, rawBytes } : null;
+  return age >= corruptAgeMs ? { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs, rawBytes } : null;
+}
+const sameObs = (a: StaleLockObs | null, b: StaleLockObs | null): boolean =>
+  Boolean(a && b && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.rawBytes.equals(b.rawBytes));
+const isTransientWinLockErr = (err: unknown): boolean => {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EPERM" || code === "EACCES" || code === "EBUSY";
+};
+function releaseOwnedLock(lockPath: string, ownerToken: string): void {
+  try {
+    const st = fs.lstatSync(lockPath);
+    if (!st.isSymbolicLink() && st.isFile() && st.size <= 65536 && parseLockRecord(fs.readFileSync(lockPath))?.ownerToken === ownerToken) fs.unlinkSync(lockPath);
+  } catch { /* best-effort evict gate */ }
+}
+async function releaseOwnedLockWithRetry(
+  lockPath: string, ownerToken: string,
+  unlinkFn: (p: string) => void = fs.unlinkSync,
+  sleepFn: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    const st = lstatOrNull(lockPath);
+    if (!st || st.isSymbolicLink() || !st.isFile() || st.size > 65536 || parseLockRecord(fs.readFileSync(lockPath))?.ownerToken !== ownerToken) return;
+    try {
+      unlinkFn(lockPath);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") return;
+      if (isTransientWinLockErr(err) && attempt < 4) { await sleepFn(DIR_RENAME_RETRY_DELAYS_MS[attempt]!); continue; }
+      throw new Error(`failed releasing owned current.lock: ${code ?? String(err)}`);
+    }
+  }
+}
+function unlinkVerifiedStale(filePath: string, expected: StaleLockObs, inspect: (p: string) => StaleLockObs | null): boolean {
+  if (!sameObs(inspect(filePath), expected)) return false;
+  try { fs.unlinkSync(filePath); return true; }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return true;
+    if (isTransientWinLockErr(err)) return false;
+    throw err;
+  }
+}
+function tryEvictStaleNodeCurrentLock(managedRoot: string, lockPath: string, expected: StaleLockObs, nowMs: number, inspect: (p: string) => StaleLockObs | null): boolean {
+  const evictPath = path.join(managedRoot, ".current.node-evict.lock");
+  const evictOwner = crypto.randomBytes(16).toString("hex");
+  const tryOpen = () => {
+    try { writeExclusiveFile(evictPath, JSON.stringify({ pid: process.pid, ownerToken: evictOwner, acquiredAt: new Date(nowMs).toISOString() }), 0o600, true); return true; }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException | undefined)?.code === "EEXIST" || isTransientWinLockErr(err)) return false;
+      throw err;
+    }
+  };
+  let acquired = tryOpen();
+  if (!acquired) {
+    const staleEvict = inspect(evictPath);
+    if (staleEvict && unlinkVerifiedStale(evictPath, staleEvict, inspect)) acquired = tryOpen();
+  }
+  if (!acquired) return false;
+  try { return unlinkVerifiedStale(lockPath, expected, inspect); } finally { releaseOwnedLock(evictPath, evictOwner); }
+}
+export async function acquireManagedCurrentLock(managedRoot: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS, internalOpts: AcquireManagedLockOptions = {}): Promise<() => Promise<void>> {
   ensurePrivateDir(managedRoot);
   const lockPath = path.join(managedRoot, "current.lock");
+  const now = internalOpts.now ?? (() => Date.now());
+  const staleAgeMs = internalOpts.staleAgeMs ?? LOCK_STALE_DEAD_AGE_MS;
+  const corruptAgeMs = internalOpts.corruptAgeMs ?? LOCK_STALE_CORRUPT_AGE_MS;
+  const pollMs = internalOpts.pollIntervalMs ?? 25;
+  const probePid = internalOpts.probePidLiveness ?? probeManagedLockPidLiveness;
+  const inspect = (p: string) => inspectStaleLock(p, now(), staleAgeMs, corruptAgeMs, probePid);
   const ownerToken = crypto.randomBytes(16).toString("hex");
-  const payload = JSON.stringify({ pid: process.pid, ownerToken, acquiredAt: String(Math.floor(Date.now() / 1000)) });
-  const deadline = Date.now() + timeoutMs;
+  const payload = JSON.stringify({ pid: process.pid, ownerToken, acquiredAt: new Date(now()).toISOString() });
+  const deadline = now() + timeoutMs;
+  let prevObs: StaleLockObs | null = null;
   while (true) {
     const tmp = path.join(managedRoot, `.current.lock.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`);
     try {
@@ -255,97 +402,130 @@ export async function acquireManagedCurrentLock(managedRoot: string, timeoutMs =
     } catch (err) {
       fs.rmSync(tmp, { force: true });
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      if (Date.now() >= deadline) throw new Error("managed runtime current.lock is busy");
-      await new Promise((r) => setTimeout(r, 25));
+      const obs = inspect(lockPath);
+      if (obs && sameObs(obs, prevObs) && now() < deadline) {
+        const evicted = tryEvictStaleNodeCurrentLock(managedRoot, lockPath, obs, now(), inspect);
+        prevObs = null;
+        if (evicted && now() < deadline) continue;
+      } else prevObs = obs;
+      if (now() >= deadline) throw new Error("managed runtime current.lock is busy");
+      await new Promise((r) => setTimeout(r, pollMs));
     }
   }
-  return () => {
-    try {
-      if ((JSON.parse(fs.readFileSync(lockPath, "utf8")) as { ownerToken?: unknown }).ownerToken === ownerToken) fs.unlinkSync(lockPath);
-    } catch {
-      // already released
-    }
-  };
+  return () => releaseOwnedLockWithRetry(lockPath, ownerToken, internalOpts.unlinkSync, internalOpts.sleepFn);
 }
-export async function withManagedCurrentLock<T>(managedRoot: string, action: () => T | Promise<T>, timeoutMs = 35_000): Promise<T> {
-  const release = await acquireManagedCurrentLock(managedRoot, timeoutMs);
-  try {
-    return await action();
-  } finally {
-    release();
-  }
+export async function withManagedCurrentLock<T>(managedRoot: string, action: () => T | Promise<T>, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS, internalOpts?: AcquireManagedLockOptions): Promise<T> {
+  const release = await acquireManagedCurrentLock(managedRoot, timeoutMs, internalOpts);
+  try { return await action(); } finally { await release(); }
 }
-export function commitManagedSlotPointerUnlocked(args: ManagedSlotCommitArgs): { pointer: ManagedCurrentPointer; pointerChanged: boolean } {
+function commitManagedSlotPointerUnlocked(args: ManagedSlotCommitArgs): { pointer: ManagedCurrentPointer; pointerChanged: boolean } {
   const cur = readManagedCurrentPointer(args.managedRoot);
-  const minSec = cur && releaseVersionGte(cur.minSecurityVersion, args.minSecurityVersion) ? cur.minSecurityVersion : args.minSecurityVersion;
+  if (!cur || !cur.nodeVersion) throw new Error("managed runtime current.json missing or lacks nodeVersion");
+  if (!releaseVersionGte(args.minSecurityVersion, cur.minSecurityVersion)) throw new Error("minSecurityVersion downgrade rejected");
+  const minSec = args.minSecurityVersion;
   if (!releaseVersionGte(args.nextVersion, minSec)) throw new Error(`slot ${args.nextVersion} below minSecurityVersion ${minSec}`);
-  if (cur && args.manifestTimestamp < cur.highestManifestTimestamp) throw new Error("manifest timestamp downgrade rejected");
-  if (cur && !releaseVersionGte(args.nextVersion, cur.currentSlot)) throw new Error(`slot ${args.nextVersion} is not newer than currentSlot ${cur.currentSlot}`);
-  const pointerChanged = !cur || args.nextVersion !== cur.currentSlot;
+  if (args.manifestTimestamp < cur.highestManifestTimestamp) throw new Error("manifest timestamp downgrade rejected");
+  if (!releaseVersionGte(args.nextVersion, cur.currentSlot)) throw new Error(`slot ${args.nextVersion} is not newer than currentSlot ${cur.currentSlot}`);
+  const pointerChanged = args.nextVersion !== cur.currentSlot;
   if (!pointerChanged && !hasRequiredSlotFiles(path.join(args.managedRoot, "slots", args.nextVersion))) throw new Error(`catch-up slot ${args.nextVersion} is incomplete`);
   const prevCand = pointerChanged ? (args.livePriorVersion !== args.nextVersion ? args.livePriorVersion : undefined) : cur.previousSlot;
   const previousSlot = prevCand && parseReleaseVersion(prevCand) && releaseVersionGte(prevCand, minSec) ? prevCand : undefined;
-  const nextTs = Math.max(cur?.highestManifestTimestamp ?? 0, args.manifestTimestamp);
+  const nextTs = Math.max(cur.highestManifestTimestamp, args.manifestTimestamp);
   const needsWrite = pointerChanged || minSec !== cur.minSecurityVersion || nextTs > cur.highestManifestTimestamp || previousSlot !== cur.previousSlot;
   if (!needsWrite) return { pointer: cur, pointerChanged: false };
   const ptr: ManagedCurrentPointer = {
-    schemaVersion: 1, ...(cur?.nodeVersion ? { nodeVersion: cur.nodeVersion } : {}),
+    schemaVersion: 1, nodeVersion: cur.nodeVersion,
     currentSlot: pointerChanged ? args.nextVersion : cur.currentSlot, ...(previousSlot ? { previousSlot } : {}),
     minSecurityVersion: minSec, highestManifestTimestamp: nextTs, updatedAt: args.publishedAt,
   };
-  if (!args.dryRun) writePrivateJsonAtomic(path.join(args.managedRoot, "current.json"), ptr);
+  writePrivateJsonAtomic(path.join(args.managedRoot, "current.json"), ptr);
   return { pointer: ptr, pointerChanged };
 }
-export const commitManagedSlotPointer = (args: ManagedSlotCommitArgs) => withManagedCurrentLock(args.managedRoot, () => commitManagedSlotPointerUnlocked(args));
+export const commitManagedSlotPointer = (args: ManagedSlotCommitArgs, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS) => withManagedCurrentLock(args.managedRoot, () => commitManagedSlotPointerUnlocked(args), timeoutMs);
 export function assertManagedSlotRollbackAllowed(managedRoot: string, livePriorVersion: string): void {
   const cur = readManagedCurrentPointer(managedRoot);
-  if (!parseReleaseVersion(livePriorVersion) || (cur && !releaseVersionGte(livePriorVersion, cur.minSecurityVersion)) || !isRegularFile(managedSlotEntryPath(managedRoot, livePriorVersion))) throw new Error(`cannot roll back managed slot to ${livePriorVersion}`);
+  if (!cur || !cur.nodeVersion || !parseReleaseVersion(livePriorVersion) || !releaseVersionGte(livePriorVersion, cur.minSecurityVersion) || !isRegularFile(managedSlotEntryPath(managedRoot, livePriorVersion))) throw new Error(`cannot roll back managed slot to ${livePriorVersion}`);
 }
-export function rollbackManagedSlotPointerUnlocked(args: { managedRoot: string; failedVersion: string; livePriorVersion: string }): ManagedCurrentPointer | null {
+function rollbackManagedSlotPointerUnlocked(args: { managedRoot: string; failedVersion: string; livePriorVersion: string }): ManagedCurrentPointer | null {
   const cur = readManagedCurrentPointer(args.managedRoot);
-  if (!cur || cur.currentSlot !== args.failedVersion || args.livePriorVersion === args.failedVersion || !parseReleaseVersion(args.livePriorVersion) || !releaseVersionGte(args.livePriorVersion, cur.minSecurityVersion) || !isRegularFile(managedSlotEntryPath(args.managedRoot, args.livePriorVersion))) return null;
+  if (!cur || !cur.nodeVersion || cur.currentSlot !== args.failedVersion || args.livePriorVersion === args.failedVersion || !parseReleaseVersion(args.livePriorVersion) || !releaseVersionGte(args.livePriorVersion, cur.minSecurityVersion) || !isRegularFile(managedSlotEntryPath(args.managedRoot, args.livePriorVersion))) return null;
   const rolled: ManagedCurrentPointer = {
-    schemaVersion: 1, ...(cur.nodeVersion ? { nodeVersion: cur.nodeVersion } : {}), currentSlot: args.livePriorVersion,
+    schemaVersion: 1, nodeVersion: cur.nodeVersion, currentSlot: args.livePriorVersion,
     minSecurityVersion: cur.minSecurityVersion, highestManifestTimestamp: cur.highestManifestTimestamp, updatedAt: new Date().toISOString(),
   };
   writePrivateJsonAtomic(path.join(args.managedRoot, "current.json"), rolled);
   return rolled;
 }
-export const rollbackManagedSlotPointer = (args: { managedRoot: string; failedVersion: string; livePriorVersion: string }) => withManagedCurrentLock(args.managedRoot, () => rollbackManagedSlotPointerUnlocked(args));
+export const rollbackManagedSlotPointer = (args: { managedRoot: string; failedVersion: string; livePriorVersion: string }, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS) => withManagedCurrentLock(args.managedRoot, () => rollbackManagedSlotPointerUnlocked(args), timeoutMs);
 export async function prepareManagedSlotUpdate(options: {
-  managedRoot: string; runningVersion: string; env?: NodeJS.ProcessEnv; nodePath?: string;
-  fetchFn?: typeof fetch; publicKeys?: readonly string[]; signal?: AbortSignal; skipHealthCheck?: boolean;
+  managedRoot: string; runningVersion: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; nodePath?: string;
+  fetchFn?: typeof fetch; publicKeys?: readonly string[]; signal?: AbortSignal; timeoutMs?: number; idleTimeoutMs?: number;
+  detectProxy?: (platform: NodeJS.Platform, opts: { signal?: AbortSignal }) => Record<string, string> | Promise<Record<string, string>>;
+  skipHealthCheck?: boolean;
 }): Promise<{ status: "ready" | "not_newer"; nextVersion?: string; nextEntryPath?: string; minSecurityVersion?: string; manifestTimestamp?: number; publishedAt?: string; managedRoot: string }> {
-  const { managedRoot, runningVersion, env = process.env, fetchFn = fetch, publicKeys = DAEMON_MINISIGN_PUBLIC_KEYS, signal, nodePath, skipHealthCheck } = options;
-  const rawChan = env.ALOOK_RELEASE_CHANNEL?.trim().toLowerCase();
-  const channel: "stable" | "prerelease" = rawChan === "prerelease" || (rawChan !== "stable" && runningVersion.includes("-")) ? "prerelease" : "stable";
-  const baseUrl = (env.ALOOK_RELEASE_BASE_URL?.trim() || "https://releases.alook.ai").replace(/\/+$/, "");
-  const allowLocal = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(baseUrl);
-  const manifestFile = channel === "prerelease" ? "manifest-prerelease.json" : "manifest.json";
-  const manifestUrl = `${baseUrl}/daemon/${manifestFile}`;
-  const manifestBytes = await fetchBoundedBytes(manifestUrl, 256 * 1024, allowLocal, fetchFn, signal);
-  const sigText = (await fetchBoundedBytes(`${manifestUrl}.minisig`, 4096, allowLocal, fetchFn, signal)).toString("utf8");
+  const { managedRoot, runningVersion, env = process.env, platform = process.platform, fetchFn, publicKeys = DAEMON_MINISIGN_PUBLIC_KEYS, signal, nodePath, skipHealthCheck, detectProxy } = options;
   const cur = readManagedCurrentPointer(managedRoot);
-  const trusted = verifyMinisignBytes(manifestBytes, sigText, publicKeys, { file: manifestFile });
-  const manifest = JSON.parse(manifestBytes.toString("utf8")) as SignedDaemonManifest;
-  const { daemon } = manifest;
-  if (manifest.schemaVersion !== 1 || manifest.channel !== channel || !parseReleaseVersion(daemon.version) || !parseReleaseVersion(daemon.minSecurityVersion) || daemon.tag !== `daemon-v${daemon.version}` || !/^[0-9a-f]{64}$/.test(daemon.sha256) || !Number.isFinite(daemon.sizeBytes) || daemon.sizeBytes <= 0 || trusted.version !== daemon.version || trusted.minSecurityVersion !== daemon.minSecurityVersion || !releaseVersionGte(daemon.version, daemon.minSecurityVersion)) throw new Error("invalid daemon release manifest");
-  if (cur && trusted.timestamp < cur.highestManifestTimestamp) throw new Error("manifest timestamp downgrade rejected");
-  if (cur && !releaseVersionGte(daemon.version, cur.minSecurityVersion)) throw new Error("manifest violates minSecurityVersion floor");
-  if (daemon.version === runningVersion || !releaseVersionGte(daemon.version, runningVersion) || (cur && !releaseVersionGte(daemon.version, cur.currentSlot))) return { status: "not_newer", managedRoot };
-  const fetchOrFallback = (primary: string, fallback: string | undefined, cap: number) =>
-    fetchBoundedBytes(primary, cap, allowLocal, fetchFn, signal).catch((e) => fallback ? fetchBoundedBytes(fallback, cap, allowLocal, fetchFn, signal) : Promise.reject(e));
-  const tarballSigText = (await fetchOrFallback(daemon.sigUrl, daemon.fallbackSigUrl, 4096)).toString("utf8");
-  const tarballBytes = await fetchOrFallback(daemon.url, daemon.fallbackUrl, SLOT_MAX_BYTES);
-  if (crypto.createHash("sha256").update(tarballBytes).digest("hex") !== daemon.sha256) throw new Error("tarball SHA-256 mismatch");
-  verifyMinisignBytes(tarballBytes, tarballSigText, publicKeys, { file: `alook-daemon-${daemon.version}.tar.gz`, version: daemon.version });
-  const nextEntryPath = path.join(extractManagedSlotTarGz(tarballBytes, managedRoot, daemon.version), "dist", "cli", "index.js");
-  if (!skipHealthCheck) {
-    await new Promise<void>((resolve, reject) => execFile(
-      nodePath ?? process.execPath, ["--use-system-ca", nextEntryPath, "--version"],
-      { env: sanitizeChildEnv(process.env), timeout: 10_000, windowsHide: true },
-      (err, stdout) => err ? reject(err) : stdout.trim().replace(/^v/, "") === daemon.version ? resolve() : reject(new Error("staged slot version mismatch")),
-    ));
+  if (!cur || !cur.nodeVersion) throw new Error("managed runtime current.json missing or lacks nodeVersion");
+  const totalTimeoutMs = options.timeoutMs ?? DEFAULT_MANAGED_TOTAL_TIMEOUT_MS;
+  const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_MANAGED_IDLE_TIMEOUT_MS;
+  const totalDeadline = Date.now() + totalTimeoutMs;
+  const totalCtrl = new AbortController();
+  const onOuterAbort = () => totalCtrl.abort(signal?.reason);
+  if (signal?.aborted) onOuterAbort();
+  else signal?.addEventListener("abort", onOuterAbort, { once: true });
+  const totalTimer = setTimeout(() => totalCtrl.abort(Object.assign(new Error(`managed slot update timed out after ${totalTimeoutMs}ms`), { name: "TimeoutError", code: "ETIMEDOUT" })), Math.max(1, totalTimeoutMs));
+  totalTimer.unref?.();
+  try {
+    const remainingMs = () => Math.max(1, totalDeadline - Date.now());
+    const rawChan = env.ALOOK_RELEASE_CHANNEL?.trim().toLowerCase();
+    const channel: "stable" | "prerelease" = rawChan === "prerelease" || (rawChan !== "stable" && runningVersion.includes("-")) ? "prerelease" : "stable";
+    const baseUrl = (env.ALOOK_RELEASE_BASE_URL?.trim() || "https://releases.alook.ai").replace(/\/+$/, "");
+    const allowLocal = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(baseUrl);
+    const manifestFile = channel === "prerelease" ? "manifest-prerelease.json" : "manifest.json";
+    const manifestUrl = `${baseUrl}/daemon/${manifestFile}`;
+    const proxyConfig = fetchFn ? undefined : await resolveManagedProxyConfig({ env, platform, signal: totalCtrl.signal, detectProxy });
+    const fetchBytes = (url: string, maxBytes: number, budgetMs = remainingMs()) => fetchManagedSlotBytes({
+      initialUrl: url, maxBytes, allowLocal, fetchFn, proxyConfig, env, platform, signal: totalCtrl.signal, timeoutMs: Math.min(budgetMs, remainingMs()), idleTimeoutMs,
+    });
+    const manifestBytes = await fetchBytes(manifestUrl, 256 * 1024);
+    const sigText = (await fetchBytes(`${manifestUrl}.minisig`, 4096)).toString("utf8");
+    const trusted = verifyMinisignBytes(manifestBytes, sigText, publicKeys, { file: manifestFile });
+    const manifest = JSON.parse(manifestBytes.toString("utf8")) as SignedDaemonManifest;
+    const { daemon } = manifest;
+    if (
+      manifest.schemaVersion !== 1 || manifest.channel !== channel || !parseReleaseVersion(daemon.version) || !parseReleaseVersion(daemon.minSecurityVersion)
+      || daemon.tag !== `daemon-v${daemon.version}` || !/^[0-9a-f]{64}$/.test(daemon.sha256) || !Number.isSafeInteger(daemon.sizeBytes) || daemon.sizeBytes <= 0 || daemon.sizeBytes > SLOT_MAX_BYTES
+      || trusted.version !== daemon.version || trusted.minSecurityVersion !== daemon.minSecurityVersion || !releaseVersionGte(daemon.version, daemon.minSecurityVersion)
+    ) throw new Error("invalid daemon release manifest");
+    if (trusted.timestamp < cur.highestManifestTimestamp) throw new Error("manifest timestamp downgrade rejected");
+    if (!releaseVersionGte(daemon.minSecurityVersion, cur.minSecurityVersion)) throw new Error("minSecurityVersion downgrade rejected");
+    if (!releaseVersionGte(daemon.version, cur.minSecurityVersion)) throw new Error("manifest violates minSecurityVersion floor");
+    if (daemon.version === runningVersion || !releaseVersionGte(daemon.version, runningVersion) || !releaseVersionGte(daemon.version, cur.currentSlot)) return { status: "not_newer", managedRoot };
+    const fetchOrFallback = (primary: string, fallback: string | undefined, cap: number) =>
+      fetchBytes(primary, cap, fallback ? Math.max(1_000, Math.floor(remainingMs() / 2)) : remainingMs()).catch((e) =>
+        (!fallback || totalCtrl.signal.aborted || signal?.aborted) ? Promise.reject(e) : fetchBytes(fallback, cap, remainingMs()));
+    const tarballSigText = (await fetchOrFallback(daemon.sigUrl, daemon.fallbackSigUrl, 4096)).toString("utf8");
+    const tarballBytes = await fetchOrFallback(daemon.url, daemon.fallbackUrl, SLOT_MAX_BYTES);
+    if (tarballBytes.length !== daemon.sizeBytes) throw new Error("tarball size mismatch");
+    if (crypto.createHash("sha256").update(tarballBytes).digest("hex") !== daemon.sha256) throw new Error("tarball SHA-256 mismatch");
+    verifyMinisignBytes(tarballBytes, tarballSigText, publicKeys, { file: `alook-daemon-${daemon.version}.tar.gz`, version: daemon.version });
+    const staged = extractManagedSlotToStaging(tarballBytes, managedRoot, daemon.version);
+    try {
+      if (!skipHealthCheck) {
+        await new Promise<void>((resolve, reject) => execFile(
+          nodePath ?? process.execPath, ["--use-system-ca", path.join(staged.stageDir, "dist", "cli", "index.js"), "--version"],
+          { env: sanitizeChildEnv(env), timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true, signal: totalCtrl.signal },
+          (err, stdout) => err ? reject(err) : stdout.trim().replace(/^v/, "") === daemon.version ? resolve() : reject(new Error("staged slot version mismatch")),
+        ));
+      }
+      const publishedDir = await publishStagedManagedSlot({ managedRoot, version: daemon.version, stageDir: staged.stageDir, stagedHashes: staged.stagedHashes, platform });
+      return { status: "ready", nextVersion: daemon.version, nextEntryPath: path.join(publishedDir, "dist", "cli", "index.js"), minSecurityVersion: daemon.minSecurityVersion, manifestTimestamp: trusted.timestamp, publishedAt: manifest.publishedAt || new Date().toISOString(), managedRoot };
+    } catch (err) {
+      safeRmStageDir(staged.stageDir);
+      throw err;
+    }
+  } finally {
+    clearTimeout(totalTimer);
+    signal?.removeEventListener("abort", onOuterAbort);
   }
-  return { status: "ready", nextVersion: daemon.version, nextEntryPath, minSecurityVersion: daemon.minSecurityVersion, manifestTimestamp: trusted.timestamp, publishedAt: manifest.publishedAt || new Date().toISOString(), managedRoot };
 }

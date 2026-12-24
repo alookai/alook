@@ -5,10 +5,14 @@ import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  assertManagedSlotRollbackAllowed,
   commitManagedSlotPointer,
   DAEMON_MINISIGN_PUBLIC_KEYS,
+  DIR_RENAME_RETRY_DELAYS_MS,
   extractManagedSlotTarGz,
+  extractManagedSlotToStaging,
   prepareManagedSlotUpdate,
+  publishStagedManagedSlot,
   readManagedCurrentPointer,
   rollbackManagedSlotPointer,
   verifyMinisignBytes,
@@ -86,12 +90,28 @@ function buildTarGz(entries: Array<{ name: string; content?: string | Buffer; ty
   return zlib.gzipSync(Buffer.concat(blocks));
 }
 
-function buildValidSlotTarGz(version: string): Buffer {
+function buildValidSlotTarGz(version: string, scriptBody?: string): Buffer {
   return buildTarGz([
     { name: "package.json", content: JSON.stringify({ name: "@alook/daemon", version }) },
-    { name: "dist/cli/index.js", content: `console.log(${JSON.stringify(version)});\n` },
+    { name: "dist/cli/index.js", content: scriptBody ?? `console.log(${JSON.stringify(version)});\n` },
     { name: "dist/assets/quickjs/package.json", content: "{}" },
   ]);
+}
+
+function seedManagedCurrentJson(root: string, overrides: Record<string, unknown> = {}): void {
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "current.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      nodeVersion: "22.24.0",
+      currentSlot: "0.1.114",
+      minSecurityVersion: "0.1.110",
+      highestManifestTimestamp: 1766000000,
+      updatedAt: "2026-12-23T00:00:00Z",
+      ...overrides,
+    }),
+  );
 }
 
 afterEach(() => {
@@ -165,16 +185,95 @@ describe("managed-slot-update", () => {
     }
   });
 
-  it("never evicts an existing current.lock (returns busy) and enforces cross-daemon freshness on commit/rollback", async () => {
+  it("preserves fresh/live current.lock, recovers stale dead-PID/corrupt locks with ABA restore, and enforces cross-daemon freshness on commit/rollback", async () => {
     const root = makeTempDir("lock-rollback");
     const lockPath = path.join(root, "current.lock");
     const foreignLock = JSON.stringify({ pid: 999_999_999, ownerToken: "rust-owner", acquiredAt: "1700000000" });
     fs.writeFileSync(lockPath, foreignLock, { mode: 0o600 });
 
-    // Node must NEVER unlink or rename another process's current.lock; returns clean busy error.
+    // Fresh lock (< 15s) must NEVER be evicted even if PID is dead -> returns clean busy error.
     await expect(withManagedCurrentLock(root, () => "acquired", 80)).rejects.toThrow(/busy/);
     expect(fs.readFileSync(lockPath, "utf8")).toBe(foreignLock);
+
+    // Aged lock (>= 15s) with live or unknown (EPERM) PID must NEVER be evicted.
+    const agedSec = (Date.now() - 25_000) / 1000;
+    fs.utimesSync(lockPath, agedSec, agedSec);
+    await expect(withManagedCurrentLock(root, () => "acquired", 80, {
+      probePidLiveness: () => "alive",
+      pollIntervalMs: 10,
+    })).rejects.toThrow(/busy/);
+    await expect(withManagedCurrentLock(root, () => "acquired", 80, {
+      probePidLiveness: () => "unknown",
+      pollIntervalMs: 10,
+    })).rejects.toThrow(/busy/);
+    expect(fs.readFileSync(lockPath, "utf8")).toBe(foreignLock);
+
+    // Aged dead-PID lock (>= 15s) recovers cleanly after 2 stable polls without ever touching current.evict.lock.
+    let acquiredRecord: { acquiredAt?: string } | null = null;
+    const recovered = await withManagedCurrentLock(root, () => {
+      acquiredRecord = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { acquiredAt?: string };
+      return "recovered";
+    }, 500, {
+      probePidLiveness: () => "dead",
+      pollIntervalMs: 10,
+    });
+    expect(recovered).toBe("recovered");
+    expect(acquiredRecord!.acquiredAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(fs.existsSync(path.join(root, "current.lock"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "current.evict.lock"))).toBe(false);
+    expect(fs.existsSync(path.join(root, ".current.node-evict.lock"))).toBe(false);
+
+    // Corrupt lock < 20s is NOT evicted; corrupt lock >= 20s IS recovered.
+    fs.writeFileSync(lockPath, "{corrupt", { mode: 0o600 });
+    const corruptYoungSec = (Date.now() - 16_000) / 1000;
+    fs.utimesSync(lockPath, corruptYoungSec, corruptYoungSec);
+    await expect(withManagedCurrentLock(root, () => "acquired", 80, { pollIntervalMs: 10 })).rejects.toThrow(/busy/);
+    const corruptOldSec = (Date.now() - 25_000) / 1000;
+    fs.utimesSync(lockPath, corruptOldSec, corruptOldSec);
+    expect(await withManagedCurrentLock(root, () => "corrupt-recovered", 500, { pollIntervalMs: 10 })).toBe("corrupt-recovered");
+
+    // If a concurrent live writer replaces current.lock between polls (or while evict gate is held),
+    // Node's 2-poll (dev, ino, mtimeMs, bytes) check detects the replacement and NEVER unlinks the live lock!
+    fs.writeFileSync(lockPath, foreignLock, { mode: 0o600 });
+    fs.utimesSync(lockPath, agedSec, agedSec);
+    const liveRustPayload = JSON.stringify({ pid: process.pid, ownerToken: "live-rust-l2", acquiredAt: new Date().toISOString() });
+    let swappedOnce = false;
+    await expect(withManagedCurrentLock(root, () => "should-not-acquire", 120, {
+      probePidLiveness: (pid) => {
+        if (!swappedOnce && pid === 999_999_999) {
+          swappedOnce = true;
+          const freshTmp = path.join(root, ".race-l2");
+          fs.writeFileSync(freshTmp, liveRustPayload, { mode: 0o600 });
+          fs.renameSync(freshTmp, lockPath);
+          return "dead";
+        }
+        return pid === 999_999_999 ? "dead" : "alive";
+      },
+      pollIntervalMs: 10,
+    })).rejects.toThrow(/busy/);
+    expect(swappedOnce).toBe(true);
+    expect(fs.readFileSync(lockPath, "utf8")).toBe(liveRustPayload);
     fs.unlinkSync(lockPath);
+
+    // Transient Windows EPERM/EBUSY on releasing our own current.lock retries and succeeds; persistent EBUSY throws instead of leaving a stuck lock silently.
+    let releaseAttempts = 0;
+    const sleptRelease: number[] = [];
+    expect(await withManagedCurrentLock(root, () => "ok-release-retry", 500, {
+      sleepFn: async (ms) => { sleptRelease.push(ms); },
+      unlinkSync: (p) => {
+        releaseAttempts += 1;
+        if (releaseAttempts <= 2) throw Object.assign(new Error("EBUSY"), { code: releaseAttempts === 1 ? "EPERM" : "EBUSY" });
+        fs.unlinkSync(p);
+      },
+    })).toBe("ok-release-retry");
+    expect(sleptRelease).toEqual([50, 100]);
+    expect(fs.existsSync(lockPath)).toBe(false);
+
+    await expect(withManagedCurrentLock(root, () => "stuck", 500, {
+      sleepFn: async () => {},
+      unlinkSync: () => { throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); },
+    })).rejects.toThrow(/failed releasing owned current\.lock: EBUSY/);
+    if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
 
     const lockResult = await withManagedCurrentLock(root, () => "acquired");
     expect(lockResult).toBe("acquired");
@@ -244,6 +343,7 @@ describe("managed-slot-update", () => {
 
   it("runs prepareManagedSlotUpdate end-to-end and enforces timestamp downgrade rejection", async () => {
     const root = makeTempDir("e2e-update");
+    seedManagedCurrentJson(root, { currentSlot: "0.1.114", minSecurityVersion: "0.1.110", highestManifestTimestamp: 1766000000 });
     const kp = generateMinisignKeypair();
     const tarball = buildValidSlotTarGz("0.1.116");
     const sha256 = crypto.createHash("sha256").update(tarball).digest("hex");
@@ -296,7 +396,7 @@ describe("managed-slot-update", () => {
     expect(prepared.minSecurityVersion).toBe("0.1.112");
     expect(prepared.manifestTimestamp).toBe(1766000500);
     // prepareManagedSlotUpdate MUST NOT commit current.json before daemon replace owns replacement.
-    expect(readManagedCurrentPointer(root)).toBeNull();
+    expect(readManagedCurrentPointer(root)?.currentSlot).toBe("0.1.114");
 
     // Committing under current.lock advances currentSlot; a stale target cannot overwrite a newer currentSlot.
     const adv = await commitManagedSlotPointer({
@@ -366,6 +466,7 @@ describe("managed-slot-update", () => {
   it("routes managed-slot machine:update through signed slot replace without ever invoking npm", async () => {
     const baseDir = makeTempDir("self-update-base");
     const managedRoot = makeTempDir("self-update-root");
+    seedManagedCurrentJson(managedRoot, { currentSlot: "0.1.114", minSecurityVersion: "0.1.110", highestManifestTimestamp: 1766000000 });
     const machineId = "cm_managed01";
     const ownerToken = "tok-managed-1";
     const startedAt = new Date().toISOString();
@@ -467,6 +568,163 @@ describe("managed-slot-update", () => {
     expect(statuses).toEqual([{ phase: "started", code: "helper_started" }]);
     expect(redirectCancel).toHaveBeenCalledOnce();
     // current.json must NOT be mutated before daemon replace acquires ownership.
-    expect(readManagedCurrentPointer(managedRoot)).toBeNull();
+    expect(readManagedCurrentPointer(managedRoot)?.currentSlot).toBe("0.1.114");
+  });
+
+  it("probes --version inside staging before publishing, retries Windows Defender EPERM/EBUSY renames, and supports GNU LongName + strict PAX", async () => {
+    const root = makeTempDir("staging-probe-retry");
+    seedManagedCurrentJson(root, { currentSlot: "0.1.114" });
+    const kp = generateMinisignKeypair();
+
+    // 1. Failing --version probe inside staging/ MUST leave slots/<version> untouched and clean up staging/.
+    const badTarball = buildValidSlotTarGz("0.1.118", 'console.log("0.1.999");\n');
+    const badSha = crypto.createHash("sha256").update(badTarball).digest("hex");
+    const baseUrl = "http://127.0.0.1:45129";
+    const badManifestBuf = Buffer.from(JSON.stringify({
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2026-12-24T04:00:00Z",
+      daemon: {
+        version: "0.1.118",
+        minSecurityVersion: "0.1.112",
+        tag: "daemon-v0.1.118",
+        url: `${baseUrl}/daemon/alook-daemon-0.1.118.tar.gz`,
+        sigUrl: `${baseUrl}/daemon/alook-daemon-0.1.118.tar.gz.minisig`,
+        sha256: badSha,
+        sizeBytes: badTarball.length,
+      },
+    }));
+    const badManifestSig = signMinisign(badManifestBuf, kp, "timestamp:1766000700\tfile:manifest.json\tversion:0.1.118\tmin_security_version:0.1.112\thashed");
+    const badTarballSig = signMinisign(badTarball, kp, "timestamp:1766000700\tfile:alook-daemon-0.1.118.tar.gz\tversion:0.1.118\thashed");
+    const badFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/manifest.json")) return new Response(badManifestBuf, { status: 200 });
+      if (url.endsWith("/manifest.json.minisig")) return new Response(badManifestSig, { status: 200 });
+      if (url.endsWith(".tar.gz.minisig")) return new Response(badTarballSig, { status: 200 });
+      if (url.endsWith(".tar.gz")) return new Response(badTarball, { status: 200 });
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    await expect(prepareManagedSlotUpdate({
+      managedRoot: root,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: badFetch,
+      publicKeys: [kp.publicKeyB64],
+      skipHealthCheck: false,
+    })).rejects.toThrow(/staged slot version mismatch/);
+    expect(fs.existsSync(path.join(root, "slots", "0.1.118"))).toBe(false);
+    expect(fs.readdirSync(path.join(root, "staging"))).toEqual([]);
+
+    // 2. Windows Defender EPERM/EBUSY retry backoff matches Rust DIR_RENAME_RETRY_DELAYS_MS schedule.
+    const goodTarball = buildValidSlotTarGz("0.1.119");
+    const staged = extractManagedSlotToStaging(goodTarball, root, "0.1.119");
+    const slept: number[] = [];
+    let attempts = 0;
+    const published = await publishStagedManagedSlot({
+      managedRoot: root,
+      version: "0.1.119",
+      stageDir: staged.stageDir,
+      stagedHashes: staged.stagedHashes,
+      platform: "win32",
+      sleepFn: async (ms) => { slept.push(ms); },
+      renameFn: (src, dst) => {
+        attempts += 1;
+        if (attempts <= 3) {
+          throw Object.assign(new Error("EBUSY"), { code: attempts === 2 ? "EPERM" : "EBUSY" });
+        }
+        fs.renameSync(src, dst);
+      },
+    });
+    expect(published).toBe(path.join(root, "slots", "0.1.119"));
+    expect(slept).toEqual(DIR_RENAME_RETRY_DELAYS_MS.slice(0, 3));
+
+    // 3. GNU LongName ('L') & strict PAX ('x') succeed; invalid PAX/LongName/LongLink/'g' rejected.
+    const longRelPath = "dist/assets/quickjs/very-long-subpath-for-gnu-longname-entry-check-1234567890-abcdef.json";
+    const paxLine = `path=${longRelPath}\n`;
+    const paxRec = `${String(Buffer.byteLength(paxLine, "utf8") + String(Buffer.byteLength(paxLine, "utf8") + 2).length + 1)} ${paxLine}`;
+    const gnuTar = buildTarGz([
+      { name: "package.json", content: JSON.stringify({ name: "@alook/daemon", version: "0.1.120" }) },
+      { name: "dist/cli/index.js", content: 'console.log("0.1.120");\n' },
+      { name: "dist/assets/quickjs/package.json", content: "{}" },
+      { name: "././@LongLink", typeFlag: "L", content: `${longRelPath}\0` },
+      { name: "truncated", content: '{"ok":true}' },
+    ]);
+    const gnuDir = extractManagedSlotTarGz(gnuTar, root, "0.1.120");
+    expect(fs.readFileSync(path.join(gnuDir, longRelPath), "utf8")).toBe('{"ok":true}');
+
+    const paxTar = buildTarGz([
+      { name: "package.json", content: JSON.stringify({ name: "@alook/daemon", version: "0.1.121" }) },
+      { name: "dist/cli/index.js", content: 'console.log("0.1.121");\n' },
+      { name: "dist/assets/quickjs/package.json", content: "{}" },
+      { name: "PaxHeader", typeFlag: "x", content: paxRec },
+      { name: "placeholder", content: '{"pax":true}' },
+    ]);
+    const paxDir = extractManagedSlotTarGz(paxTar, root, "0.1.121");
+    expect(fs.readFileSync(path.join(paxDir, longRelPath), "utf8")).toBe('{"pax":true}');
+
+    // Reject embedded NUL in GNU 'L', GNU LongLink 'K', PAX 'g', PAX linkpath, malformed PAX framing, and dangling 'L'.
+    for (const badEntries of [
+      [{ name: "././@LongLink", typeFlag: "L", content: "dist/a\0b.js\0" }, { name: "x", content: "1" }],
+      [{ name: "././@LongLink", typeFlag: "K", content: "target\0" }, { name: "x", content: "1" }],
+      [{ name: "pax_global_header", typeFlag: "g", content: "12 path=a\n" }],
+      [{ name: "PaxHeader", typeFlag: "x", content: "17 linkpath=/etc\n" }, { name: "x", content: "1" }],
+      [{ name: "PaxHeader", typeFlag: "x", content: "999 path=a\n" }, { name: "x", content: "1" }],
+      [{ name: "././@LongLink", typeFlag: "L", content: "dist/dangling.js\0" }],
+    ]) {
+      expect(() => extractManagedSlotTarGz(buildTarGz(badEntries), root, "0.1.122")).toThrow();
+    }
+  });
+
+  it("strictly validates current.json (lstatSync symlink, fields, minSecurityVersion floor) and fails closed on cur === null or missing nodeVersion", async () => {
+    const root = makeTempDir("strict-pointer");
+    extractManagedSlotTarGz(buildValidSlotTarGz("0.1.114"), root, "0.1.114");
+
+    // Fail closed when current.json is missing.
+    expect(readManagedCurrentPointer(root)).toBeNull();
+    expect(() => assertManagedSlotRollbackAllowed(root, "0.1.114")).toThrow(/cannot roll back/);
+    await expect(commitManagedSlotPointer({
+      managedRoot: root, livePriorVersion: "0.1.114", nextVersion: "0.1.115",
+      minSecurityVersion: "0.1.110", manifestTimestamp: 1766000100, publishedAt: "2026-12-24T00:00:00Z",
+    })).rejects.toThrow(/missing or lacks nodeVersion/);
+
+    // Fail closed when current.json lacks nodeVersion.
+    seedManagedCurrentJson(root, { nodeVersion: undefined });
+    expect(() => assertManagedSlotRollbackAllowed(root, "0.1.114")).toThrow(/cannot roll back/);
+    await expect(commitManagedSlotPointer({
+      managedRoot: root, livePriorVersion: "0.1.114", nextVersion: "0.1.115",
+      minSecurityVersion: "0.1.110", manifestTimestamp: 1766000100, publishedAt: "2026-12-24T00:00:00Z",
+    })).rejects.toThrow(/missing or lacks nodeVersion/);
+
+    // Reject invalid previousSlot, nodeVersion, negative/float highestManifestTimestamp, empty updatedAt.
+    for (const badOverride of [
+      { previousSlot: "not-a-semver" },
+      { nodeVersion: "not-a-semver" },
+      { highestManifestTimestamp: -1 },
+      { highestManifestTimestamp: 1.5 },
+      { updatedAt: "   " },
+    ]) {
+      seedManagedCurrentJson(root, badOverride);
+      expect(() => readManagedCurrentPointer(root)).toThrow(/invalid current\.json/);
+    }
+
+    // Reject minSecurityVersion downgrade on commit.
+    seedManagedCurrentJson(root, { minSecurityVersion: "0.1.112" });
+    await expect(commitManagedSlotPointer({
+      managedRoot: root, livePriorVersion: "0.1.114", nextVersion: "0.1.115",
+      minSecurityVersion: "0.1.110", manifestTimestamp: 1766000100, publishedAt: "2026-12-24T00:00:00Z",
+    })).rejects.toThrow(/minSecurityVersion downgrade/);
+
+    // Reject symlink current.json on POSIX.
+    if (process.platform !== "win32") {
+      const external = path.join(makeTempDir("ext-ptr"), "external.json");
+      fs.writeFileSync(external, JSON.stringify({
+        schemaVersion: 1, nodeVersion: "22.24.0", currentSlot: "0.1.114",
+        minSecurityVersion: "0.1.110", highestManifestTimestamp: 1, updatedAt: "2026-12-24T00:00:00Z",
+      }));
+      fs.unlinkSync(path.join(root, "current.json"));
+      fs.symlinkSync(external, path.join(root, "current.json"));
+      expect(() => readManagedCurrentPointer(root)).toThrow(/unsafe current\.json/);
+    }
   });
 });

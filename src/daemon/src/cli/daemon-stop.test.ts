@@ -5,7 +5,7 @@ import * as path from "path";
 import { spawn } from "child_process";
 import { daemonStop } from "./daemon-start";
 import { acquireLaunchLock, probeRawPidLiveness, stopExactPid } from "./daemon-state";
-import { purgeDeletedMachineStorage } from "./daemon-storage-cleanup";
+import { purgeDeletedMachineStorageDetailed } from "./daemon-storage-cleanup";
 
 /**
  * daemonStop went from spinning (`while (Date.now() - start < 100) {}` busy
@@ -166,7 +166,7 @@ describe("daemonStop — event-loop friendly (no spin loop)", () => {
       await expect(daemonStop({ id, baseDir })).rejects.toThrow("refusing to stop");
       await expect(stopExactPid(4242)).rejects.toThrow("liveness is unknown");
       expect(() => acquireLaunchLock(baseDir, id, "tok_new")).toThrow("status unknown");
-      expect(purgeDeletedMachineStorage({ baseDir, machineId: id })).toBe(false);
+      expect(purgeDeletedMachineStorageDetailed({ baseDir, machineId: id }).status).toBe("skipped_live_or_unknown");
       expect(fs.existsSync(pidPath)).toBe(true);
       expect(fs.existsSync(credPath)).toBe(true);
     } finally {

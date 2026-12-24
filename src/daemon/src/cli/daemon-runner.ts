@@ -436,6 +436,9 @@ export async function runPreparedDaemon(
         log.error("daemon ownership release failed", safeDaemonError(error));
       } finally {
         if (options.kind === "auth_rejected" && options.authRejected) {
+          if (options.authRejected.reason === "machine_deleted") {
+            daemonLogSource.close();
+          }
           try {
             const outcome = handleAuthRejectedPostStop({
               baseDir: prepared.baseDir, machineId: prepared.machineId, machineKey: prepared.machineKey,
@@ -462,8 +465,8 @@ export async function runPreparedDaemon(
     log.error("unhandled rejection", safeDaemonError(reason));
     void shutdown(1, { kind: "crash" });
   });
-  process.once("SIGINT", () => { void shutdown(0, { kind: "replace" }); });
-  process.once("SIGTERM", () => { void shutdown(0, { kind: "replace" }); });
+  process.once("SIGINT", () => { void shutdown(0, { kind: "stop" }); });
+  process.once("SIGTERM", () => { void shutdown(0, { kind: "stop" }); });
   startupReceipt.writePhase("accepted", { logPath });
   opts.onAccepted?.();
 

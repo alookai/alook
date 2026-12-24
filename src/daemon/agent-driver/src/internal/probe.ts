@@ -640,6 +640,13 @@ export function assertSafeWindowsShellArgs(command: string, args: readonly strin
   }
 }
 
+function isNonNodeWrapperCmd(content: string, targets: readonly string[]): boolean {
+  if (/\bELECTRON_RUN_AS_NODE\b/i.test(content)) return true;
+  const hasJs = targets.some((t) => /\.(?:c?js|mjs)$/i.test(t));
+  const hasNonNodeExe = targets.some((t) => /\.exe$/i.test(t) && !/(?:^|[\\/])node\.exe$/i.test(t));
+  return hasJs && hasNonNodeExe;
+}
+
 function resolveWindowsShimDirectSpec(
   shimPath: string,
   args: string[],
@@ -648,8 +655,18 @@ function resolveWindowsShimDirectSpec(
 ): SpawnSpec | null {
   if (!needsWindowsShimShell(shimPath, platform)) return null;
   const existsFn = deps.existsSync ?? fs.existsSync;
-  const targets = extractWindowsShimTargets(shimPath, deps.readFileSync);
-  const jsTarget = targets.find((target) => /\.(?:c?js|mjs)$/i.test(target) && existsFn(target));
+  const readFn = deps.readFileSync ?? ((p: string, enc: "utf8") => fs.readFileSync(p, enc));
+  let content = "";
+  try {
+    content = readFn(shimPath, "utf8").slice(0, 4_096);
+  } catch {
+    return null;
+  }
+  const targets = extractWindowsShimTargets(shimPath, () => content);
+  if (isNonNodeWrapperCmd(content, targets)) return null;
+  const jsTarget = targets.find(
+    (target) => /\.(?:c?js|mjs)$/i.test(target) && /(?:^|\\)node_modules\\/i.test(target) && existsFn(target),
+  );
   if (jsTarget) {
     const siblingNode = path.win32.join(path.win32.dirname(shimPath), "node.exe");
     const pathNode = resolveCommandOnPath("node", deps);

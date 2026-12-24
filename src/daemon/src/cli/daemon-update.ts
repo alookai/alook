@@ -6,8 +6,8 @@ import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { readDaemonVersion } from "../version.js";
 import { resolveDaemonInstallSource } from "./daemon-install-source.js";
 import { daemonResume } from "./daemon-start.js";
-import { acquireDaemonReplacementLock, pidfilePathById, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, stopExactDaemonPid } from "./daemon-state.js";
-import { acquireManagedCurrentLock, assertManagedSlotRollbackAllowed, commitManagedSlotPointerUnlocked, managedSlotEntryPath, resolveManagedRoot, rollbackManagedSlotPointerUnlocked } from "./managed-slot-update.js";
+import { acquireDaemonReplacementLock, isValidExternalPid, pidfilePathById, probeRawPidLiveness, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, resolveWindowsTaskkillExe, stopExactDaemonPid } from "./daemon-state.js";
+import { assertManagedSlotRollbackAllowed, commitManagedSlotPointer, managedSlotEntryPath, readManagedCurrentPointer, resolveManagedRoot, rollbackManagedSlotPointer, withManagedCurrentLock } from "./managed-slot-update.js";
 import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, appendUpdateLog, envWithNodeDirOnPath, readIntent, removeIntentIfMatches, removeLastUpdateStatusMarker, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog, writeLastUpdateStatusMarker } from "./daemon-self-update.js";
 
 function currentPidTuple(baseDir: string, machineId: string): ReturnType<typeof readDaemonOwnership> {
@@ -20,6 +20,36 @@ function removeOldPidfileIfMatches(baseDir: string, intent: DaemonUpdateIntent):
   try { fs.unlinkSync(filePath); } catch {  }
 }
 
+function verifyIntentAndOwnership(baseDir: string, machineId: string, requestId: string, expected: DaemonUpdateIntent, stage: string): void {
+  const latestIntent = readIntent(baseDir, machineId);
+  if (
+    latestIntent.machineId !== machineId
+    || latestIntent.requestId !== requestId
+    || !sameDaemonOwnership(latestIntent, expected)
+  ) {
+    throw new Error(`daemon update intent changed ${stage}`);
+  }
+  if (!sameDaemonOwnership(currentPidTuple(baseDir, machineId), expected)) {
+    throw new Error(`daemon ownership changed ${stage}`);
+  }
+}
+
+function terminateRollbackChild(child: ReturnType<typeof spawn>, env: NodeJS.ProcessEnv, signal: "SIGTERM" | "SIGKILL"): void {
+  const fallbackKill = () => { try { child.kill("SIGKILL"); } catch { /* exited */ } };
+  if (process.platform === "win32" && isValidExternalPid(child.pid)) {
+    try {
+      const killer = spawn(resolveWindowsTaskkillExe(env), ["/PID", String(child.pid), "/T", "/F"], {
+        env: sanitizeChildEnv(env), shell: false, windowsHide: true, stdio: "ignore",
+      });
+      killer.once?.("error", fallbackKill);
+      killer.once?.("exit", (code) => { if (code !== 0) fallbackKill(); });
+      killer.unref?.();
+      return;
+    } catch { /* fallback below */ }
+  }
+  try { child.kill(signal); } catch { /* exited */ }
+}
+
 async function spawnRollbackResume(
   file: string, argv: string[], env: NodeJS.ProcessEnv, baseDir: string, machineId: string, timeoutMs = 25_000,
 ): Promise<void> {
@@ -30,23 +60,40 @@ async function spawnRollbackResume(
       let settled = false;
       let timedOut = false;
       let graceTimer: NodeJS.Timeout | undefined;
+      let drainTimer: NodeJS.Timeout | undefined;
       const finish = (err?: Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         clearTimeout(graceTimer);
+        clearTimeout(drainTimer);
         if (err) reject(err);
         else resolve();
       };
+      const waitForRollbackDeath = () => {
+        drainTimer = setTimeout(() => {
+          if (settled) return;
+          const pid = child.pid;
+          if (isValidExternalPid(pid) && probeRawPidLiveness(pid) !== "dead") {
+            finish(Object.assign(new Error("rollback resume timed out (rollback_child_still_alive)"), { code: "rollback_child_still_alive" }));
+          } else {
+            finish(new Error("rollback resume timed out"));
+          }
+        }, Math.min(1_000, Math.max(60, timeoutMs)));
+      };
       const timer = setTimeout(() => {
         timedOut = true;
-        try { child.kill(process.platform === "win32" ? "SIGKILL" : "SIGTERM"); } catch { /* exited */ }
+        terminateRollbackChild(child, env, process.platform === "win32" ? "SIGKILL" : "SIGTERM");
         graceTimer = setTimeout(() => {
-          try { child.kill("SIGKILL"); } catch { /* exited */ }
-          graceTimer = setTimeout(() => finish(new Error("rollback resume timed out")), Math.min(1_000, Math.max(60, timeoutMs)));
+          terminateRollbackChild(child, env, "SIGKILL");
+          waitForRollbackDeath();
         }, Math.min(2_000, Math.max(25, Math.floor(timeoutMs / 4))));
       }, timeoutMs);
-      child.once("error", finish);
+      child.on("error", (err) => {
+        if (child.pid === undefined) {
+          finish(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
       child.once("exit", (code, signal) => finish(
         timedOut ? new Error("rollback resume timed out") : code === 0 ? undefined : new Error(`rollback resume exited ${signal ?? code}`),
       ));
@@ -90,28 +137,40 @@ export async function daemonReplace(opts: {
   if (installSource === "managed-slot" && !managedRoot) throw new Error("managed runtime root unavailable for managed-slot replacement");
   const acquired = acquireDaemonReplacementLock({ baseDir, machineId: opts.id, requestId: opts.requestId });
   let oldStopped = false;
-  let releaseManagedLock: (() => void) | null = null;
+  let keepLockForLiveRollback = false;
   try {
-    if (!sameDaemonOwnership(currentPidTuple(baseDir, opts.id), intent)) {
-      throw new Error("daemon ownership changed after replacement lock");
-    }
+    verifyIntentAndOwnership(baseDir, opts.id, opts.requestId, intent, "after replacement lock");
     const managedCommitArgs = installSource === "managed-slot"
       ? { managedRoot: managedRoot!, livePriorVersion, nextVersion: currentVersion, minSecurityVersion: intent.minSecurityVersion ?? "", manifestTimestamp: intent.manifestTimestamp ?? NaN, publishedAt: intent.publishedAt || new Date().toISOString() }
       : null;
+    let pointerChanged = false;
     if (managedCommitArgs) {
       if (intent.targetVersion !== currentVersion || !parseReleaseVersion(managedCommitArgs.minSecurityVersion) || !Number.isFinite(managedCommitArgs.manifestTimestamp)) {
         throw new Error("managed-slot update intent missing verified commit metadata");
       }
-      releaseManagedLock = await acquireManagedCurrentLock(managedRoot!, opts.lockTimeoutMs);
-      commitManagedSlotPointerUnlocked({ ...managedCommitArgs, dryRun: true });
+      pointerChanged = (await commitManagedSlotPointer(managedCommitArgs, opts.lockTimeoutMs)).pointerChanged;
     }
-    appendUpdateLog(baseDir, opts.id, "replacement_started", { priorVersion: livePriorVersion, nextVersion: currentVersion, installSource });
-    await stopExactDaemonPid(intent.pid);
+    try {
+      verifyIntentAndOwnership(baseDir, opts.id, opts.requestId, intent, "before stopping daemon");
+      appendUpdateLog(baseDir, opts.id, "replacement_started", { priorVersion: livePriorVersion, nextVersion: currentVersion, installSource });
+      await stopExactDaemonPid(intent.pid);
+    } catch (stopError) {
+      if (managedCommitArgs && pointerChanged) {
+        try { await rollbackManagedSlotPointer({ managedRoot: managedRoot!, failedVersion: currentVersion, livePriorVersion }, opts.lockTimeoutMs); } catch { /* best-effort */ }
+      }
+      throw stopError;
+    }
     oldStopped = true;
     removeOldPidfileIfMatches(baseDir, intent);
-    let pointerChanged = false;
     try {
-      if (managedCommitArgs) pointerChanged = commitManagedSlotPointerUnlocked(managedCommitArgs).pointerChanged;
+      if (managedCommitArgs) {
+        await withManagedCurrentLock(managedRoot!, () => {
+          const cur = readManagedCurrentPointer(managedRoot!);
+          if (!cur || !releaseVersionGte(currentVersion, cur.minSecurityVersion)) {
+            throw new Error(`slot ${currentVersion} below current minSecurityVersion floor before resume`);
+          }
+        }, opts.lockTimeoutMs);
+      }
       await daemonResume({ id: opts.id, baseDir, requestId: opts.requestId });
       appendUpdateLog(baseDir, opts.id, "replacement_ready", { version: currentVersion });
     } catch (error) {
@@ -119,15 +178,23 @@ export async function daemonReplace(opts: {
       writeLastUpdateStatusMarker(baseDir, opts.id, { phase: "rolled_back", code: "rollback_ready", daemonVersion: livePriorVersion });
       try {
         if (installSource === "managed-slot") {
-          if (pointerChanged && !rollbackManagedSlotPointerUnlocked({ managedRoot: managedRoot!, failedVersion: currentVersion, livePriorVersion })) throw new Error(`cannot roll back managed slot from ${currentVersion} to ${livePriorVersion}`);
-          if (!pointerChanged) assertManagedSlotRollbackAllowed(managedRoot!, livePriorVersion);
+          if (pointerChanged) {
+            const rolled = await rollbackManagedSlotPointer({ managedRoot: managedRoot!, failedVersion: currentVersion, livePriorVersion }, opts.lockTimeoutMs);
+            if (!rolled) throw new Error(`cannot roll back managed slot from ${currentVersion} to ${livePriorVersion}`);
+          } else {
+            await withManagedCurrentLock(managedRoot!, () => assertManagedSlotRollbackAllowed(managedRoot!, livePriorVersion), opts.lockTimeoutMs);
+          }
         }
         const [rbFile, rbArgs, rbEnv] = installSource === "managed-slot"
           ? [process.execPath, ["--use-system-ca", managedSlotEntryPath(managedRoot!, livePriorVersion), "daemon", "resume", "--id", opts.id, "--base-dir", baseDir, "--request-id", opts.requestId], { ...process.env, ALOOK_INSTALL_SOURCE: "managed-slot", ALOOK_MANAGED_ROOT: managedRoot!, ALOOK_DAEMON_SLOT_ID: livePriorVersion }]
           : [npmLaunch!.file, [...npmLaunch!.prefixArgs, ...fixedNpmArgs({ packageSpec: packageSpec(baseDir, opts.id, livePriorVersion), command: "resume", machineId: opts.id, baseDir, requestId: opts.requestId })], envWithNodeDirOnPath(process.env, process.execPath, process.platform)];
         await spawnRollbackResume(rbFile, rbArgs, rbEnv, baseDir, opts.id, opts.rollbackTimeoutMs);
       } catch (rollbackError) {
-        removeLastUpdateStatusMarker(baseDir, opts.id);
+        if ((rollbackError as { code?: unknown } | undefined)?.code === "rollback_child_still_alive") {
+          keepLockForLiveRollback = true;
+        } else {
+          removeLastUpdateStatusMarker(baseDir, opts.id);
+        }
         throw rollbackError;
       }
       appendUpdateLog(baseDir, opts.id, "rollback_ready", { version: livePriorVersion });
@@ -136,8 +203,9 @@ export async function daemonReplace(opts: {
     appendUpdateLog(baseDir, opts.id, oldStopped ? "replacement_terminal_failure" : "replacement_aborted", { error });
     throw error;
   } finally {
-    releaseManagedLock?.();
-    removeIntentIfMatches(baseDir, opts.id, opts.requestId);
-    removeReplacementLockIfMatches(acquired.path, acquired.lock);
+    if (!keepLockForLiveRollback) {
+      removeIntentIfMatches(baseDir, opts.id, opts.requestId);
+      removeReplacementLockIfMatches(acquired.path, acquired.lock);
+    }
   }
 }
