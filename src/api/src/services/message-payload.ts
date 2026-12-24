@@ -148,17 +148,8 @@ async function hydrateDecisionCardRespondersByChannel(
   }
   const merged = new Map<string, string[]>()
   if (byChannel.size === 0) return merged
-  const entries = await Promise.all(
-    [...byChannel.entries()].map(async ([channelId, questionIds]) => {
-      const found = await queries.communityMessage.listReplierUserIdsByReplyTargets(
-        db,
-        channelId,
-        questionIds,
-      )
-      return { questionIds, found }
-    }),
-  )
-  for (const { questionIds, found } of entries) {
+  const found = await queries.communityMessage.listReplierUserIdsByReplyTargets(db, byChannel)
+  for (const questionIds of byChannel.values()) {
     for (const id of questionIds) {
       merged.set(id, found.get(id) ?? [])
     }

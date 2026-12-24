@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourceSchema } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourceSchema, DECISION_CARD_MESSAGE_TYPE } from "@alook/shared"
 import * as messagingKernel from "@alook/shared/messaging-kernel"
 import { queries, type Database } from "@alook/shared/db"
 import { applyBotAckCursors } from "./bot-inbox-ack"
@@ -294,5 +294,43 @@ describe("deterministic call-count regressions: bot inbox ack batching & memoize
     expect(res.applied).toEqual([])
     expect(res.failed).toHaveLength(2)
     expect(res.failed.every((item) => item.code === "transient_error")).toBe(true)
+  })
+
+  it("batches cross-channel decision card responder hydration into one listReplierUserIdsByReplyTargets call", async () => {
+    const fakeDb = { batch: vi.fn() } as unknown as Database
+    const repliersSpy = vi
+      .spyOn(queries.communityMessage, "listReplierUserIdsByReplyTargets")
+      .mockResolvedValue(new Map([["q_a", ["u_r1"]], ["q_b", ["u_r2", "u_author"]]]))
+    vi.spyOn(queries.communityInbox, "listDismissedQuestionMessageIdsForUser").mockResolvedValue(new Set())
+
+    const roots = [
+      { id: "q_a", channelId: "ch_a", type: DECISION_CARD_MESSAGE_TYPE, friendshipId: null },
+      { id: "q_b", channelId: "ch_b", type: DECISION_CARD_MESSAGE_TYPE, friendshipId: null },
+      { id: "q_c", channelId: "ch_c", type: DECISION_CARD_MESSAGE_TYPE, friendshipId: null },
+    ]
+    const context = await loadApiMessageContext(
+      fakeDb,
+      "u_viewer",
+      roots.map((r) => r.id),
+      async () => [],
+      {
+        skipEmpty: true,
+        rootMessages: roots,
+        prefetchedContext: { attachments: [], reactionsByMessage: {}, replyRows: [] },
+      },
+    )
+
+    expect(repliersSpy).toHaveBeenCalledTimes(1)
+    expect(repliersSpy).toHaveBeenCalledWith(
+      fakeDb,
+      new Map([
+        ["ch_a", ["q_a"]],
+        ["ch_b", ["q_b"]],
+        ["ch_c", ["q_c"]],
+      ]),
+    )
+    expect(context("ch_a").respondedUserIdsByMessageId?.get("q_a")).toEqual(["u_r1"])
+    expect(context("ch_b").respondedUserIdsByMessageId?.get("q_b")).toEqual(["u_r2", "u_author"])
+    expect(context("ch_c").respondedUserIdsByMessageId?.get("q_c")).toEqual([])
   })
 })

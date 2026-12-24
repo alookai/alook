@@ -17,10 +17,10 @@ import {
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { isUniqueConstraintError } from "../../../lib/db-errors";
 import type { Database } from "../..";
-import { runBatch } from "../../batch";
+import { runBatch, type BatchPlan, type BatchPlanResults } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { chunk, maxRowsPerInsert } from "../chunk";
-import { listChannelMemberUserIds } from "./channel";
+import { CHANNEL_COLUMNS, listChannelMemberUserIds, type CommunityChannelRow } from "./channel";
 
 export function generateGroupDmId(): string {
   const bytes = new Uint8Array(GROUP_DM_ID_LENGTH);
@@ -95,7 +95,7 @@ export async function createGroupDM(
         upsertParticipatingCursorsBuilder(db, id, allMemberIds),
       ] as any);
       if (Array.isArray(inserted) && inserted[0]) {
-        return inserted[0] as typeof communityChannel.$inferSelect;
+        return inserted[0] as CommunityChannelRow;
       }
     } catch (err) {
       if (isUniqueConstraintError(err) && attempt < 4) continue;
@@ -272,52 +272,41 @@ export async function listGroupDmChannelIdsForUser(
   return rows.map((r) => r.channelId);
 }
 
-async function hydrateGroupDmSummaries(
-  db: Database,
-  channels: Array<typeof communityChannel.$inferSelect>,
-  batchInput?: {
-    channelIds: readonly string[];
-    channelsQuery: BatchItem<"sqlite">;
-  },
-) {
-  const groupIds = batchInput ? batchInput.channelIds : channels.map((ch) => ch.id);
-  if (groupIds.length === 0) return [];
+type GroupDmChannelRow = CommunityChannelRow;
+type GroupDmMemberSummaryRow = {
+  memberRowId: string;
+  channelId: string;
+  addedAt: string;
+  userId: string;
+  name: string;
+  discriminator: string;
+  image: string | null;
+  avatarVersion: number;
+  isBot: boolean;
+  ownerUserId: string | null;
+  statusEmoji: string | null;
+  statusText: string | null;
+};
+type GroupDmSummary = {
+  id: string;
+  channel: GroupDmChannelRow;
+  memberCount: number;
+  memberPreviews: GroupDmMemberSummaryRow[];
+  lastMessageAt: string | null;
+  createdAt: string;
+};
+type GroupDmBatchInput = {
+  channelIds: readonly string[];
+  channelsQuery?: BatchItem<"sqlite"> & PromiseLike<GroupDmChannelRow[]>;
+};
 
-  const memberQuery = db
-    .select({
-      memberRowId: sql<string>`${communityChannelMember.id}`.as("member_row_id"),
-      channelId: communityChannelMember.channelId,
-      addedAt: communityChannelMember.addedAt,
-      userId: sql<string>`${user.id}`.as("user_id"),
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      isBot: user.isBot,
-      ownerUserId: user.ownerUserId,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
-    .from(communityChannelMember)
-    .crossJoin(user)
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        inArray(communityChannelMember.channelId, jsonTextSet(db, groupIds)),
-        eq(communityChannelMember.relation, "access"),
-        eq(user.id, communityChannelMember.userId),
-        isNull(user.deletedAt),
-      ),
-    );
-  const [resolvedChannels, memberRows] = batchInput
-    ? (await runBatch(db, [batchInput.channelsQuery, memberQuery])) as [
-        Array<typeof communityChannel.$inferSelect>,
-        Awaited<typeof memberQuery>,
-      ]
-    : [channels, await memberQuery];
+function foldGroupDmSummaries(
+  resolvedChannels: GroupDmChannelRow[],
+  memberRows: GroupDmMemberSummaryRow[],
+): GroupDmSummary[] {
   if (resolvedChannels.length === 0) return [];
 
-  const membersByGroup = new Map<string, typeof memberRows>();
+  const membersByGroup = new Map<string, GroupDmMemberSummaryRow[]>();
   for (const row of memberRows) {
     let bucket = membersByGroup.get(row.channelId);
     if (!bucket) {
@@ -352,31 +341,111 @@ async function hydrateGroupDmSummaries(
     });
 }
 
-export async function listGroupDmSummariesByChannelIds(
+function hydrateGroupDmSummaries(
+  db: Database,
+  channels: GroupDmChannelRow[],
+  batchInput: GroupDmBatchInput,
+  plan: BatchPlan,
+): (res: BatchPlanResults) => GroupDmSummary[];
+function hydrateGroupDmSummaries(
+  db: Database,
+  channels: GroupDmChannelRow[],
+  batchInput?: GroupDmBatchInput,
+): Promise<GroupDmSummary[]>;
+function hydrateGroupDmSummaries(
+  db: Database,
+  channels: GroupDmChannelRow[],
+  batchInput?: GroupDmBatchInput,
+  plan?: BatchPlan,
+): Promise<GroupDmSummary[]> | ((res: BatchPlanResults) => GroupDmSummary[]) {
+  const groupIds = batchInput ? batchInput.channelIds : channels.map((ch) => ch.id);
+  if (groupIds.length === 0) return plan ? () => [] : Promise.resolve([]);
+
+  const memberQuery = db
+    .select({
+      memberRowId: sql<string>`${communityChannelMember.id}`.as("member_row_id"),
+      channelId: communityChannelMember.channelId,
+      addedAt: communityChannelMember.addedAt,
+      userId: sql<string>`${user.id}`.as("user_id"),
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
+    })
+    .from(communityChannelMember)
+    .crossJoin(user)
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+    .where(
+      and(
+        inArray(communityChannelMember.channelId, jsonTextSet(db, groupIds)),
+        eq(communityChannelMember.relation, "access"),
+        eq(user.id, communityChannelMember.userId),
+        isNull(user.deletedAt),
+      ),
+    );
+  if (plan) {
+    const chSlot = batchInput?.channelsQuery ? plan.add(batchInput.channelsQuery) : null;
+    const memSlot = plan.add(memberQuery);
+    return (res) => foldGroupDmSummaries(chSlot ? res.get(chSlot) : channels, res.get(memSlot));
+  }
+  return (async () => {
+    const [resolvedChannels, memberRows] = batchInput?.channelsQuery
+      ? ((await runBatch(db, [batchInput.channelsQuery, memberQuery])) as [
+          GroupDmChannelRow[],
+          GroupDmMemberSummaryRow[],
+        ])
+      : [channels, await memberQuery];
+    return foldGroupDmSummaries(resolvedChannels, memberRows);
+  })();
+}
+
+export function listGroupDmSummariesByChannelIds(
   db: Database,
   channelIds: string[],
-) {
+  opts: { plan: BatchPlan; prefetchedChannels?: ReadonlyMap<string, CommunityChannelRow> },
+): (res: BatchPlanResults) => GroupDmSummary[];
+export function listGroupDmSummariesByChannelIds(
+  db: Database,
+  channelIds: string[],
+): Promise<GroupDmSummary[]>;
+export function listGroupDmSummariesByChannelIds(
+  db: Database,
+  channelIds: string[],
+  opts?: { plan?: BatchPlan; prefetchedChannels?: ReadonlyMap<string, CommunityChannelRow> },
+): Promise<GroupDmSummary[]> | ((res: BatchPlanResults) => GroupDmSummary[]) {
   const uniqueIds = [...new Set(channelIds)];
-  if (uniqueIds.length === 0) return [];
-  return hydrateGroupDmSummaries(db, [], {
-    channelIds: uniqueIds,
-    channelsQuery: db
-      .select()
-      .from(communityChannel)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
-          eq(communityChannel.type, "group_dm"),
-        ),
-      ),
-  });
+  if (uniqueIds.length === 0) return opts?.plan ? () => [] : Promise.resolve([]);
+  const prefetched = opts?.prefetchedChannels
+    ? uniqueIds.flatMap((id) => {
+        const ch = opts.prefetchedChannels!.get(id);
+        return ch && ch.type === "group_dm" ? [ch] : [];
+      })
+    : [];
+  const hasAllPrefetched = prefetched.length === uniqueIds.length;
+  const channelsQuery = hasAllPrefetched
+    ? undefined
+    : db
+        .select(CHANNEL_COLUMNS)
+        .from(communityChannel)
+        .where(
+          and(
+            inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
+            eq(communityChannel.type, "group_dm"),
+          ),
+        );
+  const input = { channelIds: uniqueIds, channelsQuery };
+  return opts?.plan
+    ? hydrateGroupDmSummaries(db, hasAllPrefetched ? prefetched : [], input, opts.plan)
+    : hydrateGroupDmSummaries(db, hasAllPrefetched ? prefetched : [], input);
 }
 
 export async function listGroupDMs(db: Database, userId: string) {
-  const channelRows = await db
-    .select({
-      channel: communityChannel,
-    })
+  const channels = await db
+    .select(CHANNEL_COLUMNS)
     .from(communityChannelMember)
     .crossJoin(communityChannel)
     .where(
@@ -387,9 +456,5 @@ export async function listGroupDMs(db: Database, userId: string) {
         eq(communityChannel.type, "group_dm"),
       ),
     );
-
-  const channels = channelRows
-    .map((r) => r.channel)
-    .filter((ch): ch is NonNullable<typeof ch> => ch !== null);
   return hydrateGroupDmSummaries(db, channels);
 }

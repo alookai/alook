@@ -84,6 +84,7 @@ vi.mock("../../src/db/queries/community/inbox-unread-helpers", async (importOrig
   let callIndex = 0
   return {
     ...actual,
+    buildChannelsByIdsQuery: (...args: unknown[]) => mocks.channelOwners(...args),
     addUnreadBucketSlots: (plan: any) => {
       const idx = callIndex++ % 4
       const fn = [mocks.channels, mocks.dms, mocks.groupDms, mocks.groupDmThreads][idx]!
@@ -98,10 +99,20 @@ vi.mock("../../src/db/queries/community/channel", () => ({
 }))
 vi.mock("../../src/db/queries/community/group-dm", () => ({
   listGroupDmChannelIdsForUser: (...args: unknown[]) => mocks.groupDmIds(...args),
-  listGroupDmSummariesByChannelIds: (...args: unknown[]) => mocks.groupDmSummaries(...args),
+  listGroupDmSummariesByChannelIds: (db: unknown, ids: unknown, opts?: { plan?: any }) => {
+    if (opts?.plan) {
+      const slot = opts.plan.add(Promise.resolve().then(() => mocks.groupDmSummaries(db, ids)))
+      return (res: any) => res.get(slot) ?? []
+    }
+    return mocks.groupDmSummaries(db, ids)
+  },
 }))
 vi.mock("../../src/db/queries/community/inbox", () => ({
-  buildThreadOpenersByChildIdsQuery: () => Promise.resolve([]),
+  addUnreadForumOpenersSlots: (plan: any, ...args: unknown[]) => {
+    const slot = plan.add(Promise.resolve().then(() => mocks.forumOpeners(...args)))
+    return (res: any) => res.get(slot) ?? []
+  },
+  buildThreadOpenersByChildIdsQuery: (...args: unknown[]) => mocks.threadOpeners(...args),
   mapThreadOpenerRows: (rows: unknown[]) => rows,
   listPendingQuestionMessages: (...args: unknown[]) => mocks.questions(...args),
   listUnreadForumOpeners: (...args: unknown[]) => mocks.forumOpeners(...args),
@@ -118,7 +129,7 @@ vi.mock("../../src/db/queries/community/mention", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/db/queries/community/mention")>()
   return {
     ...actual,
-    buildUnreadMentionsBatchQuery: (_db: unknown, _uid: string, fetchLimit: number) =>
+    buildUnreadMentionsBatchQuery: (_db: unknown, _uid: string, fetchLimit: number, extra?: unknown[]) =>
       Promise.resolve().then(async () => {
         const rows = (await mocks.mentions()) ?? []
         const scopes = (await mocks.mentionScopes()) ?? []
@@ -141,7 +152,7 @@ vi.mock("../../src/db/queries/community/mention", async (importOriginal) => {
           authorAvatarVersion: r.author.avatarVersion,
         }))
         // If explicit mentionScopes mock has extra/higher counts than raw rows, trigger truncated path so mentionScopes is consulted.
-        if (scopes.length > 0 && mapped.length < fetchLimit) {
+        if (!extra?.length && scopes.length > 0 && mapped.length < fetchLimit) {
           const pad = Array.from({ length: fetchLimit - mapped.length }, (_, i) => ({
             ...mapped[0],
             mentionId: `__pad_${i}`,
