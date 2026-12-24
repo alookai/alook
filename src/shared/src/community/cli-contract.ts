@@ -8,7 +8,8 @@ export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
 import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
 export * from "../contracts/machine-accounts-contract";
-import { UntrustedRuntimeConfigSchema, WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
+import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
+import { WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
 export * from "./work-threads";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
@@ -44,7 +45,6 @@ import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, Schedu
  *
  * IDs are **nanoid** strings (not UUIDs).
  */
-
 import { z } from "zod";
 import type { RuntimeConfig, RuntimeReasoningCatalog } from "../runtime-config";
 import { CHANNEL_TRAITS, type ChannelType, type StoredChannelType } from "../lib/community-roles";

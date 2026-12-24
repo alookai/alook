@@ -25,8 +25,7 @@ export type {
   RuntimeConfig,
 } from "@alook/shared/runtime-config";
 
-import { stripUntrustedRuntimeConfigOverrides } from "@alook/shared";
-import type { RuntimeConfig } from "@alook/shared/runtime-config";
+import { stripUntrustedRuntimeConfigOverrides, type RuntimeConfig } from "@alook/shared/runtime-config";
 import {
   toBuiltinBackendSelection,
   type BuiltinBackendSelection,

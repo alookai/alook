@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
-import * as path from "node:path";
+import { tmpdir } from "node:os";
 import type { BuiltinBackendId, BuiltinBackendSpecs } from "../contract.js";
 import type { AdapterLaunchContext, BackendAdapter, ProbeResult } from "./adapter.js";
 import type { SdkWorkerFactory } from "./sdk-worker-api.js";
@@ -49,13 +48,7 @@ export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAd
     const { spawnEnv, stateDir } = await prepareCliTransport(ctx);
     const fields = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
     const provider = ctx.config.runtimeConfig && "provider" in ctx.config.runtimeConfig ? ctx.config.runtimeConfig.provider : undefined;
-    const workThreadId = ctx.prepared.environmentLayers.platformProtected.ALOOK_WORK_THREAD_ID?.trim();
-    const safeThreadKey = workThreadId ? workThreadId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) : "";
-    const storageDir = ctx.instructionDelivery === "append_only"
-      ? (safeThreadKey
-          ? path.join(homedir(), ".alook", "work-thread-state", safeThreadKey)
-          : stateDir)
-      : undefined;
+    const storageDir = ctx.instructionDelivery === "append_only" ? stateDir : undefined;
     return new SdkWorkerLane(this.factory, {
       modulePath: installed.entry, cwd: ctx.workingDirectory, sessionId: ctx.config.sessionId,
       ...(storageDir ? { storageDir } : {}),

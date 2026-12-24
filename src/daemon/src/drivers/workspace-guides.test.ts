@@ -111,12 +111,12 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("into cloud channels or mark notes");
   });
 
-  it("documents /.work/<id> Workbench threads, leak guard, channel list --server .work, and notification opt-in in alook-doc.md", () => {
-    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("| /.work/<id> |");
-    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("| /.work/<id>#N |");
-    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("Workbench thread (`/.work/<id>`)");
-    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("setting notification --target /.work/<id> --level all");
-    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("channel list --server .work");
+  it("omits retired /.work/<id> Workbench thread refs and keeps private-ref leak guard in alook-doc.md", () => {
+    expect(ALOOK_DOC_GUIDE_CONTENT).not.toContain("| /.work/<id> |");
+    expect(ALOOK_DOC_GUIDE_CONTENT).not.toContain("| /.work/<id>#N |");
+    expect(ALOOK_DOC_GUIDE_CONTENT).not.toContain("Workbench");
+    expect(ALOOK_DOC_GUIDE_CONTENT).not.toContain("channel list --server .work");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("temporary group chat (`/.group/<id>`), `/.local/*`");
   });
 
   it("removes legacy alook-page.md only when it matches the previous managed content", () => {

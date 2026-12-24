@@ -298,11 +298,9 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
         const savedAgentEnv = {
           ALOOK_AGENT_ID: process.env.ALOOK_AGENT_ID,
           ALOOK_ID: process.env.ALOOK_ID,
-          ALOOK_WORK_THREAD_ID: process.env.ALOOK_WORK_THREAD_ID,
         };
         delete process.env.ALOOK_AGENT_ID;
         delete process.env.ALOOK_ID;
-        delete process.env.ALOOK_WORK_THREAD_ID;
         const largeReplyBody = "Detailed email reply paragraph for launch review. ".repeat(170).trim();
         expect(largeReplyBody.length).toBeGreaterThan(8_000);
         let extReplyEnv: CliEnvelope;

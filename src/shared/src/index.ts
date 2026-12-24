@@ -293,7 +293,14 @@ export type {
   ModeConfig,
   RuntimeConfig,
 } from "./runtime-config";
-export { RUNTIME_CONFIG_VERSION, makeRuntimeConfig } from "./runtime-config";
+export {
+  RUNTIME_CONFIG_VERSION,
+  MODEL_NAME_REGEX,
+  WORK_MODEL_REGEX,
+  makeRuntimeConfig,
+  stripUntrustedRuntimeConfigOverrides,
+} from "./runtime-config";
+export { UntrustedRuntimeConfigSchema } from "./community/runtime-config-schema";
 
 export type {
   RuntimeReasoningDescriptor,

@@ -165,7 +165,7 @@ describe("buildCliSystemPrompt", () => {
     expect(cloneRendered).toContain("message mark list");
     expect(cloneRendered).toContain(".context_timeline/");
     expect(cloneRendered).toContain("clone list");
-    expect(cloneRendered).toContain("/.work/<id>");
+    expect(cloneRendered).not.toContain("/.work/<id>");
     const cloneRedLinesIdx = cloneRendered.indexOf("`## Red Lines`");
     const cloneFactsIdx = cloneRendered.indexOf("`## Facts`");
     const cloneRulesIdx = cloneRendered.indexOf("`## Rules`");
@@ -176,11 +176,11 @@ describe("buildCliSystemPrompt", () => {
     expect(cloneExperiencesIdx).toBeGreaterThan(cloneRulesIdx);
   });
 
-  it("documents /.work/<id> Workbench threads, notification opt-in, and private-ref leak prevention in AGENTS.md", () => {
+  it("omits retired /.work/<id> Workbench threads and preserves private-ref leak prevention and beacon rules in AGENTS.md", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
-    expect(mainRendered).toContain("/.work/<id>");
-    expect(mainRendered).toContain("setting notification --target /.work/<id> --level all");
-    expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, `\/\.work\/<id>`, or `\/\.local\/\*` refs/);
+    expect(mainRendered).not.toContain("/.work/<id>");
+    expect(mainRendered).not.toContain("Workbench");
+    expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, or `\/\.local\/\*` refs/);
     // Keep AGENTS.md concise: beacon rules apply when a beacon is present (no verbose idle/steer explanations).
     expect(mainRendered).toContain("When an incoming message carries a 4-char beacon");
     expect(mainRendered).not.toContain("Messages arriving while idle");
@@ -205,13 +205,13 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("reserve **Alook Page** for living boards, Slides/shareable URLs, or Docs");
   });
 
-  it("surfaces parallel clone orchestration, owner-requested backend/model switching, cross-machine execution, and Workbench owner-proxy in Guides & capabilities without nudging multi-backend unprompted", () => {
+  it("surfaces parallel clone orchestration, owner-requested backend/model switching, and cross-machine execution in Guides & capabilities without nudging multi-backend unprompted", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("Parallel background work under one bot or owner-requested backend/model switch");
     expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE)");
-    expect(guidesSection).toContain("Hands-off Workbench thread supervision (act as owner proxy until done)");
+    expect(guidesSection).not.toContain("Workbench");
     expect(guidesSection).toContain("platform machine -h");
     expect(mainRendered).toContain("page preview|upload|asset|read|write|state|list|delete");
     expect(mainRendered).toContain("clone list|create|delete|recover");

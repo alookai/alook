@@ -131,8 +131,9 @@ export const WORK_THREAD_MAX_QUEUED_PROMPTS = 8;
 export const WORK_THREAD_MAX_SUBAGENTS = 8;
 export const WORK_THREAD_MAX_RETAINED_TURN_META = 64;
 
+import { WORK_MODEL_REGEX, stripUntrustedRuntimeConfigOverrides } from "../runtime-config";
+export { WORK_MODEL_REGEX, stripUntrustedRuntimeConfigOverrides };
 export const WORK_RUNTIME_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const WORK_MODEL_REGEX = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
 export const WORK_EFFORT_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 export const WORK_EXTERNAL_SESSION_ID_REGEX = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$/;
 
@@ -949,31 +950,4 @@ export function buildWorkThreadSystemPromptAppend(options?: {
   return [identityLine, ownerIdentityLine, cliGuideLine, inlineHtmlLine, proactiveLine].join("\n");
 }
 
-const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
-  "version",
-  "runtime",
-  "model",
-  "mode",
-  "reasoningEffort",
-  "runtimeConfigRevision",
-  "agentName",
-  "agentHandle",
-]);
-
-export function stripUntrustedRuntimeConfigOverrides(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.every((key) => ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key))) {
-    return value;
-  }
-  const sanitized: Record<string, unknown> = {};
-  for (const key of keys) {
-    if (ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key)) {
-      sanitized[key] = record[key];
-    }
-  }
-  return sanitized;
-}
-
-export const UntrustedRuntimeConfigSchema = z.unknown().transform(stripUntrustedRuntimeConfigOverrides);
+export { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";

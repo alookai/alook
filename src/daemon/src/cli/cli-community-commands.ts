@@ -415,9 +415,9 @@ export function registerCommunityCommands(program: Command): void {
   silentCommand(
     channel,
     "list",
-    "list recent active conversations (no flags), channels in one scope (`--server <handle|.dm|.group|.work>`), or active forum posts / side threads (`--channel <ref>`); each item includes `unread`, `last`, and `unrepliedMention`",
+    "list recent active conversations (no flags), channels in one scope (`--server <handle|.dm|.group>`), or active forum posts / side threads (`--channel <ref>`); each item includes `unread`, `last`, and `unrepliedMention`",
   )
-    .option("--server <handle>", "server name#discriminator handle (from `server list`), `.dm` for 1:1 DMs, `.group` for temporary group chats, or `.work` for Workbench threads")
+    .option("--server <handle>", "server name#discriminator handle (from `server list`), `.dm` for 1:1 DMs, or `.group` for temporary group chats")
     .option("--channel <ref>", "forum, text channel, or group chat ref to list non-archived posts or side threads (/#N); mutually exclusive with --server")
     .option("--limit <n>", "max items for global list or --channel list (default 30, max 100)")
     .addHelpText(
@@ -430,7 +430,6 @@ export function registerCommunityCommands(program: Command): void {
         '  alook channel list --server "demo#1234"',
         "  alook channel list --server .dm",
         "  alook channel list --server .group",
-        "  alook channel list --server .work",
         '  alook channel list --channel "/demo#1234/issues"',
       ].join("\n"),
     )
