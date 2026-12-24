@@ -62,4 +62,34 @@ describe("StepNumber", () => {
     expect(markers[3]).toHaveAttribute("data-state", "pending")
     expect(markers[3]).toHaveTextContent("4")
   })
+
+  it("survives browser-translation <font> wrapping when spinning toggles false -> true -> false", () => {
+    const view = render(<StepNumber step={2} state="active" spinning={false} />)
+    const marker = view.container.querySelector('[data-slot="step-number"]')!
+
+    const walker = document.createTreeWalker(marker, NodeFilter.SHOW_TEXT)
+    const textNode = walker.nextNode()
+    expect(textNode?.textContent).toBe("2")
+
+    // Simulate Chrome/Edge page translation wrapping the text node in nested <font> tags.
+    const outerFont = document.createElementNS("http://www.w3.org/1999/xhtml", "font")
+    const innerFont = document.createElementNS("http://www.w3.org/1999/xhtml", "font")
+    textNode!.parentNode!.replaceChild(outerFont, textNode!)
+    outerFont.appendChild(innerFont)
+    innerFont.appendChild(textNode!)
+
+    expect(() => {
+      view.rerender(<StepNumber step={2} state="active" spinning />)
+    }).not.toThrow()
+    expect(marker).toHaveAttribute("translate", "no")
+    expect(marker.querySelector('span[translate="no"]')).toHaveTextContent("2")
+    expect(marker.querySelector(".animate-spin")).not.toBeNull()
+    expect(marker).toHaveTextContent("2")
+
+    expect(() => {
+      view.rerender(<StepNumber step={2} state="active" spinning={false} />)
+    }).not.toThrow()
+    expect(marker.querySelector(".animate-spin")).toBeNull()
+    expect(marker).toHaveTextContent("2")
+  })
 })

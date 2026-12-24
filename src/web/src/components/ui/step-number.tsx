@@ -22,6 +22,7 @@ export function StepNumber({
     <span
       data-slot="step-number"
       data-state={state}
+      translate="no"
       className={cn(
         "relative grid size-6 shrink-0 place-items-center rounded-full text-xs font-medium",
         state === "done"
@@ -38,7 +39,7 @@ export function StepNumber({
       {state === "done" && showCheckWhenDone ? (
         <Check aria-hidden="true" className="size-3.5" />
       ) : (
-        step
+        <span translate="no">{step}</span>
       )}
     </span>
   )
