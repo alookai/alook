@@ -1,4 +1,5 @@
-import { and, eq, ne } from "drizzle-orm";
+import { aliasedTable, and, eq, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityChannel,
   communityChannelMember,
@@ -7,6 +8,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { jsonTextSet } from "../json-set";
 import {
   formatCanonicalRef,
   formatSeq,
@@ -49,13 +51,166 @@ export type ToAgentMessageOptions = {
 
 export type UnreadNoticeChannelHint = PrefetchedScopeChannel;
 
-async function getServerHandle(db: Database, serverId: string): Promise<string | null> {
-  const rows = await db
+export function unreadNoticeChannelKey(channelId: string, botUserId?: string): string {
+  return `${channelId}\u0000${botUserId ?? ""}`;
+}
+
+type JoinedNoticeChannelRow = {
+  id: string;
+  name: string | null;
+  type: string | null;
+  serverId: string | null;
+  parentChannelId: string | null;
+  parentMessageId: string | null;
+  parentId: string | null;
+  parentType: string | null;
+  parentName: string | null;
+  parentServerId: string | null;
+  rootSeq: number | null;
+  serverName: string | null;
+  serverDiscriminator: string | null;
+};
+
+function formatNonDmJoinedNoticeChannel(row: JoinedNoticeChannelRow): ChannelRef | null {
+  const storedType = (row.type ?? "text") as StoredChannelType;
+  if (storedType === "group_dm") {
+    return formatCanonicalRef({ type: "group_dm", groupId: row.id });
+  }
+  if (storedType === "work_thread") {
+    return formatCanonicalRef({ type: "work_thread", workThreadId: row.id });
+  }
+  if (row.parentChannelId && row.parentMessageId) {
+    if (!row.parentId || row.rootSeq === null) return null;
+    if (row.parentType === "group_dm") {
+      return formatCanonicalRef({ type: "thread", groupId: row.parentId, rootSeq: row.rootSeq });
+    }
+    if (!row.parentServerId || !row.serverName || !row.serverDiscriminator) return null;
+    return formatCanonicalRef({
+      type: "thread",
+      serverHandle: formatHandle(row.serverName, row.serverDiscriminator),
+      parentName: row.parentName ?? undefined,
+      rootSeq: row.rootSeq,
+    });
+  }
+  if (!row.serverId || !row.serverName || !row.serverDiscriminator) return null;
+  return formatCanonicalRef({
+    type: storedType,
+    serverHandle: formatHandle(row.serverName, row.serverDiscriminator),
+    name: row.name ?? undefined,
+  });
+}
+
+function queryJoinedNoticeChannels(db: Database, uniqueChannelIds: readonly string[]) {
+  const parentCh = aliasedTable(communityChannel, "notice_parent_ch");
+  const rootMsg = alias(communityMessage, "notice_root_msg");
+  const srv = alias(communityServer, "notice_srv");
+  const effectiveServerId = sql<string | null>`CASE
+    WHEN ${communityChannel.parentChannelId} IS NOT NULL AND ${communityChannel.parentMessageId} IS NOT NULL
+      THEN ${parentCh.serverId}
+    ELSE ${communityChannel.serverId}
+  END`;
+  return db
+    .select({
+      id: communityChannel.id,
+      name: communityChannel.name,
+      type: communityChannel.type,
+      serverId: communityChannel.serverId,
+      parentChannelId: communityChannel.parentChannelId,
+      parentMessageId: communityChannel.parentMessageId,
+      parentId: sql<string | null>`${parentCh.id}`.as("notice_parent_id"),
+      parentType: sql<string | null>`${parentCh.type}`.as("notice_parent_type"),
+      parentName: sql<string | null>`${parentCh.name}`.as("notice_parent_name"),
+      parentServerId: sql<string | null>`${parentCh.serverId}`.as("notice_parent_server_id"),
+      rootSeq: sql<number | null>`${rootMsg.seq}`.as("notice_root_seq"),
+      serverName: sql<string | null>`${srv.name}`.as("notice_srv_name"),
+      serverDiscriminator: sql<string | null>`${srv.discriminator}`.as("notice_srv_disc"),
+    })
+    .from(communityChannel)
+    .leftJoin(parentCh, eq(parentCh.id, communityChannel.parentChannelId))
+    .leftJoin(rootMsg, eq(rootMsg.id, communityChannel.parentMessageId))
+    .leftJoin(srv, eq(srv.id, effectiveServerId))
+    .where(
+      uniqueChannelIds.length === 1
+        ? eq(communityChannel.id, uniqueChannelIds[0]!)
+        : inArray(communityChannel.id, jsonTextSet(db, uniqueChannelIds)),
+    );
+}
+
+function queryDmAccessMembers(db: Database, channelIds: readonly string[]) {
+  return db
+    .select({
+      channelId: communityChannelMember.channelId,
+      userId: communityChannelMember.userId,
+      name: user.name,
+      discriminator: user.discriminator,
+    })
+    .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
+    .where(
+      and(
+        channelIds.length === 1
+          ? eq(communityChannelMember.channelId, channelIds[0]!)
+          : inArray(communityChannelMember.channelId, jsonTextSet(db, channelIds)),
+        eq(communityChannelMember.relation, "access"),
+      ),
+    );
+}
+
+function formatDmPeerRef(
+  members: ReadonlyArray<{ userId?: string; name: string; discriminator: string }> | undefined,
+  botUserId?: string,
+): ChannelRef | null {
+  if (!botUserId) return null;
+  const peer = members?.find((m) => m.userId !== botUserId);
+  return peer && peer.name && peer.discriminator
+    ? formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) })
+    : null;
+}
+
+async function resolveHintedNoticeChannel(
+  db: Database,
+  ch: UnreadNoticeChannelHint,
+  botUserId?: string,
+): Promise<ChannelRef | null> {
+  const storedType = (ch.type ?? "text") as StoredChannelType;
+  if (storedType === "group_dm") return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
+  if (storedType === "work_thread") return formatCanonicalRef({ type: "work_thread", workThreadId: ch.id });
+  if (storedType === "dm") {
+    return botUserId ? formatDmPeerRef(await queryDmAccessMembers(db, [ch.id]), botUserId) : null;
+  }
+  if (ch.parentChannelId && ch.parentMessageId) {
+    const rootMsg = alias(communityMessage, "notice_hint_root_msg");
+    const srv = alias(communityServer, "notice_hint_srv");
+    const [row] = await db
+      .select({
+        parentId: communityChannel.id,
+        parentType: communityChannel.type,
+        parentName: communityChannel.name,
+        parentServerId: communityChannel.serverId,
+        rootSeq: sql<number | null>`${rootMsg.seq}`.as("notice_hint_root_seq"),
+        serverName: sql<string | null>`${srv.name}`.as("notice_hint_srv_name"),
+        serverDiscriminator: sql<string | null>`${srv.discriminator}`.as("notice_hint_srv_disc"),
+      })
+      .from(communityChannel)
+      .leftJoin(rootMsg, eq(rootMsg.id, ch.parentMessageId))
+      .leftJoin(srv, eq(srv.id, communityChannel.serverId))
+      .where(eq(communityChannel.id, ch.parentChannelId))
+      .limit(1);
+    return row ? formatNonDmJoinedNoticeChannel({ ...ch, ...row }) : null;
+  }
+  if (!ch.serverId) return null;
+  const [srv] = await db
     .select({ name: communityServer.name, discriminator: communityServer.discriminator })
     .from(communityServer)
-    .where(eq(communityServer.id, serverId))
+    .where(eq(communityServer.id, ch.serverId))
     .limit(1);
-  return rows[0] ? formatHandle(rows[0].name, rows[0].discriminator) : null;
+  return srv
+    ? formatCanonicalRef({
+        type: storedType,
+        serverHandle: formatHandle(srv.name, srv.discriminator),
+        name: ch.name ?? undefined,
+      })
+    : null;
 }
 
 /**
@@ -69,83 +224,69 @@ export async function resolveUnreadNoticeChannel(
   scope: { channelId: string; channel?: UnreadNoticeChannelHint },
   botUserId?: string,
 ): Promise<ChannelRef | null> {
-  const ch = scope.channel && scope.channel.id === scope.channelId
-    ? scope.channel
-    : (await db
-        .select({
-          id: communityChannel.id,
-          name: communityChannel.name,
-          type: communityChannel.type,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-          parentMessageId: communityChannel.parentMessageId,
-        })
-        .from(communityChannel)
-        .where(eq(communityChannel.id, scope.channelId))
-        .limit(1))[0];
-  if (!ch) return null;
+  if (scope.channel && scope.channel.id === scope.channelId) {
+    return resolveHintedNoticeChannel(db, scope.channel, botUserId);
+  }
+  const resolved = await resolveUnreadNoticeChannelsBatch(db, [{ channelId: scope.channelId, botUserId }]);
+  return resolved.get(unreadNoticeChannelKey(scope.channelId, botUserId)) ?? null;
+}
 
-  const storedType = (ch.type ?? "text") as StoredChannelType;
+/**
+ * Batched 1..N strict ref resolver: resolves all non-DM channels
+ * (text/forum/thread/group_dm/work_thread) in 1 SQL query and all DM peers in
+ * at most 1 additional SQL query.
+ */
+export async function resolveUnreadNoticeChannelsBatch(
+  db: Database,
+  requests: ReadonlyArray<{ channelId: string; botUserId?: string }>,
+): Promise<Map<string, ChannelRef | null>> {
+  const result = new Map<string, ChannelRef | null>();
+  if (requests.length === 0) return result;
 
-  if (storedType === "dm") {
-    if (!botUserId) return null;
-    const peerRows = await db
-      .select({ name: user.name, discriminator: user.discriminator })
-      .from(communityChannelMember)
-      .innerJoin(user, eq(user.id, communityChannelMember.userId))
-      .where(
-        and(
-          eq(communityChannelMember.channelId, ch.id),
-          eq(communityChannelMember.relation, "access"),
-          ne(communityChannelMember.userId, botUserId),
-        ),
-      )
-      .limit(1);
-    const peer = peerRows[0];
-    if (!peer) return null;
-    return formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) });
+  const uniqueRequests = new Map<string, { channelId: string; botUserId?: string }>();
+  for (const req of requests) {
+    uniqueRequests.set(unreadNoticeChannelKey(req.channelId, req.botUserId), req);
   }
 
-  if (storedType === "group_dm") {
-    return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
-  }
+  const uniqueChannelIds = [...new Set([...uniqueRequests.values()].map((r) => r.channelId))];
+  const rows = await queryJoinedNoticeChannels(db, uniqueChannelIds);
 
-  if (storedType === "work_thread") {
-    return formatCanonicalRef({ type: "work_thread", workThreadId: ch.id });
-  }
-
-  if (ch.parentChannelId && ch.parentMessageId) {
-    const [parentRows, rootRows, prefetchedServerHandle] = await Promise.all([
-      db
-        .select({ id: communityChannel.id, type: communityChannel.type, name: communityChannel.name, serverId: communityChannel.serverId })
-        .from(communityChannel)
-        .where(eq(communityChannel.id, ch.parentChannelId))
-        .limit(1),
-      db
-        .select({ seq: communityMessage.seq })
-        .from(communityMessage)
-        .where(eq(communityMessage.id, ch.parentMessageId))
-        .limit(1),
-      ch.serverId ? getServerHandle(db, ch.serverId) : Promise.resolve(null),
-    ]);
-    const parent = parentRows[0];
-    const root = rootRows[0];
-    if (!parent || !root) return null;
-    if (parent.type === "group_dm") {
-      return formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq: root.seq });
+  const nonDmRefByChannel = new Map<string, ChannelRef | null>();
+  const dmChannelIdSet = new Set<string>();
+  for (const row of rows) {
+    if ((row.type ?? "text") === "dm") {
+      dmChannelIdSet.add(row.id);
+    } else {
+      nonDmRefByChannel.set(row.id, formatNonDmJoinedNoticeChannel(row));
     }
-    if (!parent.serverId) return null;
-    const serverHandle = parent.serverId === ch.serverId
-      ? prefetchedServerHandle
-      : await getServerHandle(db, parent.serverId);
-    if (!serverHandle) return null;
-    return formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name, rootSeq: root.seq });
   }
 
-  if (!ch.serverId) return null;
-  const serverHandle = await getServerHandle(db, ch.serverId);
-  if (!serverHandle) return null;
-  return formatCanonicalRef({ type: storedType, serverHandle, name: ch.name ?? undefined });
+  const dmIdsToQuery = [
+    ...new Set(
+      [...uniqueRequests.values()]
+        .filter((req) => req.botUserId && dmChannelIdSet.has(req.channelId))
+        .map((req) => req.channelId),
+    ),
+  ];
+  const dmMembersByChannel = new Map<string, Array<{ userId: string; name: string; discriminator: string }>>();
+  if (dmIdsToQuery.length > 0) {
+    for (const row of await queryDmAccessMembers(db, dmIdsToQuery)) {
+      const list = dmMembersByChannel.get(row.channelId);
+      if (list) list.push(row);
+      else dmMembersByChannel.set(row.channelId, [row]);
+    }
+  }
+
+  for (const [key, req] of uniqueRequests) {
+    result.set(
+      key,
+      dmChannelIdSet.has(req.channelId)
+        ? formatDmPeerRef(dmMembersByChannel.get(req.channelId), req.botUserId)
+        : (nonDmRefByChannel.get(req.channelId) ?? null),
+    );
+  }
+
+  return result;
 }
 
 export function formatAgentSender(

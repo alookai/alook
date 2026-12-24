@@ -48,7 +48,11 @@ const mockCommAccess = vi.fn()
 const mockSurfaceAccess = vi.fn()
 vi.mock("@alook/shared/community-permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockSurfaceAccess(...args),
+  requireMessageSurfaceAccessBatch: async (db: unknown, ids: readonly string[], uid: string) =>
+    new Map(await Promise.all(ids.map(async (id) => [id, await mockSurfaceAccess(db, id, uid)] as const))),
   requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mockCommAccess(...args),
+  requireMessageSurfaceCommunicationAccessBatch: async (db: unknown, ids: readonly string[], uid: string) =>
+    new Map(await Promise.all(ids.map(async (id) => [id, await mockCommAccess(db, id, uid)] as const))),
 }))
 
 const q = vi.hoisted(() => ({
@@ -60,6 +64,7 @@ const q = vi.hoisted(() => ({
   },
   communityMembersResolver: {
     resolveChannelContentRecipientUserIds: vi.fn(),
+    resolveChannelsContentRecipientUserIdsBatch: vi.fn(),
   },
   communityBotPrivateInbox: {
     enqueuePrivateInboxEvent: vi.fn(),
@@ -67,12 +72,14 @@ const q = vi.hoisted(() => ({
   },
   communityUserProfile: {
     resolveHiddenBotIds: vi.fn(),
+    resolveHiddenBotServerIds: vi.fn(),
   },
   communityFriendship: {
     isBlocked: vi.fn(),
   },
   communityBan: {
     findBannedUserIdInServer: vi.fn(),
+    findBannedServerIds: vi.fn(),
   },
   communityPage: {
     getOwnedPage: vi.fn(),
@@ -139,6 +146,9 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     mockCommAccess.mockResolvedValue({ ok: true, value: {} })
     mockSurfaceAccess.mockResolvedValue({ ok: true, value: {} })
     q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
+    q.communityBan.findBannedServerIds.mockImplementation(async (db: unknown, sids: readonly string[], ...u: string[]) =>
+      new Set((await Promise.all(sids.map(async (s) => ((await q.communityBan.findBannedUserIdInServer(db, s, ...u)) ? s : null)))).filter(Boolean) as string[]),
+    )
     mockTrackLifetime.mockImplementation((_deps: unknown, work: Promise<unknown>) => {
       pendingLifetime.push(work)
     })
@@ -146,6 +156,9 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
       makeHumanSession({ userId: "owner_1", email: "owner@example.test" }),
     )
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set<string>())
+    q.communityUserProfile.resolveHiddenBotServerIds.mockImplementation(async (db: unknown, sids: readonly string[], bot: { id: string }) =>
+      new Set((await Promise.all(sids.map(async (s) => ((await q.communityUserProfile.resolveHiddenBotIds(db, { kind: "server", serverId: s, viewerId: "", revealToOwner: true }, [bot])).has(bot.id) ? s : null)))).filter(Boolean) as string[]),
+    )
     q.communityFriendship.isBlocked.mockResolvedValue(false)
     q.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource.mockResolvedValue(undefined)
     q.communityPage.listPageLinkedChannelIds.mockResolvedValue(["chan_1"])
@@ -166,6 +179,10 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
       "bot_1",
       "deleted_1",
     ])
+    q.communityMembersResolver.resolveChannelsContentRecipientUserIdsBatch.mockImplementation(
+      async (db: unknown, ids: readonly string[]) =>
+        [...new Set((await Promise.all(ids.map((id) => q.communityMembersResolver.resolveChannelContentRecipientUserIds(db, id)))).flat())],
+    )
     const allUsers = [
       { id: "owner_1", name: "Owner", discriminator: "1001", isBot: false, ownerUserId: null, deletedAt: null },
       { id: "member_1", name: "Member", discriminator: "1002", isBot: false, ownerUserId: null, deletedAt: null },

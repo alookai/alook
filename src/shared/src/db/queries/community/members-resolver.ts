@@ -1,4 +1,5 @@
 import { aliasedTable, and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityCategory,
   communityChannel,
@@ -7,6 +8,7 @@ import {
 import { communityBotBinding, communityMachine } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runChunkedBatchDynamic } from "../../batch";
 import { PRESENCE_MEMBER_CAP } from "../../../constants/community";
 import { isPresenceOnline } from "../../../lib/status";
 import { jsonTextSet } from "../json-set";
@@ -18,7 +20,10 @@ import {
   isStoredChannelType,
 } from "../../../lib/community-roles";
 import {
+  buildFilterChannelReadableUserIdsQuery,
+  buildListChannelMemberUserIdsQuery,
   getChannelScopeDescriptor,
+  getChannelScopeDescriptors,
   getChannelType,
   filterChannelReadableUserIds,
   isChannelPrivate,
@@ -26,7 +31,8 @@ import {
   listPrivateAnchorAudienceUserIds,
   listReadableServerChannelMemberUserIds,
 } from "./channel";
-import { listReadableDmMemberUserIds } from "./dm";
+import { buildListReadableServerChannelMemberUserIdsQuery } from "./channel-posters";
+import { buildListReadableDmMemberPairsQuery, listReadableDmMemberUserIds } from "./dm";
 import { listThreadParticipantUserIds } from "./thread";
 
 // Why a user is in the resolved set. Lets callers distinguish an explicitly
@@ -184,6 +190,121 @@ export async function resolveChannelContentRecipientUserIds(
   );
   if (candidates.length === 0) return [];
   return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates, filterOpts));
+}
+
+/**
+ * Batched multi-channel union of `resolveChannelContentRecipientUserIds`:
+ * resolves scopes in 1 SQL query and runs the canonical single-channel audience
+ * & private-channel filter builders in chunked-50 `db.batch()` waves (100% SSOT ACL).
+ */
+export async function resolveChannelsContentRecipientUserIdsBatch(
+  db: Database,
+  channelIds: readonly string[],
+  opts?: { forPresenceRoster?: boolean },
+): Promise<string[]> {
+  const uniqueIds = [...new Set(channelIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return [];
+  if (uniqueIds.length === 1) {
+    return resolveChannelContentRecipientUserIds(db, uniqueIds[0]!, runChannelRecipientQuery, undefined, opts);
+  }
+
+  const scopes = await getChannelScopeDescriptors(db, uniqueIds);
+  const recipients = new Set<string>();
+  type WaveTask = { kind: "dm" | "users" | "priv_access"; anchorId?: string; query: BatchItem<"sqlite"> };
+  const waveTaskMap = new Map<string, WaveTask>();
+  const privateByAnchor = new Map<string, { id: string; anchorId: string; anchorCreatorId: string | null }>();
+
+  for (const scope of scopes) {
+    if (!isStoredChannelType(scope.type)) continue;
+    if (scope.type === "dm") {
+      const k = `dm:${scope.id}`;
+      if (!waveTaskMap.has(k)) {
+        waveTaskMap.set(k, { kind: "dm", query: buildListReadableDmMemberPairsQuery(db, scope.id) });
+      }
+    } else if (scope.type === "group_dm" || scope.type === "work_thread") {
+      const k = `u:${scope.id}`;
+      if (!waveTaskMap.has(k)) {
+        waveTaskMap.set(k, { kind: "users", query: buildListChannelMemberUserIdsQuery(db, scope.id) });
+      }
+      if (scope.type === "work_thread" && scope.anchorCreatorId) recipients.add(scope.anchorCreatorId);
+    } else if (!scope.serverId) {
+      const pid = scope.parentChannelId;
+      if (pid && !waveTaskMap.has(`u:${pid}`)) {
+        waveTaskMap.set(`u:${pid}`, { kind: "users", query: buildListChannelMemberUserIdsQuery(db, pid) });
+      }
+    } else if (!scope.isPrivate) {
+      const k = `pub:${scope.serverId}:${scope.anchorId}:${scope.anchorBotDefaultPermission}`;
+      if (!waveTaskMap.has(k)) {
+        waveTaskMap.set(k, {
+          kind: "users",
+          query: buildListReadableServerChannelMemberUserIdsQuery(
+            db,
+            scope.serverId,
+            scope.anchorId,
+            scope.anchorBotDefaultPermission,
+          ),
+        });
+      }
+    } else {
+      if (!privateByAnchor.has(scope.anchorId)) {
+        privateByAnchor.set(scope.anchorId, {
+          id: scope.id,
+          anchorId: scope.anchorId,
+          anchorCreatorId: scope.anchorCreatorId,
+        });
+      }
+      const k = `priv:${scope.anchorId}`;
+      if (!waveTaskMap.has(k)) {
+        waveTaskMap.set(k, {
+          kind: "priv_access",
+          anchorId: scope.anchorId,
+          query: buildListChannelMemberUserIdsQuery(db, scope.anchorId),
+        });
+      }
+    }
+  }
+
+  const waveTasks = [...waveTaskMap.values()];
+  const accessByPrivateAnchor = new Map<string, string[]>();
+  if (waveTasks.length > 0) {
+    const waveResults = await runChunkedBatchDynamic(db, waveTasks.map((t) => t.query));
+    for (let i = 0; i < waveTasks.length; i += 1) {
+      const task = waveTasks[i]!;
+      const rows = (waveResults[i] ?? []) as Array<Record<string, unknown>>;
+      if (task.kind === "dm") {
+        const pair = rows[0] as
+          | { userA: string; userB: string; blockOutId: string | null; blockInId: string | null }
+          | undefined;
+        if (pair && pair.blockOutId === null && pair.blockInId === null) {
+          recipients.add(pair.userA);
+          recipients.add(pair.userB);
+        }
+      } else if (task.kind === "users") {
+        for (const row of rows as Array<{ userId: string }>) recipients.add(row.userId);
+      } else if (task.anchorId) {
+        accessByPrivateAnchor.set(task.anchorId, (rows as Array<{ userId: string }>).map((r) => r.userId));
+      }
+    }
+  }
+
+  if (privateByAnchor.size > 0) {
+    const filterOpts = opts?.forPresenceRoster ? { includeUnattendedPrivateBots: true } : undefined;
+    const filterQueries: BatchItem<"sqlite">[] = [];
+    for (const scope of privateByAnchor.values()) {
+      const cands = new Set<string>(accessByPrivateAnchor.get(scope.anchorId) ?? []);
+      if (scope.anchorCreatorId) cands.add(scope.anchorCreatorId);
+      const remaining = [...cands].filter((uid) => !recipients.has(uid));
+      if (remaining.length > 0) {
+        filterQueries.push(buildFilterChannelReadableUserIdsQuery(db, scope.id, remaining, filterOpts));
+      }
+    }
+    const filtered = (await runChunkedBatchDynamic(db, filterQueries)) as Array<Array<{ userId: string }>>;
+    for (const rows of filtered) {
+      for (const row of rows) recipients.add(row.userId);
+    }
+  }
+
+  return [...recipients];
 }
 
 export async function resolveScopeMemberUserIds(

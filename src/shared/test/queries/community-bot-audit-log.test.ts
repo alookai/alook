@@ -472,6 +472,67 @@ describe("listOwnedBotActivityEvents", () => {
     }
   })
 
+  it("batches multi-bot retention pruning in insertBotAuditWakeTriggersBatch across overflowing and non-overflowing bots", async () => {
+    const migrated = createMigratedDb()
+    try {
+      const now = "2026-09-01T00:00:00.000Z"
+      migrated.sqlite.exec(`
+        INSERT INTO user (id, name, email, isBot, ownerUserId) VALUES
+          ('owner_1', 'Owner1', 'o1@example.com', 0, NULL),
+          ('owner_2', 'Owner2', 'o2@example.com', 0, NULL),
+          ('bot_a', 'BotA', 'ba@example.com', 1, 'owner_1'),
+          ('bot_b', 'BotB', 'bb@example.com', 1, 'owner_1'),
+          ('bot_c', 'BotC', 'bc@example.com', 1, 'owner_2');
+      `)
+      const insertStmt = migrated.sqlite.prepare(`
+        INSERT INTO community_bot_activity_event (id, bot_id, kind, payload, created_at)
+        VALUES (?, ?, 'tool_call', '{}', ?)
+      `)
+      for (let i = 0; i < 502; i++) {
+        // Tied timestamps on bot_a to verify deterministic (created_at, id) cutoff
+        insertStmt.run(`a_${String(i).padStart(3, "0")}`, "bot_a", now)
+        insertStmt.run(`b_${String(i).padStart(3, "0")}`, "bot_b", `2026-09-01T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`)
+      }
+      for (let i = 0; i < 4; i++) {
+        insertStmt.run(`c_${i}`, "bot_c", now)
+      }
+
+      const makePayload = (messageId: string): q.WakeTriggerPayload => ({
+        messageId,
+        channel: "/srv_1/general",
+        seq: 1,
+        senderId: "owner_1",
+        senderHandle: "@Owner1#0001",
+        reason: "mention",
+      })
+      const inserted = await q.insertBotAuditWakeTriggersBatch(
+        migrated.db,
+        [
+          { botId: "bot_a", payload: makePayload("m_a") },
+          { botId: "bot_b", payload: makePayload("m_b") },
+          { botId: "bot_c", payload: makePayload("m_c") },
+        ],
+        { prune: true },
+      )
+      expect(inserted.every((r) => Boolean(r?.id))).toBe(true)
+
+      const countFor = (botId: string) =>
+        (migrated.sqlite.prepare("SELECT count(*) AS c FROM community_bot_activity_event WHERE bot_id = ?").get(botId) as { c: number }).c
+      expect(countFor("bot_a")).toBe(500)
+      expect(countFor("bot_b")).toBe(500)
+      expect(countFor("bot_c")).toBe(5)
+      // Oldest tied rows on bot_a were evicted, newest retained
+      expect(
+        migrated.sqlite.prepare("SELECT id FROM community_bot_activity_event WHERE id IN ('a_000', 'a_001', 'a_002')").all(),
+      ).toEqual([])
+      expect(
+        migrated.sqlite.prepare("SELECT id FROM community_bot_activity_event WHERE id = 'a_501'").get(),
+      ).toEqual({ id: "a_501" })
+    } finally {
+      migrated.sqlite.close()
+    }
+  })
+
   it("avoids cold-start prune amplification and prunes exactly once per AUDIT_LOG_PRUNE_INTERVAL writes", async () => {
     const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.5)
     try {

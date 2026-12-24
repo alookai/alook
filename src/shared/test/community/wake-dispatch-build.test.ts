@@ -12,6 +12,7 @@ vi.mock("../../src/db/queries/community/bot", () => ({
 
 const mockHasMentionForMessage = vi.fn();
 vi.mock("../../src/db/queries/community/mention", () => ({
+  mentionPairKey: (messageId: string, userId: string) => `${messageId}\u0000${userId}`,
   hasMentionForMessage: (...a: unknown[]) => mockHasMentionForMessage(...a),
   listMentionedUserIdsForMessage: async (db: unknown, messageId: string, userIds: readonly string[]) => {
     const mentioned = new Set<string>();
@@ -19,6 +20,16 @@ vi.mock("../../src/db/queries/community/mention", () => ({
       if (await mockHasMentionForMessage(db, messageId, userId)) mentioned.add(userId);
     }
     return mentioned;
+  },
+  listMentionedPairsForMessages: async (
+    db: unknown,
+    pairs: ReadonlyArray<{ messageId: string; userId: string }>,
+  ) => {
+    const out = new Set<string>();
+    for (const p of pairs) {
+      if (await mockHasMentionForMessage(db, p.messageId, p.userId)) out.add(`${p.messageId}\u0000${p.userId}`);
+    }
+    return out;
   },
 }));
 
@@ -110,6 +121,9 @@ function seedHappyPath(overrides?: {
   mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
   mockHasMentionForMessage.mockResolvedValue(false);
   mockInsertBotAuditWakeTrigger.mockResolvedValue({ id: "evt_1", createdAt: "2026-07-23T00:00:00.000Z" });
+  mockInsertBotAuditWakeTriggersBatch.mockImplementation(async (db: unknown, entries: unknown[]) =>
+    Promise.all(entries.map((entry) => mockInsertBotAuditWakeTrigger(db, entry))),
+  );
 }
 
 describe("buildUnreadWakeCommand", () => {

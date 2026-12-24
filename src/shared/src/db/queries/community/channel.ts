@@ -129,6 +129,19 @@ export async function getReadableMessageChannelId(
   return rows[0]?.channelId ?? null;
 }
 
+export function buildFilterChannelReadableUserIdsQuery(
+  db: Database,
+  channelId: string,
+  ids: readonly string[],
+  opts?: { includeUnattendedPrivateBots?: boolean },
+) {
+  return db
+    .select({ userId: user.id })
+    .from(communityChannel)
+    .innerJoin(user, inArray(user.id, jsonTextSet(db, ids)))
+    .where(and(eq(communityChannel.id, channelId), channelReadableSql(user.id, CHANNEL_COLUMNS, opts)));
+}
+
 export async function filterChannelReadableUserIds(
   db: Database,
   channelId: string,
@@ -137,15 +150,8 @@ export async function filterChannelReadableUserIds(
 ): Promise<string[]> {
   const ids = [...new Set(userIds)];
   if (ids.length === 0) return [];
-  const rows = await db
-    .select({ userId: user.id })
-    .from(communityChannel)
-    .innerJoin(user, inArray(user.id, jsonTextSet(db, ids)))
-    .where(and(
-      eq(communityChannel.id, channelId),
-      channelReadableSql(user.id, CHANNEL_COLUMNS, opts),
-    ));
-  const readable = new Set(rows.map((row) => row.userId));
+  const rows = await buildFilterChannelReadableUserIdsQuery(db, channelId, ids, opts);
+  const readable = new Set(rows.map((r) => r.userId));
   return ids.filter((id) => readable.has(id));
 }
 
@@ -411,86 +417,15 @@ export async function getDirectChildThreadsByIds(
 // Private-channel membership and visibility.
 // ---------------------------------------------------------------------------
 
-export type ChannelScopeDescriptor = {
-  id: string;
-  type: string;
-  serverId: string | null;
-  categoryId: string | null;
-  parentChannelId: string | null;
-  creatorId: string | null;
-  anchorId: string;
-  anchorCreatorId: string | null;
-  anchorBotDefaultPermission: string;
-  isPrivate: boolean;
-};
-
-async function selectChannelAnchorRow(db: Database, channelId: string) {
-  const anchorChannel = db
-    .select({
-      id: communityChannel.id,
-      type: communityChannel.type,
-      creatorId: communityChannel.creatorId,
-      categoryId: communityChannel.categoryId,
-      botDefaultPermission: communityChannel.botDefaultPermission,
-    })
-    .from(communityChannel)
-    .as("scope_anchor");
-  const [row] = await db
-    .select({
-      id: communityChannel.id,
-      type: communityChannel.type,
-      serverId: communityChannel.serverId,
-      categoryId: communityChannel.categoryId,
-      parentChannelId: communityChannel.parentChannelId,
-      creatorId: communityChannel.creatorId,
-      anchorId: anchorChannel.id,
-      anchorType: anchorChannel.type,
-      anchorCreatorId: anchorChannel.creatorId,
-      anchorBotDefaultPermission: anchorChannel.botDefaultPermission,
-      anchorPrivate: communityCategory.private,
-    })
-    .from(communityChannel)
-    .leftJoin(
-      anchorChannel,
-      sql`${anchorChannel.id} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
-    )
-    .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
-    .where(eq(communityChannel.id, channelId))
-    .limit(1);
-  return row ?? null;
-}
-
-/**
- * Single-query scope metadata for a channel or thread: resolves the target's
- * type/server/parent/creator together with its privacy anchor's creator,
- * `bot_default_permission`, and category privacy flag in one SQL round-trip.
- */
-export async function getChannelScopeDescriptor(
-  db: Database,
-  channelId: string,
-): Promise<ChannelScopeDescriptor | null> {
-  const row = await selectChannelAnchorRow(db, channelId);
-  if (!row) return null;
-  return {
-    id: row.id,
-    type: row.type,
-    serverId: row.serverId,
-    categoryId: row.categoryId,
-    parentChannelId: row.parentChannelId,
-    creatorId: row.creatorId,
-    anchorId: row.anchorId ?? row.parentChannelId ?? row.id,
-    anchorCreatorId: row.anchorCreatorId ?? null,
-    anchorBotDefaultPermission: row.anchorBotDefaultPermission ?? "write",
-    isPrivate: (row.anchorPrivate ?? 0) === 1,
-  };
-}
-
-export { listPublicServerTargetedRecipientUserIds, listReadableServerChannelMemberUserIds } from "./channel-posters";
-
-export async function isChannelPrivate(db: Database, channelId: string): Promise<boolean> {
-  const row = await selectChannelAnchorRow(db, channelId);
-  return row?.anchorType === "group_dm" || row?.anchorType === "work_thread" || (row?.anchorPrivate ?? 0) === 1;
-}
+import { getChannelScopeDescriptor } from "./channel-posters";
+export {
+  type ChannelScopeDescriptor,
+  getChannelScopeDescriptor,
+  getChannelScopeDescriptors,
+  isChannelPrivate,
+  listPublicServerTargetedRecipientUserIds,
+  listReadableServerChannelMemberUserIds,
+} from "./channel-posters";
 
 export async function createChannelMember(
   db: Database,
@@ -926,20 +861,17 @@ export async function deleteThreadParticipantWithCreatorHandoff(
     ?? null;
 }
 
-export async function listChannelMemberUserIds(
-  db: Database,
-  channelId: string
-): Promise<string[]> {
-  const rows = await db
+export function buildListChannelMemberUserIdsQuery(db: Database, channelId: string) {
+  return db
     .select({ userId: communityChannelMember.userId })
     .from(communityChannelMember)
     .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.relation, "access")
-      )
+      and(eq(communityChannelMember.channelId, channelId), eq(communityChannelMember.relation, "access")),
     );
-  return rows.map((r) => r.userId);
+}
+
+export async function listChannelMemberUserIds(db: Database, channelId: string): Promise<string[]> {
+  return (await buildListChannelMemberUserIdsQuery(db, channelId)).map((r) => r.userId);
 }
 
 export async function isChannelMember(
@@ -988,7 +920,7 @@ export async function getPrivateChannelAudienceUserIds(
   db: Database,
   channelId: string,
 ): Promise<string[]> {
-  const target = await selectChannelAnchorRow(db, channelId);
+  const target = await getChannelScopeDescriptor(db, channelId);
   if (!target) return [];
   // Unified access model — a unit's roster is always its anchor's roster.
   return listPrivateAnchorAudienceUserIds(db, target.parentChannelId ?? target.id, target.anchorCreatorId);

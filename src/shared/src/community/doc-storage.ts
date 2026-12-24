@@ -8,8 +8,12 @@ import {
 import { scopeForChannel, type ActorVisibilityScope } from "./actor-egress"
 import { parseRawEmbedsArray } from "./decision-card"
 import { queries, type Database } from "../db/exports"
+import { visibilityScopeKey } from "../db/queries/community/user-profile"
 import type { ReadablePageRow } from "../db/queries/community/page"
-import { requireMessageSurfaceAccess, requireMessageSurfaceCommunicationAccess } from "./permissions"
+import {
+  requireMessageSurfaceAccessBatch,
+  requireMessageSurfaceCommunicationAccessBatch,
+} from "./permissions"
 
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
@@ -543,13 +547,23 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
 ) {
   const viewerId = actor.kind === "work_thread_machine" ? (actor.ownerUserId ?? actor.userId) : actor.userId
   const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
-  const isHousehold = isOwner || ((actor.kind === "bot" || actor.kind === "work_thread_machine") && (actor.ownerUserId ?? actor.userId) === page.ownerUserId)
-  if (isHousehold) {
-    return { page, canWrite: true, canManageShare: isOwner, visibilityScopes: [] as ActorVisibilityScope[], writableChannels: [] as PageWritableChannel[] }
-  }
-  if (!viewerId || actor.kind === "work_thread_machine") {
-    return { page, canWrite: false, canManageShare: false, visibilityScopes: [] as ActorVisibilityScope[], writableChannels: [] as PageWritableChannel[] }
-  }
+  const isHousehold =
+    isOwner
+    || ((actor.kind === "bot" || actor.kind === "work_thread_machine")
+      && (actor.ownerUserId ?? actor.userId) === page.ownerUserId)
+  const makeResult = (
+    canWrite: boolean,
+    canManageShare: boolean,
+    writableChannels: PageWritableChannel[] = [],
+  ) => ({
+    page,
+    canWrite,
+    canManageShare,
+    visibilityScopes: writableChannels.map((c) => c.scope),
+    writableChannels,
+  })
+  if (isHousehold) return makeResult(true, isOwner)
+  if (!viewerId || actor.kind === "work_thread_machine") return makeResult(false, false)
 
   const candidates = linked
     ? [{ channelId: linked.channelId, serverId: linked.channelServerId, type: linked.channelType, embeds: linked.sourceMessageEmbeds, authorId: linked.sourceAuthorId, authorIsBot: linked.sourceAuthorIsBot, authorOwnerUserId: linked.sourceAuthorOwnerUserId }]
@@ -562,9 +576,17 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
       eligible.set(c.channelId, { serverId: c.serverId, type: c.type })
     }
   }
-  const checks = await Promise.all([...eligible.entries()].map(async ([channelId, meta]) => ({ channelId, meta, ok: (await requireMessageSurfaceCommunicationAccess(db, channelId, viewerId)).ok })))
-  const writableChannels = checks.filter((c) => c.ok).map((c) => ({ channelId: c.channelId, scope: pageChannelVisibilityScope(viewerId, c.meta) }))
-  return { page, canWrite: writableChannels.length > 0, canManageShare: false, visibilityScopes: writableChannels.map((c) => c.scope), writableChannels }
+  const eligibleEntries = [...eligible.entries()]
+  if (eligibleEntries.length === 0) return makeResult(false, false)
+  const accessByChannel = await requireMessageSurfaceCommunicationAccessBatch(
+    db,
+    eligibleEntries.map(([channelId]) => channelId),
+    viewerId,
+  )
+  const writableChannels = eligibleEntries
+    .filter(([channelId]) => accessByChannel.get(channelId)?.ok)
+    .map(([channelId, meta]) => ({ channelId, scope: pageChannelVisibilityScope(viewerId, meta) }))
+  return makeResult(writableChannels.length > 0, false, writableChannels)
 }
 
 export async function resolvePageCreatorBot(
@@ -577,25 +599,68 @@ export async function resolvePageCreatorBot(
   },
   viewerId: string,
 ): Promise<{ id: string; name: string } | null> {
-  if (!access.canWrite || !access.page.botId || (access.page.type !== undefined && access.page.type !== "page")) return null
-  const [bot] = await queries.user.getUsersByIdsInternal(db, [access.page.botId])
-  if (!bot || !bot.isBot || bot.deletedAt || bot.ownerUserId !== access.page.ownerUserId) return null
-  if (viewerId !== access.page.ownerUserId) {
-    if (await queries.communityFriendship.isBlocked(db, viewerId, bot.id)) return null
-    const channels = access.writableChannels ?? []
-    if (channels.length === 0) return null
-    const allowed = (await Promise.all(
-      channels.map(async ({ channelId, scope }) => {
-        if ((await queries.communityUserProfile.resolveHiddenBotIds(db, scope, [bot])).has(bot.id)) return false
-        if (scope.kind === "server" && await queries.communityBan.findBannedUserIdInServer(db, scope.serverId, bot.id, access.page.ownerUserId)) {
-          return false
-        }
-        return (await requireMessageSurfaceAccess(db, channelId, bot.id)).ok
-      }),
-    )).some(Boolean)
-    if (!allowed) return null
+  if (!access.canWrite || !access.page.botId || (access.page.type !== undefined && access.page.type !== "page")) {
+    return null
   }
-  return { id: bot.id, name: bot.name }
+  const isOwner = viewerId === access.page.ownerUserId
+  const channels = access.writableChannels ?? []
+  if (!isOwner && channels.length === 0) return null
+
+  const [[bot], blocked] = await Promise.all([
+    queries.user.getUsersByIdsInternal(db, [access.page.botId]),
+    isOwner ? Promise.resolve(false) : queries.communityFriendship.isBlocked(db, viewerId, access.page.botId),
+  ])
+  if (!bot || !bot.isBot || bot.deletedAt || bot.ownerUserId !== access.page.ownerUserId || blocked) return null
+  if (isOwner) return { id: bot.id, name: bot.name }
+
+  const isRevealedServerSelfOrOwner = (
+    scope: Extract<ActorVisibilityScope, { kind: "server" }>,
+  ) => Boolean(scope.revealToOwner && (scope.viewerId === bot.id || scope.viewerId === bot.ownerUserId))
+
+  const allServerIds = new Set<string>()
+  const hiddenCheckServerIds = new Set<string>()
+  const uniqueNonServerScopes = new Map<string, Exclude<ActorVisibilityScope, { kind: "server" }>>()
+  for (const { scope } of channels) {
+    if (scope.kind === "server") {
+      allServerIds.add(scope.serverId)
+      if (!isRevealedServerSelfOrOwner(scope)) hiddenCheckServerIds.add(scope.serverId)
+    } else {
+      const key = visibilityScopeKey(scope)
+      if (!uniqueNonServerScopes.has(key)) uniqueNonServerScopes.set(key, scope)
+    }
+  }
+
+  const [hiddenServerIds, bannedServerIds, nonServerHiddenEntries] = await Promise.all([
+    hiddenCheckServerIds.size === 0
+      ? Promise.resolve(new Set<string>())
+      : queries.communityUserProfile.resolveHiddenBotServerIds(db, [...hiddenCheckServerIds], bot),
+    allServerIds.size === 0
+      ? Promise.resolve(new Set<string>())
+      : queries.communityBan.findBannedServerIds(db, [...allServerIds], bot.id, access.page.ownerUserId),
+    Promise.all(
+      [...uniqueNonServerScopes.entries()].map(async ([key, scope]) => [
+        key,
+        (await queries.communityUserProfile.resolveHiddenBotIds(db, scope, [bot])).has(bot.id),
+      ] as const),
+    ),
+  ])
+  const hiddenNonServerKeys = new Set(
+    nonServerHiddenEntries.filter(([, hidden]) => hidden).map(([key]) => key),
+  )
+
+  const survivingChannelIds = channels
+    .filter(({ scope }) => {
+      if (scope.kind === "server") {
+        return (isRevealedServerSelfOrOwner(scope) || !hiddenServerIds.has(scope.serverId))
+          && !bannedServerIds.has(scope.serverId)
+      }
+      return !hiddenNonServerKeys.has(visibilityScopeKey(scope))
+    })
+    .map((c) => c.channelId)
+  if (survivingChannelIds.length === 0) return null
+
+  const surfaceAccess = await requireMessageSurfaceAccessBatch(db, survivingChannelIds, bot.id)
+  return [...surfaceAccess.values()].some((r) => r.ok) ? { id: bot.id, name: bot.name } : null
 }
 
 export async function resolvePageInteractiveAccess(

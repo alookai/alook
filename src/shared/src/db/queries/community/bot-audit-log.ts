@@ -12,6 +12,7 @@ import { communityBotActivityEvent } from "../../community-schema";
 import { user } from "../../schema";
 import type { AuditLogWakeTriggerPayload, BotAuditEventKind } from "../../../schemas";
 import type { Database } from "../..";
+import { runChunkedBatchDynamic } from "../../batch";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
@@ -125,16 +126,8 @@ export function insertBotActivityEventStatement(
     });
 }
 
-/**
- * Delete rows older than the newest `AUDIT_LOG_MAX_ROWS_PER_BOT` (by
- * `createdAt DESC, id DESC`) for one bot without using `OFFSET`:
- * 1. Read the newest `maxRows + 1` keys from covering index
- *    `idx_bot_activity_event_bot_created`.
- * 2. When overflow exists, delete the tail via a single DESC range seek
- *    `(created_at, id) <= (cutoff.createdAt, cutoff.id)`.
- */
-export async function pruneBotActivityEvents(db: Database, botId: string): Promise<void> {
-  const probe = await db
+function buildPruneCutoffProbeQuery(db: Database, botId: string) {
+  return db
     .select({
       createdAt: communityBotActivityEvent.createdAt,
       id: communityBotActivityEvent.id,
@@ -143,16 +136,51 @@ export async function pruneBotActivityEvents(db: Database, botId: string): Promi
     .where(eq(communityBotActivityEvent.botId, botId))
     .orderBy(desc(communityBotActivityEvent.createdAt), desc(communityBotActivityEvent.id))
     .limit(AUDIT_LOG_MAX_ROWS_PER_BOT + 1);
-  const cutoff = probe[AUDIT_LOG_MAX_ROWS_PER_BOT];
-  if (!cutoff) return;
-  await db
+}
+
+function buildPruneDeleteStatement(
+  db: Database,
+  botId: string,
+  cutoff: { createdAt: string; id: string },
+) {
+  const createdAtCol = communityBotActivityEvent.createdAt;
+  const idCol = communityBotActivityEvent.id;
+  return db
     .delete(communityBotActivityEvent)
     .where(
       and(
         eq(communityBotActivityEvent.botId, botId),
-        sql`(${communityBotActivityEvent.createdAt}, ${communityBotActivityEvent.id}) <= (${cutoff.createdAt}, ${cutoff.id})`
-      )
+        sql`(${createdAtCol}, ${idCol}) <= (${cutoff.createdAt}, ${cutoff.id})`,
+      ),
     );
+}
+
+/**
+ * Batch retention pruning for 1..K bots without `OFFSET`:
+ * 1. Probe the newest `maxRows + 1` keys per bot in one `db.batch()` wave
+ *    using covering index `idx_bot_activity_event_bot_created`.
+ * 2. Delete overflowing tails in one `db.batch()` wave via composite DESC
+ *    range seeks `(created_at, id) <= (cutoff.createdAt, cutoff.id)`.
+ */
+export async function pruneBotActivityEventsBatch(
+  db: Database,
+  botIds: readonly string[],
+): Promise<void> {
+  const uniqueBotIds = [...new Set(botIds.filter((id) => id.length > 0))];
+  if (uniqueBotIds.length === 0) return;
+  const probes = (await runChunkedBatchDynamic(
+    db,
+    uniqueBotIds.map((botId) => buildPruneCutoffProbeQuery(db, botId)),
+  )) as Array<Array<{ createdAt: string; id: string }>>;
+  const deletes = uniqueBotIds.flatMap((botId, i) => {
+    const cutoff = probes[i]?.[AUDIT_LOG_MAX_ROWS_PER_BOT];
+    return cutoff ? [buildPruneDeleteStatement(db, botId, cutoff)] : [];
+  });
+  await runChunkedBatchDynamic(db, deletes);
+}
+
+export async function pruneBotActivityEvents(db: Database, botId: string): Promise<void> {
+  await pruneBotActivityEventsBatch(db, [botId]);
 }
 
 /**
@@ -302,7 +330,9 @@ export async function insertBotAuditWakeTriggersBatch(
         payload: JSON.stringify(entry.payload),
       })
     );
-    const results = (await db.batch(statements as any)) as any[];
+    const results = slice.length === 1
+      ? [await statements[0]!]
+      : ((await db.batch(statements as any)) as any[]);
     for (let i = 0; i < slice.length; i += 1) {
       const result = results?.[i];
       const rows: Array<{ id: string; createdAt: string }> = Array.isArray(result)
@@ -319,11 +349,11 @@ export async function insertBotAuditWakeTriggersBatch(
     }
   }
 
-  for (const botId of botsToPrune) {
+  if (botsToPrune.size > 0) {
     try {
-      await pruneBotActivityEvents(db, botId);
+      await pruneBotActivityEventsBatch(db, [...botsToPrune]);
     } catch (err) {
-      console.warn("bot_audit_prune_failed", { botId, err: String(err) });
+      console.warn("bot_audit_prune_failed", { botIds: [...botsToPrune], err: String(err) });
     }
   }
   return insertedAll;

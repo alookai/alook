@@ -1,4 +1,4 @@
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityServerBan,
@@ -7,7 +7,17 @@ import {
 import { user } from "../../schema";
 import { MAX_SERVER_BANS_LIST_LIMIT } from "../../../constants/community";
 import type { Database } from "../..";
+import { jsonTextSet } from "../json-set";
 import { buildMemberRemovalCleanupStatements } from "./member";
+
+function banUserPredicate(userId: string, ownerUserId?: string) {
+  return ownerUserId && ownerUserId !== userId
+    ? or(
+        eq(communityServerBan.userId, userId),
+        eq(communityServerBan.userId, ownerUserId),
+      )
+    : eq(communityServerBan.userId, userId);
+}
 
 /**
  * Check whether `userId` (or an optional `ownerUserId` for a bot actor) is
@@ -19,21 +29,39 @@ export async function findBannedUserIdInServer(
   userId: string,
   ownerUserId?: string,
 ): Promise<string | null> {
-  const userPredicate =
-    ownerUserId && ownerUserId !== userId
-      ? or(
-          eq(communityServerBan.userId, userId),
-          eq(communityServerBan.userId, ownerUserId),
-        )
-      : eq(communityServerBan.userId, userId);
-
   const rows = await db
     .select({ userId: communityServerBan.userId })
     .from(communityServerBan)
-    .where(and(eq(communityServerBan.serverId, serverId), userPredicate))
+    .where(and(eq(communityServerBan.serverId, serverId), banUserPredicate(userId, ownerUserId)))
     .limit(1);
 
   return rows[0]?.userId ?? null;
+}
+
+/**
+ * Batched multi-server ban check for `userId` (and optional `ownerUserId`).
+ * Uses composite PK `(server_id, user_id)` seeks across all unique `serverIds`.
+ */
+export async function findBannedServerIds(
+  db: Database,
+  serverIds: readonly string[],
+  userId: string,
+  ownerUserId?: string,
+): Promise<Set<string>> {
+  const uniqueServerIds = [...new Set(serverIds.filter((id) => id.length > 0))];
+  if (uniqueServerIds.length === 0) return new Set();
+  const rows = await db
+    .selectDistinct({ serverId: communityServerBan.serverId })
+    .from(communityServerBan)
+    .where(
+      and(
+        uniqueServerIds.length === 1
+          ? eq(communityServerBan.serverId, uniqueServerIds[0]!)
+          : inArray(communityServerBan.serverId, jsonTextSet(db, uniqueServerIds)),
+        banUserPredicate(userId, ownerUserId),
+      ),
+    );
+  return new Set(rows.map((r) => r.serverId));
 }
 
 export async function listServerBans(

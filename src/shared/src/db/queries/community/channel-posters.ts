@@ -1,16 +1,103 @@
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
+  communityCategory,
+  communityChannel,
   communityChannelMember,
   communityPushDevice,
   communityServerMember,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import { runBatch } from "../../batch";
+import { jsonTextSet } from "../json-set";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
+
+export type ChannelScopeDescriptor = {
+  id: string;
+  type: string;
+  serverId: string | null;
+  categoryId: string | null;
+  parentChannelId: string | null;
+  creatorId: string | null;
+  anchorId: string;
+  anchorCreatorId: string | null;
+  anchorBotDefaultPermission: string;
+  isPrivate: boolean;
+};
+
+function selectChannelAnchorRows(db: Database, channelIds: readonly string[]) {
+  const anchorChannel = db
+    .select({
+      id: communityChannel.id,
+      type: communityChannel.type,
+      creatorId: communityChannel.creatorId,
+      categoryId: communityChannel.categoryId,
+      botDefaultPermission: communityChannel.botDefaultPermission,
+    })
+    .from(communityChannel)
+    .as("scope_anchor");
+  return db
+    .select({
+      id: communityChannel.id,
+      type: communityChannel.type,
+      serverId: communityChannel.serverId,
+      categoryId: communityChannel.categoryId,
+      parentChannelId: communityChannel.parentChannelId,
+      creatorId: communityChannel.creatorId,
+      anchorId: anchorChannel.id,
+      anchorType: anchorChannel.type,
+      anchorCreatorId: anchorChannel.creatorId,
+      anchorBotDefaultPermission: anchorChannel.botDefaultPermission,
+      anchorPrivate: communityCategory.private,
+    })
+    .from(communityChannel)
+    .leftJoin(
+      anchorChannel,
+      sql`${anchorChannel.id} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+    )
+    .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
+    .where(
+      channelIds.length === 1
+        ? eq(communityChannel.id, channelIds[0]!)
+        : inArray(communityChannel.id, jsonTextSet(db, channelIds)),
+    );
+}
+
+export async function getChannelScopeDescriptors(
+  db: Database,
+  channelIds: readonly string[],
+): Promise<ChannelScopeDescriptor[]> {
+  if (channelIds.length === 0) return [];
+  const query = selectChannelAnchorRows(db, channelIds);
+  const rows = channelIds.length === 1 ? await query.limit(1) : await query;
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    serverId: row.serverId,
+    categoryId: row.categoryId,
+    parentChannelId: row.parentChannelId,
+    creatorId: row.creatorId,
+    anchorId: row.anchorId ?? row.parentChannelId ?? row.id,
+    anchorCreatorId: row.anchorCreatorId ?? null,
+    anchorBotDefaultPermission: row.anchorBotDefaultPermission ?? "write",
+    isPrivate: (row.anchorPrivate ?? 0) === 1,
+  }));
+}
+
+export async function getChannelScopeDescriptor(
+  db: Database,
+  channelId: string,
+): Promise<ChannelScopeDescriptor | null> {
+  return (await getChannelScopeDescriptors(db, [channelId]))[0] ?? null;
+}
+
+export async function isChannelPrivate(db: Database, channelId: string): Promise<boolean> {
+  const [row] = await selectChannelAnchorRows(db, [channelId]).limit(1);
+  return row?.anchorType === "group_dm" || row?.anchorType === "work_thread" || (row?.anchorPrivate ?? 0) === 1;
+}
 
 export const MAX_CHANNEL_POSTERS_LIMIT = 200;
 
@@ -91,13 +178,13 @@ export async function listChannelPosters(
  * members for `bot_default_permission` so setting `botDefaultPermission: "none"`
  * never unmasks hidden bots via presence/roster diffing.
  */
-export async function listReadableServerChannelMemberUserIds(
+export function buildListReadableServerChannelMemberUserIdsQuery(
   db: Database,
   serverId: string,
   anchorId: string,
   botDefaultPermission?: string | null,
   limit?: number,
-): Promise<string[]> {
+) {
   const botDefault = normalizeChannelBotDefaultPermission(botDefaultPermission);
   const ownerMember = alias(communityServerMember, "readable_bot_owner_member");
   const permNoneRow = alias(communityChannelMember, "readable_perm_none");
@@ -163,8 +250,7 @@ export async function listReadableServerChannelMemberUserIds(
           ),
         ),
       );
-    const rows = limit !== undefined ? await q.limit(limit) : await q;
-    return rows.map((row) => row.userId);
+    return limit !== undefined ? q.limit(limit) : q;
   }
 
   const q = baseQuery.where(
@@ -173,7 +259,23 @@ export async function listReadableServerChannelMemberUserIds(
       or(isHumanAdmin, isNull(permNoneRow.id)),
     ),
   );
-  const rows = limit !== undefined ? await q.limit(limit) : await q;
+  return limit !== undefined ? q.limit(limit) : q;
+}
+
+export async function listReadableServerChannelMemberUserIds(
+  db: Database,
+  serverId: string,
+  anchorId: string,
+  botDefaultPermission?: string | null,
+  limit?: number,
+): Promise<string[]> {
+  const rows = await buildListReadableServerChannelMemberUserIdsQuery(
+    db,
+    serverId,
+    anchorId,
+    botDefaultPermission,
+    limit,
+  );
   return rows.map((row) => row.userId);
 }
 
