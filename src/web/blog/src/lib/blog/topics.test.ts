@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 67 published slugs exactly once", () => {
+  it("covers all 68 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(67);
-    expect(new Set(slugs).size).toBe(67);
+    expect(slugs).toHaveLength(68);
+    expect(new Set(slugs).size).toBe(68);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -131,6 +131,7 @@ describe("blogTopics", () => {
       ],
       [
         "personal-ai-company",
+        "ai-chief-of-staff",
       ],
     ]);
   });
@@ -265,6 +266,8 @@ describe("blogTopics", () => {
       "how-to-build-liquid-software":
         "Turn user feedback into code changes by putting my coding agent in my user community",
       "personal-ai-company": "Run a one-person company with AI agents",
+      "ai-chief-of-staff":
+        "Set up a daily AI chief of staff with a priority playbook and decide when to add specialist agents",
     });
   });
 

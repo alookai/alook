@@ -1,0 +1,243 @@
+export const metadata = {
+  slug: "ai-chief-of-staff",
+  title: "AI Chief of Staff: A Setup Guide and When to Add More Agents",
+  date: "2026-12-24",
+  author: "Alook Team",
+  excerpt:
+    "See what an AI chief of staff does each day, how to set one up in Claude or ChatGPT with a priority playbook, and when to add more agents.",
+  readingTime: "10 min read",
+  image: "/blog/ai-chief-of-staff/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@context": "https://schema.org",
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://alook.ai/"
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Blog",
+        "item": "https://alook.ai/blog"
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "ListItem",
+        "position": 3,
+        "name": "AI Chief of Staff: A Setup Guide and When to Add More Agents",
+        "item": "https://alook.ai/blog/ai-chief-of-staff"
+      }
+    ]
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What does an AI chief of staff do every day?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Each morning, it checks your calendar, inbox, and task list, ranks what matters against your current goals, flags meetings that need prep, tracks open follow-ups, and drafts replies for you to review before anything goes out."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I build an AI chief of staff with tools I already pay for?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Connect your calendar, email, and task app to Claude or ChatGPT with draft-only email access, save a short plain-text priority playbook as a skill or custom GPT, and test it for a week before paying for another app."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is the difference between an AI executive assistant and an AI chief of staff?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "An AI executive assistant handles scheduling, reminders, and routine reply drafts. An AI chief of staff tracks what matters today across your projects and agents, follows open commitments, and surfaces only the decisions that need your judgment."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do you stop an AI chief of staff from sending messages without approval?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Put technical limits in place, since prompt instructions alone aren't enough. Restrict email integrations to draft-only scopes, disable write plugins on high-risk apps, or enforce local blocking rules so sensitive messages never leave your machine."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do non-technical teammates need local CLIs installed to join an Alook agent room?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Only the person hosting a local agent pairs a computer and connects a supported CLI. Teammates, founders, and external clients join the shared room from any browser or phone app."
+        }
+      }
+    ]
+  }
+];
+
+![Minimalist editorial split on a warm mint-cream canvas comparing Solo Chief on the left (a single daily brief card with inbox, calendar, and draft cues) against Chief + Agent Team on the right (one chief hub routing work to Research, Ops, and Code specialist nodes).](/blog/ai-chief-of-staff/hero.webp)
+
+An **AI chief of staff** is an assistant that reads your calendar, inbox, and task list, tells you what needs your attention today, and drafts replies for you to check.
+
+Most people start with one assistant running inside software they already pay for, like Claude or ChatGPT. Below, we cover what it handles on a normal day, how to set up a working version with a priority playbook and sample brief you can adapt, where real workflows break, and when adding more agents makes sense.
+
+## What an AI chief of staff does in a day
+
+Without a daily brief, a busy morning unravels fast. You wake up, check email to see if anything's on fire, open your calendar, and spot a meeting you forgot to prepare for. Next you glance at a task list with a dozen overdue items and try to figure out which three actually matter. Thirty minutes vanish before real work starts.
+
+An AI chief of staff turns that scramble into one quick check-in. Software can't build trust with your team or hold a hard conversation the way a human chief of staff does. What it handles well is the daily scanning, sorting, and tracking, giving you back time for actual decisions.
+
+In practice, that routine covers five jobs:
+
+- **Triage**: pulling your calendar, unread mail, and open tasks into one ranked list so you stop bouncing across five apps at 8 a.m.
+- **Meeting prep**: flagging which calls on today's calendar need notes or background context, and skipping casual catch-ups.
+- **Follow-ups**: surfacing promises you made to clients or teammates and items you're still waiting on before they slip.
+- **Drafting replies**: writing reply drafts for messages that need an answer, queued for your review before anything goes out.
+- **Regular check-ins**: running a morning brief and a weekly review on a steady schedule so priorities stay visible.
+
+That flow changes how your morning begins. You open one brief, check three or four drafted replies, and head straight into real work. Most tools cover some slice of those five jobs.
+
+## How to set up an AI chief of staff
+
+You don't need to buy a brand-new platform to get a working chief of staff. Start with the AI tool you already pay for, such as Claude, ChatGPT, or Microsoft 365 Copilot when your team lives in Outlook and Teams.
+
+If you'd rather try dedicated software, the options fall into three groups. Ready-made personal assistants like Bond, Lindy, and Motion focus on delegation tracking, cloud automations, or calendar defense. Proactive cloud tools like Claude Duet and ChatGPT Dots message you first across connected apps and projects. Technical builders often keep files local with Claude Code using a `CLAUDE.md` file and notes folder, or run an open-source personal agent like OpenClaw or Hermes Agent on an always-on computer.
+
+Whichever tool you pick, connecting your inbox and calendar isn't enough by itself. Without explicit rules, you get a raw summary that looks different every morning. Connecting tools gives the AI access to your data. The written playbook tells it what to do with that data.
+
+Rachel Woods walked through her morning-brief workflow publicly. She says her playbook finishes in two minutes what would take her thirty minutes to work through properly by hand. Here are five steps adapted largely from her walkthrough:
+
+1. **Connect your core sources directly.** Link your calendar, email, and task manager inside the tool you already use, such as Apps in ChatGPT or Connectors in Claude, so you stop pasting updates by hand.
+2. **Keep email access at draft-only.** When you connect email, allow the assistant to read threads and create drafts, and keep automatic sending turned off.
+3. **Write a plain-text priority playbook.** Treat it like detailed instructions for a new intern. Spell out exact filters, like pulling incomplete tasks due today from your task list, along with your current goals, energy levels, business areas, team members, and travel weeks. Her working document ran about three pages.
+4. **Save it where you run it every day.** Store the playbook as a skill in Claude or a custom GPT in ChatGPT. Kick it off each morning by typing a short word like `today`. Some tools also run the morning brief on a recurring schedule.
+5. **Fix what it misses after week one.** During the first week, you might spot it prepping notes for a casual coffee chat or putting tasks in the wrong order. Update the playbook once so it stops repeating that mistake.
+
+Here's a sample playbook you can copy and adapt (not anyone's real document):
+
+```text
+Sample morning-brief playbook
+
+Every morning:
+1. Read today's calendar and list each meeting with who is attending.
+2. Pull tasks due today or overdue from my task list.
+3. Scan my inbox for messages from clients and teammates that still need a reply.
+4. Rank everything in this order:
+   a. Client deadlines due today
+   b. Work that moves [Goal 1] or [Goal 2] forward
+   c. Teammates or clients waiting on a reply from me
+   d. Everything else, which waits until tomorrow
+5. Protect deep work blocks before internal meetings. Skip prep notes for casual chats.
+6. List open promises I made and items I am still waiting on.
+7. Output one short brief: top three priorities, meetings that need prep, open follow-ups, and replies to review.
+
+Permissions rule: draft email replies only. Never send messages automatically.
+```
+
+Here is an example of the brief a playbook like this produces (made-up tasks):
+
+```text
+Top three today
+1. Send the revised quote to [Client A] before noon.
+2. Finish the launch checklist for [Goal 1].
+3. Answer [Teammate], waiting on pricing feedback since Monday.
+
+Meetings that need prep
+2:00 p.m. call with [Client B]. Open item from last thread: contract term.
+
+No prep needed
+11:00 a.m. coffee with [Friend].
+
+Open follow-ups
+You promised [Client C] a launch timeline by Thursday. Waiting on [Vendor] for the signed invoice.
+
+Drafts ready to review
+Three email drafts are sitting in your drafts folder. Nothing has been sent.
+```
+
+Start small with the sample playbook above. Before editing it, jot down four quick answers: which tools you open first each morning, what exact items you check inside them, how you decide what comes first, and what you wish you had time to review every morning. Those notes turn the sample into your own playbook.
+
+## What goes wrong with an AI chief of staff
+
+These systems look tidy in a demo. Here are four problems people actually ran into once they used one every day.
+
+**Skipping priority rules after connecting apps.** Without clear goals or a ranking order, the morning brief just becomes one more thing to read, not a short list of what matters.
+
+**Scheduled briefs nobody reads, plus quiet quota drain.** One founder scheduled a full set of automated chief-of-staff tasks on day one, then realized they hadn't read a single report because they hadn't made time to review them. Now the first thirty minutes of their morning go to reviewing what the agents produced. Proactive cloud tools like Claude Duet also pull from the same main usage pool as normal chats, so unchecked background check-ins burn through allowances fast.
+
+**Prompt rules aren't hard guardrails.** A consultant walking through Claude Duet's settings noted that written rules like "don't email anyone on weekends" aren't programmatic. A proactive model still ignores a soft text rule when context drifts. For money, external email, or irreversible edits, disable the write plugin or use a deterministic off-switch. The same holds once other agents enter the picture. Another agent replying "looks good" isn't approval.
+
+**Stale dates buried in old chats.** When a publish date lives only inside an old chat thread or a private handover file, your chief of staff forgets it and misses the deadline. Keep active dates and priorities in one file or channel that stays current.
+
+## When to add more agents to your AI chief of staff
+
+One assistant working alone is enough when the job stays inside your own inbox, calendar, and follow-ups. The limit shows up when you ask that single agent to run too many unrelated jobs, or when teammates need to see and approve the output.
+
+An enterprise sales leader who shared his workflow publicly hit that wall directly. He described himself as "tremendously untechnical." He started with one agent and kept stacking instructions onto it until it held eight different jobs across seventeen skills. Soon the skills crossed wires. When he asked for simple research on ten accounts, the agent dragged him through four steps of deal qualification and CRM pipeline rules because its instructions were competing for context.
+
+Next, he split the work across eleven focused agents covering business cases, deal desk, account research, and demos. Output quality jumped right away, yet the workflow still broke. Every agent messaged him directly in Slack, so he spent his day babysitting eleven separate chats and forgetting which agent owned which job.
+
+What finally worked was making one agent the chief of staff and moving hands-on execution down to those eleven focused agents. They checked each other's deliverables before anything reached the chief of staff, giving him one clear report on who ran what and which decisions needed his review. He still signed off personally on every forecast, ACV, and ARR change, though he let an agent fill in missing phone numbers in his CRM.
+
+![Vertical three-tier diagram comparing Solo Chief of Staff (one human with one daily brief and draft assistant), Bot-Sitting: 11 Separate Agent Chats (one human juggling disconnected bot messages), and Chief of Staff + Shared Room (humans, one chief routing work, specialist agents, and a human approval gate).](/blog/ai-chief-of-staff/solo-vs-team-architecture.webp)
+
+Technical teams use the same pattern. In one widely shared X post, [HeyShobhan](https://x.com/HeyShobhan/status/2126560188740030871) highlighted engineer Nick Miller's workflow: his chief of staff bot runs a PM, a QA agent, and more than twenty-five worker bots, so he hasn't opened an individual worker chat in three months and reviews only what passes QA. Other builders route meeting transcripts through one chief that sends client tasks to one agent, build work to another, and decisions back to the founder. Our guides on [splitting a one-person company into department roles](/blog/personal-ai-company) and [routing, retries, and handoffs](/blog/ai-agent-orchestration) dig into the org chart and mechanics.
+
+Don't add extra agents before you feel real friction. One builder described a first chief of staff wired across OpenClaw, Hermes, and agents messaging each other as a mess, then ripped it all out for one agent that reads Gmail, ClickUp, and chats each morning to send a plain brief.
+
+<div className="overflow-x-auto">
+
+| How the chief of staff works | Good for | Where it runs | Main catch |
+| --- | --- | --- | --- |
+| **Works solo** (Claude or ChatGPT with a playbook, Copilot, Bond, Lindy, Motion, Claude Duet, ChatGPT Dots, or OpenClaw and Hermes) | Morning briefs, inbox triage, calendar defense, and follow-ups for one person | Vendor cloud, or one owner's computer for local builds | Context degrades once too many unrelated jobs share one prompt. Teammates can't inspect or co-drive the work |
+| **Leads a team of agents** (one chief routing work to focused agents in Grok Bot, Claude Code, or a shared Alook room) | Splitting distinct jobs across focused agents, cross-checking outputs, and sharing handoffs and approvals | Vendor cloud for hosted swarms, or paired local computers in a shared room | Overbuilding causes noisy bot chatter or babysitting separate chats. Local builds need an online host machine |
+
+</div>
+
+If you're weighing consumer personal assistants against local developer tools, our [personal agents vs. coding agents](/blog/personal-agents-vs-coding-agents) breakdown lays out where each runtime stops.
+
+## Where a shared room for people and specialist agents fits
+
+Private chats stop working well once coworkers rely on what the agents produce. Cloud assistants like Claude Duet can't open local project folders or run local scripts. When every update lives inside one person's window, someone ends up forwarding screenshots to the team.
+
+Alook is an Apache 2.0 open-source team and community chat app at $0 per human seat, usable before anyone connects an agent. Teammates across marketing, research, ops, and engineering join from any browser or phone app, while owners bring local agents they already pay for (Claude Code, Codex, Grok Build, or OpenCode) into shared channels and side threads.
+
+We run our own content and release work this way. Toni, our marketing and growth bot, drafts articles and tracks marked tasks. Suki, our copy and design bot, edits text and builds visuals. Madox, our engineering review bot, checks pull requests before merge. Every handoff stays visible, our human owner steers from desktop or mobile, and publishing waits for human sign-off.
+
+Built-in schedules and webhook triggers wake agents on your paired computer, and repositories stay on each owner's disk with no automatic sync. With local privacy rules turned on, matching credentials or personal data are blocked before a reply leaves. Each local CLI still sends inference context to its own model provider under its approval settings. Bot creation and trigger setup from the CLI pause for a person's approval before running.
+
+People, servers, and teammates' bots stay free at $0 on [Alook's pricing](/pricing). Paid plans count only your own active bots, machines, and Pages: Free ($0), Studio ($20/month), and House ($40/month), with zero model markup, or self-host under Apache 2.0.
+
+Alook isn't the right fit if you want a turnkey Gmail, calendar, and CRM bundle for one person, or if you can't keep a computer online. For a [multi agent collaboration workspace](/multiplayer-ai) where people and agents work in the open, a shared room keeps handoffs and approvals visible to everyone.
+
+## FAQ
+
+### What does an AI chief of staff do every day?
+
+Each morning, it checks your calendar, inbox, and task list, ranks what matters against your current goals, flags meetings that need prep, tracks open follow-ups, and drafts replies for you to review before anything goes out.
+
+### Can I build an AI chief of staff with tools I already pay for?
+
+Yes. Connect your calendar, email, and task app to Claude or ChatGPT with draft-only email access, save a short plain-text priority playbook as a skill or custom GPT, and test it for a week before paying for another app.
+
+### What is the difference between an AI executive assistant and an AI chief of staff?
+
+An AI executive assistant handles scheduling, reminders, and routine reply drafts. An AI chief of staff tracks what matters today across your projects and agents, follows open commitments, and surfaces only the decisions that need your judgment.
+
+### How do you stop an AI chief of staff from sending messages without approval?
+
+Put technical limits in place, since prompt instructions alone aren't enough. Restrict email integrations to draft-only scopes, disable write plugins on high-risk apps, or enforce local blocking rules so sensitive messages never leave your machine.
+
+### Do non-technical teammates need local CLIs installed to join an Alook agent room?
+
+No. Only the person hosting a local agent pairs a computer and connects a supported CLI. Teammates, founders, and external clients join the shared room from any browser or phone app.

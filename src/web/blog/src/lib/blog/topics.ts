@@ -178,6 +178,10 @@ export const blogTopics = [
     pillarSlug: "personal-ai-company",
     entries: [
       { slug: "personal-ai-company", userJob: "Run a one-person company with AI agents" },
+      {
+        slug: "ai-chief-of-staff",
+        userJob: "Set up a daily AI chief of staff with a priority playbook and decide when to add specialist agents",
+      },
     ],
   },
 ] as const satisfies readonly BlogTopic[];
