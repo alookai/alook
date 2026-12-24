@@ -6,7 +6,6 @@ import type { MachineTelemetryCache } from "./telemetry-cache"
 import type { ScopeRoomState } from "./scope-room"
 import type { OwnedBotRuntimeStoreState } from "./owned-bot-runtime"
 import type { MachineTunnelResFrame } from "@alook/shared"
-import type { WorkMachineState } from "./machine-work"
 
 export const MAX_OWNED_BOT_RUNTIME_ENTRIES = 64
 
@@ -106,7 +105,6 @@ export interface WsDurableContext {
   readonly telemetryCache?: MachineTelemetryCache
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
-  readonly workState?: WorkMachineState
   readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>
   readonly machineIdentityCache?: MachineIdentityCache
   readonly userAuthAlarm?: UserAuthAlarmState

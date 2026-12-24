@@ -2,7 +2,6 @@ import { handlePiiResultFrame } from "./machine-pii"
 import { handleAccountsResultFrame } from "./machine-accounts"
 import { handleEmailApproveSendResultFrame, handleEmailConnectResultFrame, handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
-import { handleWorkUplinkFrame } from "./machine-work"
 import { handleMachineTunnelUplinkFrame } from "./machine-control"
 import { IDENTITY_KEY } from "./internal"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
@@ -99,15 +98,6 @@ export async function handleCommunityMachineMessage(
       return
     case "runtime_models":
       await handleRuntimeModelsFrame(context, parsed, identity)
-      return
-    case "work:session":
-    case "work:stream":
-    case "work:waiting_input":
-    case "work:reconcile":
-    case "work:turn_done":
-    case "work:check_cwd_result":
-    case "work:list_dirs_result":
-      await handleWorkUplinkFrame(context, parsed, identity, ws)
       return
     case "machine:tunnel_res":
       await handleMachineTunnelUplinkFrame(context, parsed)

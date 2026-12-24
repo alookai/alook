@@ -4,7 +4,6 @@ import {
   renewMachineBotsPresence,
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
-import { clearWorkStateOnMachineOffline } from "./machine-work"
 import { clearPendingTunnels } from "./machine-control"
 import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import { notifyUserDO } from "./presence-typing"
@@ -247,7 +246,6 @@ export async function markIdentityOffline(
     lastSeenAt: result.machine.lastSeenAt ?? new Date().toISOString(),
   }).catch(() => { })
   if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
-    await clearWorkStateOnMachineOffline(context, identity)
     clearPendingTunnels(context)
     await clearLocalMachineLifecycle(context, { clearCaches: true })
   }

@@ -1,4 +1,3 @@
-import { assertNever } from "@alook/shared"
 import {
   ANALYTICS_MAX_BATCH_EVENTS,
   ANALYTICS_PUBLIC_MAX_VALUE,
@@ -93,36 +92,4 @@ export function recordWsAuthAnalytics(
     outcome,
     ...opts,
   })
-}
-function toWorkTurnOutcome(status: "completed" | "failed" | "interrupted"): "ok" | "cancelled" | "error" {
-  switch (status) {
-    case "completed":
-      return "ok"
-    case "interrupted":
-      return "cancelled"
-    case "failed":
-      return "error"
-    default:
-      return assertNever(status, "work.turn.status")
-  }
-}
-
-export function recordWorkTurnAnalytics(
-  env: Partial<Pick<Env, "ANALYTICS">> | undefined,
-  ws: WebSocket | undefined,
-  identity: CommunityMachineIdentity,
-  frame: { status: "completed" | "failed" | "interrupted"; localOrigin?: unknown; durationMs?: number },
-): boolean {
-  return recordWsDoAnalyticsEvent(
-    env,
-    {
-      kind: "operation",
-      name: "work.turn",
-      surface: frame.localOrigin ? "local_bridge" : "cloud_ws",
-      target: frame.status,
-      outcome: toWorkTurnOutcome(frame.status),
-      durationMs: frame.durationMs ?? 0,
-    },
-    readMachineSocketAnalyticsDefaults(ws, identity),
-  )
 }
