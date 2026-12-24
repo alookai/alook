@@ -164,7 +164,6 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is([data-channel-tree-row], [data-slot="settings-channel-row"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"])::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-radio-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="context-menu-item"], [data-slot="context-menu-checkbox-item"], [data-slot="context-menu-radio-item"], [data-slot="context-menu-sub-trigger"], [data-slot="select-item"])::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):where(:not([data-slot="decision-answer"]))::box-shadow',
-      'src/web/src/components/brand/technostalgia-community.css::.alook-tn [data-alook="server-rail"] [data-slot="community-server-rail-threads"]::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn [data-shell]::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn [data-slot="switch-thumb"]::box-shadow,width',
@@ -219,7 +218,6 @@ export const alookConfig = defineUiPerfCheckConfig({
     legacyNonCompositedTransitionClasses: [
       'src/web/src/components/community/settings/create-server-dialog.tsx::transition-[box-shadow,filter]',
       'src/web/src/components/community/shell/rail/rail-icon.tsx::transition-[color,background-color,border-radius,box-shadow,transform]',
-      'src/web/src/components/community/shell/rail/server-rail.tsx::transition-[color,background-color,border-color,box-shadow,transform]',
       'src/web/src/components/ui/slider.tsx::transition-[color,box-shadow]',
       'src/web/src/components/ui/toast.tsx::[transition:transform_300ms_cubic-bezier(0.2,0.8,0.2,1),opacity_200ms,height_150ms]',
     ],
