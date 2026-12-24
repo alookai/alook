@@ -10,6 +10,9 @@ export const PAGE_ZIP_LIMITS = {
 const END_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
+const ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
+const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
+const END_SIGNATURE_BYTES = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
 
 const nativeCrc32 = "crc32" in zlib && typeof zlib.crc32 === "function" ? zlib.crc32 : null;
 let fallbackCrcTable = null;
@@ -55,6 +58,54 @@ export function isAllowedStaticPagePath(relPath) {
   return true;
 }
 
+function findCanonicalEocd(zip) {
+  if (zip.length < 22) return -1;
+  const minEnd = Math.max(0, zip.length - 22 - 65_535);
+  for (let i = zip.length - 22; i >= minEnd; i -= 1) {
+    if (zip.readUInt32LE(i) === END_SIGNATURE && i + 22 + zip.readUInt16LE(i + 20) === zip.length) return i;
+  }
+  return -1;
+}
+
+function matchDataDescriptor(buf, offset, limit, crc, comp, uncomp) {
+  const match = (pos) => {
+    if (
+      pos + 20 <= limit
+      && buf.readUInt32LE(pos) === crc
+      && buf.readUInt32LE(pos + 4) === comp
+      && buf.readUInt32LE(pos + 8) === 0
+      && buf.readUInt32LE(pos + 12) === uncomp
+      && buf.readUInt32LE(pos + 16) === 0
+    ) return 20;
+    if (
+      pos + 12 <= limit
+      && buf.readUInt32LE(pos) === crc
+      && buf.readUInt32LE(pos + 4) === comp
+      && buf.readUInt32LE(pos + 8) === uncomp
+    ) return 12;
+    return 0;
+  };
+  if (offset + 4 <= limit && buf.readUInt32LE(offset) === DATA_DESCRIPTOR_SIGNATURE) {
+    const len = match(offset + 4);
+    if (len > 0) return len + 4;
+  }
+  return match(offset);
+}
+
+function validateLocalRanges(ranges, expectedEnd) {
+  if (ranges.length === 0) return null;
+  ranges.sort((a, b) => a[0] - b[0]);
+  if (ranges[0][0] !== 0) return "unreferenced prefix before local file records";
+  for (let i = 1; i < ranges.length; i += 1) {
+    const prevEnd = ranges[i - 1][1];
+    const curStart = ranges[i][0];
+    if (curStart < prevEnd) return "overlapping local file records";
+    if (curStart > prevEnd) return "unreferenced gap between local file records";
+  }
+  if (ranges[ranges.length - 1][1] !== expectedEnd) return "unreferenced gap before central directory";
+  return null;
+}
+
 export function unpackStaticPageZip(rawBytes, limits = PAGE_ZIP_LIMITS) {
   const zip = Buffer.isBuffer(rawBytes)
     ? rawBytes
@@ -66,16 +117,32 @@ export function unpackStaticPageZip(rawBytes, limits = PAGE_ZIP_LIMITS) {
   }
   if (zip.length < 22) throw new StaticZipError("Invalid ZIP archive");
 
-  const minEnd = Math.max(0, zip.length - 22 - 65_535);
-  let end = zip.length - 22;
-  while (end >= minEnd && zip.readUInt32LE(end) !== END_SIGNATURE) end -= 1;
-  if (end < minEnd) throw new StaticZipError("Invalid ZIP archive: missing end of central directory");
-
+  const end = findCanonicalEocd(zip);
+  if (end < 0) throw new StaticZipError("Invalid ZIP archive: missing end of central directory");
+  if (zip.indexOf(END_SIGNATURE_BYTES, end + 4) !== -1) {
+    throw new StaticZipError("Invalid ZIP archive: ambiguous end of central directory");
+  }
+  const diskNum = zip.readUInt16LE(end + 4);
+  const cdStartDisk = zip.readUInt16LE(end + 6);
+  const diskEntries = zip.readUInt16LE(end + 8);
   const declared = zip.readUInt16LE(end + 10);
+  const cdSize = zip.readUInt32LE(end + 12);
   const directoryOffset = zip.readUInt32LE(end + 16);
-  if (directoryOffset > end) throw new StaticZipError("Invalid ZIP archive: corrupt central directory");
+  if (
+    (end >= 20 && zip.readUInt32LE(end - 20) === ZIP64_LOCATOR_SIGNATURE)
+    || declared === 0xffff
+    || cdSize === 0xffffffff
+    || directoryOffset === 0xffffffff
+  ) {
+    throw new StaticZipError("ZIP64 archives are not supported");
+  }
+  if (diskNum !== 0 || cdStartDisk !== 0 || diskEntries !== declared) {
+    throw new StaticZipError("Multi-disk ZIP archives are not supported");
+  }
+  if (directoryOffset + cdSize !== end) throw new StaticZipError("Invalid ZIP archive: corrupt central directory");
 
   const rawEntries = [];
+  const localRanges = [];
   let at = directoryOffset;
   for (let i = 0; i < declared; i += 1) {
     if (at + 46 > end || zip.readUInt32LE(at) !== CENTRAL_SIGNATURE) {
@@ -92,23 +159,48 @@ export function unpackStaticPageZip(rawBytes, limits = PAGE_ZIP_LIMITS) {
     const commentLen = zip.readUInt16LE(at + 32);
     const externalAttr = zip.readUInt32LE(at + 38);
     const localOffset = zip.readUInt32LE(at + 42);
+    if (packedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) {
+      throw new StaticZipError("ZIP64 entries are not supported");
+    }
     if (at + 46 + nameLen + extraLen + commentLen > end) {
       throw new StaticZipError("Invalid ZIP archive: central entry out of bounds");
     }
     const name = zip.toString("utf8", at + 46, at + 46 + nameLen);
     at += 46 + nameLen + extraLen + commentLen;
 
-    if ((flags & 1) !== 0 || (flags & 64) !== 0) {
+    if (localOffset + 30 > directoryOffset || zip.readUInt32LE(localOffset) !== LOCAL_SIGNATURE) {
+      throw new StaticZipError(`Corrupt ZIP local header: ${name}`);
+    }
+    const localFlags = zip.readUInt16LE(localOffset + 6);
+    if (((flags | localFlags) & 0x0041) !== 0) {
       throw new StaticZipError("Encrypted ZIP entries are not supported");
     }
+    if (zip.readUInt16LE(localOffset + 8) !== method) {
+      throw new StaticZipError(`ZIP local/central method mismatch: ${name}`);
+    }
+    const localNameLen = zip.readUInt16LE(localOffset + 26);
+    const localExtraLen = zip.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + packedSize;
+    if (dataEnd > directoryOffset) {
+      throw new StaticZipError(`Corrupt ZIP entry bounds: ${name}`);
+    }
+    const ddLen = ((flags | localFlags) & 8) !== 0
+      ? matchDataDescriptor(zip, dataEnd, directoryOffset, crc, packedSize, size)
+      : 0;
+    localRanges.push([localOffset, dataEnd + ddLen]);
+
     const isUnix = (madeBy >>> 8) === 3;
     const modeType = (externalAttr >>> 16) & 0o170000;
     if (isUnix && modeType === 0o120000) {
       throw new StaticZipError(`Symbolic links are not allowed in Page archives: ${name}`);
     }
     if (name.endsWith("/") || (isUnix && modeType === 0o040000)) continue;
-    rawEntries.push({ name, method, crc, packedSize, size, localOffset });
+    rawEntries.push({ name, method, crc, packedSize, size, dataStart, dataEnd });
   }
+  if (at !== end) throw new StaticZipError("Invalid ZIP archive: corrupt central directory");
+  const rangeError = validateLocalRanges(localRanges, directoryOffset);
+  if (rangeError) throw new StaticZipError(`Invalid ZIP archive: ${rangeError}`);
 
   if (rawEntries.length === 0) throw new StaticZipError("Page archive is empty");
   if (rawEntries.length > limits.maxFiles) {
@@ -135,22 +227,12 @@ export function unpackStaticPageZip(rawBytes, limits = PAGE_ZIP_LIMITS) {
     }
     seenFolded.add(folded);
 
-    if (entry.localOffset + 30 > directoryOffset || zip.readUInt32LE(entry.localOffset) !== LOCAL_SIGNATURE) {
-      throw new StaticZipError(`Corrupt ZIP local header: ${relPath}`);
-    }
-    const localNameLen = zip.readUInt16LE(entry.localOffset + 26);
-    const localExtraLen = zip.readUInt16LE(entry.localOffset + 28);
-    const dataStart = entry.localOffset + 30 + localNameLen + localExtraLen;
-    const dataEnd = dataStart + entry.packedSize;
-    if (dataEnd > directoryOffset) {
-      throw new StaticZipError(`Corrupt ZIP entry bounds: ${relPath}`);
-    }
     const remainingBudget = limits.maxExpandedBytes - totalExpanded;
     if (entry.size > remainingBudget) {
       throw new StaticZipError("Page archive exceeds unpacked size limit", 413);
     }
 
-    const packed = zip.subarray(dataStart, dataEnd);
+    const packed = zip.subarray(entry.dataStart, entry.dataEnd);
     let data;
     if (entry.method === 0) {
       if (packed.length !== entry.size) throw new StaticZipError(`Stored ZIP size mismatch: ${relPath}`);
