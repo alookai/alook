@@ -119,7 +119,7 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
     ...(ackDeferred ? { ackDeferred } : {}),
     ...(markedCount > 0
       ? {
-          markedReminder: `You have ${markedCount} marked ${markedCount === 1 ? "message" : "messages"}. Resolve ${markedCount === 1 ? "it" : "them"} before going dark unless blocked.`,
+          markedReminder: `You have ${markedCount} marked ${markedCount === 1 ? "message" : "messages"}. Resolve ${markedCount === 1 ? "it" : "them"} before going dark unless on hold.`,
         }
       : {}),
   };

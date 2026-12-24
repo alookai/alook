@@ -15,7 +15,7 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { RailMeterPopover } from "./active-sessions-rail-counter"
 
-export type TasksRailGlyphState = "blocked-by-you" | "blocked" | "running"
+export type TasksRailGlyphState = "blocked-by-you" | "blocked" | "running" | "hold"
 
 const TASK_SKELETON_WIDTHS = ["w-36", "w-28", "w-32"] as const
 
@@ -55,7 +55,8 @@ export function TasksRailGlyph({
   const isBlockedByYou = state === "blocked-by-you"
   const isBlocked = state === "blocked"
   const isRunning = state === "running"
-  const dotFill = isRunning ? "var(--status-online)" : "var(--tb-dot-bg)"
+  const isHold = state === "hold"
+  const dotFill = isHold ? "currentColor" : isRunning ? "var(--status-online)" : "var(--tb-dot-bg)"
 
   return (
     <svg
@@ -91,9 +92,9 @@ export function TasksRailGlyph({
         data-glyph-dot="primary"
         cx="3.5"
         cy="4.5"
-        r={isBlockedByYou ? 1.85 : 1.7}
+        r={isBlockedByYou ? 1.85 : isHold ? 1.55 : 1.7}
         fill={dotFill}
-        opacity={isBlocked ? 0.9 : 1}
+        opacity={isHold ? 0.55 : isBlocked ? 0.9 : 1}
       />
       <rect
         x="7.5"
@@ -102,7 +103,7 @@ export function TasksRailGlyph({
         height="1.9"
         rx="0.95"
         fill="currentColor"
-        opacity={isBlockedByYou ? 1 : isBlocked ? 0.88 : 0.82}
+        opacity={isBlockedByYou ? 1 : isBlocked ? 0.88 : isRunning ? 0.82 : 0.62}
       />
 
       <circle cx="3.5" cy="10" r="1.35" fill="currentColor" opacity="0.46" />
@@ -138,13 +139,17 @@ export function TasksRailTriggerView({
   const openTasksCount = countOpenBotTasks(tasks)
   if (openTasksCount <= 0) return null
 
-  let state: TasksRailGlyphState = "running"
+  let state: TasksRailGlyphState = "hold"
   for (const task of tasks) {
-    if (task.status !== "blocked") continue
-    state = "blocked"
-    if (isTaskBlockedByViewer(task, resolvedViewerId)) {
-      state = "blocked-by-you"
-      break
+    if (task.status === "done") continue
+    if (task.status === "blocked") {
+      state = "blocked"
+      if (isTaskBlockedByViewer(task, resolvedViewerId)) {
+        state = "blocked-by-you"
+        break
+      }
+    } else if (task.status === "running" && state === "hold") {
+      state = "running"
     }
   }
 
@@ -152,7 +157,9 @@ export function TasksRailTriggerView({
     ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, waiting on you`
     : state === "blocked"
       ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, blocked`
-      : `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}`
+      : state === "hold"
+        ? `${openTasksCount} ${openTasksCount === 1 ? "task" : "tasks"} on hold`
+        : `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}`
 
   return (
     <RailMeterPopover

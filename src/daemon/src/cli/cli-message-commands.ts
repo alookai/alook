@@ -279,6 +279,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"emoji","value":"👍"}\'',
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"note":"Investigating bug; ETA 10m"}\'',
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"blocked":true,"blockedBy":["@alice#0001"],"note":"Waiting on @alice#0001 to pick option A vs B"}\'',
+      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"hold":true,"note":"Deferred per @alice#0001; revisit next week"}\'',
       '  alook message property remove --target "/demo#1234/general#42" --json \'{"type":"mark","value":true}\'',
     ].join("\n"),
   );
@@ -287,16 +288,16 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     .requiredOption("--target <ref>", "full message ref (e.g. /demo#1234/general#42 or /demo#1234/general/#10#4)")
     .requiredOption(
       "--json <json>",
-      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), or mark {"type":"mark","value":true,"note":"...","blocked":true|false,"blockedBy":["@handle#NNNN"]}',
+      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), or mark {"type":"mark","value":true,"note":"...","blocked":true|false,"blockedBy":["@handle#NNNN"],"hold":true|false}',
     )
     .addHelpText(
       "after",
       [
         "",
         "Mark rules (see `message property -h` for canonical visibility, content, and PII recovery details):",
-        "  - Lifecycle & note: open mark = running by default unless `blocked:true`; `note` (<= 10 KiB UTF-8, silent, append-only history visible to all conversation readers incl. future members) — omit `note` to keep current, pass `null` to clear current note only (past entries remain even after editing or `property remove`).",
+        "  - Lifecycle & note: open mark has 3 mutually exclusive states — `running` (default, reminders on), `blocked` (`blocked:true` + required `blockedBy`, waiting on reply, reminders on), or `hold` (`hold:true`, explicitly deferred for later, pauses reminders). `note` (<= 10 KiB UTF-8, silent, append-only history visible to all conversation readers incl. future members) — omit `note` to keep current, pass `null` to clear current note only (past entries remain even after editing or `property remove`).",
         "  - Content & PII: write 1–2 concise human-readable sentences with no secrets, local paths, clone handles, private refs/details, or scratchpads (even in owner DM; outside owner DM avoid bot-revealing wording). All strings in `set` pass through local PII filters, blocking the whole `set` locally on match (`PII_BLOCKED`) or filter error (`PII_PLUGIN_*` / `PII_UNAVAILABLE`).",
-        "  - Blocked state & removal: pass `blocked:true` WITH required `blockedBy` (1-10 active human/bot `@handle#NNNN` handles, never clone handles) when waiting on input/blockers to pause reminders; pass `blocked:false` to resume reminders, clear `blockedBy`, and reset backoff; omit `blocked` to keep current state. Remove a mark with `message property remove --json '{\"type\":\"mark\",\"value\":true}'`.",
+        "  - State transitions & removal: pass `blocked:true` WITH required `blockedBy` (1-10 active human/bot `@handle#NNNN` handles, never clone handles) when waiting on someone's reply (reminders on; auto-clears `hold` if transitioning from hold); pass `blocked:false` to resume running and clear `blockedBy`. Pass `hold:true` ONLY when explicitly asked to defer for later (pauses reminders and auto-clears `blocked`/`blockedBy`; combining `hold:true` with `blocked:true` or `blockedBy` is rejected with 400); pass `hold:false` to resume running with reminders on and reset backoff. Omit both `blocked` and `hold` to keep current state. Remove a mark with `message property remove --json '{\"type\":\"mark\",\"value\":true}'`.",
       ].join("\n"),
     )
     .action(jsonAction(cmdMessagePropertySet));

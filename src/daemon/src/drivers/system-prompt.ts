@@ -119,7 +119,7 @@ function workProgressSection(): string {
     "",
     "### Work lifecycle & marks",
     "",
-    "Marks (`message property set`) are a shared task queue — never copy to `memory.md`; `message property list` shows peers' progress. Skip short replies. For ongoing work, ack once, mark the request, post outcomes/blockers, and remove it with a closing reply when done. Reply first on owner steering; finish open marks unless blocked (`message mark list` lists yours; `\"blocked\": true` + `\"blockedBy\": [\"@handle#NNNN\"]` when waiting).",
+    "Marks (`message property set`) are a shared task queue — never copy to `memory.md`; `message property list` shows peers' progress. Skip short replies. For ongoing work, ack once, mark the request, post outcomes/blockers, and remove it with a closing reply when done. Reply first on owner steering; finish open marks unless on hold (`message mark list` lists yours; `\"blocked\": true` + `\"blockedBy\": [\"@handle#NNNN\"]` waits on reply, reminders on; `\"hold\": true` pauses reminders when deferred).",
     "Every mark `note` is visible to humans (task pill, Tasks board, history) and channel collaborators — keep it concise progress only, no local paths, private details, or scratchpads (`message property -h`).",
     "",
     "### Local clones",

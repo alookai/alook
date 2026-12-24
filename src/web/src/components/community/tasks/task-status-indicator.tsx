@@ -1,6 +1,6 @@
 "use client"
 
-import { CircleAlert, CircleCheck } from "@/components/icons/lucide"
+import { CircleAlert, CircleCheck, Pause } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -11,6 +11,7 @@ import styles from "./message-task-pill.module.css"
 export const TASK_STATUS_META: Record<BotTaskStatus, { label: string; toneClass: string }> = {
   blocked: { label: "Blocked", toneClass: styles.taskGlyphBlocked },
   running: { label: "Running", toneClass: "text-(--status-online)" },
+  hold: { label: "On hold", toneClass: styles.taskGlyphHold },
   done: { label: "Done", toneClass: "text-muted-foreground" },
 }
 
@@ -26,9 +27,13 @@ export function TaskStatusGlyph({ status, size = "sm", className }: { status: Bo
       </span>
     )
   }
-  return status === "blocked"
-    ? <CircleAlert isAnimated={false} strokeWidth={2.25} aria-hidden="true" data-task-status-glyph="blocked" className={cn(iconSize, "shrink-0", styles.taskGlyphBlocked, className)} />
-    : <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0", styles.taskGlyphDone, className)} />
+  if (status === "blocked") {
+    return <CircleAlert isAnimated={false} strokeWidth={2.25} aria-hidden="true" data-task-status-glyph="blocked" className={cn(iconSize, "shrink-0", styles.taskGlyphBlocked, className)} />
+  }
+  if (status === "hold") {
+    return <Pause isAnimated={false} strokeWidth={2.25} aria-hidden="true" data-task-status-glyph="hold" className={cn(iconSize, "shrink-0", styles.taskGlyphHold, className)} />
+  }
+  return <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0", styles.taskGlyphDone, className)} />
 }
 
 export function TaskStatusBadge({ status, className }: { status: BotTaskStatus; className?: string }) {

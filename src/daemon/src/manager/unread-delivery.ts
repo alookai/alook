@@ -153,7 +153,7 @@ export function formatInlinedUnreadWakePrompt(
     const markedWord = pull.markedCount === 1 ? "message" : "messages";
     const pronoun = pull.markedCount === 1 ? "it" : "them";
     sections.push(
-      `You have ${pull.markedCount} marked ${markedWord}. Resolve ${pronoun} before going dark unless blocked.`,
+      `You have ${pull.markedCount} marked ${markedWord}. Resolve ${pronoun} before going dark unless on hold.`,
     );
   }
 

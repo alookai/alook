@@ -56,12 +56,14 @@ export async function markMessage(
     following?: boolean;
     blocked?: boolean;
     blockedBy?: readonly string[] | null;
+    hold?: boolean;
   }
 ) {
   const updatedAt = new Date().toISOString();
   const followingVal = data.following === undefined ? undefined : (data.following ? 1 : 0);
   const blockedVal = data.blocked === undefined ? undefined : (data.blocked ? 1 : 0);
   const blockedByVal = data.blockedBy === undefined ? undefined : serializeBlockedByIds(data.blockedBy);
+  const holdVal = data.hold === undefined ? undefined : (data.hold ? 1 : 0);
   const insert = db.insert(communityMessageMark).values({
     userId: data.userId,
     channelId: data.channelId,
@@ -70,14 +72,15 @@ export async function markMessage(
     following: followingVal ?? 1,
     blocked: blockedVal ?? 0,
     blockedBy: blockedByVal ?? null,
+    hold: holdVal ?? 0,
     updatedAt,
   });
   const target = [communityMessageMark.userId, communityMessageMark.messageId];
-  if (data.note === undefined && followingVal === undefined && blockedVal === undefined && blockedByVal === undefined) {
+  if (data.note === undefined && followingVal === undefined && blockedVal === undefined && blockedByVal === undefined && holdVal === undefined) {
     const [changed] = await insert.onConflictDoNothing({ target }).returning();
     return changed ?? null;
   }
-  const set: { note?: string | null; following?: number; blocked?: number; blockedBy?: string | null; updatedAt: string } = { updatedAt };
+  const set: { note?: string | null; following?: number; blocked?: number; blockedBy?: string | null; hold?: number; updatedAt: string } = { updatedAt };
   const changeConditions = [];
   if (data.note !== undefined) {
     set.note = data.note;
@@ -103,6 +106,10 @@ export async function markMessage(
         : or(isNull(communityMessageMark.blockedBy), ne(communityMessageMark.blockedBy, blockedByVal)),
     );
   }
+  if (holdVal !== undefined) {
+    set.hold = holdVal;
+    changeConditions.push(ne(communityMessageMark.hold, holdVal));
+  }
   const setWhere = changeConditions.length === 1 ? changeConditions[0] : or(...changeConditions);
   const [changed] = await insert
     .onConflictDoUpdate({
@@ -122,6 +129,7 @@ export async function getMessageMark(db: Database, userId: string, messageId: st
       following: communityMessageMark.following,
       blocked: communityMessageMark.blocked,
       blockedBy: communityMessageMark.blockedBy,
+      hold: communityMessageMark.hold,
       updatedAt: communityMessageMark.updatedAt,
     })
     .from(communityMessageMark)
@@ -134,6 +142,7 @@ export async function getMessageMark(db: Database, userId: string, messageId: st
         following: mark.following !== 0,
         blocked: mark.blocked !== 0,
         blockedBy: parseBlockedByIds(mark.blockedBy),
+        hold: mark.hold !== 0,
         updatedAt: mark.updatedAt,
       }
     : null;
@@ -155,6 +164,7 @@ export async function getMessageMarkWithBlockedByHandles(
       following: communityMessageMark.following,
       blocked: communityMessageMark.blocked,
       blockedBy: communityMessageMark.blockedBy,
+      hold: communityMessageMark.hold,
       updatedAt: communityMessageMark.updatedAt,
       blockedByHandlesJson: sql<string | null>`(
         SELECT json_group_array('@' || u.name || '#' || u.discriminator)
@@ -184,6 +194,7 @@ export async function getMessageMarkWithBlockedByHandles(
     blocked,
     blockedBy: parseBlockedByIds(mark.blockedBy),
     blockedByHandles: blocked ? parseBlockedByIds(mark.blockedByHandlesJson) : [],
+    hold: mark.hold !== 0,
     updatedAt: mark.updatedAt,
   };
 }
@@ -193,6 +204,8 @@ export interface FollowingMarkRow {
   channelId: string;
   seq: number | null;
   createdAt: string;
+  blocked?: boolean;
+  blockedByIds?: string[];
 }
 
 export async function listFollowingMarksForUserInChannel(
@@ -206,6 +219,8 @@ export async function listFollowingMarksForUserInChannel(
       channelId: communityMessageMark.channelId,
       seq: communityMessage.seq,
       createdAt: communityMessageMark.createdAt,
+      blocked: communityMessageMark.blocked,
+      blockedBy: communityMessageMark.blockedBy,
     })
     .from(communityMessageMark)
     .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
@@ -227,6 +242,8 @@ export async function listFollowingMarksForUserInChannel(
             channelId: communityMessageMark.channelId,
             seq: communityMessage.seq,
             createdAt: communityMessageMark.createdAt,
+            blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
           })
           .from(communityMessageMark)
           .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
@@ -242,7 +259,14 @@ export async function listFollowingMarksForUserInChannel(
     : [await channelQuery, []];
   const byMessageId = new Map<string, FollowingMarkRow>();
   for (const row of [...openerRows, ...channelRows]) {
-    byMessageId.set(row.messageId, row);
+    const blocked = row.blocked !== 0;
+    byMessageId.set(row.messageId, {
+      messageId: row.messageId,
+      channelId: row.channelId,
+      seq: row.seq,
+      createdAt: row.createdAt,
+      ...(blocked ? { blocked: true, blockedByIds: parseBlockedByIds(row.blockedBy) } : {}),
+    });
   }
   const merged = [...byMessageId.values()].sort(
     (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),
@@ -323,9 +347,10 @@ export async function isMessageMarked(
 }
 
 /**
- * Cheap covering-index prefilter returning the subset of `userIds` that hold
- * at least one mark row, allowing multi-bot callers (e.g. daemon resync-wakes)
- * to skip scoped `countMarksForUser` joins for bots with zero marks.
+ * Cheap prefilter returning the subset of `userIds` that hold at least one
+ * active (non-hold) mark row, allowing multi-bot callers (e.g. daemon
+ * resync-wakes) to skip scoped `countMarksForUser` joins for bots with zero
+ * active marks.
  */
 export async function listUserIdsWithAnyMarks(
   db: Database,
@@ -336,7 +361,12 @@ export async function listUserIdsWithAnyMarks(
   const rows = await db
     .selectDistinct({ userId: communityMessageMark.userId })
     .from(communityMessageMark)
-    .where(inArray(communityMessageMark.userId, jsonTextSet(db, uniqueUserIds)));
+    .where(
+      and(
+        inArray(communityMessageMark.userId, jsonTextSet(db, uniqueUserIds)),
+        eq(communityMessageMark.hold, 0),
+      ),
+    );
   return new Set(rows.map((row) => row.userId));
 }
 
@@ -438,6 +468,7 @@ export function buildCountMarksForUserAnchorScopedQuery(
     .where(
       and(
         eq(communityMessageMark.userId, userId),
+        eq(communityMessageMark.hold, 0),
         inArray(
           sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           jsonTextSet(db, uniqueAnchorIds),
@@ -453,7 +484,7 @@ export function buildUserMarkAnchorsQuery(db: Database, userId: string) {
     })
     .from(communityMessageMark)
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId))
-    .where(eq(communityMessageMark.userId, userId));
+    .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.hold, 0)));
 }
 
 export async function countMarksForUser(
@@ -479,6 +510,7 @@ export async function countMarksForUser(
         .where(
           and(
             eq(communityMessageMark.userId, userId),
+            eq(communityMessageMark.hold, 0),
             inArray(communityMessageMark.channelId, ids)
           )
         );
@@ -513,6 +545,7 @@ export async function listOtherBotMarks(
     note: string | null;
     blocked: boolean;
     blockedByIds: string[];
+    hold: boolean;
     updatedAt: string | null;
   }> = [];
   const allBlockerIds = new Set<string>();
@@ -524,6 +557,7 @@ export async function listOtherBotMarks(
       note: communityMessageMark.note,
       blocked: communityMessageMark.blocked,
       blockedBy: communityMessageMark.blockedBy,
+      hold: communityMessageMark.hold,
       updatedAt: communityMessageMark.updatedAt,
       botOwnerUserId: user.ownerUserId,
       viewerOwnerUserId: viewerUser.ownerUserId,
@@ -579,6 +613,7 @@ export async function listOtherBotMarks(
         if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) continue;
       }
       const blocked = row.blocked !== 0;
+      const hold = row.hold !== 0;
       const blockedByIds = blocked ? parseBlockedByIds(row.blockedBy) : [];
       for (const id of blockedByIds) {
         allBlockerIds.add(id);
@@ -589,6 +624,7 @@ export async function listOtherBotMarks(
         note: row.note,
         blocked,
         blockedByIds,
+        hold,
         updatedAt: row.updatedAt,
       });
     }
@@ -616,6 +652,7 @@ export async function listOtherBotMarks(
       note: entry.note,
       blocked: entry.blocked,
       ...(blockedBy.length > 0 ? { blockedBy } : {}),
+      ...(entry.hold ? { hold: true } : {}),
       updatedAt: entry.updatedAt,
     });
     result.set(entry.messageId, entries);

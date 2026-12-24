@@ -267,21 +267,32 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     })).status).toBe(200)
     expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "progress", note: "Halfway" }))
 
-    // 3. blocked:true + blockedBy ALWAYS sets following:false (even if legacy follow:true is sent) + 'blocked' + standalone WS
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Halfway", following: true, blocked: false, blockedBy: [], updatedAt: "2026-12-22T01:00:00.000Z" })
+    // 3. blocked:true + blockedBy keeps following:true (even if legacy follow:false is sent) + clears hold + 'blocked' + follow.blockedByRef + standalone WS
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Halfway", following: true, blocked: false, hold: false, blockedBy: [], updatedAt: "2026-12-22T01:00:00.000Z" })
     q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_gus", name: "gus", discriminator: "1813", ownerUserId: null }])
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 1, blockedBy: '["u_gus"]', note: "Need decision", updatedAt: "2026-12-22T01:05:00.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, hold: 0, blockedBy: '["u_gus"]', note: "Need decision", updatedAt: "2026-12-22T01:05:00.000Z" })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_1", channelId: "ch_1", seq: 1, createdAt: "2026-12-22T00:58:00.000Z", blocked: true, blockedByIds: ["u_gus"] },
+    ])
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([{ id: "u_gus", name: "gus", discriminator: "1813", deletedAt: null }])
     q.communityMessageMark.listOtherBotMarks.mockResolvedValueOnce(new Map([["msg_1", [{ handle: "@Peer#0002", note: "Waiting too", blocked: true, blockedBy: ["@gus#1813"], updatedAt: "2026-12-22T01:04:00.000Z" }]]]))
     const blockedRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
-      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813", "gus#1813"], follow: true, note: "Need decision" } },
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813", "gus#1813"], follow: false, note: "Need decision" } },
     })
     expect(blockedRes.status).toBe(200)
     expect(await blockedRes.json()).toMatchObject({
+      following: true,
       blocked: true,
+      hold: false,
       blockedBy: ["@gus#1813"],
       otherBotMarks: [{ handle: "@Peer#0002", blocked: true, blockedBy: ["@gus#1813"] }],
+      follow: {
+        state: "following",
+        markRefs: ["/team#1234/general#1"],
+        blockedByRef: { "/team#1234/general#1": ["@gus#1813"] },
+      },
     })
-    expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ blocked: true, following: false, blockedBy: ["u_gus"] }))
+    expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ blocked: true, hold: false, following: true, blockedBy: ["u_gus"] }))
     expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "blocked", note: "Need decision", blockedBy: ["u_gus"] }))
     await vi.waitFor(() => {
       expect(wsPayloads.some((p) => {
@@ -289,6 +300,109 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         return ev.type === "community:bot_task.update" && ev.state === "blocked"
       })).toBe(true)
     })
+
+    // 3e. hold validation & 3-state transitions (blocked -> hold -> running, hold -> blocked, note-only on hold)
+    expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, hold: "yes" } },
+    })).status).toBe(400)
+    expect((await req.bot("DELETE", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, hold: true } },
+    })).status).toBe(400)
+    const bothTrueRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], hold: true } },
+    })
+    expect(bothTrueRes.status).toBe(400)
+    expect(await bothTrueRes.json()).toMatchObject({ error: "blocked and hold cannot both be true" })
+    const holdWithBlockedByRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, hold: true, blockedBy: ["@gus#1813"] } },
+    })
+    expect(holdWithBlockedByRes.status).toBe(400)
+
+    // blocked -> hold: auto-clears blocked/blockedBy, sets following:false, appends 'hold' event, unfollows channel
+    q.communityMessageMark.markMessage.mockClear()
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    const wsBeforeHold = wsPayloads.length
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Need decision", following: true, blocked: true, hold: false, blockedBy: ["u_gus"], updatedAt: "2026-12-22T01:05:00.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 0, hold: 1, blockedBy: null, note: "Deferred to next week", updatedAt: "2026-12-22T01:05:10.000Z" })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
+    const holdRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, hold: true, note: "Deferred to next week" } },
+    })
+    expect(holdRes.status).toBe(200)
+    const holdBody = (await holdRes.json()) as Record<string, unknown>
+    expect(holdBody).toMatchObject({
+      following: false,
+      blocked: false,
+      hold: true,
+      follow: { state: "unfollowed" },
+    })
+    expect("blockedBy" in holdBody).toBe(false)
+    expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      hold: true,
+      blocked: false,
+      blockedBy: null,
+      following: false,
+      note: "Deferred to next week",
+    }))
+    expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "hold", note: "Deferred to next week", blockedBy: null }))
+    await vi.waitFor(() => expect(wsPayloads.length).toBeGreaterThan(wsBeforeHold))
+
+    // Note-only update on held mark preserves hold:true and following:false
+    q.communityMessageMark.markMessage.mockClear()
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Deferred to next week", following: false, blocked: false, hold: true, blockedBy: [], updatedAt: "2026-12-22T01:05:10.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 0, hold: 1, blockedBy: null, note: "Deferred until Q2", updatedAt: "2026-12-22T01:05:12.000Z" })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
+    const noteOnHoldRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, note: "Deferred until Q2" } },
+    })
+    expect(noteOnHoldRes.status).toBe(200)
+    expect(await noteOnHoldRes.json()).toMatchObject({ following: false, blocked: false, hold: true })
+    expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), expect.not.objectContaining({ following: expect.anything(), hold: expect.anything(), blocked: expect.anything() }))
+    expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "progress", note: "Deferred until Q2" }))
+
+    // hold:false -> resumes running (following:true, resets backoff, appends 'resumed')
+    q.communityMessageMark.markMessage.mockClear()
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Deferred until Q2", following: false, blocked: false, hold: true, blockedBy: [], updatedAt: "2026-12-22T01:05:12.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 0, hold: 0, blockedBy: null, note: "Back on it", updatedAt: "2026-12-22T01:05:14.000Z" })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_1", channelId: "ch_1", seq: 1, createdAt: "2026-12-22T00:58:00.000Z" },
+    ])
+    const unholdRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, hold: false, note: "Back on it" } },
+    })
+    expect(unholdRes.status).toBe(200)
+    expect(await unholdRes.json()).toMatchObject({
+      following: true,
+      blocked: false,
+      hold: false,
+      follow: { state: "following", resetBackoff: true },
+    })
+    expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "resumed", note: "Back on it" }))
+
+    // hold -> blocked: clears hold:false, sets blocked:true + following:true, resets backoff
+    q.communityMessageMark.markMessage.mockClear()
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Deferred until Q2", following: false, blocked: false, hold: true, blockedBy: [], updatedAt: "2026-12-22T01:05:12.000Z" })
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_gus", name: "gus", discriminator: "1813", ownerUserId: null }])
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, hold: 0, blockedBy: '["u_gus"]', note: "Need confirmation to restart", updatedAt: "2026-12-22T01:05:16.000Z" })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_1", channelId: "ch_1", seq: 1, createdAt: "2026-12-22T00:58:00.000Z", blocked: true, blockedByIds: ["u_gus"] },
+    ])
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([{ id: "u_gus", name: "gus", discriminator: "1813", deletedAt: null }])
+    const holdToBlockedRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], note: "Need confirmation to restart" } },
+    })
+    expect(holdToBlockedRes.status).toBe(200)
+    expect(await holdToBlockedRes.json()).toMatchObject({
+      following: true,
+      blocked: true,
+      hold: false,
+      blockedBy: ["@gus#1813"],
+      follow: { state: "following", resetBackoff: true, blockedByRef: { "/team#1234/general#1": ["@gus#1813"] } },
+    })
+    expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "blocked", blockedBy: ["u_gus"] }))
 
     // 3b. Note-only update on already-blocked mark preserves existing blockedBy (does NOT pass blockedBy to markMessage)
     q.communityMessageMark.markMessage.mockClear()
@@ -302,16 +416,28 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), expect.not.objectContaining({ blockedBy: expect.anything() }))
     expect(await noteOnBlockedRes.json()).toMatchObject({ blocked: true, blockedBy: ["@gus#1813"] })
 
-    // 3c. Updating blockedBy while already blocked records a new 'blocked' event
+    // 3c. Updating blockedBy while already blocked heals legacy following:false -> following:true + resetBackoff + records a new 'blocked' event
+    q.communityMessageMark.markMessage.mockClear()
     q.communityBotTask.appendBotTaskEvent.mockClear()
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Need decision ASAP", following: false, blocked: true, blockedBy: ["u_gus"], updatedAt: "2026-12-22T01:05:20.000Z" })
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: "Need decision ASAP", following: false, blocked: true, hold: false, blockedBy: ["u_gus"], updatedAt: "2026-12-22T01:05:20.000Z" })
     q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_jordan", name: "jordan", discriminator: "2002", ownerUserId: null }])
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 1, blockedBy: '["u_jordan"]', note: "Need decision ASAP", updatedAt: "2026-12-22T01:05:40.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, hold: 0, blockedBy: '["u_jordan"]', note: "Need decision ASAP", updatedAt: "2026-12-22T01:05:40.000Z" })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: "msg_1", channelId: "ch_1", seq: 1, createdAt: "2026-12-22T00:58:00.000Z", blocked: true, blockedByIds: ["u_jordan"] },
+    ])
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([{ id: "u_jordan", name: "jordan", discriminator: "2002", deletedAt: null }])
     const reassignBlockedRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
       env, body: { channel: "/team#1234/general", seq: 1, property: { type: "mark", value: true, blockedBy: ["@jordan#2002"] } },
     })
     expect(reassignBlockedRes.status).toBe(200)
-    expect(await reassignBlockedRes.json()).toMatchObject({ blocked: true, blockedBy: ["@jordan#2002"] })
+    expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ following: true, blockedBy: ["u_jordan"] }))
+    expect(await reassignBlockedRes.json()).toMatchObject({
+      following: true,
+      blocked: true,
+      hold: false,
+      blockedBy: ["@jordan#2002"],
+      follow: { state: "following", resetBackoff: true, blockedByRef: { "/team#1234/general#1": ["@jordan#2002"] } },
+    })
     expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "blocked", blockedBy: ["u_jordan"] }))
 
     // 3d. GET /messages/resolve/properties uses single-wave getMessageMarkWithBlockedByHandles (0 extra getUsersByIdsInternal wave)
@@ -397,9 +523,15 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_2", channelId: "ch_1", messageId: "msg_2", note: null, blocked: 0,
+          botId: "bot_2", channelId: "ch_1", messageId: "msg_2", note: null, blocked: 0, hold: 0,
           createdAt: "2026-12-22T01:02:00.000Z", updatedAt: null,
           messageContent: "   ", messageSeq: 42, messageCreatedAt: "2026-12-22T01:00:00.000Z",
+          channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
+        },
+        {
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_hold", note: "Deferred to Q2", blocked: 0, hold: 1,
+          createdAt: "2026-12-22T01:01:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z",
+          messageContent: "Deferred billing export", messageSeq: 43, messageCreatedAt: "2026-12-22T00:59:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
       ],
@@ -449,8 +581,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       ],
     )
     const listBody = (await listRes.json()) as { tasks: Array<{ id: string; status: string; title: string; latestNote: string | null; blockedBy?: Array<Record<string, unknown>>; participants: Array<{ botId: string; status: string; blockedBy?: Array<Record<string, unknown>> }> }> }
-    // msg_3 has owner's bot done + visible peer bot still running -> aggregates to running (overview matches detail)
-    expect(listBody.tasks.map((t) => [t.id, t.status])).toEqual([["msg_1", "blocked"], ["msg_2", "running"], ["msg_3", "running"]])
+    // msg_3 has owner's bot done + visible peer bot still running -> aggregates to running; msg_hold ranks below running and above done
+    expect(listBody.tasks.map((t) => [t.id, t.status])).toEqual([["msg_1", "blocked"], ["msg_2", "running"], ["msg_3", "running"], ["msg_hold", "hold"]])
     // #9110: hydrated blockedBy on task & blocked participant with ZERO isBot or #NNNN discriminator leak!
     expect(listBody.tasks[0]!.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
     expect(listBody.tasks[0]!.participants[0]!.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])

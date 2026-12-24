@@ -237,6 +237,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
               following: rows[index]!.mark.following !== 0,
               blocked,
               ...(blocked && blockedBy.length > 0 ? { blockedBy } : {}),
+              hold: rows[index]!.mark.hold !== 0,
               note: rows[index]!.mark.note ?? null,
               updatedAt: rows[index]!.mark.updatedAt ?? null,
               otherBotMarks: peers.get(rows[index]!.message.id) ?? [],

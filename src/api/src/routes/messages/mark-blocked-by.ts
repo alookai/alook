@@ -150,17 +150,26 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i])
 }
 
-export async function resolveUserIdsToHandles(db: Database, ids: readonly string[]): Promise<string[]> {
-  if (ids.length === 0 || !queries.user?.getUsersByIdsInternal) return []
+export async function resolveUserHandleMap(
+  db: Database,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)]
+  if (unique.length === 0 || !queries.user?.getUsersByIdsInternal) return new Map()
   const users = await withD1Retry(
-    () => queries.user.getUsersByIdsInternal(db, [...new Set(ids)]),
+    () => queries.user.getUsersByIdsInternal(db, unique),
     { route: "community/messages/properties:blocked-by-handles" },
   )
-  const byId = new Map(
+  return new Map(
     users
       .filter((u) => u.deletedAt == null && typeof u.discriminator === "string" && u.discriminator.length > 0)
       .map((u) => [u.id, `@${formatHandle(u.name, u.discriminator)}`]),
   )
+}
+
+export async function resolveUserIdsToHandles(db: Database, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return []
+  const byId = await resolveUserHandleMap(db, ids)
   return ids.map((id) => byId.get(id)).filter((h): h is string => Boolean(h))
 }
 
@@ -182,16 +191,19 @@ export function deriveBotTaskMutation(
   prevMark: {
     blocked?: boolean
     blockedBy?: readonly string[]
+    hold?: boolean
     note?: string | null
   } | null,
-  hasBlocked: boolean,
-  blockedArg: boolean,
+  effectiveBlocked: boolean | undefined,
+  effectiveHold: boolean | undefined,
   hasNote: boolean,
   normalizedNoteArg: string | null | undefined,
   nextBlockedByArg?: readonly string[] | null,
 ): BotTaskMutationDerived {
   const prevBlocked = Boolean(prevMark?.blocked)
-  const nextBlocked = hasBlocked ? blockedArg : prevBlocked
+  const prevHold = Boolean(prevMark?.hold)
+  const nextBlocked = effectiveBlocked !== undefined ? effectiveBlocked : prevBlocked
+  const nextHold = effectiveHold !== undefined ? effectiveHold : prevHold
   const prevNote = normalizeMarkNote(prevMark?.note)
   const nextNote = hasNote ? normalizeMarkNote(normalizedNoteArg) : prevNote
   const noteChanged = hasNote && nextNote !== prevNote
@@ -203,19 +215,23 @@ export function deriveBotTaskMutation(
       : prevBlockedBy
   const blockedByChanged = nextBlocked && prevBlocked && !sameStringList(prevBlockedBy, nextBlockedBy)
   const kind: BotTaskEventKind | null = !prevMark
-    ? (nextBlocked ? "blocked" : "marked")
-    : !prevBlocked && nextBlocked
-      ? "blocked"
-      : prevBlocked && !nextBlocked
-        ? "resumed"
-        : blockedByChanged
-          ? "blocked"
-          : noteChanged && nextNote !== null
-            ? "progress"
-            : null
+    ? (nextBlocked ? "blocked" : nextHold ? "hold" : "marked")
+    : !prevHold && nextHold
+      ? "hold"
+      : !prevBlocked && nextBlocked
+        ? "blocked"
+        : (prevBlocked || prevHold) && !nextBlocked && !nextHold
+          ? "resumed"
+          : blockedByChanged
+            ? "blocked"
+            : noteChanged && nextNote !== null
+              ? "progress"
+              : null
   return {
     kind,
     broadcast: kind !== null || noteChanged,
+    // Keep WS enum within locked ("running" | "blocked" | "done" | "sync") to avoid BUSINESS_SCHEMA_VERSION bump;
+    // web clients refetch authoritative HTTP /api/community/bots/tasks on any non-"sync" frame.
     state: nextBlocked ? "blocked" : "running",
     note: nextNote,
     blockedBy: kind === "blocked" ? nextBlockedBy : null,

@@ -1,7 +1,7 @@
 import { isWorkAgentApprovalCardMessage, type Msg } from "@/lib/community/models/message"
 import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
 
-const BOT_TASK_PRIORITY: Record<BotTaskStatus, number> = { blocked: 2, running: 1, done: 0 }
+const BOT_TASK_PRIORITY: Record<BotTaskStatus, number> = { blocked: 3, running: 2, hold: 1, done: 0 }
 const shouldReplaceTimelineTask = (prev: BotTask | undefined, next: BotTask): boolean => {
   if (!prev) return true
   const delta = BOT_TASK_PRIORITY[next.status] - BOT_TASK_PRIORITY[prev.status]

@@ -553,19 +553,21 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
         message: { id: "msg_b1", channelId: "ch_1", seq: 1, authorId: "u_alice", content: "Ship it?", createdAt: "2026-12-15T00:00:00.000Z" },
         mark: {
           note: "Need sign-off",
-          following: 0,
+          following: 1,
           blocked: 1,
+          hold: 0,
           blockedBy: '["u_gus","u_deleted"]',
           updatedAt: "2026-12-15T00:01:00.000Z",
           createdAt: "2026-12-15T00:00:00.000Z",
         },
       },
       {
-        message: { id: "msg_b2", channelId: "ch_1", seq: 2, authorId: "u_alice", content: "Active task", createdAt: "2026-12-15T00:02:00.000Z" },
+        message: { id: "msg_b2", channelId: "ch_1", seq: 2, authorId: "u_alice", content: "Deferred task", createdAt: "2026-12-15T00:02:00.000Z" },
         mark: {
-          note: "Working",
-          following: 1,
+          note: "Revisit next week",
+          following: 0,
           blocked: 0,
+          hold: 1,
           blockedBy: null,
           updatedAt: "2026-12-15T00:02:00.000Z",
           createdAt: "2026-12-15T00:02:00.000Z",
@@ -574,7 +576,7 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     ])
     m.toAgentMessages.mockResolvedValueOnce([
       { msg_ref: "/s#0001/gen#1", sender: "@alice#0001", content: { text: "Ship it?" }, time: "2026-12-15T00:00:00.000Z" },
-      { msg_ref: "/s#0001/gen#2", sender: "@alice#0001", content: { text: "Active task" }, time: "2026-12-15T00:02:00.000Z" },
+      { msg_ref: "/s#0001/gen#2", sender: "@alice#0001", content: { text: "Deferred task" }, time: "2026-12-15T00:02:00.000Z" },
     ])
     m.getUsersByIdsInternal.mockResolvedValueOnce([
       { id: "u_gus", name: "gus", discriminator: "1813", deletedAt: null },
@@ -587,13 +589,17 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     expect(body.marked).toEqual([
       expect.objectContaining({
         msg_ref: "/s#0001/gen#1",
+        following: true,
         blocked: true,
+        hold: false,
         blockedBy: ["@gus#1813"],
         otherBotMarks: [{ handle: "@Peer#0002", note: "Waiting on Gus", blocked: true, blockedBy: ["@gus#1813"], updatedAt: "2026-12-15T00:02:00.000Z" }],
       }),
       expect.objectContaining({
         msg_ref: "/s#0001/gen#2",
+        following: false,
         blocked: false,
+        hold: true,
       }),
     ])
     expect("blockedBy" in body.marked[1]!).toBe(false)

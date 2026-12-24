@@ -489,10 +489,11 @@ describe("message send without follow flags & mark-based follow hints", () => {
     expect(env.hint).toContain("message property set");
     expect(env.hint).toContain('"blocked":true');
     expect(env.hint).toContain('"blockedBy"');
+    expect(env.hint).toContain('"hold":true');
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("omits --follow, --unfollow, and --remind-after from message send help and documents blocked-driven reminders in property set help", async () => {
+  it("omits --follow, --unfollow, and --remind-after from message send help and documents blocked/hold reminders in property set help", async () => {
     const { out: sendHelp } = await runHelp(["message", "send", "-h"]);
     expect(sendHelp).not.toContain("--follow");
     expect(sendHelp).not.toContain("--unfollow");
@@ -503,8 +504,11 @@ describe("message send without follow flags & mark-based follow hints", () => {
     expect(normalizedPropHelp).not.toContain('"follow":true|false');
     expect(normalizedPropHelp).toContain('"blocked":true|false');
     expect(normalizedPropHelp).toContain('"blockedBy":["@handle#NNNN"]');
-    expect(normalizedPropHelp).toContain("pause reminders");
-    expect(normalizedPropHelp).toContain("resume reminders");
+    expect(normalizedPropHelp).toContain('"hold":true|false');
+    expect(normalizedPropHelp).toContain("pauses reminders");
+    expect(normalizedPropHelp).toContain("reminders on; auto-clears `hold`");
+    expect(normalizedPropHelp).toContain("rejected with 400");
+    expect(normalizedPropHelp).toContain("resume running with reminders on");
     expect(normalizedPropHelp).toContain("append-only history visible to all conversation readers incl. future members");
     expect(normalizedPropHelp).toContain("All strings in `set` pass through local PII filters, blocking the whole `set` locally on match (`PII_BLOCKED`) or filter error");
     expect(normalizedPropHelp).toContain("no secrets, local paths, clone handles, private refs/details, or scratchpads");
@@ -907,8 +911,8 @@ describe("inbox pull", () => {
 
   it.each([
     [0, undefined],
-    [1, "You have 1 marked message. Resolve it before going dark unless blocked."],
-    [3, "You have 3 marked messages. Resolve them before going dark unless blocked."],
+    [1, "You have 1 marked message. Resolve it before going dark unless on hold."],
+    [3, "You have 3 marked messages. Resolve them before going dark unless on hold."],
   ])("projects markedCount=%i without fabricating a message", async (markedCount, expected) => {
     const env = await runCli(["inbox", "pull"], {
       inboxPull: async () => ({ messages: [], hasMore: false, markedCount }),

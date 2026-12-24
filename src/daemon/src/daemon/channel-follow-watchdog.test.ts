@@ -93,7 +93,10 @@ describe("ChannelFollowWatchdog", () => {
       "If marked work is still progressing, follow up to ask for results or move it forward — keep the mark open and running.",
     );
     expect(delivered[0]!.text).toContain(
-      "Only set `\"blocked\": true` with `\"blockedBy\": [\"@handle#NNNN\"]` (`alook message property set -h`) when waiting on external input/blockers (pauses reminders automatically).",
+      "If a mark is `blocked` (waiting on `blockedBy`), reminders stay active — check whether they replied or send a brief gentle nudge if enough time has passed.",
+    );
+    expect(delivered[0]!.text).toContain(
+      "Only set `\"hold\": true` (`alook message property set -h`) when explicitly asked to defer for later (pauses reminders automatically).",
     );
     expect(delivered[0]!.text).toContain(
       "If finished, remove the mark (`alook message property remove -h`).",
@@ -151,6 +154,46 @@ describe("ChannelFollowWatchdog", () => {
     expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
     expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
+    watchdog.stop();
+  });
+
+  it("annotates blocked marks with blockedBy handles in idle reminders while keeping backoff active and stops on hold unfollow", async () => {
+    const clock = createFakeClock();
+    const delivered: Array<{ agentId: string; id: string; text: string }> = [];
+    const watchdog = new ChannelFollowWatchdog({
+      deliver: (agentId, message) => {
+        delivered.push({ agentId, ...message });
+        return true;
+      },
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+
+    watchdog.applyMutation({
+      agentId: "bot_1",
+      state: "following",
+      channelId: "c1",
+      channel: "/demo#1234/design",
+      resetBackoff: true,
+      markRefs: ["/demo#1234/design#10", "/demo#1234/design#12"],
+      blockedByRef: { "/demo#1234/design#10": ["@alice#0001"] },
+    });
+
+    await clock.advanceBy(5 * 60_000);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.text).toContain("• /demo#1234/design#10 (blocked: @alice#0001)");
+    expect(delivered[0]!.text).toContain("• /demo#1234/design#12");
+    expect(delivered[0]!.text).not.toContain("#12 (blocked");
+
+    watchdog.applyMutation({
+      agentId: "bot_1",
+      state: "unfollowed",
+      channelId: "c1",
+      channel: "/demo#1234/design",
+    });
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(false);
+    expect(clock.activeCount()).toBe(0);
     watchdog.stop();
   });
 
