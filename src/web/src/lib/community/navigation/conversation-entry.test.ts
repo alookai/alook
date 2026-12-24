@@ -1167,6 +1167,16 @@ describe("local New boundary derivation and cross-window lookup", () => {
     await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
     expect(client.getQueryData(communityKeys.pins("c1"))).toBe(seeded)
 
+    // Merging a pin delta preserves existing hydrated pin metadata for surviving IDs instead of clobbering with { id } stubs
+    const richPin = { id: "m1", content: "Hydrated pin content", authorName: "Maya" }
+    client.setQueryData(communityKeys.pins("c1"), { pins: [richPin], observed: true })
+    load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m1", "m3"] })
+    await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
+    expect(client.getQueryData(communityKeys.pins("c1"))).toEqual({
+      pins: [richPin, { id: "m3" }],
+      observed: false,
+    })
+
     // Empty pinnedMessageIds marks pins observed=true so empty-pin channels skip redundant /pins fetches
     load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: [] })
     await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })

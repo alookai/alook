@@ -97,18 +97,18 @@ export function useMessageListController({
   const createDividerLatch = () => ({
     scopeKey,
     entry: positionEntry,
-    initialized: newBoundary !== undefined || newDividerBefore !== undefined || (messages.length > 0 && positionDataState === "ready"),
+    initialized: newBoundary !== undefined || newDividerBefore !== undefined,
     target: newBoundary !== undefined ? newBoundary.target?.id ?? null : newDividerBefore ?? null,
   })
   const [dividerLatchState, setDividerLatchState] = useState(createDividerLatch)
   let dividerLatch = dividerLatchState
   if (dividerLatch.scopeKey !== scopeKey || dividerLatch.entry !== positionEntry) {
     dividerLatch = createDividerLatch()
-  } else if (!dividerLatch.initialized && (newBoundary !== undefined || (messages.length > 0 && positionDataState === "ready"))) {
+  } else if (!dividerLatch.initialized && newBoundary !== undefined) {
     dividerLatch = {
       ...dividerLatch,
       initialized: true,
-      target: newBoundary !== undefined ? newBoundary.target?.id ?? null : newDividerBefore ?? null,
+      target: newBoundary.target?.id ?? null,
     }
   } else if (dividerLatch.target && dividerLatch.target === retiredNewTargetId) {
     dividerLatch = { ...dividerLatch, target: null }

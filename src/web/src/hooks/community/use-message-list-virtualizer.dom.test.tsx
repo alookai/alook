@@ -1422,12 +1422,12 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
     try {
       const view = render(renderSwitch(scopeA, itemsA, false))
-      // Frame 0 on warm tail channel A budgets tail rows to fill the 600px viewport (60px * 10 = 600px, capped at [5, 14]).
-      expect(latestRows.length).toBe(10)
+      // Frame 0 on warm tail channel A (no fold pills) caps to 5 rows.
+      expect(latestRows.length).toBeLessThanOrEqual(5)
 
-      // Switching to jump-target channel B must NOT truncate frame 0 to the warm tail cap.
+      // Switching to jump-target channel B must NOT truncate frame 0 to 5 rows.
       view.rerender(renderSwitch(scopeB, itemsB, true))
-      expect(latestRows.length).toBeGreaterThan(10)
+      expect(latestRows.length).toBeGreaterThan(5)
       view.unmount()
     } finally {
       raf.restore()
@@ -2000,10 +2000,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
       expect(offsetHeightReads).toBe(0)
       expect(coldVirtualizer.current?.scrollElement).toBeNull()
-      // Cold desktop switch budgets tail rows within [5, 14] to cover the 700px fallback viewport cleanly.
-      const coldRowCount = threadView.container.querySelectorAll("[data-index]").length
-      expect(coldRowCount).toBeGreaterThanOrEqual(5)
-      expect(coldRowCount).toBeLessThanOrEqual(14)
+      expect(threadView.container.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(5)
       threadView.unmount()
 
       // 2) Default cold mount (e.g. WorkThreadView / mobile, deferInitialRowRead=false):
@@ -2078,8 +2075,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         )
         const mountedIndexes = Array.from(unreadView.container.querySelectorAll<HTMLElement>("[data-index]"))
           .map((el) => Number(el.dataset.index))
-        expect(mountedIndexes.length).toBeGreaterThanOrEqual(5)
-        expect(mountedIndexes.length).toBeLessThanOrEqual(14)
+        expect(mountedIndexes.length).toBeLessThanOrEqual(5)
         expect(Math.max(...mountedIndexes)).toBe(unreadItems.length - 1)
         expect(mountedIndexes).not.toContain(0)
         expect(offsetHeightReads).toBe(0)

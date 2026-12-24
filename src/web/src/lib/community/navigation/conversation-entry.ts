@@ -174,14 +174,15 @@ function publishConversationEntryResult(
     if (entry.pinnedMessageIds !== undefined) {
       const entryPinnedIds = entry.pinnedMessageIds
       void afterCommunityCollectionWrites(registry, () => {
-        const existing = client.getQueryData<{ pins: Array<{ id: string }>; observed?: boolean }>(communityKeys.pins(channel.id))
+        const existing = client.getQueryData<{ pins: Array<{ id: string } & Record<string, unknown>>; observed?: boolean }>(communityKeys.pins(channel.id))
         const nextSet = new Set(entryPinnedIds)
         const sameIds = existing !== undefined
           && existing.pins.length === nextSet.size
           && existing.pins.every((pin) => nextSet.has(pin.id))
         if (!sameIds || (entryPinnedIds.length === 0 && existing?.observed !== true)) {
+          const existingById = new Map(existing?.pins.map((pin) => [pin.id, pin]))
           client.setQueryData(communityKeys.pins(channel.id), {
-            pins: entryPinnedIds.map((id) => ({ id })),
+            pins: entryPinnedIds.map((id) => existingById.get(id) ?? { id }),
             observed: entryPinnedIds.length === 0,
           })
         }

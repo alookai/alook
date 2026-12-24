@@ -366,20 +366,7 @@ export function useNeighborhoodPageTrigger({
     const edgeCursor = cursor ?? null
     const nearEdge = !filling && enabled && Boolean(edgeCursor)
       && isWithinPrefetchDistance(root, direction, boundLookahead)
-    const olderOverflowing = direction === "older"
-      && !filling
-      && Boolean(edgeCursor)
-      && root !== null
-      && root.clientHeight > 0
-      && root.scrollHeight > root.clientHeight + 1
-    const parkedAtTailWithoutOlderIntent = olderOverflowing
-      && (root.scrollHeight - root.clientHeight - root.scrollTop) <= 24
-      && gate.userIntent !== "older"
-    const shouldLoad = filling || (
-      enabled
-      && !parkedAtTailWithoutOlderIntent
-      && (olderOverflowing ? nearEdge : (Boolean(hasMore) || nearEdge))
-    )
+    const shouldLoad = filling || (enabled && (Boolean(hasMore) || nearEdge))
     const loadPage = filling ? fillLoad : onLoad
     const requestWindow = filling ? fillWindow : (edgeCursor ? (windowKey ?? requestKey) : requestKey)
     const activeCursor = filling ? (fillCursor ?? edgeCursor) : edgeCursor

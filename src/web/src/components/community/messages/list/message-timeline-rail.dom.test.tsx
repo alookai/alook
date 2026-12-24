@@ -688,6 +688,21 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
       document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
     }
 
+    // Clicking Task block when onOpenTask is undefined emits zero timeline.open_task telemetry
+    sendBeacon.mockClear()
+    const noHandlerView = renderCommunity(
+      <Harness
+        messages={manyMessages}
+        botTasksByMessageId={new Map([["ms-7", blockedTask]])}
+        initialHeight={260}
+      />,
+    )
+    fireEvent.pointerEnter(noHandlerView.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="ms-7"]')!, { pointerType: "mouse" })
+    fireEvent.click(noHandlerView.container.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-task-button"]')!)
+    flushAnalyticsEvents()
+    expect(sendBeacon).not.toHaveBeenCalled()
+    noHandlerView.unmount()
+
     view.unmount()
   })
 })

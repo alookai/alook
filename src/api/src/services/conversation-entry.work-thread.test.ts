@@ -718,7 +718,7 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     expect(CommunityConversationEntryReadSchema.parse(nextResult.entry)).toEqual(nextResult.entry)
   })
 
-  it("includes pinnedMessageIds for server channels in both batched and non-batched entry reads", async () => {
+  it("includes pinnedMessageIds for server channels in batched and fallback entry reads and omits them for work_thread and forum channels", async () => {
     const store = createMigratedDb()
     openDbs.push(store)
     const stamp = "2026-11-04T00:10:00.000Z"
@@ -740,9 +740,9 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       .run(stamp)
     store.sqlite
       .prepare(
-        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,last_seq,last_visible_seq,created_at,creator_id) VALUES ('ch-pins','srv-pins','general','text','',0,0,2,2,2,?,'viewer')",
+        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,last_seq,last_visible_seq,created_at,creator_id) VALUES ('ch-pins','srv-pins','general','text','',0,0,2,2,2,?,'viewer'), ('ch-forum-pins','srv-pins','forum','forum','',1,0,0,0,0,?,'viewer'), ('wt-no-pins',NULL,'work','work_thread','',0,0,0,0,0,?,'viewer')",
       )
-      .run(stamp)
+      .run(stamp, stamp, stamp)
     store.sqlite
       .prepare(
         "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('mp-1','viewer','Pinned root','default','ch-pins',1,?), ('mp-2','viewer','Latest reply','default','ch-pins',2,?)",
@@ -767,15 +767,40 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     expect(batched.entry.pinnedMessageIds).toEqual(["mp-1"])
     expect(CommunityConversationEntryReadSchema.parse(batched.entry)).toEqual(batched.entry)
 
-    const unbatchedDb = Object.create(store.db, { batch: { value: undefined } }) as typeof store.db
-    const fallback = await readCommunityConversationEntry(unbatchedDb, {
+    // Hide `select` on the single `canEntryBatch` probe so execution enters the real non-batched fallback calling `listPinnedMessageIds`.
+    let hidSelectCheck = false
+    const fallbackDb = new Proxy(store.db, {
+      get(target, prop, receiver) {
+        if (prop === "select" && !hidSelectCheck) {
+          hidSelectCheck = true
+          return undefined
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    }) as typeof store.db
+    const fallback = await readCommunityConversationEntry(fallbackDb, {
       viewerId: "viewer",
       target: resolved.value,
       window: parseCommunityMessageWindow(new URLSearchParams()),
       preferTail: true,
     })
     if (!fallback.ok) throw new Error(JSON.stringify(fallback))
+    expect(hidSelectCheck).toBe(true)
     expect(fallback.entry.pinnedMessageIds).toEqual(["mp-1"])
     expect(CommunityConversationEntryReadSchema.parse(fallback.entry)).toEqual(fallback.entry)
+
+    // Forum and work_thread entries must omit pinnedMessageIds
+    for (const channelId of ["ch-forum-pins", "wt-no-pins"] as const) {
+      const target = await resolveMessageTarget(store.db, "viewer", { id: channelId }, "human")
+      if (!target.ok) throw new Error(JSON.stringify(target))
+      const res = await readCommunityConversationEntry(store.db, {
+        viewerId: "viewer",
+        target: target.value,
+        window: parseCommunityMessageWindow(new URLSearchParams()),
+        preferTail: true,
+      })
+      if (!res.ok) throw new Error(JSON.stringify(res))
+      expect(res.entry.pinnedMessageIds).toBeUndefined()
+    }
   })
 })

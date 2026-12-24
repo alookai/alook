@@ -190,6 +190,7 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
             data-task-id={task.id}
             data-task-status={task.status}
             onClick={() => {
+              if (!onOpenTask) return
               trackAnalyticsEvent({
                 kind: "interaction",
                 name: "timeline.open_task",
@@ -197,7 +198,7 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
                 target: task.status,
               })
               onPreview("dismiss")
-              onOpenTask?.(task)
+              onOpenTask(task)
             }}
             className="timeline-preview-task-btn flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

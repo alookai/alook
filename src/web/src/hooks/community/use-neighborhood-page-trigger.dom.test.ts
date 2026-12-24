@@ -646,42 +646,4 @@ describe("bidirectional eviction ping-pong protection", () => {
     expect(onLoad).toHaveBeenCalledOnce()
     view.unmount()
   })
-
-  it("suppresses gratuitous older Page-2 prefetch when freshly parked at physical tail on overflowing cold open, then loads on upward scroll", async () => {
-    const { root, scrollRef, state } = makeMutableScrollRoot({
-      clientHeight: 800,
-      scrollHeight: 2200,
-      scrollTop: 1400, // distanceFromBottom = 0 (parked at physical tail)
-    })
-    const onLoad = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const view = render(
-      createElement(Harness, {
-        scrollRef,
-        direction: "older",
-        count: 30,
-        enabled: true,
-        hasMore: true,
-        cursor: "c_older_page2",
-        windowKey: {},
-        isFetching: false,
-        onLoad,
-      }),
-    )
-    await act(async () => { await flushRaf() })
-    // Even though scrollTop (1400) < lookahead (1800), cold open parked at physical tail must not fire older Page-2 fetch
-    expect(onLoad).not.toHaveBeenCalled()
-
-    // Explicit upward scroll intent immediately loads Page 2
-    state.scrollTop = 900
-    await act(async () => {
-      root.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }))
-      root.dispatchEvent(new Event("scroll"))
-      await flushRaf()
-    })
-    expect(onLoad).toHaveBeenCalledOnce()
-    view.unmount()
-  })
 })

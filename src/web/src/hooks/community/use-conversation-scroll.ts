@@ -14,7 +14,7 @@ import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-r
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
   buildSyncedLayoutSnapshot, canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
-  computeTargetScrollTop, computeTrackedMessageVisibility, distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
+  computeTargetScrollTop, computeTrackedMessageVisibility, createInitialUiSnapshot, distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
   isInteractiveScrollTarget, isLeadingFirstKeyFoldTransition, isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry, resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ActiveDrag, type ConversationScrollInput, type PaginationOp, type PositionOutcome, type PresentOp, type ReadingAnchor, type ReconcileTrigger,
@@ -197,7 +197,7 @@ function createScrollEngine(
     }
   }
 
-  const detach = (userHandover: boolean, reason: "user" | "target" = "user", outcome: PositionOutcome = userHandover ? "user-cancelled" : "cancelled") => {
+  const detach = (userHandover: boolean, reason: "user" | "target" = "user", outcome: PositionOutcome = userHandover ? "user-cancelled" : "cancelled", anchorOverride?: ReadingAnchor | null) => {
     const cancelledTarget = (state.mode === "jumping" || userHandover) && targetIntent && positionedTarget !== targetIntent ? targetIntent : null
     const wasReadable = readReady
     clearSmoothSnapTimer()
@@ -209,14 +209,14 @@ function createScrollEngine(
     reattachFoldRowKey = null
     epoch += 1
     scrollBookkeepingNeedsAnchor = false
-    state = { mode: "detached", reason, anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
+    state = { mode: "detached", reason, anchor: anchorOverride ?? captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
     initialSettled = true
     entryResolved = true
     pendingInitialResizeSync = false
     positionedTarget = targetIntent
     if (userHandover && props.active) {
       manualOriginEpoch = epoch
-      if (wasReadable) setReadReady(true)
+      if (wasReadable || (anchorOverride && props.dataState !== "error")) setReadReady(true)
       props.onUserTakeover?.()
     }
     if (cancelledTarget) props.onScrollTargetCancelled?.(cancelledTarget)
@@ -893,9 +893,6 @@ function createScrollEngine(
         && props.virtualizerBridge?.hasWarmObservedRect?.()
       ) {
         if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
-        if (root.clientHeight > 0 && root.scrollHeight > root.clientHeight) {
-          writeScrollTopToRoot(root, root.scrollHeight - root.clientHeight, false, true)
-        }
         pendingInitialResizeSync = true
         scheduleFrame()
         return
@@ -1261,27 +1258,12 @@ function createScrollEngine(
     },
     pinFoldRowAnchor(rowKey: string) {
       if (!props.visible) return
-      const anchor = captureRowKeyAnchor(getRoot(), props.items, rowKey, props.virtualizerBridge)
+      const root = getRoot()
+      const anchor = captureRowKeyAnchor(root, props.items, rowKey, props.virtualizerBridge)
       if (!anchor) return
       if (state.mode === "jumping") {
-        const cancelledTarget = targetIntent && positionedTarget !== targetIntent ? targetIntent : null
-        clearSmoothSnapTimer()
-        jumpPassCount = 0
-        presentOp = null
-        writeFence = null
-        hiddenResumeFollowing = null
-        reattachFoldRowKey = null
-        epoch += 1
-        initialSettled = true
-        entryResolved = true
-        pendingInitialResizeSync = false
-        positionedTarget = targetIntent
-        lastSyncedLayout = null
-        scrollBookkeepingNeedsAnchor = false
-        state = { mode: "detached", reason: "user", anchor }
-        if (cancelledTarget) props.onScrollTargetCancelled?.(cancelledTarget)
-        setOutcomeOnce("user-cancelled")
-        syncIndicators(true)
+        if (writeFence?.smooth && root && typeof root.scrollTo === "function") root.scrollTo({ top: root.scrollTop, behavior: "instant" })
+        detach(true, "user", "user-cancelled", anchor)
         return
       }
       lastSyncedLayout = null
@@ -1361,18 +1343,13 @@ export function useConversationScroll(input: ConversationScrollInput) {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const [stores] = useState(() => {
-    const uiStore = createStore<UiSnapshot>({
-      committedEntry: positionEntry, committedScopeKey: scopeKey, positionOutcome: "pending", readReady: false, resumeValidated: true,
-      olderPaginationPending: false, newerPaginationPending: false, stateRevision: 0, requestRevision: 0, mode: "following", pendingReadReady: false, positionedTarget: null,
-      olderFillRetired: false,
-    })
+    const uiStore = createStore<UiSnapshot>(createInitialUiSnapshot(positionEntry, scopeKey))
     const scrollIndicatorStore = createStore<ScrollIndicatorState>({ belowCount: 0, trackedMessageVisibility: "none", readingTail: true })
     const initial: ResolvedProps = {
       ...input, messageRows: messageRows ?? items, dataState, targetDataState, preserveInitialPresentation, active, visible,
       entryChanged: false, hasMoreNewer, isFetchingOlder, isFetchingNewer, presentPending, tailPaddingEnd, viewportInsetEnd,
     }
-    const engine = createScrollEngine(initial, uiStore, scrollIndicatorStore)
-    return { uiStore, scrollIndicatorStore, engine }
+    return { uiStore, scrollIndicatorStore, engine: createScrollEngine(initial, uiStore, scrollIndicatorStore) }
   })
   const { uiStore, scrollIndicatorStore, engine } = stores
   const ui = useSelector(uiStore, (state) => state)
@@ -1421,8 +1398,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
   const olderFillRetired = ui.olderFillRetired
   const captureOlderPageAnchor = useCallback(
     (fillingViewport?: boolean) => (
-      !fillingViewport && olderFillRetired
-        && (!scrollRef.current || scrollRef.current.clientHeight <= 0 || scrollRef.current.scrollHeight > scrollRef.current.clientHeight + 1)
+      !fillingViewport && olderFillRetired && (!scrollRef.current || scrollRef.current.clientHeight <= 0 || scrollRef.current.scrollHeight > scrollRef.current.clientHeight + 1)
         ? false as const
         : engine.capturePageAnchor("older", fillingViewport)
     ),

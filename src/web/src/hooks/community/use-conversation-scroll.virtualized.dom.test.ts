@@ -1,6 +1,6 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import {
   bodyTop,
   installMessageScrollFixture,
@@ -1518,33 +1518,81 @@ describe("MessageList virtualized scroll integration", () => {
     runFrames()
     expect(scrollState.current!.followingTail).toBe(true)
 
-    // 7. A5: clicking a fold pill while a smooth jump is still in flight cancels the jump cleanly and holds 0px drift.
-    const onScrollTargetCancelled = vi.fn()
-    view.rerender(React.createElement(MessageList, {
-      channelId: "chan-fold-anchor-stability-2",
-      channel: "other",
-      messages,
-      viewerUserId: "human-gus",
-      foldMessageChains: true,
-      positionDataState: "ready",
-      initialScrollReady: true,
-      hasMore: false,
-      historyStartKnown: true,
-      onOpenThread: vi.fn(),
-      onScrollTargetCancelled,
-    }))
-    runFrames()
-    act(() => { scrollState.current!.jumpTo("b0") })
-    const foldDuringJump = getFoldRow("b1")!
-    expect(foldDuringJump).not.toBeNull()
-    const offsetDuringJump = viewportOffsetOf(foldDuringJump)
-    act(() => {
-      fireEvent.click(foldDuringJump.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    // 7. A5 + R1 P1-1: clicking a fold pill while a smooth jump is in flight halts native smooth scroll (instant scrollTo),
+    // holds 0px drift, cancels target intent, and never leaves readPositionReady wedged at false.
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(createMatchMediaMock(false))
+    const scrollToCalls: Array<{ top?: number; behavior?: ScrollBehavior }> = []
+    const originalScrollTo = HTMLElement.prototype.scrollTo
+    const scrollToSpy = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, arg?: ScrollToOptions | number) {
+      if (typeof arg === "object" && arg !== null) {
+        scrollToCalls.push({ top: arg.top, behavior: arg.behavior })
+        if (arg.behavior === "smooth") return
+      }
+      return Reflect.apply(originalScrollTo, this, [arg])
     })
-    runFrames()
-    const foldAfterJumpCancel = getFoldRow("b1")!
-    expect(Math.abs(viewportOffsetOf(foldAfterJumpCancel) - offsetDuringJump)).toBeLessThanOrEqual(1)
-    expect(scrollState.current!.followingTail).toBe(false)
+    try {
+      const onScrollTargetCancelled = vi.fn()
+      view.rerender(React.createElement(MessageList, {
+        channelId: "chan-fold-anchor-stability-2",
+        channel: "other",
+        messages,
+        viewerUserId: "human-gus",
+        foldMessageChains: true,
+        positionDataState: "ready",
+        initialScrollReady: true,
+        hasMore: false,
+        historyStartKnown: true,
+        onOpenThread: vi.fn(),
+        onScrollTargetCancelled,
+      }))
+      runFrames()
+      scrollToCalls.length = 0
+      act(() => { scrollState.current!.jumpTo("h1", "smooth") })
+      expect(scrollToCalls.some((call) => call.behavior === "smooth")).toBe(true)
+      scrollToCalls.length = 0
+      const foldDuringJump = getFoldRow("b1")!
+      expect(foldDuringJump).not.toBeNull()
+      const offsetDuringJump = viewportOffsetOf(foldDuringJump)
+      act(() => {
+        fireEvent.click(foldDuringJump.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+      })
+      runFrames()
+      const foldAfterJumpCancel = getFoldRow("b1")!
+      expect(Math.abs(viewportOffsetOf(foldAfterJumpCancel) - offsetDuringJump)).toBeLessThanOrEqual(1)
+      expect(scrollToCalls.some((call) => call.behavior === "instant")).toBe(true)
+      expect(scrollState.current!.followingTail).toBe(false)
+      expect(scrollState.current!.readPositionReady).toBe(true)
+
+      // Also verify clicking a fold pill during a channel-switch scrollToMessageId jump (before readReady settles)
+      // cancels the target intent and unlocks readPositionReady instead of wedging it at false.
+      scrollToCalls.length = 0
+      view.rerender(React.createElement(MessageList, {
+        channelId: "chan-fold-anchor-stability-3",
+        channel: "third",
+        messages,
+        viewerUserId: "human-gus",
+        foldMessageChains: true,
+        positionDataState: "ready",
+        initialScrollReady: true,
+        hasMore: false,
+        historyStartKnown: true,
+        scrollToMessageId: "h1",
+        onOpenThread: vi.fn(),
+        onScrollTargetCancelled,
+      }))
+      const foldDuringTargetJump = getFoldRow("b1") ?? getFoldRow("a1")
+      if (foldDuringTargetJump) {
+        act(() => {
+          fireEvent.click(foldDuringTargetJump.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+        })
+        runFrames()
+        expect(scrollState.current!.readPositionReady).toBe(true)
+        expect(scrollState.current!.followingTail).toBe(false)
+      }
+    } finally {
+      scrollToSpy.mockRestore()
+      matchMediaSpy.mockRestore()
+    }
 
     view.unmount()
   })

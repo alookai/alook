@@ -305,16 +305,6 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
     entries.length = 0
   }
 
-  const dateKeyCache = new Map<string, string>()
-  const cachedDateKey = (createdAt?: string): string => {
-    const raw = createdAt ?? ""
-    const hit = dateKeyCache.get(raw)
-    if (hit !== undefined) return hit
-    const computed = dateKey(createdAt)
-    dateKeyCache.set(raw, computed)
-    return computed
-  }
-
   let dividerEpoch = 0
   for (let idx = 0; idx < items.length; idx += 1) {
     const raw = items[idx]!
@@ -339,7 +329,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
     const rootId = rootById.get(item.m.id)
     if (!rootId || item.m.id === rootId) continue
 
-    const partition = `${dividerEpoch}:${cachedDateKey(item.m.createdAt)}`
+    const partition = `${dividerEpoch}:${dateKey(item.m.createdAt)}`
     const rootMessage = messageById.get(rootId)
     let state = activeRunByRoot.get(rootId)
     if (!state) {
