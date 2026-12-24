@@ -1,15 +1,18 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import ts from "typescript"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { unwrap } from "../contracts/ast-scan-helpers"
 import {
   buildExecutionPlan as createExecutionPlan,
   createUnitMatrix,
   hasRuntimeUnitTasks,
   queryNativeTasks,
   loadScopeManifest,
+  matchedCiContractTests,
   packageDependencyVersionChanged,
   parseNameStatus,
   projectPlan,
@@ -1712,9 +1715,11 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/shared/src/db/queries/messages.ts",
       ciContracts(
+        "actor-egress-contract",
         "canonical-ref-contract",
         "d1-deprecated-column-contract",
         "d1-dynamic-bind-contract",
+        "rate-limit-policy-contract",
         "shared-extensionless-import-contract",
         "soft-delete-message-fk-contract",
         "worker-github-api-egress-contract",
@@ -1739,6 +1744,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       ciContracts(
         "canonical-ref-contract",
         "community-architecture-contract",
+        "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
         "d1-mutation-primary-session-contract",
         "native-webview-external-link-contract",
@@ -1758,6 +1764,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/daemon/src/config.ts",
       ciContracts(
+        "canonical-ref-contract",
         "cli-cold-start-contract",
         "d1-deprecated-column-contract",
         "daemon-security-contract",
@@ -1781,6 +1788,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/lib/theme/registry.ts",
       ciContracts(
+        "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
         "theme-pack-contract",
         "web-api-import-boundary-contract",
@@ -2146,5 +2154,92 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(fullProj.run_linux_runtime).toBe("true")
     expect(fullProj.unit_shard_count).toBe("13")
     expect(JSON.parse(fullProj.unit_matrix).include).toHaveLength(12)
+  })
+})
+
+const SCAN_WALKER_RE = /^(?:walk|walkRepoFiles|readdirSync|list[A-Za-z]*(?:Files|Sources)|collect[A-Za-z]*(?:Files|Sources|ViewEffectCounts)|sourceFiles|scan[A-Za-z]*)$/
+const SCAN_BODY_RE = /\b(?:walk|walkRepoFiles|readdirSync|list[A-Za-z]*(?:Files|Sources)|collect[A-Za-z]*(?:Files|Sources)|sourceFiles)\b/
+
+function extractScannedContractDirs(root: string, contractFile: string): string[] {
+  const files = [contractFile, contractFile.replace(/\.test\.ts$/, ".ts")].filter((f) => existsSync(resolve(root, f)))
+  const asRepoDir = (raw: string): string[] => {
+    const clean = raw.replace(/^(?:\.\.\/)+/, "").replace(/\/$/, "")
+    return /^(?:src|tests)(?:\/|$)/.test(clean) && statSync(resolve(root, clean), { throwIfNoEntry: false })?.isDirectory() ? [`${clean}/`] : []
+  }
+  const callee = (e: ts.Expression) => (ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : "")
+  const scanned = new Set<string>()
+  for (const relFile of files) {
+    const sf = ts.createSourceFile(relFile, readFileSync(resolve(root, relFile), "utf8"), ts.ScriptTarget.Latest, true)
+    const bindings = new Map<string, string[]>()
+    const resolveDirs = (node: ts.Expression | undefined): string[] => {
+      if (!node) return []
+      const expr = unwrap(node)
+      if (ts.isStringLiteralLike(expr)) return asRepoDir(expr.text)
+      if (ts.isIdentifier(expr)) return bindings.get(expr.text) ?? []
+      if (ts.isArrayLiteralExpression(expr)) return expr.elements.flatMap((el) => resolveDirs(ts.isSpreadElement(el) ? el.expression : el))
+      if (!ts.isCallExpression(expr)) return []
+      const name = callee(expr.expression)
+      if ((name === "resolve" || name === "join") && expr.arguments.length >= 2) {
+        const last = expr.arguments[expr.arguments.length - 1]
+        const bases = resolveDirs(expr.arguments[0])
+        return last && ts.isStringLiteralLike(last)
+          ? (bases.length ? bases.map((b) => `${b}${last.text}`) : [last.text]).flatMap(asRepoDir)
+          : resolveDirs(last)
+      }
+      return name === "map" && ts.isPropertyAccessExpression(expr.expression) ? resolveDirs(expr.expression.expression) : []
+    }
+    const visit = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const dirs = resolveDirs(node.initializer)
+        if (dirs.length) bindings.set(node.name.text, [...new Set(dirs)])
+      } else if (ts.isCallExpression(node)) {
+        const name = callee(node.expression)
+        if (SCAN_WALKER_RE.test(name)) node.arguments.flatMap(resolveDirs).forEach((d) => scanned.add(d))
+        else if (/^(?:flatMap|map|forEach)$/.test(name) && ts.isPropertyAccessExpression(node.expression) && SCAN_BODY_RE.test(node.arguments[0]?.getText(sf) ?? "")) {
+          resolveDirs(node.expression.expression).forEach((d) => scanned.add(d))
+        }
+      } else if (ts.isForOfStatement(node) && SCAN_BODY_RE.test(node.statement.getText(sf))) {
+        resolveDirs(node.expression).forEach((d) => scanned.add(d))
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  return [...scanned].sort()
+}
+
+function findContractManifestPrefixGaps(manifest: ReturnType<typeof loadScopeManifest>, root = resolve(import.meta.dirname, "../../..")): string[] {
+  const registered = new Set([...manifest.ci_contract_tests.map((e: { file: string }) => e.file), ...(manifest.full_only_ci_contract_tests ?? [])])
+  const unregistered = readdirSync(resolve(root, "scripts/ci/contracts"))
+    .filter((f) => f.endsWith(".test.ts") && !registered.has(`scripts/ci/contracts/${f}`))
+    .sort()
+    .map((f) => `unregistered: scripts/ci/contracts/${f}`)
+  const missingPrefixes = (manifest.ci_contract_tests as Array<{ file: string; prefixes: string[] }>)
+    .filter(({ file }) => file.startsWith("scripts/ci/contracts/"))
+    .flatMap(({ file, prefixes }) => extractScannedContractDirs(root, file)
+      .filter((dir) => !prefixes.some((p) => dir.startsWith(p)) || !matchedCiContractTests([`${dir}__probe__.ts`], manifest).includes(file))
+      .map((dir) => `missing prefix: ${file} scans ${dir}`))
+  return [...unregistered, ...missingPrefixes]
+}
+
+describe("CI contract manifest coverage meta-contract", () => {
+  it("registers every scripts/ci/contracts/*.test.ts and covers every scanned repo directory", () => {
+    expect(findContractManifestPrefixGaps(loadScopeManifest())).toEqual([])
+    expect(plan(["tests/integration/daemon/vitest.config.mts"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts")
+    expect(plan(["src/shared/package.json"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts")
+    expect(plan(["src/ws-do/src/routes/health.ts"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/rate-limit-policy-contract.test.ts")
+  })
+  it("catches an unregistered contract test and a contract missing a scanned directory prefix", () => {
+    const manifest = structuredClone(loadScopeManifest())
+    manifest.ci_contract_tests = manifest.ci_contract_tests.filter((e: { file: string }) => e.file !== "scripts/ci/contracts/daemon-security-contract.test.ts")
+    const workers = manifest.ci_contract_tests.find((e: { file: string }) => e.file === "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts")
+    workers!.prefixes = workers!.prefixes.filter((p: string) => p !== "src/page-host/src/")
+    expect(findContractManifestPrefixGaps(manifest)).toEqual([
+      "unregistered: scripts/ci/contracts/daemon-security-contract.test.ts",
+      "missing prefix: scripts/ci/contracts/workers-stream-and-r2-contract.test.ts scans src/page-host/src/",
+    ])
   })
 })
