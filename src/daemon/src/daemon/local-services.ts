@@ -14,7 +14,6 @@ import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
-import type { WorkThreadManager } from "../work-threads/index.js";
 
 export interface LocalMemoryService {
   commit: (
@@ -65,5 +64,4 @@ export interface DaemonLocalServices {
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;
-  getWorkThreads?: () => WorkThreadManager | null;
 }

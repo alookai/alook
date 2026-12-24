@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +15,6 @@ import {
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
 import { CredentialBroker } from "../credentials/index.js";
-import { createDaemon } from "../daemon/create-daemon.js";
 import {
   ALOOK_INLINE_HTML_GUIDE_CONTENT,
   ALOOK_INLINE_HTML_GUIDE_FILENAME,
@@ -25,7 +23,7 @@ import {
 import { checkWorkCwd, resolveScratchDir } from "./cwd-check.js";
 import { WorkThreadManager } from "./manager.js";
 import { formatWorkPrompt } from "./session-helpers.js";
-import { createTempDirFactory, FakeWorkSession as FakeSession, MockSocket } from "./test-helpers.js";
+import { createTempDirFactory, FakeWorkSession as FakeSession } from "./test-helpers.js";
 
 const cleanups: Array<() => void> = [];
 const makeTempDir = createTempDirFactory((fn) => cleanups.push(fn), "alook-wt-");
@@ -113,66 +111,6 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     expect(fakes[0]!.stops).toContain("owner_request");
 
     await manager.closeAll();
-  });
-
-  it("routes work:* over createDaemon WSControlChannel and buffers offline work:turn_done until reconnect", async () => {
-    const httpServer = http.createServer((req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(req.url?.includes("/bots") ? { bots: [] } : {}));
-    });
-    await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
-    const port = (httpServer.address() as { port: number }).port;
-
-    const sockets: MockSocket[] = [];
-    const fake = new FakeSession();
-    const daemon = await createDaemon({
-      machineId: "m_1",
-      machineKey: "cmk_test",
-      serverUrl: `http://127.0.0.1:${port}`,
-      serverWsUrl: "ws://127.0.0.1:1/ws",
-      webSocketFactory: () => {
-        const s = new MockSocket();
-        sockets.push(s);
-        queueMicrotask(() => s.emitOpen());
-        return s;
-      },
-      runtimeReport: [{ id: "claude", status: "healthy" }],
-      driverFor: () => { throw new Error("unused"); },
-      capabilities: ["read", "send"],
-      workingDirectoryBase: makeTempDir("alook-wt-daemon-"),
-      workThreadOpenSession: async () => ({ ok: true, session: fake.asWorkSession("claude"), capabilities: {} as never }),
-    });
-
-    try {
-      await vi.waitFor(() => expect(sockets[0]?.sent.some((f) => f.type === "ready")).toBe(true));
-      const repo = makeTempDir("alook-wt-wsrepo-");
-      sockets[0]!.emitServerMessage({ type: "work:check_cwd", requestId: "req_1", cwd: repo });
-      await vi.waitFor(() => expect(sockets[0]!.sent.some((f) => f.type === "work:check_cwd_result" && f.requestId === "req_1")).toBe(true));
-
-      sockets[0]!.emitServerMessage({
-        type: "work:send",
-        channelId: "ch_ws",
-        turnId: "t_ws",
-        cwd: repo,
-        runtime: "claude",
-        model: null,
-        effort: null,
-        externalSessionId: null,
-        prompt: "hi",
-      });
-      await vi.waitFor(() => expect(fake.startedMessages).toHaveLength(1));
-
-      // Drop socket mid-turn, complete turn offline, reconnect -> work:turn_done replays!
-      sockets[0]!.close();
-      fake.emit({ type: "assistant_message_delta", turnId: "d", text: "Offline reply" });
-      fake.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_ws"], result: { outcome: "success", backendSessionId: "s_ws" } });
-
-      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
-      await vi.waitFor(() => expect(sockets[1]!.sent.some((f) => f.type === "work:turn_done" && f.turnId === "t_ws")).toBe(true));
-    } finally {
-      await daemon.stop();
-      await new Promise<void>((r) => httpServer.close(() => r()));
-    }
   });
 
   it("retries fresh on reset_required, honors stopGraceMs during admitting, preserves queued stops, and settles admitting turns on beginShutdown", async () => {
@@ -344,124 +282,6 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     });
     expect(warmSessions).toHaveLength(2);
     await mgr4.closeAll();
-  });
-
-  it("flushes offline work:turn_done BEFORE work:reconcile on reconnect, reports active/warm turns, and consumes work:steer/work:respond", async () => {
-    const httpServer = http.createServer((req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(req.url?.includes("/bots") ? { bots: [] } : {}));
-    });
-    await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
-    const port = (httpServer.address() as { port: number }).port;
-
-    const sockets: MockSocket[] = [];
-    const fakesByChannel = new Map<string, FakeSession>();
-    const daemon = await createDaemon({
-      machineId: "m_rec",
-      machineKey: "cmk_test",
-      serverUrl: `http://127.0.0.1:${port}`,
-      serverWsUrl: "ws://127.0.0.1:1/ws",
-      webSocketFactory: () => {
-        const s = new MockSocket();
-        sockets.push(s);
-        queueMicrotask(() => s.emitOpen());
-        return s;
-      },
-      runtimeReport: [{ id: "claude", status: "healthy" }],
-      driverFor: () => { throw new Error("unused"); },
-      capabilities: ["read", "send"],
-      workingDirectoryBase: makeTempDir("alook-wt-rec-daemon-"),
-      workThreadOpenSession: async (input) => {
-        const ch = input.launch.launchId.replace(/^work_/, "").replace(/_[^_]+$/, "");
-        const f = new FakeSession();
-        fakesByChannel.set(ch, f);
-        return { ok: true, session: f.asWorkSession("claude"), capabilities: {} as never };
-      },
-    });
-
-    try {
-      await vi.waitFor(() => expect(sockets[0]?.sent.some((f) => f.type === "ready")).toBe(true));
-      const repo = makeTempDir("alook-wt-rec-repo-");
-
-      // Channel C: complete one turn so it stays warm & idle.
-      sockets[0]!.emitServerMessage({
-        type: "work:send", channelId: "ch_warm_idle", turnId: "t_c1", cwd: repo,
-        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "warm",
-      });
-      await vi.waitFor(() => expect(fakesByChannel.get("ch_warm_idle")?.startedMessages).toHaveLength(1));
-      fakesByChannel.get("ch_warm_idle")!.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_c1"], result: { outcome: "success", backendSessionId: "s_c" } });
-      await vi.waitFor(() => expect(sockets[0]!.sent.some((f) => f.type === "work:turn_done" && f.turnId === "t_c1")).toBe(true));
-
-      // Channel A (will finish offline) and Channel B (stays active with pendingInput, usage, subagent).
-      sockets[0]!.emitServerMessage({
-        type: "work:send", channelId: "ch_offline_done", turnId: "t_a1", cwd: repo,
-        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "finish offline",
-      });
-      sockets[0]!.emitServerMessage({
-        type: "work:send", channelId: "ch_still_live", turnId: "t_b1", cwd: repo,
-        runtime: "claude", model: "claude-sonnet-4-6", effort: "high", externalSessionId: null, prompt: "stay live",
-      });
-      await vi.waitFor(() => expect(fakesByChannel.get("ch_offline_done")?.startedMessages).toHaveLength(1));
-      await vi.waitFor(() => expect(fakesByChannel.get("ch_still_live")?.startedMessages).toHaveLength(1));
-
-      const fakeB = fakesByChannel.get("ch_still_live")!;
-      fakeB.emit({ type: "assistant_message_delta", turnId: "d", text: "Working..." });
-      fakeB.emit({ type: "token_usage", source: "claude", usage: { input: 600, output: 150, cache: 200, cacheRead: 200, cacheWrite: 0 } });
-      fakeB.emit({ type: "activity", attribution: { scope: "child", parentCallId: "sub_1" }, kind: "tool_call", name: "Grep", input: { pattern: "auth" } });
-      fakeB.emit({
-        type: "input_requested",
-        request: {
-          requestId: "acp:7",
-          kind: "question",
-          title: "Choose option",
-          toolName: "AskUserQuestion",
-          target: "pnpm test",
-          options: [{ id: "allow", label: "Proceed", kind: "option" }],
-        },
-      });
-      await vi.waitFor(() => expect(sockets[0]!.sent.some((f) => f.type === "work:waiting_input" && f.channelId === "ch_still_live")).toBe(true));
-
-      // Drop socket -> finish Channel A offline -> reconnect.
-      sockets[0]!.close();
-      fakesByChannel.get("ch_offline_done")!.emit({ type: "assistant_message_delta", turnId: "d", text: "Done offline" });
-      fakesByChannel.get("ch_offline_done")!.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_a1"], result: { outcome: "success", backendSessionId: "s_a" } });
-
-      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
-      await vi.waitFor(() => expect(sockets[1]!.sent.some((f) => f.type === "work:reconcile")).toBe(true));
-
-      const doneIdx = sockets[1]!.sent.findIndex((f) => f.type === "work:turn_done" && f.turnId === "t_a1");
-      const reconcileIdx = sockets[1]!.sent.findIndex((f) => f.type === "work:reconcile");
-      expect(doneIdx).toBeGreaterThan(-1);
-      expect(reconcileIdx).toBeGreaterThan(doneIdx);
-
-      const reconcile = sockets[1]!.sent[reconcileIdx] as Extract<WorkUplinkFrame, { type: "work:reconcile" }>;
-      expect(WorkUplinkFrameSchema.safeParse(reconcile).success).toBe(true);
-      expect(reconcile.activeTurns).toHaveLength(1);
-      expect(reconcile.activeTurns[0]).toMatchObject({
-        channelId: "ch_still_live",
-        turnId: "t_b1",
-        sessionPhase: "waiting_input",
-        blocks: [{ kind: "text", text: "Working..." }],
-        pendingInput: expect.objectContaining({ requestId: "acp:7", kind: "question" }),
-        usage: expect.objectContaining({ inputTokens: 600, outputTokens: 150, cacheReadTokens: 200 }),
-        subagents: [expect.objectContaining({ id: "sub_1", status: "running", detail: "Grep" })],
-      });
-      expect(reconcile.warmChannelIds).toContain("ch_warm_idle");
-
-      // Inbound work:respond and work:steer are consumed by workThreads and never reach AgentRouter.
-      sockets[1]!.emitServerMessage({
-        type: "work:respond", channelId: "ch_still_live", turnId: "t_b1", requestId: "acp:7", optionId: "allow",
-      });
-      await vi.waitFor(() => expect(fakeB.inputResponses).toEqual([{ requestId: "acp:7", optionId: "allow" }]));
-
-      sockets[1]!.emitServerMessage({
-        type: "work:steer", channelId: "ch_still_live", turnId: "t_b1", steerId: "st_1", prompt: "Focus on auth.ts",
-      });
-      await vi.waitFor(() => expect(fakeB.sentMessages).toEqual([{ id: "st_1", text: "Focus on auth.ts", delivery: "steer_only" }]));
-    } finally {
-      await daemon.stop();
-      await new Promise<void>((r) => httpServer.close(() => r()));
-    }
   });
 
   it("handles waiting_input (driver + AskUserQuestion/ExitPlanMode + stop cleanup), mid-turn steer races, and sessionPhase/usage/subagents", async () => {

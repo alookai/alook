@@ -16,7 +16,6 @@ import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { PiiStore } from "../pii/store.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
-import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DaemonRecoveryController } from "./daemon-recovery.js";
@@ -117,7 +116,6 @@ export interface RegisterDaemonWsHandlersDeps {
   >;
   channel: WsControlChannel;
   imConnectorManager: ImConnectorManager;
-  workThreads: WorkThreadManager;
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
   accountsService?: Pick<MachineAccountsService, "handleManage" | "buildSnapshot" | "shouldPushInitialSnapshot">;
   localPiiStore: PiiStore;
@@ -141,7 +139,6 @@ export interface RegisterDaemonWsHandlersDeps {
   onBotRemoved?: (agentId: string) => void;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
-  onWorkThreadUsageResync?: () => void;
 }
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
@@ -149,7 +146,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     opts,
     channel,
     imConnectorManager,
-    workThreads,
     localPiiStore,
     inboxAckBeacons,
     selfMachineId,
@@ -166,27 +162,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   const remoteComputerController = deps.computerController ?? createLazyComputerDriverController();
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
-  channel.onCommand((command) => {
-    if (
-      command.type !== "work:send"
-      && command.type !== "work:stop"
-      && command.type !== "work:check_cwd"
-      && command.type !== "work:list_dirs"
-      && command.type !== "work:session_close"
-      && command.type !== "work:steer"
-      && command.type !== "work:respond"
-    ) {
-      return;
-    }
-    void workThreads.handleCommand(command).catch((err) => {
-      log.warn("work thread command failed", {
-        type: command.type,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-    return WS_CONTROL_COMMAND_CONSUMED;
-  });
-
   channel.onCommand((command) => {
     if (command.type === "local_clones:teardown_remote") {
       botSync.revokeRemoteBot?.(command.agentId);
@@ -434,6 +409,5 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       });
     }
     deps.refreshMachineQuotas();
-    deps.onWorkThreadUsageResync?.();
   });
 }

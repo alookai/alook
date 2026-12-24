@@ -15,11 +15,6 @@ import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import type { Logger } from "../logger.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
-import {
-  handleLocalBridgeWorkRequest,
-  LOCAL_BRIDGE_WORK_TIMEOUT_MS,
-  LocalBridgeWorkSseRegistry,
-} from "./local-bridge-work.js";
 
 export const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
 export const LOCAL_BRIDGE_EXPECTED_OWNER_HEADER = "x-alook-expected-owner";
@@ -34,13 +29,11 @@ export interface LocalBridgeServerOptions {
   installSource?: DaemonInstallSource;
   localServices: Pick<
     DaemonLocalServices,
-    "machineId" | "ownerUserId" | "installSource" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError" | "getWorkThreads"
+    "machineId" | "ownerUserId" | "installSource" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError"
   >;
   logger?: Pick<Logger, "info" | "warn" | "debug">;
   socketTimeoutMs?: number;
   maxBodyBytes?: number;
-  sseKeepaliveMs?: number;
-  maxSseSubscribers?: number;
 }
 
 export interface RunningLocalBridge {
@@ -343,29 +336,24 @@ export async function startLocalBridgeServer(
     return null;
   }
 
-  const sseRegistry = new LocalBridgeWorkSseRegistry();
-
   const server = http.createServer((req, res) => {
     const method = (req.method ?? "GET").toUpperCase();
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    const isWorkRoute = pathname.startsWith("/v1/work/");
 
-    if (!isWorkRoute) {
-      req.socket.setTimeout(socketTimeoutMs, () => {
-        req.socket.destroy();
-      });
-    }
+    req.socket.setTimeout(socketTimeoutMs, () => {
+      req.socket.destroy();
+    });
 
     void (async () => {
       if (isRemoteCallerDisallowed(req)) {
-        if (!isWorkRoute) localServices.recordLocalWakeError?.();
+        localServices.recordLocalWakeError?.();
         writeJson(res, 403, { error: "local callers only" });
         req.resume();
         return;
       }
 
       if (!isAuthorizedBearer(req, authToken)) {
-        if (!isWorkRoute) localServices.recordLocalWakeError?.();
+        localServices.recordLocalWakeError?.();
         writeJson(res, 401, { error: "unauthorized" });
         req.resume();
         return;
@@ -373,7 +361,7 @@ export async function startLocalBridgeServer(
 
       const ownerCheck = checkExpectedOwnerHeader(req, localServices.ownerUserId, requireOwnerHeader);
       if (!ownerCheck.ok) {
-        if (!isWorkRoute) localServices.recordLocalWakeError?.();
+        localServices.recordLocalWakeError?.();
         writeJson(res, 403, { error: ownerCheck.code, code: ownerCheck.code });
         req.resume();
         return;
@@ -390,21 +378,6 @@ export async function startLocalBridgeServer(
           counters: readCounters(localServices),
         });
         return;
-      }
-
-      if (isWorkRoute) {
-        const handled = await handleLocalBridgeWorkRequest(req, res, {
-          method,
-          pathname,
-          localServices,
-          sseRegistry,
-          sseKeepaliveMs: options.sseKeepaliveMs,
-          maxSseSubscribers: options.maxSseSubscribers,
-          readBody: readBoundedBody,
-          isPayloadTooLarge: (err) => err instanceof PayloadTooLargeError,
-          writeJson,
-        });
-        if (handled) return;
       }
 
       if (method === "POST" && pathname === "/v1/wake") {
@@ -500,7 +473,7 @@ export async function startLocalBridgeServer(
       req.resume();
       writeJson(res, 404, { error: "not found" });
     })().catch((err) => {
-      if (!isWorkRoute) localServices.recordLocalWakeError?.();
+      localServices.recordLocalWakeError?.();
       logger?.warn("local bridge request failed", {
         err: err instanceof Error ? err.message : String(err),
       });
@@ -508,7 +481,7 @@ export async function startLocalBridgeServer(
     });
   });
 
-  server.requestTimeout = Math.max(socketTimeoutMs, LOCAL_BRIDGE_WORK_TIMEOUT_MS);
+  server.requestTimeout = socketTimeoutMs;
   server.headersTimeout = socketTimeoutMs;
   server.keepAliveTimeout = 0;
 
@@ -575,7 +548,6 @@ export async function startLocalBridgeServer(
     close: async () => {
       if (closed) return;
       closed = true;
-      sseRegistry.closeAll();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections?.();

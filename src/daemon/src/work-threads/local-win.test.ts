@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import * as http from "node:http";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
@@ -14,12 +13,10 @@ import {
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
 import { readCredentialFile, writeCredentialFile } from "../cli/daemon-state.js";
-import { createDaemon } from "../daemon/create-daemon.js";
-import { resolveLocalBridgePath, resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import { executeLocalWorkSend } from "./local-win-handlers.js";
 import { WorkThreadManager } from "./manager.js";
-import { createTempDirFactory, FakeWorkSession, MockSocket } from "./test-helpers.js";
+import { createTempDirFactory, FakeWorkSession } from "./test-helpers.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 
@@ -37,40 +34,6 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<voi
     if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
     await new Promise((r) => setTimeout(r, 10));
   }
-}
-
-function ipcRequest(
-  socketPath: string,
-  opts: { method: string; path: string; body?: string; token?: string },
-): Promise<{ status: number; json: unknown }> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        socketPath,
-        method: opts.method,
-        path: opts.path,
-        headers: {
-          ...(opts.token !== undefined ? { authorization: `Bearer ${opts.token}` } : {}),
-          ...(opts.body !== undefined
-            ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(opts.body, "utf8")) }
-            : {}),
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("end", () => {
-          const raw = Buffer.concat(chunks).toString("utf8");
-          let json: unknown = null;
-          try { json = JSON.parse(raw); } catch { json = null; }
-          resolve({ status: res.statusCode ?? 0, json });
-        });
-      },
-    );
-    req.on("error", reject);
-    if (opts.body !== undefined) req.write(opts.body);
-    req.end();
-  });
 }
 
 describe("WorkThreadManager Local-Win Coordinator", () => {
@@ -368,116 +331,6 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     // Expires after 30s TTL
     nowMs += 30_001;
     expect(manager.getLocalSnapshot("ch_ack_ws").terminal).toBeNull();
-  });
-
-  it("wires lazy getWorkThreads and ownerUserId through createDaemon local bridge end-to-end", async () => {
-    const dir = makeTempDir("alook-daemon-lw-");
-    const socketPath = resolveLocalBridgePath({ daemonDataDir: dir, env: {} })!;
-    const tokenPath = resolveLocalBridgeTokenPath({ socketPath, daemonDataDir: dir, env: {} })!;
-    const ws = new MockSocket();
-    const session = new FakeWorkSession();
-
-    const apiServer = http.createServer((req, res) => {
-      if (
-        req.method === "GET"
-        && req.url === "/api/community/daemon/work-threads/ch_e2e"
-        && req.headers.authorization === "Bearer cmk_test_key"
-      ) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ authorized: true, channelId: "ch_e2e", cwd: dir }));
-        return;
-      }
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "work thread not found" }));
-    });
-    await new Promise<void>((resolve) => apiServer.listen(0, "127.0.0.1", resolve));
-    const apiPort = (apiServer.address() as { port: number }).port;
-    cleanups.push(() => new Promise<void>((resolve) => apiServer.close(() => resolve())));
-
-    const daemon = await createDaemon({
-      machineId: "cm_e2e_local_1",
-      ownerUserId: "u_owner_e2e",
-      daemonDataDir: dir,
-      localBridgePath: socketPath,
-      machineKey: "cmk_test_key",
-      serverUrl: `http://127.0.0.1:${apiPort}`,
-      serverWsUrl: "ws://127.0.0.1:1",
-      webSocketFactory: () => ws,
-      runtimeReport: [{ id: "claude", status: "healthy" }],
-      driverFor: () => { throw new Error("unused"); },
-      workThreadOpenSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
-      capabilities: ["send", "read"],
-      workingDirectoryBase: dir,
-    });
-    cleanups.push(() => daemon.stop());
-    ws.emitOpen();
-
-    const bridgeToken = fs.readFileSync(tokenPath, "utf8").trim();
-    expect(bridgeToken.length).toBeGreaterThanOrEqual(32);
-
-    // Unauthenticated local bridge calls are rejected with 401.
-    const unauthHealth = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
-    expect(unauthHealth.status).toBe(401);
-
-    const health = await ipcRequest(socketPath, { method: "GET", path: "/v1/health", token: bridgeToken });
-    expect(health.status).toBe(200);
-    expect(health.json).toMatchObject({
-      ok: true,
-      protocolVersion: 1,
-      machineId: "cm_e2e_local_1",
-      ownerUserId: "u_owner_e2e",
-    });
-
-    const postBridge = (reqPath: string, payload: Record<string, unknown>) =>
-      ipcRequest(socketPath, { method: "POST", path: reqPath, token: bridgeToken, body: JSON.stringify(payload) });
-
-    // Fabricated channelId is rejected with 403 and spawns 0 sessions.
-    const fabricated = await postBridge("/v1/work/send", {
-      machineId: "cm_e2e_local_1",
-      channelId: "ch_fabricated_999",
-      turnId: "turn_fab_0001",
-      prompt: "should not run",
-      runtime: "claude",
-      cwd: dir,
-    });
-    expect(fabricated.status).toBe(403);
-    expect(session.started).toHaveLength(0);
-
-    const sendRes = await postBridge("/v1/work/send", {
-      machineId: "cm_e2e_local_1",
-      channelId: "ch_e2e",
-      turnId: "turn_e2e_0001",
-      prompt: "run e2e",
-      runtime: "claude",
-      cwd: dir,
-    });
-    expect(sendRes.status).toBe(200);
-    await waitFor(() => session.started.length === 1);
-
-    const ackRes = await postBridge("/v1/work/ack-sync", {
-      machineId: "cm_e2e_local_1",
-      channelId: "ch_e2e",
-      turnId: "turn_e2e_0001",
-    });
-    expect(ackRes.status).toBe(200);
-    expect(ackRes.json).toEqual({ ok: true, acked: true });
-
-    session.emit({ type: "assistant_message_delta", text: "done via daemon bridge" });
-    session.emit({ type: "turn_completed", result: { outcome: "completed" } });
-    await waitFor(() => ws.sent.some((f) => f.type === "work:turn_done" && f.turnId === "turn_e2e_0001"));
-
-    const snap = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/snapshot?channelId=ch_e2e&machineId=cm_e2e_local_1",
-      token: bridgeToken,
-    });
-    expect(snap.status).toBe(200);
-    expect(snap.json).toMatchObject({
-      ok: true,
-      channelId: "ch_e2e",
-      live: null,
-      terminal: { type: "work:turn_done", turnId: "turn_e2e_0001", finalText: "done via daemon bridge" },
-    });
   });
 
   it("P1-1: includes fast-finished awaitingCloudSync turns in buildReconcileFrame activeTurns and excludes them from warmChannelIds", async () => {

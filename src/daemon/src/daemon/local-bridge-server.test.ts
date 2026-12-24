@@ -8,15 +8,11 @@ import * as path from "node:path";
 import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
-  WORK_COMMAND_MAX_BYTES,
-  WORK_TURN_PROMPT_MAX_LENGTH,
-  type LocalBridgeWorkFrame,
 } from "@alook/shared";
 import { resolveLocalBridgePath, LOCAL_BRIDGE_PATH_ENV } from "../credentials/local-paths.js";
 import { LOCAL_BRIDGE_EXPECTED_OWNER_HEADER, startLocalBridgeServer } from "./local-bridge-server.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import type { HostCommand, WebSocketLike } from "../server/contract.js";
-import { WorkThreadManager, type WorkSession } from "../work-threads/index.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 
@@ -410,17 +406,16 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(fs.readFileSync(regularFile, "utf8")).toBe("keep-me");
   });
 
-  it("serves ownerUserId on /v1/health and enforces /v1/work/* validation, sizing, 503 readiness, and zero wake error bumps", async () => {
+  it("serves ownerUserId on /v1/health and returns 404 for retired /v1/work/* routes", async () => {
     const dir = makeTempDir();
     const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "work-sec"),
+      daemonDataDir: path.join(dir, "work-retired"),
       env: {},
     })!;
     const channel = new WsControlChannel({
       url: "ws://127.0.0.1:1/ws",
       webSocketFactory: () => makeFakeWs(),
     });
-    let workThreadsRef: WorkThreadManager | null = null;
     const bridge = await startLocalBridgeServer({
       socketPath,
       localServices: {
@@ -429,7 +424,6 @@ describe("LocalBridgeServer (real IPC transport)", () => {
         wakeIngress: (frame) => channel.ingestLocalWake(frame),
         getWakeCounters: () => channel.getLocalWakeCounters(),
         recordLocalWakeError: () => channel.recordLocalWakeError(),
-        getWorkThreads: () => workThreadsRef,
       },
     });
     expect(bridge).not.toBeNull();
@@ -450,335 +444,13 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       counters: { localWin: 0, wsWin: 0, localErr: 0 },
     });
 
-    // Not ready yet -> 503
-    const notReady = await ipcRequest(socketPath, {
+    const retired = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/check-cwd",
       token: bridge!.authToken,
       body: JSON.stringify({ machineId: "cm_work_1", cwd: dir }),
     });
-    expect(notReady.status).toBe(503);
-
-    // Wire WorkThreadManager lazily after bridge started
-    const cloudFrames: unknown[] = [];
-    let openSessionCount = 0;
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      verifyWorkThread: async (channelId) =>
-        channelId === "ch_large"
-          ? { status: "authorized", cwd: dir }
-          : { status: "unauthorized" },
-      openSession: async () => {
-        openSessionCount += 1;
-        return {
-          ok: true,
-          session: {
-            backend: "claude",
-            events: (async function* () { /* stays open */ })(),
-            start: async () => ({ status: "accepted", delivery: "prompt", commandId: "c1", turnId: "turn_big_1234" }),
-            send: async () => ({ status: "accepted", delivery: "prompt", commandId: "c2", turnId: "turn_big_1234" }),
-            interrupt: async () => ({ status: "accepted", requestId: "r", turnId: "t" }),
-            stop: async () => ({ outcome: "stopped", requested: true, cleanup: { ok: true } }),
-            snapshot: () => ({ state: "working" }),
-          } as unknown as WorkSession,
-        };
-      },
-    });
-    workThreadsRef = manager;
-    cleanups.push(() => manager.closeAll());
-
-    // Machine mismatch -> 409
-    const mismatch = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/check-cwd",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_wrong", cwd: dir }),
-    });
-    expect(mismatch.status).toBe(409);
-
-    const snapMismatch = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/snapshot?channelId=ch_1&machineId=cm_wrong",
-      token: bridge!.authToken,
-    });
-    expect(snapMismatch.status).toBe(409);
-
-    // Invalid payload -> 400
-    const badSend = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_work_1", channelId: "ch_1", turnId: "bad!", prompt: "hi", runtime: "codex" }),
-    });
-    expect(badSend.status).toBe(400);
-
-    const badSnap = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/snapshot?channelId=ch_1",
-      token: bridge!.authToken,
-    });
-    expect(badSnap.status).toBe(400);
-
-    // Oversize (> 256 KiB) -> 413
-    const oversize = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_work_1",
-        channelId: "ch_1",
-        turnId: "turn_over_1234",
-        prompt: "x".repeat(WORK_COMMAND_MAX_BYTES + 128),
-        runtime: "claude",
-      }),
-    });
-    expect(oversize.status).toBe(413);
-
-    // Prompt exceeding WORK_TURN_PROMPT_MAX_LENGTH -> 400 validation error
-    const tooLongPromptSend = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_work_1",
-        channelId: "ch_large",
-        turnId: "turn_big_over",
-        prompt: "p".repeat(WORK_TURN_PROMPT_MAX_LENGTH + 1),
-        runtime: "claude",
-        cwd: dir,
-      }),
-    });
-    expect(tooLongPromptSend.status).toBe(400);
-
-    // Fabricated channelId MUST be rejected with 403 and 0 agent spawns!
-    const fabricatedSend = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_work_1",
-        channelId: "ch_unregistered_123",
-        turnId: "turn_fab_1234",
-        prompt: "run",
-        runtime: "claude",
-        cwd: dir,
-      }),
-    });
-    expect(fabricatedSend.status).toBe(403);
-    expect(openSessionCount).toBe(0);
-
-    // Authorized channelId with tampered cwd MUST also be rejected with 403 and 0 agent spawns!
-    const tamperedCwdSend = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_work_1",
-        channelId: "ch_large",
-        turnId: "turn_tamper_cwd",
-        prompt: "run",
-        runtime: "claude",
-        cwd: os.tmpdir(),
-      }),
-    });
-    expect(tamperedCwdSend.status).toBe(403);
-    expect(openSessionCount).toBe(0);
-
-    // > 64 KiB (wake cap) body with <= WORK_TURN_PROMPT_MAX_LENGTH prompt & <= 256 KiB work cap -> 200 OK!
-    const largeValidBody = `${JSON.stringify({
-      machineId: "cm_work_1",
-      channelId: "ch_large",
-      turnId: "turn_big_1234",
-      // cjk-fixture
-      prompt: "中".repeat(WORK_TURN_PROMPT_MAX_LENGTH),
-      runtime: "claude",
-      cwd: dir,
-    })}${" ".repeat(24_000)}`;
-    expect(Buffer.byteLength(largeValidBody, "utf8")).toBeGreaterThan(MAX_LOCAL_BRIDGE_BODY_BYTES);
-    expect(Buffer.byteLength(largeValidBody, "utf8")).toBeLessThanOrEqual(WORK_COMMAND_MAX_BYTES);
-    const largePromptSend = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: largeValidBody,
-    });
-    expect(largePromptSend.status).toBe(200);
-    expect(largePromptSend.json).toEqual({ ok: true, turnId: "turn_big_1234" });
-
-    // Real check-cwd works
-    const cwdRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/check-cwd",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_work_1", cwd: dir }),
-    });
-    expect(cwdRes.status).toBe(200);
-    expect(cwdRes.json).toMatchObject({ ok: true, exists: true, isGitRepo: false, gitBranch: null });
-
-    // Wake localErr counter was NEVER incremented by /v1/work/* errors
-    expect(channel.getLocalWakeCounters().localErr).toBe(0);
-  });
-
-  it("streams /v1/work/events past socketTimeoutMs with keepalive, enforces subscriber cap, and closes cleanly", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "work-sse"),
-      env: {},
-    })!;
-    const manager = new WorkThreadManager({
-      sendFrame: () => {},
-      streamFlushMs: 0,
-      verifyWorkThread: async (channelId) =>
-        channelId === "ch_sse"
-          ? { status: "authorized", cwd: dir }
-          : { status: "unauthorized" },
-      openSession: async () => ({
-        ok: true,
-        session: {
-          backend: "claude",
-          events: (async function* () {
-            await new Promise((r) => setTimeout(r, 150));
-            yield { type: "assistant_message_delta", text: "live after timeout" };
-            yield { type: "turn_completed", result: { outcome: "completed" } };
-          })(),
-          start: async () => ({ status: "accepted", delivery: "prompt", commandId: "c1", turnId: "turn_sse_1234" }),
-          send: async () => ({ status: "accepted", delivery: "prompt", commandId: "c2", turnId: "turn_sse_1234" }),
-          interrupt: async () => ({ status: "accepted", requestId: "r", turnId: "t" }),
-          stop: async () => ({ outcome: "stopped", requested: true, cleanup: { ok: true } }),
-          snapshot: () => ({ state: "working" }),
-        } as unknown as WorkSession,
-      }),
-    });
-    cleanups.push(() => manager.closeAll());
-
-    const bridge = await startLocalBridgeServer({
-      socketPath,
-      socketTimeoutMs: 80,
-      sseKeepaliveMs: 35,
-      maxSseSubscribers: 2,
-      localServices: {
-        machineId: "cm_sse_1",
-        wakeIngress: async () => "accepted",
-        getWorkThreads: () => manager,
-      },
-    });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
-
-    // Unauthenticated SSE request -> 401
-    const unauthSse = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events?machineId=cm_sse_1" });
-    expect(unauthSse.status).toBe(401);
-
-    // Missing ?machineId= on GET /v1/work/events is rejected with 400 before opening SSE
-    const missingSse = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/events",
-      token: bridge!.authToken,
-    });
-    expect(missingSse.status).toBe(400);
-    expect(missingSse.json).toEqual({ error: "machineId query parameter is required" });
-
-    // Mismatched ?machineId= on GET /v1/work/events is rejected with 409 before opening SSE
-    const wrongSse = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/events?machineId=cm_wrong_machine",
-      token: bridge!.authToken,
-    });
-    expect(wrongSse.status).toBe(409);
-    expect(wrongSse.json).toEqual({ error: "machineId mismatch" });
-
-    const openSse = (ssePath = "/v1/work/events?machineId=cm_sse_1") =>
-      new Promise<{ req: http.ClientRequest; res: http.IncomingMessage; chunks: string[] }>((resolve, reject) => {
-        const chunks: string[] = [];
-        const req = http.request(
-          {
-            socketPath,
-            method: "GET",
-            path: ssePath,
-            headers: { authorization: `Bearer ${bridge!.authToken}` },
-          },
-          (res) => {
-            res.setEncoding("utf8");
-            res.on("data", (chunk: string) => chunks.push(chunk));
-            resolve({ req, res, chunks });
-          },
-        );
-        req.on("error", reject);
-        req.end();
-      });
-
-    const sub1 = await openSse("/v1/work/events?machineId=cm_sse_1");
-    expect(sub1.res.statusCode).toBe(200);
-    const sub2 = await openSse("/v1/work/events?machineId=cm_sse_1");
-    expect(sub2.res.statusCode).toBe(200);
-    cleanups.push(() => { sub1.req.destroy(); sub2.req.destroy(); });
-
-    // 3rd subscriber exceeds maxSseSubscribers (2) -> 429
-    const capped = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/events?machineId=cm_sse_1",
-      token: bridge!.authToken,
-    });
-    expect(capped.status).toBe(429);
-
-    // Wait beyond socketTimeoutMs (80ms) and trigger local turn
-    const sendRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_sse_1",
-        channelId: "ch_sse",
-        turnId: "turn_sse_1234",
-        prompt: "hello sse",
-        runtime: "claude",
-        cwd: dir,
-      }),
-    });
-    expect(sendRes.status).toBe(200);
-
-    // Wait until turn_done arrives on SSE (proving stream survived > 80ms socketTimeoutMs)
-    await new Promise<void>((resolve, reject) => {
-      const deadline = setTimeout(() => reject(new Error("timed out waiting for SSE turn_done")), 2_000);
-      const check = () => {
-        const joined = sub1.chunks.join("");
-        if (joined.includes('"type":"work:turn_done"')) {
-          clearTimeout(deadline);
-          resolve();
-          return;
-        }
-        setTimeout(check, 20);
-      };
-      check();
-    });
-
-    const fullSse = sub1.chunks.join("");
-    expect(fullSse).toContain(": keepalive\n\n");
-    const frames = fullSse
-      .split("\n\n")
-      .filter((part) => part.startsWith("data: "))
-      .map((part) => JSON.parse(part.slice(6)) as LocalBridgeWorkFrame);
-    expect(frames.some((f) => f.type === "work:stream" && f.patch.op === "text_delta" && f.patch.text === "live after timeout")).toBe(true);
-    const doneFrame = frames.find((f) => f.type === "work:turn_done");
-    expect(doneFrame).toMatchObject({ type: "work:turn_done", channelId: "ch_sse", turnId: "turn_sse_1234", status: "completed", finalText: "live after timeout" });
-
-    // Snapshot returns 30s cached terminal frame
-    const snapRes = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/work/snapshot?channelId=ch_sse&machineId=cm_sse_1",
-      token: bridge!.authToken,
-    });
-    expect(snapRes.status).toBe(200);
-    expect(snapRes.json).toMatchObject({
-      ok: true,
-      channelId: "ch_sse",
-      live: null,
-      terminal: { type: "work:turn_done", turnId: "turn_sse_1234", finalText: "live after timeout" },
-    });
-
-    // bridge.close() must NOT hang while SSE subscribers are open
-    await bridge!.close();
+    expect(retired.status).toBe(404);
   });
 
   it("refuses binding directly in shared temp dir and strips command/envVars/disallowedTools on /v1/wake (RedTeam #9)", async () => {
@@ -854,76 +526,6 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       model: { kind: "named", name: "opus" },
       mode: { kind: "default" },
     });
-  });
-
-  it("aborts /v1/work/send without starting a turn if the client disconnects during async authorization", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "disconnect-race"),
-      env: {},
-    })!;
-    let resolveAuth!: (result: { status: "authorized"; cwd: string | null }) => void;
-    let authStartedResolve!: () => void;
-    const authStarted = new Promise<void>((resolve) => {
-      authStartedResolve = resolve;
-    });
-    const openSession = vi.fn();
-
-    const workThreads = new WorkThreadManager({
-      guidesDir: path.join(dir, "guides"),
-      sendFrame: () => {},
-      verifyWorkThread: async () => {
-        authStartedResolve();
-        return await new Promise((resolve) => {
-          resolveAuth = resolve;
-        });
-      },
-      openSession: openSession as never,
-    });
-    cleanups.push(() => workThreads.beginShutdown());
-
-    const bridge = await startLocalBridgeServer({
-      socketPath,
-      localServices: {
-        machineId: "cm_disconnect_1",
-        wakeIngress: async () => "accepted",
-        getWorkThreads: () => workThreads,
-      },
-    });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
-
-    const payload = JSON.stringify({
-      machineId: "cm_disconnect_1",
-      channelId: "ch_disconnect_1",
-      turnId: "turn_disconnect_1",
-      prompt: "do not spawn after timeout",
-      runtime: "claude",
-      cwd: dir,
-    });
-    const req = http.request({
-      socketPath,
-      method: "POST",
-      path: "/v1/work/send",
-      headers: {
-        authorization: `Bearer ${bridge!.authToken}`,
-        "content-type": "application/json",
-        "content-length": String(Buffer.byteLength(payload)),
-      },
-    });
-    req.on("error", () => {
-      // Expected ECONNRESET/abort when we destroy the client request mid-flight.
-    });
-    req.end(payload);
-
-    await authStarted;
-    req.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
-    resolveAuth({ status: "authorized", cwd: dir });
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
-    expect(openSession).not.toHaveBeenCalled();
   });
 
   it("enforces X-Alook-Expected-Owner ownership checks on unified Bridge v1 for npm and managed-slot daemons", async () => {

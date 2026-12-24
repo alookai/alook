@@ -32,7 +32,6 @@ import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
-import { WorkThreadManager } from "../work-threads/index.js";
 import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
@@ -140,7 +139,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let router: AgentRouter | null = null;
   let brokerRef: CredentialBroker | null = null;
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
-  let workThreadsRef: WorkThreadManager | null = null;
   let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
 
   const telemetryDir = opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase;
@@ -195,7 +193,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         telemetryRef?.applyAccountSwitchedQuota(backend, cachedObservation);
       }
       localClonesRef?.runtime.rolloverIdleSessions(backends);
-      workThreadsRef?.rolloverIdleSessions(backends);
       await managerRef?.rolloverBackendSessions(backends);
       accountsServiceRef?.emitAutoSwitched({ pool, previousAccountId, nextAccountId, reason });
     },
@@ -245,7 +242,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef?.runtime ?? null,
     getChannel: () => channelRef,
     getRouter: () => router,
-    getWorkThreads: () => workThreadsRef,
     accountCoordinator,
   });
   telemetryRef = telemetry;
@@ -558,7 +554,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getChannel: () => channelRef,
-    getWorkThreads: () => workThreadsRef,
     emitBotAuditEvent,
   });
 
@@ -572,7 +567,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       log,
       getManager: () => managerRef,
       getChannel: () => channelRef,
-      getWorkThreads: () => workThreadsRef,
       resolveOwnerHandle: (agentId) => {
         const bot = botSync.getBot(agentId);
         return bot?.ownerName && bot?.ownerDiscriminator
@@ -699,7 +693,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
   });
 
-  const workVerifyBaseUrl = normalizedServerBaseUrl;
   const ensureRuntimeHealthy = process.env.NODE_ENV === "test" && !opts.runtimeSelfHeal
     ? undefined
     : createRuntimeSelfHeal({
@@ -709,59 +702,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       logger: log.child("runtime-self-heal"),
       ...opts.runtimeSelfHeal,
     });
-
-  const workThreads = new WorkThreadManager({
-    guidesDir: join(workingDirectoryBase, "guides"),
-    cliCredential: {
-      broker,
-      proxyUrl: proxy.url,
-      machineKey: opts.machineKey,
-      agentCliPath: resolvedCliPath ?? opts.agentCliPath,
-    },
-    resolveAccountEnv,
-    verifyWorkThread: async (channelId) => {
-      try {
-        const res = await fetch(
-          `${workVerifyBaseUrl}/api/community/daemon/work-threads/${encodeURIComponent(channelId)}`,
-          {
-            method: "GET",
-            headers: { authorization: `Bearer ${opts.machineKey}` },
-            signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(1_500)]),
-          },
-        );
-        if (res.status === 401 || res.status === 403 || res.status === 404) {
-          return { status: "unauthorized" };
-        }
-        if (!res.ok) return { status: "unavailable" };
-        const data = (await res.json()) as { authorized?: unknown; cwd?: unknown };
-        if (data?.authorized !== true) return { status: "unauthorized" };
-        return {
-          status: "authorized",
-          cwd: typeof data.cwd === "string" ? data.cwd : null,
-        };
-      } catch {
-        return { status: "unavailable" };
-      }
-    },
-    sendFrame: (frame) => {
-      channelRef?.reportWorkFrame(frame);
-    },
-    isRuntimeHealthy: (backend) => (router ? router.isRuntimeHealthy(backend) : true),
-    ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
-    openSession: opts.workThreadOpenSession,
-    onActivityChange: (channelId, active, attribution) => {
-      selfSleepScheduler?.observeWorkThreadActivity(channelId, active);
-      telemetry.observeWorkThreadActivity(channelId, active, attribution);
-    },
-    onTokenUsage: telemetry.recordWorkThreadTokenUsage,
-    onOpTelemetry: telemetry.recordOpTelemetry,
-    onRuntimeError: (info) => {
-      if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
-    },
-    logger: log.child("work-threads"),
-  });
-  workThreadsRef = workThreads;
-  channel.onWorkReconcile(() => workThreads.buildReconcileFrame());
 
   router = createDaemonRouter({
     opts,
@@ -790,7 +730,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     opts,
     channel,
     imConnectorManager,
-    workThreads,
     runtimeUpdater,
     accountsService,
     localPiiStore,
@@ -822,10 +761,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
-    onWorkThreadUsageResync: () => {
-      telemetry.resetWorkThreadUsageSync();
-      telemetry.reportWorkThreadUsage();
-    },
   });
 
   telemetry.startQuotaRefreshTimer();
@@ -869,7 +804,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { await accountLoginManager.cancelAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           const teardownResults = await Promise.allSettled([
-            Promise.resolve().then(() => workThreads.closeAll()),
             Promise.resolve().then(() => localClones.runtime.closeAll()),
             Promise.resolve().then(() => manager.stopAll()),
           ]);
@@ -893,7 +827,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         if (failures.length) throw new AggregateError(failures, "Daemon shutdown did not complete cleanly");
       });
       manager.beginShutdown();
-      workThreads.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
       livenessReminder.stop();
