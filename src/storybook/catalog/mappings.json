@@ -4069,20 +4069,6 @@
     "examples": [],
     "reason": "Authenticated Inbox preview requires the original account-qualified read-state snapshot, channel-access lifecycle and canonical message/profile collections. Isolated workbench stories mount the empty Inbox with local inputs and do not mount this connected preview; its loading, message, pagination, retry and access branches require real application QA."
   },
-  "src/web/src/components/community/shell/inbox/inbox-unread-triage-card.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-inboxunreadtriagecard--desktop-light",
-        "region": "Index-0 triage card over fanned unread deck in InboxPopover"
-      },
-      {
-        "story": "web-business-inboxunreadtriagecard--desktop-dark",
-        "region": "Dark-mode index-0 triage card in InboxPopover"
-      }
-    ],
-    "reason": "Unread overflow triage card composed at index 0 of the InboxPopover unread deck when 8 or more unread cards are pending."
-  },
   "src/web/src/components/community/shell/me-root-route.tsx": {
     "kind": "nonvisual",
     "examples": [],

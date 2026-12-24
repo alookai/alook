@@ -106,13 +106,11 @@ export function computeVisibleDeckSlots<T>({
   getKey,
   clampedIndex,
   mountStage,
-  leadingCardOffset,
 }: {
   items: readonly T[]
   getKey: (item: T) => string
   clampedIndex: number
   mountStage: number
-  leadingCardOffset: number
 }): {
   visibleByKey: Map<string, { index: number; slot: DeckSlotOffset; item: T }>
   visibleOrder: string[]
@@ -122,12 +120,11 @@ export function computeVisibleDeckSlots<T>({
   hiddenAfter: number
   hiddenBefore: number
   countedTotal: number
-  isLeadingUtilityCard: boolean
   countedIndex: number
 } {
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
   if (mountStage >= 2) {
-    if (clampedIndex > 2 + leadingCardOffset) slots.push({ index: clampedIndex - 3, slot: -3 })
+    if (clampedIndex > 2) slots.push({ index: clampedIndex - 3, slot: -3 })
     if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
   }
   if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
@@ -158,10 +155,9 @@ export function computeVisibleDeckSlots<T>({
       Math.min(3, Math.max(0, items.length - 1 - clampedIndex)),
     ),
     hiddenAfter: Math.max(0, items.length - 1 - clampedIndex - 2),
-    hiddenBefore: Math.max(0, clampedIndex - 2 - leadingCardOffset),
-    countedTotal: Math.max(0, items.length - leadingCardOffset),
-    isLeadingUtilityCard: leadingCardOffset > 0 && clampedIndex < leadingCardOffset,
-    countedIndex: Math.max(1, clampedIndex + 1 - leadingCardOffset),
+    hiddenBefore: Math.max(0, clampedIndex - 2),
+    countedTotal: items.length,
+    countedIndex: Math.max(1, clampedIndex + 1),
   }
 }
 
@@ -185,7 +181,6 @@ export function reconcileMountedKeys(
 export function resolveDeckPeekMeta({
   slot,
   index,
-  leadingCardOffset,
   itemLabel,
   countedTotal,
   hiddenAfter,
@@ -193,7 +188,6 @@ export function resolveDeckPeekMeta({
 }: {
   slot: DeckSlotOffset
   index: number
-  leadingCardOffset: number
   itemLabel: string
   countedTotal: number
   hiddenAfter: number
@@ -217,13 +211,11 @@ export function resolveDeckPeekMeta({
         : slot === -2
           ? "prev-2"
           : null
-  const peekAriaLabel = leadingCardOffset > 0 && index < leadingCardOffset
-    ? "Inbox triage suggestion"
-    : slot === 1
-      ? `Next ${itemLabel}`
-      : slot === -1
-        ? `Previous ${itemLabel}`
-        : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1 - leadingCardOffset} of ${countedTotal}`
+  const peekAriaLabel = slot === 1
+    ? `Next ${itemLabel}`
+    : slot === -1
+      ? `Previous ${itemLabel}`
+      : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${countedTotal}`
   return { isRearRim, isInteractivePeek, tailCount, hoverKey, peekAriaLabel }
 }
 

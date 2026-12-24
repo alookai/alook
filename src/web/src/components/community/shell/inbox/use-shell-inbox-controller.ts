@@ -55,7 +55,6 @@ import {
 import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
 import type { InboxPopover } from "./community-inbox-popover"
 import type { InboxTab } from "./community-inbox-popover"
-import { useInboxTriageController } from "./use-inbox-triage-controller"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ShellRouter } from "../shell-frame-types"
 import {
@@ -242,15 +241,6 @@ export function useShellInboxController({
   const acceptFriendRequest = useAcceptFriendRequest()
   const rejectFriendRequest = useRejectFriendRequest()
   const replyJumpGuard = useInboxReplyJumpGuard(viewerId)
-  const triage = useInboxTriageController({
-    queryClient,
-    viewerId,
-    inboxOpen: inbox.open,
-    closeInbox: inbox.closeWithoutProjection,
-    cancelPendingNavigation,
-    invalidateReplyJump: replyJumpGuard.invalidate,
-    pushInboxHref,
-  })
   const changeActiveTab = useCallback((tab: InboxTab) => {
     setActiveTab(tab)
     if (tab === "marked") setMarkedTabOpened(true)
@@ -834,7 +824,6 @@ export function useShellInboxController({
     onPreviewAttachment,
     onOpenPage,
     channelReadActions: markChannelRead.actions,
-    triage,
     liveUnreadMessages: true,
     onUnmark,
   }), [
@@ -894,7 +883,6 @@ export function useShellInboxController({
     submitTodo,
     submitUnreadDecisionCard,
     todos,
-    triage,
     unreadDms,
     unreadFeed,
     unreadWorkThreads,
