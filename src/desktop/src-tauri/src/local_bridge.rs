@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 #[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 use std::time::Duration;
 use tauri::{State, WebviewWindow};
@@ -24,8 +24,10 @@ pub(crate) const EXPECTED_OWNER_HEADER: &str = "X-Alook-Expected-Owner";
 #[cfg(any(windows, test))]
 const WINDOWS_PIPE_PREFIX: &str = r"\\.\pipe\alook-daemon-bridge-";
 
-static AUTH_SESSION_GENERATION: AtomicU64 = AtomicU64::new(1);
-static ACTIVE_ACCOUNT_USER_ID: RwLock<Option<String>> = RwLock::new(None);
+static ACTIVE_ACCOUNT_SESSION: RwLock<(Option<String>, u64)> = RwLock::new((None, 1));
+#[cfg(test)]
+pub(crate) static ACTIVE_ACCOUNT_TEST_LOCK: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
 
 fn sanitize_owner_user_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -40,31 +42,38 @@ fn sanitize_owner_user_id(raw: &str) -> Option<String> {
 
 pub(crate) fn set_active_account_user_id(user_id: Option<String>) -> u64 {
     let normalized = user_id.and_then(|raw| sanitize_owner_user_id(&raw));
-    if let Ok(mut guard) = ACTIVE_ACCOUNT_USER_ID.write() {
-        *guard = normalized;
-    }
-    AUTH_SESSION_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+    let mut guard = ACTIVE_ACCOUNT_SESSION
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.0 = normalized;
+    guard.1 = guard.1.saturating_add(1);
+    guard.1
 }
 
 pub(crate) fn active_account_user_id() -> Option<String> {
-    ACTIVE_ACCOUNT_USER_ID
+    ACTIVE_ACCOUNT_SESSION
         .read()
-        .ok()
-        .and_then(|guard| guard.clone())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0
+        .clone()
 }
 
 pub(crate) fn current_auth_session_generation() -> u64 {
-    AUTH_SESSION_GENERATION.load(Ordering::Acquire)
+    ACTIVE_ACCOUNT_SESSION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .1
 }
 
 pub(crate) fn require_active_account_snapshot() -> Result<(String, u64), String> {
-    let generation = current_auth_session_generation();
-    let owner = active_account_user_id()
+    let guard = ACTIVE_ACCOUNT_SESSION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let owner = guard
+        .0
+        .clone()
         .ok_or_else(|| "active desktop account is required".to_string())?;
-    if current_auth_session_generation() != generation {
-        return Err("active desktop account changed".to_string());
-    }
-    Ok((owner, generation))
+    Ok((owner, guard.1))
 }
 
 pub(crate) fn require_matching_active_account_snapshot(
@@ -87,9 +96,10 @@ pub(crate) fn ensure_active_account_unchanged(
     expected_owner: &str,
     expected_generation: u64,
 ) -> Result<(), String> {
-    if current_auth_session_generation() != expected_generation
-        || active_account_user_id().as_deref() != Some(expected_owner)
-    {
+    let guard = ACTIVE_ACCOUNT_SESSION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.1 != expected_generation || guard.0.as_deref() != Some(expected_owner) {
         return Err("active desktop account changed".to_string());
     }
     Ok(())
@@ -231,25 +241,40 @@ fn sanitize_bridge_token(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+fn read_bounded_bridge_token(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() { return None; }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = crate::managed_runtime::unix_open_flags(true);
+        if flags != 0 { opts.custom_flags(flags); }
+    }
+    let file = opts.open(path).ok()?;
+    let opened_meta = file.metadata().ok()?;
+    if !opened_meta.is_file() { return None; }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened_meta.dev() != meta.dev() || opened_meta.ino() != meta.ino() { return None; }
+    }
+    let mut raw = String::new();
+    file.take((MAX_BRIDGE_TOKEN_BYTES + 3) as u64).read_to_string(&mut raw).ok()?;
+    (raw.len() <= MAX_BRIDGE_TOKEN_BYTES + 2).then(|| sanitize_bridge_token(&raw)).flatten()
+}
+
 pub(crate) fn read_bridge_token_for_endpoint(endpoint: &str) -> Option<String> {
     let token_path = resolve_bridge_token_path(endpoint)?;
-    let raw = std::fs::read_to_string(token_path).ok()?;
-    sanitize_bridge_token(&raw)
+    read_bounded_bridge_token(&token_path)
 }
 
 pub(crate) fn read_bridge_token_for_target(target: &ResolvedBridgeTarget) -> Option<String> {
-    if let Some(token_path) = target.token_path.as_ref() {
-        if let Ok(meta) = std::fs::symlink_metadata(token_path) {
-            if !meta.file_type().is_symlink() && meta.is_file() {
-                if let Ok(raw) = std::fs::read_to_string(token_path) {
-                    if let Some(tok) = sanitize_bridge_token(&raw) {
-                        return Some(tok);
-                    }
-                }
-            }
-        }
+    match target.token_path.as_deref() {
+        Some(token_path) => read_bounded_bridge_token(token_path),
+        None => read_bridge_token_for_endpoint(&target.endpoint),
     }
-    read_bridge_token_for_endpoint(&target.endpoint)
 }
 
 pub(crate) fn resolve_bridge_target_in(
@@ -1256,6 +1281,7 @@ mod tests {
 
     #[test]
     fn active_account_snapshot_fails_closed_when_empty_or_changed() {
+        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.blocking_lock();
         let _ = set_active_account_user_id(None);
         assert!(require_active_account_snapshot().is_err());
 
@@ -1320,6 +1346,7 @@ mod tests {
             }
         });
 
+        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
         let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
         let target = ResolvedBridgeTarget {
             endpoint: sock.to_string_lossy().into_owned(),
@@ -1340,5 +1367,79 @@ mod tests {
         let _ = server.await;
         assert!(!saw_bytes.load(AtomicOrdering::SeqCst));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bridge_token_reader_rejects_oversized_and_never_falls_through_on_explicit_target() {
+        let dir = std::env::temp_dir().join(format!("alook-lb-tok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock_path = dir.join("local-bridge.sock");
+        let fallback_token = dir.join(LOCAL_BRIDGE_TOKEN_FILENAME);
+        std::fs::write(&fallback_token, "fallback_secret_tok\n").unwrap();
+
+        let oversized = dir.join("oversized.token");
+        std::fs::write(&oversized, "a".repeat(MAX_BRIDGE_TOKEN_BYTES + 64)).unwrap();
+        assert_eq!(read_bounded_bridge_token(&oversized), None);
+
+        let exact_max = dir.join("exact-max.token");
+        let max_tok = "b".repeat(MAX_BRIDGE_TOKEN_BYTES);
+        std::fs::write(&exact_max, format!("{max_tok}\r\n")).unwrap();
+        assert_eq!(read_bounded_bridge_token(&exact_max), Some(max_tok));
+
+        // Explicit token_path pointing to missing or oversized file must NOT fall through to endpoint token.
+        let target_missing = ResolvedBridgeTarget {
+            endpoint: sock_path.to_string_lossy().into_owned(),
+            token_path: Some(dir.join("missing.token")),
+            expected_owner: None,
+        };
+        assert_eq!(read_bridge_token_for_target(&target_missing), None);
+
+        #[cfg(unix)]
+        {
+            let link_path = dir.join("link.token");
+            std::os::unix::fs::symlink(&fallback_token, &link_path).unwrap();
+            let target_link = ResolvedBridgeTarget {
+                endpoint: sock_path.to_string_lossy().into_owned(),
+                token_path: Some(link_path.clone()),
+                expected_owner: None,
+            };
+            assert_eq!(read_bridge_token_for_target(&target_link), None);
+            assert_eq!(read_bounded_bridge_token(&link_path), None);
+
+            // Symlink at endpoint token path is also rejected.
+            let ep_dir = dir.join("ep-link");
+            std::fs::create_dir_all(&ep_dir).unwrap();
+            std::os::unix::fs::symlink(&fallback_token, ep_dir.join(LOCAL_BRIDGE_TOKEN_FILENAME)).unwrap();
+            assert_eq!(
+                read_bridge_token_for_endpoint(&ep_dir.join("local-bridge.sock").to_string_lossy()),
+                None
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_account_session_atomic_snapshot_never_tears_under_concurrency() {
+        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.blocking_lock();
+        use std::sync::{Arc, Barrier};
+        let barrier = Arc::new(Barrier::new(2));
+        let b2 = barrier.clone();
+        let writer = std::thread::spawn(move || {
+            barrier.wait();
+            for i in 0..400u64 {
+                let user = format!("u_user_{}", i % 4);
+                let _ = set_active_account_user_id(Some(user));
+            }
+        });
+        b2.wait();
+        for _ in 0..400 {
+            if let Ok((owner, gen)) = require_active_account_snapshot() {
+                assert!(owner.starts_with("u_user_"));
+                assert!(gen >= 2);
+            }
+        }
+        writer.join().unwrap();
     }
 }

@@ -70,7 +70,12 @@ pub(crate) fn is_trusted_app_origin(url: &Url, is_dev: bool) -> bool {
 
 #[cfg(any(desktop, test))]
 pub(crate) fn is_localhost_http_url(raw: &str) -> bool {
-    raw.starts_with("http://127.0.0.1") || raw.starts_with("http://localhost")
+    Url::parse(raw).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+    })
 }
 
 #[cfg(test)]
@@ -470,6 +475,12 @@ mod tests {
             "https://releases.alook.ai",
             "https://alook.ai",
             "https://staging.alook.ai",
+            "http://localhost.evil.com",
+            "http://127.0.0.1.evil.com/releases",
+            "http://localhost@evil.com/releases",
+            "http://user:pass@localhost:8788",
+            "http://127.0.0.1:abc",
+            "http://[::1]:8788",
             "",
         ] {
             assert!(

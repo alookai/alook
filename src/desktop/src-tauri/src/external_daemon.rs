@@ -1,13 +1,15 @@
-use crate::daemon_commands::{parse_semver, spawn_detached_managed_process, DaemonRuntimeCapability};
+use crate::daemon_commands::{spawn_detached_managed_process, DaemonRuntimeCapability};
 use crate::daemon_coordinator::ManagedLaunchPaths;
-use crate::daemon_manifest::parse_managed_semver;
+use crate::daemon_manifest::{parse_loose_semver, parse_managed_semver};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 const EXTERNAL_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MIN_EXTERNAL_NODE: (u64, u64, u64) = (22, 12, 0);
+const MAX_EXTERNAL_NODE_CANDIDATES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VerifiedExternalLaunch {
@@ -32,10 +34,56 @@ impl DaemonRuntimeResolution {
 fn path_env_value(env: &[(String, String)]) -> Option<&str> {
     env.iter().find(|(k, _)| if cfg!(windows) { k.eq_ignore_ascii_case("PATH") } else { k == "PATH" }).map(|(_, v)| v.as_str())
 }
+fn resolve_canonical_with_nonexistent_tail(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) { return canon; }
+    let comps: Vec<_> = path.components().collect();
+    let (mut prefix, mut last_canon) = (PathBuf::new(), None::<(PathBuf, usize)>);
+    for (idx, comp) in comps.iter().enumerate() {
+        prefix.push(comp.as_os_str());
+        if let Ok(canon) = fs::canonicalize(&prefix) { last_canon = Some((canon, idx + 1)); }
+    }
+    match last_canon {
+        Some((mut base, next_idx)) => { for c in &comps[next_idx..] { base.push(c.as_os_str()); } base }
+        None => path.to_path_buf(),
+    }
+}
+
+fn normalize_path_for_prefix_check(path: &Path, is_windows: bool) -> String {
+    let resolved = resolve_canonical_with_nonexistent_tail(path);
+    if !is_windows {
+        let mut out = PathBuf::new();
+        for comp in resolved.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => { out.pop(); }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        let s = out.to_string_lossy().into_owned();
+        return if s.len() > 1 { s.trim_end_matches('/').to_string() } else { s };
+    }
+    let raw = resolved.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\UNC\").or_else(|| raw.strip_prefix(r"\\?\unc\"))
+        .map(|tail| format!("//{tail}"))
+        .unwrap_or_else(|| raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string())
+        .replace('\\', "/");
+    let mut parts = Vec::<&str>::new();
+    for seg in stripped.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        if seg == ".." { if parts.len() > 1 { parts.pop(); } } else { parts.push(seg); }
+    }
+    let joined = if stripped.starts_with("//") { format!("//{}", parts.join("/")) } else { parts.join("/") };
+    joined.to_lowercase()
+}
+
+fn is_inside_dir_for_platform(candidate: &Path, root: &Path, is_windows: bool) -> bool {
+    let (cand, base) = (normalize_path_for_prefix_check(candidate, is_windows), normalize_path_for_prefix_check(root, is_windows));
+    if base.is_empty() { return false; }
+    if base == "/" { return cand.starts_with('/'); }
+    cand == base || (cand.starts_with(&base) && cand.as_bytes().get(base.len()) == Some(&b'/'))
+}
+
 fn is_inside_dir(candidate: &Path, root: &Path) -> bool {
-    candidate.starts_with(root)
-        || fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf())
-            .starts_with(fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+    is_inside_dir_for_platform(candidate, root, cfg!(windows))
 }
 fn is_trusted_absolute_path(path: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> bool {
     if !path.is_absolute() || managed_root.is_some_and(|root| is_inside_dir(path, root)) { return false; }
@@ -75,19 +123,61 @@ fn verify_daemon_package_entry(entry: &Path, managed_root: Option<&Path>, env: &
     }
     None
 }
+fn tokenize_shim_text(text: &str) -> Vec<String> {
+    let (mut tokens, mut cur, mut quote) = (Vec::new(), String::new(), None::<char>);
+    for ch in text.chars() {
+        match quote {
+            Some(q) if ch == q => { if !cur.is_empty() { tokens.push(std::mem::take(&mut cur)); } quote = None; }
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => { if !cur.is_empty() { tokens.push(std::mem::take(&mut cur)); } quote = Some(ch); }
+            None if ch.is_whitespace() => { if !cur.is_empty() { tokens.push(std::mem::take(&mut cur)); } }
+            None => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() { tokens.push(cur); }
+    tokens
+}
+
+fn strip_shim_dir_prefix(norm: &str) -> &str {
+    ["$basedir/", "${basedir}/", "%dp0%/", "%~dp0/", "%~dp0", "./"]
+        .into_iter()
+        .find_map(|p| {
+            norm.as_bytes()
+                .get(..p.len())
+                .is_some_and(|h| h.eq_ignore_ascii_case(p.as_bytes()))
+                .then(|| &norm[p.len()..])
+        })
+        .unwrap_or(norm)
+}
+
 fn extract_npm_shim_entry(shim: &Path) -> Option<PathBuf> {
     let m = fs::metadata(shim).ok()?;
     if !m.is_file() || m.len() == 0 || m.len() > 8192 { return None; }
     let text = fs::read_to_string(shim).ok()?;
     if text.contains("ALOOK_MANAGED_ROOT") || text.contains("current.json") { return None; }
     let dir = shim.parent()?;
-    for tok in text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'')) {
+    for tok in tokenize_shim_text(&text) {
         let norm = tok.replace('\\', "/");
-        if let Some(rel) = norm.find("node_modules/@alook/daemon/").map(|i| &norm[i..]).filter(|r| has_js_ext(Path::new(r))) {
-            for cand in [Some(dir.join(rel)), dir.parent().map(|p| p.join("lib").join(rel))].into_iter().flatten() {
-                if cand.is_file() { return Some(cand); }
-            }
+        if !norm.contains("node_modules/@alook/daemon/") { continue; }
+        let cleaned = strip_shim_dir_prefix(&norm);
+        if !has_js_ext(Path::new(cleaned)) { continue; }
+        let mut candidates = Vec::<PathBuf>::new();
+        let cleaned_path = PathBuf::from(cleaned);
+        if cleaned_path.is_absolute() {
+            candidates.push(cleaned_path);
+        } else {
+            candidates.push(dir.join(cleaned));
+            if let Some(parent) = dir.parent() { candidates.push(parent.join(cleaned)); }
         }
+        if let Some(idx) = norm.find("global/") {
+            candidates.push(dir.join(&norm[idx..]));
+            if let Some(parent) = dir.parent() { candidates.push(parent.join(&norm[idx..])); }
+        }
+        if let Some(idx) = norm.find("node_modules/@alook/daemon/") {
+            candidates.push(dir.join(&norm[idx..]));
+            if let Some(parent) = dir.parent() { candidates.push(parent.join("lib").join(&norm[idx..])); }
+        }
+        if let Some(found) = candidates.into_iter().find(|c| c.is_file()) { return Some(found); }
     }
     None
 }
@@ -99,38 +189,52 @@ fn resolve_external_cli_entry(cand: &Path, managed_root: Option<&Path>, env: &[(
     if !is_trusted_absolute_path(&canon, managed_root, env, allow_temp) { return None; }
     if has_js_ext(&canon) { verify_daemon_package_entry(&canon, managed_root, env, allow_temp) } else { extract_npm_shim_entry(&canon).and_then(|e| verify_daemon_package_entry(&e, managed_root, env, allow_temp)) }
 }
-fn resolve_external_node_bin(shim_dir: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> Option<PathBuf> {
+fn resolve_external_node_candidates(shim_dir: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> Vec<PathBuf> {
     let node_name = if cfg!(windows) { "node.exe" } else { "node" };
-    let mut dirs = vec![shim_dir.to_path_buf()];
+    let mut dirs = Vec::<PathBuf>::new();
     if let Some(p) = path_env_value(env) { dirs.extend(std::env::split_paths(p)); }
-    dirs.into_iter().filter(|d| is_trusted_absolute_path(d, managed_root, env, allow_temp)).find_map(|d| {
-        let c = fs::canonicalize(d.join(node_name)).ok()?;
-        (is_trusted_absolute_path(&c, managed_root, env, allow_temp) && is_executable_file(&c)).then_some(c)
-    })
+    dirs.push(shim_dir.to_path_buf());
+    let mut out = Vec::<PathBuf>::new();
+    for d in dirs.into_iter().filter(|d| is_trusted_absolute_path(d, managed_root, env, allow_temp)) {
+        if out.len() >= MAX_EXTERNAL_NODE_CANDIDATES { break; }
+        let Ok(c) = fs::canonicalize(d.join(node_name)) else { continue };
+        if is_trusted_absolute_path(&c, managed_root, env, allow_temp) && is_executable_file(&c) && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn minimal_probe_env(env: &[(String, String)]) -> Vec<(String, String)> {
     const ALLOWED: &[&str] = if cfg!(windows) { &["PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"] } else { &["PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"] };
     env.iter().filter(|(k, _)| ALLOWED.iter().any(|a| if cfg!(windows) { k.eq_ignore_ascii_case(a) } else { k == a })).cloned().collect()
 }
-fn probe_external_candidate(node_bin: &Path, cli_entry: &Path, env: &[(String, String)]) -> Option<VerifiedExternalLaunch> {
-    let probe_env = minimal_probe_env(env);
-    let run = |args: &[OsString]| spawn_detached_managed_process(node_bin, args, &probe_env, None, EXTERNAL_PROBE_TIMEOUT, "probe timed out".into()).ok().filter(|o| o.success);
-    let node_out = run(&["--version".into()])?;
-    if !parse_semver(&node_out.stdout)?.meets_floor(MIN_EXTERNAL_NODE) { return None; }
+fn probe_node_version_cached(
+    node_bin: &Path, probe_env: &[(String, String)], cache: &mut HashMap<PathBuf, Option<String>>,
+) -> Option<String> {
+    if let Some(cached) = cache.get(node_bin) { return cached.clone(); }
+    let verified = spawn_detached_managed_process(
+        node_bin, &["--version".into()], probe_env, None, EXTERNAL_PROBE_TIMEOUT, "probe timed out".into(),
+    ).ok().filter(|o| o.success).and_then(|o| {
+        parse_loose_semver(&o.stdout)?.meets_floor(MIN_EXTERNAL_NODE).then(|| o.stdout.trim().trim_start_matches('v').to_string())
+    });
+    cache.insert(node_bin.to_path_buf(), verified.clone());
+    verified
+}
+fn probe_external_candidate(
+    node_bin: &Path, node_version: &str, cli_entry: &Path, probe_env: &[(String, String)],
+) -> Option<VerifiedExternalLaunch> {
+    let run = |args: &[OsString]| spawn_detached_managed_process(node_bin, args, probe_env, None, EXTERNAL_PROBE_TIMEOUT, "probe timed out".into()).ok().filter(|o| o.success);
     let entry_os = cli_entry.as_os_str().to_os_string();
     let daemon_version = run(&[entry_os.clone(), "--version".into()])?.stdout.trim().trim_start_matches('v').to_string();
     parse_managed_semver(&daemon_version)?;
     let help = run(&[entry_os, "daemon".into(), "start".into(), "--help".into()])?;
     let combined = format!("{}\n{}", help.stdout, help.stderr);
     if !["--credential-stdin", "--startup-receipt", "--install-source"].iter().all(|f| combined.contains(f)) { return None; }
-    Some(VerifiedExternalLaunch { node_bin: node_bin.to_path_buf(), node_version: node_out.stdout.trim().trim_start_matches('v').to_string(), cli_entry: cli_entry.to_path_buf(), daemon_version })
+    Some(VerifiedExternalLaunch { node_bin: node_bin.to_path_buf(), node_version: node_version.to_string(), cli_entry: cli_entry.to_path_buf(), daemon_version })
 }
 pub(crate) fn resolve_external_daemon_outcome_in(managed_root: Option<&Path>, env: &[(String, String)]) -> ExternalDaemonProbeOutcome {
     resolve_external_daemon_outcome_internal(managed_root, env, false)
-}
-pub(crate) fn resolve_verified_external_daemon_in(managed_root: Option<&Path>, env: &[(String, String)]) -> Option<VerifiedExternalLaunch> {
-    match resolve_external_daemon_outcome_internal(managed_root, env, false) { ExternalDaemonProbeOutcome::Verified(v) => Some(v), _ => None }
 }
 fn is_managed_or_desktop_shim(cand: &Path, managed_root: Option<&Path>) -> bool {
     if managed_root.is_some_and(|r| is_inside_dir(cand, r)) { return true; }
@@ -142,6 +246,8 @@ fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[
         return ExternalDaemonProbeOutcome::Unavailable { reason: "Shell PATH is unavailable for external Alook CLI lookup.".into() };
     };
     let bin_names: &[&str] = if cfg!(windows) { &["alook-daemon.cmd", "alook-daemon"] } else { &["alook-daemon"] };
+    let probe_env = minimal_probe_env(env);
+    let mut node_cache = HashMap::<PathBuf, Option<String>>::new();
     let (mut seen, mut found_candidate) = (Vec::<(PathBuf, PathBuf)>::new(), false);
     for dir in std::env::split_paths(path_val).filter(|d| is_trusted_absolute_path(d, managed_root, env, allow_temp)) {
         for name in bin_names {
@@ -153,10 +259,14 @@ fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[
                 Ok(_) => found_candidate = true,
             }
             let Some(entry) = resolve_external_cli_entry(&cand, managed_root, env, allow_temp) else { continue };
-            let Some(node) = resolve_external_node_bin(&dir, managed_root, env, allow_temp) else { continue };
-            if seen.iter().any(|(n, e)| n == &node && e == &entry) { continue; }
-            seen.push((node.clone(), entry.clone()));
-            if let Some(v) = probe_external_candidate(&node, &entry, env) { return ExternalDaemonProbeOutcome::Verified(v); }
+            for node in resolve_external_node_candidates(&dir, managed_root, env, allow_temp) {
+                if seen.iter().any(|(n, e)| n == &node && e == &entry) { continue; }
+                seen.push((node.clone(), entry.clone()));
+                let Some(node_ver) = probe_node_version_cached(&node, &probe_env, &mut node_cache) else { continue };
+                if let Some(v) = probe_external_candidate(&node, &node_ver, &entry, &probe_env) {
+                    return ExternalDaemonProbeOutcome::Verified(v);
+                }
+            }
         }
     }
     if found_candidate { ExternalDaemonProbeOutcome::Unavailable { reason: "Installed external Alook CLI could not be verified or timed out.".into() } } else { ExternalDaemonProbeOutcome::Absent }
@@ -288,5 +398,100 @@ mod tests {
         let unavail = DaemonRuntimeResolution::Unavailable { reason: "no runtime root".into() }.to_capability();
         assert!(!unavail.available);
         assert_eq!(unavail.node_version, None);
+    }
+
+    #[test]
+    fn windows_is_inside_dir_normalizes_case_unc_prefix_and_component_boundaries() {
+        assert!(is_inside_dir_for_platform(
+            Path::new(r"\\?\C:\Users\Alice\AppData\Local\Alook\runtime\bin\alook.exe"),
+            Path::new(r"c:\users\alice\appdata\local\alook\runtime"),
+            true,
+        ));
+        assert!(is_inside_dir_for_platform(
+            Path::new(r"\\?\UNC\server\share\Alook\runtime\slots\0.1.114"),
+            Path::new(r"\\SERVER\SHARE\alook\runtime"),
+            true,
+        ));
+        assert!(!is_inside_dir_for_platform(
+            Path::new(r"C:\tmp2\alook-daemon.cmd"),
+            Path::new(r"C:\tmp"),
+            true,
+        ));
+    }
+
+    #[test]
+    fn extract_npm_shim_entry_supports_pnpm_global_and_quoted_spaced_paths() {
+        let root = make_temp_dir("pnpm-spaced");
+        let pnpm_home = root.join("My User Folder").join("pnpm");
+        let pnpm_pkg = pnpm_home.join("global/5/node_modules/@alook/daemon");
+        let pnpm_entry = pnpm_pkg.join("dist/cli/index.js");
+        fs::create_dir_all(pnpm_entry.parent().unwrap()).unwrap();
+        fs::write(&pnpm_entry, "console.log('ok');\n").unwrap();
+        fs::write(
+            pnpm_pkg.join("package.json"),
+            serde_json::json!({ "name": "@alook/daemon", "version": "0.1.118", "bin": { "alook-daemon": "dist/cli/index.js" } }).to_string(),
+        )
+        .unwrap();
+
+        let shim = pnpm_home.join("alook-daemon");
+        fs::write(
+            &shim,
+            "#!/bin/sh\nbasedir=$(dirname \"$0\")\nexec node \"$basedir/global/5/node_modules/@alook/daemon/dist/cli/index.js\" \"$@\"\n",
+        )
+        .unwrap();
+        assert_eq!(extract_npm_shim_entry(&shim), Some(pnpm_entry.clone()));
+
+        let quoted_abs_shim = pnpm_home.join("alook-daemon-abs.cmd");
+        let abs_str = pnpm_entry.to_string_lossy();
+        fs::write(&quoted_abs_shim, format!("@ECHO off\r\nnode \"{abs_str}\" %*\r\n")).unwrap();
+        assert_eq!(extract_npm_shim_entry(&quoted_abs_shim), Some(pnpm_entry.clone()));
+
+        // Windows %~dp0\... (without trailing %) and multibyte UTF-8 paths must never panic.
+        let win_dp0_shim = pnpm_home.join("alook-daemon-dp0.cmd");
+        fs::write(&win_dp0_shim, "@ECHO off\r\nnode \"%~dp0\\global\\5\\node_modules\\@alook\\daemon\\dist\\cli\\index.js\" %*\r\n").unwrap();
+        assert_eq!(extract_npm_shim_entry(&win_dp0_shim), Some(pnpm_entry.clone()));
+        assert_eq!(strip_shim_dir_prefix("\u{6d4b}\u{8bd5}/node_modules/@alook/daemon/dist/cli/index.js"), "\u{6d4b}\u{8bd5}/node_modules/@alook/daemon/dist/cli/index.js");
+        assert_eq!(strip_shim_dir_prefix("%~dp0node_modules/@alook/daemon/dist/cli/index.js"), "node_modules/@alook/daemon/dist/cli/index.js");
+        assert!(!is_inside_dir_for_platform(&root.join("missing/../outside/a"), &root.join("missing"), false));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_node22_beats_older_shim_dir_node_and_iterates_all_candidates() {
+        let root = make_temp_dir("multi-node");
+        let managed = root.join("managed");
+        let shim_dir = root.join("sys-bin");
+        let nvm_dir = root.join("nvm-bin");
+        fs::create_dir_all(&shim_dir).unwrap();
+        fs::create_dir_all(&nvm_dir).unwrap();
+
+        let old_node = shim_dir.join("node");
+        fs::write(&old_node, "#!/bin/sh\necho v18.20.0\n").unwrap();
+        make_executable(&old_node);
+
+        let good_node = nvm_dir.join("node");
+        fs::write(
+            &good_node,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo v22.14.0; exit 0; fi\nif [ \"$2\" = \"--version\" ]; then echo 0.1.118; exit 0; fi\nif [ \"$2\" = \"daemon\" ] && [ \"$3\" = \"start\" ] && [ \"$4\" = \"--help\" ]; then echo \"--credential-stdin --startup-receipt --install-source\"; exit 0; fi\nexit 1\n",
+        )
+        .unwrap();
+        make_executable(&good_node);
+
+        let entry = write_mock_pkg(&root.join("lib/node_modules/@alook/daemon"), "@alook/daemon", "alook-daemon", "dist/cli/index.js", "// ok\n");
+        std::os::unix::fs::symlink(&entry, shim_dir.join("alook-daemon")).unwrap();
+
+        // Even when shim_dir appears BEFORE nvm_dir on PATH and has node v18,
+        // candidate iteration continues to nvm_dir's node v22 and succeeds!
+        let path_val = format!("{}:{}", shim_dir.display(), nvm_dir.display());
+        let env = vec![("PATH".to_string(), path_val)];
+        match resolve_external_daemon_outcome_internal(Some(&managed), &env, true) {
+            ExternalDaemonProbeOutcome::Verified(v) => {
+                assert_eq!(v.node_version, "22.14.0");
+                assert_eq!(v.node_bin, fs::canonicalize(&good_node).unwrap());
+            }
+            other => panic!("expected Verified via nvm node 22, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

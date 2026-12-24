@@ -667,6 +667,14 @@ async fn run_sse_reader_loop_for_target<F>(
                 _ = cancel.changed() => break,
                 status = fetch_health_for_target(&target, WORK_SSE_HEALTH_TIMEOUT) => status,
             };
+            if let Some(auth_gen) = captured_auth_gen {
+                if current_auth_session_generation() != auth_gen {
+                    if is_connected {
+                        let _ = on_event(LocalBridgeWorkStreamEvent::State { connected: false });
+                    }
+                    break;
+                }
+            }
             if let Some(machine_id) = health
                 .machine_id
                 .filter(|id| health.available && !id.is_empty() && id.len() <= 128)
@@ -730,6 +738,7 @@ async fn run_sse_reader_loop_for_target<F>(
                 break;
             }
         }
+        pinned_events_path = None;
 
         let wait = Duration::from_millis(backoff_ms);
         backoff_ms = (backoff_ms * 2).min(WORK_SSE_BACKOFF_MAX_MS);
@@ -1361,7 +1370,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn sse_pins_machine_id_from_health_and_rejects_swapped_daemon_409() {
+    async fn sse_clears_pin_on_disconnect_reprobes_health_rejects_foreign_owner_and_adopts_new_same_owner_machine() {
         use std::sync::atomic::{AtomicU64, Ordering};
         use tokio::net::UnixListener;
 
@@ -1376,8 +1385,8 @@ mod tests {
 
         let sse_requests = Arc::new(Mutex::new(Vec::<String>::new()));
         let sse_requests_srv = sse_requests.clone();
-        let sse_attempt = Arc::new(AtomicU64::new(0));
-        let sse_attempt_srv = sse_attempt.clone();
+        let health_calls = Arc::new(AtomicU64::new(0));
+        let health_calls_srv = health_calls.clone();
 
         let server = tokio::spawn(async move {
             loop {
@@ -1385,7 +1394,7 @@ mod tests {
                     break;
                 };
                 let reqs = sse_requests_srv.clone();
-                let attempts = sse_attempt_srv.clone();
+                let hcalls = health_calls_srv.clone();
                 tokio::spawn(async move {
                     let mut tmp = [0u8; 1024];
                     let Ok(n) = stream.read(&mut tmp).await else {
@@ -1394,8 +1403,14 @@ mod tests {
                     let req = String::from_utf8_lossy(&tmp[..n]).into_owned();
                     let first_line = req.lines().next().unwrap_or("").to_string();
                     if first_line.starts_with("GET /v1/health ") {
-                        // First probe pins cm_orig; even if daemon later swapped, reader must NOT re-probe!
-                        let body = r#"{"ok":true,"protocolVersion":1,"machineId":"cm_orig"}"#;
+                        let call = hcalls.fetch_add(1, Ordering::AcqRel) + 1;
+                        let body = match call {
+                            1 => r#"{"ok":true,"protocolVersion":1,"machineId":"cm_orig","ownerUserId":"u_alice"}"#,
+                            // Probe 2: foreign owner -> must be rejected without opening SSE!
+                            2 => r#"{"ok":true,"protocolVersion":1,"machineId":"cm_bob_evil","ownerUserId":"u_bob"}"#,
+                            // Probe 3: same owner re-paired new machine -> must adopt cm_new!
+                            _ => r#"{"ok":true,"protocolVersion":1,"machineId":"cm_new","ownerUserId":"u_alice"}"#,
+                        };
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                             body.len()
@@ -1404,69 +1419,59 @@ mod tests {
                         let _ = stream.shutdown().await;
                         return;
                     }
-                    reqs.lock().unwrap().push(first_line);
-                    let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
-                    if attempt == 1 {
-                        // First connection emits 1 frame then closes to simulate daemon restart/swap
-                        let resp = concat!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
-                            "data: {\"type\":\"work:stream\",\"turnId\":\"orig_turn\",\"streamSeq\":0}\n\n"
-                        );
-                        let _ = stream.write_all(resp.as_bytes()).await;
-                        let _ = stream.shutdown().await;
-                    } else {
-                        // Swapped daemon rejects pinned ?machineId=cm_orig with 409
-                        let body = r#"{"error":"machineId mismatch"}"#;
-                        let resp = format!(
-                            "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
-                        let _ = stream.write_all(resp.as_bytes()).await;
-                        let _ = stream.shutdown().await;
-                    }
+                    reqs.lock().unwrap().push(first_line.clone());
+                    let turn = if first_line.contains("cm_new") { "new_turn" } else { "orig_turn" };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {{\"type\":\"work:stream\",\"turnId\":\"{turn}\",\"streamSeq\":0}}\n\n"
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.shutdown().await;
                 });
             }
         });
 
-        let endpoint = path.to_string_lossy().into_owned();
+        let _account_lock = crate::local_bridge::ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
+        let auth_gen = crate::local_bridge::set_active_account_user_id(Some("u_alice".to_string()));
+        let target = ResolvedBridgeTarget {
+            endpoint: path.to_string_lossy().into_owned(),
+            token_path: None,
+            expected_owner: Some("u_alice".to_string()),
+        };
         let (tx, rx) = watch::channel(false);
         let events = Arc::new(Mutex::new(Vec::<LocalBridgeWorkStreamEvent>::new()));
         let events_c = events.clone();
-        let reader = tokio::spawn(run_sse_reader_loop(endpoint, rx, move |ev| {
-            events_c.lock().unwrap().push(ev);
-            true
-        }));
+        let reader = tokio::spawn(run_sse_reader_loop_for_target(
+            target,
+            Some(auth_gen),
+            WORK_SSE_READ_IDLE_TIMEOUT,
+            rx,
+            move |ev| {
+                events_c.lock().unwrap().push(ev);
+                true
+            },
+        ));
 
-        // Wait until reconnect attempt 2 hits the swapped daemon (409)
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while sse_attempt.load(Ordering::Acquire) < 2 && tokio::time::Instant::now() < deadline {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            if sse_requests.lock().unwrap().iter().any(|r| r.contains("cm_new")) {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(15)).await;
         }
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
 
         let _ = tx.send(true);
         let _ = tokio::time::timeout(Duration::from_secs(1), reader).await;
 
+        assert!(health_calls.load(Ordering::Acquire) >= 3);
         let captured_reqs = sse_requests.lock().unwrap().clone();
-        assert!(captured_reqs.len() >= 2);
-        assert!(captured_reqs
-            .iter()
-            .all(|line| line == "GET /v1/work/events?machineId=cm_orig HTTP/1.1"));
+        assert!(captured_reqs.iter().any(|line| line == "GET /v1/work/events?machineId=cm_orig HTTP/1.1"));
+        assert!(!captured_reqs.iter().any(|line| line.contains("cm_bob_evil")), "must never open SSE for foreign owner");
+        assert!(captured_reqs.iter().any(|line| line == "GET /v1/work/events?machineId=cm_new HTTP/1.1"));
 
         let captured_events = events.lock().unwrap().clone();
-        assert_eq!(captured_events.len(), 3);
-        assert_eq!(
-            captured_events[0],
-            LocalBridgeWorkStreamEvent::State { connected: true }
-        );
-        assert!(matches!(
-            &captured_events[1],
-            LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "orig_turn" && frame["streamSeq"] == 0
-        ));
-        assert_eq!(
-            captured_events[2],
-            LocalBridgeWorkStreamEvent::State { connected: false }
-        );
+        assert!(captured_events.iter().any(|ev| matches!(ev, LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "orig_turn")));
+        assert!(captured_events.iter().any(|ev| matches!(ev, LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "new_turn")));
 
         server.abort();
         let _ = std::fs::remove_file(&path);
@@ -1636,6 +1641,7 @@ mod tests {
             }
         });
 
+        let _account_lock = crate::local_bridge::ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
         let auth_gen = crate::local_bridge::set_active_account_user_id(Some("u_alice".to_string()));
         let target = ResolvedBridgeTarget {
             endpoint: path.to_string_lossy().into_owned(),

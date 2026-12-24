@@ -102,15 +102,34 @@ pub(crate) struct ManagedSemver {
     pub(crate) prerelease: Vec<String>,
 }
 
-pub(crate) fn parse_managed_semver(raw: &str) -> Option<ManagedSemver> {
+impl ManagedSemver {
+    pub(crate) fn meets_floor(&self, floor: (u64, u64, u64)) -> bool {
+        let tuple = (self.major, self.minor, self.patch);
+        tuple > floor || (tuple == floor && self.prerelease.is_empty())
+    }
+}
+
+fn parse_semver_core(raw: &str, strict: bool) -> Option<ManagedSemver> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 64 || trimmed.contains('+') {
+    if trimmed.is_empty() || trimmed.len() > 64 || trimmed.lines().count() != 1 {
         return None;
     }
-    let (core, pre_raw) = match trimmed.split_once('-') {
+    let rest = if strict {
+        if trimmed.contains('+') {
+            return None;
+        }
+        trimmed
+    } else {
+        let stripped = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        stripped.split_once('+').map_or(stripped, |(lhs, _)| lhs)
+    };
+    let (core, pre_raw) = match rest.split_once('-') {
         Some((c, p)) if !p.is_empty() => (c, Some(p)),
         Some(_) => return None,
-        None => (trimmed, None),
+        None => (rest, None),
     };
     let mut parts = core.split('.');
     let parse_num = |seg: Option<&str>| -> Option<u64> {
@@ -118,7 +137,7 @@ pub(crate) fn parse_managed_semver(raw: &str) -> Option<ManagedSemver> {
         if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        if seg.len() > 1 && seg.starts_with('0') {
+        if strict && seg.len() > 1 && seg.starts_with('0') {
             return None;
         }
         seg.parse().ok()
@@ -148,6 +167,14 @@ pub(crate) fn parse_managed_semver(raw: &str) -> Option<ManagedSemver> {
         patch,
         prerelease,
     })
+}
+
+pub(crate) fn parse_managed_semver(raw: &str) -> Option<ManagedSemver> {
+    parse_semver_core(raw, true)
+}
+
+pub(crate) fn parse_loose_semver(raw: &str) -> Option<ManagedSemver> {
+    parse_semver_core(raw, false)
 }
 
 pub(crate) fn compare_managed_semver(left: &str, right: &str) -> Result<std::cmp::Ordering, String> {

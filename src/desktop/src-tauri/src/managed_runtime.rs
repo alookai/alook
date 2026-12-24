@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::daemon_manifest::{
     is_valid_sha256_hex, managed_semver_gte, parse_managed_semver,
     validate_allowed_redirect_url, validate_allowed_release_url, PreparedStreamVerifier,
@@ -36,7 +34,6 @@ pub(crate) const NODE_MAX_ENTRIES: usize = 8_192;
 const MAX_REDIRECT_HOPS: usize = 2;
 const LOCK_STALE_CORRUPT_AGE: Duration = Duration::from_secs(15);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
-const GC_RECENT_GRACE: Duration = Duration::from_secs(10 * 60);
 const MAX_CURRENT_JSON_BYTES: u64 = 64 * 1024;
 /// Bounded retry schedule (~2.95s total) for Windows Defender / AV directory-rename locks
 /// (`ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`) during staged runtime publication.
@@ -75,15 +72,6 @@ pub(crate) struct ManagedCurrentPointer {
     pub(crate) min_security_version: String,
     pub(crate) highest_manifest_timestamp: u64,
     pub(crate) updated_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ManagedSlotLease {
-    pub(crate) schema_version: u32,
-    pub(crate) pid: u32,
-    pub(crate) slot_id: String,
-    pub(crate) started_at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,10 +144,6 @@ pub(crate) fn managed_current_lock_path(managed_root: &Path) -> PathBuf {
     managed_root.join("current.lock")
 }
 
-pub(crate) fn managed_leases_dir(managed_root: &Path) -> PathBuf {
-    managed_root.join("leases")
-}
-
 pub(crate) fn managed_staging_dir(managed_root: &Path) -> PathBuf {
     managed_root.join("staging")
 }
@@ -221,6 +205,7 @@ pub(crate) fn ensure_private_daemon_data_dirs(data_dir: &Path) -> Result<(), Str
     ensure_private_dir(data_dir)
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn is_windows_av_lock_error_code(code: Option<i32>) -> bool {
     matches!(code, Some(5 | 32))
 }
@@ -373,23 +358,36 @@ fn now_unix_nanos() -> u128 {
         .as_nanos()
 }
 
-fn now_iso_utc() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    format!("{secs}")
+fn format_unix_millis_iso_utc(total_millis: u128) -> String {
+    let (millis, total_secs) = ((total_millis % 1_000) as u32, (total_millis / 1_000) as i64);
+    let (days, sod) = (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400) as u32);
+    let (hour, minute, second) = (sod / 3_600, (sod % 3_600) / 60, sod % 60);
+    // Howard Hinnant civil-from-days algorithm (Gregorian UTC calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = (yoe as i64) + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
-fn random_hex_token() -> String {
-    let mut buf = [0u8; 16];
-    let _ = getrandom::fill(&mut buf);
-    let mut out = String::with_capacity(32);
+pub(crate) fn now_iso_utc() -> String {
+    format_unix_millis_iso_utc(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis())
+}
+
+pub(crate) fn random_hex(num_bytes: usize) -> Result<String, String> {
+    let mut buf = vec![0u8; num_bytes];
+    getrandom::fill(&mut buf).map_err(|err| format!("failed generating random bytes: {err}"))?;
+    let mut out = String::with_capacity(num_bytes * 2);
     for b in buf {
         use std::fmt::Write;
         let _ = write!(&mut out, "{b:02x}");
     }
-    out
+    Ok(out)
 }
 
 pub(crate) fn publish_private_file_exclusive(target_path: &Path, payload: &[u8]) -> io::Result<()> {
@@ -397,7 +395,8 @@ pub(crate) fn publish_private_file_exclusive(target_path: &Path, payload: &[u8])
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target path has no parent"))?;
     let name = target_path.file_name().and_then(|n| n.to_str()).unwrap_or("lock");
-    let temp_path = parent.join(format!(".{name}.tmp.{}.{}", std::process::id(), random_hex_token()));
+    let token = random_hex(16).map_err(io::Error::other)?;
+    let temp_path = parent.join(format!(".{name}.tmp.{}.{token}", std::process::id()));
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -419,11 +418,15 @@ pub(crate) fn publish_private_file_exclusive(target_path: &Path, payload: &[u8])
 enum StaleCurrentLockFingerprint { ValidToken(String), CorruptBytes(Vec<u8>) }
 
 fn inspect_stale_current_lock(lock_path: &Path, min_corrupt_age: Duration) -> Option<StaleCurrentLockFingerprint> {
+    let meta = fs::symlink_metadata(lock_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
     let bytes = fs::read(lock_path).ok()?;
     if let Ok(rec) = serde_json::from_slice::<CurrentLockRecord>(&bytes) {
         return pid_is_definitely_dead(rec.pid).then_some(StaleCurrentLockFingerprint::ValidToken(rec.owner_token));
     }
-    let aged = fs::symlink_metadata(lock_path).ok()?.modified().ok()?.elapsed().unwrap_or_default() >= min_corrupt_age;
+    let aged = meta.modified().ok()?.elapsed().unwrap_or_default() >= min_corrupt_age;
     aged.then_some(StaleCurrentLockFingerprint::CorruptBytes(bytes))
 }
 
@@ -446,10 +449,13 @@ fn try_evict_stale_current_lock(
     match evict_file.try_lock() {
         Ok(()) => {
             let lock_path = managed_current_lock_path(managed_root);
+            if fs::symlink_metadata(&lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(format!("symlink_rejected: {}", lock_path.display()));
+            }
             if inspect_stale_current_lock(&lock_path, min_corrupt_age).as_ref() != Some(expected) {
                 return Ok(false);
             }
-            let tmp = managed_root.join(format!("current.lock.evict.{}.{}", std::process::id(), random_hex_token()));
+            let tmp = managed_root.join(format!("current.lock.evict.{}.{}", std::process::id(), random_hex(16)?));
             match fs::rename(&lock_path, &tmp) {
                 Ok(()) => { let _ = fs::remove_file(&tmp); Ok(true) }
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(true),
@@ -458,6 +464,27 @@ fn try_evict_stale_current_lock(
         }
         Err(fs::TryLockError::WouldBlock) => Ok(false),
         Err(fs::TryLockError::Error(err)) => Err(format!("failed locking {}: {err}", evict_path.display())),
+    }
+}
+
+struct ManagedCurrentLockGuard {
+    lock_path: PathBuf,
+    owner_token: String,
+}
+
+impl Drop for ManagedCurrentLockGuard {
+    fn drop(&mut self) {
+        if fs::symlink_metadata(&self.lock_path)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+        {
+            if let Ok(raw) = fs::read_to_string(&self.lock_path) {
+                if let Ok(rec) = serde_json::from_str::<CurrentLockRecord>(&raw) {
+                    if rec.owner_token == self.owner_token {
+                        let _ = fs::remove_file(&self.lock_path);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -471,7 +498,7 @@ where
 {
     ensure_private_dir(managed_root)?;
     let lock_path = managed_current_lock_path(managed_root);
-    let owner_token = random_hex_token();
+    let owner_token = random_hex(16)?;
     let payload = serde_json::to_vec(&CurrentLockRecord {
         pid: std::process::id(),
         owner_token: owner_token.clone(),
@@ -484,12 +511,15 @@ where
         match publish_private_file_exclusive(&lock_path, &payload) {
             Ok(()) => break,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::symlink_metadata(&lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(format!("symlink_rejected: {}", lock_path.display()));
+                }
                 if let Some(stale) = inspect_stale_current_lock(&lock_path, LOCK_STALE_CORRUPT_AGE) {
-                    if Instant::now() < deadline
-                        && matches!(try_evict_stale_current_lock(managed_root, &stale, LOCK_STALE_CORRUPT_AGE), Ok(true))
-                        && Instant::now() < deadline
-                    {
-                        continue;
+                    if Instant::now() < deadline {
+                        match try_evict_stale_current_lock(managed_root, &stale, LOCK_STALE_CORRUPT_AGE)? {
+                            true if Instant::now() < deadline => continue,
+                            _ => {}
+                        }
                     }
                 }
                 if Instant::now() >= deadline {
@@ -509,17 +539,8 @@ where
         }
     }
 
-    let result = action();
-
-    // Release only if we still own the lock token.
-    if let Ok(raw) = fs::read_to_string(&lock_path) {
-        if let Ok(rec) = serde_json::from_str::<CurrentLockRecord>(&raw) {
-            if rec.owner_token == owner_token {
-                let _ = fs::remove_file(&lock_path);
-            }
-        }
-    }
-    result
+    let _guard = ManagedCurrentLockGuard { lock_path, owner_token };
+    action()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -612,99 +633,6 @@ fn write_managed_current_pointer_with_floor(managed_root: &Path, pointer: &Manag
     write_private_bytes_atomic(&managed_current_json_path(managed_root), &bytes)
 }
 
-pub(crate) fn write_managed_slot_lease(
-    managed_root: &Path,
-    slot_id: &str,
-    pid: u32,
-) -> Result<PathBuf, String> {
-    if parse_managed_semver(slot_id).is_none() {
-        return Err(format!("invalid slot_id for lease: {slot_id}"));
-    }
-    let leases = managed_leases_dir(managed_root);
-    ensure_private_dir(&leases)?;
-    let lease_path = leases.join(format!("pid-{pid}.json"));
-    let mut bytes = serde_json::to_vec_pretty(&ManagedSlotLease {
-        schema_version: 1,
-        pid,
-        slot_id: slot_id.to_string(),
-        started_at: now_iso_utc(),
-    })
-    .map_err(|err| format!("failed serializing slot lease: {err}"))?;
-    bytes.push(b'\n');
-    write_private_bytes_atomic(&lease_path, &bytes)?;
-    Ok(lease_path)
-}
-
-pub(crate) fn remove_managed_slot_lease(managed_root: &Path, pid: u32) {
-    let lease_path = managed_leases_dir(managed_root).join(format!("pid-{pid}.json"));
-    let _ = fs::remove_file(lease_path);
-}
-
-pub(crate) fn garbage_collect_managed_slots(managed_root: &Path) -> Vec<String> {
-    let mut pinned = HashSet::<String>::new();
-    if let Ok(Some(pointer)) = read_managed_current_pointer(managed_root) {
-        pinned.insert(pointer.current_slot);
-        if let Some(prev) = pointer.previous_slot {
-            pinned.insert(prev);
-        }
-    }
-
-    let leases_dir = managed_leases_dir(managed_root);
-    if let Ok(entries) = fs::read_dir(&leases_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let Some(pid_str) = name
-                .strip_prefix("pid-")
-                .and_then(|s| s.strip_suffix(".json"))
-            else {
-                continue;
-            };
-            let Ok(pid) = pid_str.parse::<u32>() else {
-                continue;
-            };
-            if pid_is_definitely_dead(pid) {
-                let _ = fs::remove_file(&path);
-                continue;
-            }
-            if let Ok(raw) = fs::read_to_string(&path) {
-                if let Ok(lease) = serde_json::from_str::<ManagedSlotLease>(&raw) {
-                    pinned.insert(lease.slot_id);
-                }
-            }
-        }
-    }
-
-    let mut removed = Vec::new();
-    let slots_dir = managed_slots_dir(managed_root);
-    let Ok(entries) = fs::read_dir(&slots_dir) else {
-        return removed;
-    };
-    for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if pinned.contains(&name) {
-            continue;
-        }
-        let path = entry.path();
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            if let Ok(modified) = meta.modified() {
-                if modified.elapsed().unwrap_or_default() < GC_RECENT_GRACE {
-                    continue;
-                }
-            }
-        }
-        // Tolerate Windows EBUSY/EPERM by deferring deletion cleanly.
-        if fs::remove_dir_all(&path).is_ok() {
-            removed.push(name);
-        }
-    }
-    removed
-}
-
 pub(crate) fn validate_and_normalize_archive_path(
     raw_path: &str,
     is_dir: bool,
@@ -765,6 +693,20 @@ pub(crate) fn validate_and_normalize_archive_path(
     Ok(segments.join("/"))
 }
 
+#[cfg(unix)]
+pub(crate) fn unix_open_flags(nonblock: bool) -> i32 {
+    let (nofollow, nb) = if cfg!(target_os = "macos") {
+        (0x0100, 0x0004)
+    } else if cfg!(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))) {
+        (0o100000, 0o004000)
+    } else if cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86"))) {
+        (0o400000, 0o004000)
+    } else {
+        (0, 0)
+    };
+    if nonblock { nofollow | nb } else { nofollow }
+}
+
 fn open_exclusive_nofollow_file(dest: &Path, executable: bool) -> Result<File, String> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -772,14 +714,9 @@ fn open_exclusive_nofollow_file(dest: &Path, executable: bool) -> Result<File, S
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(if executable { 0o755 } else { 0o644 });
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            const O_NOFOLLOW: i32 = if cfg!(target_os = "macos") {
-                0x0100
-            } else {
-                0x20000
-            };
-            opts.custom_flags(O_NOFOLLOW);
+        let flags = unix_open_flags(false);
+        if flags != 0 {
+            opts.custom_flags(flags);
         }
     }
     #[cfg(not(unix))]
@@ -977,6 +914,18 @@ pub(crate) fn extract_managed_slot_targz_to_staging(
     Ok(stage_dir)
 }
 
+fn is_complete_staged_entry(path: &Path, require_executable: bool) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else { return false };
+    if meta.file_type().is_symlink() || !meta.is_file() { return false; }
+    #[cfg(unix)]
+    if require_executable {
+        use std::os::unix::fs::PermissionsExt;
+        return meta.permissions().mode() & 0o111 != 0;
+    }
+    let _ = require_executable;
+    true
+}
+
 /// Atomically publish a health-verified staged daemon slot into `<managedRoot>/slots/<version>`.
 pub(crate) fn publish_staged_managed_slot(
     stage_dir: &Path,
@@ -988,8 +937,11 @@ pub(crate) fn publish_staged_managed_slot(
     let staging_parent = managed_staging_dir(managed_root);
     ensure_private_dir(&managed_slots_dir(managed_root))?;
     ensure_private_dir(&staging_parent)?;
+    let required_entry = final_slot_dir.join("dist").join("cli").join("index.js");
 
-    if force_replace && final_slot_dir.exists() {
+    if (force_replace || !is_complete_staged_entry(&required_entry, false))
+        && fs::symlink_metadata(&final_slot_dir).is_ok()
+    {
         let backup_dir = staging_parent.join(format!("slot-replaced-{version}-{}", now_unix_nanos()));
         rename_dir_with_retry(&final_slot_dir, &backup_dir).map_err(|err| {
             let _ = fs::remove_dir_all(stage_dir);
@@ -1013,7 +965,7 @@ pub(crate) fn publish_staged_managed_slot(
 
     if let Err(err) = rename_dir_with_retry(stage_dir, &final_slot_dir) {
         let _ = fs::remove_dir_all(stage_dir);
-        if final_slot_dir.join("dist").join("cli").join("index.js").is_file() {
+        if is_complete_staged_entry(&required_entry, false) {
             return Ok(final_slot_dir);
         }
         return Err(format!(
@@ -1143,7 +1095,9 @@ pub(crate) fn publish_staged_managed_node(
     let staging_parent = managed_staging_dir(managed_root);
     ensure_private_dir(&staging_parent)?;
 
-    if force_replace && final_node_dir.exists() {
+    if (force_replace || !is_complete_staged_entry(&final_bin, !is_windows_archive))
+        && fs::symlink_metadata(&final_node_dir).is_ok()
+    {
         let backup_dir =
             staging_parent.join(format!("node-replaced-{node_version}-{}", now_unix_nanos()));
         rename_dir_with_retry(&final_node_dir, &backup_dir).map_err(|err| {
@@ -1168,7 +1122,7 @@ pub(crate) fn publish_staged_managed_node(
 
     if let Err(err) = rename_dir_with_retry(stage_dir, &final_node_dir) {
         let _ = fs::remove_dir_all(stage_dir);
-        if final_bin.is_file() {
+        if is_complete_staged_entry(&final_bin, !is_windows_archive) {
             return Ok(final_bin);
         }
         return Err(format!(
@@ -1318,15 +1272,6 @@ pub(crate) struct VerifiedDownloadSpec<'a> {
     pub(crate) allow_localhost_http: bool,
 }
 
-/// Download a verified file using bounded `Response::chunk()` streaming while simultaneously
-/// computing SHA-256 and (optionally) streaming BLAKE2b-512 Minisign verification.
-pub(crate) async fn download_verified_file(
-    client: &reqwest::Client,
-    spec: &VerifiedDownloadSpec<'_>,
-) -> Result<NamedTempFile, String> {
-    download_verified_file_with_progress(client, spec, &mut |_, _| {}).await
-}
-
 /// Download a verified file and emit cumulative per-attempt written bytes plus optional
 /// `Content-Length` through `on_progress`. Resets to `0` before any fallback URL attempt.
 pub(crate) async fn download_verified_file_with_progress<F>(
@@ -1448,9 +1393,14 @@ where
         let reported_total = content_length.map(|len| len.max(written));
         on_progress(written, reported_total);
     }
-    temp.as_file()
-        .sync_all()
-        .map_err(|err| format!("failed syncing downloaded file: {err}"))?;
+    let temp = tauri::async_runtime::spawn_blocking(move || {
+        temp.as_file()
+            .sync_all()
+            .map_err(|err| format!("failed syncing downloaded file: {err}"))?;
+        Ok::<NamedTempFile, String>(temp)
+    })
+    .await
+    .map_err(|err| format!("download sync task failed: {err}"))??;
 
     let digest = sha.finalize();
     let mut actual_hex = String::with_capacity(64);
@@ -1545,6 +1495,7 @@ pub(crate) fn build_no_redirect_http_client() -> Result<reqwest::Client, String>
         .map_err(|err| format!("failed constructing HTTP client: {err}"))
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn sha256_file_hex(path: &Path) -> Result<String, String> {
     let mut file = File::open(path)
         .map_err(|err| format!("failed opening {} for hashing: {err}", path.display()))?;
@@ -1569,6 +1520,7 @@ pub(crate) fn sha256_file_hex(path: &Path) -> Result<String, String> {
 }
 
 /// Write space-free POSIX wrapper `<managedRoot>/bin/alook` (`0755`).
+#[cfg(any(not(windows), test))]
 pub(crate) fn install_posix_cli_wrapper(managed_root: &Path) -> Result<PathBuf, String> {
     let bin_dir = managed_bin_dir(managed_root);
     ensure_private_dir(&bin_dir)?;
@@ -1596,7 +1548,7 @@ PREV_SLOT=$(sed -n 's/.*"previousSlot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/
 MIN_SEC=$(sed -n 's/.*"minSecurityVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
 semver_ge() {
   a="${1#v}"; b="${2#v}"
-  [ -z "$b" ] && return 0
+  [ -z "$b" ] && return 1
   [ -z "$a" ] && return 1
   a="${a%%+*}"; b="${b%%+*}"
   a_main="${a%%-*}"; b_main="${b%%-*}"
@@ -1662,6 +1614,7 @@ exec "$NODE_BIN" --use-system-ca "$ENTRY" "$@"
 }
 
 /// Deploy and verify the bundled Windows `alook-cli-shim.exe` into `<managedRoot>/bin/alook.exe`.
+#[cfg(any(windows, test))]
 pub(crate) fn install_and_verify_windows_cli_shim(
     bundled_shim: &Path,
     managed_root: &Path,
@@ -2011,22 +1964,6 @@ mod tests {
 
         assert!(!managed_current_lock_path(&managed).exists());
         assert_eq!(read_managed_current_pointer(&managed).unwrap(), Some(pointer));
-
-        // Create slots + active lease + dead lease.
-        for ver in ["0.1.118", "0.1.119", "0.1.120"] {
-            fs::create_dir_all(managed_slots_dir(&managed).join(ver)).unwrap();
-        }
-        write_managed_slot_lease(&managed, "0.1.118", std::process::id()).unwrap();
-        write_managed_slot_lease(&managed, "0.1.117", 99_999_999).unwrap();
-
-        let removed = garbage_collect_managed_slots(&managed);
-        assert!(removed.is_empty());
-        // Dead PID lease file was cleaned up, live lease stays.
-        assert!(!managed_leases_dir(&managed).join("pid-99999999.json").exists());
-        assert!(managed_leases_dir(&managed)
-            .join(format!("pid-{}.json", std::process::id()))
-            .exists());
-        remove_managed_slot_lease(&managed, std::process::id());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2577,6 +2514,100 @@ mod tests {
         };
         write_managed_current_pointer(&root, &below_floor).unwrap();
         assert!(rollback_managed_current_pointer_to_previous(&root, "0.2.0").unwrap().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn current_lock_releases_on_panic_fails_closed_on_symlinks_and_emits_rfc3339_utc() {
+        assert_eq!(format_unix_millis_iso_utc(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(format_unix_millis_iso_utc(1_709_208_000_123), "2024-02-29T12:00:00.123Z");
+        let now_str = now_iso_utc();
+        assert!(now_str.ends_with('Z') && now_str.len() == 24 && &now_str[10..11] == "T");
+        assert_eq!(random_hex(16).unwrap().len(), 32);
+
+        let root = make_temp_root("lock-raii-and-symlink");
+        let lock_path = managed_current_lock_path(&root);
+        let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = with_managed_current_lock(&root, Duration::from_secs(2), || -> Result<(), String> {
+                assert!(lock_path.exists());
+                panic!("simulated panic while holding lock");
+            });
+        }));
+        assert!(panic_res.is_err());
+        assert!(!lock_path.exists(), "RAII Drop must release current.lock on panic");
+
+        #[cfg(unix)]
+        {
+            let target = root.join("victim.txt");
+            fs::write(&target, "keep").unwrap();
+
+            // Symlink at current.lock fails closed immediately without waiting for timeout.
+            std::os::unix::fs::symlink(&target, &lock_path).unwrap();
+            let started = Instant::now();
+            let err = with_managed_current_lock(&root, Duration::from_secs(5), || Ok(())).unwrap_err();
+            assert!(err.contains("symlink_rejected"), "unexpected err: {err}");
+            assert!(started.elapsed() < Duration::from_secs(1));
+            let _ = fs::remove_file(&lock_path);
+
+            // Symlink at current.evict.lock fails closed immediately when evicting stale lock.
+            let stale_payload = serde_json::to_vec(&CurrentLockRecord {
+                pid: 999_999_991,
+                owner_token: "stale-sym".to_string(),
+                acquired_at: now_iso_utc(),
+            })
+            .unwrap();
+            publish_private_file_exclusive(&lock_path, &stale_payload).unwrap();
+            let evict_link = root.join("current.evict.lock");
+            std::os::unix::fs::symlink(&target, &evict_link).unwrap();
+            let started2 = Instant::now();
+            let err2 = with_managed_current_lock(&root, Duration::from_secs(5), || Ok(())).unwrap_err();
+            assert!(err2.contains("symlink_rejected"), "unexpected err: {err2}");
+            assert!(started2.elapsed() < Duration::from_secs(1));
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_staged_slot_and_node_replace_proven_incomplete_non_empty_target_dirs() {
+        let root = make_temp_root("replace-incomplete-targets");
+
+        // Half-extracted non-empty slot dir (missing dist/cli/index.js) must be replaced even when force_replace=false.
+        let slot_dir = managed_slot_dir(&root, "0.1.120").unwrap();
+        fs::create_dir_all(&slot_dir).unwrap();
+        fs::write(slot_dir.join("partial.tmp"), "leftover").unwrap();
+        let staged_slot = managed_staging_dir(&root).join("staged-slot");
+        let staged_entry = staged_slot.join("dist").join("cli").join("index.js");
+        fs::create_dir_all(staged_entry.parent().unwrap()).unwrap();
+        fs::write(&staged_entry, "// complete slot").unwrap();
+        let published_slot = publish_staged_managed_slot(&staged_slot, &root, "0.1.120", false).unwrap();
+        assert_eq!(published_slot, slot_dir);
+        assert_eq!(fs::read_to_string(slot_dir.join("dist/cli/index.js")).unwrap(), "// complete slot");
+        assert!(!slot_dir.join("partial.tmp").exists());
+
+        // Half-extracted non-empty Node dir (missing bin/node or node.exe) must also be replaced.
+        let node_dir = managed_node_dir(&root, "22.24.0").unwrap();
+        fs::create_dir_all(&node_dir).unwrap();
+        fs::write(node_dir.join("LICENSE"), "partial").unwrap();
+        let staged_node = managed_staging_dir(&root).join("staged-node");
+        let is_win = cfg!(windows);
+        let staged_bin = if is_win { staged_node.join("node.exe") } else { staged_node.join("bin").join("node") };
+        fs::create_dir_all(staged_bin.parent().unwrap()).unwrap();
+        fs::write(&staged_bin, b"node-binary").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let published_bin = publish_staged_managed_node(&staged_node, &root, "22.24.0", is_win, false).unwrap();
+        assert!(published_bin.is_file());
+        assert!(!node_dir.join("LICENSE").exists());
+
+        #[cfg(unix)]
+        assert_ne!(unix_open_flags(false), 0);
+        #[cfg(unix)]
+        assert_ne!(unix_open_flags(true), unix_open_flags(false));
+
         let _ = fs::remove_dir_all(&root);
     }
 }

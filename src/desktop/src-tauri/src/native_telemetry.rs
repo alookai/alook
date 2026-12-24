@@ -221,13 +221,35 @@ fn strip_user_home_prefix(input: &str) -> String {
         };
 
         if let Some(prefix_len) = lower_prefix_len {
-            let mut end = i + prefix_len;
-            while end < bytes.len() {
-                let ch = input[end..].chars().next().unwrap_or(' ');
-                if ch == '/' || ch == '\\' || is_path_terminator(ch) {
+            let start = i + prefix_len;
+            let is_win_drive = prefix_len == 9;
+            let max_scan = (start + 64).min(bytes.len());
+            let mut end = start;
+            let mut sep_end = None;
+            let mut scan = start;
+            while scan < max_scan {
+                let ch = input[scan..].chars().next().unwrap_or(' ');
+                if ch == '/' || ch == '\\' {
+                    if is_win_drive || !input[start..scan].contains(' ') {
+                        sep_end = Some(scan);
+                    }
                     break;
                 }
-                end += ch.len_utf8();
+                if ch == '\r' || ch == '\n' || matches!(ch, '"' | '\'' | ')' | '>' | ',' | ';') {
+                    break;
+                }
+                scan += ch.len_utf8();
+            }
+            if let Some(sep_pos) = sep_end {
+                end = sep_pos;
+            } else {
+                while end < bytes.len() {
+                    let ch = input[end..].chars().next().unwrap_or(' ');
+                    if ch == '/' || ch == '\\' || is_path_terminator(ch) {
+                        break;
+                    }
+                    end += ch.len_utf8();
+                }
             }
             out.push_str("[home]");
             i = end;
@@ -278,6 +300,8 @@ fn strip_urls_and_queries(input: &str) -> String {
         let rest_bytes = &bytes[i..];
         let is_url = bytes_start_with_ascii_ci(rest_bytes, b"https://")
             || bytes_start_with_ascii_ci(rest_bytes, b"http://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"wss://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"ws://")
             || bytes_start_with_ascii_ci(rest_bytes, b"file://");
         if is_url {
             let mut end = i;
@@ -1144,5 +1168,28 @@ mod tests {
         );
         let already_files = PathBuf::from("/data/user/0/ai.alook.android/files");
         assert_eq!(resolve_android_crash_dir(&already_files), already_files);
+    }
+
+    #[test]
+    fn redacts_spaced_windows_usernames_and_websocket_urls() {
+        let win_spaced = redact_text(
+            "failed opening C:\\Users\\John Doe\\AppData\\Local\\Alook\\runtime\\current.json",
+            256,
+        );
+        assert_eq!(
+            win_spaced,
+            "failed opening [home]\\AppData\\Local\\Alook\\runtime\\current.json"
+        );
+        assert!(!win_spaced.contains("John") && !win_spaced.contains("Doe"));
+
+        let ws_clean = redact_text(
+            "socket error wss://alook.ai/api/ws/community-daemon?token=sec1 and ws://127.0.0.1:8789/ws?id=2",
+            256,
+        );
+        assert_eq!(ws_clean, "socket error [url] and [url]");
+        assert!(!ws_clean.contains("sec1") && !ws_clean.contains("8789"));
+
+        let bounded_posix = redact_text("failed at /Users/alice reading /var/log/alook.log", 256);
+        assert_eq!(bounded_posix, "failed at [home] reading /var/log/alook.log");
     }
 }
