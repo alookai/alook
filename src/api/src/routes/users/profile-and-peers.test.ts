@@ -276,7 +276,8 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     q.communityBatchReads.batchReadSelfProfile.mockClear()
     q.communityBatchReads.batchReadSelfProfile.mockRejectedValueOnce(new Error("D1_ERROR: database is locked"))
     const transientRes = await req.human("GET", "/api/community/users/me/profile", { env })
-    expect(transientRes.status).toBe(500)
+    expect(transientRes.status).toBe(503)
+    expect(transientRes.headers.get("Retry-After")).toBe("1")
     expect(q.communityBatchReads.batchReadSelfProfile).toHaveBeenCalledTimes(1)
   })
 

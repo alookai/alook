@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { Hono } from "hono"
 import ts from "typescript"
 import { describe, expect, it, vi } from "vitest"
@@ -47,6 +48,20 @@ function buildTestApp() {
     })
     .get("/community/boom", () => {
       throw new Error("query failed with Bearer crk_secret_runner_token_9999 and secret=sk_live_abc123")
+    })
+    .get("/community/d1-transient", () => {
+      throw makeD1Error("internal_error", {
+        query: 'select "session"."id" from "session" where "session"."token" = ? limit ?',
+        params: ['secret-session-token-xyz\n{"note":"private"}', 1],
+        causeMessage: "D1_ERROR: internal error; reference = e_api_503",
+      })
+    })
+    .get("/community/d1-constraint", () => {
+      throw makeD1Error("sqlite_constraint", {
+        query: 'insert into "session" ("token") values (?)',
+        params: ["secret-session-token-abc\nmultiline", 1],
+        causeMessage: "SQLITE_CONSTRAINT_UNIQUE: UNIQUE constraint failed",
+      })
     })
     .post("/public/items", validateJson(CreateItemSchema), (c) =>
       c.json({ created: c.req.valid("json") }, 201),
@@ -260,6 +275,54 @@ describe("community contract and Zod v4 validation middleware", () => {
       expect(loggedText).not.toContain("sk_live_abc123")
       expect(loggedText).toContain("[REDACTED]")
     } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it("maps retryable Drizzle D1 errors to 503 with Retry-After and strips multiline params while preserving root cause", async () => {
+    const testApp = buildTestApp()
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    try {
+      const transientRes = await testApp.request("/api/community/d1-transient", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      })
+      expect(transientRes.status).toBe(503)
+      expect(transientRes.headers.get("Retry-After")).toBe("1")
+      expect(transientRes.headers.get("X-Request-ID")).toBeTruthy()
+      await expect(transientRes.json()).resolves.toEqual({
+        contractVersion: BUSINESS_SCHEMA_VERSION,
+        error: {
+          code: "temporarily_unavailable",
+          message: "service temporarily unavailable",
+          retryable: true,
+        },
+      })
+      expect(warnSpy).toHaveBeenCalledOnce()
+      expect(errorSpy).not.toHaveBeenCalled()
+      const warnLog = warnSpy.mock.calls[0]?.[0] as Record<string, unknown>
+      expect(warnLog.msg).toBe("transient d1 api error")
+      expect(warnLog.cause).toBe("D1_ERROR: internal error; reference = e_api_503")
+      const warnText = JSON.stringify(warnLog)
+      expect(warnText).not.toContain("params:")
+      expect(warnText).not.toContain("secret-session-token-xyz")
+      expect(warnText).not.toContain("private")
+
+      const constraintRes = await testApp.request("/api/community/d1-constraint", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      })
+      expect(constraintRes.status).toBe(500)
+      expect(constraintRes.headers.get("Retry-After")).toBeNull()
+      expect(errorSpy).toHaveBeenCalledOnce()
+      const errLog = errorSpy.mock.calls[0]?.[0] as Record<string, unknown>
+      expect(errLog.msg).toBe("unhandled api error")
+      expect(errLog.cause).toBe("SQLITE_CONSTRAINT_UNIQUE: UNIQUE constraint failed")
+      const errText = JSON.stringify(errLog)
+      expect(errText).not.toContain("params:")
+      expect(errText).not.toContain("secret-session-token-abc")
+    } finally {
+      warnSpy.mockRestore()
       errorSpy.mockRestore()
     }
   })

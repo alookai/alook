@@ -14,6 +14,66 @@ export interface LoggerOptions {
   pretty?: boolean
 }
 
+const DRIZZLE_PARAMS_MESSAGE_RE = /\r?\nparams:[\s\S]*$/
+const DRIZZLE_PARAMS_STACK_RE =
+  /\r?\nparams:[\s\S]*?(?=\r?\n[ \t]+at\s+(?:async\s+)?(?:[^\n]+\([^)\n]*(?::\d+:\d+|<anonymous>|native)[^)\n]*\)|[^\s\n]+:\d+:\d+)|$)/g
+
+export function stripDrizzleErrorParams(
+  text: string,
+  preserveStackFrames = false,
+): string {
+  if (!text.includes("Failed query:") || !text.includes("params:")) {
+    return text
+  }
+  return preserveStackFrames
+    ? text.replace(DRIZZLE_PARAMS_STACK_RE, "")
+    : text.replace(DRIZZLE_PARAMS_MESSAGE_RE, "")
+}
+
+export function extractErrorCauseMessage(err: unknown): string | undefined {
+  if (!(err instanceof Error) || err.cause === undefined) return undefined
+  let cur: unknown = err.cause
+  let lastText: string | undefined
+  const seen = new Set<unknown>([err])
+  for (let depth = 0; depth < 8 && cur !== undefined; depth += 1) {
+    if (typeof cur === "string") {
+      lastText = stripDrizzleErrorParams(cur)
+      break
+    }
+    if (cur instanceof Error) {
+      lastText = stripDrizzleErrorParams(cur.message)
+      if (cur.cause === undefined || seen.has(cur.cause)) break
+      seen.add(cur.cause)
+      cur = cur.cause
+      continue
+    }
+    break
+  }
+  return lastText
+}
+
+function serializeLoggedError(err: Error): {
+  message: string
+  cause?: string
+  stack?: string
+} {
+  const rawMessage = err.message
+  const message = stripDrizzleErrorParams(rawMessage)
+  let stack = err.stack
+  if (stack) {
+    if (message !== rawMessage && stack.includes(rawMessage)) {
+      stack = stack.replace(rawMessage, message)
+    }
+    stack = stripDrizzleErrorParams(stack, true)
+  }
+  const cause = extractErrorCauseMessage(err)
+  return {
+    message,
+    ...(cause !== undefined ? { cause } : {}),
+    stack,
+  }
+}
+
 export class Logger {
   private readonly service: string
   private readonly level: number
@@ -77,7 +137,9 @@ export class Logger {
 
     for (const [k, v] of Object.entries(entry)) {
       if (v instanceof Error) {
-        entry[k] = { message: v.message, stack: v.stack }
+        entry[k] = serializeLoggedError(v)
+      } else if (typeof v === "string") {
+        entry[k] = stripDrizzleErrorParams(v, true)
       }
     }
 

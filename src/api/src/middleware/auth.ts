@@ -40,7 +40,10 @@ function cookieHumanAuthError(error: string, status: number): Response {
     { error },
     {
       status,
-      headers: { "Cache-Control": "no-store, max-age=0" },
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+        ...(status === 503 ? { "Retry-After": "1" } : {}),
+      },
     },
   )
 }
@@ -105,7 +108,10 @@ async function authenticateHumanRequest(
   if (session.kind === "error") {
     return {
       ok: false,
-      response: Response.json({ error: "session validation failed" }, { status: 503 }),
+      response: Response.json(
+        { error: "session validation failed" },
+        { status: 503, headers: { "Retry-After": "1" } },
+      ),
     }
   }
   if (session.kind === "none") {

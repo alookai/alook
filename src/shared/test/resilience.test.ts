@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { DrizzleQueryError } from "drizzle-orm/errors"
+import { createLogger } from "../src/logger"
 import { withD1Retry, readOrStale, isRetryableD1Error } from "../src/db/resilience"
 import { mockD1FailingUntil, makeD1Error } from "../src/db/resilience-testing"
 
@@ -85,6 +86,51 @@ describe("withD1Retry", () => {
       msg: "d1_retry_exhausted",
       route: "test-route",
     }))
+  })
+
+  it("strips multiline Drizzle params and preserves peeled D1 root cause in d1_retry_exhausted and logger string fields", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const secretParam = "secret-session-token-xyz\n{\"nested\":\"private-user-payload\"}"
+    const d1Err = new DrizzleQueryError(
+      'select "session"."id" from "session" where "session"."token" = ? limit ?',
+      [secretParam, 1],
+      new Error("D1_ERROR: internal error; reference = e_test_123"),
+    )
+    const promise = withD1Retry(async () => {
+      throw d1Err
+    }, { attempts: 1, route: "api-session-auth" }).catch((e) => e)
+    await vi.runAllTimersAsync()
+    await promise
+
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    const logged = warnSpy.mock.calls[0]?.[0] as {
+      err: { message: string; cause?: string; stack?: string }
+    }
+    expect(logged.err.cause).toBe("D1_ERROR: internal error; reference = e_test_123")
+    expect(logged.err.message).toBe(
+      'Failed query: select "session"."id" from "session" where "session"."token" = ? limit ?',
+    )
+    const serialized = JSON.stringify(logged)
+    expect(serialized).not.toContain("params:")
+    expect(serialized).not.toContain("secret-session-token-xyz")
+    expect(serialized).not.toContain("private-user-payload")
+
+    const strLog = createLogger({ service: "test-str" })
+    strLog.warn("raw_string_error", {
+      err: d1Err.message,
+      asString: String(d1Err),
+      stack: d1Err.stack,
+    })
+    const strLogged = warnSpy.mock.calls[1]?.[0] as {
+      err: string
+      asString: string
+      stack: string
+    }
+    const strSerialized = JSON.stringify(strLogged)
+    expect(strSerialized).not.toContain("params:")
+    expect(strSerialized).not.toContain("secret-session-token-xyz")
+    expect(strSerialized).not.toContain("private-user-payload")
+    expect(strLogged.stack).toContain("at ")
   })
 })
 

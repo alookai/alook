@@ -3,6 +3,7 @@ import {
   COMMUNITY_BOT_ACTOR_HEADER,
   COMMUNITY_CONTRACT_HEADER,
 } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -35,6 +36,7 @@ import {
   requirePairingToken,
 } from "./auth"
 import { communityResponseMiddleware } from "./community-contract"
+import { apiErrorHandler } from "./error-handler"
 
 const SECRET = "daemon-automation-auth-secret"
 const ACCESS_CODE = "aac_" + "a".repeat(64)
@@ -51,6 +53,7 @@ function makeEnv(wsFetch = vi.fn(async () => Response.json({ allowed: true }))):
 function buildApp() {
   return new Hono<AppEnv>()
     .basePath("/api")
+    .onError(apiErrorHandler)
     .use("/community/*", communityResponseMiddleware)
     .post("/community/test/pair", requirePairingToken(), (c) =>
       c.json({ tokenId: c.get("pairingToken")!.rawTokenId }, 200),
@@ -165,6 +168,51 @@ describe("daemon, pairing, and automation auth middleware", () => {
       machineId: "m_1",
       credentialId: "cred_1",
     })
+  })
+
+  it("maps retryable D1 errors in requireDaemonAuth to 503 with Retry-After and keeps non-D1 errors as 500", async () => {
+    const app = buildApp()
+    const env = makeEnv()
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    try {
+      mockFindActiveCredentialByBearer.mockRejectedValueOnce(
+        makeD1Error("internal_error", {
+          query: 'select "id" from "community_machine_credential" where "credential_hash" = ?',
+          params: ["secret-cred-hash-999\nline2"],
+          causeMessage: "internal error; reference = e_daemon_503",
+        }),
+      )
+      const transientRes = await app.request(
+        "https://alook.ai/api/community/test/daemon",
+        { headers: { Authorization: "Bearer cmk_live" } },
+        env,
+      )
+      expect(transientRes.status).toBe(503)
+      expect(transientRes.headers.get("Retry-After")).toBe("1")
+      await expect(transientRes.json()).resolves.toEqual({
+        error: "service temporarily unavailable",
+      })
+      expect(warnSpy).toHaveBeenCalledOnce()
+      const warnText = JSON.stringify(warnSpy.mock.calls[0]?.[0])
+      expect(warnText).toContain("internal error; reference = e_daemon_503")
+      expect(warnText).not.toContain("params:")
+      expect(warnText).not.toContain("secret-cred-hash-999")
+
+      mockFindActiveCredentialByBearer.mockRejectedValueOnce(new Error("unexpected bug"))
+      const bugRes = await app.request(
+        "https://alook.ai/api/community/test/daemon",
+        { headers: { Authorization: "Bearer cmk_live" } },
+        env,
+      )
+      expect(bugRes.status).toBe(500)
+      expect(bugRes.headers.get("Retry-After")).toBeNull()
+      expect(errorSpy).toHaveBeenCalledOnce()
+    } finally {
+      warnSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 
   it("refuses any Authorization header on access-code management before bot-actor 403 or session lookup", async () => {
