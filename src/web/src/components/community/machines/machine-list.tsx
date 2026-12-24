@@ -21,6 +21,8 @@ import {
   findOwnedLocalMachine,
   isDesktopLocalDaemonSupported,
 } from "@/lib/community/desktop-local-daemon"
+import { DesktopPlatformIcon } from "@/components/home/hero-download-cta"
+import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { ArrowUpRight, HelpCircle } from "@/components/icons/lucide"
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -175,6 +177,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const setConfirmDelete = (machine: MachineSummary | null) => setDeleteMachineId(machine?.id ?? null)
   const setConfirmUpdate = (machine: MachineSummary | null) => setUpdateMachineId(machine?.id ?? null)
   const hydratedClient = useHydratedClient()
+  const downloadEnvironment = useDownloadEnvironment()
   const isPreview = useCommunityPreviewNavigation()
   const controllerMode = getAppMode()
   const versionQuery = useQuery(latestDaemonVersionQueryOptions(controllerMode !== "dev", origin.run))
@@ -573,6 +576,16 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       />
                     }
                   >
+                    <DesktopPlatformIcon
+                      platform={
+                        downloadEnvironment.platform === "macos"
+                        || downloadEnvironment.platform === "windows"
+                        || downloadEnvironment.platform === "linux"
+                          ? downloadEnvironment.platform
+                          : "unknown"
+                      }
+                      className="size-4"
+                    />
                     Download Desktop app
                     <ArrowUpRight aria-hidden="true" className="size-4" />
                   </Button>

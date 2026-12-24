@@ -438,6 +438,8 @@ describe("WebDesktopDownloadPrompt", () => {
       )
 
       const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
+      expect(primary.querySelector('[data-platform-icon="macos"]')).not.toBeNull()
+      expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("18 MB")
       primary.addEventListener("click", (event) => event.preventDefault())
       fireEvent.click(primary)
       expect(downloadSpy).toHaveBeenCalledExactlyOnceWith(
@@ -471,5 +473,51 @@ describe("WebDesktopDownloadPrompt", () => {
       downloadSpy.mockRestore()
       promptSpy.mockRestore()
     }
+  })
+
+  it("renders matching platform icons and fallback installer sizes when catalog installers are empty", () => {
+    const { rerender } = render(
+      <WebDesktopDownloadDialog
+        open
+        onDismiss={() => {}}
+        environment={{ platform: "windows", architecture: "x64" }}
+        installers={[]}
+      />,
+    )
+    const primaryWin = screen.getByTestId(tid.webDesktopDownloadPrimary)
+    expect(primaryWin.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
+    expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("~5 MB")
+
+    rerender(
+      <WebDesktopDownloadDialog
+        open
+        onDismiss={() => {}}
+        environment={{ platform: "macos", architecture: "unknown" }}
+        installers={[]}
+      />,
+    )
+    expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="macos"]')).not.toBeNull()
+    expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("~7 MB")
+
+    rerender(
+      <WebDesktopDownloadDialog
+        open
+        onDismiss={() => {}}
+        environment={{ platform: "linux", architecture: "x64" }}
+        installers={[]}
+      />,
+    )
+    expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="linux"]')).not.toBeNull()
+    expect(screen.queryByTestId("web-desktop-download-size")).toBeNull()
+
+    rerender(
+      <WebDesktopDownloadDialog
+        open
+        onDismiss={() => {}}
+        environment={{ platform: "unknown", architecture: "unknown" }}
+        installers={[]}
+      />,
+    )
+    expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="unknown"]')).not.toBeNull()
   })
 })

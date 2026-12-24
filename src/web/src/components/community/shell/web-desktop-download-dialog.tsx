@@ -5,12 +5,15 @@ import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isTauri } from "@alook/shared/mode"
 import type { DesktopDownloadDelivery } from "@/lib/product-analytics-contract"
-import { SiApple, SiLinux } from "@icons-pack/react-simple-icons"
+import {
+  DesktopPlatformIcon,
+  formatInstallerSizeLabel,
+  InstallerSizeBadge,
+} from "@/components/home/hero-download-cta"
 import {
   ArrowUpRight,
   Bot,
   ChevronRight,
-  Download,
   MessageSquare,
   Monitor,
   Terminal,
@@ -55,7 +58,7 @@ export type WebDesktopDownloadAction = {
   openInNewTab: boolean
   primaryLabel: string
   specLabel: string
-  platformIcon: "apple" | "linux" | "monitor"
+  platformIcon: "apple" | "windows" | "linux" | "monitor"
   showAllPlatforms: boolean
 }
 
@@ -92,7 +95,7 @@ export function resolveWebDesktopDownloadAction(
       openInNewTab: !directInstaller,
       primaryLabel: "Download for Windows",
       specLabel: directInstaller ? `Windows · x64 · v${directInstaller.version}` : "Windows",
-      platformIcon: "monitor",
+      platformIcon: "windows",
       showAllPlatforms: true,
     }
   }
@@ -123,9 +126,17 @@ export function resolveWebDesktopDownloadAction(
 }
 
 function PlatformBadgeIcon({ kind }: { kind: WebDesktopDownloadAction["platformIcon"] }) {
-  if (kind === "apple") return <SiApple className="size-3 shrink-0" aria-hidden="true" />
-  if (kind === "linux") return <SiLinux className="size-3 shrink-0" aria-hidden="true" />
+  if (kind === "apple") return <DesktopPlatformIcon platform="macos" className="size-3" />
+  if (kind === "linux") return <DesktopPlatformIcon platform="linux" className="size-3" />
+  if (kind === "windows") return <DesktopPlatformIcon platform="windows" className="size-3" />
   return <Monitor className="size-3 shrink-0" aria-hidden="true" />
+}
+
+function resolveDialogButtonPlatform(kind: WebDesktopDownloadAction["platformIcon"]) {
+  if (kind === "apple") return "macos" as const
+  if (kind === "windows") return "windows" as const
+  if (kind === "linux") return "linux" as const
+  return "unknown" as const
 }
 
 export function WebDesktopDownloadDialog({
@@ -207,8 +218,17 @@ export function WebDesktopDownloadDialog({
               />
             }
           >
-            <Download className="size-4" aria-hidden="true" />
-            {action.primaryLabel}
+            <DesktopPlatformIcon platform={resolveDialogButtonPlatform(action.platformIcon)} className="size-4" />
+            <span>{action.primaryLabel}</span>
+            <InstallerSizeBadge
+              sizeLabel={
+                formatInstallerSizeLabel(
+                  installers.find((item) => item.url === action.href)?.bytes,
+                )
+                ?? (action.platformIcon === "apple" ? "~7 MB" : action.platformIcon === "windows" ? "~5 MB" : undefined)
+              }
+              testId="web-desktop-download-size"
+            />
           </Button>
           <Button
             variant="outline"

@@ -356,11 +356,11 @@ export function BlogToc({
           </a>
         </div>
 
-        <div className="group/try relative mt-5">
+        <div className="group/try relative mt-7">
           <div
             aria-hidden="true"
             data-testid="blog-try-alook-bots"
-            className="pointer-events-none absolute -top-3 right-3 z-10 flex items-center -space-x-1"
+            className="pointer-events-none absolute -top-5 right-3 z-10 flex items-center -space-x-1"
           >
             <GeneratedAvatar
               seed="alli"

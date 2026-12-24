@@ -10,6 +10,7 @@ import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { HeroSection } from "./hero-section"
+import { HeroDownloadCta } from "./hero-download-cta"
 import { PaperFlurry } from "./landing-sky"
 import { HomepageFaq, LandingFaqSection, type LandingFaqItem } from "./homepage-faq"
 import { LandingTestimonials } from "./landing-testimonials"
@@ -150,6 +151,7 @@ export function LandingPageShell({
         showMobileDesktopHint={false}
         primaryCtaMode={primaryCtaMode}
         primaryCtaLabel={primaryCtaMode === "download" ? LANDING_HERO.downloadCta : ctaLabel}
+        desktopBenefitNote={primaryCtaMode === "download" ? LANDING_HERO.desktopBenefitNote : undefined}
         webCtaLabel={isLoggedIn ? LANDING_HERO.webCtaLoggedIn : LANDING_HERO.webCtaLoggedOut}
         secondaryCta={null}
         ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
@@ -265,17 +267,43 @@ export function LandingPageShell({
                 )}
               </span>
             ))}
-            <DocumentNavigationLink
-              href={isLoggedIn ? "/c/me" : "/sign-in"}
-              data-variant="default"
-              className={cn(buttonVariants({ size: "lg" }), "relative z-2 h-12 min-w-56 px-8 text-base")}
-              data-testid="landing-closing-open"
-              onClick={event => trackLandingCtaClicked({ cta_name: isLoggedIn ? "closing_open_app" : "closing_get_started" }, event)}
-            >
-              {ctaLabel}{" "}
-              <span aria-hidden>↗</span>
-            </DocumentNavigationLink>
+            {primaryCtaMode === "download" && !isLoggedIn ? (
+              <div className="relative z-2 mt-6 flex flex-col items-center gap-1.5">
+                <p className="text-xs font-medium leading-none tracking-tight text-(--landing-text-muted)">
+                  {LANDING_HERO.desktopBenefitNote}
+                </p>
+                <HeroDownloadCta
+                  surface="closing"
+                  testId="landing-closing-download"
+                  fallbackLabel={LANDING_HERO.downloadCta}
+                  className="h-12 min-w-56 px-7 text-base"
+                />
+              </div>
+            ) : (
+              <DocumentNavigationLink
+                href={isLoggedIn ? "/c/me" : "/sign-in"}
+                data-variant="default"
+                className={cn(buttonVariants({ size: "lg" }), "relative z-2 h-12 min-w-56 px-8 text-base")}
+                data-testid="landing-closing-open"
+                onClick={event => trackLandingCtaClicked({ cta_name: isLoggedIn ? "closing_open_app" : "closing_get_started" }, event)}
+              >
+                {ctaLabel}{" "}
+                <span aria-hidden>↗</span>
+              </DocumentNavigationLink>
+            )}
           </div>
+          {primaryCtaMode === "download" && !isLoggedIn && (
+            <DocumentNavigationLink
+              href="/sign-in"
+              data-variant="link"
+              className="relative z-2 mt-1 inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+              data-testid="landing-closing-open"
+              onClick={event => trackLandingCtaClicked({ cta_name: "closing_get_started" }, event)}
+            >
+              <span>{hero?.loggedOutCta ?? LANDING_HERO.webCtaLoggedOut}</span>
+              <span aria-hidden="true" className="text-xs opacity-70">↗</span>
+            </DocumentNavigationLink>
+          )}
           </div>
           {/* Cut-paper collage around the card (Gus #2408, #2412): the brand's retro objects. */}
           <LandingClosingCollage />

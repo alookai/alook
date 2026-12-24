@@ -16,6 +16,7 @@ import {
 } from "@/lib/download-platforms"
 import type { DownloadCatalog } from "@/lib/download-catalog"
 import { DownloadCurrentPlatform } from "./download-current-platform"
+import { DesktopPlatformIcon } from "@/components/home/hero-download-cta"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import landing from "@/components/home/landing-page.module.css"
 import styles from "./download-page.module.css"
@@ -68,7 +69,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
             <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and local AI agents"><LandingPoster poster="/landing/posters/machine.webp" darkPoster="/landing/posters/machine-dark.webp" width={1120} height={660} /></div>
             <div className={styles.platformList}>
               <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} loading={loading} /></details>
-              <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} loading={loading} /></details>
+              <details className={styles.platform} id="windows" open><summary><DesktopPlatformIcon platform="windows" className="size-5" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} loading={loading} /></details>
               <details className={styles.platform} id="linux" open><summary><SiLinux size={23} aria-hidden="true" /><h3>Linux</h3><span>{showLinuxArm64 ? "x64 · ARM64" : "x64"}</span></summary><InstallerChoices platform="linux" catalog={catalog} loading={loading} showLinuxArm64={showLinuxArm64} /></details>
             </div>
           </div>
