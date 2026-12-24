@@ -29,69 +29,6 @@ const MAX_FAILURE_MESSAGE_CHARS: usize = 512;
 const MIN_NODE_VERSION: (u64, u64, u64) = (22, 12, 0);
 
 #[cfg(desktop)]
-const MIN_NPM_VERSION: (u64, u64, u64) = (10, 0, 0);
-
-#[cfg(desktop)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Semver {
-    major: u64,
-    minor: u64,
-    patch: u64,
-    is_prerelease: bool,
-}
-
-#[cfg(desktop)]
-pub(crate) fn parse_semver(raw: &str) -> Option<Semver> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.lines().count() != 1 {
-        return None;
-    }
-    let rest = trimmed
-        .strip_prefix('v')
-        .or_else(|| trimmed.strip_prefix('V'))
-        .unwrap_or(trimmed);
-    let without_build = rest.split_once('+').map_or(rest, |(lhs, _)| lhs);
-    let (core, is_prerelease) = match without_build.split_once('-') {
-        Some((_, prerelease)) if prerelease.is_empty() => return None,
-        Some((lhs, _)) => (lhs, true),
-        None => (without_build, false),
-    };
-    let mut parts = core.split('.');
-    let parse_part = |part: Option<&str>| -> Option<u64> {
-        let part = part?;
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        part.parse().ok()
-    };
-    let major = parse_part(parts.next())?;
-    let minor = parse_part(parts.next())?;
-    let patch = parse_part(parts.next())?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(Semver {
-        major,
-        minor,
-        patch,
-        is_prerelease,
-    })
-}
-
-#[cfg(desktop)]
-impl Semver {
-    pub(crate) fn meets_floor(self, floor: (u64, u64, u64)) -> bool {
-        version_meets_floor(self, floor)
-    }
-}
-
-#[cfg(desktop)]
-fn version_meets_floor(version: Semver, floor: (u64, u64, u64)) -> bool {
-    let tuple = (version.major, version.minor, version.patch);
-    tuple > floor || (tuple == floor && !version.is_prerelease)
-}
-
-#[cfg(desktop)]
 pub(crate) static DAEMON_PAIR_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(desktop)]
@@ -163,41 +100,22 @@ struct DaemonConfig {
 
 #[cfg(desktop)]
 fn daemon_config() -> DaemonConfig {
-    daemon_config_for(crate::app_origin::is_dev_mode())
-}
-
-#[cfg(desktop)]
-fn daemon_config_for(is_debug: bool) -> DaemonConfig {
-    if is_debug {
-        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let monorepo_root = manifest_dir
-            .parent()
-            .and_then(|p| p.parent())
-            .and_then(|p| p.parent())
-            .map(|p| p.to_path_buf());
-        DaemonConfig {
-            command: "pnpm",
-            base_args: &[],
-            cwd: monorepo_root,
-        }
-    } else {
-        DaemonConfig {
-            command: "npm",
-            base_args: &[
-                "exec",
-                "--yes",
-                "--package=@alook/daemon@latest",
-                "--",
-                "alook-daemon",
-            ],
-            cwd: None,
-        }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let monorepo_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .map(|p| p.to_path_buf());
+    DaemonConfig {
+        command: "pnpm",
+        base_args: &[],
+        cwd: monorepo_root,
     }
 }
 
 #[cfg(desktop)]
 fn executable_for_platform(command: &str, is_windows: bool) -> String {
-    if is_windows && matches!(command, "npm" | "pnpm") {
+    if is_windows && command == "pnpm" {
         format!("{command}.cmd")
     } else {
         command.to_string()
@@ -220,6 +138,16 @@ pub(crate) struct DaemonOutput {
     pub(crate) success: bool,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
+}
+
+#[cfg(desktop)]
+const PIPE_JOIN_AFTER_KILL_TIMEOUT: Duration = Duration::from_millis(300);
+
+#[cfg(desktop)]
+fn join_pipe_bounded(handle: std::thread::JoinHandle<Vec<u8>>, budget: Duration) {
+    let deadline = Instant::now() + budget;
+    while !handle.is_finished() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+    if handle.is_finished() { let _ = handle.join(); }
 }
 
 #[cfg(desktop)]
@@ -295,8 +223,8 @@ fn run_process_with_timeout(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = stdout.join();
-            let _ = stderr.join();
+            join_pipe_bounded(stdout, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            join_pipe_bounded(stderr, PIPE_JOIN_AFTER_KILL_TIMEOUT);
             return Err(timeout_message);
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -703,19 +631,18 @@ pub(crate) struct ManagedProcessSpawnError {
 }
 
 #[cfg(desktop)]
-#[allow(dead_code, clippy::disallowed_methods)]
+#[allow(clippy::disallowed_methods)]
 pub(crate) fn spawn_detached_managed_process_detailed(
     program: &std::path::Path,
     args: &[std::ffi::OsString],
     env_entries: &[(String, String)],
-    stdin_payload: Option<String>,
+    stdin_payload: Option<zeroize::Zeroizing<String>>,
     timeout: Duration,
     timeout_message: String,
 ) -> Result<DaemonOutput, ManagedProcessSpawnError> {
     use std::io::Write;
-    use zeroize::Zeroize;
 
-    let mut payload = stdin_payload;
+    let payload = stdin_payload;
 
     let build_base_cmd = |#[cfg_attr(not(windows), allow(unused_variables))] breakaway: bool| {
         let mut command = Command::new(program);
@@ -760,9 +687,7 @@ pub(crate) fn spawn_detached_managed_process_detailed(
     let mut child = match spawn_result {
         Ok(child) => child,
         Err(err) => {
-            if let Some(ref mut secret) = payload {
-                secret.zeroize();
-            }
+            drop(payload);
             return Err(ManagedProcessSpawnError { message: err.to_string(), spawned: false, credential_delivered: false });
         }
     };
@@ -770,7 +695,7 @@ pub(crate) fn spawn_detached_managed_process_detailed(
     let credential_delivered = payload.is_some();
     let post_err = |msg: String| ManagedProcessSpawnError { message: msg, spawned: true, credential_delivered };
 
-    if let Some(mut secret) = payload {
+    if let Some(secret) = payload {
         let write_res = if let Some(mut stdin) = child.stdin.take() {
             let res = stdin
                 .write_all(secret.as_bytes())
@@ -780,7 +705,7 @@ pub(crate) fn spawn_detached_managed_process_detailed(
         } else {
             Err(std::io::Error::other("child stdin pipe unavailable"))
         };
-        secret.zeroize();
+        drop(secret);
         if let Err(err) = write_res {
             let _ = child.kill();
             let _ = child.wait();
@@ -811,8 +736,8 @@ pub(crate) fn spawn_detached_managed_process_detailed(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = stdout.join();
-            let _ = stderr.join();
+            join_pipe_bounded(stdout, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            join_pipe_bounded(stderr, PIPE_JOIN_AFTER_KILL_TIMEOUT);
             return Err(post_err(timeout_message));
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -828,10 +753,9 @@ pub(crate) fn spawn_detached_managed_process_detailed(
 }
 
 #[cfg(desktop)]
-#[allow(dead_code)]
 pub(crate) fn spawn_detached_managed_process(
     program: &std::path::Path, args: &[std::ffi::OsString], env_entries: &[(String, String)],
-    stdin_payload: Option<String>, timeout: Duration, timeout_message: String,
+    stdin_payload: Option<zeroize::Zeroizing<String>>, timeout: Duration, timeout_message: String,
 ) -> Result<DaemonOutput, String> {
     spawn_detached_managed_process_detailed(program, args, env_entries, stdin_payload, timeout, timeout_message).map_err(|err| err.message)
 }
@@ -849,11 +773,16 @@ pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, St
         .iter()
         .any(|(key, value)| key == "ALOOK_COMPUTER_MACOS_HELPER" && !value.trim().is_empty())
     {
-        if let Some(helper) = std::env::current_exe()
-            .ok()
-            .as_deref()
-            .and_then(resolve_bundled_computer_helper)
-        {
+        let helper = tauri::async_runtime::spawn_blocking(|| {
+            std::env::current_exe()
+                .ok()
+                .as_deref()
+                .and_then(resolve_bundled_computer_helper)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(helper) = helper {
             command.env("ALOOK_COMPUTER_MACOS_HELPER", helper);
         }
     }
@@ -960,7 +889,7 @@ fn evaluate_runtime_capability_for(
         }
     };
     let node_version = (!node_output.is_empty()).then_some(node_output.clone());
-    let Some(parsed_node) = parse_semver(&node_output) else {
+    let Some(parsed_node) = crate::daemon_manifest::parse_loose_semver(&node_output) else {
         let detail = if node_output.is_empty() {
             "empty output".to_string()
         } else {
@@ -974,7 +903,7 @@ fn evaluate_runtime_capability_for(
             node_version,
         };
     };
-    if !version_meets_floor(parsed_node, MIN_NODE_VERSION) {
+    if !parsed_node.meets_floor(MIN_NODE_VERSION) {
         return DaemonRuntimeCapability {
             available: false,
             reason: Some(format!(
@@ -983,57 +912,20 @@ fn evaluate_runtime_capability_for(
             node_version,
         };
     }
-    let pm_output = match package_manager {
-        Ok(output) => output.trim().to_string(),
-        Err(reason) => {
-            return DaemonRuntimeCapability {
-                available: false,
-                reason: Some(format!(
-                    "Node.js {node_output} is available, but {reason}. Install {package_manager_name} with Node.js and try again."
-                )),
-                node_version,
-            };
-        }
-    };
-    if package_manager_name == "npm" {
-        let Some(parsed_npm) = parse_semver(&pm_output) else {
-            let detail = if pm_output.is_empty() {
-                "empty output".to_string()
-            } else {
-                format!("got \"{pm_output}\"")
-            };
-            return DaemonRuntimeCapability {
-                available: false,
-                reason: Some(format!(
-                    "Could not verify the npm version ({detail}). npm 10.0.0 or newer is required; upgrade Node.js/npm or update your default shell PATH and try again."
-                )),
-                node_version,
-            };
+    if let Err(reason) = package_manager {
+        return DaemonRuntimeCapability {
+            available: false,
+            reason: Some(format!(
+                "Node.js {node_output} is available, but {reason}. Install {package_manager_name} with Node.js and try again."
+            )),
+            node_version,
         };
-        if !version_meets_floor(parsed_npm, MIN_NPM_VERSION) {
-            return DaemonRuntimeCapability {
-                available: false,
-                reason: Some(format!(
-                    "npm {pm_output} is too old. npm 10.0.0 or newer is required (Node.js {node_output} detected); upgrade Node.js/npm or remove the older system npm from your default shell PATH and try again."
-                )),
-                node_version,
-            };
-        }
     }
     DaemonRuntimeCapability {
         available: true,
         reason: None,
         node_version,
     }
-}
-
-#[cfg(desktop)]
-#[cfg(test)]
-fn evaluate_runtime_capability(
-    node: Result<String, String>,
-    npm: Result<String, String>,
-) -> DaemonRuntimeCapability {
-    evaluate_runtime_capability_for(node, npm, "npm")
 }
 
 #[cfg(desktop)]
@@ -1233,7 +1125,13 @@ pub(crate) fn daemon_pair_stdin_args(
     machine_key: &str,
     machine_id: Option<&str>,
     is_debug: bool,
-) -> Result<(Vec<String>, String), String> {
+) -> Result<(Vec<String>, zeroize::Zeroizing<String>), String> {
+    #[derive(Serialize)]
+    struct StdinMachineKeyPayload<'a> {
+        #[serde(rename = "type")] kind: &'static str,
+        #[serde(rename = "machineKey")] machine_key: &'a str,
+    }
+
     if !valid_machine_key(machine_key) {
         return Err("invalid Community machine key".to_string());
     }
@@ -1261,11 +1159,13 @@ pub(crate) fn daemon_pair_stdin_args(
         "--ws-url".to_string(),
         ws_url.to_string(),
     ]);
-    let stdin_json = serde_json::json!({
-        "type": "machine-key",
-        "machineKey": machine_key,
-    })
-    .to_string();
+    let stdin_json = zeroize::Zeroizing::new(
+        serde_json::to_string(&StdinMachineKeyPayload {
+            kind: "machine-key",
+            machine_key,
+        })
+        .map_err(|err| format!("failed serializing machine key payload: {err}"))?,
+    );
     Ok((args, stdin_json))
 }
 
@@ -1312,6 +1212,7 @@ pub async fn daemon_pair(
 ) -> Result<CommandResult, String> {
     use zeroize::{Zeroize, Zeroizing};
 
+    let machine_key = Zeroizing::new(machine_key);
     crate::native_command_guard::guard(&window)?;
     let (owner, auth_gen) = crate::local_bridge::require_matching_active_account_snapshot(
         expected_owner_user_id.as_deref(),
@@ -1322,16 +1223,14 @@ pub async fn daemon_pair(
             "A connection request is already in progress.",
         ));
     };
-    let machine_key = Zeroizing::new(machine_key);
     let (stdin_args, stdin_json) = daemon_pair_stdin_args(
         &machine_key,
         machine_id.as_deref(),
         crate::app_origin::is_dev_mode(),
     )?;
-    let stdin_json = Zeroizing::new(stdin_json);
 
     let data_dir = crate::local_bridge::resolve_daemon_data_dir();
-    let mut preferred_install_source: Option<String> = None;
+    let mut target_mode = crate::daemon_coordinator::DaemonLaunchTargetMode::FirstPair;
     if let Some(target_id) = machine_id.as_deref() {
         let Some(dir) = data_dir.as_deref() else {
             drop(machine_key);
@@ -1339,9 +1238,18 @@ pub async fn daemon_pair(
             return Err("Alook local data folder is unavailable.".to_string());
         };
         let (server_url, ws_url) = daemon_endpoints_for(crate::app_origin::is_dev_mode());
-        preferred_install_source = crate::daemon_local_machines::inspect_reconnect_local_ownership(
+        match crate::daemon_local_machines::inspect_reconnect_local_ownership(
             dir, target_id, server_url, ws_url, &owner,
-        )?;
+        )? {
+            crate::daemon_local_machines::InspectReconnectOwnership::Absent => {
+                target_mode = crate::daemon_coordinator::DaemonLaunchTargetMode::FirstPair;
+            }
+            crate::daemon_local_machines::InspectReconnectOwnership::Owned { install_source } => {
+                target_mode = crate::daemon_coordinator::DaemonLaunchTargetMode::ExistingMachine {
+                    install_source,
+                };
+            }
+        }
     }
 
     let existing = crate::daemon_pair_guard::resolve_existing_paired_daemons(data_dir.as_deref());
@@ -1376,16 +1284,15 @@ pub async fn daemon_pair(
         full_args.extend(["--base-dir".to_string(), dir.to_string_lossy().into_owned()]);
         let res = crate::daemon_coordinator::run_daemon_command_external_first(
             &full_args,
-            Some(stdin_json.to_string()),
+            Some(stdin_json),
             dir,
             machine_id.as_deref(),
             Some(&owner),
             Some(auth_gen),
-            preferred_install_source.as_deref(),
+            target_mode,
             Some(&coordinator),
         )
         .await;
-        drop(stdin_json);
         return match res {
             Ok(receipt) => {
                 crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
@@ -1432,11 +1339,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn runtime_capability_enforces_minimum_node_and_npm_versions() {
-        let ok_npm = || Ok("10.9.3".to_string());
+    fn runtime_capability_enforces_minimum_node_and_pnpm_versions() {
+        let ok_pnpm = || Ok("9.15.0".to_string());
 
         for old_node in ["v16.0.0", "v20.19.0", "v22.11.9", "v22.12.0-rc.1"] {
-            let result = evaluate_runtime_capability(Ok(old_node.to_string()), ok_npm());
+            let result = evaluate_runtime_capability_for(Ok(old_node.to_string()), ok_pnpm(), "pnpm");
             assert!(!result.available, "expected {old_node} to be rejected");
             assert_eq!(result.node_version.as_deref(), Some(old_node));
             let reason = result.reason.unwrap();
@@ -1445,7 +1352,7 @@ mod tests {
         }
 
         for invalid_node in ["not-a-version", "", "v22.12", "v22.12.0\nextra"] {
-            let result = evaluate_runtime_capability(Ok(invalid_node.to_string()), ok_npm());
+            let result = evaluate_runtime_capability_for(Ok(invalid_node.to_string()), ok_pnpm(), "pnpm");
             assert!(!result.available, "expected {invalid_node:?} to be rejected");
             let reason = result.reason.unwrap();
             assert!(reason.contains("Could not verify the Node.js version"));
@@ -1453,61 +1360,15 @@ mod tests {
         }
 
         for valid_node in ["v22.12.0", "v22.12.1", "v22.13.0-rc.1", "v24.14.1"] {
-            for valid_npm in ["10.0.0", "10.9.3", "11.11.0"] {
-                let result = evaluate_runtime_capability(
-                    Ok(valid_node.to_string()),
-                    Ok(valid_npm.to_string()),
-                );
-                assert!(
-                    result.available,
-                    "expected {valid_node} + npm {valid_npm} to be accepted"
-                );
-                assert!(result.reason.is_none());
-                assert_eq!(result.node_version.as_deref(), Some(valid_node));
-            }
+            let result = evaluate_runtime_capability_for(Ok(valid_node.to_string()), ok_pnpm(), "pnpm");
+            assert!(result.available, "expected {valid_node} + pnpm to be accepted");
+            assert!(result.reason.is_none());
+            assert_eq!(result.node_version.as_deref(), Some(valid_node));
         }
 
-        for old_npm in ["8.5.1", "9.9.0", "10.0.0-alpha.1"] {
-            let result = evaluate_runtime_capability(
-                Ok("v22.12.0".to_string()),
-                Ok(old_npm.to_string()),
-            );
-            assert!(!result.available, "expected npm {old_npm} to be rejected");
-            assert_eq!(result.node_version.as_deref(), Some("v22.12.0"));
-            let reason = result.reason.unwrap();
-            assert!(reason.contains(old_npm));
-            assert!(reason.contains("10.0.0"));
-        }
-
-        for invalid_npm in ["not-a-version", "", "10.9"] {
-            let result = evaluate_runtime_capability(
-                Ok("v22.12.0".to_string()),
-                Ok(invalid_npm.to_string()),
-            );
-            assert!(!result.available, "expected npm {invalid_npm:?} to be rejected");
-            let reason = result.reason.unwrap();
-            assert!(reason.contains("Could not verify the npm version"));
-            assert!(reason.contains("10.0.0"));
-        }
-
-        let missing_node = evaluate_runtime_capability(Err("node was not found".to_string()), ok_npm());
+        let missing_node = evaluate_runtime_capability_for(Err("node was not found".to_string()), ok_pnpm(), "pnpm");
         assert!(!missing_node.available);
         assert!(missing_node.reason.unwrap().contains("22.12"));
-
-        let missing_npm = evaluate_runtime_capability(
-            Ok("v22.12.0".to_string()),
-            Err("npm was not found".to_string()),
-        );
-        assert!(!missing_npm.available);
-        assert!(missing_npm.reason.unwrap().contains("npm was not found"));
-
-        let ok_pnpm = evaluate_runtime_capability_for(
-            Ok("v22.12.0".to_string()),
-            Ok("9.15.0".to_string()),
-            "pnpm",
-        );
-        assert!(ok_pnpm.available);
-        assert!(ok_pnpm.reason.is_none());
 
         let missing_pnpm = evaluate_runtime_capability_for(
             Ok("v22.12.0".to_string()),
@@ -1605,60 +1466,18 @@ mod tests {
     }
 
     #[test]
-    fn daemon_config_selects_repository_and_published_commands() {
-        let debug = daemon_config_for(true);
+    fn daemon_config_selects_repository_dev_pnpm_command() {
+        let debug = daemon_config();
         assert_eq!(debug.command, "pnpm");
         assert!(debug.base_args.is_empty());
         assert!(debug.cwd.is_some());
-
-        let release = daemon_config_for(false);
-        assert_eq!(release.command, "npm");
-        assert_eq!(
-            release.base_args,
-            &[
-                "exec",
-                "--yes",
-                "--package=@alook/daemon@latest",
-                "--",
-                "alook-daemon",
-            ]
-        );
-        assert!(release.cwd.is_none());
     }
 
     #[test]
-    fn release_pairing_uses_the_exact_published_bin_argv() {
-        let key = "cmt_abcdefghijklmnopqrstuvwxyz012345";
-        let extra = daemon_pair_args(key, Some("cm_abcdefgh"), false).unwrap();
-        let cfg = daemon_config_for(false);
-        assert_eq!(
-            daemon_argv(&cfg, &extra),
-            vec![
-                "exec",
-                "--yes",
-                "--package=@alook/daemon@latest",
-                "--",
-                "alook-daemon",
-                "daemon",
-                "reconnect",
-                "--id",
-                "cm_abcdefgh",
-                "--machine-key",
-                key,
-                "--server-url",
-                "https://alook.ai",
-                "--ws-url",
-                "wss://alook.ai/api/ws/community-daemon",
-            ]
-        );
-    }
-
-    #[test]
-    fn windows_uses_command_shims_for_node_package_tools() {
+    fn windows_uses_command_shims_for_pnpm() {
         assert_eq!(executable_for_platform("node", true), "node");
-        assert_eq!(executable_for_platform("npm", true), "npm.cmd");
         assert_eq!(executable_for_platform("pnpm", true), "pnpm.cmd");
-        assert_eq!(executable_for_platform("npm", false), "npm");
+        assert_eq!(executable_for_platform("pnpm", false), "pnpm");
     }
 
     #[test]
@@ -1993,7 +1812,9 @@ mod tests {
             std::path::Path::new("/bin/cat"),
             &[],
             &[("PATH".to_string(), "/usr/bin:/bin".to_string())],
-            Some(r#"{"type":"machine-key","machineKey":"cmt_test"}"#.to_string()),
+            Some(zeroize::Zeroizing::new(
+                r#"{"type":"machine-key","machineKey":"cmt_test"}"#.to_string(),
+            )),
             Duration::from_secs(2),
             "timeout".to_string(),
         )
@@ -2075,7 +1896,7 @@ mod tests {
             std::path::Path::new("/nonexistent/alook-test-binary-missing"),
             &[],
             &[],
-            Some("{\"machineKey\":\"cmt_test\"}".to_string()),
+            Some(zeroize::Zeroizing::new("{\"machineKey\":\"cmt_test\"}".to_string())),
             Duration::from_millis(200),
             "timed out".to_string(),
         )
@@ -2089,13 +1910,27 @@ mod tests {
                 std::path::Path::new("/bin/sh"),
                 &["-c".into(), "sleep 5".into()],
                 &[],
-                Some("{\"machineKey\":\"cmt_test\"}".to_string()),
+                Some(zeroize::Zeroizing::new("{\"machineKey\":\"cmt_test\"}".to_string())),
                 Duration::from_millis(80),
                 "timed out".to_string(),
             )
             .unwrap_err();
             assert!(timeout_err.spawned);
             assert!(timeout_err.credential_delivered);
+
+            // Grandchild inheriting stdout pipe must NOT hang post-kill reader join beyond bounded grace.
+            let started = Instant::now();
+            let inherited_err = spawn_detached_managed_process_detailed(
+                std::path::Path::new("/bin/sh"),
+                &["-c".into(), "(sleep 3) & sleep 5".into()],
+                &[],
+                None,
+                Duration::from_millis(80),
+                "probe timed out".to_string(),
+            )
+            .unwrap_err();
+            assert!(inherited_err.spawned);
+            assert!(started.elapsed() < Duration::from_secs(2), "pipe reader join hung on grandchild");
         }
         assert!(failed.get("machineId").is_none());
         assert!(failed.get("bootTiming").is_none());

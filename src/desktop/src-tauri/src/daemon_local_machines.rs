@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 use crate::daemon_commands::{
-    daemon_failure_message, parse_semver, run_daemon, valid_machine_id, DaemonPairGuard,
-    DAEMON_PAIR_IN_FLIGHT,
+    daemon_failure_message, run_daemon, valid_machine_id, DaemonPairGuard, DAEMON_PAIR_IN_FLIGHT,
 };
+use crate::daemon_manifest::parse_loose_semver;
 
 const MAX_METADATA_FILE_BYTES: u64 = 16 * 1024;
 const MAX_OWNER_USER_ID_LEN: usize = 128;
@@ -114,8 +114,10 @@ pub(crate) fn normalize_install_source(raw: Option<&str>) -> Option<String> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PidFileRecord {
     pid: Option<u64>,
+    owner_token: Option<String>,
 }
 
 #[cfg(unix)]
@@ -200,7 +202,7 @@ fn parse_credential_record(
     let has_launch_record = parsed.schema_version == Some(1)
         && parsed.server_url.as_deref().is_some_and(|url| normalize_url(url) == expected_server)
         && parsed.ws_url.as_deref().is_some_and(|url| normalize_url(url) == expected_ws)
-        && parsed.daemon_version.as_deref().and_then(parse_semver).is_some();
+        && parsed.daemon_version.as_deref().and_then(parse_loose_semver).is_some();
     let install_source = normalize_install_source(parsed.install_source.as_deref());
     Ok(Some((owner_user_id, has_launch_record, install_source)))
 }
@@ -272,16 +274,22 @@ pub(crate) fn discover_local_daemons_in(base_dir: Option<&Path>, expected_server
     discover_local_daemons_with(base_dir, expected_server_url, expected_ws_url, pair_in_flight, process_liveness)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum InspectReconnectOwnership {
+    Absent,
+    Owned { install_source: Option<String> },
+}
+
 /// Fail-closed ownership check for `daemon_pair` reconnect (`machine_id: Some(id)`):
-/// distinguishes a truly absent local instance (`NotFound`) from an unreadable, corrupt,
-/// legacy-unowned, wrong-environment, or foreign-account local record.
+/// distinguishes a truly absent local instance (`Absent`) from an owned record (`Owned`)
+/// or an unreadable, corrupt, legacy-unowned, wrong-environment, or foreign-account local record.
 pub(crate) fn inspect_reconnect_local_ownership(
     base_dir: &Path,
     machine_id: &str,
     expected_server_url: &str,
     expected_ws_url: &str,
     active_owner: &str,
-) -> Result<Option<String>, String> {
+) -> Result<InspectReconnectOwnership, String> {
     if !valid_machine_id(machine_id) {
         return Err("invalid Community machine identity".to_string());
     }
@@ -308,7 +316,9 @@ pub(crate) fn inspect_reconnect_local_ownership(
             }
             let legacy_key = base_dir.join("machine.key");
             match std::fs::symlink_metadata(&legacy_key) {
-                Err(key_err) if key_err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(key_err) if key_err.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(InspectReconnectOwnership::Absent)
+                }
                 Ok(_) => Err(
                     "Legacy local machine credential cannot be verified for this account."
                         .to_string(),
@@ -327,7 +337,7 @@ pub(crate) fn inspect_reconnect_local_ownership(
                 );
             };
             match record_owner.as_deref() {
-                Some(found) if found == owner => Ok(install_source),
+                Some(found) if found == owner => Ok(InspectReconnectOwnership::Owned { install_source }),
                 Some(_) => Err("This machine belongs to a different account.".to_string()),
                 None => Err(
                     "Unable to confirm local machine ownership for this account.".to_string(),
@@ -385,21 +395,95 @@ pub(crate) fn plan_local_daemon_start(
     ]))
 }
 
-struct CleanupLaunchLockGuard { lock_path: PathBuf, remove_dir_on_drop: Option<PathBuf> }
+struct CleanupLaunchLockGuard {
+    lock_path: PathBuf,
+    owner_token: String,
+    remove_dir_on_drop: Option<PathBuf>,
+}
 impl Drop for CleanupLaunchLockGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.lock_path);
-        if let Some(dir) = &self.remove_dir_on_drop { let _ = std::fs::remove_dir(dir); }
+        if let Some(raw) = read_bounded_regular_file(&self.lock_path) {
+            if let Ok(parsed) = serde_json::from_str::<PidFileRecord>(&raw) {
+                if parsed.owner_token.as_deref() == Some(self.owner_token.as_str()) {
+                    let _ = std::fs::remove_file(&self.lock_path);
+                }
+            }
+        }
+        if let Some(dir) = &self.remove_dir_on_drop {
+            let _ = std::fs::remove_dir(dir);
+        }
     }
 }
 
 const STALE_CLEANUP_LOCK_AGE: std::time::Duration = std::time::Duration::from_secs(2);
-static CLEANUP_LOCK_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn publish_cleanup_launch_lock(_machine_dir: &Path, lock_path: &Path, machine_id: &str) -> std::io::Result<()> {
-    let seq = CLEANUP_LOCK_SEQ.fetch_add(1, Ordering::Relaxed);
-    let payload = format!(r#"{{"pid":{},"machineId":"{machine_id}","ownerToken":"cleanup-{}-{seq}"}}"#, std::process::id(), std::process::id());
-    crate::managed_runtime::publish_private_file_exclusive(lock_path, payload.as_bytes())
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanupLaunchLockRecord<'a> {
+    pid: u32,
+    machine_id: &'a str,
+    started_at: String,
+    owner_token: &'a str,
+}
+
+fn publish_cleanup_launch_lock(lock_path: &Path, machine_id: &str) -> Result<String, std::io::Error> {
+    let owner_token = crate::managed_runtime::random_hex(16).map_err(std::io::Error::other)?;
+    let payload = serde_json::to_vec(&CleanupLaunchLockRecord {
+        pid: std::process::id(),
+        machine_id,
+        started_at: crate::managed_runtime::now_iso_utc(),
+        owner_token: &owner_token,
+    })
+    .map_err(std::io::Error::other)?;
+    crate::managed_runtime::publish_private_file_exclusive(lock_path, &payload)?;
+    Ok(owner_token)
+}
+
+fn is_stale_launch_lock_file<F: FnMut(u32) -> ProcessLiveness>(
+    lock_path: &Path, min_stale_age: std::time::Duration, probe: &mut F,
+) -> Result<Option<bool>, String> {
+    let meta = match std::fs::symlink_metadata(lock_path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("failed inspecting {}: {e}", lock_path.display())),
+    };
+    if meta.file_type().is_symlink() { return Err(format!("symlink_rejected: {}", lock_path.display())); }
+    let aged = meta.is_file() && meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= min_stale_age);
+    Ok(Some(aged && pidfile_liveness_with(lock_path, probe) == ProcessLiveness::Dead))
+}
+
+fn try_evict_stale_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
+    machine_dir: &Path, lock_path: &Path, expected_content: &str, min_stale_age: std::time::Duration, probe: &mut F,
+) -> Result<bool, String> {
+    let evict_lock_path = machine_dir.join("daemon.launch.evict.lock");
+    if std::fs::symlink_metadata(&evict_lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("symlink_rejected: {}", evict_lock_path.display()));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600); }
+    let evict_file = opts.open(&evict_lock_path).map_err(|e| format!("failed opening {}: {e}", evict_lock_path.display()))?;
+    let outcome = match evict_file.try_lock() {
+        Ok(()) => match is_stale_launch_lock_file(lock_path, min_stale_age, probe)? {
+            None => Ok(true),
+            Some(false) => Ok(false),
+            Some(true) if read_bounded_regular_file(lock_path).as_deref() != Some(expected_content) => Ok(false),
+            Some(true) => {
+                let suffix = crate::managed_runtime::random_hex(12)?;
+                let tmp = machine_dir.join(format!(".daemon.launch.lock.evict.{}.{suffix}", std::process::id()));
+                match std::fs::rename(lock_path, &tmp) {
+                    Ok(()) => { let _ = std::fs::remove_file(&tmp); Ok(true) }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+                    Err(e) => Err(format!("failed evicting stale daemon.launch.lock: {e}")),
+                }
+            }
+        },
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("failed locking {}: {e}", evict_lock_path.display())),
+    };
+    drop(evict_file);
+    outcome
 }
 
 fn try_acquire_cleanup_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
@@ -408,19 +492,18 @@ fn try_acquire_cleanup_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
     if created_dir { std::fs::create_dir_all(machine_dir).map_err(|e| format!("failed preparing machine directory: {e}"))?; }
     let lock_path = machine_dir.join("daemon.launch.lock");
     let remove_dir_on_drop = created_dir.then(|| machine_dir.to_path_buf());
-    match publish_cleanup_launch_lock(machine_dir, &lock_path, machine_id) {
-        Ok(()) => Ok(Some(CleanupLaunchLockGuard { lock_path, remove_dir_on_drop })),
+    match publish_cleanup_launch_lock(&lock_path, machine_id) {
+        Ok(owner_token) => Ok(Some(CleanupLaunchLockGuard { lock_path, owner_token, remove_dir_on_drop })),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let aged = std::fs::symlink_metadata(&lock_path).ok()
-                .filter(|m| !m.file_type().is_symlink() && m.file_type().is_file())
-                .and_then(|m| m.modified().ok()?.elapsed().ok())
-                .is_some_and(|age| age >= min_stale_age);
-            if !aged || pidfile_liveness_with(&lock_path, probe) != ProcessLiveness::Dead { return Ok(None); }
-            let seq = CLEANUP_LOCK_SEQ.fetch_add(1, Ordering::Relaxed);
-            let evict_path = machine_dir.join(format!(".daemon.launch.lock.evict.{}.{seq}", std::process::id()));
-            if std::fs::rename(&lock_path, &evict_path).is_ok() { let _ = std::fs::remove_file(&evict_path); }
-            match publish_cleanup_launch_lock(machine_dir, &lock_path, machine_id) {
-                Ok(()) => Ok(Some(CleanupLaunchLockGuard { lock_path, remove_dir_on_drop })),
+            if !matches!(is_stale_launch_lock_file(&lock_path, min_stale_age, probe)?, Some(true)) {
+                return Ok(None);
+            }
+            let Some(snapshot_text) = read_bounded_regular_file(&lock_path) else { return Ok(None); };
+            if !try_evict_stale_launch_lock_with(machine_dir, &lock_path, &snapshot_text, min_stale_age, probe)? {
+                return Ok(None);
+            }
+            match publish_cleanup_launch_lock(&lock_path, machine_id) {
+                Ok(owner_token) => Ok(Some(CleanupLaunchLockGuard { lock_path, owner_token, remove_dir_on_drop })),
                 Err(e2) if e2.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
                 Err(e2) => Err(format!("failed acquiring daemon.launch.lock: {e2}")),
             }
@@ -438,42 +521,47 @@ fn remove_regular_file_checked(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "not_found".into() } else { format!("unlink_failed:{}", e.kind()) })
 }
 
-fn cleanup_deleted_local_machine_with_ops<F: FnMut(u32) -> ProcessLiveness, R: FnMut(&Path) -> Result<(), String>>(
+fn cleanup_deleted_local_machine_impl<F: FnMut(u32) -> ProcessLiveness, R: FnMut(&Path) -> Result<(), String>>(
     base_dir: &Path, machine_id: &str, active_owner: &str, expected_server_url: &str, expected_ws_url: &str,
     min_stale_age: std::time::Duration, mut probe: F, mut remove_cred: R,
-) -> Result<DeletedLocalMachineCleanupOutcome, String> {
+) -> Result<(DeletedLocalMachineCleanupOutcome, Option<String>), String> {
     if !valid_machine_id(machine_id) { return Err("invalid Community machine identity".into()); }
     let owner = active_owner.trim();
     if owner.is_empty() { return Err("active desktop account is required".into()); }
     let daemons_dir = base_dir.join("daemons");
     match std::fs::symlink_metadata(&daemons_dir) {
         Ok(m) if !m.file_type().is_symlink() && m.file_type().is_dir() => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeletedLocalMachineCleanupOutcome::Rotated),
-        _ => return Ok(DeletedLocalMachineCleanupOutcome::PartialFail),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((DeletedLocalMachineCleanupOutcome::Rotated, None)),
+        _ => return Ok((DeletedLocalMachineCleanupOutcome::PartialFail, None)),
     }
     let (cred_path, machine_dir) = (daemons_dir.join(format!("{machine_id}.credential.json")), daemons_dir.join(machine_id));
     let has_machine_dir = match std::fs::symlink_metadata(&machine_dir) {
         Ok(m) if !m.file_type().is_symlink() && m.file_type().is_dir() => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        _ => return Ok(DeletedLocalMachineCleanupOutcome::PartialFail),
+        _ => return Ok((DeletedLocalMachineCleanupOutcome::PartialFail, None)),
     };
     let Some(lock_guard) = try_acquire_cleanup_launch_lock_with(&machine_dir, machine_id, !has_machine_dir, min_stale_age, &mut probe)? else {
-        return Ok(DeletedLocalMachineCleanupOutcome::SkippedRunning);
+        return Ok((DeletedLocalMachineCleanupOutcome::SkippedRunning, None));
     };
-    match std::fs::symlink_metadata(&cred_path) {
+    let install_source = match std::fs::symlink_metadata(&cred_path) {
         Ok(m) if !m.file_type().is_symlink() && m.file_type().is_file() => {
-            let Ok(Some((cred_owner, _, _))) = parse_credential_record(&cred_path, machine_id, expected_server_url, expected_ws_url) else { return Ok(DeletedLocalMachineCleanupOutcome::Rotated); };
-            if cred_owner.as_deref() != Some(owner) { return Ok(DeletedLocalMachineCleanupOutcome::Rotated); }
+            let Ok(Some((cred_owner, _, source))) = parse_credential_record(&cred_path, machine_id, expected_server_url, expected_ws_url) else {
+                return Ok((DeletedLocalMachineCleanupOutcome::Rotated, None));
+            };
+            if cred_owner.as_deref() != Some(owner) {
+                return Ok((DeletedLocalMachineCleanupOutcome::Rotated, None));
+            }
+            source
         }
         Ok(_) => return Err("Refusing to access unsafe credential file.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeletedLocalMachineCleanupOutcome::Rotated),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((DeletedLocalMachineCleanupOutcome::Rotated, None)),
         Err(_) => return Err("Unable to inspect local machine credential.".into()),
-    }
+    };
     let (pid_l, rep_l) = (pidfile_liveness_with(&machine_dir.join("daemon.pid"), &mut probe), pidfile_liveness_with(&machine_dir.join("daemon.replace.lock"), &mut probe));
-    if pid_l == ProcessLiveness::Unknown || rep_l == ProcessLiveness::Unknown { return Ok(DeletedLocalMachineCleanupOutcome::UnknownLiveness); }
-    if pid_l == ProcessLiveness::Alive || rep_l == ProcessLiveness::Alive { return Ok(DeletedLocalMachineCleanupOutcome::SkippedRunning); }
+    if pid_l == ProcessLiveness::Unknown || rep_l == ProcessLiveness::Unknown { return Ok((DeletedLocalMachineCleanupOutcome::UnknownLiveness, install_source)); }
+    if pid_l == ProcessLiveness::Alive || rep_l == ProcessLiveness::Alive { return Ok((DeletedLocalMachineCleanupOutcome::SkippedRunning, install_source)); }
     if let Err(err) = remove_cred(&cred_path) {
-        return Ok(if err == "not_found" { DeletedLocalMachineCleanupOutcome::Rotated } else { DeletedLocalMachineCleanupOutcome::PartialFail });
+        return Ok((if err == "not_found" { DeletedLocalMachineCleanupOutcome::Rotated } else { DeletedLocalMachineCleanupOutcome::PartialFail }, install_source));
     }
     let mut failed = 0usize;
     if has_machine_dir {
@@ -492,11 +580,25 @@ fn cleanup_deleted_local_machine_with_ops<F: FnMut(u32) -> ProcessLiveness, R: F
             }
         } else if machine_dir.exists() { failed += 1; }
     }
+    if std::fs::remove_file(machine_dir.join("daemon.launch.evict.lock"))
+        .is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound)
+    {
+        failed += 1;
+    }
     drop(lock_guard);
     if std::fs::remove_dir(&machine_dir).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) { failed += 1; }
-    Ok(if failed == 0 { DeletedLocalMachineCleanupOutcome::Cleaned } else { DeletedLocalMachineCleanupOutcome::PartialFail })
+    Ok((if failed == 0 { DeletedLocalMachineCleanupOutcome::Cleaned } else { DeletedLocalMachineCleanupOutcome::PartialFail }, install_source))
 }
 
+#[cfg(test)]
+fn cleanup_deleted_local_machine_with_ops<F: FnMut(u32) -> ProcessLiveness, R: FnMut(&Path) -> Result<(), String>>(
+    base_dir: &Path, machine_id: &str, active_owner: &str, expected_server_url: &str, expected_ws_url: &str,
+    min_stale_age: std::time::Duration, probe: F, remove_cred: R,
+) -> Result<DeletedLocalMachineCleanupOutcome, String> {
+    cleanup_deleted_local_machine_impl(base_dir, machine_id, active_owner, expected_server_url, expected_ws_url, min_stale_age, probe, remove_cred).map(|(outcome, _)| outcome)
+}
+
+#[cfg(test)]
 pub(crate) fn cleanup_deleted_local_machine_with<F: FnMut(u32) -> ProcessLiveness>(
     base_dir: &Path, machine_id: &str, active_owner: &str, expected_server_url: &str, expected_ws_url: &str, probe: F,
 ) -> Result<DeletedLocalMachineCleanupOutcome, String> {
@@ -523,13 +625,25 @@ pub async fn daemon_cleanup_deleted_local_machine(
     let (owner, auth_gen) = crate::local_bridge::require_matching_active_account_snapshot(expected_owner_user_id.as_deref(), auth_generation)?;
     let Some(data_dir) = crate::local_bridge::resolve_daemon_data_dir() else { return Err("Alook local data folder is unavailable.".into()); };
     let (server_url, ws_url) = crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
-    let outcome = cleanup_deleted_local_machine_with(&data_dir, &machine_id, &owner, server_url, ws_url, process_liveness)?;
+    let (machine_id_c, owner_c) = (machine_id.clone(), owner.clone());
+    let (outcome, source) = tauri::async_runtime::spawn_blocking(move || {
+        cleanup_deleted_local_machine_impl(
+            &data_dir, &machine_id_c, &owner_c, server_url, ws_url,
+            STALE_CLEANUP_LOCK_AGE, process_liveness, remove_regular_file_checked,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     if outcome == DeletedLocalMachineCleanupOutcome::PartialFail {
-        crate::native_telemetry::report_daemon_lifecycle_event(
+        let msg = crate::daemon_coordinator::format_daemon_lifecycle_event_message(
             "cleanup_partial_fail",
-            "event=cleanup_partial_fail source=managed",
+            source.as_deref().unwrap_or("unknown"),
+            None,
+            None,
+            None,
         );
+        crate::native_telemetry::report_daemon_lifecycle_event("cleanup_partial_fail", &msg);
     }
     Ok(DeletedLocalMachineCleanupResult { outcome: outcome.as_str().to_string() })
 }
@@ -579,7 +693,8 @@ pub async fn daemon_start_local(
     if !crate::app_origin::is_dev_mode() {
         return Ok(match crate::daemon_coordinator::run_daemon_command_external_first(
             &args, None, &data_dir, Some(&machine_id), Some(&owner), Some(auth_gen),
-            preferred_source.as_deref(), Some(&coordinator),
+            crate::daemon_coordinator::DaemonLaunchTargetMode::ExistingMachine { install_source: preferred_source },
+            Some(&coordinator),
         ).await {
             Ok(receipt) => {
                 crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
@@ -892,21 +1007,21 @@ mod tests {
     fn reconnect_ownership_distinguishes_absent_from_foreign_corrupt_unowned_and_orphan() {
         let root = make_temp_dir("reconnect-owner");
 
-        // Truly absent local instance -> Ok.
-        assert!(
-            inspect_reconnect_local_ownership(&root, "cm_absent01", PROD_SERVER, PROD_WS, "u_alice")
-                .is_ok()
+        // Truly absent local instance -> Absent.
+        assert_eq!(
+            inspect_reconnect_local_ownership(&root, "cm_absent01", PROD_SERVER, PROD_WS, "u_alice").unwrap(),
+            InspectReconnectOwnership::Absent
         );
 
-        // Matching owned record -> Ok; foreign owner -> Err.
+        // Matching owned legacy record (missing installSource) -> Owned { install_source: None }; foreign owner -> Err.
         write_cred(
             &root,
             "cm_alice001",
-            r#"{"schemaVersion":1,"credential":"cmk_secret_a","machineId":"cm_alice001","ownerUserId":"u_alice","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+            r#"{"schemaVersion":1,"credential":"cmk_secret_a","machineId":"cm_alice001","ownerUserId":"u_alice","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.114"}"#,
         );
-        assert!(
-            inspect_reconnect_local_ownership(&root, "cm_alice001", PROD_SERVER, PROD_WS, "u_alice")
-                .is_ok()
+        assert_eq!(
+            inspect_reconnect_local_ownership(&root, "cm_alice001", PROD_SERVER, PROD_WS, "u_alice").unwrap(),
+            InspectReconnectOwnership::Owned { install_source: None }
         );
         assert!(
             inspect_reconnect_local_ownership(&root, "cm_alice001", PROD_SERVER, PROD_WS, "u_bob")
@@ -1136,6 +1251,70 @@ mod tests {
         }
         write_cred(&root, "cm_corrupt04", "not-json");
         assert!(matches!(discover_local_daemons_in(Some(&root), PROD_SERVER, PROD_WS, false), LocalDaemonDiscoveryOutcome::Unknown { .. }));
+
+        // Launch lock writes RFC3339 startedAt + ownerToken, verifies ownerToken on Drop,
+        // and serializes eviction via daemon.launch.evict.lock (failing closed on symlinks).
+        let lock_dir = root.join("daemons/cm_locktest1");
+        std::fs::create_dir_all(&lock_dir).unwrap();
+        let mut dead_probe = |_: u32| ProcessLiveness::Dead;
+        let guard = try_acquire_cleanup_launch_lock_with(&lock_dir, "cm_locktest1", false, std::time::Duration::ZERO, &mut dead_probe)
+            .unwrap()
+            .unwrap();
+        let lock_file = lock_dir.join("daemon.launch.lock");
+        let parsed_lock: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&lock_file).unwrap()).unwrap();
+        let started_at = parsed_lock["startedAt"].as_str().unwrap();
+        assert!(started_at.ends_with('Z') && started_at.contains('T'));
+        assert_eq!(parsed_lock["ownerToken"].as_str().unwrap().len(), 32);
+
+        // Replacing lock file with a foreign ownerToken prevents Drop from deleting the foreign lock.
+        let foreign_json = r#"{"pid":12345,"machineId":"cm_locktest1","startedAt":"2026-01-01T00:00:00.000Z","ownerToken":"foreign-owner"}"#;
+        std::fs::write(&lock_file, foreign_json).unwrap();
+        drop(guard);
+        assert_eq!(std::fs::read_to_string(&lock_file).unwrap(), foreign_json);
+
+        // Contended daemon.launch.evict.lock prevents eviction cleanly.
+        let evict_path = lock_dir.join("daemon.launch.evict.lock");
+        let held_evict = std::fs::OpenOptions::new().create(true).read(true).write(true).open(&evict_path).unwrap();
+        held_evict.try_lock().unwrap();
+        assert!(
+            try_acquire_cleanup_launch_lock_with(&lock_dir, "cm_locktest1", false, std::time::Duration::ZERO, &mut dead_probe)
+                .unwrap()
+                .is_none()
+        );
+        assert!(lock_file.exists());
+        drop(held_evict);
+
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&evict_path);
+            let decoy = root.join("decoy.txt");
+            std::fs::write(&decoy, "keep").unwrap();
+            std::os::unix::fs::symlink(&decoy, &evict_path).unwrap();
+            let err = try_acquire_cleanup_launch_lock_with(&lock_dir, "cm_locktest1", false, std::time::Duration::ZERO, &mut dead_probe)
+                .err()
+                .expect("symlinked daemon.launch.evict.lock must fail closed");
+            assert!(err.contains("symlink_rejected"), "unexpected err: {err}");
+            let _ = std::fs::remove_file(&evict_path);
+        }
+
+        // End-to-end cleanup after stale-lock eviction removes daemon.launch.evict.lock and deletes machine_dir cleanly.
+        let (server_url, ws_url) = ("https://alook.ai", "wss://alook.ai/api/ws/community-daemon");
+        let stale_id = "cm_stalecln";
+        let stale_dir = root.join("daemons").join(stale_id);
+        std::fs::create_dir_all(&stale_dir).unwrap();
+        std::fs::write(
+            root.join("daemons").join(format!("{stale_id}.credential.json")),
+            format!(r#"{{"schemaVersion":1,"credential":"cmk_x","machineId":"{stale_id}","ownerUserId":"u_alice","serverUrl":"{server_url}","wsUrl":"{ws_url}","installSource":"external"}}"#),
+        ).unwrap();
+        std::fs::write(stale_dir.join("daemon.launch.lock"), r#"{"pid":99999999,"machineId":"cm_stalecln","startedAt":"2026-01-01T00:00:00.000Z"}"#).unwrap();
+        let (stale_outcome, stale_source) = cleanup_deleted_local_machine_impl(
+            &root, stale_id, "u_alice", server_url, ws_url, std::time::Duration::ZERO,
+            |_| ProcessLiveness::Dead, remove_regular_file_checked,
+        ).unwrap();
+        assert_eq!(stale_outcome, DeletedLocalMachineCleanupOutcome::Cleaned);
+        assert_eq!(stale_source.as_deref(), Some("external"));
+        assert!(!stale_dir.exists(), "machine_dir must be removed cleanly after evicting stale lock");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

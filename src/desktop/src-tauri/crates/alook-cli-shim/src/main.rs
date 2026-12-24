@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -26,8 +27,7 @@ struct ManagedCurrentPointer {
     node_version: Option<String>,
     current_slot: String,
     previous_slot: Option<String>,
-    #[serde(default)]
-    min_security_version: Option<String>,
+    min_security_version: String,
 }
 
 fn parse_semver(raw: &str) -> Option<(u64, u64, u64, Vec<String>)> {
@@ -92,13 +92,11 @@ fn compare_semver(a: &str, b: &str) -> Option<Ordering> {
     }
 }
 
-fn slot_meets_security_floor(slot_id: &str, min_security_version: Option<&str>) -> bool {
-    let Some(floor) = min_security_version
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    else {
-        return true;
-    };
+fn slot_meets_security_floor(slot_id: &str, min_security_version: &str) -> bool {
+    let floor = min_security_version.trim();
+    if floor.is_empty() {
+        return false;
+    }
     matches!(
         compare_semver(slot_id, floor),
         Some(Ordering::Greater | Ordering::Equal)
@@ -190,14 +188,37 @@ fn read_current_pointer(managed_root: &Path) -> Result<ManagedCurrentPointer, St
             pointer_path.display()
         ));
     }
-    let raw = std::fs::read_to_string(&pointer_path)
+    let file = std::fs::File::open(&pointer_path)
+        .map_err(|err| format!("failed opening {}: {err}", pointer_path.display()))?;
+    let mut raw = String::new();
+    file.take(MAX_CURRENT_JSON_BYTES + 1)
+        .read_to_string(&mut raw)
         .map_err(|err| format!("failed reading {}: {err}", pointer_path.display()))?;
+    if (raw.len() as u64) > MAX_CURRENT_JSON_BYTES {
+        return Err(format!(
+            "managed pointer file exceeds size limit: {}",
+            pointer_path.display()
+        ));
+    }
     let pointer: ManagedCurrentPointer = serde_json::from_str(&raw)
         .map_err(|err| format!("invalid JSON in {}: {err}", pointer_path.display()))?;
     if pointer.schema_version != 1 {
         return Err(format!(
             "unsupported managed pointer schemaVersion: {}",
             pointer.schema_version
+        ));
+    }
+    if parse_semver(&pointer.current_slot).is_none() {
+        return Err(format!(
+            "invalid currentSlot semver in {}: {}",
+            pointer_path.display(),
+            pointer.current_slot
+        ));
+    }
+    if parse_semver(&pointer.min_security_version).is_none() {
+        return Err(format!(
+            "invalid or missing minSecurityVersion in {}",
+            pointer_path.display()
         ));
     }
     Ok(pointer)
@@ -256,14 +277,13 @@ fn resolve_launch_target(managed_root: &Path, is_windows: bool) -> Result<Launch
         .ok_or_else(|| "current.json is missing nodeVersion".to_string())?;
     let node_bin = node_binary_path(managed_root, node_version, is_windows)?;
 
-    let min_sec = pointer.min_security_version.as_deref();
+    let min_sec = pointer.min_security_version.as_str();
     let current_res = if slot_meets_security_floor(&pointer.current_slot, min_sec) {
         slot_entry_path(managed_root, &pointer.current_slot)
     } else {
         Err(format!(
-            "current slot {} is below minSecurityVersion {}",
-            pointer.current_slot,
-            min_sec.unwrap_or_default()
+            "current slot {} is below minSecurityVersion {min_sec}",
+            pointer.current_slot
         ))
     };
 
@@ -278,8 +298,7 @@ fn resolve_launch_target(managed_root: &Path, is_windows: bool) -> Result<Launch
             {
                 if !slot_meets_security_floor(prev, min_sec) {
                     return Err(format!(
-                        "current slot unavailable ({primary_err}); previous slot {prev} is below minSecurityVersion {}",
-                        min_sec.unwrap_or_default()
+                        "current slot unavailable ({primary_err}); previous slot {prev} is below minSecurityVersion {min_sec}"
                     ));
                 }
                 let entry = slot_entry_path(managed_root, prev).map_err(|prev_err| {
@@ -495,7 +514,7 @@ mod tests {
 
         std::fs::write(
             root.join("current.json"),
-            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.114","previousSlot":"0.1.113"}"#,
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.114","previousSlot":"0.1.113","minSecurityVersion":"0.1.113"}"#,
         )
         .unwrap();
 
@@ -579,7 +598,7 @@ mod tests {
         let root = make_temp_dir("traversal");
         std::fs::write(
             root.join("current.json"),
-            r#"{"schemaVersion":1,"nodeVersion":"../evil","currentSlot":"0.1.114"}"#,
+            r#"{"schemaVersion":1,"nodeVersion":"../evil","currentSlot":"0.1.114","minSecurityVersion":"0.1.114"}"#,
         )
         .unwrap();
         assert!(resolve_launch_target(&root, false).is_err());
@@ -589,7 +608,7 @@ mod tests {
         std::fs::write(&node_bin, b"node").unwrap();
         std::fs::write(
             root.join("current.json"),
-            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"../../etc"}"#,
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"../../etc","minSecurityVersion":"0.1.114"}"#,
         )
         .unwrap();
         assert!(resolve_launch_target(&root, false).is_err());
@@ -623,7 +642,7 @@ mod tests {
 
         std::fs::write(
             root.join("current.json"),
-            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.114"}"#,
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.114","minSecurityVersion":"0.1.114"}"#,
         )
         .unwrap();
 
@@ -682,6 +701,24 @@ mod tests {
         .unwrap();
         let resolved = resolve_launch_target(&root, false).unwrap();
         assert_eq!(resolved.slot_id, "0.1.116");
+
+        // Missing, empty, or malformed minSecurityVersion must fail closed.
+        for bad_ptr in [
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.116"}"#,
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.116","minSecurityVersion":""}"#,
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.116","minSecurityVersion":"not-semver"}"#,
+        ] {
+            std::fs::write(root.join("current.json"), bad_ptr).unwrap();
+            assert!(resolve_launch_target(&root, false).is_err(), "expected failure for {bad_ptr}");
+        }
+
+        // Oversized pointer rejected cleanly.
+        let oversized = format!(
+            r#"{{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.116","minSecurityVersion":"0.1.115","pad":"{}"}}"#,
+            "x".repeat((MAX_CURRENT_JSON_BYTES as usize) + 64)
+        );
+        std::fs::write(root.join("current.json"), oversized).unwrap();
+        assert!(resolve_launch_target(&root, false).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }

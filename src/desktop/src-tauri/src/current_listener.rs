@@ -28,6 +28,14 @@ impl<T> CurrentListener<T> {
         }
     }
 
+    #[cfg(any(desktop, test))]
+    pub(crate) fn current_clone(&self) -> Option<(u64, T)>
+    where
+        T: Clone,
+    {
+        self.current.as_ref().map(|(id, ch)| (*id, ch.clone()))
+    }
+
     pub(crate) fn retire(&mut self) {
         self.current = None;
     }
