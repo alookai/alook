@@ -958,13 +958,6 @@ export function ServerRailPending({ bottomInset }: { bottomInset?: number }) {
           className="size-10 shrink-0 rounded-[9px]"
         />
       )}
-      threads={(
-        <Skeleton
-          data-slot="community-threads-rail-pending"
-          className="size-10 shrink-0 rounded-lg"
-          style={{ borderRadius: "12px" }}
-        />
-      )}
       items={<ServerRailSkeleton />}
     />
   )

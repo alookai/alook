@@ -159,26 +159,6 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       tasks: [],
     },
   ],
-  workbenchGroups: [
-    {
-      projectKey: "proj-alook",
-      projectName: "alook",
-      threads: [
-        {
-          channelId: "wt-perf",
-          title: "Trim /c boot JS chunk budget under 47",
-          modelProvider: "codex-cli",
-          modelLabel: "gpt-5.4",
-        },
-        {
-          channelId: "wt-rail",
-          title: "Rail active sessions counter & heat tiers",
-          modelProvider: "claude",
-          modelLabel: "claude-opus-4-6",
-        },
-      ],
-    },
-  ],
 }
 
 function makeTierSnapshot(total: number): ActiveSessionsSnapshot {
@@ -187,7 +167,6 @@ function makeTierSnapshot(total: number): ActiveSessionsSnapshot {
       total: 0,
       tier: "warm",
       botGroups: [],
-      workbenchGroups: [],
     }
   }
   return {

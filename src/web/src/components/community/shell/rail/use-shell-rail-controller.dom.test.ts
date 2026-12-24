@@ -10,9 +10,7 @@ import { act, render as rtlRender } from "@/test/react-dom-harness"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import { finishAnalyticsTimer, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
-import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useShellRailController } from "./use-shell-rail-controller"
 
 const canonicalChannelFixture = (fields: Parameters<typeof channelResourceFixture>[0]) => canonicalChannelRow(channelResourceFixture(fields))
@@ -159,7 +157,6 @@ describe("useShellRailController", () => {
     mocks.lastMeLeaf.current = null
     mocks.communityDb.current = null
     localStorage.clear()
-    clearLastWorkThreadId()
   })
 
   it("commits cold server navigation synchronously without waiting for detail", async () => {
@@ -278,47 +275,12 @@ describe("useShellRailController", () => {
     expect(hook.queryClient.query).not.toHaveBeenCalled()
   })
 
-  it("exposes threadsHref and restores remembered thread on desktop while keeping /c/me/threads on mobile", async () => {
-    const desktop = await renderController({ projectedView: "threads", projectedActiveServerId: undefined })
-    expect(desktop.current.railProps.threadsHref).toBe("/c/me/threads")
-    expect(desktop.current.railProps.view).toBe("threads")
-    expect(desktop.current.railProps.servers.every((server) => !server.active)).toBe(true)
-
-    await act(async () => {
-      desktop.current.railProps.onThreads()
-    })
-    expect(desktop.pushed).toEqual(["/c/me/threads"])
-
-    desktop.pushed.length = 0
-    await act(async () => {
-      setLastWorkThreadId("ThreadB")
-    })
-    expect(desktop.current.railProps.threadsHref).toBe("/c/me/threads/ThreadB")
-
-    await act(async () => {
-      desktop.current.railProps.onHome()
-      desktop.current.railProps.onThreads()
-    })
-    expect(desktop.pushed).toEqual(["/c/me/bots", "/c/me/threads/ThreadB"])
-
-    for (const breakpoint of ["mobile", "unknown"] as const) {
-      const mobile = await renderController({ breakpoint })
-      expect(mobile.current.railProps.threadsHref).toBe("/c/me/threads")
-      await act(async () => {
-        mobile.current.railProps.onThreads()
-      })
-      expect(mobile.pushed).toEqual(["/c/me/threads"])
-    }
-
-    await act(async () => {
-      clearAccountLocalStorage("viewer")
-    })
-    expect(desktop.current.railProps.threadsHref).toBe("/c/me/threads")
-    desktop.pushed.length = 0
-    await act(async () => {
-      desktop.current.railProps.onThreads()
-    })
-    expect(desktop.pushed).toEqual(["/c/me/threads"])
+  it("omits Workbench rail props from live community railProps", async () => {
+    const hook = await renderController()
+    expect(hook.current.railProps).not.toHaveProperty("onThreads")
+    expect(hook.current.railProps).not.toHaveProperty("threadsHref")
+    expect(hook.current.railProps).not.toHaveProperty("workbenchUnreadCount")
+    expect(hook.current.railProps).not.toHaveProperty("workbenchNeedsInputCount")
   })
 
   it("restores the remembered server target directly on desktop", async () => {
@@ -510,7 +472,6 @@ describe("useShellRailController", () => {
 
     expect(hook.current.railProps.servers).toBe(initialRailProps.servers)
     expect(hook.current.railProps.onHome).toBe(initialRailProps.onHome)
-    expect(hook.current.railProps.onThreads).toBe(initialRailProps.onThreads)
     expect(hook.current.railProps.onServerNavigate).toBe(initialRailProps.onServerNavigate)
     expect(hook.current.railProps.onCreateServer).toBe(initialRailProps.onCreateServer)
     expect(hook.current.railProps.onLeaveServer).toBe(initialRailProps.onLeaveServer)
@@ -585,28 +546,6 @@ describe("useShellRailController", () => {
       expect(finishAnalyticsTimer("nav")).toBe(false)
       await act(async () => {
         hook.current.navigate("s2")
-      })
-      expect(finishAnalyticsTimer("nav")).toBe(false)
-
-      // Legacy Workbench rail redirect must not arm a dangling work-thread nav timer
-      setLastWorkThreadId("wt_1")
-      await act(async () => {
-        hook.current.railProps.onThreads()
-      })
-      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(false)
-
-      hook.navigation.publishedHref = "/c/me/threads/wt_1"
-      await hook.rerender()
-      await act(async () => {
-        hook.current.railProps.onThreads()
-      })
-      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(false)
-
-      clearLastWorkThreadId()
-      hook.navigation.publishedHref = "/c/channels/s1/c1"
-      await hook.rerender()
-      await act(async () => {
-        hook.current.railProps.onThreads()
       })
       expect(finishAnalyticsTimer("nav")).toBe(false)
     } finally {

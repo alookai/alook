@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityApplicationHref } from "@/hooks/community/use-community-application-location"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { communityServerId, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
+import { communityServerId } from "@/lib/community/navigation/community-route"
 import { createOwnerServerDeleteRouteToken } from "@/lib/community/channels/eject-server"
 import { ShellFrame } from "./shell-frame"
 
@@ -15,12 +15,7 @@ export function CommunityRouteFrame({ sidebar, children }: {
 }) {
   const frameHref = useCommunityApplicationHref()
   const serverId = communityServerId(frameHref)
-  const routePlan = resolveCommunityModulePlan(frameHref)
-  const view = serverId
-    ? "server"
-    : routePlan.route === "me-threads" || routePlan.route === "me-thread-detail"
-      ? "threads"
-      : "dm"
+  const view = serverId ? "server" : "dm"
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
   const ownerDeleteRouteScope = useMemo(() => serverId ? {

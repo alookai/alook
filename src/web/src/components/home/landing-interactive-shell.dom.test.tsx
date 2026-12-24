@@ -200,22 +200,15 @@ describe("interactive landing workspace", () => {
     expect(screen.getByText(DEMO_MESSAGES["demo-general"]![0]!.content!)).toBeVisible()
   })
 
-  it("renders the bottom-left dot-matrix active sessions counter and jumps to bots and Workbench threads", async () => {
+  it("renders the bottom-left dot-matrix active sessions counter and jumps to active bots", async () => {
     const user = setupUser()
     render(<LandingInteractiveShell />)
     const counter = screen.getByTestId("community-server-rail-active-sessions")
-    expect(counter).toHaveAttribute("aria-label", "4 running")
-    expect(counter).toHaveAttribute("data-heat-tier", "charged")
+    expect(counter).toHaveAttribute("aria-label", "3 running")
+    expect(counter).toHaveAttribute("data-heat-tier", "warm")
 
     await user.click(counter)
     expect(await screen.findByTestId("community-server-rail-active-sessions-popover")).toBeVisible()
-    const threadRow = await screen.findByTestId("community-server-rail-active-sessions-thread-demo-wt-qa")
-    await user.click(threadRow)
-    expect(screen.queryByTestId("community-server-rail-active-sessions-popover")).toBeNull()
-    expect(screen.getByTestId("work-threads-sidebar")).toBeVisible()
-    expect(screen.getByTestId("work-thread-header-title")).toHaveTextContent("Verify landing budget and mobile QA")
-
-    await user.click(counter)
     const botRow = await screen.findByTestId("community-server-rail-active-sessions-bot-row-demo-alli")
     await user.click(botRow)
     expect(screen.queryByTestId("community-server-rail-active-sessions-popover")).toBeNull()

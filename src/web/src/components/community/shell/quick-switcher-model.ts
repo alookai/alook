@@ -3,7 +3,7 @@ import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
 import { hasKnownProviderLogo } from "@/lib/community/bots/model-logo-provider"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
-import { workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
+import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { canonicalCommunityLeafPathname } from "@/lib/community/navigation/last-community-route"
 
 export type QuickSwitcherItemKind =
@@ -42,14 +42,6 @@ export type QuickSwitcherItem = {
 }
 
 export const HOME_ITEMS: readonly QuickSwitcherItem[] = [
-  {
-    id: "home:threads",
-    kind: "home",
-    label: "Workbench",
-    subtitle: "Work Threads",
-    href: workThreadsHref(),
-    keywords: "workbench work threads folders ideas coding sessions agents",
-  },
   { id: "home:friends", kind: "home", label: "Friends", href: "/c/me", keywords: "home contacts people" },
   { id: "home:machines", kind: "home", label: "Machines", href: "/c/me/machines", keywords: "home devices connectors hosts" },
   { id: "home:bots", kind: "home", label: "My Bots", href: "/c/me/bots", keywords: "home agents automation" },

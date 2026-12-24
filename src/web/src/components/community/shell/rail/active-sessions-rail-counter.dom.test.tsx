@@ -1,6 +1,6 @@
 import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { RUNNING_PRESETS, type BotCloneSummary, type OwnedBotRuntimeEntry, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
+import { RUNNING_PRESETS, type BotCloneSummary, type OwnedBotRuntimeEntry } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS } from "@/hooks/community/use-active-sessions"
@@ -9,11 +9,9 @@ import { communityKeys } from "@/lib/query-keys"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { createCommunityWsStore } from "@/stores/community/ws-store"
-import { resetWorkStreamStore, startOptimisticWorkLiveTurn } from "@/stores/community/work-stream"
 import {
   buildActiveSessionsSnapshot,
   formatActiveSessionsCount,
-  isCountableWorkThread,
   resolveActiveSessionsAscent,
   resolveActiveSessionsComboBand,
   resolveActiveSessionsHeatTier,
@@ -140,42 +138,6 @@ vi.mock("@/components/ui/popover", async (importOriginal) => {
   }
 })
 
-function makeProject(overrides: Partial<WorkProjectSummary> & { id: string; name: string }): WorkProjectSummary {
-  return {
-    machineId: "mach-1",
-    cwd: `/workspace/${overrides.name}`,
-    gitBranch: "main",
-    defaultRuntime: "claude",
-    defaultModel: null,
-    defaultEffort: null,
-    createdAt: "2026-12-14T08:00:00.000Z",
-    updatedAt: "2026-12-14T09:00:00.000Z",
-    ...overrides,
-  }
-}
-
-function makeThread(
-  overrides: Partial<WorkThreadSummary> & { channelId: string; title: string },
-): WorkThreadSummary {
-  return {
-    projectId: null,
-    machineId: "mach-1",
-    cwd: "/workspace/alook",
-    gitBranch: "main",
-    runtime: "claude",
-    model: "claude-sonnet-4-6",
-    effort: "medium",
-    status: "running",
-    activeTurnId: "turn-1",
-    lastError: null,
-    archivedAt: null,
-    lastMessageAt: "2026-12-15T12:40:00.000Z",
-    createdAt: "2026-12-15T12:00:00.000Z",
-    updatedAt: "2026-12-15T12:40:00.000Z",
-    ...overrides,
-  }
-}
-
 function makeTask(overrides: Partial<BotCloneSummary> & { id: string; purpose: string }): BotCloneSummary {
   return {
     status: "working",
@@ -187,7 +149,7 @@ function makeTask(overrides: Partial<BotCloneSummary> & { id: string; purpose: s
 }
 
 function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSessionsSnapshot {
-  const total = overrides.total ?? 4
+  const total = overrides.total ?? 3
   return {
     total,
     tier: overrides.tier ?? resolveActiveSessionsHeatTier(total),
@@ -200,18 +162,6 @@ function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSe
         tasks: [
           makeTask({ id: "task-1", purpose: "Build ServerRail active sessions counter" }),
           makeTask({ id: "task-2", purpose: "Audit dark mode popover rim contrast" }),
-        ],
-      },
-    ],
-    workbenchGroups: overrides.workbenchGroups ?? [
-      {
-        projectKey: "proj-alook",
-        projectName: "alook",
-        threads: [
-          {
-            channelId: "wt-1",
-            title: "Verify boot API budget guard",
-          },
         ],
       },
     ],
@@ -255,15 +205,7 @@ describe("active-sessions-model", () => {
     expect(formatActiveSessionsCount(100)).toBe("99+")
   })
 
-  it("isolates countable workbench threads via isCountableWorkThread", () => {
-    expect(isCountableWorkThread({ status: "running", archivedAt: null })).toBe(true)
-    expect(isCountableWorkThread({ status: "waiting_input", archivedAt: null })).toBe(false)
-    expect(isCountableWorkThread({ status: "idle", archivedAt: null })).toBe(false)
-    expect(isCountableWorkThread({ status: "failed", archivedAt: null })).toBe(false)
-    expect(isCountableWorkThread({ status: "running", archivedAt: "2026-12-15T00:00:00.000Z" })).toBe(false)
-  })
-
-  it("counts owned working bots (+1 main bot + working tasks) and running work threads exclusively from botRuntimeById, ignoring STATUS_UPDATE emojis and offline/inactive/non-owned bots", () => {
+  it("counts owned working bots (+1 main bot + working tasks) exclusively from botRuntimeById, ignoring STATUS_UPDATE emojis and offline/inactive/non-owned bots", () => {
     const ownedBots = [
       { id: "bot-owned-working", isActive: true },
       { id: "bot-owned-idle-with-task", isActive: true },
@@ -287,33 +229,21 @@ describe("active-sessions-model", () => {
       ["bot-owned-status-only", { botId: "bot-owned-status-only", machineId: "m-1", online: true, state: "idle", clones: [] }],
       ["bot-stranger", { botId: "bot-stranger", machineId: "m-2", online: true, state: "working", clones: [makeTask({ id: "t-stranger", purpose: "Should never count", status: "working" })] }],
     ])
-    const workProjects = [makeProject({ id: "p-alook", name: "alook" })]
-    const workThreads = [
-      makeThread({ channelId: "wt-run-1", title: "Rail counter", projectId: "p-alook", status: "running" }),
-      makeThread({ channelId: "wt-run-scratch", title: "Quick scratch script", projectId: null, status: "running", sessionPhase: "compacting" }),
-      makeThread({ channelId: "wt-wait", title: "Needs approval", projectId: "p-alook", status: "waiting_input" }),
-      makeThread({ channelId: "wt-idle", title: "Done thread", projectId: "p-alook", status: "idle" }),
-      makeThread({ channelId: "wt-arch", title: "Archived running", projectId: "p-alook", status: "running", archivedAt: "2026-12-15T10:00:00.000Z" }),
-    ]
 
     const snap = buildActiveSessionsSnapshot({
       ownedBots,
       profilesByUserId: profiles,
       botRuntimeById,
-      workProjects,
-      workThreads,
     })
 
-    // RC-3 main-bot +1 preserved: bot-owned-working (1 main + 1 working task = 2; idle t2 excluded from total) + bot-owned-idle-with-task (1) + 2 running work threads = 5
-    expect(snap.total).toBe(5)
-    expect(snap.tier).toBe("charged")
+    // RC-3 main-bot +1 preserved: bot-owned-working (1 main + 1 working task = 2; idle t2 excluded from total) + bot-owned-idle-with-task (1) = 3
+    expect(snap.total).toBe(3)
+    expect(snap.tier).toBe("warm")
     expect(snap.botGroups.map((g) => g.botId)).toEqual(["bot-owned-working", "bot-owned-idle-with-task"])
     expect(snap.botGroups[0]?.isWorking).toBe(true)
     expect(snap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["t1", "t2"])
     expect(snap.botGroups[1]?.isWorking).toBe(false)
     expect(snap.botGroups[1]?.tasks.map((t) => t.id)).toEqual(["t3"])
-    expect(snap.workbenchGroups.map((g) => g.projectName)).toEqual(["alook", "Ideas"])
-    expect(snap.workbenchGroups[1]?.threads[0]?.title).toBe("Quick scratch script")
   })
 
   it("excludes idle clones from total and hides at total === 0, while surfacing sorted working + idle clones and idle-clone-only bots when total > 0", () => {
@@ -327,8 +257,6 @@ describe("active-sessions-model", () => {
         state: "idle",
         clones: [makeTask({ id: "idle-only", purpose: "Standby watcher", status: "idle", workingSince: null })],
       }]]),
-      workProjects: [],
-      workThreads: [],
     })
     expect(idleOnlySnap.total).toBe(0)
     expect(idleOnlySnap.botGroups).toEqual([])
@@ -375,8 +303,6 @@ describe("active-sessions-model", () => {
           ],
         }],
       ]),
-      workProjects: [],
-      workThreads: [],
     })
 
     // Strictly running-only: Alli main (+1) + c-work-a (+1) + c-work-b (+1) = 3 (5 idle clones excluded)
@@ -399,8 +325,6 @@ describe("active-sessions-model", () => {
         state: "offline",
         clones: [makeTask({ id: "t-stale", purpose: "Stale task", status: "working" })],
       }]]),
-      workProjects: [],
-      workThreads: [],
     })
     expect(snap.total).toBe(0)
     expect(snap.botGroups).toEqual([])
@@ -427,7 +351,7 @@ describe("ActiveSessionsRailCounterView", () => {
   it("returns null when total is 0", () => {
     const { queryByTestId } = render(
       <ActiveSessionsRailCounterView
-        snapshot={makeSnapshot({ total: 0, botGroups: [], workbenchGroups: [] })}
+        snapshot={makeSnapshot({ total: 0, botGroups: [] })}
       />,
     )
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
@@ -505,7 +429,7 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(14)
   })
 
-  it("opens on desktop hover, mirrors DM & Workbench collapsible groups without a header, omits clone wording, and has zero links", async () => {
+  it("opens on desktop hover, renders collapsible Bot task groups without a header, omits clone wording, and has zero links", async () => {
     const snap = makeSnapshot()
     const { getByTestId, queryByTestId } = render(
       <ActiveSessionsRailCounterView snapshot={snap} />,
@@ -525,16 +449,12 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(popover).toHaveTextContent("Alli")
     expect(popover).toHaveTextContent("2 tasks")
     expect(popover).toHaveTextContent("Build ServerRail active sessions counter")
-    expect(popover).toHaveTextContent("Workbench")
-    expect(popover).toHaveTextContent("alook")
-    expect(popover).toHaveTextContent("Verify boot API budget guard")
-    expect(popover.querySelector('[data-slot="active-sessions-thread-phase"]')).toBeNull()
+    expect(popover).not.toHaveTextContent("Workbench")
     expect(popover.textContent?.toLowerCase()).not.toContain("clone")
     expect(popover.textContent?.toLowerCase()).not.toContain("agent")
     expect(popover.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
     expect(popover.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("2 tasks")
     expect(popover.querySelector('[data-slot="dm-bot-tasks-folder"]')).not.toBeNull()
-    expect(popover.querySelector('[data-slot="work-running-bars"]')).not.toBeNull()
     expect(popover.querySelectorAll("a")).toHaveLength(0)
 
     // Collapse & re-expand Bot parallel tasks folder with isolated id / aria-controls / data-testid
@@ -558,18 +478,6 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(botToggle).toHaveAttribute("aria-controls", expectedFolderId)
     expect(popover.querySelector('[data-slot="dm-bot-tasks-folder"]')).not.toBeNull()
 
-    // Collapse & re-expand Workbench project group (collapsed shows running bars + count)
-    const projectToggle = popover.querySelector('[data-slot="active-sessions-project-toggle"]')!
-    expect(projectToggle).toHaveAttribute("aria-expanded", "true")
-    expect(popover.querySelector('[data-slot="active-sessions-project-collapsed-running"]')).toBeNull()
-    fireEvent.click(projectToggle)
-    expect(projectToggle).toHaveAttribute("aria-expanded", "false")
-    expect(queryByTestId(tid.serverRailActiveSessionsThreadRow("wt-1"))).toBeNull()
-    expect(popover.querySelector('[data-slot="active-sessions-project-collapsed-running"]')).toHaveTextContent("1")
-    fireEvent.click(projectToggle)
-    expect(projectToggle).toHaveAttribute("aria-expanded", "true")
-    expect(queryByTestId(tid.serverRailActiveSessionsThreadRow("wt-1"))).not.toBeNull()
-
     vi.useFakeTimers()
     fireEvent.pointerLeave(trigger.parentElement!)
     act(() => { vi.advanceTimersByTime(60) })
@@ -587,9 +495,8 @@ describe("ActiveSessionsRailCounterView", () => {
 
   it("pins as a non-modal persistent desktop floating panel (cancels hover-click close, ignores outside-press/focus-out/Escape, closes only via × or second trigger click)", async () => {
     const onOpenBot = vi.fn()
-    const onOpenThread = vi.fn()
     const { getByTestId, queryByTestId } = render(
-      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />,
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} />,
     )
 
     expect(mocks.popoverModal).toBe(false)
@@ -632,15 +539,9 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(onOpenBot).not.toHaveBeenCalled()
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
 
-    // Clicking Bot row & Workbench Thread row fire callbacks and auto-close the pinned desktop panel
+    // Clicking Bot row fires callback and auto-closes the pinned desktop panel
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-alli")))
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
-
-    fireEvent.click(trigger)
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
-    fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-1")))
-    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
     // Compact × button closes pinned panel
@@ -769,9 +670,8 @@ describe("ActiveSessionsRailCounterView", () => {
     mocks.isMobile = true
     mocks.hoverCapable = false
     const onOpenBot = vi.fn()
-    const onOpenThread = vi.fn()
     const { getByTestId, queryByTestId } = render(
-      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />,
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} />,
     )
 
     const trigger = getByTestId(tid.serverRailActiveSessions)
@@ -800,12 +700,6 @@ describe("ActiveSessionsRailCounterView", () => {
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-alli")))
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
-
-    // Mobile auto-closes on Thread row click
-    fireEvent.click(trigger)
-    fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-1")))
-    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
   })
 
   it("swallows mobile outside touch and pointer press-to-click sequences like Inbox while preserving trigger toggle, inner navigation, and subsequent outside taps", async () => {
@@ -814,11 +708,10 @@ describe("ActiveSessionsRailCounterView", () => {
     mocks.hoverCapable = false
     const onOutsideClick = vi.fn()
     const onOpenBot = vi.fn()
-    const onOpenThread = vi.fn()
     const { getByRole, getByTestId } = render(
       <div>
         <button type="button" onClick={onOutsideClick}>External channel</button>
-        <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
+        <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} />
       </div>,
     )
 
@@ -887,19 +780,11 @@ describe("ActiveSessionsRailCounterView", () => {
       expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
     })
 
-    // 4. Tapping Bot row and Workbench Thread row inside the popover still navigates and closes cleanly
+    // 4. Tapping Bot row inside the popover still navigates and closes cleanly
     fireEvent.click(trigger)
     const botRow = await screen.findByTestId(tid.serverRailActiveSessionsBotRow("bot-alli"))
     fireEvent.click(botRow)
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
-    await waitFor(() => {
-      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
-    })
-
-    fireEvent.click(trigger)
-    const threadRow = await screen.findByTestId(tid.serverRailActiveSessionsThreadRow("wt-1"))
-    fireEvent.click(threadRow)
-    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
     await waitFor(() => {
       expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
     })
@@ -971,45 +856,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    resetWorkStreamStore()
     vi.restoreAllMocks()
-  })
-
-  it("reconciles stale cloud idle workThreads responses without clobbering local-bridge running turns", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: 0 } },
-    })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [])
-    startOptimisticWorkLiveTurn("wt-local", "turn-local", {
-      sessionPhase: "running",
-      localPendingSync: true,
-    })
-    mocks.apiFetchSpy.mockResolvedValue({
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [
-        makeThread({
-          channelId: "wt-local",
-          title: "Local bridge turn",
-          projectId: "p1",
-          status: "idle",
-          activeTurnId: null,
-        }),
-      ],
-    })
-
-    const { getByTestId } = render(
-      <QueryClientProvider client={client}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={true} />
-      </QueryClientProvider>,
-    )
-
-    await waitFor(() => {
-      expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
-    })
-    const cached = client.getQueryData<{ threads: WorkThreadSummary[] }>(communityKeys.workThreads())
-    expect(cached?.threads[0]?.status).toBe("running")
-    expect(cached?.threads[0]?.activeTurnId).toBe("turn-local")
   })
 
   it("suppresses partial cold-boot count until bot.runtime_snapshot arrives, reveals exact total with 0 /api/work/threads boot fetches, and preserves count across transient WS disconnect", async () => {
@@ -1023,26 +870,19 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] }])
 
     const { queryByTestId, getByTestId } = render(
-      <QueryClientProvider client={client}><ActiveSessionsRailCounter isWorkThreadsRoute={false} /></QueryClientProvider>,
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
     )
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
-    // Atomic snapshot arrives: +1 main + 1 clone + 1 running work thread = 3 with 0 /api/work/threads fetches
+    // Atomic snapshot arrives: +1 main + 1 clone = 2 with 0 /api/work/threads fetches (work threads ignored)
     await act(async () => {
       mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot(
         [{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [makeTask({ id: "c-live", purpose: "Live clone update", status: "working" })] }],
         [{ channelId: "wt-1", title: "Running thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: "2026-12-18T01:00:00.000Z" }],
       )
     })
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
-    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
-
-    // Live work_thread update updates counter immediately on empty query cache
-    await act(async () => {
-      mocks.registry!.runtime.ws.actions.upsertActiveWorkThread({ channelId: "wt-2", title: "Second running thread", projectId: null, projectName: null, updatedAt: "2026-12-18T01:01:00.000Z", lastMessageAt: "2026-12-18T01:01:00.000Z" })
-    })
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
     // Transient WS disconnect preserves last-known count; reconnect snapshot replaces cleanly
@@ -1050,54 +890,23 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       mocks.registry!.runtime.ws.actions.markAccessConnected()
       mocks.registry!.runtime.ws.actions.markAccessDisconnected()
     })
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
     await act(async () => {
       mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] }], [])
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
   })
 
-  it("keeps WS activeWorkThreadsById authoritative across partial cold patchWorkThreadCacheSafe and stale workThreadsQuery.data", async () => {
-    const { patchWorkThreadCacheSafe } = await import("@/lib/community/ws/work-events")
-    const { createCommunityDbRegistry, registerCommunityDbRegistry } = await import("@/lib/community-db/collections")
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    const registry = createCommunityDbRegistry(client, "u-owner")
-    mocks.registry = registry
-    registerCommunityDbRegistry(registry)
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
-      { channelId: "wt-1", title: "Run 1", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
-      { channelId: "wt-2", title: "Run 2", projectId: null, projectName: null, updatedAt: "2026-12-18T01:00:01.000Z", lastMessageAt: null },
-    ], "2026-12-18T01:00:02.000Z")
-
-    const { getByTestId, queryByTestId } = render(
-      <QueryClientProvider client={client}><ActiveSessionsRailCounter isWorkThreadsRoute={false} /></QueryClientProvider>,
-    )
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
-
-    // Scenario A: cold partial patchWorkThreadCacheSafe writes [wt-3] into query cache — must NOT mask wt-1/wt-2 from WS snapshot
-    await act(async () => {
-      patchWorkThreadCacheSafe(client, makeThread({ channelId: "wt-3", title: "Run 3", status: "running", updatedAt: "2026-12-18T01:00:03.000Z" }))
-    })
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
-
-    // Scenario B: authoritative <45s snapshot clears runningWorkThreads even while stale workThreadsQuery.data still holds wt-3 running
-    await act(async () => {
-      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [], "2026-12-18T01:05:00.000Z")
-    })
-    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
-  })
-
   it("reveals settled fallback count after 1500ms timeout when WS bot.runtime_snapshot is slow or offline", () => {
     vi.useFakeTimers()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    client.setQueryData(communityKeys.workThreads(), {
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [makeThread({ channelId: "wt-fallback", title: "Fallback thread", projectId: "p1", status: "running" })],
+    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+      bots: [{ id: "bot-fallback", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
     })
+    mocks.profiles.set("bot-fallback", { id: "bot-fallback", name: "Alli", presence: "online" })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot-fallback", machineId: "m1", online: true, state: "working", clones: [] }])
     const { queryByTestId, getByTestId } = render(
-      <QueryClientProvider client={client}><ActiveSessionsRailCounter isWorkThreadsRoute={false} /></QueryClientProvider>,
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
     )
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
     act(() => { vi.advanceTimersByTime(ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS - 100) })
@@ -1142,7 +951,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
   })
 
-  it("navigates to cached or created Bot DM and Workbench thread when live popover rows are clicked", async () => {
+  it("navigates to cached or created Bot DM when live popover rows are clicked", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     })
@@ -1153,21 +962,17 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       ],
     })
     mocks.cachedDmIds.set("bot-cached", "dm-cached-1")
-    client.setQueryData(communityKeys.workThreads(), {
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [makeThread({ channelId: "wt-live-1", title: "Jump target thread", projectId: "p1", status: "running" })],
-    })
     mocks.profiles.set("bot-cached", { id: "bot-cached", name: "Alli", presence: "online" })
     mocks.profiles.set("bot-new", { id: "bot-new", name: "Claudette", presence: "online" })
     mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
       { botId: "bot-cached", machineId: "m1", online: true, state: "working", clones: [] },
       { botId: "bot-new", machineId: "m1", online: true, state: "working", clones: [] },
-    ], [{ channelId: "wt-live-1", title: "Jump target thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null }])
+    ], [])
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-created-2" } })
 
     const { getByTestId } = render(
       <QueryClientProvider client={client}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+        <ActiveSessionsRailCounter />
       </QueryClientProvider>,
     )
 
@@ -1191,18 +996,9 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       expect(mocks.createDm).toHaveBeenCalledExactlyOnceWith({ userId: "bot-new" })
       expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-created-2")
     })
-
-    // Reopen popover, then click Workbench thread row
-    fireEvent.click(getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-live-1"))).toBeInTheDocument()
-    })
-    fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-live-1")))
-    expect(mocks.setCurrentChannelId).toHaveBeenCalledWith(null)
-    expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/wt-live-1")
   })
 
-  it("resolves line-2 bot, parallel task, and Workbench Agent Runtime icons + compact model names, aligns right-edge toggle/count axis, and unifies DmSidebarBotTasksFolder", async () => {
+  it("resolves line-2 bot and parallel task runtime icons + compact model names, aligns right-edge toggle axis, and unifies DmSidebarBotTasksFolder", async () => {
     const { DmSidebarBotTasksFolder } = await import("@/components/community/channels/dm/dm-sidebar-bot-tasks")
     const observed = {
       agentId: "bot-observed",
@@ -1240,12 +1036,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         ["bot-preview", { botId: "bot-preview", machineId: "m1", online: true, state: "working", clones: [] }],
         ["bot-unknown", { botId: "bot-unknown", machineId: "m1", online: true, state: "working", clones: [] }],
       ]),
-      workProjects: [makeProject({ id: "p1", name: "alook" })],
-      workThreads: [
-        makeThread({ channelId: "wt-codex", title: "Thread Codex", projectId: "p1", status: "running", runtime: "codex-cli", model: "gpt-5.4" }),
-        makeThread({ channelId: "wt-agy", title: "Thread Agy", projectId: "p1", status: "running", runtime: "agy", model: "Gemini Neon (High)" }),
-        makeThread({ channelId: "wt-unknown", title: "Thread Unknown", projectId: "p1", status: "running", runtime: "unknown-runtime", model: null }),
-      ],
     })
 
     const byBotId = new Map(snap.botGroups.map((g) => [g.botId, g]))
@@ -1253,11 +1043,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(byBotId.get("bot-stale")).toMatchObject({ modelProvider: "codex-cli", modelLabel: "gpt-5.4" })
     expect(byBotId.get("bot-preview")).toMatchObject({ modelProvider: "cursor", modelLabel: "Cursor" })
     expect(byBotId.get("bot-unknown")).toMatchObject({ modelProvider: null, modelLabel: "unknown-runtime" })
-    expect(snap.workbenchGroups[0]?.threads).toEqual([
-      { channelId: "wt-agy", title: "Thread Agy", modelProvider: "agy", modelLabel: "Gemini Neon (High)" },
-      { channelId: "wt-codex", title: "Thread Codex", modelProvider: "codex-cli", modelLabel: "gpt-5.4" },
-      { channelId: "wt-unknown", title: "Thread Unknown", modelProvider: null, modelLabel: "unknown-runtime" },
-    ])
 
     const onOpenBot = vi.fn()
     const { getByTestId, unmount } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen onOpenBot={onOpenBot} />)
@@ -1321,20 +1106,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(fallbackTaskRow.querySelector('[data-slot="dm-bot-task-model-label"]')).toHaveTextContent("Gemini Neon (High)")
     expect(fallbackTaskRow.querySelector('[data-slot="dm-bot-task-meta"]')).toHaveAttribute("title", "Gemini Neon (High)")
 
-    // Workbench threads render line-2 Agent Runtime logos + compact model labels with full raw title on button
-    const codexThreadRow = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-codex"))
-    expect(codexThreadRow).toHaveAttribute("title", "gpt-5.4")
-    expect(codexThreadRow.querySelector('[data-slot="active-sessions-thread-meta"] [data-slot="active-sessions-model-icon"]')).toHaveAttribute("data-provider", "codex-cli")
-    expect(codexThreadRow.querySelector('[data-slot="active-sessions-thread-model"]')).toHaveTextContent("gpt-5.4")
-    const agyThreadRow = getByTestId(tid.serverRailActiveSessionsThreadRow("wt-agy"))
-    expect(agyThreadRow.querySelector('[data-slot="active-sessions-thread-meta"] [data-slot="active-sessions-model-icon"]')).toHaveAttribute("data-provider", "agy")
-    expect(agyThreadRow.querySelector('[data-slot="active-sessions-thread-model"]')).toHaveTextContent("Gemini Neon (High)")
-    expect(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-unknown")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
-
-    const projectCount = popover.querySelector('[data-slot="active-sessions-project-count"]')
-    expect(projectCount?.className).toContain("w-7")
-    expect(projectCount?.className).toContain("sm:w-6")
-
     // Clicking the overlay button navigates to Bot DM
     fireEvent.click(botRowBtn)
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-observed")
@@ -1377,8 +1148,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           ],
         }],
       ]),
-      workProjects: [],
-      workThreads: [],
     })
 
     const { getByTestId } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
@@ -1446,8 +1215,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           ],
         }],
       ]),
-      workProjects: [],
-      workThreads: [],
     })
 
     const onOpenBot = vi.fn()
@@ -1480,127 +1247,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-maia-idle")).querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-maia")))
     expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-maia")
-  })
-
-  it("keeps 0 /api/work/threads cold-boot requests while closed, hydrates Workbench model icons lazily on live open, and skips fetch when already cached", async () => {
-    const coldClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    coldClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
-      { channelId: "wt-cold", title: "Cold boot thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
-    ])
-    mocks.apiFetchSpy.mockResolvedValueOnce({
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [makeThread({ channelId: "wt-cold", title: "Cold boot thread", projectId: "p1", status: "running", runtime: "codex-app", model: "gpt-5.4" })],
-    })
-
-    const cold = render(
-      <QueryClientProvider client={coldClient}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
-      </QueryClientProvider>,
-    )
-    expect(cold.getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
-    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
-
-    fireEvent.click(cold.getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
-      expect(mocks.apiFetchSpy).toHaveBeenCalledWith("/api/work/threads?includeArchived=1", expect.anything())
-      expect(
-        cold.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-cold")).querySelector('[data-slot="active-sessions-model-icon"]'),
-      ).toHaveAttribute("data-provider", "codex-app")
-    })
-    cold.unmount()
-
-    mocks.apiFetchSpy.mockClear()
-    const warmClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    warmClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    warmClient.setQueryData(communityKeys.workThreads(), {
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [makeThread({ channelId: "wt-warm", title: "Warm cached thread", projectId: "p1", status: "running", runtime: "claude", model: "claude-opus-4-6" })],
-    })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
-      { channelId: "wt-warm", title: "Warm cached thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
-    ])
-
-    const warm = render(
-      <QueryClientProvider client={warmClient}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
-      </QueryClientProvider>,
-    )
-    fireEvent.click(warm.getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(
-        warm.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-warm")).querySelector('[data-slot="active-sessions-model-icon"]'),
-      ).toHaveAttribute("data-provider", "claude")
-    })
-    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
-  })
-
-  it("does not refetch on close/reopen when a running Workbench thread has an unrecognized runtime already cached or when backfill fails within cooldown", async () => {
-    const unknownClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 0 } } })
-    unknownClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
-      { channelId: "wt-custom", title: "Custom runtime thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
-    ])
-    mocks.apiFetchSpy.mockResolvedValue({
-      projects: [makeProject({ id: "p1", name: "alook" })],
-      threads: [makeThread({ channelId: "wt-custom", title: "Custom runtime thread", projectId: "p1", status: "running", runtime: "custom-agent", model: null })],
-    })
-
-    const unknownView = render(
-      <QueryClientProvider client={unknownClient}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
-      </QueryClientProvider>,
-    )
-    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
-      expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom"))).toBeInTheDocument()
-    })
-    expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom")).querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
-
-    // Close and reopen: thread is now in communityKeys.workThreads() cache, so 0 extra fetches even when modelProvider is null
-    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessionsClose))
-    await waitFor(() => {
-      expect(unknownView.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
-    })
-    fireEvent.click(unknownView.getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(unknownView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-custom"))).toBeInTheDocument()
-    })
-    expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
-    unknownView.unmount()
-
-    // Error cooldown & retry: false — a failed backfill does not retry or storm on subsequent close/reopen
-    mocks.apiFetchSpy.mockReset()
-    mocks.apiFetchSpy.mockRejectedValue(new Error("503 unavailable"))
-    const errorClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
-    errorClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots: [] })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([], [
-      { channelId: "wt-err", title: "Offline backfill thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
-    ])
-
-    const errView = render(
-      <QueryClientProvider client={errorClient}>
-        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
-      </QueryClientProvider>,
-    )
-    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
-      expect(errorClient.getQueryState(communityKeys.workThreads())?.status).toBe("error")
-    })
-    expect(errView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-err"))).toBeInTheDocument()
-
-    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessionsClose))
-    await waitFor(() => {
-      expect(errView.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
-    })
-    fireEvent.click(errView.getByTestId(tid.serverRailActiveSessions))
-    await waitFor(() => {
-      expect(errView.getByTestId(tid.serverRailActiveSessionsThreadRow("wt-err"))).toBeInTheDocument()
-    })
-    expect(mocks.apiFetchSpy).toHaveBeenCalledTimes(1)
   })
 
   it("omits outer avatar working ring, renders line-2 spinner vs Home status icon alongside online dot, tightens expanded rows, and marks cross-model tasks cleanly in Option B well", async () => {
@@ -1654,8 +1300,6 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           clones: [],
         }],
       ]),
-      workProjects: [],
-      workThreads: [],
     })
 
     const { getByTestId } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)

@@ -156,7 +156,6 @@ const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
   total: 2,
   tier: "charged",
   botGroups: [{ botId: "b1", name: "Alli", avatar: null, isWorking: true, tasks: [] }],
-  workbenchGroups: [],
 }
 
 function makeWrapper(client: QueryClient, registry: ReturnType<typeof createCommunityDbRegistry>) {

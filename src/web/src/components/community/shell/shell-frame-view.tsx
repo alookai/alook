@@ -18,7 +18,7 @@ import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
-import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/navigation/community-route"
+import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { ServerRail } from "./rail/server-rail"
 import { useCommunityRailHrefs } from "./rail/use-community-rail-hrefs"
 import { RailLowerMenu, RailStatusDock } from "./rail/rail-status-dock"
@@ -158,14 +158,13 @@ function resolveMainSurfaceOrderIndex(
 
 export function resolveSidebarRailOrderIndex(
   targetSidebar: ReturnType<typeof resolveCommunityModulePlan>["sidebar"],
-  isThreadsSidebar: boolean,
   servers: readonly { id: string }[] | undefined,
 ): number {
   if (targetSidebar.kind === "server") {
     const index = servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1
-    return index >= 0 ? index + 2 : -1
+    return index >= 0 ? index + 1 : -1
   }
-  return isThreadsSidebar ? 1 : 0
+  return 0
 }
 
 type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
@@ -215,15 +214,11 @@ export function ShellFrameView({
   const targetSidebar = modulePlan.sidebar
   const sidebarMotionRef = useRef<HTMLDivElement>(null)
   const mainMotionRef = useRef<HTMLDivElement>(null)
-  const isThreadsSidebar = modulePlan.route === "me-threads" || modulePlan.route === "me-thread-detail"
   const sidebarSurfaceKey = targetSidebar.kind === "server"
     ? `server:${targetSidebar.serverId}`
-    : isThreadsSidebar
-      ? "threads"
-      : "home"
+    : "home"
   const sidebarRailOrderIndex = resolveSidebarRailOrderIndex(
     targetSidebar,
-    isThreadsSidebar,
     rail.railProps.servers,
   )
   const communityDb = useOptionalCommunityDbRegistry()
@@ -388,11 +383,10 @@ export function ShellFrameView({
       <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
     )
     const isMeDetail = mainKind !== "dm-route" && surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
-    const meDetailParentPath = modulePlan.route === "me-thread-detail" ? workThreadsHref() : "/c/me"
     return isMeDetail
-      ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath} desktopPassthrough>{content}</MobilePage>
+      ? <MobilePage key="me-detail" parentPath="/c/me" desktopPassthrough>{content}</MobilePage>
       : content
-  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, profile.currentUser.id, routeCommitted, surface])
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>
@@ -407,13 +401,12 @@ export function ShellFrameView({
         />
       ) : null}
       <GentleRemindersRailAlert onNavigate={rail.onOpenHref} />
-      <RailStatusDock isWorkThreadsRoute={isThreadsSidebar} />
+      <RailStatusDock />
     </>
   ), [
     daemonUpdate.update,
     daemonUpdateMachines,
     daemonUpdateOpen,
-    isThreadsSidebar,
     onRailDaemonUpdateOpenChange,
     onRequestDaemonUpdate,
     rail.onOpenHref,
@@ -428,7 +421,6 @@ export function ShellFrameView({
         <FocusedTabSubscriptions
           key={profile.currentUser.id}
           serverId={activeServerId}
-          isThreadsRoute={isThreadsSidebar}
           routeCommitted={routeCommitted}
           accountId={profile.currentUser.id}
         />
@@ -534,7 +526,6 @@ const ShellServerRail = memo(function ShellServerRail({
     <ServerRail
       {...railProps}
       homeHref={hasServers ? liveHrefs.homeHref : railProps.homeHref}
-      threadsHref={hasServers ? liveHrefs.threadsHref : railProps.threadsHref}
       serverHrefs={hasServers ? liveHrefs.serverHrefs : railProps.serverHrefs}
       bottomInset={bottomInset}
       footer={footer}

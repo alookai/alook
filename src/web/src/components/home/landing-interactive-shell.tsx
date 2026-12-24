@@ -179,8 +179,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
 
   const activeSessionsSnapshot = useMemo(() => buildActiveSessionsSnapshot({
     ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES,
-    workProjects: DEMO_WORK_PROJECTS, workThreads: displayWorkThreads,
-  }), [displayWorkThreads])
+  }), [])
 
   const channelUnreadCount = Object.values(unread).filter((count) => count > 0).length
   const workbenchNeedsInputCount = displayWorkThreads.filter((wt) => !wt.archivedAt && wt.status === "waiting_input").length
@@ -382,7 +381,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]}
       view={isWorkbench ? "threads" : homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
       workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={userBarClearancePx}
-      footer={<ActiveSessionsRailCounterView snapshot={activeSessionsSnapshot} onOpenBot={messagePerson} onOpenThread={openWorkThread} />}
+      footer={<ActiveSessionsRailCounterView snapshot={activeSessionsSnapshot} onOpenBot={messagePerson} />}
       onHome={() => { showHome("friends"); setSurface("list") }} onThreads={openWorkbench} onServerNavigate={pickServer} />}
     sidebar={sidebar}
     main={<div className="flex min-h-0 flex-1 flex-col bg-background">{isWorkbench ? workbenchView : homePage && homePage !== "dm" ? <WorkspaceHome page={homePage} onBack={() => setSurface("list")} onDm={messagePerson} onOpenProfile={openProfile} onMachines={() => showHome("machines")} /> : conversationView}</div>}

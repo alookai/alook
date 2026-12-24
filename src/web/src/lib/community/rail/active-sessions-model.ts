@@ -4,8 +4,6 @@ import {
   type OwnedBotRuntimeEntry,
   type ReasoningEffort,
   type StoredModelObservation,
-  type WorkProjectSummary,
-  type WorkThreadSummary,
 } from "@alook/shared"
 import { resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
@@ -23,14 +21,6 @@ export type OwnedBotSessionInput = {
   machineId?: string
   runtimeConfigRevision?: number
 }
-export type ActiveSessionsWorkThreadInput = Pick<
-  WorkThreadSummary,
-  "channelId" | "title" | "projectId" | "status" | "archivedAt" | "updatedAt" | "lastMessageAt"
-> & {
-  projectName?: string | null
-  runtime?: string | null
-  model?: string | null
-}
 
 export type ActiveSessionsSnapshot = {
   total: number
@@ -44,24 +34,11 @@ export type ActiveSessionsSnapshot = {
     modelLabel?: string | null
     tasks: BotCloneSummary[]
   }>
-  workbenchGroups: Array<{
-    projectKey: string
-    projectName: string
-    threads: Array<{
-      channelId: string
-      title: string
-      modelProvider?: string | null
-      modelLabel?: string | null
-    }>
-  }>
 }
 
 export const EMPTY_ACTIVE_SESSIONS_SNAPSHOT: ActiveSessionsSnapshot = Object.freeze({
-  total: 0, tier: "warm", botGroups: [], workbenchGroups: [],
+  total: 0, tier: "warm", botGroups: [],
 })
-
-export const isCountableWorkThread = (t: Pick<WorkThreadSummary, "status" | "archivedAt">): boolean =>
-  !t.archivedAt && t.status === "running"
 
 export const resolveActiveSessionsHeatTier = (total: number): ActiveSessionsHeatTier =>
   total >= 20 ? "liftoff" : total >= 9 ? "astral" : total >= 4 ? "charged" : "warm"
@@ -116,8 +93,6 @@ export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
-  workProjects: readonly WorkProjectSummary[]
-  workThreads: readonly ActiveSessionsWorkThreadInput[]
 }): ActiveSessionsSnapshot {
   let total = 0
   const botGroups: ActiveSessionsSnapshot["botGroups"] = []
@@ -158,39 +133,7 @@ export function buildActiveSessionsSnapshot(input: {
       || a.name.localeCompare(b.name)
   })
 
-  const projectNames = new Map(input.workProjects.map((p) => [p.id, p.name]))
-  type ProjectThread = ActiveSessionsSnapshot["workbenchGroups"][number]["threads"][number] & { sortKey: string }
-  const byProject = new Map<string, { projectKey: string; ungrouped: boolean; projectName: string; threads: ProjectThread[] }>()
-
-  for (const thread of input.workThreads) {
-    if (!isCountableWorkThread(thread)) continue
-    total += 1
-    const projectName = thread.projectId ? (projectNames.get(thread.projectId) ?? thread.projectName ?? undefined) : undefined
-    const projectKey = projectName && thread.projectId ? thread.projectId : "ideas"
-    let group = byProject.get(projectKey)
-    if (!group) {
-      group = { projectKey, ungrouped: !projectName, projectName: projectName ?? "Ideas", threads: [] }
-      byProject.set(projectKey, group)
-    }
-    group.threads.push({
-      channelId: thread.channelId,
-      title: thread.title.trim() || "New thread",
-      ...resolveModelMeta(thread.model, thread.runtime),
-      sortKey: thread.lastMessageAt ?? thread.updatedAt,
-    })
-  }
-
   if (total === 0) return EMPTY_ACTIVE_SESSIONS_SNAPSHOT
 
-  const workbenchGroups = [...byProject.values()]
-    .sort((a, b) => Number(a.ungrouped) - Number(b.ungrouped) || a.projectName.localeCompare(b.projectName))
-    .map(({ projectKey, projectName, threads }) => ({
-      projectKey,
-      projectName,
-      threads: threads
-        .sort((a, b) => b.sortKey.localeCompare(a.sortKey) || a.channelId.localeCompare(b.channelId))
-        .map(({ channelId, title, modelProvider, modelLabel }) => ({ channelId, title, modelProvider, modelLabel })),
-    }))
-
-  return { total, tier: resolveActiveSessionsHeatTier(total), botGroups, workbenchGroups }
+  return { total, tier: resolveActiveSessionsHeatTier(total), botGroups }
 }

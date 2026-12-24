@@ -314,7 +314,6 @@ export function ActiveSessionsRailCounterView({
   closeSignal = 0,
   onOpen,
   onOpenBot,
-  onOpenThread,
 }: {
   snapshot: ActiveSessionsSnapshot
   initialOpen?: boolean
@@ -323,7 +322,6 @@ export function ActiveSessionsRailCounterView({
   closeSignal?: number
   onOpen?: () => void
   onOpenBot?: (botId: string) => void
-  onOpenThread?: (channelId: string) => void
 }) {
   const preload = useCallback(() => { void LazyPopoverBody.preload().catch(() => undefined) }, [])
 
@@ -379,19 +377,18 @@ export function ActiveSessionsRailCounterView({
           showClose={pinned && !isMobile}
           onClose={close}
           onOpenBot={onOpenBot}
-          onOpenThread={onOpenThread}
         />
       )}
     />
   )
 }
 
-export function ActiveSessionsRailCounter({ isWorkThreadsRoute = false }: { isWorkThreadsRoute?: boolean }) {
+export function ActiveSessionsRailCounter() {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
   const registry = useOptionalCommunityDbRegistry()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
-  const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute })
+  const snapshot = useActiveSessions({ enabled })
   return enabled && snapshot.total > 0
     ? <ActiveSessionsRailCounterView snapshot={snapshot} live />
     : null

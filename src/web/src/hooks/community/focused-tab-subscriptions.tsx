@@ -92,12 +92,12 @@ function FocusedMeSubscriptions({ routeCommitted }: { routeCommitted: boolean })
   return null
 }
 
-export function FocusedTabSubscriptions({ serverId, isThreadsRoute, routeCommitted, accountId }: {
-  serverId: string | null; isThreadsRoute: boolean; routeCommitted: boolean; accountId: string
+export function FocusedTabSubscriptions({ serverId, routeCommitted, accountId }: {
+  serverId: string | null; routeCommitted: boolean; accountId: string
 }) {
   const queryClient = useContext(QueryClientContext)
   const communityDb = useOptionalCommunityDbRegistry()
   if (!queryClient || !communityDb) return null
   if (serverId) return <FocusedServerSubscriptions serverId={serverId} routeCommitted={routeCommitted} accountId={accountId} />
-  return isThreadsRoute ? null : <FocusedMeSubscriptions routeCommitted={routeCommitted} />
+  return <FocusedMeSubscriptions routeCommitted={routeCommitted} />
 }

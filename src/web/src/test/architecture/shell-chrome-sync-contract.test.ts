@@ -83,15 +83,13 @@ function getJsxBooleanPropValue(attrs: ts.JsxAttributes, name: string): boolean 
 
 describe("shell chrome synchronization contract", () => {
   for (const surface of SHELL_SURFACES) {
-    it(`keeps ${surface.name} synced with ServerRail Workbench, ActiveSessions counter, InboxDockTrigger, and InboxPopover`, () => {
+    it(`keeps ${surface.name} synced with ServerRail ActiveSessions counter, InboxDockTrigger, and InboxPopover`, () => {
       const sf = parseTsx(surface.file)
       const imports = collectImportedIdentifiers(sf)
 
       const rails = collectJsxByName(sf, "ServerRail")
       expect(rails.length, `${surface.name} must render <ServerRail>`).toBeGreaterThan(0)
       for (const rail of rails) {
-        const hasThreads = hasJsxProp(rail, "onThreads") || (surface.railSpreadAllowsOnThreads && hasJsxSpread(rail))
-        expect(hasThreads, `${surface.name} <ServerRail> is missing Workbench entry (onThreads)`).toBe(true)
         expect(hasJsxProp(rail, "footer"), `${surface.name} <ServerRail> is missing footer (ActiveSessions counter)`).toBe(true)
       }
       expect(
