@@ -1,6 +1,6 @@
 {
   "name": "@alook/api",
-  "version": "0.1.115",
+  "version": "0.1.116",
   "type": "module",
   "private": true,
   "exports": {

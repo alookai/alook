@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.116",
+    "date": "2026-12-24",
+    "summary": "Desktop Managed Local Runtime, Interactive Alook Pages, GenUI, and Messaging Kernel Phase 2",
+    "highlightCount": 4
+  },
+  {
     "version": "v0.1.114",
     "date": "2026-12-23",
     "summary": "Messaging Kernel V2.1, Faster Forum & Chat Latency, Multi-Account Login Fixes, and Viewer-Centric Reply Folding",
@@ -249,12 +255,6 @@
     "version": "v0.1.73",
     "date": "2026-11-27",
     "summary": "Household agent Schedules, faster cold starts, and mobile voice dictation fixes",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.72",
-    "date": "2026-11-24",
-    "summary": "Inline Inbox replies, zero-gutter overlay scrollbars, and Antigravity runtime support",
     "highlightCount": 3
   }
 ]
