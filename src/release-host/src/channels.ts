@@ -1,23 +1,20 @@
 import {
+  CHANNEL_ASSET_FILENAMES,
   DAEMON_TAG_RE,
   GITHUB_REPO_SLUG,
+  MAX_DAEMON_TAG_LENGTH,
   RELEASE_HOST_MAX_BYTES,
   type ReleaseHostChannel,
   type ReleaseHostChannelRoute,
 } from "./routes"
 import {
-  RELEASE_HOST_USER_AGENT,
   cancelResponseBodySafely,
   fetchAllowlistedAsset,
-  parseStrictContentLength,
   readBoundedResponseBytes,
   type ReleaseHostFetchFn,
 } from "./upstream"
 
-export const CHANNEL_MANIFEST_TTL_MS = 60_000
-export const CHANNEL_ERROR_BACKOFF_MS = 30_000
-const GITHUB_API_TIMEOUT_MS = 10_000
-const GITHUB_RELEASES_LIST_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases?per_page=20`
+const CANONICAL_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
 interface ReleaseHostChannelPointer {
   readonly schemaVersion: 1
@@ -25,30 +22,44 @@ interface ReleaseHostChannelPointer {
   readonly tag: string
   readonly manifestKey: string
   readonly sigKey: string
-  readonly githubEtag: string | null
-  readonly checkedAtMs: number
-  readonly retryAfterMs?: number
+  readonly syncedAtMs?: number
+  readonly checkedAtMs?: number
 }
 
-interface ParsedSemver {
+interface ReleaseHostParsedSemver {
   readonly major: number
   readonly minor: number
   readonly patch: number
   readonly prerelease: readonly string[]
 }
 
-interface GitHubReleaseRecord {
-  readonly tag_name?: unknown
-  readonly draft?: unknown
-  readonly prerelease?: unknown
-  readonly assets?: unknown
-}
+export type ReleaseHostChannelResolution =
+  | { readonly ok: true; readonly r2Key: string }
+  | { readonly ok: false; readonly status: 503; readonly message: string }
+
+export type ReleaseHostChannelSyncResult =
+  | {
+      readonly ok: true
+      readonly channel: ReleaseHostChannel
+      readonly tag: string
+      readonly manifestKey: string
+      readonly sigKey: string
+      readonly syncedAtMs: number
+    }
+  | {
+      readonly ok: false
+      readonly status: 400 | 404 | 409 | 502
+      readonly message: string
+    }
 
 export function channelPointerKey(channel: ReleaseHostChannel): string {
   return `daemon/channels/${channel}/pointer.json`
 }
 
-function parseSemverFromDaemonTag(tag: string): ParsedSemver | null {
+function parseSemverFromDaemonTag(tag: string): ReleaseHostParsedSemver | null {
+  if (tag.length > MAX_DAEMON_TAG_LENGTH) {
+    return null
+  }
   const match = DAEMON_TAG_RE.exec(tag)
   if (!match) {
     return null
@@ -106,7 +117,7 @@ function comparePrereleaseIdentifiers(a: readonly string[], b: readonly string[]
   return 0
 }
 
-function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
+function compareSemver(a: ReleaseHostParsedSemver, b: ReleaseHostParsedSemver): number {
   if (a.major !== b.major) {
     return a.major - b.major
   }
@@ -119,83 +130,31 @@ function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
   return comparePrereleaseIdentifiers(a.prerelease, b.prerelease)
 }
 
-function extractAssetNames(rawAssets: unknown): Set<string> {
-  const names = new Set<string>()
-  if (!Array.isArray(rawAssets)) {
-    return names
-  }
-  for (const item of rawAssets) {
-    if (item && typeof item === "object" && "name" in item && typeof item.name === "string") {
-      names.add(item.name)
-    }
-  }
-  return names
-}
-
-function selectLatestChannelTag(
-  releases: unknown,
-  route: ReleaseHostChannelRoute,
-): string | null {
-  if (!Array.isArray(releases)) {
-    return null
-  }
-  let bestTag: string | null = null
-  let bestSemver: ParsedSemver | null = null
-
-  for (const raw of releases) {
-    if (!raw || typeof raw !== "object") {
-      continue
-    }
-    const release = raw as GitHubReleaseRecord
-    if (release.draft !== false || typeof release.tag_name !== "string") {
-      continue
-    }
-    const parsed = parseSemverFromDaemonTag(release.tag_name)
-    if (!parsed) {
-      continue
-    }
-    const isPrerelease = release.prerelease === true || parsed.prerelease.length > 0
-    if (route.channel === "stable" && isPrerelease) {
-      continue
-    }
-    if (route.channel === "prerelease" && !isPrerelease) {
-      continue
-    }
-    const assetNames = extractAssetNames(release.assets)
-    if (!assetNames.has(route.manifestFilename) || !assetNames.has(route.sigFilename)) {
-      continue
-    }
-    if (!bestSemver || compareSemver(parsed, bestSemver) > 0) {
-      bestTag = release.tag_name
-      bestSemver = parsed
-    }
-  }
-
-  return bestTag
-}
-
 function isValidPointer(
   raw: unknown,
   expectedChannel: ReleaseHostChannel,
 ): raw is ReleaseHostChannelPointer {
-  if (!raw || typeof raw !== "object") {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return false
   }
   const obj = raw as Record<string, unknown>
-  return (
-    obj.schemaVersion === 1
-    && obj.channel === expectedChannel
-    && typeof obj.tag === "string"
-    && DAEMON_TAG_RE.test(obj.tag)
-    && typeof obj.manifestKey === "string"
-    && obj.manifestKey.startsWith(`daemon/releases/${obj.tag}/`)
-    && typeof obj.sigKey === "string"
-    && obj.sigKey.startsWith(`daemon/releases/${obj.tag}/`)
-    && (obj.githubEtag === null || typeof obj.githubEtag === "string")
-    && typeof obj.checkedAtMs === "number"
-    && Number.isFinite(obj.checkedAtMs)
-    && (obj.retryAfterMs === undefined || (typeof obj.retryAfterMs === "number" && Number.isFinite(obj.retryAfterMs)))
-  )
+  if (
+    obj.schemaVersion !== 1
+    || obj.channel !== expectedChannel
+    || typeof obj.tag !== "string"
+    || parseSemverFromDaemonTag(obj.tag) === null
+  ) {
+    return false
+  }
+  const expectedFiles = CHANNEL_ASSET_FILENAMES[expectedChannel]
+  const expectedManifestKey = `daemon/releases/${obj.tag}/${expectedFiles.manifestFilename}`
+  const expectedSigKey = `daemon/releases/${obj.tag}/${expectedFiles.sigFilename}`
+  if (obj.manifestKey !== expectedManifestKey || obj.sigKey !== expectedSigKey) {
+    return false
+  }
+  const hasValidSyncedAt = typeof obj.syncedAtMs === "number" && Number.isFinite(obj.syncedAtMs)
+  const hasValidCheckedAt = typeof obj.checkedAtMs === "number" && Number.isFinite(obj.checkedAtMs)
+  return hasValidSyncedAt || hasValidCheckedAt
 }
 
 async function readChannelPointer(
@@ -223,44 +182,96 @@ async function writeChannelPointer(
   })
 }
 
-function isPointerFresh(pointer: ReleaseHostChannelPointer, nowMs: number): boolean {
-  if (nowMs - pointer.checkedAtMs < CHANNEL_MANIFEST_TTL_MS) {
-    return true
+function validateSyncPayload(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly channel: ReleaseHostChannel; readonly tag: string; readonly semver: ReleaseHostParsedSemver }
+  | { readonly ok: false; readonly message: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, message: "Sync payload must be a JSON object" }
   }
-  if (pointer.retryAfterMs !== undefined && nowMs < pointer.retryAfterMs) {
-    return true
+  const obj = raw as Record<string, unknown>
+  for (const key of Object.keys(obj)) {
+    if (key !== "channel" && key !== "tag") {
+      return { ok: false, message: "Sync payload contains unsupported fields" }
+    }
   }
-  return false
+  if (obj.channel !== "stable" && obj.channel !== "prerelease") {
+    return { ok: false, message: "Invalid release channel" }
+  }
+  if (typeof obj.tag !== "string") {
+    return { ok: false, message: "Invalid daemon release tag" }
+  }
+  const semver = parseSemverFromDaemonTag(obj.tag)
+  if (!semver) {
+    return { ok: false, message: "Invalid daemon release tag" }
+  }
+  const isPrereleaseTag = semver.prerelease.length > 0
+  if (obj.channel === "stable" && isPrereleaseTag) {
+    return { ok: false, message: "Stable channel cannot point to a prerelease tag" }
+  }
+  if (obj.channel === "prerelease" && !isPrereleaseTag) {
+    return { ok: false, message: "Prerelease channel requires a prerelease tag" }
+  }
+  return { ok: true, channel: obj.channel, tag: obj.tag, semver }
 }
 
-export type ReleaseHostChannelResolution =
-  | {
-      readonly ok: true
-      readonly r2Key: string
-      readonly staleFallback: boolean
-    }
-  | {
-      readonly ok: false
-      readonly status: 404 | 502 | 503
-      readonly message: string
-    }
+function isValidMinisigEnvelope(text: string): boolean {
+  const lines = text.replace(/\r?\n$/, "").split(/\r?\n/)
+  if (lines.length !== 4) {
+    return false
+  }
+  return (
+    lines[0].startsWith("untrusted comment: ")
+    && lines[1].length > 0
+    && CANONICAL_BASE64_RE.test(lines[1])
+    && lines[2].startsWith("trusted comment: ")
+    && lines[3].length > 0
+    && CANONICAL_BASE64_RE.test(lines[3])
+  )
+}
+
+function validateManifestJson(
+  raw: unknown,
+  expectedChannel: ReleaseHostChannel,
+  expectedTag: string,
+): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return false
+  }
+  const obj = raw as Record<string, unknown>
+  if (obj.schemaVersion !== 1 || obj.channel !== expectedChannel) {
+    return false
+  }
+  const daemon = obj.daemon
+  if (!daemon || typeof daemon !== "object" || Array.isArray(daemon)) {
+    return false
+  }
+  const daemonObj = daemon as Record<string, unknown>
+  const expectedVersion = expectedTag.slice("daemon-v".length)
+  return daemonObj.tag === expectedTag && daemonObj.version === expectedVersion
+}
 
 async function fetchManifestPairBytes(options: {
+  readonly channel: ReleaseHostChannel
   readonly tag: string
-  readonly route: ReleaseHostChannelRoute
   readonly fetchFn: ReleaseHostFetchFn
-}): Promise<{ readonly manifestBytes: Uint8Array; readonly sigBytes: Uint8Array } | null> {
+}): Promise<
+  | { readonly ok: true; readonly manifestBytes: Uint8Array; readonly sigBytes: Uint8Array }
+  | { readonly ok: false; readonly status: 404 | 502; readonly message: string }
+> {
+  const files = CHANNEL_ASSET_FILENAMES[options.channel]
   const baseDownloadUrl = `https://github.com/${GITHUB_REPO_SLUG}/releases/download/${options.tag}`
   const [manifestFetch, sigFetch] = await Promise.all([
     fetchAllowlistedAsset({
-      url: `${baseDownloadUrl}/${options.route.manifestFilename}`,
+      url: `${baseDownloadUrl}/${files.manifestFilename}`,
       method: "GET",
       upstreamKind: "github-release",
       maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
       fetchFn: options.fetchFn,
     }),
     fetchAllowlistedAsset({
-      url: `${baseDownloadUrl}/${options.route.sigFilename}`,
+      url: `${baseDownloadUrl}/${files.sigFilename}`,
       method: "GET",
       upstreamKind: "github-release",
       maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
@@ -275,7 +286,12 @@ async function fetchManifestPairBytes(options: {
     if (sigFetch.ok) {
       cancelResponseBodySafely(sigFetch.response)
     }
-    return null
+    const notFound =
+      (!manifestFetch.ok && manifestFetch.status === 404)
+      || (!sigFetch.ok && sigFetch.status === 404)
+    return notFound
+      ? { ok: false, status: 404, message: "Release manifest assets not found" }
+      : { ok: false, status: 502, message: "Upstream release asset fetch failed" }
   }
 
   const [manifestRead, sigRead] = await Promise.all([
@@ -291,198 +307,106 @@ async function fetchManifestPairBytes(options: {
     ),
   ])
 
-  if (!manifestRead.ok || !sigRead.ok) {
-    return null
-  }
-  if (manifestRead.bytes.byteLength === 0 || sigRead.bytes.byteLength === 0) {
-    return null
+  if (
+    !manifestRead.ok
+    || !sigRead.ok
+    || manifestRead.bytes.byteLength === 0
+    || sigRead.bytes.byteLength === 0
+  ) {
+    return { ok: false, status: 502, message: "Upstream release manifest or signature invalid" }
   }
 
-  // Validate UTF-8 JSON structure read-only; preserve exact verbatim signed bytes.
+  // Validate UTF-8 JSON and Minisign envelope read-only; preserve exact verbatim signed bytes.
   try {
-    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(manifestRead.bytes)
-    const parsed: unknown = JSON.parse(decoded)
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null
+    const manifestText = new TextDecoder("utf-8", { fatal: true }).decode(manifestRead.bytes)
+    const parsedManifest: unknown = JSON.parse(manifestText)
+    if (!validateManifestJson(parsedManifest, options.channel, options.tag)) {
+      return { ok: false, status: 502, message: "Upstream release manifest does not match tag or channel" }
     }
-    new TextDecoder("utf-8", { fatal: true }).decode(sigRead.bytes)
+    const sigText = new TextDecoder("utf-8", { fatal: true }).decode(sigRead.bytes)
+    if (!isValidMinisigEnvelope(sigText)) {
+      return { ok: false, status: 502, message: "Upstream release signature envelope invalid" }
+    }
   } catch {
-    return null
+    return { ok: false, status: 502, message: "Upstream release manifest or signature invalid" }
   }
 
   return {
+    ok: true,
     manifestBytes: manifestRead.bytes,
     sigBytes: sigRead.bytes,
   }
 }
 
-async function fallbackToStalePointer(
-  bucket: R2Bucket,
-  pointer: ReleaseHostChannelPointer | null,
-  route: ReleaseHostChannelRoute,
-  nowMs: number,
-): Promise<ReleaseHostChannelResolution> {
-  if (!pointer) {
-    return { ok: false, status: 503, message: "Release manifest temporarily unavailable" }
-  }
-  const targetKey = route.part === "manifest" ? pointer.manifestKey : pointer.sigKey
-  const existing = await bucket.head(targetKey)
-  if (!existing) {
-    return { ok: false, status: 503, message: "Release manifest temporarily unavailable" }
-  }
-  await writeChannelPointer(bucket, {
-    ...pointer,
-    retryAfterMs: nowMs + CHANNEL_ERROR_BACKOFF_MS,
-  }).catch(() => undefined)
-  return { ok: true, r2Key: targetKey, staleFallback: true }
-}
-
 export async function resolveChannelAssetKey(options: {
   readonly bucket: R2Bucket
   readonly route: ReleaseHostChannelRoute
+}): Promise<ReleaseHostChannelResolution> {
+  const pointer = await readChannelPointer(options.bucket, options.route.channel)
+  if (!pointer) {
+    return { ok: false, status: 503, message: "Release manifest temporarily unavailable" }
+  }
+  const targetKey = options.route.part === "manifest" ? pointer.manifestKey : pointer.sigKey
+  return { ok: true, r2Key: targetKey }
+}
+
+export async function syncChannelRelease(options: {
+  readonly bucket: R2Bucket
+  readonly payload: unknown
   readonly fetchFn: ReleaseHostFetchFn
   readonly nowMs: number
-}): Promise<ReleaseHostChannelResolution> {
-  const { bucket, route, fetchFn, nowMs } = options
-  const pointer = await readChannelPointer(bucket, route.channel)
-  if (pointer && isPointerFresh(pointer, nowMs)) {
-    const targetKey = route.part === "manifest" ? pointer.manifestKey : pointer.sigKey
-    const exists = await bucket.head(targetKey)
-    if (exists) {
-      return {
-        ok: true,
-        r2Key: targetKey,
-        staleFallback: pointer.retryAfterMs !== undefined && nowMs < pointer.retryAfterMs,
-      }
+}): Promise<ReleaseHostChannelSyncResult> {
+  const validated = validateSyncPayload(options.payload)
+  if (!validated.ok) {
+    return { ok: false, status: 400, message: validated.message }
+  }
+
+  const existing = await readChannelPointer(options.bucket, validated.channel)
+  if (existing) {
+    const existingSemver = parseSemverFromDaemonTag(existing.tag)
+    if (existingSemver && compareSemver(validated.semver, existingSemver) < 0) {
+      return { ok: false, status: 409, message: "Cannot downgrade channel release pointer" }
     }
   }
 
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    "User-Agent": RELEASE_HOST_USER_AGENT,
-  }
-  if (pointer?.githubEtag) {
-    headers["If-None-Match"] = pointer.githubEtag
-  }
-
-  let apiResponse: Response
-  try {
-    apiResponse = await fetchFn(GITHUB_RELEASES_LIST_URL, {
-      method: "GET",
-      redirect: "manual",
-      headers,
-      signal: AbortSignal.timeout(GITHUB_API_TIMEOUT_MS),
-    })
-  } catch {
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
+  const pair = await fetchManifestPairBytes({
+    channel: validated.channel,
+    tag: validated.tag,
+    fetchFn: options.fetchFn,
+  })
+  if (!pair.ok) {
+    return pair
   }
 
-  if (apiResponse.status === 304 && pointer) {
-    cancelResponseBodySafely(apiResponse)
-    const targetKey = route.part === "manifest" ? pointer.manifestKey : pointer.sigKey
-    const exists = await bucket.head(targetKey)
-    if (exists) {
-      await writeChannelPointer(bucket, {
-        schemaVersion: 1,
-        channel: pointer.channel,
-        tag: pointer.tag,
-        manifestKey: pointer.manifestKey,
-        sigKey: pointer.sigKey,
-        githubEtag: apiResponse.headers.get("etag") ?? pointer.githubEtag,
-        checkedAtMs: nowMs,
-      }).catch(() => undefined)
-      return { ok: true, r2Key: targetKey, staleFallback: false }
-    }
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
-  }
-
-  if (apiResponse.status !== 200) {
-    cancelResponseBodySafely(apiResponse)
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
-  }
-
-  const apiLength = parseStrictContentLength(apiResponse.headers)
-  if (apiLength === "invalid" || (apiLength !== null && apiLength > RELEASE_HOST_MAX_BYTES.githubApiList)) {
-    cancelResponseBodySafely(apiResponse)
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
-  }
-
-  const apiHasEncoding = Boolean(
-    apiResponse.headers.get("content-encoding")
-    && apiResponse.headers.get("content-encoding")?.trim().toLowerCase() !== "identity",
-  )
-  const apiBytes = await readBoundedResponseBytes(
-    apiResponse,
-    RELEASE_HOST_MAX_BYTES.githubApiList,
-    apiHasEncoding ? null : apiLength,
-  )
-  if (!apiBytes.ok) {
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
-  }
-
-  let parsedReleases: unknown
-  try {
-    parsedReleases = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(apiBytes.bytes))
-  } catch {
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
-  }
-
-  const nextEtag = apiResponse.headers.get("etag") ?? pointer?.githubEtag ?? null
-  const latestTag = selectLatestChannelTag(parsedReleases, route)
-  if (!latestTag) {
-    if (pointer) {
-      return fallbackToStalePointer(bucket, pointer, route, nowMs)
-    }
-    return { ok: false, status: 404, message: "No published release for channel" }
-  }
-
-  const manifestKey = `daemon/releases/${latestTag}/${route.manifestFilename}`
-  const sigKey = `daemon/releases/${latestTag}/${route.sigFilename}`
-  const targetKey = route.part === "manifest" ? manifestKey : sigKey
-
-  if (pointer && pointer.tag === latestTag) {
-    const [hasManifest, hasSig] = await Promise.all([
-      bucket.head(manifestKey),
-      bucket.head(sigKey),
-    ])
-    if (hasManifest && hasSig) {
-      await writeChannelPointer(bucket, {
-        schemaVersion: 1,
-        channel: route.channel,
-        tag: latestTag,
-        manifestKey,
-        sigKey,
-        githubEtag: nextEtag,
-        checkedAtMs: nowMs,
-      }).catch(() => undefined)
-      return { ok: true, r2Key: targetKey, staleFallback: false }
-    }
-  }
-
-  const pair = await fetchManifestPairBytes({ tag: latestTag, route, fetchFn })
-  if (!pair) {
-    return fallbackToStalePointer(bucket, pointer, route, nowMs)
-  }
+  const files = CHANNEL_ASSET_FILENAMES[validated.channel]
+  const manifestKey = `daemon/releases/${validated.tag}/${files.manifestFilename}`
+  const sigKey = `daemon/releases/${validated.tag}/${files.sigFilename}`
 
   // Persist both immutable signed artifacts before swapping the channel pointer.
   await Promise.all([
-    bucket.put(manifestKey, pair.manifestBytes, {
+    options.bucket.put(manifestKey, pair.manifestBytes, {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
     }),
-    bucket.put(sigKey, pair.sigBytes, {
+    options.bucket.put(sigKey, pair.sigBytes, {
       httpMetadata: { contentType: "text/plain; charset=utf-8" },
     }),
   ])
 
-  await writeChannelPointer(bucket, {
+  await writeChannelPointer(options.bucket, {
     schemaVersion: 1,
-    channel: route.channel,
-    tag: latestTag,
+    channel: validated.channel,
+    tag: validated.tag,
     manifestKey,
     sigKey,
-    githubEtag: nextEtag,
-    checkedAtMs: nowMs,
+    syncedAtMs: options.nowMs,
   })
 
-  return { ok: true, r2Key: targetKey, staleFallback: false }
+  return {
+    ok: true,
+    channel: validated.channel,
+    tag: validated.tag,
+    manifestKey,
+    sigKey,
+    syncedAtMs: options.nowMs,
+  }
 }

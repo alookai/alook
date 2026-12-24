@@ -1001,6 +1001,12 @@
       ]
     },
     {
+      "file": "scripts/ci/release/sync-daemon-release-host.test.ts",
+      "prefixes": [
+        "src/release-host/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
         "src/shared/src/lib/release-manifest.ts"
@@ -1097,6 +1103,20 @@
       "file": "scripts/ci/contracts/worker-cron-contract.test.ts",
       "prefixes": [
         "src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/worker-github-api-egress-contract.test.ts",
+      "prefixes": [
+        "src/api/src/",
+        "src/web/src/",
+        "src/web/custom-worker.ts",
+        "src/ws-do/src/",
+        "src/queue-worker/src/",
+        "src/email-worker/src/",
+        "src/page-host/src/",
+        "src/release-host/src/",
+        "src/shared/src/"
       ]
     },
     {

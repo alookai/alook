@@ -5,10 +5,11 @@ export type ReleaseHostUpstreamKind = "github-release" | "nodejs-dist"
 export const RELEASE_HOST_MAX_BYTES = {
   manifestJson: 256 * 1024,
   minisig: 4 * 1024,
+  syncBody: 4 * 1024,
+  oidcJwks: 64 * 1024,
   nodeShasums: 1024 * 1024,
   daemonTarball: 32 * 1024 * 1024,
   nodeArchive: 80 * 1024 * 1024,
-  githubApiList: 2 * 1024 * 1024,
   bufferedCacheThreshold: 2 * 1024 * 1024,
 } as const
 
@@ -18,12 +19,33 @@ export const DAEMON_TAG_RE =
   /^daemon-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/
 
 const NODE_V22_VERSION_RE = /^v22\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/
-const MAX_DAEMON_TAG_LENGTH = 80
+export const MAX_DAEMON_TAG_LENGTH = 80
 const MAX_NODE_VERSION_LENGTH = 20
 const HOSTILE_RAW_PATH_RE = /(?:%2f|%5c|%2e|%00|\\|\.\.|\/\/|[\u0000-\u001f\u007f])/i
 
+export const CHANNEL_ASSET_FILENAMES: Readonly<Record<
+  ReleaseHostChannel,
+  {
+    readonly manifestFilename: "manifest.json" | "manifest-prerelease.json"
+    readonly sigFilename: "manifest.json.minisig" | "manifest-prerelease.json.minisig"
+  }
+>> = {
+  stable: {
+    manifestFilename: "manifest.json",
+    sigFilename: "manifest.json.minisig",
+  },
+  prerelease: {
+    manifestFilename: "manifest-prerelease.json",
+    sigFilename: "manifest-prerelease.json.minisig",
+  },
+}
+
 interface ReleaseHostHealthRoute {
   readonly kind: "health"
+}
+
+interface ReleaseHostSyncRoute {
+  readonly kind: "sync"
 }
 
 export interface ReleaseHostChannelRoute {
@@ -53,6 +75,7 @@ interface ReleaseHostRejectedRoute {
 
 export type ReleaseHostRoute =
   | ReleaseHostHealthRoute
+  | ReleaseHostSyncRoute
   | ReleaseHostChannelRoute
   | ReleaseHostImmutableRoute
   | ReleaseHostRejectedRoute
@@ -236,6 +259,9 @@ export function resolveReleaseHostRoute(rawUrl: string): ReleaseHostRoute {
   }
   if (hasQuery) {
     return { kind: "rejected", status: 400, message: "Query parameters are not allowed" }
+  }
+  if (rawPath === "/daemon/sync") {
+    return { kind: "sync" }
   }
   const channelRoute = CHANNEL_ROUTES[rawPath]
   if (channelRoute) {

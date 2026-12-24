@@ -1670,6 +1670,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
         "web-view-effect-contract",
+        "worker-github-api-egress-contract",
       ),
     ],
     [
@@ -1688,6 +1689,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "d1-dynamic-bind-contract",
         "shared-extensionless-import-contract",
         "soft-delete-message-fk-contract",
+        "worker-github-api-egress-contract",
         "workers-stream-and-r2-contract",
       ),
     ],
@@ -1701,6 +1703,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-icon-button-tooltip-contract",
         "web-view-effect-contract",
         "webview-route-policy-contract",
+        "worker-github-api-egress-contract",
       ),
     ],
     [
@@ -1713,6 +1716,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "native-webview-external-link-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "worker-github-api-egress-contract",
       ),
     ],
     [
@@ -1743,6 +1747,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
         "web-view-effect-contract",
+        "worker-github-api-egress-contract",
       ),
     ],
     [
@@ -1752,6 +1757,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "theme-pack-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "worker-github-api-egress-contract",
       ),
     ],
     [
@@ -1764,6 +1770,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "rate-limit-policy-contract",
         "web-api-import-boundary-contract",
         "work-thread-machine-route-contract",
+        "worker-github-api-egress-contract",
         "workers-stream-and-r2-contract",
       ),
     ],

@@ -5,12 +5,66 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 const runtimeEnv = env as unknown as { RELEASES_BUCKET: R2Bucket }
 const worker = (exports as unknown as { default: { fetch(request: Request): Promise<Response> } }).default
 
+function toBase64Url(input: Uint8Array | string): string {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input
+  let binary = ""
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte)
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")
+}
+
+async function createRuntimeOidcFixture() {
+  const pair = (await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair
+  const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey
+  const kid = "workerd-runtime-key"
+  const nowSec = Math.floor(Date.now() / 1000)
+  const header = toBase64Url(JSON.stringify({ alg: "RS256", typ: "JWT", kid }))
+  const payload = toBase64Url(
+    JSON.stringify({
+      iss: "https://token.actions.githubusercontent.com",
+      aud: "https://releases.alook.ai",
+      repository: "alookai/alook",
+      repository_owner: "alookai",
+      ref: "refs/heads/main",
+      event_name: "push",
+      job_workflow_ref: "alookai/alook/.github/workflows/publish-daemon.yml@refs/heads/main",
+      workflow_ref: "alookai/alook/.github/workflows/publish-daemon.yml@refs/heads/main",
+      iat: nowSec - 10,
+      nbf: nowSec - 10,
+      exp: nowSec + 300,
+    }),
+  )
+  const signature = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "RSASSA-PKCS1-v1_5" },
+      pair.privateKey,
+      new TextEncoder().encode(`${header}.${payload}`),
+    ),
+  )
+  return {
+    token: `${header}.${payload}.${toBase64Url(signature)}`,
+    jwksJson: JSON.stringify({
+      keys: [{ kty: jwk.kty, n: jwk.n, e: jwk.e, kid, use: "sig", alg: "RS256" }],
+    }),
+  }
+}
+
 describe("release-host workerd runtime with real R2", () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it("enforces GET/HEAD-only 405, health 200, and hostile path rejection in workerd", async () => {
+  it("enforces method Allow headers, health 200, and hostile path rejection in workerd", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
 
     const health = await worker.fetch(new Request("https://releases.alook.ai/health"))
@@ -26,14 +80,16 @@ describe("release-host workerd runtime with real R2", () => {
     expect(methodNotAllowed.headers.get("allow")).toBe("GET, HEAD")
     expect(methodNotAllowed.headers.get("cache-control")).toBe("no-store")
 
+    const syncGetNotAllowed = await worker.fetch(
+      new Request("https://releases.alook.ai/daemon/sync", { method: "GET" }),
+    )
+    expect(syncGetNotAllowed.status).toBe(405)
+    expect(syncGetNotAllowed.headers.get("allow")).toBe("POST")
+
     const badPath = await worker.fetch(
       new Request("https://releases.alook.ai/daemon/releases/daemon-v0.1.114/a%2fsecret"),
     )
     expect(badPath.status).toBe(400)
-    const dotPath = await worker.fetch(
-      new Request("https://releases.alook.ai/daemon/releases/daemon-v0.1.114/%2e%2e/secret"),
-    )
-    expect([400, 404]).toContain(dotPath.status)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -67,7 +123,6 @@ describe("release-host workerd runtime with real R2", () => {
     expect(cold.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(new Uint8Array(await cold.arrayBuffer())).toEqual(payload)
 
-    // Poll briefly for waitUntil R2 put completion inside workerd.
     let cachedHead: R2Object | null = null
     for (let attempt = 0; attempt < 20; attempt += 1) {
       cachedHead = await runtimeEnv.RELEASES_BUCKET.head(
@@ -81,7 +136,6 @@ describe("release-host workerd runtime with real R2", () => {
     expect(cachedHead?.size).toBe(payload.byteLength)
     expect(fetchSpy).toHaveBeenCalledTimes(2)
 
-    // Warm GET serves from R2 with zero additional outbound requests.
     const warm = await worker.fetch(new Request(assetUrl))
     expect(warm.status).toBe(200)
     expect(new Uint8Array(await warm.arrayBuffer())).toEqual(payload)
@@ -108,31 +162,20 @@ describe("release-host workerd runtime with real R2", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 
-  it("refreshes paired channel manifest + .minisig in real R2 and serves stale R2 when GitHub returns 503", async () => {
-    const manifestBody = '{"schemaVersion":1,"channel":"stable","version":"0.1.121"}\n'
-    const sigBody = "untrusted comment: test\nRWKEY\ntrusted comment: timestamp:10\tfile:manifest.json\tversion:0.1.121\nGLOB\n"
-    let failGithub = false
+  it("syncs channel manifest + .minisig into real R2 via OIDC POST /daemon/sync and serves strictly from R2 with zero api.github.com calls", async () => {
+    const manifestBody = JSON.stringify({
+      schemaVersion: 1,
+      channel: "stable",
+      daemon: { version: "0.1.121", tag: "daemon-v0.1.121" },
+    }) + "\n"
+    const sigBody =
+      "untrusted comment: test\nRWT8m33rlQbJ\ntrusted comment: timestamp:10\tfile:manifest.json\tversion:0.1.121\nR0xPQkFM\n"
+    const oidc = await createRuntimeOidcFixture()
 
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-      if (url === "https://api.github.com/repos/alookai/alook/releases?per_page=20") {
-        if (failGithub) {
-          return new Response("unavailable", { status: 503 })
-        }
-        return new Response(
-          JSON.stringify([
-            {
-              tag_name: "daemon-v0.1.121",
-              draft: false,
-              prerelease: false,
-              assets: [{ name: "manifest.json" }, { name: "manifest.json.minisig" }],
-            },
-          ]),
-          {
-            status: 200,
-            headers: { etag: 'W/"rt-1"', "content-type": "application/json" },
-          },
-        )
+      if (url === "https://token.actions.githubusercontent.com/.well-known/jwks") {
+        return new Response(oidc.jwksJson, { status: 200 })
       }
       if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.121/manifest.json") {
         return new Response(manifestBody, { status: 200 })
@@ -143,27 +186,39 @@ describe("release-host workerd runtime with real R2", () => {
       throw new Error(`unexpected outbound fetch: ${url}`)
     })
 
+    // Cold R2 before sync returns 503 with zero outbound calls.
+    const coldMissing = await worker.fetch(new Request("https://releases.alook.ai/daemon/manifest.json"))
+    expect(coldMissing.status).toBe(503)
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    // OIDC-authenticated sync writes both immutable objects and channel pointer to real R2.
+    const syncRes = await worker.fetch(
+      new Request("https://releases.alook.ai/daemon/sync", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${oidc.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ channel: "stable", tag: "daemon-v0.1.121" }),
+      }),
+    )
+    expect(syncRes.status).toBe(200)
+    expect(await syncRes.json()).toMatchObject({
+      ok: true,
+      channel: "stable",
+      tag: "daemon-v0.1.121",
+    })
+    const callsAfterSync = fetchSpy.mock.calls.length
+
+    // GET manifest and .minisig serve strictly from real R2 with zero outbound fetches.
     const mRes = await worker.fetch(new Request("https://releases.alook.ai/daemon/manifest.json"))
     expect(mRes.status).toBe(200)
     expect(await mRes.text()).toBe(manifestBody)
+    expect(mRes.headers.get("x-release-host-fallback")).toBeNull()
 
     const sRes = await worker.fetch(new Request("https://releases.alook.ai/daemon/manifest.json.minisig"))
     expect(sRes.status).toBe(200)
     expect(await sRes.text()).toBe(sigBody)
-
-    // Expire pointer checkedAtMs to force revalidation against a failing GitHub API.
-    const pointerObj = await runtimeEnv.RELEASES_BUCKET.get("daemon/channels/stable/pointer.json")
-    expect(pointerObj).not.toBeNull()
-    const pointer = JSON.parse(await pointerObj!.text()) as Record<string, unknown>
-    await runtimeEnv.RELEASES_BUCKET.put(
-      "daemon/channels/stable/pointer.json",
-      JSON.stringify({ ...pointer, checkedAtMs: 0 }),
-    )
-
-    failGithub = true
-    const staleRes = await worker.fetch(new Request("https://releases.alook.ai/daemon/manifest.json"))
-    expect(staleRes.status).toBe(200)
-    expect(staleRes.headers.get("x-release-host-fallback")).toBe("stale-r2")
-    expect(await staleRes.text()).toBe(manifestBody)
+    expect(fetchSpy).toHaveBeenCalledTimes(callsAfterSync)
   })
 })

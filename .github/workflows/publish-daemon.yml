@@ -352,3 +352,31 @@ jobs:
             fi
             gh release create "${CREATE_ARGS[@]}" "${ASSETS[@]}"
           fi
+
+  sync-release-host:
+    name: Sync daemon manifest to releases.alook.ai via OIDC
+    runs-on: ubuntu-latest
+    needs: [check, publish-managed-release]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success' && (needs.publish-managed-release.result == 'success' || (needs.publish-managed-release.result == 'skipped' && needs.check.outputs.skip_release == 'true')) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Sync signed daemon manifest pair to releases.alook.ai
+        env:
+          CHANNEL: ${{ needs.check.outputs.channel }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/release/sync-daemon-release-host.mjs \
+            --channel "$CHANNEL" \
+            --tag "daemon-v${VERSION}"
+
