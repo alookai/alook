@@ -223,6 +223,17 @@ async function relayEncryptedTunnel(c: Context<AppEnv>, input: { ownerUserId: st
   const pair = await authorizeTargetMachinePair(c, input)
   if (!pair.ok) return pair.response
   const startedAt = Date.now()
+  const recordTunnel = (outcome: "ok" | "error" | "timeout", errorCode?: string) =>
+    recordAnalyticsEvent(c.env, {
+      kind: "operation",
+      name: "remote_computer.tunnel",
+      actorId: input.ownerUserId,
+      surface: "remote_computer",
+      target: "cross_machine",
+      outcome,
+      ...(errorCode ? { errorCode } : {}),
+      durationMs: Date.now() - startedAt,
+    })
   try {
     const res = await wsDoFetch(
       c.env,
@@ -245,57 +256,21 @@ async function relayEncryptedTunnel(c: Context<AppEnv>, input: { ownerUserId: st
     )
     if (res.status !== 200 && (res.status < 400 || res.status > 599)) {
       void res.body?.cancel()
-      recordAnalyticsEvent(c.env, {
-        kind: "operation",
-        name: "remote_computer.tunnel",
-        actorId: input.ownerUserId,
-        surface: "remote_computer",
-        target: "cross_machine",
-        outcome: "error",
-        errorCode: "invalid_upstream_status",
-        durationMs: Date.now() - startedAt,
-      })
+      recordTunnel("error", "invalid_upstream_status")
       return jsonError(c, 502, "remote tunnel returned invalid status", "INVALID_UPSTREAM_RESPONSE")
     }
     const text = await res.text().catch(() => "")
     try {
       const body = text.length > 0 ? JSON.parse(text) : {}
-      recordAnalyticsEvent(c.env, {
-        kind: "operation",
-        name: "remote_computer.tunnel",
-        actorId: input.ownerUserId,
-        surface: "remote_computer",
-        target: "cross_machine",
-        outcome: res.status === 200 ? "ok" : "error",
-        ...(res.status !== 200 ? { errorCode: `http_${res.status}` } : {}),
-        durationMs: Date.now() - startedAt,
-      })
+      recordTunnel(res.status === 200 ? "ok" : "error", res.status !== 200 ? `http_${res.status}` : undefined)
       return c.json(body, res.status as 200)
     } catch {
-      recordAnalyticsEvent(c.env, {
-        kind: "operation",
-        name: "remote_computer.tunnel",
-        actorId: input.ownerUserId,
-        surface: "remote_computer",
-        target: "cross_machine",
-        outcome: "error",
-        errorCode: "invalid_upstream_response",
-        durationMs: Date.now() - startedAt,
-      })
+      recordTunnel("error", "invalid_upstream_response")
       return jsonError(c, 502, "remote tunnel returned invalid response", "INVALID_UPSTREAM_RESPONSE")
     }
   } catch (err) {
     const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
-    recordAnalyticsEvent(c.env, {
-      kind: "operation",
-      name: "remote_computer.tunnel",
-      actorId: input.ownerUserId,
-      surface: "remote_computer",
-      target: "cross_machine",
-      outcome: timeout ? "timeout" : "error",
-      errorCode: timeout ? "rpc_timeout" : "rpc_unavailable",
-      durationMs: Date.now() - startedAt,
-    })
+    recordTunnel(timeout ? "timeout" : "error", timeout ? "rpc_timeout" : "rpc_unavailable")
     return jsonError(c, timeout ? 504 : 503, timeout ? "remote tunnel timed out" : "remote tunnel unavailable", timeout ? "RPC_TIMEOUT" : "RPC_UNAVAILABLE")
   }
 }

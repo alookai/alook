@@ -66,3 +66,36 @@ export function flushDaemonAnalyticsEvents(
   }
   return written
 }
+
+export function recordWsAuthAnalytics(
+  env: Partial<Pick<Env, "ANALYTICS">> | undefined,
+  outcome: "ok" | "error",
+  opts?: { actorId?: string; target?: string; errorCode?: string; durationMs?: number },
+): boolean {
+  return recordWsDoAnalyticsEvent(env, {
+    kind: "operation",
+    name: "ws.auth",
+    surface: "ws_user",
+    outcome,
+    ...opts,
+  })
+}
+export function recordWorkTurnAnalytics(
+  env: Partial<Pick<Env, "ANALYTICS">> | undefined,
+  ws: WebSocket | undefined,
+  identity: CommunityMachineIdentity,
+  frame: { status: "completed" | "failed" | "interrupted"; localOrigin?: unknown; durationMs?: number },
+): boolean {
+  return recordWsDoAnalyticsEvent(
+    env,
+    {
+      kind: "operation",
+      name: "work.turn",
+      surface: frame.localOrigin ? "local_bridge" : "cloud_ws",
+      target: frame.status,
+      outcome: frame.status === "completed" ? "ok" : frame.status === "interrupted" ? "cancelled" : "error",
+      durationMs: frame.durationMs ?? 0,
+    },
+    readMachineSocketAnalyticsDefaults(ws, identity),
+  )
+}

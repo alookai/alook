@@ -13,7 +13,6 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
-import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, type CommunityWsLifecycleRecoveryTrigger } from "@/lib/community/ws/ws-connection-types"
 import { createDesktopWsActivityReporter, resolveUserWsClientKind, type DesktopWsActivityReporter } from "@/lib/desktop-ws-activity"
 import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/utils"
@@ -21,6 +20,7 @@ import { websocketUrl } from "@/lib/websocket-url"
 import { authClient } from "@/lib/auth-client"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import {
+  createWsConnectTelemetry,
   currentSdkWsSession,
   isBrowserOffline,
   isCurrentWsAccount,
@@ -29,37 +29,21 @@ import {
   reconcileOnlineManager,
   reportDroppedFrame,
   runLifecycleCallback,
+  WS_RECONNECT_INIT,
+  WS_RECONNECT_MAX,
+  WS_TOKEN_TIMEOUT_MS,
+  type CredentialRetry,
+  type PendingConnectionValidation,
+  type PendingTokenAttempt,
 } from "./use-user-ws-helpers"
 
 const useLocalServices = isLocalServiceEnvironment()
-const WS_RECONNECT_INIT = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_DELAY_MS) || 1000
-const WS_RECONNECT_MAX = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_MAX_DELAY_MS) || 30_000
-const WS_TOKEN_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_TOKEN_TIMEOUT_MS) || 10_000
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
 export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = 2_500
 export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
 export const WS_ROOM_RENEW_INTERVAL_MS = 10 * 60 * 1000
-
-type PendingConnectionValidation = {
-  ws: WebSocket
-  generation: number
-  nonce: string
-  timeout: ReturnType<typeof setTimeout>
-}
-
-type PendingTokenAttempt = {
-  controller: AbortController
-  generation: number
-}
-
-type CredentialRetry = {
-  rejectedSessionId: string | null
-  refreshUsed: boolean
-  stopped: boolean
-  refetchUsed: boolean
-}
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
 
@@ -103,7 +87,8 @@ export function useUserWs(
   const tokenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const connectStartedAtRef = useRef(0)
-  const connectTelemetryRef = useRef<{ generation: number; startedAt: number; surface: "initial" | "reconnect" } | null>(null)
+  const connectTelemetryRef = useRef<ReturnType<typeof createWsConnectTelemetry> | null>(null)
+  connectTelemetryRef.current ??= createWsConnectTelemetry()
   const hasAuthenticatedBeforeRef = useRef(false)
   const authenticatedGenerationRef = useRef<number | null>(null)
   const disconnectedAtRef = useRef<number | null>(null)
@@ -185,28 +170,6 @@ export function useUserWs(
       clearTimeout(tokenTimeoutRef.current)
       tokenTimeoutRef.current = null
     }
-  }, [])
-
-  const clearWsConnectTelemetry = useCallback(() => {
-    connectTelemetryRef.current = null
-  }, [])
-
-  const finishWsConnectTelemetry = useCallback((
-    generation: number,
-    outcome: "ok" | "error" | "timeout",
-    errorCode?: string,
-  ) => {
-    const attempt = connectTelemetryRef.current
-    if (!attempt || attempt.generation !== generation) return
-    connectTelemetryRef.current = null
-    trackAnalyticsEvent({
-      kind: "operation",
-      name: "ws.connect",
-      surface: attempt.surface,
-      outcome,
-      ...(errorCode ? { errorCode } : {}),
-      durationMs: Math.max(0, analyticsNowMs() - attempt.startedAt),
-    })
   }, [])
 
   const closeSocket = useCallback((ws: WebSocket) => {
@@ -411,11 +374,7 @@ export function useUserWs(
     ) return
     const generation = previousGeneration + 1
     connectionGenerationRef.current = generation
-    connectTelemetryRef.current = {
-      generation,
-      startedAt: analyticsNowMs(),
-      surface: hasAuthenticatedBeforeRef.current ? "reconnect" : "initial",
-    }
+    connectTelemetryRef.current!.start(generation, hasAuthenticatedBeforeRef.current)
     if (reconnectTimerRef.current !== null) {
       clearTimeout(reconnectTimerRef.current)
       reconnectTimerRef.current = null
@@ -446,7 +405,7 @@ export function useUserWs(
         pendingTokenRef.current = null
         tokenTimeoutRef.current = null
         tokenController.abort()
-        finishWsConnectTelemetry(generation, "timeout", "token_timeout")
+        connectTelemetryRef.current!.finish(generation, "timeout", "token_timeout")
         scheduleReconnect(generation)
       }, WS_TOKEN_TIMEOUT_MS)
       const retry = credentialRetryRef.current
@@ -462,7 +421,7 @@ export function useUserWs(
         ) return
         if (!res.ok) {
           console.warn("[ws] token fetch failed:", res.status)
-          finishWsConnectTelemetry(generation, "error", `http_${res.status}`)
+          connectTelemetryRef.current!.finish(generation, "error", `http_${res.status}`)
           if (viewerUserId !== undefined && (res.status === 401 || res.status === 403)) stopCredentialRetry()
           else scheduleReconnect(generation)
           return
@@ -475,7 +434,7 @@ export function useUserWs(
           || !isCurrentWsAccount(viewerUserId)
         ) return
         if (viewerUserId !== undefined && body.userId !== viewerUserId) {
-          finishWsConnectTelemetry(generation, "error", "viewer_mismatch")
+          connectTelemetryRef.current!.finish(generation, "error", "viewer_mismatch")
           stopCredentialRetry()
           return
         }
@@ -492,7 +451,7 @@ export function useUserWs(
         ) return
         if (tokenController.signal.aborted || tokenTimedOut) return
         console.warn("[ws] token fetch error:", err)
-        finishWsConnectTelemetry(generation, "error", "token_fetch_failed")
+        connectTelemetryRef.current!.finish(generation, "error", "token_fetch_failed")
         scheduleReconnect(generation)
         return
       } finally {
@@ -529,7 +488,7 @@ export function useUserWs(
       if (generation !== connectionGenerationRef.current) return
 
       console.warn("[ws] WebSocket creation failed:", err)
-      finishWsConnectTelemetry(generation, "error", "ws_create_failed")
+      connectTelemetryRef.current!.finish(generation, "error", "ws_create_failed")
       scheduleReconnect(generation)
       return
     }
@@ -537,7 +496,7 @@ export function useUserWs(
     connectStartedAtRef.current = Date.now()
     connectTimeoutRef.current = setTimeout(() => {
       if (!ownsConnection(ws, generation)) return
-      finishWsConnectTelemetry(generation, "timeout", "connect_timeout")
+      connectTelemetryRef.current!.finish(generation, "timeout", "connect_timeout")
       recoverTimedOutConnection(ws, generation)
     }, WS_CONNECTION_VALIDATION_TIMEOUT_MS)
 
@@ -638,7 +597,7 @@ export function useUserWs(
         communityContract = confirmed
 
         authenticatedGenerationRef.current = generation
-        finishWsConnectTelemetry(generation, "ok")
+        connectTelemetryRef.current!.finish(generation, "ok")
         if (connectTimeoutRef.current !== null) {
           clearTimeout(connectTimeoutRef.current)
           connectTimeoutRef.current = null
@@ -733,18 +692,7 @@ export function useUserWs(
       }
       stopHeartbeat()
       if (connectTimeoutRef.current !== null) { clearTimeout(connectTimeoutRef.current); connectTimeoutRef.current = null }
-      if (!wasAuthenticated) {
-        if (isBackground() || frozenRef.current || isOffline()) {
-          clearWsConnectTelemetry()
-        } else {
-          const closeCode = protocolRejection
-            ? "contract_mismatch"
-            : Number.isInteger(event?.code)
-              ? `ws_close_${event.code}`
-              : "ws_closed"
-          finishWsConnectTelemetry(generation, "error", closeCode)
-        }
-      }
+      if (!wasAuthenticated) connectTelemetryRef.current!.onPreAuthClose(generation, isBackground() || frozenRef.current || isOffline(), protocolRejection, event?.code)
       if (!wasAuthenticated && viewerUserId !== undefined && !protocolRejection && isWsCredentialRejection(event)) {
         if (sdkSession) credentialRetryRef.current.rejectedSessionId = sdkSession.session.id
         else stopCredentialRetry()
@@ -767,9 +715,9 @@ export function useUserWs(
       }
     }
   }, [
-    clearConnectionValidation, clearWsConnectTelemetry, closeSocket, finishWsConnectTelemetry,
-    isBackground, isOffline, ownsAuthenticatedConnection, ownsConnection, publishConnectionPhase,
-    retireSocket, recoverTimedOutConnection, scheduleReconnect, startHeartbeat, stopCredentialRetry,
+    clearConnectionValidation, closeSocket, isBackground, isOffline,
+    ownsAuthenticatedConnection, ownsConnection, publishConnectionPhase, retireSocket,
+    recoverTimedOutConnection, scheduleReconnect, startHeartbeat, stopCredentialRetry,
     stopHeartbeat, viewerUserId,
   ])
 
@@ -794,10 +742,10 @@ export function useUserWs(
     if (!retireAuthenticatedSocket && authenticated && ws?.readyState === WebSocket.OPEN) return
 
     connectionGenerationRef.current += 1
-    clearWsConnectTelemetry()
+    connectTelemetryRef.current!.clear()
     abortPendingToken()
     retireSocket(retireAuthenticatedSocket)
-  }, [abortPendingToken, clearConnectionValidation, clearWsConnectTelemetry, publishConnectionPhase, retireSocket, stopHeartbeat])
+  }, [abortPendingToken, clearConnectionValidation, publishConnectionPhase, retireSocket, stopHeartbeat])
 
   const suspendForOffline = useCallback(() => {
     offlineRef.current = true
@@ -821,14 +769,13 @@ export function useUserWs(
       disconnectedAtRef.current ??= Date.now()
     } else {
       connectionGenerationRef.current += 1
-      clearWsConnectTelemetry()
+      connectTelemetryRef.current!.clear()
       retireSocket(true)
     }
     publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
   }, [
     abortPendingToken,
     clearConnectionValidation,
-    clearWsConnectTelemetry,
     isBackground,
     ownsAuthenticatedConnection,
     publishConnectionPhase,
@@ -966,7 +913,7 @@ export function useUserWs(
         if (!previousSession && (wsRef.current || pendingTokenRef.current)) return
       } else credentialRetryRef.current.stopped = true
       connectionGenerationRef.current += 1
-      clearWsConnectTelemetry()
+      connectTelemetryRef.current!.clear()
       abortPendingToken()
       if (reconnectTimerRef.current !== null) {
         clearTimeout(reconnectTimerRef.current)
@@ -975,7 +922,7 @@ export function useUserWs(
       retireSocket(true)
       if (sameOwner) void connectRef.current?.()
     })
-  }, [abortPendingToken, clearWsConnectTelemetry, retireSocket, viewerUserId])
+  }, [abortPendingToken, retireSocket, viewerUserId])
 
   useEffect(() => {
     const mountedAt = Date.now()
@@ -1086,7 +1033,7 @@ export function useUserWs(
         sentinelIntervalRef.current = null
       }
       connectionGenerationRef.current += 1
-      clearWsConnectTelemetry()
+      connectTelemetryRef.current!.clear()
       clearConnectionValidation()
       abortPendingToken()
       if (reconnectTimerRef.current !== null) {
@@ -1098,10 +1045,9 @@ export function useUserWs(
       retireSocket(false)
     }
   }, [
-    abortPendingToken, clearConnectionValidation, clearWsConnectTelemetry, connect,
-    consumeOfflineRecoveryEdge, isBackground, isOffline, ownsAuthenticatedConnection,
-    requestForegroundRecovery, retireSocket, stopHeartbeat, suspendConnection,
-    suspendForOffline, validateCurrentConnection,
+    abortPendingToken, clearConnectionValidation, connect, consumeOfflineRecoveryEdge,
+    isBackground, isOffline, ownsAuthenticatedConnection, requestForegroundRecovery,
+    retireSocket, stopHeartbeat, suspendConnection, suspendForOffline, validateCurrentConnection,
   ])
 
   const send = useCallback((msg: object) => {
