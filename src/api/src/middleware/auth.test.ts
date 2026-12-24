@@ -3,8 +3,9 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BOT_ACTOR_HEADER,
   COMMUNITY_CONTRACT_HEADER,
-  WORK_THREAD_HEADER,
 } from "@alook/shared"
+
+const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"

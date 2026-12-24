@@ -18,7 +18,6 @@ import {
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
-import { WORK_THREAD_APPROVAL_CARD_TYPES } from "../work-threads";
 import type { Database } from "../../db";
 import { runAtomicBatch } from "../../db/batch";
 import {
@@ -54,8 +53,9 @@ const participatingWithNotifySql = (notifyIdCol: SQLWrapper) => sql<number>`
 const userRevSql = (accountId: string) =>
   sql<number>`COALESCE((SELECT r.revision FROM community_read_state_revision r WHERE r.user_id = ${accountId}), 0)`;
 
-const [BOT_CREATION_CARD_TYPE, SERVER_SETUP_CARD_TYPE, BOT_TRIGGER_CARD_TYPE] =
-  WORK_THREAD_APPROVAL_CARD_TYPES;
+const BOT_CREATION_CARD_TYPE = "bot_creation_request";
+const SERVER_SETUP_CARD_TYPE = "server_setup_request";
+const BOT_TRIGGER_CARD_TYPE = "bot_trigger_request";
 
 const hasUnreadAfterSeqInChannelSql = (
   accountId: string,

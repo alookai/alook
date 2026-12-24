@@ -3,8 +3,9 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
-  WORK_THREAD_HEADER,
 } from "@alook/shared"
+
+const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { createDb, queries, type Database } from "@alook/shared/db"
 import {
   createMigratedBudgetSqlite,

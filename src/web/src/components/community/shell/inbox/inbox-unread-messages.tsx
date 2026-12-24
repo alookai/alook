@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef } from "react"
-import { FORUM_ARCHIVE_TAG, isHiddenWorkTurn, messagePreviewText } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
@@ -56,16 +56,7 @@ export function InboxUnreadMessages({
   const query = useInboxChannelMessages(channelId, throughSeq, { enabled: !mentionsOnly })
   const mentionById = useMemo(() => new Map(mentions.map(mention => [mention.m.id, mention])), [mentions])
   const messages = useMemo(() => [...new Map([...(mentionsOnly ? [] : query.messages), ...mentions.map(mention => mention.m)].map(message => [message.id, message])).values()]
-    .filter((message) => message.type !== "system" && !(
-      message.workTurn
-      && isHiddenWorkTurn({
-        status: message.workTurn.status,
-        finalText: message.content ?? "",
-        blocks: message.workTurn.blocks,
-        error: message.workTurn.error,
-        attachmentCount: message.attachments?.length ?? 0,
-      })
-    ))
+    .filter((message) => message.type !== "system")
     .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0)), [mentions, mentionsOnly, query.messages])
   const channelIds = useMemo(() => {
     const ids = new Set<string>([channelId])

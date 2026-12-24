@@ -1,7 +1,8 @@
 import {
   DEFAULT_BOT_IM_CONFIG,
-  WORK_THREAD_HEADER,
 } from "@alook/shared"
+
+const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,

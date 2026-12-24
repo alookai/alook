@@ -3,8 +3,6 @@ import type {
   CommunityChannelResource,
   MentionKind,
   MentionType,
-  WorkPendingInput,
-  WorkThreadStatus,
 } from "@alook/shared"
 import type { EntityKind } from "./navigation"
 import type { FileAttachment, ImagePreview, Msg, RenderMsg, SendAttachment } from "./message"
@@ -225,13 +223,12 @@ export type InboxPinnedDm = {
 export type UnreadWorkThread = {
   channelId: string
   title: string
-  status: WorkThreadStatus
+  status: "idle" | "running" | "waiting_input" | "failed"
   needsInput: boolean
   lastMessageAt: string
   lastUnreadSeq: number
   unreadCount?: number
   pendingInput?: AttentionIncludedWorkThreadPendingInput | null
-  hydratedPendingInput?: WorkPendingInput | null
 }
 
 export type InboxWorkThreadRespondPayload = {

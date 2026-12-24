@@ -9,8 +9,6 @@ import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contr
 import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
 export * from "../contracts/machine-accounts-contract";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
-import { WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
-export * from "./work-threads";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 export * from "../contracts/im-contract";
@@ -859,7 +857,6 @@ export type HostCommand =
   | RuntimeModelDiscoveryCommand
   | PiiCommand
   | ImCommand
-  | WorkHostCommand
   | AgentInterruptRequest
   | {
     type: "agent:wake";
@@ -1619,7 +1616,6 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
   z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
   DiagnosticCollectCommandSchema,
-  ...WorkHostCommandSchema.options,
   ...RemoteClonesHostCommandSchema.options,
 ]);
 

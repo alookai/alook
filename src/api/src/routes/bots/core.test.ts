@@ -1,7 +1,8 @@
 import {
-  WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
+
+const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,

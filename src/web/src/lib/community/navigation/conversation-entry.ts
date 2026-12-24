@@ -3,7 +3,7 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, isWorkThreadUnreadTarget, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
@@ -517,9 +517,7 @@ export function deriveLocalConversationNewBoundary(
   const contiguousSeq = tail.latestSeq
   const contiguousRows = tail.contiguousLiveRows.length > 0 ? [...windowRows, ...tail.contiguousLiveRows] : windowRows
   if (afterSeq > contiguousSeq) return
-  const firstPeer = channel.type === "work_thread"
-    ? contiguousRows.find(row => row.seq > afterSeq && isWorkThreadUnreadTarget(row, viewerId))
-    : contiguousRows.find(row => row.seq > afterSeq && !row.deletedAt && row.type !== "system" && row.authorId && row.authorId !== viewerId)
+  const firstPeer = contiguousRows.find(row => row.seq > afterSeq && !row.deletedAt && row.type !== "system" && row.authorId && row.authorId !== viewerId)
   const repairTarget = client.getQueryData<number>([...windowKey, "reconcile-target"]) ?? 0
   const tailComplete = !tail.liveGap
     && repairTarget <= contiguousSeq

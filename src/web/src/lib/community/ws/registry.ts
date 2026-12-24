@@ -72,8 +72,6 @@ import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account
 type CommunityEventType = CommunityWsEvent["type"]
 type CommunityEventFor<T extends CommunityEventType> = Extract<CommunityWsEvent, { type: T }>
 
-function ignoreWorkWsEvent(): void {}
-
 type RegistryEntry<T extends CommunityEventType> = {
   handler?: (event: CommunityEventFor<T>, context: CommunityWsHandlerContext) => void | Promise<void>
   reconnectPolicies: readonly CommunityWsReconcilePolicy[]
@@ -141,8 +139,6 @@ export const communityWsRegistry = {
   "community:bot.runtime_snapshot": { handler: handleBotRuntimeSnapshot, reconnectPolicies: ["status-overlay"] },
   "community:bot.runtime_update": { handler: handleBotRuntimeUpdate, reconnectPolicies: ["status-overlay"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
-  "community:work.stream": { handler: ignoreWorkWsEvent, reconnectPolicies: [] },
-  "community:work_thread.updated": { handler: ignoreWorkWsEvent, reconnectPolicies: [] },
   "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
   "community:page.state_updated": { handler: (event) => { emitPageStateUpdated(event) }, reconnectPolicies: ["ephemeral-typing"] },
 } satisfies CommunityWsRegistry

@@ -440,34 +440,6 @@ export const communityWsEventFixtures = {
     channelId: "dm-1",
     pinnedAt: "2026-01-01T00:00:00.000Z",
   },
-  "community:work.stream": {
-    type: "community:work.stream",
-    channelId: "wt-1",
-    turnId: "turn-1",
-    streamSeq: 0,
-    patch: { op: "text_delta", blockIndex: 0, text: "Hello" },
-  },
-  "community:work_thread.updated": {
-    type: "community:work_thread.updated",
-    channelId: "wt-1",
-    thread: {
-      channelId: "wt-1",
-      title: "Fix tests",
-      projectId: null,
-      machineId: "machine-1",
-      cwd: "/repo",
-      gitBranch: "main",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-      effort: "medium",
-      status: "running",
-      activeTurnId: "turn-1",
-      lastError: null,
-      lastMessageAt: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    },
-  },
 } satisfies {
   [T in CommunityWsEvent["type"]]: Extract<CommunityWsEvent, { type: T }>
 }
@@ -535,8 +507,6 @@ export const requiredFixturePaths = {
   "community:bot.runtime_update": ["bots"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],
-  "community:work.stream": ["patch"],
-  "community:work_thread.updated": ["channelId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>
 
 
