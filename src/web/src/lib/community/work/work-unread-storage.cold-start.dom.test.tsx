@@ -107,13 +107,16 @@ describe("work-unread-storage cold-start /c/servers/* Inbox mark-read (unloaded 
       unread: {},
     }))
 
-    // Cold start on /c/<server>/<channel>: ONLY community-db sync is loaded; use-work-threads-prefs is NOT imported yet.
+    // Cold start before use-work-threads-prefs is loaded: attention ingest ignores work_thread scopes,
+    // while runWorkChannelsMarkedReadHooks directly updates localStorage fallback.
     const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
-    const { clearAttentionScopeOptimistically, ingestAttentionSnapshot } = await import("@/lib/community-db/sync-attention")
+    const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync-attention")
+    const { runWorkChannelsMarkedReadHooks } = await import("./work-lifecycle-hooks")
     const { registry } = await createCommunityQueryOwner(OWNER_ID)
 
     ingestAttentionSnapshot(registry, makeWorkThreadSnapshot("wt-cold-1", "2026-12-12T09:00:00.000Z", 5))
-    clearAttentionScopeOptimistically(registry, "wt-cold-1", 5)
+    expect(registry.collections.attentionScopes.get("wt-cold-1")).toBeUndefined()
+    runWorkChannelsMarkedReadHooks(["wt-cold-1"], new Map([["wt-cold-1", "2026-12-12T09:00:00.000Z"]]))
 
     // Assert localStorage updated immediately BEFORE use-work-threads-prefs is ever loaded
     const persisted = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
@@ -140,18 +143,10 @@ describe("work-unread-storage cold-start /c/servers/* Inbox mark-read (unloaded 
       unread: { "wt-rb-1": true },
     }))
 
-    const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
-    const {
-      clearAttentionOptimistically,
-      clearAttentionScopeOptimistically,
-      ingestAttentionSnapshot,
-      restoreAttentionOptimisticSnapshot,
-    } = await import("@/lib/community-db/sync-attention")
-    const { registry } = await createCommunityQueryOwner(OWNER_ID)
+    const { runWorkChannelsMarkedReadHooks } = await import("./work-lifecycle-hooks")
 
     // 1. Cold-start Mark All Read ("all") advances wt-all-1 seenAt without use-work-threads-prefs loaded
-    ingestAttentionSnapshot(registry, makeWorkThreadSnapshot("wt-all-1", "2026-12-12T09:30:00.000Z", 6))
-    clearAttentionOptimistically(registry)
+    runWorkChannelsMarkedReadHooks("all", new Map([["wt-all-1", "2026-12-12T09:30:00.000Z"]]))
 
     const afterAll = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
       seenAt?: Record<string, string>
@@ -165,8 +160,7 @@ describe("work-unread-storage cold-start /c/servers/* Inbox mark-read (unloaded 
       seenAt: { "wt-all-1": "2026-12-12T09:30:00.000Z", "wt-rb-1": "2026-12-12T08:00:00.000Z" },
       unread: { "wt-rb-1": true },
     }))
-    ingestAttentionSnapshot(registry, makeWorkThreadSnapshot("wt-rb-1", "2026-12-12T10:00:00.000Z", 7))
-    const optimistic = clearAttentionScopeOptimistically(registry, "wt-rb-1", 7)
+    const undo = runWorkChannelsMarkedReadHooks(["wt-rb-1"], new Map([["wt-rb-1", "2026-12-12T10:00:00.000Z"]]))
 
     const afterOptimistic = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
       seenAt?: Record<string, string>
@@ -188,7 +182,7 @@ describe("work-unread-storage cold-start /c/servers/* Inbox mark-read (unloaded 
 
       // Optimistic rollback restores both localStorage and the mounted hook's unread dot
       act(() => {
-        restoreAttentionOptimisticSnapshot(registry, optimistic)
+        undo?.()
       })
       const afterRollback = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
         seenAt?: Record<string, string>
@@ -216,15 +210,8 @@ describe("work-unread-storage cold-start /c/servers/* Inbox mark-read (unloaded 
         seenAt: { "wt-skew-1": "2026-12-12T08:00:00.000Z" },
         unread: { "wt-skew-1": true },
       }))
-      const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
-      const { clearAttentionScopeOptimistically, ingestAttentionSnapshot } = await import("@/lib/community-db/sync-attention")
-      const { registry } = await createCommunityQueryOwner(OWNER_ID)
-
-      const nullSnapshot = makeWorkThreadSnapshot("wt-skew-1", serverT0, 5)
-      nullSnapshot.included.workThreads![0]!.lastMessageAt = null
-      nullSnapshot.resources.channels[0]!.lastMessageAt = null
-      ingestAttentionSnapshot(registry, nullSnapshot)
-      clearAttentionScopeOptimistically(registry, "wt-skew-1", 5)
+      const { runWorkChannelsMarkedReadHooks } = await import("./work-lifecycle-hooks")
+      runWorkChannelsMarkedReadHooks(["wt-skew-1"])
 
       const { useWorkThreadUnread } = await import("@/hooks/community/use-work-threads-prefs")
       const hook = renderHook(

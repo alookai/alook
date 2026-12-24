@@ -26,7 +26,6 @@ export type CommunityWsReconcilePolicy =
   | "bot-audits"
   | "bot-tasks"
   | "schedule"
-  | "work-threads"
 
 export type CommunityWsLifecycleRecoveryTrigger =
   | "focus"

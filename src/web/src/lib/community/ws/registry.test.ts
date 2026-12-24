@@ -109,15 +109,19 @@ describe("community WebSocket registry", () => {
     expect(registryTypes).toEqual(eventTypes)
   })
 
-  it("assigns at least one reconnect policy to every event", () => {
-    for (const entry of Object.values(communityWsRegistry)) {
-      expect(entry.reconnectPolicies.length).toBeGreaterThan(0)
+  it("assigns reconnect policies to every active event and keeps ignored work events policy-free", () => {
+    for (const [type, entry] of Object.entries(communityWsRegistry)) {
+      if (type === "community:work.stream" || type === "community:work_thread.updated") {
+        expect(entry.reconnectPolicies).toEqual([])
+      } else {
+        expect(entry.reconnectPolicies.length).toBeGreaterThan(0)
+      }
     }
   })
 
   it("deduplicates the complete policy set", () => {
-    expect(communityWsReconnectPolicies).toHaveLength(19)
-    expect(new Set(communityWsReconnectPolicies).size).toBe(19)
+    expect(communityWsReconnectPolicies).toHaveLength(18)
+    expect(new Set(communityWsReconnectPolicies).size).toBe(18)
   })
 
   it.each([
@@ -273,41 +277,80 @@ describe("community WebSocket registry", () => {
     expect(ambiguousContext.unreadBumpEvidence?.get(bump)).toBeUndefined()
   })
 
-  it("triggers discoverDocumentUpdate({ reloadIfClean: true, force: true }) only when lazy ./work-events chunk loading fails with a ChunkLoadError", async () => {
-    const workEvent = communityWsEventFixtures["community:work_thread.updated"]
-    for (const [err, shouldDiscover] of [
-      [Object.assign(new Error("Loading chunk work-events failed"), { name: "ChunkLoadError" }), true],
-      [new Error("Transient runtime error"), false],
-    ] as const) {
-      vi.resetModules()
-      vi.doMock("./work-events", () => { throw err })
+  it("ignores community:work.stream and community:work_thread.updated without loading ./work-events or discovering updates, and drops runningWorkThreads in handleBotRuntimeSnapshot", async () => {
+    vi.resetModules()
+    const loadWorkEventsSpy = vi.fn(() => {
+      throw new Error("work-events must not be loaded by ws/registry")
+    })
+    vi.doMock("./work-events", loadWorkEventsSpy)
+    try {
+      const [freshRegistry, lifecycle, collections, actualPresence] = await Promise.all([
+        import("./registry"),
+        import("@/lib/business-schema-lifecycle"),
+        import("@/lib/community-db/collections"),
+        vi.importActual<typeof import("./presence-machine-events")>("./presence-machine-events"),
+      ])
+      const queryClient = new QueryClient()
+      const db = collections.createCommunityDbRegistry(queryClient, "u1")
+      const unregister = collections.registerCommunityDbRegistry(db)
+      const discover = vi.spyOn(lifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
       try {
-        const [freshRegistry, lifecycle, collections] = await Promise.all([
-          import("./registry"),
-          import("@/lib/business-schema-lifecycle"),
-          import("@/lib/community-db/collections"),
-        ])
-        const queryClient = new QueryClient()
-        const db = collections.createCommunityDbRegistry(queryClient, "u1")
-        const unregister = collections.registerCommunityDbRegistry(db)
-        const discover = vi.spyOn(lifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
-        try {
-          await freshRegistry.dispatchCommunityWsEvent(workEvent, {
-            ...dispatchContext(queryClient),
-            communityStore: db.runtime.ui,
-            wsStore: db.runtime.ws,
-            messageStreamStore: db.runtime.messageStream,
-          })
-          if (shouldDiscover) expect(discover).toHaveBeenCalledExactlyOnceWith({ reloadIfClean: true, force: true })
-          else expect(discover).not.toHaveBeenCalled()
-        } finally {
-          discover.mockRestore()
-          unregister()
-          queryClient.clear()
+        const ctx = {
+          ...dispatchContext(queryClient),
+          communityStore: db.runtime.ui,
+          wsStore: db.runtime.ws,
+          messageStreamStore: db.runtime.messageStream,
         }
+        const streamRes = freshRegistry.dispatchCommunityWsEvent(
+          communityWsEventFixtures["community:work.stream"],
+          ctx,
+        )
+        const updatedRes = freshRegistry.dispatchCommunityWsEvent(
+          communityWsEventFixtures["community:work_thread.updated"],
+          ctx,
+        )
+        expect(streamRes).toBeUndefined()
+        expect(updatedRes).toBeUndefined()
+        expect(loadWorkEventsSpy).not.toHaveBeenCalled()
+        expect(discover).not.toHaveBeenCalled()
+
+        actualPresence.handleBotRuntimeSnapshot(
+          {
+            ...communityWsEventFixtures["community:bot.runtime_snapshot"],
+            snapshotAt: "2026-12-20T00:00:00.000Z",
+            bots: [
+              {
+                botId: "bot-1",
+                online: true,
+                activityState: "running",
+                workingClones: 1,
+                totalClones: 1,
+              },
+            ],
+            runningWorkThreads: [
+              {
+                channelId: "wt-1",
+                status: "running",
+                activeTurnId: "t-1",
+                updatedAt: "2026-12-20T00:00:00.000Z",
+              },
+            ],
+          },
+          { queryClient },
+        )
+        expect(db.runtime.ws.get().botRuntimeById.get("bot-1")).toMatchObject({
+          online: true,
+          activityState: "running",
+          workingClones: 1,
+        })
+        expect(db.runtime.ws.get().activeWorkThreadsById.size).toBe(0)
       } finally {
-        vi.doUnmock("./work-events")
+        discover.mockRestore()
+        unregister()
+        queryClient.clear()
       }
+    } finally {
+      vi.doUnmock("./work-events")
     }
   })
 })

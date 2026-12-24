@@ -1356,4 +1356,107 @@ describe("useInboxAttention", () => {
       client.clear()
     }
   })
+
+  it("ignores work_thread scopes in useInboxAttention while preserving distinct-channel exactAttentionCount deduplication", async () => {
+    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@alook/shared")
+    const embed = buildDecisionCardEmbed(
+      DecisionCardInputSchema.parse({
+        summary: "Confirm action",
+        questions: [{
+          id: "q1",
+          question: "Continue?",
+          options: [
+            { id: "yes", label: "Yes" },
+            { id: "no", label: "No" },
+          ],
+        }],
+      }),
+      [{ userId: "viewer", handle: "viewer#0001" }],
+    )
+    const dmWithMention = dmSnapshot({ mention: true })
+    const serverBase = truncatedAttentionWithBoundedItemSnapshot()
+    const todoMsg = messageResourceFixture({
+      id: "todo-srv-1",
+      channelId: "channel",
+      seq: 12,
+      authorId: "peer",
+      authorName: "Peer",
+      type: "question",
+      content: "Confirm action",
+      createdAt: "2026-09-28T00:05:00.000Z",
+      embeds: [embed],
+    })
+    const snapshot: AccountAttentionSnapshot = {
+      scopes: [
+        ...dmWithMention.scopes,
+        ...serverBase.scopes,
+        {
+          scopeId: "wt-ignored",
+          channelId: "wt-ignored",
+          kind: "work_thread",
+          serverId: null,
+          parentChannelId: null,
+          ordinaryUnread: true,
+          needsInput: true,
+          lastUnreadSeq: 4,
+          unreadCount: 2,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+      ],
+      items: [
+        ...dmWithMention.items,
+        {
+          id: "question:todo-srv-1",
+          kind: "question",
+          sourceId: "todo-srv-1",
+          scopeId: "channel",
+          messageId: "todo-srv-1",
+          actorUserId: "peer",
+          createdAt: "2026-09-28T00:05:00.000Z",
+        },
+        ...friendRequestSnapshot().items,
+      ],
+      limit: 100,
+      truncated: false,
+      included: {
+        servers: serverBase.included.servers,
+        channels: serverBase.included.channels,
+        dms: dmWithMention.included.dms,
+        profiles: [
+          ...dmWithMention.included.profiles,
+          ...friendRequestSnapshot().included.profiles,
+        ],
+        messages: [...dmWithMention.included.messages],
+      },
+      resources: {
+        viewerId: "viewer",
+        servers: serverBase.resources.servers,
+        serverMemberships: serverBase.resources.serverMemberships,
+        channels: [...dmWithMention.resources.channels, ...serverBase.resources.channels],
+        memberships: [...dmWithMention.resources.memberships, ...serverBase.resources.memberships],
+        profiles: [
+          ...dmWithMention.resources.profiles,
+          ...friendRequestSnapshot().resources.profiles.filter((p) => p.id !== "viewer"),
+        ],
+        messages: [...dmWithMention.resources.messages, todoMsg],
+      },
+    }
+
+    const harness = await createHarness()
+    try {
+      act(() => ingestAttentionSnapshot(harness.registry, snapshot))
+      // Distinct conversations: "dm" (unread + mention deduped to 1), "channel" (server unread + todo deduped to 1) = 2 + 1 friend request = 3.
+      await waitFor(() => expect(harness.latest.exactAttentionCount).toBe(3))
+      expect(harness.latest.workThreads).toEqual([])
+      expect(harness.latest.needsInputWorkThreadCount).toBe(0)
+      expect(harness.latest.dms).toHaveLength(1)
+      expect(harness.latest.mentions).toHaveLength(1)
+      expect(harness.latest.servers).toHaveLength(1)
+      expect(harness.latest.todos).toHaveLength(1)
+      expect(harness.latest.friendRequests).toHaveLength(1)
+    } finally {
+      harness.dispose()
+    }
+  })
 })

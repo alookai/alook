@@ -18,6 +18,7 @@ import { createCommunityDbRegistry } from "./collections"
 import { getMessageJoinSubscriptionHub } from "./message-join-hub"
 import {
   CommunityDbProvider,
+  useAttentionScopes,
   useCanonicalCommunityIdentity,
   useCanonicalCommunityProfile,
   useCanonicalMessagesById,
@@ -1737,5 +1738,53 @@ describe("community DB projections", () => {
     const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
     expect(Object.is(renderedTail, afterSync)).toBe(true)
     expect(notifies).toBe(0)
+  })
+
+  it("filters pre-existing warm-IDB work_thread rows out of useAttentionScopes while keeping DM and server scopes", async () => {
+    const h = await createProjectionHarness()
+    await writeCommunityCollectionRows(
+      h.registry,
+      "attentionScopes",
+      [
+        {
+          scopeId: "wt-warm-1",
+          channelId: "wt-warm-1",
+          kind: "work_thread",
+          serverId: null,
+          parentChannelId: null,
+          ordinaryUnread: true,
+          needsInput: true,
+          lastUnreadSeq: 3,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+        {
+          scopeId: "dm-warm-1",
+          channelId: "dm-warm-1",
+          serverId: null,
+          parentChannelId: null,
+          ordinaryUnread: true,
+          lastUnreadSeq: 5,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+        {
+          scopeId: "srv-ch-1",
+          channelId: "srv-ch-1",
+          serverId: "srv-1",
+          parentChannelId: null,
+          ordinaryUnread: true,
+          lastUnreadSeq: 2,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+      ],
+      (row) => row.scopeId,
+    )
+
+    const view = h.renderHook(() => useAttentionScopes())
+    await waitFor(() => {
+      expect(view.result.current.map((s) => s.scopeId).sort()).toEqual(["dm-warm-1", "srv-ch-1"])
+    })
   })
 })

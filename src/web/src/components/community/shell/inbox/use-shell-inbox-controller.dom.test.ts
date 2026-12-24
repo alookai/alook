@@ -1342,8 +1342,8 @@ describe("useShellInboxController", () => {
         proof: { token: captureCommunityLiveSnapshotToken(hook.queryClient) },
       })
     })
-    expect(registry.collections.attentionScopes.get("wt-reply-ok")?.lastUnreadSeq).toBe(9)
-    expect(registry.collections.attentionScopes.get("wt-reply-err")?.lastUnreadSeq).toBe(4)
+    expect(registry.collections.attentionScopes.get("wt-reply-ok")).toBeUndefined()
+    expect(registry.collections.attentionScopes.get("wt-reply-err")).toBeUndefined()
 
     const fetchSpy = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -1378,7 +1378,7 @@ describe("useShellInboxController", () => {
           await hook.current.popoverProps.onSendWorkTurn?.("wt-reply-err", "Retry step", "nonce-err")
         }),
       ).rejects.toThrow("Machine offline")
-      expect(registry.collections.attentionScopes.get("wt-reply-err")?.lastUnreadSeq).toBe(4)
+      expect(registry.collections.attentionScopes.get("wt-reply-err")).toBeUndefined()
     } finally {
       fetchSpy.mockRestore()
       hook.unmount()

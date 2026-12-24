@@ -128,7 +128,7 @@ export function handleBotAuditEvent(event: CommunityBotAuditEvent, { queryClient
 }
 
 export function handleBotRuntimeSnapshot(event: CommunityBotRuntimeSnapshot, { queryClient }: PresenceMachineEventContext) {
-  getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeSnapshot(event.bots, event.runningWorkThreads, event.snapshotAt)
+  getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeSnapshot(event.bots, undefined, event.snapshotAt)
 }
 
 export function handleBotRuntimeUpdate(event: CommunityBotRuntimeUpdate, { queryClient }: PresenceMachineEventContext) {

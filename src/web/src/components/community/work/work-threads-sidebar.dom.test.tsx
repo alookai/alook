@@ -5,8 +5,8 @@ import { QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { clearAttentionOptimistically, clearAttentionScopeOptimistically, commitAttentionOptimisticSnapshot, ingestAttentionSnapshot, restoreAttentionOptimisticSnapshot } from "@/lib/community-db/sync-attention"
-import { runWorkPrefsInvalidateHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { clearAttentionOptimistically, clearAttentionScopeOptimistically, ingestAttentionSnapshot } from "@/lib/community-db/sync-attention"
+import { runWorkChannelsMarkedReadHooks, runWorkPrefsInvalidateHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
 import { WorkThreadsSidebar } from "./work-threads-sidebar"
@@ -1339,24 +1339,27 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const view = render(renderSidebar())
     expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
 
-    // Canonical Inbox attention snapshot surfaces ch_wt_2 as unread even on initial load without prior localStorage delta
+    // Canonical Inbox attention snapshot strips work_thread scopes and does not light sidebar dots
     act(() => {
       ingestAttentionSnapshot(registry, makeWorkAttentionSnapshot("ch_wt_2", "2026-12-12T09:00:00.000Z", 5, "Background thread"))
     })
-    await waitFor(() => {
-      expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
-    })
+    expect(registry.collections.attentionScopes.get("ch_wt_2")).toBeUndefined()
+    expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
 
-    // Also simulate a local completion bump so BOTH localStorage and attentionScopes track ch_wt_2 as unread
+    // Local completion bump lights WorkThreadsSidebar unread dot independently of Inbox attention
     mocks.dataOverride = { projects: baseProjects, threads: makeThreads("running", "2026-12-12T09:01:00.000Z") }
     view.rerender(renderSidebar())
     mocks.dataOverride = { projects: baseProjects, threads: makeThreads("idle", "2026-12-12T09:05:00.000Z") }
     view.rerender(renderSidebar())
     expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
 
-    // Marking read from Inbox clears BOTH Inbox attentionScopes AND WorkThreadsSidebar unread dot without resurrecting
+    // Inbox mark-read does not mutate local sidebar unread state; work lifecycle hooks clear it directly
     act(() => {
       clearAttentionScopeOptimistically(registry, "ch_wt_2", 5)
+    })
+    expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
+    act(() => {
+      runWorkChannelsMarkedReadHooks(["ch_wt_2"], new Map([["ch_wt_2", "2026-12-12T09:05:00.000Z"]]))
     })
     await waitFor(() => {
       expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
@@ -1364,23 +1367,26 @@ describe("WorkThreadsSidebar (Route B)", () => {
     view.rerender(renderSidebar())
     expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
 
-    // Mark All Read from Inbox also clears local WorkThreadsSidebar unread state
+    // Mark All Read from Inbox leaves sidebar unread intact; direct "all" work hook clears it
     mocks.dataOverride = { projects: baseProjects, threads: makeThreads("idle", "2026-12-12T09:10:00.000Z") }
     view.rerender(renderSidebar())
     expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
     act(() => {
       clearAttentionOptimistically(registry)
     })
+    expect(view.getByTestId("work-thread-unread-ch_wt_2")).toBeInTheDocument()
+    act(() => {
+      runWorkChannelsMarkedReadHooks("all", new Map([["ch_wt_2", "2026-12-12T09:10:00.000Z"]]))
+    })
     await waitFor(() => {
       expect(view.queryByTestId("work-thread-unread-ch_wt_2")).toBeNull()
     })
   })
 
-  it("advances seenAt when marking read from Inbox while WorkThreadsSidebar is unmounted, covers all-mode seenAt keys, and respects partial reads + optimistic rollback (P1-4 & P2-3)", async () => {
+  it("advances seenAt via work mark-read hooks while WorkThreadsSidebar is unmounted, covers all-mode seenAt keys, and supports undo rollback", async () => {
     const { client, registry } = await createCommunityQueryOwner("viewer")
     const storageKey = "alook:work-threads:unread:default"
 
-    // P1-4a: Sidebar has NEVER mounted (`latestThreadMessageAt` is empty); prior session persisted seenAt = T1
     window.localStorage.setItem(storageKey, JSON.stringify({
       seenAt: { ch_wt_unmounted: "2026-12-12T08:00:00.000Z", ch_wt_all_only: "2026-12-12T08:00:00.000Z" },
       unread: {},
@@ -1388,19 +1394,13 @@ describe("WorkThreadsSidebar (Route B)", () => {
     runWorkPrefsInvalidateHooks()
 
     act(() => {
-      ingestAttentionSnapshot(registry, makeWorkAttentionSnapshot("ch_wt_unmounted", "2026-12-12T09:00:00.000Z", 5))
-      clearAttentionScopeOptimistically(registry, "ch_wt_unmounted", 5)
+      runWorkChannelsMarkedReadHooks(["ch_wt_unmounted"], new Map([["ch_wt_unmounted", "2026-12-12T09:00:00.000Z"]]))
+      runWorkChannelsMarkedReadHooks("all", new Map([["ch_wt_all_only", "2026-12-12T09:30:00.000Z"]]))
     })
 
-    // P1-4b: "all" mode advances seenAt even for keys only in payload.seenAt (not in payload.unread)
-    act(() => {
-      ingestAttentionSnapshot(registry, makeWorkAttentionSnapshot("ch_wt_all_only", "2026-12-12T09:30:00.000Z", 6))
-      clearAttentionOptimistically(registry)
-    })
-
-    const storedAfterInbox = JSON.parse(window.localStorage.getItem(storageKey) ?? "{}") as { seenAt?: Record<string, string> }
-    expect(storedAfterInbox.seenAt?.ch_wt_unmounted).toBe("2026-12-12T09:00:00.000Z")
-    expect(storedAfterInbox.seenAt?.ch_wt_all_only).toBe("2026-12-12T09:30:00.000Z")
+    const storedAfterHooks = JSON.parse(window.localStorage.getItem(storageKey) ?? "{}") as { seenAt?: Record<string, string> }
+    expect(storedAfterHooks.seenAt?.ch_wt_unmounted).toBe("2026-12-12T09:00:00.000Z")
+    expect(storedAfterHooks.seenAt?.ch_wt_all_only).toBe("2026-12-12T09:30:00.000Z")
 
     // Mounting WorkThreadsSidebar afterward must NOT resurrect unread dots for either thread
     mocks.dataOverride = {
@@ -1423,10 +1423,6 @@ describe("WorkThreadsSidebar (Route B)", () => {
     expect(view.queryByTestId("work-thread-unread-ch_wt_unmounted")).toBeNull()
     expect(view.queryByTestId("work-thread-unread-ch_wt_all_only")).toBeNull()
 
-    // P2-3: Partial read (targetSeq < latestSeq) does NOT clear local unread dot, and optimistic rollback restores local unread
-    act(() => {
-      ingestAttentionSnapshot(registry, makeWorkAttentionSnapshot("ch_wt_unmounted", "2026-12-12T10:00:00.000Z", 10))
-    })
     mocks.dataOverride = {
       projects: DEFAULT_DATA.projects,
       threads: mocks.dataOverride.threads.map((t) =>
@@ -1438,39 +1434,24 @@ describe("WorkThreadsSidebar (Route B)", () => {
     view.rerender(renderSidebar())
     expect(view.getByTestId("work-thread-unread-ch_wt_unmounted")).toBeInTheDocument()
 
-    // Partial read (seq 7 < 10) must NOT fire local mark-read hook
+    // Full mark-read hook clears dot, then undo restores it
+    let undoMarkRead: (() => void) | undefined
     act(() => {
-      clearAttentionScopeOptimistically(registry, "ch_wt_unmounted", 7)
-    })
-    expect(view.getByTestId("work-thread-unread-ch_wt_unmounted")).toBeInTheDocument()
-    const storedAfterPartial = JSON.parse(window.localStorage.getItem(storageKey) ?? "{}") as { unread?: Record<string, true> }
-    expect(storedAfterPartial.unread?.ch_wt_unmounted).toBe(true)
-
-    // Full optimistic read clears dot, then rollback restores it
-    let fullOptimistic!: ReturnType<typeof clearAttentionScopeOptimistically>
-    act(() => {
-      fullOptimistic = clearAttentionScopeOptimistically(registry, "ch_wt_unmounted", 10)
+      undoMarkRead = runWorkChannelsMarkedReadHooks(["ch_wt_unmounted"], new Map([["ch_wt_unmounted", "2026-12-12T10:00:00.000Z"]]))
     })
     await waitFor(() => {
       expect(view.queryByTestId("work-thread-unread-ch_wt_unmounted")).toBeNull()
     })
     act(() => {
-      restoreAttentionOptimisticSnapshot(registry, fullOptimistic)
+      undoMarkRead?.()
     })
     await waitFor(() => {
       expect(view.getByTestId("work-thread-unread-ch_wt_unmounted")).toBeInTheDocument()
     })
 
-    // Committed optimistic read followed by a stale restore call must NOT undo seenAt or resurrect the unread dot
-    let committedOptimistic!: ReturnType<typeof clearAttentionScopeOptimistically>
+    // Final mark-read advances seenAt cleanly
     act(() => {
-      committedOptimistic = clearAttentionScopeOptimistically(registry, "ch_wt_unmounted", 10)
-    })
-    await act(async () => {
-      await commitAttentionOptimisticSnapshot(registry, committedOptimistic)
-    })
-    act(() => {
-      restoreAttentionOptimisticSnapshot(registry, committedOptimistic)
+      runWorkChannelsMarkedReadHooks(["ch_wt_unmounted"], new Map([["ch_wt_unmounted", "2026-12-12T10:00:00.000Z"]]))
     })
     expect(view.queryByTestId("work-thread-unread-ch_wt_unmounted")).toBeNull()
     const storedAfterCommit = JSON.parse(window.localStorage.getItem(storageKey) ?? "{}") as { seenAt?: Record<string, string>; unread?: Record<string, true> }
