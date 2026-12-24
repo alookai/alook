@@ -1303,6 +1303,8 @@ mod tests {
         assert_eq!(lines.len(), MAX_JSONL_QUEUE_LINES);
         assert_eq!(lines[0], "{\"seq\":4}");
         assert_eq!(lines[9], "{\"seq\":13}");
+        assert!(append_bounded_jsonl_to(&dir, PENDING_ANALYTICS_FILENAME, "{\"kind\":\"lifecycle\"}"));
+        assert!(dir.join(PENDING_ANALYTICS_FILENAME).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

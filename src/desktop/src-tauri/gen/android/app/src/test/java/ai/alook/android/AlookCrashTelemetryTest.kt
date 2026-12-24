@@ -309,7 +309,7 @@ class AlookCrashTelemetryTest {
 
     @Test
     fun flushesRustNonFatalAndAnalyticsJsonlQueuesToMatchingEndpoints() {
-        val dir = createTempDirectory("alook-rust-queues").toFile()
+        val dir = createTempDir("alook-rust-queues")
         try {
             val nonFatal = File(dir, AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME)
             val analytics = File(dir, AlookCrashTelemetry.PENDING_RUST_ANALYTICS_FILENAME)
