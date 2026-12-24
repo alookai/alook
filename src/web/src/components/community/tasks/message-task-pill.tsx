@@ -34,7 +34,7 @@ export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProp
   const ariaLabel = `${botLabel} task: ${meta.label}${blockerLabel ? `, waiting on ${blockerLabel}` : ""}. ${plainSummary}`
 
   return (
-    <div data-slot="message-task-pill-wrap" className={cn("-mt-0.5 flex w-full min-w-0 items-start", className)}>
+    <div data-slot="message-task-pill-wrap" className={cn("@container -mt-0.5 flex w-full min-w-0 items-start", className)}>
       <button
         type="button"
         data-slot="message-task-pill"

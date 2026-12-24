@@ -39,7 +39,7 @@
 }
 .taskStatusBadge[data-task-status="blocked"] { letter-spacing: -0.005em; }
 .taskChipBlockedPill {
-  display: inline-flex; min-width: 0; max-width: 11rem; flex-shrink: 1; overflow: hidden;
+  display: inline-flex; flex-shrink: 0; max-width: clamp(5rem, 42cqi, 11rem); overflow: hidden;
   align-items: center; gap: 0.25rem;
   border-radius: 9999px; border: 1px solid var(--tb-border); padding: 0.0625rem 0.4375rem;
   font-size: 0.6875rem; font-weight: 700; line-height: 1rem;
