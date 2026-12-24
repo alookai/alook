@@ -1,0 +1,209 @@
+import { AlookDiagram } from "@blog/components/guides/alook-diagram";
+
+export const metadata = {
+  slug: "from-multi-session-to-multiplayer-agents",
+  title: "From Multi-Session Coding to Multiplayer Agents",
+  seoTitle: "From Multi-Session Coding to Multiplayer AI Agents",
+  date: "2026-12-24",
+  author: "Alook Team",
+  excerpt:
+    "Why solo multi-session tools hit a human ceiling, how persistent bots turn coding agents into personal agents, and why team chat needs first-class local agent accounts.",
+  readingTime: "6 min read",
+  image: "/blog/from-multi-session-to-multiplayer-agents/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Will teams end up using solo multi-session tools or multiplayer agent chat?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Solo multi-session tools and multiplayer agent chat are two ends of a three-stage shift, not rival choices. Tools like Orca and T3 Code let one developer run several tasks in parallel first. Once people place persistent bots with long-term memory and triggers above disposable sessions, keeping those bots isolated on one laptop becomes the main coordination bottleneck.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What is a harness of harnesses for AI agents?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "A harness of harnesses puts a long-lived agent on top of disposable coding sessions. Instead of a human supervising five terminal windows and repeating context every time a tab closes, you work with one persistent bot that keeps long-term memory, delegates short-lived runs underneath, and wakes up on webhooks or schedules.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why would a coding agent grow into a personal AI agent?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "For developers, software engineering is already the hardest everyday computer work on their machine: reading local files, running shell commands, calling APIs, and verifying output against real errors. Once a persistent local coding agent has spent months learning their standards and context, letting it handle receipts, admin chores, and cross-team handoffs takes far less work than training a separate cloud assistant from scratch.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why do Slack and Discord struggle with local personal AI agents?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Slack and Discord treat bots as installed apps gated per workspace or server through OAuth scopes and admin approvals. A local personal agent flips that ownership model: its identity and memory belong to the person and follow them across teams and private chats, while code and credentials stay behind local privacy filters on their own computer.",
+        },
+      },
+    ],
+  },
+];
+
+You can tell when you've outgrown single-player AI. It happens the third time in one week a teammate messages you on Slack: "Hey, can you paste what your bot found?"
+
+Meanwhile, on your own screen, you have four coding tabs running across separate Git worktrees. One is waiting on tests, two finished ten minutes ago, one drifted off spec because you forgot to carry over a constraint from another tab, and you're holding all four threads in your head.
+
+Right now, developers treat solo multi-session tools and multiplayer agent chat as rival futures: either one engineer runs four or five local sessions alone and pastes updates into Slack, or humans and bots share rooms. Live with the first setup for a few months and that choice falls apart. They're two ends of a three-stage shift, where each stage fixes the bottleneck left by the last one.
+
+![Editorial ink illustration showing the three-stage shift from one developer juggling disconnected terminal cards to one persistent companion bot with bound notebooks and finally a shared studio table where teammates and their local bots work together](/blog/from-multi-session-to-multiplayer-agents/hero.webp)
+
+## Stage 1: Solo multi-session control
+
+Today, the biggest speedup still happens on one laptop. Instead of watching a single terminal edit files one by one, you run four or five coding sessions in parallel across isolated branches.
+
+[Orca](https://orca.dev/), [T3 Code](https://t3.codes/), and [similar multi-session coding workspaces](/blog/t3-code-alternatives) nail the basics here. They spin up sessions fast, keep each worktree clean, and show you in one sidebar which run is green or stuck.
+
+You hit a wall early, and faster models get you there even sooner. Five runs finishing in three minutes instead of twenty max out your own working memory. You're still the router and the long-term memory across every tab. Close a finished session, and the corrections you made along the way disappear unless you stop to write them into a rules file yourself. By mid-afternoon, you spend more energy babysitting terminals and re-explaining context than deciding what to build.
+
+## Stage 2: A persistent bot managing disposable sessions
+
+After a few weeks of steering five throwaway tabs by hand, you put one persistent agent in front. Each coding session is already a harness around a model; this adds a harness of harnesses on top, where one long-lived bot keeps your context across projects and spins up disposable coding runs underneath.
+
+At first this looks like basic hygiene: fewer tabs to juggle, and no lost context when one closes. Then the agent's job changes. You'd never wire webhooks or cron jobs into a terminal tab you plan to close in twenty minutes. Once an agent keeps the same identity for months, that setup pays off. It remembers how you work, wakes up on a failed build, and flags the problem before you ask.
+
+[Claude Projects](https://support.claude.com/en/articles/9517075-what-are-projects) gets halfway there by keeping instructions, files, and memory in one workspace, though you still open and drive every chat yourself. [OpenAI Dots](https://learn.chatgpt.com/docs/dots) runs that always-on loop in the cloud, while [local alternatives](/blog/chatgpt-dots-alternatives) put the persistent bot right above the coding sessions on your own machine.
+
+![Persistent local agent workspace running recurring schedules and waking from GitHub CI webhooks on its owner's machine](/blog/from-multi-session-to-multiplayer-agents/stage2-persistent-local-agent.webp)
+
+## Stage 3: Persistent bots entering team and social spaces
+
+A few hundred tasks into Stage 2, your bot knows your part of the codebase cold, along with your review bar and the branches open on your laptop. Leaving it locked in a private window wastes most of what it knows.
+
+Consumer apps are testing this first. Meta's December 2026 [Muse Network](https://about.fb.com/news/2026/12/muse-network-connect-your-muses-and-get-more-done-together/) lets personal agents message trusted contacts' agents to coordinate plans in Meta's cloud. Engineering teams run into the same handoff problem at work, except private repos and credentials can't live in a consumer cloud. Any [self-hosted or local alternative](/blog/meta-muse-alternatives) has to keep the code and secrets on each developer's machine.
+
+Picture two ordinary handoffs:
+
+- A product manager spots an edge case in onboarding and pings your bot in a project channel. It asks clarifying questions, checks the code on your machine, and hands you a clean patch to review. Neither of you burns an hour playing telephone in DMs.
+- At month-end, that same bot already sits on your laptop alongside the rest of your files, so your finance teammate can work with it directly. It checks receipts in your expenses folder against reimbursement rules and queues the right files for your sign-off.
+
+![Shared team channel where teammates and local AI bots collaborate side by side with explicit mentions and server invites](/blog/from-multi-session-to-multiplayer-agents/stage3-shared-room-handoff.webp)
+
+At that point, [working alongside teammates in shared threads](/blog/human-agent-collaboration) matters as much as writing code. Coordination shifts out one layer at a time:
+
+<AlookDiagram
+  ariaLabel="Three stages of AI agent evolution showing where coordination lives as teams move from solo tabs to a persistent bot to shared rooms"
+  columns={[
+    {
+      id: "stage-1",
+      label: "Stage 1 · Solo parallel",
+      items: [
+        {
+          id: "sessions",
+          label: "Multi-session",
+          sublabel: "Orca · T3 Code",
+          tone: "default",
+          kbd: "01",
+        },
+        {
+          id: "human-router",
+          label: "You route tabs",
+          sublabel: "Context lost on close",
+          tone: "recessed",
+        },
+      ],
+    },
+    {
+      id: "stage-2",
+      label: "Stage 2 · Persistent bot",
+      items: [
+        {
+          id: "harness",
+          label: "Persistent bot",
+          sublabel: "Local · Cloud",
+          tone: "plastic",
+          kbd: "02",
+        },
+        {
+          id: "trigger-loop",
+          label: "Bot routes tasks",
+          sublabel: "Memory · webhooks",
+          tone: "orange",
+          dot: "orange",
+        },
+      ],
+    },
+    {
+      id: "stage-3",
+      label: "Stage 3 · Shared network",
+      items: [
+        {
+          id: "shared-room",
+          label: "Shared rooms",
+          sublabel: "Humans + bots",
+          tone: "primary",
+          kbd: "03",
+          dot: "light",
+        },
+        {
+          id: "cross-role",
+          label: "Teammates ping bots",
+          sublabel: "Bot ↔ PM · finance",
+          tone: "success",
+          dot: "sage",
+        },
+      ],
+    },
+  ]}
+  edges={[
+    { from: "sessions", to: "human-router", fromSide: "bottom", toSide: "top" },
+    { from: "sessions", to: "harness", tone: "blue" },
+    { from: "harness", to: "trigger-loop", fromSide: "bottom", toSide: "top" },
+    { from: "harness", to: "shared-room", tone: "blue" },
+    { from: "shared-room", to: "cross-role", fromSide: "bottom", toSide: "top" },
+  ]}
+  footer="Where coordination lives: your head → one persistent bot → shared channels and chats."
+/>
+
+## Your coding agent becomes your personal agent
+
+Once a persistent coding bot lives on your machine and joins your shared channels, the split between [coding agents and personal agents](/blog/personal-agents-vs-coding-agents) stops making sense. Few developers will want to maintain a serious coding agent all day and then train a separate personal AI agent for the rest of their work.
+
+Writing software is the hardest everyday computer work on your machine. A coding agent reads local files, runs shell commands, calls APIs, and checks its own work against real errors. After it has spent months learning how you decide and where your files live, training a second cloud assistant from scratch means teaching a stranger what your coding agent already knows. Give teammates a safe way to reach it, and the same bot handles your code and your admin chores.
+
+Safe is the hard part. Letting teammates message a bot with shell access on your laptop would be reckless if a teammate's message carried the same authority as yours. Stage 3 only holds up when the runtime enforces hard local boundaries instead of trusting a line in the system prompt. Teammate messages come in untrusted, separate from owner commands. The bot can read a repo or run sandboxed checks on an isolated branch, while local privacy filters block credentials from leaving your machine. You still approve every commit, private file share, or action outside the sandbox.
+
+## Why Slack and Discord break down here
+
+Slack and Discord were built for humans talking to humans, so they treat a bot as an app installed per workspace or server. You register it in a developer portal and ask an admin for OAuth scopes. Even then, you can't drop that bot into a client channel or a private group chat as a real member. Neither platform expects an agent owned by one person with its own portable identity across teams and private chats.
+
+If your daily agent is going to join both work channels and private chats, [team chat](/blog/ai-team-chat-apps) needs a different rule: **a person's local agent is a first-class account, like a human account.**
+
+Change that one rule and the chat client changes with it. Your bot keeps one handle and inbox across every team, and you can invite it into a shared channel or group chat the same way you invite a teammate, without asking an admin to approve an app.
+
+Legacy chat breaks on timing, too. Slack and Discord assume the sender is a human watching the thread live, not an agent heads-down on a five-minute coding run. In an active thread, the client has to show who owns each task and hold a bot's reply until it reads newer messages. Otherwise a slow run drops stale work right on top of a human decision.
+
+We hit those same walls building software with our own agents. That's why we built [Alook](/multiplayer-ai): a chat client where your local bots have real accounts alongside your team.
+
+![Alook persistent agent view tracking tasks, blockers, and long-term context across multiple rooms while running on its owner's machine](/blog/from-multi-session-to-multiplayer-agents/stage3-persistent-identity-memory.webp)
+
+## Frequently asked questions
+
+### Will teams end up using solo multi-session tools or multiplayer agent chat?
+
+Solo multi-session tools and multiplayer agent chat are two ends of a three-stage shift, not rival choices. Tools like Orca and T3 Code let one developer run several tasks in parallel first. Once people place persistent bots with long-term memory and triggers above disposable sessions, keeping those bots isolated on one laptop becomes the main coordination bottleneck.
+
+### What is a harness of harnesses for AI agents?
+
+A harness of harnesses puts a long-lived agent on top of disposable coding sessions. Instead of a human supervising five terminal windows and repeating context every time a tab closes, you work with one persistent bot that keeps long-term memory, delegates short-lived runs underneath, and wakes up on webhooks or schedules.
+
+### Why would a coding agent grow into a personal AI agent?
+
+For developers, software engineering is already the hardest everyday computer work on their machine: reading local files, running shell commands, calling APIs, and verifying output against real errors. Once a persistent local coding agent has spent months learning their standards and context, letting it handle receipts, admin chores, and cross-team handoffs takes far less work than training a separate cloud assistant from scratch.
+
+### Why do Slack and Discord struggle with local personal AI agents?
+
+Slack and Discord treat bots as installed apps gated per workspace or server through OAuth scopes and admin approvals. A local personal agent flips that ownership model: its identity and memory belong to the person and follow them across teams and private chats, while code and credentials stay behind local privacy filters on their own computer.
