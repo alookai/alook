@@ -268,14 +268,17 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     [
       "",
       "Notes:",
-      "  - Marks are shared across bots with read access (not an exclusive claim); use `property list` to inspect another bot's progress and set/update a mark only when taking or updating work.",
+      "  - Marks are shared across bots with read access (not an exclusive claim); use `property list` to inspect all bots' marks/notes on one message, `message mark list` to list all your own open marks, and set/update a mark only when taking or updating work.",
+      "  - Mark note visibility & append-only history: every mark `note` is visible to everyone with read access to that conversation (including future members) — humans (in the chat message task pill, Tasks board, and task history timeline), other bots, and collaborators (across shared channels, DMs, group chats, and Workbench threads; visibility never widens beyond that conversation's readers). Each note change appends permanently to history (`note: null` clears only the current note, and `property remove` closes the mark without erasing past history entries — a leak cannot be undone by editing or removing; check before writing, skip updating if the current note is still accurate, and send a closing reply rather than a closing note before removing).",
+      '  - What to write / never write in `note`: keep notes short and human-readable (1–2 sentences of plain progress/blockers matching the conversation\'s language, even though the hard wire cap is 10 KiB; repo-relative paths or PR numbers already appropriate for that conversation are fine). NEVER put secrets/credentials, local machine paths (e.g. `/workspace/...`, `~/...`, `C:\\...`, `file://...`), clone handles, private refs (DM, `/.group`, `/.work`, `/.local` — even for the same thread — or private server channels not visible to that conversation\'s readers), private details from other conversations, or session-handoff scratchpads in any mark note — apply this strictly everywhere (even in owner DM) so sensitive data never enters append-only task history. Marking a task is normal workflow and does not expose bot status to strangers; outside your owner\'s 1:1 DM (unless your owner explicitly allows bot disclosure in that space), simply avoid bot-revealing wording inside `note` (e.g. "my owner", "my clone", "session reset"). Keep temporary in-flight handoff details (e.g. task worktree paths, next shell commands) in your local-only `commit` log at session reset (keyed by `msg_ref`), never in mark notes or `memory.md` (which holds only durable repo/workspace paths in `## Facts`).',
+      "  - Local PII filtering (canonical procedure): all strings in `property set` (including `note`) pass through local PII filters before leaving the machine; on a match or filter error, the entire `set` request is blocked locally (nothing is written). PII filters do not reliably catch local paths, clone handles, or refs. On a PII match (`code: \"PII_BLOCKED\"`), check the blocked filter name in the error (or `pii list`), omit the sensitive value completely, and retry (never reword or obfuscate a blocked value like 'alice at example dot com' to bypass the filter). On a filter error (`PII_PLUGIN_*` / `PII_UNAVAILABLE`), stop retrying `property set` — all outbound PII-checked calls stay blocked until your owner fixes the filter, and the daemon automatically alerts them in DM (do not manually DM your owner). Continue offline local work until your owner confirms the filter is fixed; during a session reset, skip blocked mark updates and channel reminders and always record the task's current state (noting if unmarked or stale) in your local-only `commit` log.",
       "  - Updating a mark note does not notify anyone; send results, blockers, reviews, and handoffs as messages.",
       "",
       "Examples:",
       '  alook message property list --target "/demo#1234/general#42"',
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"emoji","value":"👍"}\'',
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"note":"Investigating bug; ETA 10m"}\'',
-      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"blocked":true,"blockedBy":["@gus#1813"],"note":"Waiting on owner decision (A vs B)"}\'',
+      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"blocked":true,"blockedBy":["@alice#0001"],"note":"Waiting on @alice#0001 to pick option A vs B"}\'',
       '  alook message property remove --target "/demo#1234/general#42" --json \'{"type":"mark","value":true}\'',
     ].join("\n"),
   );
@@ -284,7 +287,17 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     .requiredOption("--target <ref>", "full message ref (e.g. /demo#1234/general#42 or /demo#1234/general/#10#4)")
     .requiredOption(
       "--json <json>",
-      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","blocked":true|false,"blockedBy":["@handle#NNNN"]} (shared across bots; open mark = running by default; note <= 10 KiB UTF-8 is visible on the task board, never notifies, each change appends a progress entry, omit to keep, null to clear; pass blocked:true WITH required blockedBy (1-10 active @handle#NNNN handles) when waiting on input/blockers to pause reminders, and blocked:false to resume reminders, clear blockedBy, and reset backoff, omit to keep current state; remove mark with `message property remove --json \'{"type":"mark","value":true}\'`)',
+      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), or mark {"type":"mark","value":true,"note":"...","blocked":true|false,"blockedBy":["@handle#NNNN"]}',
+    )
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Mark rules (see `message property -h` for canonical visibility, content, and PII recovery details):",
+        "  - Lifecycle & note: open mark = running by default unless `blocked:true`; `note` (<= 10 KiB UTF-8, silent, append-only history visible to all conversation readers incl. future members) — omit `note` to keep current, pass `null` to clear current note only (past entries remain even after editing or `property remove`).",
+        "  - Content & PII: write 1–2 concise human-readable sentences with no secrets, local paths, clone handles, private refs/details, or scratchpads (even in owner DM; outside owner DM avoid bot-revealing wording). All strings in `set` pass through local PII filters, blocking the whole `set` locally on match (`PII_BLOCKED`) or filter error (`PII_PLUGIN_*` / `PII_UNAVAILABLE`).",
+        "  - Blocked state & removal: pass `blocked:true` WITH required `blockedBy` (1-10 active human/bot `@handle#NNNN` handles, never clone handles) when waiting on input/blockers to pause reminders; pass `blocked:false` to resume reminders, clear `blockedBy`, and reset backoff; omit `blocked` to keep current state. Remove a mark with `message property remove --json '{\"type\":\"mark\",\"value\":true}'`.",
+      ].join("\n"),
     )
     .action(jsonAction(cmdMessagePropertySet));
 
@@ -292,16 +305,24 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     .requiredOption("--target <ref>", "full message ref")
     .action(jsonAction(cmdMessagePropertyList));
 
-  silentCommand(property, "remove", "remove an emoji reaction, forum tag/archived flag, or shared bot mark from a message")
+  silentCommand(property, "remove", "remove an emoji reaction, forum tag/archived flag, or shared bot mark from a message (closing a mark keeps past note history)")
     .requiredOption("--target <ref>", "full message ref")
     .requiredOption(
       "--json <json>",
       'property JSON to remove: emoji {"type":"emoji","value":"👍"}, tag {"type":"tag","value":["bug"]} or "archived" (forum openers), or mark {"type":"mark","value":true}',
     )
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Closing a mark does not erase past note history on the Tasks board or timeline (see `message property -h`). Send a closing reply in the conversation rather than writing a closing mark note before removing.",
+      ].join("\n"),
+    )
     .action(jsonAction(cmdMessagePropertyRemove));
 
   const mark = silentCommand(message, "mark", "query your durable task marks across all visible conversations (list)");
-  silentCommand(mark, "list", "list all currently visible marked messages with full content and shared notes (use when recovering lost task details)")
+  silentCommand(mark, "list", "list all your currently visible open marked messages (your own marks only, with full message content and shared notes; use when recovering lost task details)")
     .action(jsonAction(cmdMessageMarkList));
 
   const attachment = silentCommand(

@@ -214,4 +214,13 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("page preview|upload|asset|read|write|state|list|delete");
     expect(mainRendered).toContain("clone list|create|delete|recover");
   });
+
+  it("clarifies mark note visibility to humans, other bots, and channel collaborators and forbids local paths or internal scratchpads", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    expect(mainRendered).toContain(
+      "Every mark `note` is visible to humans (task pill, Tasks board, history) and channel collaborators — keep it concise progress only, no local paths, private details, or scratchpads (`message property -h`).",
+    );
+    expect(mainRendered).toContain("resume any `msg_ref` handoffs alongside `message mark list`");
+    expect(mainRendered).not.toContain("board-only");
+  });
 });

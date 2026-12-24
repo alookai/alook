@@ -682,3 +682,64 @@ it("windows >16 KiB doc and JSON string payloads, guards writePiiError on closed
   stream.destroy();
   await expect(pending).rejects.toMatchObject({ code: "PII_INVALID_REQUEST" });
 });
+
+it("blocks PII inside mark.note on PUT /api/community/messages/:id/properties (via CLI transport and direct PUT), fails closed on filter error, and forwards clean mark notes", async () => {
+  const { store, proxy, a, seen } = await fixture();
+  const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
+  const putMark = (note: string) =>
+    fetch(`${proxy.url}/api/community/messages/resolve/properties?type=mark`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/test#1234/general", seq: 42, property: { type: "mark", value: true, note } }),
+    });
+
+  // 1. Built-in email PII in mark.note via CLI transport -> 422 PII_BLOCKED, never reaches upstream
+  await expect(
+    api.messagePropertySet({
+      channel: "/test#1234/general",
+      seq: 42,
+      property: { type: "mark", value: true, note: "Waiting on alice@example.com to confirm" },
+    }),
+  ).rejects.toMatchObject({
+    status: 422,
+    code: "PII_BLOCKED",
+    hint: expect.stringContaining("Do not repeat the sensitive value itself"),
+  });
+  expect(seen).toHaveLength(0);
+
+  // 2. Custom PII filter in mark.note via direct PUT /messages/resolve/properties?type=mark -> 422 PII_BLOCKED
+  await store.local("a", {
+    action: "add",
+    name: "SecretCodename",
+    description: "Block internal codename",
+    source: "export default (text) => text.includes('PROJECT_ZEPHYR');",
+  });
+  const directBlocked = await putMark("Reviewing PROJECT_ZEPHYR rollout");
+  expect(directBlocked.status).toBe(422);
+  expect(await directBlocked.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(0);
+
+  // 3. Clean human-readable mark note passes through and forwards payload verbatim
+  const cleanNote = "Investigating login timeout; ETA 10m";
+  const cleanRes = await putMark(cleanNote);
+  expect(cleanRes.status).toBe(200);
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.path).toBe("/api/community/messages/resolve/properties?type=mark");
+  expect(seen[0]?.body).toEqual({
+    channel: "/test#1234/general",
+    seq: 42,
+    property: { type: "mark", value: true, note: cleanNote },
+  });
+
+  // 4. Runtime PII filter failure fails closed (422 PII_PLUGIN_FAILED) without forwarding upstream
+  await store.local("a", {
+    action: "add",
+    name: "BrokenFilter",
+    description: "Throws at runtime on trigger token",
+    source: "export default (text) => { if (text.includes('TRIGGER_BOOM')) throw new Error('boom'); return false; };",
+  });
+  const failedRes = await putMark("Status check TRIGGER_BOOM");
+  expect(failedRes.status).toBe(422);
+  expect(await failedRes.json()).toMatchObject({ code: "PII_PLUGIN_FAILED" });
+  expect(seen).toHaveLength(1);
+});

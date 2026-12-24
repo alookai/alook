@@ -600,7 +600,11 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     expect(deliveredPrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
     expect(deliveredPrompt).toContain("Communicate task-relevant results, questions, and blockers normally");
     expect(deliveredPrompt).toContain("If nothing needs a user-facing response, send no message");
-    expect(deliveredPrompt).toContain("update its mark note with current progress, blockers, and the exact next step");
+    expect(deliveredPrompt).toContain("update its mark note with 1–2 concise, human-readable sentences of progress and blockers");
+    expect(deliveredPrompt).toContain("Every mark note is visible to everyone with read access to that conversation (including future members) — humans (chat task pill, Tasks board, task history timeline), other bots, and collaborators");
+    expect(deliveredPrompt).toContain("All strings in `message property set` pass through local PII filters, blocking the entire `set` locally on match (`PII_BLOCKED`) or filter error");
+    expect(deliveredPrompt).toContain("Record any needed temporary in-flight handoff details (e.g. task worktree paths, next shell commands) in your local-only `commit` log (step 6), keyed by each task's `msg_ref`");
+    expect(deliveredPrompt).not.toContain("exact next step so your fresh session can resume seamlessly");
     expect(deliveredPrompt).toContain("If new work arrives during this review, briefly acknowledge it and mark it");
     expect(deliveredPrompt).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
     expect(deliveredPrompt).toContain("The mark's follow-up reminder will wake your fresh session to handle that work");
@@ -6116,7 +6120,11 @@ describe("JIT pre-delivery unread preparation", () => {
       "never compress them into cryptic fragments, never evict them into `experiences/`, and remove or alter them only when your owner explicitly lifts or replaces them",
     );
     expect(sentTexts[1]).toContain("5. Follow up & save in-flight state:");
-    expect(sentTexts[1]).toContain("update its mark note with current progress, blockers, and the exact next step");
+    expect(sentTexts[1]).toContain("update its mark note with 1–2 concise, human-readable sentences of progress and blockers");
+    expect(sentTexts[1]).toContain("Every mark note is visible to everyone with read access to that conversation (including future members) — humans (chat task pill, Tasks board, task history timeline), other bots, and collaborators");
+    expect(sentTexts[1]).toContain("All strings in `message property set` pass through local PII filters, blocking the entire `set` locally on match (`PII_BLOCKED`) or filter error");
+    expect(sentTexts[1]).toContain("Record any needed temporary in-flight handoff details (e.g. task worktree paths, next shell commands) in your local-only `commit` log (step 6), keyed by each task's `msg_ref`");
+    expect(sentTexts[1]).not.toContain("exact next step so your fresh session can resume seamlessly");
     expect(sentTexts[1]).toContain("message mark list");
     expect(sentTexts[1]).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
     expect(sentTexts[1]).toContain("commit");
