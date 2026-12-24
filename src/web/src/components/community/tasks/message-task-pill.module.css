@@ -160,7 +160,7 @@
   cursor: pointer;
   background: transparent;
   color: var(--muted-foreground);
-  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
 }
 @media (min-width: 640px) {
   .overviewGroupToggle { min-height: 1.75rem; }
@@ -270,7 +270,7 @@
   text-align: left;
   cursor: pointer;
   background: transparent;
-  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out, opacity 140ms ease-out;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, opacity 140ms ease-out;
 }
 .overviewRow:focus-visible {
   outline: none;
