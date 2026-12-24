@@ -218,8 +218,6 @@ type BotTasksOverviewProps = {
   viewerUserId?: string | null
   showClose?: boolean
   onClose?: () => void
-  hideActions?: boolean
-  stacked?: boolean
   className?: string
 }
 
@@ -229,8 +227,6 @@ export function BotTasksOverview({
   viewerUserId,
   showClose = false,
   onClose,
-  hideActions = false,
-  stacked = false,
   className,
 }: BotTasksOverviewProps) {
   const contextViewerId = useOptionalCurrentUserId()
@@ -292,13 +288,10 @@ export function BotTasksOverview({
             variant="ghost"
             size="icon-sm"
             data-slot="active-sessions-close"
-            data-testid={tid.serverRailActiveSessionsClose}
+            data-testid={tid.serverRailTasksClose}
             aria-label="Close tasks"
             tooltip="Close"
-            className={cn(
-              "relative isolate size-7 shrink-0 rounded-lg text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none max-sm:after:-inset-2",
-              hideActions && "pointer-events-none opacity-0",
-            )}
+            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
             onClick={onClose}
           >
             <X className="size-3.5" />
@@ -310,10 +303,7 @@ export function BotTasksOverview({
         <ScrollAreaViewport
           data-slot="combo-card-scroll"
           aria-label="Bot tasks"
-          className={cn(
-            "h-full w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4",
-            !stacked && "max-h-[min(29rem,calc(100dvh-11rem))]",
-          )}
+          className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
         >
           <ScrollAreaContent className="flex flex-col p-2">
             {activeTasks.length === 0 ? (

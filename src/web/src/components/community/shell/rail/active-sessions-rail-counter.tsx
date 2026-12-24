@@ -1,14 +1,10 @@
 "use client"
 
-import { useCallback, useId, type CSSProperties } from "react"
-import { ClipboardCheck } from "@/components/icons/lucide"
-import { countOpenBotTasks, type BotTask } from "@/lib/community/models/bot-task"
-import type { ActiveSessionsComboCard } from "../../tasks/combo-card-deck"
+import { useCallback, useId, type CSSProperties, type ReactElement, type ReactNode } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
-import { useBotTasks } from "@/hooks/community/use-bot-tasks"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -218,79 +214,68 @@ function DotMatrixNumeral({ text, total, tier, band, ascent, sparkSpec, transiti
   )
 }
 
-export function ActiveSessionsRailCounterView({
-  snapshot, initialOpen = false, live = false, onOpenBot, onOpenThread,
-  tasks, initialCard, onSelectTask,
+export type RailMeterRenderState = {
+  open: boolean
+  pinned: boolean
+  isMobile: boolean
+  transition: ActiveSessionsDigitTransition | null
+  close: () => void
+  preload: () => void
+}
+
+export function RailMeterPopover({
+  total,
+  initialOpen = false,
+  popoverSuppressed = false,
+  onPreload,
+  popoverTestId,
+  popoverSlot,
+  desktopWidthClass,
+  renderTrigger,
+  renderBody,
 }: {
-  snapshot: ActiveSessionsSnapshot; initialOpen?: boolean; live?: boolean
-  onOpenBot?: (botId: string) => void; onOpenThread?: (channelId: string) => void
-  tasks?: readonly BotTask[]; initialCard?: ActiveSessionsComboCard; onSelectTask?: (task: BotTask) => void
+  total: number
+  initialOpen?: boolean
+  popoverSuppressed?: boolean
+  onPreload: () => void
+  popoverTestId: string
+  popoverSlot: string
+  desktopWidthClass: string
+  renderTrigger: (state: RailMeterRenderState) => ReactElement
+  renderBody: (state: RailMeterRenderState) => ReactNode
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
   const { open, pinned, transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange } = useActiveSessionsMeterInteraction({
-    total: snapshot.total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen,
+    total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen,
   })
+  const effectiveOpen = open && !popoverSuppressed
 
-  const openTasksCount = countOpenBotTasks(tasks)
-  const hasTasks = openTasksCount > 0
-  const hasRunning = snapshot.total > 0
-  const isStacked = hasRunning && hasTasks
+  const handlePopoverOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string; cancel?: () => void }) => {
+    if (popoverSuppressed && nextOpen) {
+      details?.cancel?.()
+      return
+    }
+    handleOpenChange(nextOpen, details)
+  }, [handleOpenChange, popoverSuppressed])
 
-  if (!hasRunning && openTasksCount <= 0) return null
-
-  const displayCount = hasRunning ? formatActiveSessionsCount(snapshot.total) : null
-  const ascent = hasRunning ? resolveActiveSessionsAscent(snapshot.total) : 0
-  const band = hasRunning ? resolveActiveSessionsComboBand(snapshot.total) : undefined
-  const spark = hasRunning ? SPARK_SPECS.find(([min]) => snapshot.total >= min) : undefined
-  const motionStyle: CSSProperties | undefined = spark ? ({ "--spark-alpha": spark[4] } as CSSProperties) : undefined
-  const preload = () => { void LazyPopoverBody.preload().catch(() => undefined) }
-  const triggerAriaLabel = hasRunning
-    ? `${displayCount} running`
-    : `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}`
+  const state: RailMeterRenderState = {
+    open: effectiveOpen,
+    pinned,
+    isMobile,
+    transition,
+    close,
+    preload: onPreload,
+  }
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>
-      <div className="relative flex w-full justify-center" onPointerEnter={(e) => { if (e.pointerType !== "touch") { preload(); handlePointerEnter(e) } }} onPointerLeave={handlePointerLeave}>
-        <PopoverTrigger
-          render={(
-            <button
-              type="button"
-              data-testid={tid.serverRailActiveSessions}
-              data-slot="community-server-rail-active-sessions"
-              data-heat-tier={hasRunning ? snapshot.tier : undefined}
-              data-combo-band={band}
-              data-idle-tasks={!hasRunning ? "true" : undefined}
-              data-open={open ? "true" : undefined}
-              data-pinned={pinned && !isMobile ? "true" : undefined}
-              aria-label={triggerAriaLabel}
-              onFocus={preload}
-              className="relative grid size-11 shrink-0 place-items-center rounded-lg border-0 bg-transparent p-0 transition-colors duration-150 hover:bg-sidebar-accent/70 data-[open=true]:bg-sidebar-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:size-10"
-            >
-              {hasRunning && displayCount && band ? (
-                <span
-                  data-slot="community-server-rail-active-sessions-value"
-                  data-heat-tier={snapshot.tier}
-                  data-energized={snapshot.total >= 6 && snapshot.total <= 8 ? "true" : undefined}
-                  aria-hidden="true"
-                  style={motionStyle}
-                  className={cn("relative inline-flex items-center justify-center leading-none select-none", snapshot.tier === "warm" ? "text-foreground/75" : "text-primary")}
-                >
-                  <DotMatrixNumeral text={displayCount} total={snapshot.total} tier={snapshot.tier} band={band} ascent={ascent} sparkSpec={spark} transition={transition} />
-                </span>
-              ) : (
-                <span
-                  data-slot="community-server-rail-active-sessions-value"
-                  data-idle-tasks="true"
-                  aria-hidden="true"
-                  className="relative inline-flex items-center justify-center leading-none text-muted-foreground select-none"
-                >
-                  <ClipboardCheck className="size-4.5" strokeWidth={1.9} />
-                </span>
-              )}
-            </button>
-          )}
-        />
+    <Popover open={effectiveOpen} onOpenChange={handlePopoverOpenChange} modal={false} dismissOutside={isMobile}>
+      <div
+        className="relative flex w-full justify-center"
+        onPointerEnter={(e) => { if (!popoverSuppressed && e.pointerType !== "touch") { onPreload(); handlePointerEnter(e) } }}
+        onPointerLeave={handlePointerLeave}
+      >
+        <PopoverTrigger render={renderTrigger(state)} />
       </div>
 
       <PopoverContent
@@ -302,29 +287,92 @@ export function ActiveSessionsRailCounterView({
         positionMethod={isMobile ? "fixed" : undefined}
         initialFocus={pinned ? (openType) => openType === "keyboard" : false}
         finalFocus={false}
-        data-testid={tid.serverRailActiveSessionsPopover}
-        data-slot="community-server-rail-active-sessions-popover"
-        data-combo-stacked={isStacked ? "true" : undefined}
+        data-testid={popoverTestId}
+        data-slot={popoverSlot}
         data-pinned={pinned && !isMobile ? "true" : undefined}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        className={isStacked
-          ? (isMobile
-              ? "w-[calc(var(--app-safe-width,100vw)-1rem)] max-w-96 overflow-visible border-0 bg-transparent p-0 shadow-none"
-              : "w-92 overflow-visible border-0 bg-transparent p-0 shadow-none")
-          : (isMobile
-              ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(var(--app-safe-width,100vw)-1rem)] max-w-96 flex-col overflow-hidden p-0"
-              : cn("flex max-h-[min(34rem,calc(100dvh-7.5rem))] flex-col overflow-hidden p-0", hasTasks ? "w-86" : "w-80"))}
+        className={isMobile
+          ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(var(--app-safe-width,100vw)-1rem)] max-w-96 flex-col overflow-hidden p-0"
+          : cn("flex max-h-[min(34rem,calc(100dvh-7.5rem))] flex-col overflow-hidden p-0", desktopWidthClass)}
       >
-        {open && (
-          <LazyPopoverBody.Component
-            loadControl={{ dismiss: close }} snapshot={snapshot} live={live} showClose={pinned && !isMobile}
-            onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} tasks={tasks}
-            initialCard={initialCard} onSelectTask={onSelectTask}
-          />
-        )}
+        {effectiveOpen && renderBody(state)}
       </PopoverContent>
     </Popover>
+  )
+}
+
+export function ActiveSessionsRailCounterView({
+  snapshot,
+  initialOpen = false,
+  live = false,
+  popoverSuppressed = false,
+  onOpenBot,
+  onOpenThread,
+}: {
+  snapshot: ActiveSessionsSnapshot
+  initialOpen?: boolean
+  live?: boolean
+  popoverSuppressed?: boolean
+  onOpenBot?: (botId: string) => void
+  onOpenThread?: (channelId: string) => void
+}) {
+  const preload = useCallback(() => { void LazyPopoverBody.preload().catch(() => undefined) }, [])
+
+  if (snapshot.total <= 0) return null
+
+  const displayCount = formatActiveSessionsCount(snapshot.total)
+  const ascent = resolveActiveSessionsAscent(snapshot.total)
+  const band = resolveActiveSessionsComboBand(snapshot.total)
+  const spark = SPARK_SPECS.find(([min]) => snapshot.total >= min)
+  const motionStyle: CSSProperties | undefined = spark ? ({ "--spark-alpha": spark[4] } as CSSProperties) : undefined
+
+  return (
+    <RailMeterPopover
+      total={snapshot.total}
+      initialOpen={initialOpen}
+      popoverSuppressed={popoverSuppressed}
+      onPreload={preload}
+      popoverTestId={tid.serverRailActiveSessionsPopover}
+      popoverSlot="community-server-rail-active-sessions-popover"
+      desktopWidthClass="w-80"
+      renderTrigger={({ open, pinned, isMobile, transition }) => (
+        <button
+          type="button"
+          data-testid={tid.serverRailActiveSessions}
+          data-slot="community-server-rail-active-sessions"
+          data-heat-tier={snapshot.tier}
+          data-combo-band={band}
+          data-open={open ? "true" : undefined}
+          data-pinned={pinned && !isMobile ? "true" : undefined}
+          aria-label={`${displayCount} running`}
+          onFocus={preload}
+          className="relative grid size-11 shrink-0 place-items-center rounded-lg border-0 bg-transparent p-0 transition-transform duration-150 hover:bg-sidebar-accent/70 active:scale-95 data-[open=true]:bg-sidebar-accent/70 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-9 sm:w-10"
+        >
+          <span
+            data-slot="community-server-rail-active-sessions-value"
+            data-heat-tier={snapshot.tier}
+            data-energized={snapshot.total >= 6 && snapshot.total <= 8 ? "true" : undefined}
+            aria-hidden="true"
+            style={motionStyle}
+            className={cn("relative inline-flex items-center justify-center leading-none select-none", snapshot.tier === "warm" ? "text-foreground/75" : "text-primary")}
+          >
+            <DotMatrixNumeral text={displayCount} total={snapshot.total} tier={snapshot.tier} band={band} ascent={ascent} sparkSpec={spark} transition={transition} />
+          </span>
+        </button>
+      )}
+      renderBody={({ pinned, isMobile, close }) => (
+        <LazyPopoverBody.Component
+          loadControl={{ dismiss: close }}
+          snapshot={snapshot}
+          live={live}
+          showClose={pinned && !isMobile}
+          onClose={close}
+          onOpenBot={onOpenBot}
+          onOpenThread={onOpenThread}
+        />
+      )}
+    />
   )
 }
 
@@ -334,11 +382,7 @@ export function ActiveSessionsRailCounter({ isWorkThreadsRoute = false }: { isWo
   const registry = useOptionalCommunityDbRegistry()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
   const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute })
-  const { tasks } = useBotTasks({ enabled })
-  const handleSelectTask = useCallback((task: BotTask) => {
-    registry?.runtime.ui.actions.setActiveTaskMessageId(task.messageId)
-  }, [registry])
-  return enabled && (snapshot.total > 0 || countOpenBotTasks(tasks) > 0)
-    ? <ActiveSessionsRailCounterView snapshot={snapshot} live tasks={tasks.length > 0 ? tasks : undefined} onSelectTask={handleSelectTask} />
+  return enabled && snapshot.total > 0
+    ? <ActiveSessionsRailCounterView snapshot={snapshot} live />
     : null
 }

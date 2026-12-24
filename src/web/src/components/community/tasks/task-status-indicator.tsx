@@ -15,6 +15,7 @@ export const TASK_STATUS_META: Record<BotTaskStatus, { label: string; toneClass:
 }
 
 export const TASK_TIMELINE_BLOCKED_DOT_CLASS = styles.taskTimelineDotBlocked
+export const TASK_RAIL_GLYPH_CLASS = styles.taskRailGlyph
 
 export function TaskStatusGlyph({ status, size = "sm", className }: { status: BotTaskStatus; size?: "sm" | "md"; className?: string }) {
   const iconSize = size === "sm" ? "size-3" : "size-3.5"

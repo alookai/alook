@@ -4108,6 +4108,26 @@
     ],
     "reason": "Mounted lazily inside ActiveSessionsRailCounterView when the ServerRail bottom-left active sessions popover opens."
   },
+  "src/web/src/components/community/shell/rail/rail-status-dock.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-combo-and-side-panel-light",
+        "region": "Frameless ServerRail bottom-left dock combining ActiveSessionsRailCounterView, TasksRailTriggerView, and lower-rail context menu"
+      }
+    ],
+    "reason": "Mounted in ServerRail footer and task-board stories to show frameless Bots & Tasks triggers with lower-rail visibility customization."
+  },
+  "src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-tasks-card-light",
+        "region": "Bespoke 3-row Technostalgia Tasks rail glyph and standalone BotTasksOverview popover"
+      }
+    ],
+    "reason": "Mounted inside RailStatusDockView when open bot tasks exist and Tasks visibility is enabled."
+  },
   "src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx": {
     "kind": "direct",
     "examples": [
@@ -7317,20 +7337,10 @@
     "examples": [
       {
         "story": "web-business-task-board--desktop-idle-tasks-light",
-        "region": "Active Sessions Combo Tasks card with 3-state Option B groups and on-demand filter popover"
+        "region": "Standalone Tasks popover card with 3-state priority groups"
       }
     ],
-    "reason": "Mounted inside ActiveSessionsRailCounterView Combo deck and single-card idle Tasks popover in authored task-board stories."
-  },
-  "src/web/src/components/community/tasks/combo-card-deck.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-task-board--desktop-combo-and-side-panel-light",
-        "region": "Fanned 2-card Live + Tasks Combo deck with GPU-only swap motion"
-      }
-    ],
-    "reason": "Mounted inside ActiveSessionsPopoverBody when both Live sessions and open Bot Tasks are present."
+    "reason": "Mounted inside TasksRailTriggerView standalone popover in authored task-board stories."
   },
   "src/web/src/components/community/tasks/lazy-task-detail-sheet.tsx": {
     "kind": "composition",

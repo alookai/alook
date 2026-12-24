@@ -1387,7 +1387,7 @@ describe("ShellFrameView", () => {
     }
   })
 
-  it("stacks sporadic OfflineMachineRailAlert, DaemonUpdateRailAlert, and GentleRemindersRailAlert above ActiveSessionsRailCounter in railFooter", () => {
+  it("stacks sporadic OfflineMachineRailAlert, DaemonUpdateRailAlert, and GentleRemindersRailAlert above RailStatusDock in railFooter", () => {
     mocks.railProps.mockClear()
     const view = renderShell({
       daemonUpdate: {
@@ -1403,14 +1403,16 @@ describe("ShellFrameView", () => {
       routeCommitted: true,
     })
     try {
-      const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string } } | null> } }
+      const railProps = latestProps(mocks.railProps)
+      const footer = railProps.footer as { props: { children: Array<{ type: { name?: string } } | null> } }
       const names = footer.props.children.filter(Boolean).map((child) => child!.type.name)
       expect(names).toEqual([
         "OfflineMachineRailAlert",
         "DaemonUpdateRailAlert",
         "GentleRemindersRailAlert",
-        "ActiveSessionsRailCounter",
+        "RailStatusDock",
       ])
+      expect(typeof railProps.renderLowerSection).toBe("function")
     } finally {
       view.unmount()
     }

@@ -21,7 +21,7 @@ import { CommunityModuleRoute } from "./community-module-route"
 import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { ServerRail } from "./rail/server-rail"
 import { useCommunityRailHrefs } from "./rail/use-community-rail-hrefs"
-import { ActiveSessionsRailCounter } from "./rail/active-sessions-rail-counter"
+import { RailLowerMenu, RailStatusDock } from "./rail/rail-status-dock"
 import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
 import { GentleRemindersRailAlert } from "./rail/gentle-reminders-rail-alert"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
@@ -407,7 +407,7 @@ export function ShellFrameView({
         />
       ) : null}
       <GentleRemindersRailAlert onNavigate={rail.onOpenHref} />
-      <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
+      <RailStatusDock isWorkThreadsRoute={isThreadsSidebar} />
     </>
   ), [
     daemonUpdate.update,
@@ -515,6 +515,7 @@ export function ShellFrameView({
 }
 
 const EMPTY_RAIL_SERVERS: ReturnType<typeof useShellRailController>["railProps"]["servers"] = []
+const wrapRailLowerSection = (content: React.ReactNode) => <RailLowerMenu>{content}</RailLowerMenu>
 
 const ShellServerRail = memo(function ShellServerRail({
   railProps,
@@ -537,6 +538,7 @@ const ShellServerRail = memo(function ShellServerRail({
       serverHrefs={hasServers ? liveHrefs.serverHrefs : railProps.serverHrefs}
       bottomInset={bottomInset}
       footer={footer}
+      renderLowerSection={wrapRailLowerSection}
     />
   )
 })

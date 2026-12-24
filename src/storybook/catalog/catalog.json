@@ -7307,7 +7307,8 @@
         "ActiveSessionsRailCounter",
         "ActiveSessionsRailCounterView",
         "DotMatrixNumeral",
-        "LazyPopoverBody"
+        "LazyPopoverBody",
+        "RailMeterPopover"
       ],
       "kind": "direct",
       "examples": [
@@ -7398,7 +7399,8 @@
       "source": "src/web/src/components/community/shell/rail/rail-indicator.tsx",
       "application": "Web",
       "candidates": [
-        "RailIndicator"
+        "RailIndicator",
+        "ServerRailActiveTab"
       ],
       "kind": "composition",
       "examples": [
@@ -7440,6 +7442,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/rail/rail-status-dock.tsx",
+      "application": "Web",
+      "candidates": [
+        "RailLowerMenu",
+        "RailLowerMenuOpenContext",
+        "RailLowerMenuView",
+        "RailStatusDock",
+        "RailStatusDockView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
+          "region": "Frameless ServerRail bottom-left dock combining ActiveSessionsRailCounterView, TasksRailTriggerView, and lower-rail context menu"
+        }
+      ],
+      "reason": "Mounted in ServerRail footer and task-board stories to show frameless Bots & Tasks triggers with lower-rail visibility customization."
+    },
+    {
       "source": "src/web/src/components/community/shell/rail/server-rail-drag-preview.tsx",
       "application": "Web",
       "candidates": [
@@ -7460,7 +7481,6 @@
       "candidates": [
         "CreateServerDialog",
         "ServerRail",
-        "ServerRailActiveTab",
         "ServerRailContent",
         "ServerRailFrame",
         "ServerRailPending",
@@ -7490,6 +7510,24 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyBotTasksOverview",
+        "TasksPopoverSkeleton",
+        "TasksRailGlyph",
+        "TasksRailTriggerView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-tasks-card-light",
+          "region": "Bespoke 3-row Technostalgia Tasks rail glyph and standalone BotTasksOverview popover"
+        }
+      ],
+      "reason": "Mounted inside RailStatusDockView when open bot tasks exist and Tasks visibility is enabled."
     },
     {
       "source": "src/web/src/components/community/shell/rail/use-server-rail-dnd.tsx",
@@ -8103,26 +8141,10 @@
       "examples": [
         {
           "story": "web-business-task-board--desktop-idle-tasks-light",
-          "region": "Active Sessions Combo Tasks card with 3-state Option B groups and on-demand filter popover"
+          "region": "Standalone Tasks popover card with 3-state priority groups"
         }
       ],
-      "reason": "Mounted inside ActiveSessionsRailCounterView Combo deck and single-card idle Tasks popover in authored task-board stories."
-    },
-    {
-      "source": "src/web/src/components/community/tasks/combo-card-deck.tsx",
-      "application": "Web",
-      "candidates": [
-        "ComboCardDeck",
-        "DeckCardSlot"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-task-board--desktop-combo-and-side-panel-light",
-          "region": "Fanned 2-card Live + Tasks Combo deck with GPU-only swap motion"
-        }
-      ],
-      "reason": "Mounted inside ActiveSessionsPopoverBody when both Live sessions and open Bot Tasks are present."
+      "reason": "Mounted inside TasksRailTriggerView standalone popover in authored task-board stories."
     },
     {
       "source": "src/web/src/components/community/tasks/lazy-task-detail-sheet.tsx",

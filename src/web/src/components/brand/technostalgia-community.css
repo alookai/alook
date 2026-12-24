@@ -920,8 +920,7 @@ body[data-tn-page-mode="dark"] {
   box-shadow: none !important;
 }
 
-.alook-tn :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"]:not([data-combo-stacked="true"])),
-.alook-tn [data-slot="combo-deck-card"] {
+.alook-tn :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"], [data-testid="community-server-rail-tasks-popover"]) {
   border: 1px solid var(--tn-line) !important;
   --tw-ring-color: transparent !important;
   background-color: var(--tn-paper-raised) !important;
@@ -930,22 +929,11 @@ body[data-tn-page-mode="dark"] {
   box-shadow: 0 12px 28px -14px color-mix(in oklab, var(--tn-text) 22%, transparent) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"]:not([data-combo-stacked="true"])),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"]:not([data-combo-stacked="true"])),
-.alook-tn[data-tn-mode="dark"] [data-slot="combo-deck-card"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="combo-deck-card"] {
+.alook-tn[data-tn-mode="dark"] :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"], [data-testid="community-server-rail-tasks-popover"]),
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"], [data-testid="community-server-rail-tasks-popover"]) {
   background-color: #0d0d0d !important;
   background-image: none !important;
   box-shadow: 0 18px 38px -14px rgb(0 0 0 / 0.88), 0 0 0 1px rgb(255 255 255 / 0.08) !important;
-}
-
-.alook-tn [data-testid="community-server-rail-active-sessions-popover"][data-combo-stacked="true"],
-.alook-tn[data-testid="community-server-rail-active-sessions-popover"][data-combo-stacked="true"] {
-  border-width: 0 !important;
-  border-color: transparent !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  overflow: visible !important;
 }
 
 @media (hover: hover) and (pointer: fine) {

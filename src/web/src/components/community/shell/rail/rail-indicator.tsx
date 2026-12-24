@@ -1,4 +1,27 @@
+import type { RailActiveTabGeometry } from "@/hooks/community/use-server-rail-active-tab"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
+
+export function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-slot="community-server-rail-active-tab"
+      data-animate={geometry.animate ? "true" : undefined}
+      data-folder-transition={geometry.folderTransition ? "true" : undefined}
+      data-flush-top={geometry.flushTop && geometry.visible ? "true" : undefined}
+      className="alook-rail-active-tab"
+      style={{
+        left: `${geometry.left}px`,
+        height: `${geometry.height}px`,
+        transform: `translateY(${geometry.top}px)`,
+        opacity: geometry.visible ? 1 : 0,
+      }}
+    >
+      <span className="alook-rail-active-tab-scoop" data-corner="top" />
+      <span className="alook-rail-active-tab-scoop" data-corner="bottom" />
+    </div>
+  )
+}
 
 export function RailIndicator({
   active,
