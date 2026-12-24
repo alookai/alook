@@ -58,6 +58,22 @@ export async function runBatchDynamic(db: Database, statements: readonly BatchIt
   return results;
 }
 
+export async function runChunkedBatchDynamic(
+  db: Database,
+  statements: readonly BatchItem<"sqlite">[],
+  chunkSize = 50,
+  runChunk?: (slice: readonly BatchItem<"sqlite">[]) => Promise<unknown[]>,
+): Promise<unknown[]> {
+  if (statements.length === 0) return [];
+  const exec = runChunk ?? ((slice) => runBatchDynamic(db, slice));
+  if (statements.length <= chunkSize) return exec(statements);
+  const out: unknown[] = [];
+  for (let start = 0; start < statements.length; start += chunkSize) {
+    out.push(...(await exec(statements.slice(start, start + chunkSize))));
+  }
+  return out;
+}
+
 /**
  * Atomic transactional batch for write pipelines. Runs D1 duplicate-column
  * safety checks on local SQLite drivers while preserving sqlite.transaction

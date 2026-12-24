@@ -50,9 +50,12 @@ function fanOutPageStateToBrowsers(c: Context<AppEnv>, db: Database, page: { id:
   trackLifetime(deps, (async () => {
     const channelIds = await queries.communityPage.listPageLinkedChannelIds(db, page.id, 20)
     const recipients = new Set<string>([page.ownerUserId])
-    for (const list of await Promise.all(
-      channelIds.map((id) => queries.communityMembersResolver.resolveChannelContentRecipientUserIds(db, id, (_p, q) => q()).catch(() => [] as string[])),
-    )) for (const uid of list) recipients.add(uid)
+    if (channelIds.length > 0) {
+      const channelUsers = await queries.communityMembersResolver
+        .resolveChannelsContentRecipientUserIdsBatch(db, channelIds)
+        .catch(() => [] as string[])
+      for (const uid of channelUsers) recipients.add(uid)
+    }
     const humanIds = (await queries.user.getUsersByIdsInternal(db, [...recipients])).filter((u) => !u.isBot && !u.deletedAt).map((u) => u.id)
     if (humanIds.length > 0) await fanOutToUsers(deps, humanIds, { type: WS_EVENTS.PAGE_STATE_UPDATED, pageId: page.id, version: row.version, updatedAt: row.updatedAt })
   })())

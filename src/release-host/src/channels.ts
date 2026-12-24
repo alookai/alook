@@ -34,7 +34,7 @@ interface ReleaseHostParsedSemver {
 }
 
 export type ReleaseHostChannelResolution =
-  | { readonly ok: true; readonly r2Key: string }
+  | { readonly ok: true; readonly manifestKey: string; readonly sigKey: string; readonly r2Key: string }
   | { readonly ok: false; readonly status: 503; readonly message: string }
 
 export type ReleaseHostChannelSyncResult =
@@ -44,6 +44,10 @@ export type ReleaseHostChannelSyncResult =
       readonly tag: string
       readonly manifestKey: string
       readonly sigKey: string
+      readonly manifestBytes: Uint8Array
+      readonly sigBytes: Uint8Array
+      readonly manifestEtag: string | null
+      readonly sigEtag: string | null
       readonly syncedAtMs: number
     }
   | {
@@ -347,7 +351,7 @@ export async function resolveChannelAssetKey(options: {
     return { ok: false, status: 503, message: "Release manifest temporarily unavailable" }
   }
   const targetKey = options.route.part === "manifest" ? pointer.manifestKey : pointer.sigKey
-  return { ok: true, r2Key: targetKey }
+  return { ok: true, manifestKey: pointer.manifestKey, sigKey: pointer.sigKey, r2Key: targetKey }
 }
 
 export async function syncChannelRelease(options: {
@@ -383,7 +387,7 @@ export async function syncChannelRelease(options: {
   const sigKey = `daemon/releases/${validated.tag}/${files.sigFilename}`
 
   // Persist both immutable signed artifacts before swapping the channel pointer.
-  await Promise.all([
+  const [manifestObj, sigObj] = await Promise.all([
     options.bucket.put(manifestKey, pair.manifestBytes, {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
     }),
@@ -407,6 +411,10 @@ export async function syncChannelRelease(options: {
     tag: validated.tag,
     manifestKey,
     sigKey,
+    manifestBytes: pair.manifestBytes,
+    sigBytes: pair.sigBytes,
+    manifestEtag: manifestObj?.httpEtag ?? null,
+    sigEtag: sigObj?.httpEtag ?? null,
     syncedAtMs: options.nowMs,
   }
 }

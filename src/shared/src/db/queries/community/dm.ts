@@ -281,19 +281,16 @@ export function dmPeerReadableSql(db: Database, userId: string | SQLWrapper, cha
   return and(exists(hasPeer), notExists(blocked))!;
 }
 
-export async function listReadableDmMemberUserIds(
-  db: Database,
-  channelId: string,
-): Promise<string[]> {
+export function buildListReadableDmMemberPairsQuery(db: Database, channelId: string) {
   const peer = alias(communityChannelMember, "dm_peer");
   const blockOut = alias(communityFriendship, "dm_block_out");
   const blockIn = alias(communityFriendship, "dm_block_in");
-  const [pair] = await db
+  return db
     .select({
-      userA: communityChannelMember.userId,
-      userB: peer.userId,
-      blockOutId: blockOut.id,
-      blockInId: blockIn.id,
+      userA: sql<string>`${communityChannelMember.userId}`.as("dm_user_a"),
+      userB: sql<string>`${peer.userId}`.as("dm_user_b"),
+      blockOutId: sql<string | null>`${blockOut.id}`.as("dm_block_out_id"),
+      blockInId: sql<string | null>`${blockIn.id}`.as("dm_block_in_id"),
     })
     .from(communityChannelMember)
     .innerJoin(peer, and(
@@ -316,6 +313,13 @@ export async function listReadableDmMemberUserIds(
       eq(communityChannelMember.relation, "access"),
     ))
     .limit(1);
+}
+
+export async function listReadableDmMemberUserIds(
+  db: Database,
+  channelId: string,
+): Promise<string[]> {
+  const [pair] = await buildListReadableDmMemberPairsQuery(db, channelId);
   if (!pair || pair.blockOutId !== null || pair.blockInId !== null) return [];
   return [pair.userA, pair.userB];
 }

@@ -446,6 +446,43 @@ export async function hasMentionForMessage(
   return rows.length > 0;
 }
 
+export function mentionPairKey(messageId: string, userId: string): string {
+  return `${messageId}\u0000${userId}`;
+}
+
+export async function listMentionedPairsForMessages(
+  db: Database,
+  pairs: ReadonlyArray<{ messageId: string; userId: string }>,
+): Promise<Set<string>> {
+  const uniqueMessageIds = [...new Set(pairs.map((p) => p.messageId).filter((id) => id.length > 0))];
+  const uniqueUserIds = [...new Set(pairs.map((p) => p.userId).filter((id) => id.length > 0))];
+  if (uniqueMessageIds.length === 0 || uniqueUserIds.length === 0) return new Set();
+  const requested = new Set(pairs.map((p) => mentionPairKey(p.messageId, p.userId)));
+  const rows = await db
+    .selectDistinct({
+      messageId: communityMention.messageId,
+      userId: communityMention.userId,
+    })
+    .from(communityMention)
+    .where(
+      and(
+        uniqueMessageIds.length === 1
+          ? eq(communityMention.messageId, uniqueMessageIds[0]!)
+          : inArray(communityMention.messageId, jsonTextSet(db, uniqueMessageIds)),
+        eq(communityMention.kind, MENTION_KIND.MENTION),
+        uniqueUserIds.length === 1
+          ? eq(communityMention.userId, uniqueUserIds[0]!)
+          : inArray(communityMention.userId, jsonTextSet(db, uniqueUserIds)),
+      ),
+    );
+  const out = new Set<string>();
+  for (const row of rows) {
+    const key = mentionPairKey(row.messageId, row.userId);
+    if (requested.has(key)) out.add(key);
+  }
+  return out;
+}
+
 export async function listMentionedUserIdsForMessage(
   db: Database,
   messageId: string,
@@ -453,17 +490,15 @@ export async function listMentionedUserIdsForMessage(
 ): Promise<Set<string>> {
   const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return new Set();
-  const rows = await db
-    .selectDistinct({ userId: communityMention.userId })
-    .from(communityMention)
-    .where(
-      and(
-        eq(communityMention.messageId, messageId),
-        eq(communityMention.kind, MENTION_KIND.MENTION),
-        inArray(communityMention.userId, jsonTextSet(db, uniqueIds)),
-      ),
-    );
-  return new Set(rows.map((r) => r.userId));
+  const pairs = await listMentionedPairsForMessages(
+    db,
+    uniqueIds.map((userId) => ({ messageId, userId })),
+  );
+  const out = new Set<string>();
+  for (const userId of uniqueIds) {
+    if (pairs.has(mentionPairKey(messageId, userId))) out.add(userId);
+  }
+  return out;
 }
 
 export async function dismissMentionWithRevision(

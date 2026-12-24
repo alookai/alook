@@ -912,4 +912,141 @@ describe("Page ownership, bindings, and public share", () => {
     expect(ownerDispatch.outcome).toBe("dispatched");
     expect(pushCalls).toBe(1);
   });
+
+  it("batches multi-server page delegation and creator-bot checks while enforcing hide_my_bots, bot/owner bans, perm_none, and private exclusions", async () => {
+    const now = "2026-12-24T00:00:00.000Z";
+    store.sqlite.exec(`
+      INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+        ('srv_2', 'Server2', '0002', 'owner', '${now}'),
+        ('srv_3', 'Server3', '0003', 'owner', '${now}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm2_o', 'srv_2', 'owner', 'owner', 0, '${now}'),
+        ('sm2_r', 'srv_2', 'reader', 'member', 0, '${now}'),
+        ('sm2_b', 'srv_2', 'bot', 'member', 0, '${now}'),
+        ('sm3_o', 'srv_3', 'owner', 'owner', 0, '${now}'),
+        ('sm3_r', 'srv_3', 'reader', 'member', 0, '${now}'),
+        ('sm3_b', 'srv_3', 'bot', 'member', 0, '${now}');
+      INSERT INTO community_category (id, server_id, name, private, position) VALUES
+        ('cat3_priv', 'srv_3', 'Secret', 1, 0);
+      INSERT INTO community_channel (id, server_id, category_id, name, type, posting_policy, created_at) VALUES
+        ('ch_s1_ro', 'server', NULL, 'readonly', 'text', 'admins_only', '${now}'),
+        ('ch_s2_a', 'srv_2', NULL, 's2-a', 'text', 'everyone', '${now}'),
+        ('ch_s2_b', 'srv_2', NULL, 's2-b', 'text', 'everyone', '${now}'),
+        ('ch_s3_pub', 'srv_3', NULL, 's3-pub', 'text', 'everyone', '${now}'),
+        ('ch_s3_priv', 'srv_3', 'cat3_priv', 's3-priv', 'text', 'everyone', '${now}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_s3_priv_r', 'ch_s3_priv', 'reader', 'access', '${now}'),
+        ('cm_s3_priv_o', 'ch_s3_priv', 'owner', 'access', '${now}');
+      INSERT INTO community_channel (id, server_id, name, type, created_at) VALUES
+        ('gdm_multi', NULL, 'GDM', 'group_dm', '${now}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('gm_m_o', 'gdm_multi', 'owner', 'access', '${now}'),
+        ('gm_m_r', 'gdm_multi', 'reader', 'access', '${now}'),
+        ('gm_m_b', 'gdm_multi', 'bot', 'access', '${now}');
+    `);
+
+    const page = await resource("multi-srv-page");
+    const msgs = [
+      ["ms_s1_pub", "public", "bot", 10],
+      ["ms_s1_ro", "ch_s1_ro", "owner", 1],
+      ["ms_s2_a", "ch_s2_a", "bot", 1],
+      ["ms_s2_b", "ch_s2_b", "bot", 1],
+      ["ms_s3_pub", "ch_s3_pub", "bot", 1],
+      ["ms_s3_priv", "ch_s3_priv", "owner", 1],
+      ["ms_gdm", "gdm_multi", "bot", 1],
+    ] as const;
+    const insMsg = store.sqlite.prepare(
+      `INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES (?, ?, ?, 'pg', 'default', ?, '${now}')`,
+    );
+    for (const [id, ch, author, seq] of msgs) {
+      insMsg.run(id, ch, author, seq);
+      await pageBindingStatement(store.db, binding(page.id, id, author));
+    }
+
+    // Server 1: hide_my_bots=1; Server 2: bot banned; Server 3: owner banned (propagates to bot); GDM: non-friend hidden
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    store.sqlite.exec(`
+      INSERT INTO community_server_ban (server_id, user_id, banned_by, reason, created_at) VALUES
+        ('srv_2', 'bot', 'owner', 'bot-ban', '${now}'),
+        ('srv_3', 'owner', 'owner', 'owner-ban', '${now}');
+    `);
+
+    reads = [];
+    const access = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" });
+    expect(access).not.toBeNull();
+    expect(access!.canWrite).toBe(true);
+    // Read-only admins_only channel must be excluded from writableChannels
+    expect(access!.writableChannels.map((c) => c.channelId)).not.toContain("ch_s1_ro");
+    expect(access!.writableChannels.map((c) => c.channelId)).toEqual(
+      expect.arrayContaining(["public", "ch_s2_a", "ch_s2_b", "ch_s3_pub", "ch_s3_priv", "gdm_multi"]),
+    );
+    // All 4 surfaces deny creator bot -> null
+    expect(await resolvePageCreatorBot(store.db, access!, "reader")).toBeNull();
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+
+    // Owner still resolves creator bot even when hidden/banned from external servers
+    const ownerAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "owner" });
+    expect(await resolvePageCreatorBot(store.db, ownerAccess!, "owner")).toMatchObject({ id: "bot" });
+
+    // Unban owner in srv_3 -> bot is visible & has access to ch_s3_pub -> allowed
+    store.sqlite.prepare("DELETE FROM community_server_ban WHERE server_id = 'srv_3' AND user_id = 'owner'").run();
+    expect(await resolvePageCreatorBot(store.db, access!, "reader")).toMatchObject({ id: "bot" });
+
+    // Adding perm_none on bot in ch_s3_pub leaves only ch_s3_priv (where bot is excluded) -> denied
+    store.sqlite.prepare(
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('pn_s3', 'ch_s3_pub', 'bot', 'perm_none', '${now}')`,
+    ).run();
+    expect(await resolvePageCreatorBot(store.db, access!, "reader")).toBeNull();
+    store.sqlite.prepare("DELETE FROM community_channel_member WHERE id = 'pn_s3'").run();
+
+    // Blocking bot denies across all channels
+    store.sqlite.exec(
+      `INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES ('blk_multi', 'reader', 'bot', 'blocked', '${now}', '${now}')`,
+    );
+    expect(await resolvePageCreatorBot(store.db, access!, "reader")).toBeNull();
+    store.sqlite.prepare("DELETE FROM community_friendship WHERE id = 'blk_multi'").run();
+
+    // P1-1 regression: non-server scopes with same kind but distinct fields must not collide,
+    // and server scope with viewerId === bot.id must honor revealToOwner (false hides, true reveals).
+    const baseAccess = {
+      page: { botId: "bot", ownerUserId: "owner", type: "page" as const },
+      canWrite: true,
+      visibilityScopes: [] as const,
+    };
+    // Distinct broadcast_server scopes: 'server' hides bot (hide_my_bots=1), 'srv_3' reveals bot (hide_my_bots=0)
+    expect(await resolvePageCreatorBot(store.db, {
+      ...baseAccess,
+      writableChannels: [
+        { channelId: "public", scope: { kind: "broadcast_server", serverId: "server" } },
+        { channelId: "ch_s3_pub", scope: { kind: "broadcast_server", serverId: "srv_3" } },
+      ],
+    }, "reader")).toMatchObject({ id: "bot" });
+    // Distinct owner_self scopes: foreign owner hides, real owner reveals
+    expect(await resolvePageCreatorBot(store.db, {
+      ...baseAccess,
+      writableChannels: [
+        { channelId: "public", scope: { kind: "owner_self", ownerUserId: "reader" } },
+        { channelId: "ch_s3_pub", scope: { kind: "owner_self", ownerUserId: "owner" } },
+      ],
+    }, "reader")).toMatchObject({ id: "bot" });
+    // Distinct viewer scopes: preloadedViewerServerIds=[] (empty) vs undefined (DB lookup via shared srv_3) must not collide
+    expect(await resolvePageCreatorBot(store.db, {
+      ...baseAccess,
+      writableChannels: [
+        { channelId: "public", scope: { kind: "viewer", viewerId: "reader", alwaysHideNonFriends: false, preloadedViewerServerIds: [] } },
+        { channelId: "ch_s3_pub", scope: { kind: "viewer", viewerId: "reader", alwaysHideNonFriends: false } },
+      ],
+    }, "reader")).toMatchObject({ id: "bot" });
+    // server scope with viewerId === bot.id or bot.ownerUserId: revealToOwner=false hides; true reveals
+    for (const scopeViewer of ["bot", "owner"] as const) {
+      expect(await resolvePageCreatorBot(store.db, {
+        ...baseAccess,
+        writableChannels: [{ channelId: "public", scope: { kind: "server", serverId: "server", viewerId: scopeViewer, revealToOwner: false } }],
+      }, "bot")).toBeNull();
+      expect(await resolvePageCreatorBot(store.db, {
+        ...baseAccess,
+        writableChannels: [{ channelId: "public", scope: { kind: "server", serverId: "server", viewerId: scopeViewer, revealToOwner: true } }],
+      }, "bot")).toMatchObject({ id: "bot" });
+    }
+  });
 });

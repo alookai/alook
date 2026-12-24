@@ -76,6 +76,8 @@ import {
   formatAgentSender,
   resolveAgentReplyRefs,
   resolveUnreadNoticeChannel,
+  resolveUnreadNoticeChannelsBatch,
+  unreadNoticeChannelKey,
   type PrefetchedAgentUser,
   type PrefetchedScopeChannel,
   type PrefetchedScopeInfo,
@@ -85,6 +87,8 @@ import {
 
 export {
   resolveUnreadNoticeChannel,
+  resolveUnreadNoticeChannelsBatch,
+  unreadNoticeChannelKey,
   type PrefetchedAgentUser,
   type PrefetchedScopeChannel,
   type PrefetchedScopeInfo,

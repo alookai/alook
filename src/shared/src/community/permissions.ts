@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import {
   canManageServer,
   evaluateChannelCapability,
@@ -9,7 +10,10 @@ import {
   type ServerCapabilityContext,
 } from "../index";
 import { queries, withD1Retry, type Database } from "../db/exports";
+import { runBatchDynamic, runChunkedBatchDynamic } from "../db/batch";
+import { communityChannel } from "../db/community-schema";
 import { channelRowFromKernelHead, resolveAndAuthorize } from "./kernel/index";
+import { buildChannelIdAuthQuery } from "./kernel/authorize";
 import { evaluateResolvedAuthRow, type RawAuthChannelRow, type RawChRow } from "./kernel/authorize-eval";
 import type { CommunityChannelRow } from "../db/queries/community/channel";
 import type { buildMessageSurfaceAccessContext } from "../lib/community-capabilities";
@@ -338,6 +342,68 @@ export const requireMessageSurfaceCommunicationAccess = (
   opts?: { enforcePostingPolicy?: boolean },
 ) =>
   resolveSurfaceViaKernel(db, channelId, userId, {
+    checkCommunication: true,
+    enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
+  });
+
+async function resolveSurfacesBatchViaKernel(
+  db: Database,
+  channelIds: readonly string[],
+  userId: string,
+  opts: { checkCommunication: boolean; enforcePostingPolicy: boolean; computeCanSend?: boolean },
+): Promise<Map<string, PermissionResult<MessageSurfaceAccess>>> {
+  const uniqueIds = [...new Set(channelIds.filter((id) => id.length > 0))];
+  const out = new Map<string, PermissionResult<MessageSurfaceAccess>>();
+  if (uniqueIds.length === 0) return out;
+  if (uniqueIds.length === 1) {
+    out.set(uniqueIds[0]!, await resolveSurfaceViaKernel(db, uniqueIds[0]!, userId, opts));
+    return out;
+  }
+  const includeComm = opts.checkCommunication || opts.computeCanSend === true;
+  const route = opts.checkCommunication
+    ? "community/permissions:message-surface-communication-batch"
+    : "community/permissions:message-surface-batch";
+  const statements = uniqueIds.map((channelId) =>
+    buildChannelIdAuthQuery(db, userId, includeComm, eq(communityChannel.id, channelId)),
+  );
+  const batchRows = (await runChunkedBatchDynamic(db, statements, 50, (slice) =>
+    withD1Retry(() => runBatchDynamic(db, slice), { route }),
+  )) as Array<Array<RawAuthChannelRow>>;
+  for (let i = 0; i < uniqueIds.length; i += 1) {
+    const resolved = evaluateResolvedAuthRow(batchRows[i]?.[0], userId, {
+      includeCommunicationChecks: includeComm,
+    });
+    out.set(
+      uniqueIds[i]!,
+      kernelResultToSurfaceAccess(resolved, {
+        checkCommunication: opts.checkCommunication,
+        enforcePostingPolicy: opts.enforcePostingPolicy,
+        includeCanSendOnDm: includeComm,
+      }),
+    );
+  }
+  return out;
+}
+
+export const requireMessageSurfaceAccessBatch = (
+  db: Database,
+  channelIds: readonly string[],
+  userId: string,
+  opts?: { computeCanSend?: boolean },
+) =>
+  resolveSurfacesBatchViaKernel(db, channelIds, userId, {
+    checkCommunication: false,
+    enforcePostingPolicy: false,
+    computeCanSend: opts?.computeCanSend,
+  });
+
+export const requireMessageSurfaceCommunicationAccessBatch = (
+  db: Database,
+  channelIds: readonly string[],
+  userId: string,
+  opts?: { enforcePostingPolicy?: boolean },
+) =>
+  resolveSurfacesBatchViaKernel(db, channelIds, userId, {
     checkCommunication: true,
     enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
   });

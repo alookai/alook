@@ -96,6 +96,117 @@ it("hydrates migrated thread and DM scopes for messages and notices", async () =
     await expect(agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm" }, viewer)).resolves.toBe("/.dm/Peer#9999");
     await expect(agentInbox.resolveUnreadNoticeChannel(db, { channelId: "no-peer" }, viewer)).resolves.toBeNull();
     await expect(agentInbox.resolveUnreadNoticeChannel(db, { channelId: "missing" }, viewer)).resolves.toBeNull();
+    await expect(agentInbox.resolveUnreadNoticeChannel(db, { channelId: "general" })).resolves.toBe("/studio#0042/general");
+    await expect(agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm" })).resolves.toBeNull();
+    await expect(agentInbox.resolveUnreadNoticeChannel(db, {
+      channelId: "general",
+      channel: { id: "general", name: "general", type: "text", serverId: "studio", parentChannelId: null, parentMessageId: null },
+    })).resolves.toBe("/studio#0042/general");
+    await expect(agentInbox.resolveUnreadNoticeChannel(db, {
+      channelId: "thread",
+      channel: { id: "thread", name: "t", type: "thread", serverId: "studio", parentChannelId: "general", parentMessageId: "root" },
+    })).resolves.toBe("/studio#0042/general/#7");
+    await expect(agentInbox.resolveUnreadNoticeChannel(db, {
+      channelId: "dm",
+      channel: { id: "dm", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
+    }, viewer)).resolves.toBe("/.dm/Peer#9999");
+
+    const batchNotice = await agentInbox.resolveUnreadNoticeChannelsBatch(db, [
+      { channelId: "general", botUserId: viewer }, { channelId: "thread", botUserId: viewer },
+      { channelId: "dm", botUserId: viewer }, { channelId: "dm", botUserId: peer },
+      { channelId: "no-peer", botUserId: viewer }, { channelId: "missing", botUserId: viewer },
+    ]);
+    for (const [ch, botId, expected] of [
+      ["general", viewer, "/studio#0042/general"], ["thread", viewer, "/studio#0042/general/#7"],
+      ["dm", viewer, "/.dm/Peer#9999"], ["dm", peer, "/.dm/Viewer#0001"],
+      ["no-peer", viewer, null], ["missing", viewer, null],
+    ] as const) {
+      expect(batchNotice.get(agentInbox.unreadNoticeChannelKey(ch, botId))).toBe(expected);
+    }
+  } finally {
+    sqlite.close();
+  }
+});
+
+it("batches multi-channel wake dispatch, mention audits, and notice refs end-to-end on real migrated SQLite", async () => {
+  const { createUnreadWakeBatchContext, dispatchOneUnreadWake } = await import("../../src/community/wake-dispatch");
+  const { db, sqlite } = createMigratedDb();
+  try {
+    const now = "2026-12-24T00:00:00.000Z";
+    sqlite.exec(`
+      INSERT INTO user (id, name, email, discriminator, "createdAt", "updatedAt", "isBot", "ownerUserId") VALUES
+        ('owner_1','Owner','o@t','0001','${now}','${now}',0,NULL),('human_1','Alice','a@t','0042','${now}','${now}',0,NULL),
+        ('bot_1','Maia','b1@t','6751','${now}','${now}',1,'owner_1'),('bot_2','Claudette','b2@t','5211','${now}','${now}',1,'owner_1');
+      INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, available_runtimes, status, created_at, updated_at) VALUES
+        ('m_1','owner_1','Mac','host','darwin','arm64','[]','online','${now}','${now}');
+      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at) VALUES
+        ('bot_1','m_1','claude',1,'${now}'),('bot_2','m_1','claude',1,'${now}');
+      INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES ('srv_1','Alook','5620','owner_1','${now}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_o','srv_1','owner_1','owner',0,'${now}'),('sm_h','srv_1','human_1','member',0,'${now}'),
+        ('sm_b1','srv_1','bot_1','member',0,'${now}'),('sm_b2','srv_1','bot_2','member',0,'${now}');
+      INSERT INTO community_channel (id, server_id, name, type, created_at, last_seq, last_visible_seq) VALUES
+        ('ch_gen','srv_1','general','text','${now}',5,5),('dm_b1',NULL,NULL,'dm','${now}',2,2),('gdm_1',NULL,'Team','group_dm','${now}',2,2);
+      INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+        ('root_1','ch_gen','human_1','root','default',1,'${now}'),('g_root','gdm_1','human_1','groot','default',1,'${now}');
+      INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, created_at, last_seq, last_visible_seq) VALUES
+        ('th_1','srv_1','t1','thread','ch_gen','root_1','${now}',2,2),('g_th_1',NULL,'gt1','thread','gdm_1','g_root','${now}',2,2);
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('dm_a','dm_b1','human_1','access','${now}'),('dm_b','dm_b1','bot_1','access','${now}'),
+        ('gdm_h','gdm_1','human_1','access','${now}'),('gdm_b1','gdm_1','bot_1','access','${now}'),
+        ('th_n1','th_1','bot_1','notify','${now}'),('gth_n1','g_th_1','bot_1','notify','${now}');
+      INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+        ('msg_gen','ch_gen','human_1','@Maia hi','default',2,'${now}'),('msg_th','th_1','human_1','thread ping','default',1,'${now}'),
+        ('msg_dm','dm_b1','human_1','dm ping','default',1,'${now}'),('msg_gth','g_th_1','human_1','group thread ping','default',1,'${now}');
+      INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
+        ('mn_1','msg_gen','bot_1','mention',0,'${now}','ch_gen',2);
+    `);
+
+    const sentCommands: Array<{ agentId: string; channel: string; latestSeq: number }> = [];
+    const env = {
+      WS_DO_WORKER: {
+        fetch: async (url: string, init?: RequestInit) => {
+          if (!url.includes("/forward-agent-wake-batch")) return new Response(null, { status: 204 });
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            commands: Array<{ agentId: string; unreadNotice: { channel: string; latestSeq: number } }>;
+          };
+          for (const c of body.commands) sentCommands.push({ agentId: c.agentId, channel: c.unreadNotice.channel, latestSeq: c.unreadNotice.latestSeq });
+          return new Response(JSON.stringify({ attempted: body.commands.length }), { status: 200 });
+        },
+      },
+    };
+
+    const inputs = [
+      { messageId: "msg_gen", botUserId: "bot_1" }, { messageId: "msg_gen", botUserId: "bot_2" },
+      { messageId: "msg_th", botUserId: "bot_1" }, { messageId: "msg_th", botUserId: "bot_2" },
+      { messageId: "msg_dm", botUserId: "bot_1" }, { messageId: "msg_gth", botUserId: "bot_1" },
+    ];
+    const ctx = createUnreadWakeBatchContext(db, env, inputs, { coalesceByMachine: true });
+    const results = await Promise.all(inputs.map((i) => dispatchOneUnreadWake(db, env, i, { batchContext: ctx })));
+    expect(results).toEqual([
+      { outcome: "attempted" }, { outcome: "attempted" }, { outcome: "attempted" },
+      { outcome: "skip", reason: "forbidden" }, { outcome: "attempted" }, { outcome: "attempted" },
+    ]);
+    expect(sentCommands).toEqual(expect.arrayContaining([
+      { agentId: "bot_1", channel: "/Alook#5620/general", latestSeq: 2 },
+      { agentId: "bot_2", channel: "/Alook#5620/general", latestSeq: 2 },
+      { agentId: "bot_1", channel: "/Alook#5620/general/#1", latestSeq: 1 },
+      { agentId: "bot_1", channel: "/.dm/Alice#0042", latestSeq: 1 },
+      { agentId: "bot_1", channel: "/.group/gdm_1/#1", latestSeq: 1 },
+    ]));
+    const audits = sqlite
+      .prepare("SELECT bot_id, payload FROM community_bot_activity_event WHERE kind = 'wake_trigger'")
+      .all() as Array<{ bot_id: string; payload: string }>;
+    expect(audits).toHaveLength(5);
+    const byMsgBot = new Map(
+      audits.map((a) => {
+        const p = JSON.parse(a.payload) as { messageId: string; reason: string; channel: string };
+        return [`${p.messageId}:${a.bot_id}`, p];
+      }),
+    );
+    expect(byMsgBot.get("msg_gen:bot_1")?.reason).toBe("mention");
+    expect(byMsgBot.get("msg_gen:bot_2")?.reason).toBe("unread");
+    expect(byMsgBot.get("msg_dm:bot_1")?.channel).toBe("/.dm/Alice#0042");
   } finally {
     sqlite.close();
   }
@@ -836,12 +947,10 @@ describe("getLatestUnreadMessageForAgent", () => {
 });
 
 describe("resolveUnreadNoticeChannel", () => {
-  it("DM scope: produces a handle-based ref (/.dm/name#0042), not a raw peerId", async () => {
-    // A DM is a type=dm channel. Call order: 1. the channel row (type=dm),
-    // 2. the OTHER relation='access' member joined to `user` for name+discriminator.
+  it("DM scope: produces a handle-based ref (/.dm/name#0042) via unified batch resolver, not a raw peerId", async () => {
     const db = createSequentialDb([
       [dmChannelRow()],
-      [{ name: "Bob", discriminator: "9999" }],
+      [{ channelId: "dm_ch_1", userId: "u_bob", name: "Bob", discriminator: "9999" }],
     ]);
     const result = await agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm_ch_1" }, "bot_1");
     expect(result).toBe(formatRef({ server: DM_SERVER, channel: "Bob#9999" }));
@@ -856,7 +965,7 @@ describe("resolveUnreadNoticeChannel", () => {
   it("DM scope: null (never a bare-peerId placeholder) when the peer no longer resolves to a name+discriminator", async () => {
     const db = createSequentialDb([
       [dmChannelRow()],
-      [], // peer access-member row missing (e.g. hard-deleted)
+      [{ channelId: "dm_ch_1", userId: "u_bob", name: null, discriminator: null }],
     ]);
     const result = await agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm_ch_1" }, "bot_1");
     expect(result).toBeNull();
@@ -870,11 +979,17 @@ describe("resolveUnreadNoticeChannel", () => {
       channel: textChannelRow({ type: "text" }) as any,
     })).resolves.toBe("/Studio#0042/general");
 
-    // Thread with preloaded hint: parent channel, parent message, and server handle resolved in parallel
+    // Thread with preloaded hint: parent channel, root message, and server handle resolved in 1 joined query
     const threadDb = createSequentialDb([
-      [{ name: "general", serverId: "srv_1" }],
-      [{ seq: 7 }],
-      [{ name: "Studio", discriminator: "0042" }],
+      [{
+        parentId: "ch_1",
+        parentType: "text",
+        parentName: "general",
+        parentServerId: "srv_1",
+        rootSeq: 7,
+        serverName: "Studio",
+        serverDiscriminator: "0042",
+      }],
     ]);
     await expect(agentInbox.resolveUnreadNoticeChannel(threadDb, {
       channelId: "th_1",

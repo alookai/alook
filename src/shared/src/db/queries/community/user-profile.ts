@@ -34,6 +34,17 @@ export type BotMaskOptions = {
   preloadedViewerServerIds?: readonly string[];
 };
 
+export function visibilityScopeKey(scope: Exclude<ActorVisibilityScope, { kind: "server" }>): string {
+  if (scope.kind === "broadcast_server") return `broadcast_server:${scope.serverId}`;
+  if (scope.kind === "broadcast_group_dm") return "broadcast_group_dm";
+  if (scope.kind === "owner_self") return `owner_self:${scope.ownerUserId}`;
+  if (scope.kind === "viewer") {
+    const pre = scope.preloadedViewerServerIds === undefined ? "*" : scope.preloadedViewerServerIds.join(",");
+    return `viewer:${scope.viewerId}:${scope.alwaysHideNonFriends ? 1 : 0}:${pre}`;
+  }
+  return `${scope.kind}:${scope.viewerId}`;
+}
+
 export async function resolveHiddenBotIds(
   db: Database,
   scope: ActorVisibilityScope,
@@ -92,6 +103,43 @@ export async function resolveHiddenBotIdsInServer(
   const visibleOwnerIds = new Set(ownerRows.filter((r) => !r.hideMyBots).map((r) => r.userId));
   for (const [botId, ownerUserId] of bots) {
     if (!ownerUserId || !visibleOwnerIds.has(ownerUserId)) hidden.add(botId);
+  }
+  return hidden;
+}
+
+/**
+ * Multi-server visibility lookup for a single bot: returns the subset of
+ * `serverIds` where `bot` is hidden (owner missing or `hide_my_bots = 1`).
+ */
+export async function resolveHiddenBotServerIds(
+  db: Database,
+  serverIds: readonly string[],
+  bot: BotMaskCandidate,
+): Promise<Set<string>> {
+  const uniqueServerIds = [...new Set(serverIds.filter((id) => id.length > 0))];
+  const hidden = new Set<string>();
+  if (uniqueServerIds.length === 0 || bot.isBot !== true) return hidden;
+  if (!bot.ownerUserId) {
+    for (const sid of uniqueServerIds) hidden.add(sid);
+    return hidden;
+  }
+  const rows = await db
+    .select({
+      serverId: communityServerMember.serverId,
+      hideMyBots: communityServerMember.hideMyBots,
+    })
+    .from(communityServerMember)
+    .where(
+      and(
+        uniqueServerIds.length === 1
+          ? eq(communityServerMember.serverId, uniqueServerIds[0]!)
+          : inArray(communityServerMember.serverId, jsonTextSet(db, uniqueServerIds)),
+        eq(communityServerMember.userId, bot.ownerUserId),
+      ),
+    );
+  const visibleServerIds = new Set(rows.filter((r) => !r.hideMyBots).map((r) => r.serverId));
+  for (const sid of uniqueServerIds) {
+    if (!visibleServerIds.has(sid)) hidden.add(sid);
   }
   return hidden;
 }

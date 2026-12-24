@@ -3,6 +3,7 @@ import { verifyReleaseHostGitHubOidcToken } from "./github-oidc"
 import {
   RELEASE_HOST_MAX_BYTES,
   resolveReleaseHostRoute,
+  type ReleaseHostChannel,
   type ReleaseHostChannelRoute,
   type ReleaseHostImmutableRoute,
 } from "./routes"
@@ -22,11 +23,30 @@ export interface ReleaseHostEnv {
 export interface ReleaseHostRuntimeDeps {
   readonly fetchFn?: ReleaseHostFetchFn
   readonly now?: () => number
+  readonly cache?: Cache | null
+}
+
+interface CachedChannelPair {
+  readonly manifest: string
+  readonly manifestEtag: string | null
+  readonly sig: string
+  readonly sigEtag: string | null
+  readonly expiresAtMs: number
 }
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const CHANNEL_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
+const CHANNEL_EDGE_CACHE_TTL_MS = 60_000
 const BEARER_TOKEN_RE = /^Bearer\s+(\S+)$/i
+const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true })
+const UTF8_ENCODER = new TextEncoder()
+
+const channelPairCacheKey = (channel: ReleaseHostChannel) =>
+  new Request(`https://release-host.internal/channel-pair/${channel}`, { method: "GET" })
+const immutableEdgeCacheKey = (r2Key: string) =>
+  new Request(`https://release-host.internal/immutable/${r2Key}`, { method: "GET" })
+const remainingChannelTtlSec = (expiresAtMs: number, nowMs: number) =>
+  Math.min(60, Math.max(1, Math.floor((expiresAtMs - nowMs) / 1000)))
 
 function baseSecurityHeaders(contentType: string, cacheControl: string): Headers {
   const headers = new Headers()
@@ -192,6 +212,146 @@ function formatContentRange(object: R2ObjectBody): { contentRange: string; conte
   }
 }
 
+function assetHeaders(contentType: string, cacheControl: string, etag: string | null): Headers {
+  const headers = baseSecurityHeaders(contentType, cacheControl)
+  headers.set("Accept-Ranges", "bytes")
+  if (etag) headers.set("ETag", etag)
+  return headers
+}
+
+function buildStaticResponse(options: {
+  readonly request: Request
+  readonly body: Uint8Array | ReadableStream<Uint8Array> | null
+  readonly contentLength: number | null
+  readonly contentType: string
+  readonly cacheControl: string
+  readonly etag: string | null
+}): Response {
+  const { request, body, contentLength, contentType, cacheControl, etag } = options
+  const headers = assetHeaders(contentType, cacheControl, etag)
+  const cancelStream = () => {
+    if (body instanceof ReadableStream) void body.cancel().catch(() => undefined)
+  }
+  if (etag && matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
+    cancelStream()
+    return new Response(null, { status: 304, headers })
+  }
+  if (contentLength !== null) headers.set("Content-Length", String(contentLength))
+  if (request.method === "HEAD") {
+    cancelStream()
+    return new Response(null, { status: 200, headers })
+  }
+  return new Response(body, { status: 200, headers })
+}
+
+async function matchEdge200(
+  request: Request,
+  cache: Cache | null,
+  key: Request,
+): Promise<Response | null> {
+  if (!cache || request.headers.has("range")) return null
+  let hit: Response | undefined
+  try {
+    hit = await cache.match(key)
+  } catch {
+    return null
+  }
+  if (!hit || hit.status !== 200) {
+    if (hit) cancelResponseBodySafely(hit)
+    return null
+  }
+  return hit
+}
+
+function isValidCachedChannelPair(raw: unknown): raw is CachedChannelPair {
+  if (!raw || typeof raw !== "object") return false
+  const obj = raw as Record<string, unknown>
+  return (
+    typeof obj.manifest === "string"
+    && typeof obj.sig === "string"
+    && (obj.manifestEtag === null || typeof obj.manifestEtag === "string")
+    && (obj.sigEtag === null || typeof obj.sigEtag === "string")
+    && typeof obj.expiresAtMs === "number"
+    && Number.isFinite(obj.expiresAtMs)
+  )
+}
+
+function serveChannelPairResponse(
+  request: Request,
+  route: ReleaseHostChannelRoute,
+  pair: CachedChannelPair,
+  nowMs: number,
+): Response {
+  const bytes = UTF8_ENCODER.encode(route.part === "manifest" ? pair.manifest : pair.sig)
+  return buildStaticResponse({
+    request,
+    body: bytes,
+    contentLength: bytes.byteLength,
+    contentType: route.contentType,
+    cacheControl: `public, max-age=${remainingChannelTtlSec(pair.expiresAtMs, nowMs)}, stale-while-revalidate=300`,
+    etag: route.part === "manifest" ? pair.manifestEtag : pair.sigEtag,
+  })
+}
+
+async function tryServeChannelPairFromEdgeCache(
+  request: Request,
+  cache: Cache | null,
+  route: ReleaseHostChannelRoute,
+  nowMs: number,
+): Promise<Response | null> {
+  const hit = await matchEdge200(request, cache, channelPairCacheKey(route.channel))
+  if (!hit) return null
+  try {
+    const parsed: unknown = await hit.json()
+    if (!isValidCachedChannelPair(parsed) || nowMs >= parsed.expiresAtMs) return null
+    return serveChannelPairResponse(request, route, parsed, nowMs)
+  } catch {
+    return null
+  }
+}
+
+function putChannelPairInEdgeCache(
+  cache: Cache | null,
+  channel: ReleaseHostChannel,
+  pair: CachedChannelPair,
+  nowMs: number,
+): Promise<void> {
+  if (!cache) return Promise.resolve()
+  const edgeResponse = new Response(JSON.stringify(pair), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": `public, max-age=${remainingChannelTtlSec(pair.expiresAtMs, nowMs)}`,
+    },
+  })
+  return cache.put(channelPairCacheKey(channel), edgeResponse).catch(() => undefined)
+}
+
+function storeImmutableInEdgeCache(
+  request: Request,
+  cache: Cache | null,
+  cacheKey: Request,
+  response: Response,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+): void {
+  if (!cache || request.method !== "GET" || request.headers.has("range") || response.status !== 200) return
+  const contentLength = Number(response.headers.get("content-length"))
+  if (
+    !Number.isFinite(contentLength)
+    || contentLength <= 0
+    || contentLength > RELEASE_HOST_MAX_BYTES.bufferedCacheThreshold
+  ) {
+    return
+  }
+  let cloned: Response
+  try {
+    cloned = response.clone()
+  } catch {
+    return
+  }
+  ctx.waitUntil(cache.put(cacheKey, cloned).catch(() => cancelResponseBodySafely(cloned)))
+}
+
 async function serveR2Object(options: {
   readonly request: Request
   readonly bucket: R2Bucket
@@ -200,59 +360,52 @@ async function serveR2Object(options: {
   readonly cacheControl: string
 }): Promise<Response | null> {
   const { request, bucket, key, contentType, cacheControl } = options
-  const ifNoneMatch = request.headers.get("if-none-match")
-
   if (request.method === "HEAD") {
     const head = await bucket.head(key)
-    if (!head) {
-      return null
-    }
-    const headers = baseSecurityHeaders(contentType, cacheControl)
-    headers.set("ETag", head.httpEtag)
-    headers.set("Accept-Ranges", "bytes")
-    if (matchesIfNoneMatch(ifNoneMatch, head.httpEtag)) {
-      return new Response(null, { status: 304, headers })
-    }
-    headers.set("Content-Length", String(head.size))
-    return new Response(null, { status: 200, headers })
+    if (!head) return null
+    return buildStaticResponse({
+      request,
+      body: null,
+      contentLength: head.size,
+      contentType,
+      cacheControl,
+      etag: head.httpEtag,
+    })
   }
 
+  const ifNoneMatch = request.headers.get("if-none-match")
   const hasRange = request.headers.has("range")
   const getOptions: R2GetOptions = {}
-  if (hasRange) {
-    getOptions.range = request.headers
-  }
-  if (ifNoneMatch) {
-    getOptions.onlyIf = request.headers
-  }
+  if (hasRange) getOptions.range = request.headers
+  if (ifNoneMatch) getOptions.onlyIf = request.headers
 
   const object = await bucket.get(key, getOptions)
-  if (!object) {
-    return null
-  }
+  if (!object) return null
 
-  const headers = baseSecurityHeaders(contentType, cacheControl)
-  headers.set("ETag", object.httpEtag)
-  headers.set("Accept-Ranges", "bytes")
-
-  if (!hasR2Body(object) || matchesIfNoneMatch(ifNoneMatch, object.httpEtag)) {
-    if (hasR2Body(object)) {
-      void object.body.cancel().catch(() => undefined)
-    }
-    return new Response(null, { status: 304, headers })
+  const etag = object.httpEtag
+  if (!hasR2Body(object) || matchesIfNoneMatch(ifNoneMatch, etag)) {
+    if (hasR2Body(object)) void object.body.cancel().catch(() => undefined)
+    return new Response(null, { status: 304, headers: assetHeaders(contentType, cacheControl, etag) })
   }
 
   if (hasRange) {
     const formatted = formatContentRange(object)
     if (formatted) {
+      const headers = assetHeaders(contentType, cacheControl, etag)
       headers.set("Content-Range", formatted.contentRange)
       headers.set("Content-Length", String(formatted.contentLength))
       return new Response(object.body, { status: 206, headers })
     }
   }
 
-  headers.set("Content-Length", String(object.size))
-  return new Response(object.body, { status: 200, headers })
+  return buildStaticResponse({
+    request,
+    body: object.body,
+    contentLength: object.size,
+    contentType,
+    cacheControl,
+    etag,
+  })
 }
 
 async function handleSyncRequest(options: {
@@ -260,6 +413,7 @@ async function handleSyncRequest(options: {
   readonly env: ReleaseHostEnv
   readonly fetchFn: ReleaseHostFetchFn
   readonly nowMs: number
+  readonly cache: Cache | null
 }): Promise<Response> {
   const token = extractBearerToken(options.request)
   if (!token) {
@@ -304,6 +458,19 @@ async function handleSyncRequest(options: {
     return jsonResponse(sync.status, { error: sync.message })
   }
 
+  await putChannelPairInEdgeCache(
+    options.cache,
+    sync.channel,
+    {
+      manifest: UTF8_DECODER.decode(sync.manifestBytes),
+      manifestEtag: sync.manifestEtag,
+      sig: UTF8_DECODER.decode(sync.sigBytes),
+      sigEtag: sync.sigEtag,
+      expiresAtMs: options.nowMs + CHANNEL_EDGE_CACHE_TTL_MS,
+    },
+    options.nowMs,
+  )
+
   return jsonResponse(200, {
     ok: true,
     channel: sync.channel,
@@ -317,20 +484,50 @@ async function handleSyncRequest(options: {
 async function handleChannelRequest(options: {
   readonly request: Request
   readonly env: ReleaseHostEnv
+  readonly ctx: Pick<ExecutionContext, "waitUntil">
   readonly route: ReleaseHostChannelRoute
+  readonly nowMs: number
+  readonly cache: Cache | null
 }): Promise<Response> {
+  const { request, env, ctx, route, nowMs, cache } = options
+  const edgeHit = await tryServeChannelPairFromEdgeCache(request, cache, route, nowMs)
+  if (edgeHit) return edgeHit
+
   const resolution = await resolveChannelAssetKey({
-    bucket: options.env.RELEASES_BUCKET,
-    route: options.route,
+    bucket: env.RELEASES_BUCKET,
+    route,
   })
   if (!resolution.ok) {
     return errorResponse(resolution.status, resolution.message)
   }
+
+  if (cache && !request.headers.has("range")) {
+    const [manifestObj, sigObj] = await Promise.all([
+      env.RELEASES_BUCKET.get(resolution.manifestKey),
+      env.RELEASES_BUCKET.get(resolution.sigKey),
+    ])
+    if (manifestObj && sigObj && hasR2Body(manifestObj) && hasR2Body(sigObj)) {
+      const [manifestBuf, sigBuf] = await Promise.all([manifestObj.arrayBuffer(), sigObj.arrayBuffer()])
+      const pair: CachedChannelPair = {
+        manifest: UTF8_DECODER.decode(manifestBuf),
+        manifestEtag: manifestObj.httpEtag,
+        sig: UTF8_DECODER.decode(sigBuf),
+        sigEtag: sigObj.httpEtag,
+        expiresAtMs: nowMs + CHANNEL_EDGE_CACHE_TTL_MS,
+      }
+      ctx.waitUntil(putChannelPairInEdgeCache(cache, route.channel, pair, nowMs))
+      return serveChannelPairResponse(request, route, pair, nowMs)
+    }
+    if (manifestObj && hasR2Body(manifestObj)) void manifestObj.body.cancel().catch(() => undefined)
+    if (sigObj && hasR2Body(sigObj)) void sigObj.body.cancel().catch(() => undefined)
+    return errorResponse(503, "Release manifest temporarily unavailable")
+  }
+
   const response = await serveR2Object({
-    request: options.request,
-    bucket: options.env.RELEASES_BUCKET,
+    request,
+    bucket: env.RELEASES_BUCKET,
     key: resolution.r2Key,
-    contentType: options.route.contentType,
+    contentType: route.contentType,
     cacheControl: CHANNEL_CACHE_CONTROL,
   })
   if (!response) {
@@ -345,8 +542,24 @@ async function handleImmutableRequest(options: {
   readonly ctx: Pick<ExecutionContext, "waitUntil">
   readonly route: ReleaseHostImmutableRoute
   readonly fetchFn: ReleaseHostFetchFn
+  readonly cache: Cache | null
 }): Promise<Response> {
-  const { request, env, ctx, route, fetchFn } = options
+  const { request, env, ctx, route, fetchFn, cache } = options
+  const cacheKey = immutableEdgeCacheKey(route.r2Key)
+  const edgeHit = await matchEdge200(request, cache, cacheKey)
+  if (edgeHit) {
+    const rawLen = edgeHit.headers.get("content-length")
+    const parsedLen = rawLen !== null ? Number(rawLen) : Number.NaN
+    return buildStaticResponse({
+      request,
+      body: edgeHit.body,
+      contentLength: Number.isFinite(parsedLen) && parsedLen >= 0 ? parsedLen : null,
+      contentType: route.contentType,
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+      etag: edgeHit.headers.get("etag"),
+    })
+  }
+
   const cached = await serveR2Object({
     request,
     bucket: env.RELEASES_BUCKET,
@@ -355,6 +568,7 @@ async function handleImmutableRequest(options: {
     cacheControl: IMMUTABLE_CACHE_CONTROL,
   })
   if (cached) {
+    storeImmutableInEdgeCache(request, cache, cacheKey, cached, ctx)
     return cached
   }
 
@@ -372,16 +586,14 @@ async function handleImmutableRequest(options: {
 
   if (isHead) {
     cancelResponseBodySafely(upstream.response)
-    const headers = baseSecurityHeaders(route.contentType, IMMUTABLE_CACHE_CONTROL)
-    headers.set("Accept-Ranges", "bytes")
-    if (upstream.contentLength !== null) {
-      headers.set("Content-Length", String(upstream.contentLength))
-    }
-    const upstreamEtag = upstream.response.headers.get("etag")
-    if (upstreamEtag) {
-      headers.set("ETag", upstreamEtag)
-    }
-    return new Response(null, { status: 200, headers })
+    return buildStaticResponse({
+      request,
+      body: null,
+      contentLength: upstream.contentLength,
+      contentType: route.contentType,
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+      etag: upstream.response.headers.get("etag"),
+    })
   }
 
   // Buffer and verify small assets atomically before returning.
@@ -394,13 +606,29 @@ async function handleImmutableRequest(options: {
     if (!read.ok) {
       return errorResponse(502, "Upstream response invalid")
     }
-    await env.RELEASES_BUCKET.put(route.r2Key, read.bytes, {
+    const putObj = await env.RELEASES_BUCKET.put(route.r2Key, read.bytes, {
       httpMetadata: { contentType: route.contentType },
     })
-    const headers = baseSecurityHeaders(route.contentType, IMMUTABLE_CACHE_CONTROL)
-    headers.set("Accept-Ranges", "bytes")
-    headers.set("Content-Length", String(read.bytes.byteLength))
-    return new Response(read.bytes, { status: 200, headers })
+    if (request.headers.has("range")) {
+      const ranged = await serveR2Object({
+        request,
+        bucket: env.RELEASES_BUCKET,
+        key: route.r2Key,
+        contentType: route.contentType,
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
+      })
+      if (ranged) return ranged
+    }
+    const response = buildStaticResponse({
+      request,
+      body: read.bytes,
+      contentLength: read.bytes.byteLength,
+      contentType: route.contentType,
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+      etag: putObj?.httpEtag ?? null,
+    })
+    storeImmutableInEdgeCache(request, cache, cacheKey, response, ctx)
+    return response
   }
 
   // Large immutable assets require a known bounded Content-Length so we can stream
@@ -437,12 +665,15 @@ export async function handleReleaseHostRequest(
   const route = resolveReleaseHostRoute(request.url)
   const fetchFn = deps.fetchFn ?? globalThis.fetch.bind(globalThis)
   const nowMs = (deps.now ?? Date.now)()
+  const cache = deps.cache !== undefined
+    ? deps.cache
+    : ((globalThis as { caches?: { default?: Cache } }).caches?.default ?? null)
 
   if (route.kind === "sync") {
     if (request.method !== "POST") {
       return errorResponse(405, "Method Not Allowed", { Allow: "POST" })
     }
-    return handleSyncRequest({ request, env, fetchFn, nowMs })
+    return handleSyncRequest({ request, env, fetchFn, nowMs, cache })
   }
 
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -459,10 +690,10 @@ export async function handleReleaseHostRequest(
   }
 
   if (route.kind === "channel") {
-    return handleChannelRequest({ request, env, route })
+    return handleChannelRequest({ request, env, ctx, route, nowMs, cache })
   }
 
-  return handleImmutableRequest({ request, env, ctx, route, fetchFn })
+  return handleImmutableRequest({ request, env, ctx, route, fetchFn, cache })
 }
 
 export default {

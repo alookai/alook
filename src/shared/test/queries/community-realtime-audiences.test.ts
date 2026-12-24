@@ -1,7 +1,11 @@
 import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
-import { resolveChannelContentRecipientUserIds, resolveChannelNotificationRecipientUserIds } from "../../src/db/queries/community/members-resolver";
+import {
+  resolveChannelContentRecipientUserIds,
+  resolveChannelsContentRecipientUserIdsBatch,
+  resolveChannelNotificationRecipientUserIds,
+} from "../../src/db/queries/community/members-resolver";
 import { filterChannelReadableUserIds, listReadableChannelsForUser, getReadableMessageChannelId } from "../../src/db/queries/community/channel";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
@@ -194,5 +198,115 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
     });
     expect(threadNotify.toSorted()).toEqual(["outsider", "participant"]);
     expect(countChannelReads()).toBe(0);
+  });
+
+  it("matches exact union parity in resolveChannelsContentRecipientUserIdsBatch across public, private, botDefault=none, perm_none, DM, blocked DM, group_dm, and work_thread", async () => {
+    const now = "2026-12-24T00:00:00.000Z";
+    sqlite.exec(`
+      INSERT INTO user (id, name, email, discriminator, "createdAt", "updatedAt", "isBot", "ownerUserId") VALUES
+        ('admin_h', 'Admin', 'adm@t', '1001', '${now}', '${now}', 0, NULL),
+        ('muted_h', 'Muted', 'mut@t', '1002', '${now}', '${now}', 0, NULL),
+        ('vis_bot', 'VisBot', 'vb@t', '1003', '${now}', '${now}', 1, 'author'),
+        ('poster_bot', 'PostBot', 'pb@t', '1004', '${now}', '${now}', 1, 'author'),
+        ('blk_peer', 'BlkPeer', 'bp@t', '1005', '${now}', '${now}', 0, NULL);
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_adm', 'server', 'admin_h', 'admin', 0, '${now}'),
+        ('sm_mut', 'server', 'muted_h', 'member', 0, '${now}'),
+        ('sm_vb', 'server', 'vis_bot', 'member', 0, '${now}'),
+        ('sm_pb', 'server', 'poster_bot', 'member', 0, '${now}');
+      UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'author';
+      INSERT INTO community_channel (id, server_id, name, type, bot_default_permission, creator_id, created_at) VALUES
+        ('bot_none_ch', 'server', 'bots-off', 'text', 'none', 'author', '${now}'),
+        ('dm_blocked', NULL, NULL, 'dm', 'write', NULL, '${now}'),
+        ('gdm_batch', NULL, 'Team', 'group_dm', 'write', 'author', '${now}'),
+        ('wt_batch', NULL, 'Work', 'work_thread', 'write', 'author', '${now}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('pn_adm', 'bot_none_ch', 'admin_h', 'perm_none', '${now}'),
+        ('pn_mut', 'bot_none_ch', 'muted_h', 'perm_none', '${now}'),
+        ('pr_pb', 'bot_none_ch', 'poster_bot', 'perm_read', '${now}'),
+        ('dmb_1', 'dm_blocked', 'author', 'access', '${now}'),
+        ('dmb_2', 'dm_blocked', 'blk_peer', 'access', '${now}'),
+        ('gdmb_1', 'gdm_batch', 'author', 'access', '${now}'),
+        ('gdmb_2', 'gdm_batch', 'outsider', 'access', '${now}');
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
+        ('blk_dm_f', 'author', 'blk_peer', 'blocked', '${now}', '${now}');
+    `);
+
+    const cases: string[][] = [
+      ["bot_none_ch", "dm_blocked"],
+      ["dm", "gdm_batch", "wt_batch", "missing"],
+      ["bot_none_ch", "private-text", "private-post", "dm", "dm_blocked", "gdm_batch", "wt_batch", "missing"],
+      ["text", "bot_none_ch", "private-text", "dm"],
+    ];
+
+    for (const channelIds of cases) {
+      const expected = new Set<string>();
+      for (const id of channelIds) {
+        for (const uid of await resolveChannelContentRecipientUserIds(db, id)) expected.add(uid);
+      }
+      const actual = await resolveChannelsContentRecipientUserIdsBatch(db, channelIds);
+      expect(actual.toSorted(), channelIds.join(",")).toEqual([...expected].toSorted());
+    }
+
+    // Specific security invariants: muted_h excluded on bot_none_ch, admin_h bypasses perm_none,
+    // vis_bot excluded on bot_none_ch while poster_bot (perm_read) included, blk_peer excluded on blocked DM
+    const botNoneOnly = await resolveChannelsContentRecipientUserIdsBatch(db, ["bot_none_ch", "dm_blocked"]);
+    expect(botNoneOnly).toContain("admin_h");
+    expect(botNoneOnly).toContain("poster_bot");
+    expect(botNoneOnly).not.toContain("muted_h");
+    expect(botNoneOnly).not.toContain("vis_bot");
+    expect(botNoneOnly).not.toContain("blk_peer");
+
+    // Additional parity edge cases: length 0, length 1, hidden bot in botDefault=none,
+    // group_dm side-thread, and forPresenceRoster=true (unattended private bot).
+    sqlite.exec(`
+      INSERT INTO user (id, name, email, discriminator, "createdAt", "updatedAt", "isBot", "ownerUserId") VALUES
+        ('hide_owner', 'HideOwner', 'ho@t', '1006', '${now}', '${now}', 0, NULL),
+        ('hidden_bot', 'HiddenBot', 'hb@t', '1007', '${now}', '${now}', 1, 'hide_owner'),
+        ('unattended_bot', 'UnattBot', 'ub@t', '1008', '${now}', '${now}', 1, 'outsider');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_ho', 'server', 'hide_owner', 'member', 1, '${now}'),
+        ('sm_hb', 'server', 'hidden_bot', 'member', 0, '${now}'),
+        ('sm_ub', 'server', 'unattended_bot', 'member', 0, '${now}');
+      INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, creator_id, created_at) VALUES
+        ('gdm_thread', NULL, 'Side', 'thread', 'gdm_batch', 'author', '${now}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('priv_ub', 'private-text', 'unattended_bot', 'access', '${now}');
+    `);
+
+    expect(await resolveChannelsContentRecipientUserIdsBatch(db, [])).toEqual([]);
+    const singleParity = await resolveChannelsContentRecipientUserIdsBatch(db, ["bot_none_ch"]);
+    expect(singleParity.toSorted()).toEqual(
+      (await resolveChannelContentRecipientUserIds(db, "bot_none_ch")).toSorted(),
+    );
+    // Anti-oracle invariant: hidden bot (hide_my_bots=1) remains included even in botDefault=none
+    const hiddenBotBatch = await resolveChannelsContentRecipientUserIdsBatch(db, ["bot_none_ch", "gdm_thread"]);
+    expect(hiddenBotBatch).toContain("hidden_bot");
+    expect(hiddenBotBatch).toContain("outsider"); // inherited from gdm_batch parent via gdm_thread
+
+    // Exact parity for forPresenceRoster: true vs false on private-text + bot_none_ch
+    for (const forPresenceRoster of [false, true]) {
+      const ids = ["private-text", "gdm_thread", "bot_none_ch"];
+      const expected = new Set<string>();
+      for (const id of ids) {
+        for (const uid of await resolveChannelContentRecipientUserIds(db, id, undefined, undefined, { forPresenceRoster })) {
+          expected.add(uid);
+        }
+      }
+      const actual = await resolveChannelsContentRecipientUserIdsBatch(db, ids, { forPresenceRoster });
+      expect(actual.toSorted(), `forPresenceRoster=${String(forPresenceRoster)}`).toEqual([...expected].toSorted());
+    }
+    const rosterBatch = await resolveChannelsContentRecipientUserIdsBatch(
+      db,
+      ["private-text", "dm_blocked"],
+      { forPresenceRoster: true },
+    );
+    const defaultBatch = await resolveChannelsContentRecipientUserIdsBatch(
+      db,
+      ["private-text", "dm_blocked"],
+      { forPresenceRoster: false },
+    );
+    expect(rosterBatch).toContain("unattended_bot");
+    expect(defaultBatch).not.toContain("unattended_bot");
   });
 });

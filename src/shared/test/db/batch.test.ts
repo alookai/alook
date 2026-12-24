@@ -2,7 +2,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import type { Database } from "../../src/db";
-import { createBatchPlan, dedupNonEmptyIds } from "../../src/db/batch";
+import { createBatchPlan, dedupNonEmptyIds, runChunkedBatchDynamic } from "../../src/db/batch";
 import { mergeChannelPermissionOverride } from "../../src/db/queries/community/batch-reads";
 import { user } from "../../src/db/schema";
 import { seedUsers } from "../helpers/community-fixtures";
@@ -115,6 +115,26 @@ describe("createBatchPlan", () => {
     } finally {
       sqlite.close();
     }
+  });
+});
+
+describe("runChunkedBatchDynamic", () => {
+  it("handles empty, single-chunk, multi-chunk, and custom chunk runners in order", async () => {
+    const batch = vi.fn(async (stmts: readonly unknown[]) => Promise.all(stmts as readonly PromiseLike<unknown>[]));
+    const fakeDb = { batch } as unknown as Database;
+    expect(await runChunkedBatchDynamic(fakeDb, [])).toEqual([]);
+    expect(batch).not.toHaveBeenCalled();
+    expect(await runChunkedBatchDynamic(fakeDb, [fakeStmt(1), fakeStmt(2)], 2)).toEqual([1, 2]);
+    expect(batch).toHaveBeenCalledTimes(1);
+    const chunkSizes: number[] = [];
+    const res = await runChunkedBatchDynamic(
+      fakeDb,
+      [fakeStmt("a"), fakeStmt("b"), fakeStmt("c"), fakeStmt("d"), fakeStmt("e")],
+      2,
+      async (slice) => { chunkSizes.push(slice.length); return Promise.all(slice as readonly PromiseLike<unknown>[]); },
+    );
+    expect(res).toEqual(["a", "b", "c", "d", "e"]);
+    expect(chunkSizes).toEqual([2, 2, 1]);
   });
 });
 

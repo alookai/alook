@@ -15,7 +15,7 @@ import {
 import { communityBotBinding, communityMachine } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
+import { createBatchPlan, dedupNonEmptyIds, runBatch, runChunkedBatchDynamic } from "../../batch";
 import { buildWakeCandidatesQuery, mapWakeCandidateRows } from "./bot";
 import { buildActivePushTargetsQuery, mapActivePushTargetRows } from "./push-device";
 import type { NotificationLevelValue } from "../../../constants/community";
@@ -458,6 +458,48 @@ export async function resolveNotificationEligibilityForUsers(
   const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return new Map();
   return mapNotificationEligibilityRows(await buildNotificationEligibilityQuery(db, uniqueIds, messageId));
+}
+
+/**
+ * Batch notification eligibility across multiple messages in chunked `db.batch()`
+ * round trips, reusing `buildNotificationEligibilityQuery` with zero SQL duplication.
+ */
+export async function resolveNotificationEligibilityBatch(
+  db: Database,
+  requests: ReadonlyArray<{ messageId: string; userIds: readonly string[] }>,
+): Promise<Map<string, Map<string, NotificationEligibilityState>>> {
+  const usersByMessage = new Map<string, Set<string>>();
+  for (const req of requests) {
+    if (!req.messageId) continue;
+    let set = usersByMessage.get(req.messageId);
+    for (const uid of req.userIds) {
+      if (!uid) continue;
+      if (!set) {
+        set = new Set();
+        usersByMessage.set(req.messageId, set);
+      }
+      set.add(uid);
+    }
+  }
+  const entries = [...usersByMessage.entries()].map(([messageId, ids]) => ({
+    messageId,
+    userIds: [...ids],
+  }));
+  const out = new Map<string, Map<string, NotificationEligibilityState>>();
+  if (entries.length === 0) return out;
+  if (entries.length === 1) {
+    const only = entries[0]!;
+    out.set(only.messageId, await resolveNotificationEligibilityForUsers(db, only.userIds, only.messageId));
+    return out;
+  }
+  const results = (await runChunkedBatchDynamic(
+    db,
+    entries.map((entry) => buildNotificationEligibilityQuery(db, entry.userIds, entry.messageId)),
+  )) as Array<Awaited<ReturnType<typeof buildNotificationEligibilityQuery>>>;
+  for (let i = 0; i < entries.length; i += 1) {
+    out.set(entries[i]!.messageId, mapNotificationEligibilityRows(results[i] ?? []));
+  }
+  return out;
 }
 
 export async function listActiveLocalMachineBotIds(

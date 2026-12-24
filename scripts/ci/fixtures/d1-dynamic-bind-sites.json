@@ -183,7 +183,16 @@
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:toAgentMessages:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/agent-notice-ref.ts:queryDmAccessMembers:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/agent-notice-ref.ts:queryJoinedNoticeChannels:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/attachment.ts:messageAttachments:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/ban.ts:findBannedServerIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/batch-forum-reads.ts:batchReadForumThreadIncludes:inArray:1"
@@ -465,13 +474,19 @@
     "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:userMatcher:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel-posters.ts:buildListReadableServerChannelMemberUserIdsQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel-posters.ts:listChannelRelationMembers:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/channel-posters.ts:listReadableServerChannelMemberUserIds:inArray:1"
+    "key": "src/shared/src/db/queries/community/channel-posters.ts:selectChannelAnchorRows:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:addChannelPoster:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:buildFilterChannelReadableUserIdsQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:buildUserChannelAccessAndOverridesQuery:inArray:1"
@@ -493,9 +508,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:getChannelsByIds:inArray:1"
@@ -756,7 +768,10 @@
     "key": "src/shared/src/db/queries/community/mention.ts:buildUnreadMentionScopesAnchorScopedQuery:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mention.ts:listMentionedUserIdsForMessage:inArray:1"
+    "key": "src/shared/src/db/queries/community/mention.ts:listMentionedPairsForMessages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mention.ts:listMentionedPairsForMessages:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentions:inArray:1"
@@ -976,6 +991,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotIdsInServer:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotServerIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/work-thread-channel.ts:listExistingWorkThreadChannelIds:inArray:1"
