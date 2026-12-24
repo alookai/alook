@@ -572,4 +572,56 @@ describe("workStreamStore (Route B)", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it("tracks work.turn TTFT and terminal outcomes once per turn across local_bridge and cloud_ws with bounded eviction", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const streamMod = await import("./work-stream")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+    try {
+      // Local bridge turn: optimistic start -> TTFT once -> completed once (cloud duplicate ignored)
+      startOptimisticWorkLiveTurn("ch_tel_1", "turn_local_1", { sessionPhase: "starting", localPendingSync: true })
+      streamMod.beginWorkTurnTelemetry("turn_local_1", "cloud_ws")
+      streamMod.recordWorkTurnTtft("turn_local_1", "local_bridge")
+      streamMod.recordWorkTurnTtft("turn_local_1", "cloud_ws")
+      applyLocalWorkTurnDone("ch_tel_1", {
+        turnId: "turn_local_1",
+        status: "completed",
+        blocks: [{ kind: "text", text: "done" }],
+        finalText: "done",
+      })
+      streamMod.finishWorkTurnTelemetry("turn_local_1", "completed", "cloud_ws")
+
+      // Cloud WS turn: interrupted -> cancelled/interrupted
+      streamMod.beginWorkTurnTelemetry("turn_cloud_int", "cloud_ws")
+      streamMod.recordWorkTurnTtft("turn_cloud_int", "cloud_ws")
+      streamMod.finishWorkTurnTelemetry("turn_cloud_int", "interrupted", "cloud_ws")
+
+      // Cloud WS turn: failed -> error/turn_failed
+      streamMod.beginWorkTurnTelemetry("turn_cloud_fail", "cloud_ws")
+      streamMod.finishWorkTurnTelemetry("turn_cloud_fail", "failed")
+
+      // Unknown turn is no-op; bounded eviction drops oldest (>32)
+      streamMod.recordWorkTurnTtft("turn_unknown", "cloud_ws")
+      streamMod.finishWorkTurnTelemetry("turn_unknown", "completed", "cloud_ws")
+      for (let i = 0; i < 35; i += 1) {
+        streamMod.beginWorkTurnTelemetry(`turn_cap_${i}`, "cloud_ws")
+      }
+      streamMod.finishWorkTurnTelemetry("turn_cap_0", "completed", "cloud_ws")
+      streamMod.finishWorkTurnTelemetry("turn_cap_34", "completed", "cloud_ws")
+
+      const workTurnCalls = trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "work.turn")
+      expect(workTurnCalls.map((e) => [e.surface, e.target, e.outcome, e.errorCode ?? ""])).toEqual([
+        ["local_bridge", "ttft", "ok", ""],
+        ["local_bridge", "complete", "ok", ""],
+        ["cloud_ws", "ttft", "ok", ""],
+        ["cloud_ws", "complete", "cancelled", "interrupted"],
+        ["cloud_ws", "complete", "error", "turn_failed"],
+        ["cloud_ws", "complete", "ok", ""],
+      ])
+    } finally {
+      trackSpy.mockRestore()
+    }
+  })
 })

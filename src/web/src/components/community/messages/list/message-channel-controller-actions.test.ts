@@ -378,4 +378,23 @@ describe("createMessageActions", () => {
     harness.actions.onQuoteBlock("m1", { kind: "html", preview: "a.html", quotedText: "[HTML preview: a.html]" })
     expect(harness.onInsertQuote).toHaveBeenCalledTimes(2)
   })
+
+  it("emits thread.open error and cancelled outcomes via failAnalyticsTimer instead of dropping failures", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const failSpy = vi.spyOn(analytics, "failAnalyticsTimer")
+    const harness = setup()
+    try {
+      const apiErr = Object.assign(new Error("server down"), { status: 503 })
+      harness.createThreadAsync.mockRejectedValueOnce(apiErr)
+      await harness.actions.onCreateThread("m1")
+      expect(failSpy).toHaveBeenCalledWith("nav", apiErr, expect.any(Number))
+
+      const abortErr = new DOMException("aborted", "AbortError")
+      harness.createThreadAsync.mockRejectedValueOnce(abortErr)
+      await harness.actions.onCreateThread("m1")
+      expect(failSpy).toHaveBeenCalledWith("nav", abortErr, expect.any(Number))
+    } finally {
+      failSpy.mockRestore()
+    }
+  })
 })

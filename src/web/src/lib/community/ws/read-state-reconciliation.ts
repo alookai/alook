@@ -2,6 +2,7 @@ import type { AccountReadStateSnapshot, CommunityInboxChanged } from "@alook/sha
 import { CancelledError, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { apiFetch } from "@/lib/api/client"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { communityKeys } from "@/lib/query-keys"
 import { projectReadCoordinatorSnapshot } from "@/hooks/community/read-coordinator-snapshot-projection"
 import { beginCommunityCommandRevision, assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
@@ -38,7 +39,11 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
       const url = typeof currentClock === "number" && currentClock > 0
         ? `/api/community/users/me/read-state?sinceRevision=${currentClock}`
         : "/api/community/users/me/read-state"
-      const snapshot = await apiFetch<AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal))
+      const snapshot = await measureAnalyticsOperation(
+        "attention.sync",
+        () => apiFetch<AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal)),
+        { surface: "read_state" },
+      )
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
       if (!original || queryClient.getQueryCache().get(original.queryHash) !== original) throw new DOMException("Read-state query retired", "AbortError")
       const publication = await publishCommunityLiveSnapshot(queryClient, {

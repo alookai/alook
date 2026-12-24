@@ -587,6 +587,28 @@ describe("useShellRailController", () => {
         hook.current.navigate("s2")
       })
       expect(finishAnalyticsTimer("nav")).toBe(false)
+
+      // Workbench rail switch arms channel.switch (surface: workbench) when landing on a concrete thread
+      setLastWorkThreadId("wt_1")
+      await act(async () => {
+        hook.current.railProps.onThreads()
+      })
+      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(true)
+
+      hook.navigation.publishedHref = "/c/me/threads/wt_1"
+      await hook.rerender()
+      await act(async () => {
+        hook.current.railProps.onThreads()
+      })
+      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(false)
+
+      clearLastWorkThreadId()
+      hook.navigation.publishedHref = "/c/channels/s1/c1"
+      await hook.rerender()
+      await act(async () => {
+        hook.current.railProps.onThreads()
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
     } finally {
       resetAnalyticsFoundationForTests()
     }

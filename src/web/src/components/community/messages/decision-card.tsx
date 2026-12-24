@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -326,12 +327,21 @@ export function DecisionCard({
     setSubmitting(true)
 
     try {
-      const receipt = await onSubmit(messageId, content, nonce)
+      const receipt = embedded
+        ? await onSubmit(messageId, content, nonce)
+        : await measureAnalyticsOperation(
+            "decision_card.respond",
+            () => onSubmit(messageId, content, nonce),
+            { surface: "channel" },
+          )
       if (receipt.replyToId !== messageId) {
         setPendingNonce(null)
         if (previousExpandedOverride === true) setExpandedOverride(true)
         setErrorMessage("Could not link your answer to this question — reload and try again.")
         return
+      }
+      if (!embedded) {
+        trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "channel", target: "decision_card" })
       }
       setPendingNonce(null)
       if (!receipt.queued) {

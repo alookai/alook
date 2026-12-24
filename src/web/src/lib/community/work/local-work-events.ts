@@ -16,6 +16,7 @@ import {
   getWorkLiveTurn,
   isWorkTurnEnded,
   patchWorkLiveTurnMeta,
+  recordWorkTurnTtft,
 } from "@/stores/community/work-stream"
 
 export function handleLocalWorkFrame(
@@ -39,6 +40,7 @@ export function handleLocalWorkFrame(
       clearWorkLiveTurn(frame.channelId, frame.turnId)
       return
     }
+    recordWorkTurnTtft(frame.turnId, "local_bridge")
     applyWorkStreamEvent({
       type: "community:work.stream",
       channelId: frame.channelId,

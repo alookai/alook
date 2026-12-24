@@ -370,18 +370,22 @@ export function useSubmitInboxDecisionCard() {
   >({
     mutationFn: ({ input: { channelId, messageId, content, nonce }, original }) => runWithAutoReloadBlocker(async () => {
       origin.assert(original)
-      const result = await origin.request<SendMessageResult>(
-        original,
-        `/api/community/channels/${channelId}/messages`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            content,
-            replyToId: messageId,
-            nonce,
-            preserveReadState: true,
-          }),
-        },
+      const result = await measureAnalyticsOperation(
+        "decision_card.respond",
+        () => origin.request<SendMessageResult>(
+          original,
+          `/api/community/channels/${channelId}/messages`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              content,
+              replyToId: messageId,
+              nonce,
+              preserveReadState: true,
+            }),
+          },
+        ),
+        { surface: "inbox" },
       )
       await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)
       return { replyToId: result.message.replyToId ?? null }
@@ -486,34 +490,42 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           const uploadPath = `/api/community/channels/${encodeURIComponent(channelId)}/attachments`
           const uploads = await Promise.all(
             attachments.map((attachment) => (
-              origin.request<UploadFileResult>(original, uploadPath, {
-                method: "POST",
-                body: buildAttachmentUploadFormData({
-                  file: attachment.file,
-                  thumbnailBlob: attachment.thumbnailBlob,
-                  width: attachment.width,
-                  height: attachment.height,
-                  ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
+              measureAnalyticsOperation(
+                "attachment.upload",
+                () => origin.request<UploadFileResult>(original, uploadPath, {
+                  method: "POST",
+                  body: buildAttachmentUploadFormData({
+                    file: attachment.file,
+                    thumbnailBlob: attachment.thumbnailBlob,
+                    width: attachment.width,
+                    height: attachment.height,
+                    ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
+                  }),
                 }),
-              })
+                { surface: "inbox" },
+              )
             )),
           )
           origin.assert(original)
           uploadedIds = uploads.map((upload) => upload.id)
         }
-        const result = await origin.request<SendMessageResult>(
-          original,
-          `/api/community/channels/${encodeURIComponent(channelId)}/messages`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              content,
-              nonce,
-              ...(replyToId ? { replyToId } : {}),
-              ...(mentionType ? { mentionType } : {}),
-              ...(uploadedIds ? { attachments: uploadedIds } : {}),
-            }),
-          },
+        const result = await measureAnalyticsOperation(
+          "message.send",
+          () => origin.request<SendMessageResult>(
+            original,
+            `/api/community/channels/${encodeURIComponent(channelId)}/messages`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                content,
+                nonce,
+                ...(replyToId ? { replyToId } : {}),
+                ...(mentionType ? { mentionType } : {}),
+                ...(uploadedIds ? { attachments: uploadedIds } : {}),
+              }),
+            },
+          ),
+          { surface: "inbox" },
         )
         await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)
         return { id: result.message.id, seq: result.message.seq ?? 0 }

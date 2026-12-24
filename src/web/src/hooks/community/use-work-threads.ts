@@ -28,6 +28,7 @@ import {
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useCommunityWsStore, type CommunityWsConnectionStatus } from "@/stores/community/ws"
 import {
+  beginWorkTurnTelemetry,
   clearWorkLiveTurn,
   flushBufferedWorkLiveTurn,
   getWorkLiveTurn,
@@ -630,12 +631,15 @@ export function useSendWorkTurn(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: SendWorkTurnInput) => measureAnalyticsOperation(
-      "message.send",
+      input.mode === "steer" ? "work.steer" : "message.send",
       () => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
       { surface: "workbench" },
     ),
-    onSuccess: (res) => {
+    onSuccess: (res, input) => {
       if (res.thread && !res.localDispatched) patchThreadCache(queryClient, res.thread)
+      if (res.turnId && input.mode !== "steer" && input.mode !== "queue") {
+        beginWorkTurnTelemetry(res.turnId, res.localDispatched ? "local_bridge" : "cloud_ws")
+      }
       captureWorkbenchFirstHumanMessage(queryClient, currentUserId)
     },
   })
@@ -666,7 +670,11 @@ export function useRespondWorkInput(currentUserId?: string | null) {
 export function useStopWorkThread(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (channelId: string) => stopWorkThreadLocalFirst(queryClient, channelId, currentUserId),
+    mutationFn: (channelId: string) => measureAnalyticsOperation(
+      "work.stop",
+      () => stopWorkThreadLocalFirst(queryClient, channelId, currentUserId),
+      { surface: "workbench" },
+    ),
     onSuccess: (res, channelId) => {
       if (res.thread) patchThreadCache(queryClient, res.thread)
       if (res.stopped !== false && res.thread && !isWorkThreadActiveStatus(res.thread.status)) {

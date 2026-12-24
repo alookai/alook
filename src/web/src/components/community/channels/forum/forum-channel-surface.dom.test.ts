@@ -366,4 +366,37 @@ describe("ForumChannelSurface ownership", () => {
     expect(order).toEqual([])
     expect(onOpenPost).not.toHaveBeenCalled()
   })
+
+  it("emits thread.open error and cancelled telemetry via failAnalyticsTimer when forum creation rejects", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    analytics.resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    try {
+      const props = surfaceProps()
+      act(() => { render(React.createElement(ForumChannelSurface, props)) })
+      const forumProps = mockedForumSurface.mock.calls.at(-1)![0]
+
+      const err = Object.assign(new Error("forum failed"), { status: 500 })
+      mocks.createForumThread.mockRejectedValueOnce(err)
+      await expect(forumProps.onCreatePost?.({ nonce: "n_err", name: "Fail", content: "Body" })).rejects.toBe(err)
+
+      const abortErr = new DOMException("aborted", "AbortError")
+      mocks.createForumThread.mockRejectedValueOnce(abortErr)
+      await expect(forumProps.onCreatePost?.({ nonce: "n_abort", name: "Abort", content: "Body" })).rejects.toBe(abortErr)
+
+      analytics.flushAnalyticsEvents()
+      const events: Array<Record<string, unknown>> = []
+      for (const call of sendBeacon.mock.calls) {
+        const body = call[1] as Blob
+        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
+      }
+      expect(events.map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["thread.open", "create", "error", "http_500"],
+        ["thread.open", "create", "cancelled", "aborted"],
+      ])
+    } finally {
+      analytics.resetAnalyticsFoundationForTests()
+    }
+  })
 })

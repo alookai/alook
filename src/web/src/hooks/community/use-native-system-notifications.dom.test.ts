@@ -230,7 +230,7 @@ describe("notification activation",()=>{
     expect(hookMocks.dismiss).not.toHaveBeenCalled()
     setRoute("/c/channels/server_1/channel_1");rendered.rerender()
     await waitFor(()=>expect(hookMocks.dismiss).toHaveBeenCalledExactlyOnceWith(activation.notificationId))
-    await waitFor(()=>expect(window.sessionStorage.length).toBe(0));rendered.unmount()
+    await waitFor(()=>expect(Object.keys(window.sessionStorage).filter((k) => k !== "alook:analytics-anon-id")).toEqual([]));rendered.unmount()
   })
   it("queues a mobile activation before navigating and dismisses only its committed target", async () => {
     hookMocks.desktop = false
@@ -269,7 +269,7 @@ describe("notification activation",()=>{
     setRoute("/c/messages/message_1")
     rendered.rerender()
     await waitFor(() => expect(hookMocks.mobileDismiss).toHaveBeenCalledExactlyOnceWith(clicked.notificationId))
-    await waitFor(() => expect(window.sessionStorage.length).toBe(0))
+    await waitFor(() => expect(Object.keys(window.sessionStorage).filter((k) => k !== "alook:analytics-anon-id")).toEqual([]))
     rendered.unmount()
   })
   it("discards a delayed mobile activation after the hook retires", async () => {

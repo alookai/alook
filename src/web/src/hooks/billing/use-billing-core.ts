@@ -8,6 +8,7 @@ import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { readTauriOpenUrl } from "@/lib/external-link"
 import { isAbortError } from "@/lib/errors"
 import type { ApiRequestOptions } from "@/lib/api/client"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
 import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
 import type { DisplayReadProof } from "@/lib/community/navigation/display-window-persistence"
@@ -186,13 +187,17 @@ export function useBillingCore(
     retry: false,
     mutationFn: async ({ action, original }: { action: BillingAction; original: Original }) => {
       original.assertView()
-      const result = parseBillingRedirectResponse(await original.request<unknown>(`/api/community/billing/${action.kind}`, {
+      const requestRedirect = () => original.request<unknown>(`/api/community/billing/${action.kind}`, {
         method: "POST",
         assertActive: original.assertView,
         ...(action.priceId
           ? { body: JSON.stringify({ priceId: action.priceId, ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}) }) }
           : {}),
-      }))
+      })
+      const raw = action.kind === "portal"
+        ? await measureAnalyticsOperation("billing.portal", requestRedirect, { surface: action.priceId ? "change_plan" : "manage" })
+        : await requestRedirect()
+      const result = parseBillingRedirectResponse(raw)
       original.assertView()
       const url = new URL(result.url)
       if (url.protocol !== "https:") throw new Error("INVALID_BILLING_URL")

@@ -413,4 +413,39 @@ describe("closed-Inbox account attention message hydration", () => {
       owner.client.clear()
     }
   })
+
+  it("measures attention.sync (surface: inbox) for ok, error, and AbortError", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    analytics.resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock
+      .mockResolvedValueOnce(snapshot())
+      .mockRejectedValueOnce(Object.assign(new Error("down"), { status: 503 }))
+      .mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
+    try {
+      await reconcileAccountAttention(owner.registry)
+      await expect(reconcileAccountAttention(owner.registry)).rejects.toThrow("down")
+      await expect(reconcileAccountAttention(owner.registry)).rejects.toMatchObject({ name: "AbortError" })
+
+      analytics.flushAnalyticsEvents()
+      const events: Array<Record<string, unknown>> = []
+      for (const call of sendBeacon.mock.calls) {
+        const body = call[1] as Blob
+        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
+      }
+      expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "attention.sync", "inbox", "ok", ""],
+        ["operation", "attention.sync", "inbox", "error", "http_503"],
+        ["operation", "attention.sync", "inbox", "cancelled", "aborted"],
+      ])
+    } finally {
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+      analytics.resetAnalyticsFoundationForTests()
+    }
+  })
 })

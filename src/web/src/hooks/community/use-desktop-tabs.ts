@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
 import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
@@ -215,8 +216,20 @@ export function useDesktopTabs({
     if (liveOwner.current !== activeOwner || activeOwner.store.state.activeTabId === tabId) return
     captureOutgoingAnchor()
     const transition = activeOwner.dispatch({ type: "activate-tab", tabId, now: Date.now() })
-    if (transition.activatedTab) navigateToTab(transition.activatedTab)
-  }, [activeOwner, captureOutgoingAnchor, navigateToTab])
+    if (transition.activatedTab) {
+      const target = normalizeTabRouteKey(
+        transition.activatedTab.lastHref,
+        undefined,
+        resolveHintsForRoute(transition.activatedTab.lastHref, registry),
+      )
+      const matchId = target?.entity.type === "server-channel" ? target.entity.channelId
+        : target?.entity.type === "dm" ? target.entity.dmId
+        : target?.entity.type === "work-thread" && target.entity.channelId !== "new" ? target.entity.channelId
+        : undefined
+      if (matchId) startAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab", matchId })
+      navigateToTab(transition.activatedTab)
+    }
+  }, [activeOwner, captureOutgoingAnchor, navigateToTab, registry])
 
   const selectHome = useCallback(() => selectTab(DESKTOP_HOME_ID), [selectTab])
 

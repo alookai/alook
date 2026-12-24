@@ -40,12 +40,14 @@ import { communityKeys } from "@/lib/query-keys"
 import {
   applyWorkStreamEvent,
   clearWorkLiveTurn,
+  finishWorkTurnTelemetry,
   getWorkLiveTurn,
   getWorkPendingTerminalTurns,
   isEmptyLocalTerminalTurn,
   isWorkTurnEnded,
   markWorkLiveTurnCloudSynced,
   patchWorkLiveTurnMeta,
+  recordWorkTurnTtft,
   resetWorkStreamStore,
 } from "@/stores/community/work-stream"
 
@@ -636,6 +638,7 @@ export function handleWorkThreadUpdated(
     })
   }
   if (merged.status === "failed" && completedTurnId) {
+    finishWorkTurnTelemetry(completedTurnId, "failed", "cloud_ws")
     completeDesktopOnboardingSetupReply({
       channelId: thread.channelId,
       turnId: completedTurnId,
@@ -707,6 +710,7 @@ export function handleWorkStream(
       return
     }
   }
+  recordWorkTurnTtft(event.turnId, "cloud_ws")
   applyWorkStreamEvent(event)
 }
 
@@ -755,6 +759,7 @@ export function ensureWorkLifecycleHooksRegistered(): void {
             turnId: workTurn.turnId,
           })
         }
+        finishWorkTurnTelemetry(workTurn.turnId, workTurn.status, "cloud_ws")
         completeDesktopOnboardingSetupReply({
           channelId: payload.channelId,
           turnId: workTurn.turnId,

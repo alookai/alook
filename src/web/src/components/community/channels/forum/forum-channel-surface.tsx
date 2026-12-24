@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useEffect, type ReactNode } from "react"
-import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { canManageServer, FORUM_ARCHIVE_TAG, type CommunityRole as Role, type NotifLevel } from "@alook/shared"
@@ -123,7 +123,7 @@ export function ForumChannelSurface({
       content: post.content,
       attachments: post.attachments,
       mentionType: post.mentionType,
-    }).catch((error) => { cancelAnalyticsTimer("nav", timerToken); throw error })
+    }).catch((error) => { failAnalyticsTimer("nav", error, timerToken); throw error })
     post.assertActive?.()
     post.onCreated?.()
     onOpenPost(data.threadId)

@@ -497,4 +497,39 @@ describe("useDesktopTabs", () => {
       main.remove()
     }
   })
+
+  it("starts channel.switch nav timer with surface desktop_tab when selecting channel, DM, or work-thread tabs", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const startSpy = vi.spyOn(analytics, "startAnalyticsTimer")
+    try {
+      let seed = createInitialDesktopTabsState("nav-tabs", "/c/channels/s1/c1", 10)
+      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/dm-a", activate: false, now: 20 }).state
+      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/threads/wt-1", activate: false, now: 30 }).state
+      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/threads/new", activate: false, now: 40 }).state
+      persistDesktopTabsState(seed)
+
+      const dmTab = seed.tabs.find((t) => t.routeKey === "/c/me/dm-a")!
+      const workTab = seed.tabs.find((t) => t.routeKey === "/c/me/threads/wt-1")!
+      const draftTab = seed.tabs.find((t) => t.routeKey === "/c/me/threads/new")!
+
+      const { result } = renderHook(() => useDesktopTabs({
+        accountId: "nav-tabs", frameHref: "/c/channels/s1/c1", enabled: true, adapter: TEST_ADAPTER, onNavigate: vi.fn(),
+      }))
+
+      act(() => { result.current.selectTab(dmTab.id) })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "dm-a" })
+
+      act(() => { result.current.selectTab(workTab.id) })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "wt-1" })
+
+      act(() => { result.current.selectHome() })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c1" })
+
+      startSpy.mockClear()
+      act(() => { result.current.selectTab(draftTab.id) })
+      expect(startSpy).not.toHaveBeenCalled()
+    } finally {
+      startSpy.mockRestore()
+    }
+  })
 })

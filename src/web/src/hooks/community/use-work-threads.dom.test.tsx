@@ -1976,4 +1976,124 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
     })
     unmount()
   })
+
+  it("emits work.steer, work.stop, and work.turn TTFT/complete across cloud_ws and local_bridge", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const workEvents = await import("@/lib/community/ws/work-events")
+    analytics.resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    const readEvents = async () => {
+      analytics.flushAnalyticsEvents()
+      const events: Array<Record<string, unknown>> = []
+      for (const call of sendBeacon.mock.calls) {
+        if (call[0] !== "/api/analytics/events") continue
+        const body = call[1] as Blob
+        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
+      }
+      sendBeacon.mockClear()
+      return events
+    }
+
+    const thread = makeThread({ channelId: "ch_tel_wt", status: "idle", activeTurnId: null, machineId: null })
+    const h = createWorkThreadsHarness([thread])
+    const { result: sendHook, unmount: unmountSend } = renderHook(
+      () => useSendWorkTurn("u_owner"),
+      { wrapper: ({ children }) => withQueryClient(h.queryClient, children) },
+    )
+    const { result: stopHook, unmount: unmountStop } = renderHook(
+      () => useStopWorkThread("u_owner"),
+      { wrapper: ({ children }) => withQueryClient(h.queryClient, children) },
+    )
+    try {
+      // 1. Send turn (cloud_ws) -> message.send ok + work.turn ttft + work.turn failed
+      mocks.apiFetch.mockResolvedValueOnce({
+        mode: "send",
+        turnId: "turn_cloud_1",
+        thread: makeThread({ channelId: "ch_tel_wt", status: "running", activeTurnId: "turn_cloud_1" }),
+      })
+      await act(async () => {
+        await sendHook.current.mutateAsync({ channelId: "ch_tel_wt", content: "Run tests", mode: "send" })
+      })
+      act(() => {
+        workEvents.handleWorkStream(
+          {
+            type: "community:work.stream",
+            channelId: "ch_tel_wt",
+            turnId: "turn_cloud_1",
+            streamSeq: 0,
+            patch: { op: "text_delta", blockIndex: 0, text: "hi" },
+          },
+          { queryClient: h.queryClient },
+        )
+        handleWorkThreadUpdated(
+          {
+            type: "community:work_thread.updated",
+            channelId: "ch_tel_wt",
+            thread: makeThread({
+              channelId: "ch_tel_wt",
+              status: "failed",
+              activeTurnId: null,
+              lastError: "runtime crashed",
+              updatedAt: "2026-12-12T08:02:00.000Z",
+            }),
+          },
+          { queryClient: h.queryClient },
+        )
+      })
+
+      // 2. Steer turn -> work.steer ok + error
+      mocks.apiFetch.mockResolvedValueOnce({ mode: "steer", turnId: "turn_cloud_1", steerId: "ws_1" })
+      await act(async () => {
+        await sendHook.current.mutateAsync({ channelId: "ch_tel_wt", content: "Pivot", mode: "steer" })
+      })
+      mocks.apiFetch.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }))
+      await act(async () => {
+        await expect(
+          sendHook.current.mutateAsync({ channelId: "ch_tel_wt", content: "Late steer", mode: "steer" }),
+        ).rejects.toThrow("conflict")
+      })
+
+      // 3. Stop turn -> work.stop ok + error
+      mocks.apiFetch.mockResolvedValueOnce({ stopped: true, thread })
+      await act(async () => {
+        await stopHook.current.mutateAsync("ch_tel_wt")
+      })
+      mocks.apiFetch.mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
+      await act(async () => {
+        await expect(stopHook.current.mutateAsync("ch_tel_wt")).rejects.toMatchObject({ name: "AbortError" })
+      })
+
+      // 4. Local bridge turn stream TTFT + done
+      startOptimisticWorkLiveTurn("ch_tel_wt", "turn_loc_1", { sessionPhase: "starting", localPendingSync: true })
+      act(() => {
+        handleLocalWorkFrame(
+          { type: "work:stream", channelId: "ch_tel_wt", turnId: "turn_loc_1", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "ok" } },
+          { queryClient: h.queryClient },
+        )
+        handleLocalWorkFrame(
+          { type: "work:turn_done", channelId: "ch_tel_wt", turnId: "turn_loc_1", status: "completed", blocks: [{ kind: "text", text: "ok" }], finalText: "ok" },
+          { queryClient: h.queryClient },
+        )
+      })
+
+      const events = await readEvents()
+      expect(events.map((e) => [e.name, e.surface, e.target, e.outcome, e.errorCode])).toEqual([
+        ["message.send", "workbench", "", "ok", ""],
+        ["work.turn", "cloud_ws", "ttft", "ok", ""],
+        ["work.turn", "cloud_ws", "complete", "error", "turn_failed"],
+        ["work.steer", "workbench", "", "ok", ""],
+        ["work.steer", "workbench", "", "error", "http_409"],
+        ["work.stop", "workbench", "", "ok", ""],
+        ["work.stop", "workbench", "", "cancelled", "aborted"],
+        ["work.turn", "local_bridge", "ttft", "ok", ""],
+        ["work.turn", "local_bridge", "complete", "ok", ""],
+      ])
+    } finally {
+      unmountSend()
+      unmountStop()
+      analytics.resetAnalyticsFoundationForTests()
+    }
+  })
 })

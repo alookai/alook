@@ -59,8 +59,12 @@ vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   </aside>,
 }))
 vi.mock("@/components/community/work/work-threads-sidebar", () => ({
-  WorkThreadsSidebar: ({ activeChannelId }: { activeChannelId: string | null }) => (
-    <aside data-testid="work-threads-sidebar" data-active-thread={activeChannelId ?? ""} />
+  WorkThreadsSidebar: ({ activeChannelId, onSelectThread }: { activeChannelId: string | null; onSelectThread?: (id: string) => void }) => (
+    <aside data-testid="work-threads-sidebar" data-active-thread={activeChannelId ?? ""}>
+      <button type="button" data-testid="select-wt-2" onClick={() => onSelectThread?.("wt_2")} />
+      <button type="button" data-testid="select-wt-same" onClick={() => onSelectThread?.("wt_1")} />
+      <button type="button" data-testid="select-wt-draft" onClick={() => onSelectThread?.("new")} />
+    </aside>
   ),
 }))
 vi.mock("./community-me-routes-bundle", async () => ({
@@ -308,5 +312,25 @@ it("recovers a rejecting MeSidebar via Try again and via navigating away and bac
   } finally {
     vi.doUnmock("./community-me-routes-bundle")
     consoleError.mockRestore()
+  }
+})
+
+it("arms channel.switch (surface: workbench) when selecting a different concrete work thread in MeSidebar", async () => {
+  const analytics = await import("@/lib/analytics-foundation")
+  const { MeSidebar } = await import("./me-sidebar")
+  const startSpy = vi.spyOn(analytics, "startAnalyticsTimer")
+  try {
+    const view = render(<MeSidebar pathname="/c/me/threads/wt_1" routeCommitted />)
+    fireEvent.click(view.getByTestId("select-wt-2"))
+    expect(startSpy).toHaveBeenCalledExactlyOnceWith("nav", "channel.switch", { surface: "workbench", matchId: "wt_2" })
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/threads/wt_2")
+
+    startSpy.mockClear()
+    fireEvent.click(view.getByTestId("select-wt-same"))
+    fireEvent.click(view.getByTestId("select-wt-draft"))
+    expect(startSpy).not.toHaveBeenCalled()
+    view.unmount()
+  } finally {
+    startSpy.mockRestore()
   }
 })

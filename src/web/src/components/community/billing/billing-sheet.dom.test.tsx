@@ -352,6 +352,42 @@ it("emits paywall.hit and paywall.upgrade_click for bot limit dialog and respect
   resetAnalyticsFoundationForTests()
 })
 
+it("emits paywall.upgrade_click for CapacityUpgradeStrip and respects Privacy opt-out", async () => {
+  resetAnalyticsFoundationForTests()
+  document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+  try {
+    const onUpgrade = vi.fn()
+    const summary = { limit: 3, ownedCount: 3, isFounder: false, plan: { id: "free", displayName: "Free" } }
+    const ui = render(
+      <>
+        <CapacityUpgradeStrip kind="bot" summary={summary} onUpgrade={onUpgrade} testId="bot-strip" />
+        <CapacityUpgradeStrip kind="machine" summary={{ ...summary, limit: 1, ownedCount: 1 }} onUpgrade={onUpgrade} testId="machine-strip" />
+      </>,
+    )
+    const buttons = ui.getAllByRole("button", { name: "Upgrade plan" })
+    fireEvent.click(buttons[0]!)
+    fireEvent.click(buttons[1]!)
+    expect(onUpgrade).toHaveBeenCalledTimes(2)
+    flushAnalyticsEvents()
+    const batch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(batch.events.map((e) => [e.kind, e.name, e.surface, e.target])).toEqual([
+      ["interaction", "paywall.upgrade_click", "bot_limit", "capacity_strip"],
+      ["interaction", "paywall.upgrade_click", "machine_limit", "capacity_strip"],
+    ])
+
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    fireEvent.click(buttons[0]!)
+    flushAnalyticsEvents()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+  } finally {
+    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
+    resetAnalyticsFoundationForTests()
+  }
+})
+
 it("opens the /contact link via Tauri opener instead of raw target=_blank in native clients", async () => {
   const openUrl = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(window, "__TAURI__", {
