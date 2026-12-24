@@ -158,6 +158,7 @@ internal object WebviewRecovery {
             currentUrl = currentUrl,
             recoveryAttempt = currentConsecutiveCrashes(),
         )
+        AlookCrashTelemetry.flushRustQueues()
         val activity = view.context as? MainActivity
         if (activity != null) {
             activity.handleWebViewRenderProcessGone(view)

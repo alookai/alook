@@ -90,6 +90,7 @@ export interface WsControlChannelOpts {
   verifyMachineIdentity?: () => Promise<MachineIdentityVerificationResult>;
   /** Called on explicit `AUTH_REJECTED` frame or confirmed `verifyMachineIdentity()` 401. */
   onAuthRejected?: (info?: AuthRejectedInfo) => void;
+  onTelemetry?: (event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" }) => void;
   now?: () => number;
   /** Defaults to `createLogger({ header: "@alook/daemon:ws" })`. */
   logger?: Logger;
@@ -176,6 +177,7 @@ export class WsControlChannel implements HostControlChannel {
   private resyncHooks: Array<() => void> = [];
   private ws: WebSocketLike | null = null;
   private attempt = 0;
+  private disconnectedAtMs: number | null = null;
   private consecutiveAuth401s = 0;
   private identityVerifyInFlight: Promise<void> | null = null;
   private identityVerifyEpoch = 0;
@@ -629,6 +631,11 @@ export class WsControlChannel implements HostControlChannel {
       this.consecutiveAuth401s = 0;
       this.identityVerifyEpoch += 1;
       this.statusValue = "open";
+      if (this.attempt > 0) {
+        const durationMs = this.disconnectedAtMs !== null ? Math.max(0, this.now() - this.disconnectedAtMs) : 0;
+        this.disconnectedAtMs = null;
+        try { this.opts.onTelemetry?.({ kind: "reconnect", attempt: this.attempt, durationMs }); } catch {}
+      }
       this.log.info("control channel open", { attempt: this.attempt });
       this.startHeartbeat(ws);
       this.resyncOnConnect(ws);
@@ -880,6 +887,7 @@ export class WsControlChannel implements HostControlChannel {
       this.statusValue = "closed";
       return;
     }
+    if (this.disconnectedAtMs === null) this.disconnectedAtMs = this.now();
     this.scheduleReconnect();
   }
 
@@ -919,7 +927,7 @@ export class WsControlChannel implements HostControlChannel {
     this.pingTimer = setInterval(() => {
       if (!this.ownsSocket(socket)) return;
       if (this.now() > this.pongDeadline) {
-
+        try { this.opts.onTelemetry?.({ kind: "pong_timeout" }); } catch {}
         this.log.warn("heartbeat pong timeout — forcing reconnect");
         if (socket.terminate) socket.terminate();
         else socket.close();

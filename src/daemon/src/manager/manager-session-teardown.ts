@@ -46,6 +46,7 @@ export function createSessionLifecycleHandlers(
     host.log.warn("spawn failed", { agentId, runtime: driverId, reason });
     if (host.activeSpawnState.get(agentId) !== state) return;
     host.opts.onRuntimeSpawnFailed?.(driverId, reason);
+    try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_turn", surface: driverId, target: "spawn", outcome: options?.scope === "handshake_timeout" ? "timeout" : "error", errorCode: reason, durationMs: Math.max(0, host.now() - state.spawnStartedAtMs) }); } catch {}
     host.emitErrorAudit(
       agentId,
       options?.scope ?? "spawn",
@@ -86,6 +87,9 @@ export function createSessionLifecycleHandlers(
         const detail = exitSignal ? `signal ${exitSignal}` : `code ${exitCode}`;
         host.emitErrorAudit(agentId, "exit", "abnormal_exit", `Session ended unexpectedly (${detail})`);
       }
+    }
+    if (!host.shuttingDown && state.terminationSemantics === "killed_stalled") {
+      try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_turn", surface: driverId, target: "bot_turn", outcome: "timeout", errorCode: "killed_stalled", durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0 }); } catch {}
     }
     const isAbnormalExit = !host.shuttingDown && !state.superseded
       && state.terminationSemantics !== "owner_request"

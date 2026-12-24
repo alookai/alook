@@ -57,6 +57,7 @@ function annotatePluginError(pipeline: Pipeline, error: unknown): never {
 
 export interface PiiStoreOptions {
   getActiveBotIds?: () => readonly string[] | undefined;
+  onTelemetry?: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
 }
 
 export class PiiStore {
@@ -259,6 +260,7 @@ export class PiiStore {
     try {
       evaluations = await this.runner.evaluateBatchWithResult(plugins, texts, options);
     } catch (error) {
+      this.reportTelemetryError(error);
       annotatePluginError(pipeline, error);
     }
     const pluginById = new Map(pipeline.plugins.map((plugin) => [plugin.id, plugin]));
@@ -270,7 +272,17 @@ export class PiiStore {
         triggeredById.set(plugin.id, { id: plugin.id, name: plugin.name });
       }
     }
+    if (triggeredById.size > 0) this.options?.onTelemetry?.({ outcome: "blocked" });
     return { texts: [...texts], triggeredFilters: [...triggeredById.values()] };
+  }
+
+  private reportTelemetryError(error: unknown): void {
+    if (!(error instanceof PiiError)) return;
+    if (error.code === "PII_PLUGIN_TIMEOUT") {
+      this.options?.onTelemetry?.({ outcome: "timeout", code: error.code });
+    } else if (error.code === "PII_PLUGIN_FAILED" || error.code === "PII_INVALID_RESULT") {
+      this.options?.onTelemetry?.({ outcome: "error", code: error.code });
+    }
   }
 
   private async filterPipelineWithResult(pipeline: Pipeline, text: string) {
@@ -278,6 +290,7 @@ export class PiiStore {
     try {
       result = await this.runner.evaluateWithResult(this.compiledPlugins(pipeline), text);
     } catch (error) {
+      this.reportTelemetryError(error);
       annotatePluginError(pipeline, error);
     }
     const pluginById = new Map(pipeline.plugins.map((plugin) => [plugin.id, plugin]));
@@ -287,6 +300,7 @@ export class PiiStore {
         const plugin = pluginById.get(trigger.pluginId)!;
         return { id: plugin.id, name: plugin.name };
       });
+    if (triggeredFilters.length > 0) this.options?.onTelemetry?.({ outcome: "blocked" });
     return { text, triggeredFilters };
   }
 

@@ -14,11 +14,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal object AlookCrashTelemetry {
     internal const val TELEMETRY_ENDPOINT = "https://alook.ai/api/client-errors"
+    internal const val ANALYTICS_ENDPOINT = "https://alook.ai/api/analytics/events"
     internal const val PRODUCTION_APPLICATION_ID = "ai.alook.android"
     internal const val NATIVE_CLIENT_HEADER = "X-Alook-Client"
     internal const val NATIVE_CLIENT_VALUE = "native"
     internal const val PENDING_JVM_CRASH_FILENAME = "pending-crash.json"
     internal const val PENDING_RUST_CRASH_FILENAME = "pending-rust-crash.json"
+    internal const val PENDING_RUST_NONFATAL_FILENAME = "pending-rust-nonfatal.jsonl"
+    internal const val PENDING_RUST_ANALYTICS_FILENAME = "pending-rust-analytics.jsonl"
 
     internal const val MAX_STACK_FRAMES = 8
     internal const val MAX_FRAME_CHARS = 160
@@ -130,8 +133,20 @@ internal object AlookCrashTelemetry {
                     nowEpochSecs = currentEpochSecs(),
                     poster = { batchJson -> postBatch(batchJson, version, androidRelease) },
                 )
+                flushRustQueuesInDir(
+                    dir = filesDirectory,
+                    poster = { endpoint, batchJson -> postBatch(batchJson, version, androidRelease, endpoint) },
+                )
             }
         }
+    }
+
+    fun flushRustQueues() {
+        val dir = if (enabled) crashDir else null
+        if (dir == null) return
+        val version = appVersion
+        val release = androidRelease
+        uploaderExecutor.execute { runCatching { flushRustQueuesInDir(dir) { ep, batch -> postBatch(batch, version, release, ep) } } }
     }
 
     fun reportRenderProcessGone(
@@ -730,12 +745,31 @@ internal object AlookCrashTelemetry {
         }
     }
 
-    private fun postBatch(batchJson: String, version: String, release: String?): Int? {
+    internal fun flushRustQueuesInDir(dir: File, poster: (endpoint: String, batchJson: String) -> Int?) {
+        flushRustJsonlFile(File(dir, PENDING_RUST_NONFATAL_FILENAME), TELEMETRY_ENDPOINT, poster)
+        flushRustJsonlFile(File(dir, PENDING_RUST_ANALYTICS_FILENAME), ANALYTICS_ENDPOINT, poster)
+    }
+
+    private fun flushRustJsonlFile(file: File, endpoint: String, poster: (String, String) -> Int?) {
+        if (!file.exists()) return
+        if (!file.isFile || file.length() > MAX_PENDING_READ_BYTES) { runCatching { file.delete() }; return }
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        runCatching { file.delete() }
+        val lines = raw.orEmpty().lineSequence().map { it.trim() }.filter { it.startsWith('{') && it.endsWith('}') }.take(SESSION_MAX_NON_FATAL_EVENTS).toList()
+        if (lines.isNotEmpty()) runCatching { poster(endpoint, "{\"events\":[${lines.joinToString(",")}]}") }
+    }
+
+    private fun postBatch(
+        batchJson: String,
+        version: String,
+        release: String?,
+        endpoint: String = TELEMETRY_ENDPOINT,
+    ): Int? {
         val payloadBytes = batchJson.toByteArray(Charsets.UTF_8)
         if (payloadBytes.size > MAX_PENDING_READ_BYTES) return 413
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(TELEMETRY_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = HTTP_CONNECT_TIMEOUT_MS
                 readTimeout = HTTP_READ_TIMEOUT_MS

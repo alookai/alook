@@ -15,6 +15,7 @@ import type {
   UpstreamFetchResponse,
 } from "./proxy-attachment-transport.js";
 import type { PullSendAlignmentGuardOptions } from "./pull-send-alignment-guard.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { resolveProxyCapability } from "./route-policy.js";
 
 export type CapabilityResolver = (method: string, pathname: string) => Capability | undefined;
@@ -73,6 +74,7 @@ export interface CredentialProxyOptions {
   imConnectorManager?: ImConnectorManager;
   emailRateLimit?: EmailRateLimitOptions;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
 }
 
 export interface RunningProxy {

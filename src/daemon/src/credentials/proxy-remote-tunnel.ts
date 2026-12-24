@@ -20,6 +20,7 @@ import {
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { RemoteBlobDownloadSpec, RemoteBlobUploadSpec, RemoteTransferTicket } from "./remote-transfer.js";
 
 export type RemoteComputerTunnelRequest =
@@ -71,6 +72,7 @@ export function createRemoteTunnelClient(deps: {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   timeoutMs?: number;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
 }): RemoteTunnelClient {
   const peerCache = new Map<string, CachedPeerInfo>();
   const peerKeyPinStore = deps.peerKeyPinStore ?? new PeerKeyPinStore();
@@ -172,6 +174,16 @@ export function createRemoteTunnelClient(deps: {
     };
   };
 
+  const reportableClientCodes = new Set([E2EE_KEY_PIN_MISMATCH_CODE, E2EE_UPGRADE_REQUIRED_CODE, "E2EE_STALE_ENVELOPE", "RPC_TIMEOUT", "TUNNEL_TIMEOUT"]);
+  const reportClientTunnelError = (result: { status: number; body: unknown }, startedAt: number) => {
+    const code = result.body && typeof result.body === "object" && typeof (result.body as { code?: unknown }).code === "string" ? (result.body as { code: string }).code : undefined;
+    if (code && reportableClientCodes.has(code)) {
+      const normalized = code === "RPC_TIMEOUT" ? "tunnel_timeout" : code.toLowerCase();
+      try { deps.onOpTelemetry?.({ kind: "operation", name: "daemon.tunnel", surface: "e2ee_client", target: "rpc", outcome: normalized === "tunnel_timeout" ? "timeout" : "error", errorCode: normalized, durationMs: Math.max(0, Date.now() - startedAt) }); } catch {}
+    }
+    return result;
+  };
+
   return {
     async requestTransferTicket(targetMachineId, reg) {
       if (!deps.selfMachineId || !deps.e2eeKey) {
@@ -227,9 +239,10 @@ export function createRemoteTunnelClient(deps: {
       if (!deps.selfMachineId || !deps.e2eeKey) {
         return tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
       }
+      const startedAt = Date.now();
       try {
         const resolved = await resolvePeerInfo(targetMachineId, reg);
-        if (!resolved.ok) return { status: resolved.status, body: resolved.body };
+        if (!resolved.ok) return reportClientTunnelError({ status: resolved.status, body: resolved.body }, startedAt);
         if (
           isSamePhysicalHost(
             { hostFingerprint: deps.selfHostFingerprint },
@@ -264,20 +277,23 @@ export function createRemoteTunnelClient(deps: {
           return tunnelErr(502, "invalid_upstream_response", "remote tunnel returned non-JSON response");
         }
         if (up.status === 426 && wire.code === E2EE_UPGRADE_REQUIRED_CODE) {
-          return tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR);
+          return reportClientTunnelError(tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR), startedAt);
         }
         if (up.status === 409 && wire.code === "E2EE_KEY_MISMATCH") {
           return tunnelErr(409, "E2EE_KEY_MISMATCH", keyMismatchMsg(reg));
         }
         if (up.status === 403 && wire.code === E2EE_KEY_PIN_MISMATCH_CODE) {
-          return tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg));
+          return reportClientTunnelError(tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg)), startedAt);
         }
         if (up.status !== 200 || !wire.envelope) {
-          return tunnelErr(
-            up.status || 502,
-            wire.code ?? "rpc_failed",
-            wire.error ?? "remote tunnel failed",
-            typeof wire.hint === "string" && wire.hint ? wire.hint : undefined,
+          return reportClientTunnelError(
+            tunnelErr(
+              up.status || 502,
+              wire.code ?? "rpc_failed",
+              wire.error ?? "remote tunnel failed",
+              typeof wire.hint === "string" && wire.hint ? wire.hint : undefined,
+            ),
+            startedAt,
           );
         }
         let decrypted: { status: number; body: unknown };
@@ -285,10 +301,10 @@ export function createRemoteTunnelClient(deps: {
           decrypted = openTunnelRes<{ status: number; body: unknown }>(resKey, aadCtx, wire.envelope);
         } catch (err) {
           if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
-            return tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR);
+            return reportClientTunnelError(tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR), startedAt);
           }
           if (err instanceof E2eeEnvelopeError && err.code === "E2EE_STALE_ENVELOPE") {
-            return tunnelErr(409, "E2EE_STALE_ENVELOPE", err.message);
+            return reportClientTunnelError(tunnelErr(409, "E2EE_STALE_ENVELOPE", err.message), startedAt);
           }
           throw err;
         }
@@ -307,7 +323,7 @@ export function createRemoteTunnelClient(deps: {
         peerCache.set(`${pinAgentId}\0${targetMachineId}`, resolved.peer);
         return { status: decrypted.status, body: decrypted.body };
       } catch (err) {
-        return classifyRpcError(err, "remote tunnel");
+        return reportClientTunnelError(classifyRpcError(err, "remote tunnel"), startedAt);
       }
     },
   };

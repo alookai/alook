@@ -639,10 +639,13 @@ pub(crate) async fn push_wakes_for_target(
         token.as_deref(),
         target.expected_owner.as_deref(),
     );
+    let started = std::time::Instant::now();
     let Some(response) = send_ipc_http(&target.endpoint, request, timeout, auth_guard).await else {
+        crate::native_telemetry::report_analytics_event("operation", "native.local_bridge", "wake", "ipc", "error", Some("undelivered"), Some(started.elapsed().as_millis() as u64));
         return LocalBridgePushResult::undelivered();
     };
     if response.status != 200 {
+        crate::native_telemetry::report_analytics_event("operation", "native.local_bridge", "wake", "ipc", "error", Some("undelivered"), Some(started.elapsed().as_millis() as u64));
         return LocalBridgePushResult::undelivered();
     }
     let Ok(parsed) = serde_json::from_slice::<WakeResponse>(&response.body) else {

@@ -28,9 +28,11 @@ import type { WsControlChannel } from "../server/ws-control-channel.js";
 import {
   ActiveRuntimeTracker,
   DailyTokenUsageStore,
+  OpTelemetryBuffer,
   WorkThreadDailyUsageStore,
   fingerprintWorkThreadUsageWindow,
   parentRuntimeWorkerKey,
+  type DaemonOpEvent,
 } from "../telemetry/index.js";
 import type { WorkThreadRuntimeAttribution, WorkThreadTokenUsageEvent } from "../work-threads/turn-telemetry.js";
 import type { CreateDaemonOptions } from "./daemon-types.js";
@@ -82,6 +84,11 @@ export interface DaemonTelemetryController {
   observeWorkThreadActivity: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   reportWorkThreadUsage: () => void;
   resetWorkThreadUsageSync: () => void;
+  recordOpTelemetry: (event: DaemonOpEvent) => void;
+  incrementOpCounter: (key: string, base: Omit<DaemonOpEvent, "value">, delta?: number) => void;
+  flushOpTelemetry: () => boolean;
+  startOpTelemetryTimer: () => void;
+  stopOpTelemetryTimer: () => void;
   handleProviderQuota: (info: {
     agentId: string;
     backendId: BuiltinBackendId;
@@ -144,6 +151,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       : undefined,
   );
   const activeWorkThreads = new Set<string>();
+  const opTelemetry = new OpTelemetryBuffer();
+  let lastWakeCounters = { localWin: 0, wsWin: 0, localErr: 0 };
+  let opTelemetryTimer: ReturnType<typeof setInterval> | null = null;
   let lastSentWorkThreadUsageFingerprint: string | null = null;
   let workThreadUsageDirty = false;
   let workThreadUsageSyncGen = 0;
@@ -263,6 +273,27 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
   });
 
+  const collectWakeCounterDeltas = (): void => {
+    const c = deps.getChannel()?.getLocalWakeCounters?.();
+    if (!c) return;
+    const deltas = [
+      ["local_win", c.localWin - lastWakeCounters.localWin, "ok", undefined],
+      ["ws_win", c.wsWin - lastWakeCounters.wsWin, "ok", undefined],
+      ["local_err", c.localErr - lastWakeCounters.localErr, "error", "local_err"],
+    ] as const;
+    lastWakeCounters = { localWin: c.localWin, wsWin: c.wsWin, localErr: c.localErr };
+    for (const [target, delta, outcome, errorCode] of deltas) {
+      if (delta > 0) opTelemetry.increment(`wake:${target}`, { kind: "operation", name: "daemon.local_wake", surface: "wake_ingress", target, outcome, ...(errorCode ? { errorCode } : {}) }, delta);
+    }
+  };
+  const flushOpTelemetry = (): boolean => {
+    const channel = !deps.isStopping() ? deps.getChannel() : null;
+    if (!channel?.reportMachineTelemetry || channel.status !== "open") return false;
+    collectWakeCounterDeltas();
+    const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : [];
+    return analyticsEvents.length > 0 ? channel.reportMachineTelemetry({ analyticsEvents }) : false;
+  };
+
   const reportWorkThreadUsage = (): void => {
     if (deps.isStopping() || !workThreadDailyUsage.hasAnyUsage()) return;
     workThreadUsageReportTail = workThreadUsageReportTail
@@ -278,10 +309,13 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           workThreadUsageDirty = false;
           return;
         }
+        collectWakeCounterDeltas();
+        const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : undefined;
         const sent = channel.reportMachineTelemetry({
           usageTimeZone: window.usageTimeZone,
           usageDay: window.usageDay,
           workThreadUsage: window.snapshots,
+          ...(analyticsEvents && analyticsEvents.length > 0 ? { analyticsEvents } : {}),
         });
         if (sent && workThreadUsageSyncGen === capturedGen) {
           lastSentWorkThreadUsageFingerprint = fingerprint;
@@ -725,6 +759,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         workThreadUsageDirty = true;
       }
     },
+    recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
+    incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },
+    flushOpTelemetry,
+    startOpTelemetryTimer: () => { if (!opTelemetryTimer) { opTelemetryTimer = setInterval(flushOpTelemetry, 60_000); opTelemetryTimer.unref?.(); } },
+    stopOpTelemetryTimer: () => { if (opTelemetryTimer) { clearInterval(opTelemetryTimer); opTelemetryTimer = null; } },
     handleProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       if (!isProviderQuotaBackend(backendId)) return;
       const tagged = deps.accountCoordinator?.tagObservation(backendId, quota, accountId) ?? quota;

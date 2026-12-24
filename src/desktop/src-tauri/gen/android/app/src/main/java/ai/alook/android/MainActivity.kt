@@ -84,6 +84,7 @@ class MainActivity : TauriActivity() {
             StartupLog.handoffBegin()
             provider.remove()
             StartupLog.handoffReturned()
+            AlookCrashTelemetry.flushRustQueues()
         }
 
         val rootView: View = findViewById(android.R.id.content)
@@ -159,6 +160,11 @@ class MainActivity : TauriActivity() {
     override fun onPause() {
         StartupLog.foregroundChanged(false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        AlookCrashTelemetry.flushRustQueues()
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

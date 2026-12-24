@@ -1,0 +1,57 @@
+import { ANALYTICS_MAX_BATCH_EVENTS, ANALYTICS_MAX_DURATION_MS, ANALYTICS_PUBLIC_MAX_VALUE, isValidAnalyticsSlug, type AnalyticsEventInput, type AnalyticsEventOutcome } from "@alook/shared/analytics";
+
+export interface DaemonOpEvent {
+  kind: "operation" | "lifecycle";
+  name: string;
+  surface?: string;
+  target?: string;
+  outcome?: AnalyticsEventOutcome;
+  errorCode?: string;
+  durationMs?: number;
+  value?: number;
+}
+
+export function sanitizeAnalyticsSlug(raw: string | undefined): string | undefined {
+  const cleaned = raw?.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48);
+  return cleaned && isValidAnalyticsSlug(cleaned) ? cleaned : undefined;
+}
+
+function toInput(ev: DaemonOpEvent, valOverride?: number): AnalyticsEventInput {
+  const surface = sanitizeAnalyticsSlug(ev.surface), target = sanitizeAnalyticsSlug(ev.target), errorCode = sanitizeAnalyticsSlug(ev.errorCode);
+  const durationMs = typeof ev.durationMs === "number" && Number.isFinite(ev.durationMs) && ev.durationMs > 0 ? Math.min(Math.round(ev.durationMs), ANALYTICS_MAX_DURATION_MS) : undefined;
+  const rawVal = valOverride ?? ev.value;
+  const value = typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal > 0 ? Math.min(Math.round(rawVal), ANALYTICS_PUBLIC_MAX_VALUE) : undefined;
+  return { kind: ev.kind, name: ev.name, ...(surface ? { surface } : {}), ...(target ? { target } : {}), ...(ev.outcome ? { outcome: ev.outcome } : {}), ...(errorCode ? { errorCode } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(value !== undefined ? { value } : {}) };
+}
+
+export class OpTelemetryBuffer {
+  private readonly events: AnalyticsEventInput[] = [];
+  private readonly counters = new Map<string, { base: Omit<DaemonOpEvent, "value">; count: number }>();
+  constructor(private readonly maxItems = ANALYTICS_MAX_BATCH_EVENTS) {}
+  record(ev: DaemonOpEvent): void {
+    try {
+      if (ev.kind !== "operation" && ev.kind !== "lifecycle") return;
+      if (this.events.length >= this.maxItems) this.events.shift();
+      this.events.push(toInput(ev));
+    } catch {}
+  }
+  increment(key: string, base: Omit<DaemonOpEvent, "value">, delta = 1): void {
+    try {
+      if (!Number.isFinite(delta) || delta <= 0 || (base.kind !== "operation" && base.kind !== "lifecycle")) return;
+      const existing = this.counters.get(key);
+      if (existing) existing.count = Math.min(existing.count + Math.round(delta), ANALYTICS_PUBLIC_MAX_VALUE);
+      else if (this.counters.size < this.maxItems) this.counters.set(key, { base, count: Math.min(Math.round(delta), ANALYTICS_PUBLIC_MAX_VALUE) });
+    } catch {}
+  }
+  hasPending(): boolean { return this.counters.size > 0 || this.events.length > 0; }
+  drain(limit = this.maxItems): AnalyticsEventInput[] {
+    const out: AnalyticsEventInput[] = [];
+    for (const [key, entry] of this.counters) {
+      if (out.length >= limit) break;
+      this.counters.delete(key);
+      if (entry.count > 0) out.push(toInput(entry.base, entry.count));
+    }
+    if (out.length < limit && this.events.length > 0) out.push(...this.events.splice(0, limit - out.length));
+    return out;
+  }
+}

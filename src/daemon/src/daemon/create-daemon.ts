@@ -251,6 +251,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let botSyncRef: DaemonBotSyncController | null = null;
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
     getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
+    onTelemetry: ({ outcome, code }) => {
+      if (outcome === "blocked") {
+        telemetry.incrementOpCounter("pii:blocked", { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok" });
+      } else {
+        const key = `pii:${outcome}:${code ?? "err"}`;
+        telemetry.incrementOpCounter(key, { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome, errorCode: code });
+      }
+    },
   });
   const imConnectorManager = createDaemonImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
@@ -541,6 +549,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       },
       computerController,
       emitBotAuditEvent,
+      onOpTelemetry: telemetry.recordOpTelemetry,
     }),
   );
   localClones.setProxyUrl(proxy.url);
@@ -588,6 +597,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
     },
     onAuthRejected: opts.onAuthRejected,
+    onTelemetry: (ev) => {
+      if (ev.kind === "reconnect") {
+        telemetry.recordOpTelemetry({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: ev.durationMs, value: ev.attempt });
+      } else {
+        telemetry.recordOpTelemetry({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" });
+      }
+    },
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     logger: log.child("ws"),
@@ -711,6 +727,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       telemetry.observeWorkThreadActivity(channelId, active, attribution);
     },
     onTokenUsage: telemetry.recordWorkThreadTokenUsage,
+    onOpTelemetry: telemetry.recordOpTelemetry,
     onRuntimeError: (info) => {
       if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
     },
@@ -778,6 +795,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   telemetry.startQuotaRefreshTimer();
+  telemetry.startOpTelemetryTimer();
 
   channel.connect();
   await router.start();
@@ -805,6 +823,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopping = true;
       stopAbort.abort();
       telemetry.stopQuotaRefreshTimer();
+      telemetry.stopOpTelemetryTimer();
       const failures: unknown[] = [];
       try {
         recovery.snapshotInterruptedTurnsForShutdown(manager);

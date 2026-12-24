@@ -306,4 +306,33 @@ class AlookCrashTelemetryTest {
         assertNotNull(bytes)
         assertTrue("serialized size ${bytes!!.size} exceeded 4 KiB", bytes.size <= AlookCrashTelemetry.MAX_PENDING_WRITE_BYTES)
     }
+
+    @Test
+    fun flushesRustNonFatalAndAnalyticsJsonlQueuesToMatchingEndpoints() {
+        val dir = createTempDirectory("alook-rust-queues").toFile()
+        try {
+            val nonFatal = File(dir, AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME)
+            val analytics = File(dir, AlookCrashTelemetry.PENDING_RUST_ANALYTICS_FILENAME)
+            nonFatal.writeText("{\"kind\":\"webview_terminated\",\"code\":\"oom\"}\nnot-json\n{\"kind\":\"native_boot_failed\",\"code\":\"boot\"}\n")
+            analytics.writeText("{\"kind\":\"lifecycle\",\"name\":\"native.startup\",\"outcome\":\"ok\"}\n")
+
+            val posted = mutableListOf<Pair<String, String>>()
+            AlookCrashTelemetry.flushRustQueuesInDir(dir) { endpoint, batchJson ->
+                posted.add(endpoint to batchJson)
+                204
+            }
+
+            assertEquals(2, posted.size)
+            assertEquals(AlookCrashTelemetry.TELEMETRY_ENDPOINT, posted[0].first)
+            assertTrue(posted[0].second.contains("\"webview_terminated\""))
+            assertTrue(posted[0].second.contains("\"native_boot_failed\""))
+            assertFalse(posted[0].second.contains("not-json"))
+            assertEquals(AlookCrashTelemetry.ANALYTICS_ENDPOINT, posted[1].first)
+            assertTrue(posted[1].second.contains("\"native.startup\""))
+            assertFalse(nonFatal.exists())
+            assertFalse(analytics.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

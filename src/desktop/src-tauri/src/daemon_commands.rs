@@ -1170,22 +1170,46 @@ pub(crate) fn daemon_pair_stdin_args(
 }
 
 #[cfg(desktop)]
+fn report_daemon_capability_telemetry(cap: &DaemonRuntimeCapability, started: Instant, env_failed: bool) {
+    let code = (!cap.available).then_some(if env_failed { "env_probe_failed" } else if cap.node_version.is_none() { "node_missing" } else { "runtime_unsupported" });
+    crate::native_telemetry::report_analytics_event("operation", "native.daemon_setup", "capability_probe", if cap.available { "node_ok" } else { "node_missing" }, if cap.available { "ok" } else { "error" }, code, Some(started.elapsed().as_millis() as u64));
+}
+
+#[cfg(desktop)]
+fn classify_daemon_pair_telemetry(result: &Result<CommandResult, String>) -> (&'static str, Option<&str>) {
+    match result {
+        Ok(cmd) if cmd.success => ("ok", None),
+        Ok(cmd) if cmd.status == "cancelled" => ("cancelled", None),
+        Ok(cmd) => { let c = cmd.failure_stage.as_deref().unwrap_or("pair_failed"); (if c.contains("timeout") { "timeout" } else { "error" }, Some(c)) }
+        Err(err) if err.to_ascii_lowercase().contains("timed out") => ("timeout", Some("pair_timeout")),
+        Err(_) => ("error", Some("pair_failed")),
+    }
+}
+
+#[cfg(desktop)]
+fn report_daemon_pair_telemetry(result: &Result<CommandResult, String>, started: Instant) {
+    let (outcome, code) = classify_daemon_pair_telemetry(result);
+    crate::native_telemetry::report_analytics_event("operation", "native.daemon_setup", "pair", "pair", outcome, code, Some(started.elapsed().as_millis() as u64));
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn daemon_runtime_capability(
     window: tauri::WebviewWindow,
 ) -> Result<DaemonRuntimeCapability, String> {
     crate::native_command_guard::guard(&window)?;
+    let started = Instant::now();
     if !crate::app_origin::is_dev_mode() {
-        return Ok(crate::daemon_coordinator::resolve_daemon_runtime_capability().await);
+        let capability = crate::daemon_coordinator::resolve_daemon_runtime_capability().await;
+        report_daemon_capability_telemetry(&capability, started, false);
+        return Ok(capability);
     }
     let environment = match resolve_environment().await {
         Ok(environment) => environment,
         Err(reason) => {
-            return Ok(DaemonRuntimeCapability {
-                available: false,
-                reason: Some(reason),
-                node_version: None,
-            })
+            let capability = DaemonRuntimeCapability { available: false, reason: Some(reason), node_version: None };
+            report_daemon_capability_telemetry(&capability, started, true);
+            return Ok(capability);
         }
     };
     let package_manager = daemon_config().command;
@@ -1193,11 +1217,9 @@ pub async fn daemon_runtime_capability(
         probe_runtime_command("node", environment.clone()),
         probe_runtime_command(package_manager, environment),
     );
-    Ok(evaluate_runtime_capability_for(
-        node,
-        manager,
-        package_manager,
-    ))
+    let capability = evaluate_runtime_capability_for(node, manager, package_manager);
+    report_daemon_capability_telemetry(&capability, started, false);
+    Ok(capability)
 }
 
 #[cfg(desktop)]
@@ -1210,7 +1232,9 @@ pub async fn daemon_pair(
     auth_generation: Option<u64>,
     coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
 ) -> Result<CommandResult, String> {
-    use zeroize::{Zeroize, Zeroizing};
+    let started = Instant::now();
+    let result = async {
+        use zeroize::{Zeroize, Zeroizing};
 
     let machine_key = Zeroizing::new(machine_key);
     crate::native_command_guard::guard(&window)?;
@@ -1332,11 +1356,24 @@ pub async fn daemon_pair(
             true,
         ))
     }
+    }.await;
+    report_daemon_pair_telemetry(&result, started);
+    result
 }
 
 #[cfg(all(test, desktop))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_daemon_pair_telemetry_outcomes() {
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::started("ok", None, None))), ("ok", None));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::cancelled("cancelled"))), ("cancelled", None));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("startup_timeout".into()), false))), ("timeout", Some("startup_timeout")));
+        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("runtime_launch".into()), true))), ("error", Some("runtime_launch")));
+        assert_eq!(classify_daemon_pair_telemetry(&Err("command timed out".into())), ("timeout", Some("pair_timeout")));
+        assert_eq!(classify_daemon_pair_telemetry(&Err("boom".into())), ("error", Some("pair_failed")));
+    }
 
     #[test]
     fn runtime_capability_enforces_minimum_node_and_pnpm_versions() {

@@ -2,6 +2,7 @@
 #import <MetricKit/MetricKit.h>
 
 static NSString * const kAlookTelemetryEndpoint = @"https://alook.ai/api/client-errors";
+static NSString * const kAlookAnalyticsEndpoint = @"https://alook.ai/api/analytics/events";
 static NSString * const kAlookProductionBundleId = @"ai.alook.ios";
 static NSString * const kAlookNativeClientHeader = @"X-Alook-Client";
 static NSString * const kAlookNativeClientValue = @"native";
@@ -343,6 +344,14 @@ static NSData * _Nullable alookEncodeBoundedBatch(NSArray<NSDictionary *> *event
 }
 
 + (void)submitEventJson:(NSString *)eventJson {
+    [self submitJson:eventJson toEndpoint:kAlookTelemetryEndpoint];
+}
+
++ (void)submitAnalyticsJson:(NSString *)eventJson {
+    [self submitJson:eventJson toEndpoint:kAlookAnalyticsEndpoint];
+}
+
++ (void)submitJson:(NSString *)eventJson toEndpoint:(NSString *)endpoint {
     if (!alookTelemetryEnabled() || eventJson.length == 0) {
         return;
     }
@@ -362,7 +371,7 @@ static NSData * _Nullable alookEncodeBoundedBatch(NSArray<NSDictionary *> *event
     if (batchData == nil) {
         return;
     }
-    [[self sharedInstance] postBatchData:batchData appVersion:appVersion completion:nil];
+    [[self sharedInstance] postBatchData:batchData endpoint:endpoint appVersion:appVersion completion:nil];
 }
 
 + (void)flushPendingCrashAtPath:(NSString *)filePath {
@@ -567,13 +576,20 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response
 - (void)postBatchData:(NSData *)batchData
            appVersion:(NSString *)appVersion
            completion:(void (^ _Nullable)(NSInteger statusCode))completion {
+    [self postBatchData:batchData endpoint:kAlookTelemetryEndpoint appVersion:appVersion completion:completion];
+}
+
+- (void)postBatchData:(NSData *)batchData
+             endpoint:(NSString *)endpoint
+           appVersion:(NSString *)appVersion
+           completion:(void (^ _Nullable)(NSInteger statusCode))completion {
     if (!alookTelemetryEnabled() || batchData.length == 0) {
         if (completion != nil) {
             completion(0);
         }
         return;
     }
-    NSURL *url = [NSURL URLWithString:kAlookTelemetryEndpoint];
+    NSURL *url = [NSURL URLWithString:endpoint];
     if (url == nil) {
         if (completion != nil) {
             completion(0);

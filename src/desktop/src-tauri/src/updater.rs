@@ -443,6 +443,10 @@ pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
     true
 }
 
+fn report_update(surface: &str, target: &str, outcome: &str, error_code: Option<&str>, started: Instant) {
+    crate::native_telemetry::report_analytics_event("lifecycle", "native.update", surface, target, outcome, error_code, Some(started.elapsed().as_millis() as u64));
+}
+
 pub async fn install_update(handle: &AppHandle) {
     let Some(update_guard) = UpdateInProgressGuard::acquire(&UPDATE_IN_PROGRESS) else {
         show_update_in_progress(handle);
@@ -450,6 +454,7 @@ pub async fn install_update(handle: &AppHandle) {
     };
 
     set_update_menu("Checking for Updates…", false);
+    let check_started = Instant::now();
     let updater = match handle
         .updater_builder()
         .timeout(UPDATE_CHECK_TIMEOUT)
@@ -468,6 +473,7 @@ pub async fn install_update(handle: &AppHandle) {
                 None,
                 None,
             );
+            report_update("manual_check", "failed", "error", Some("updater_build_failed"), check_started);
             show_check_error(handle, &error_text);
             return;
         }
@@ -475,10 +481,12 @@ pub async fn install_update(handle: &AppHandle) {
 
     match updater.check().await {
         Ok(Some(mut update)) => {
+            report_update("manual_check", "available", "ok", None, check_started);
             update.timeout = Some(UPDATE_DOWNLOAD_TIMEOUT);
             prompt_available_update(handle, update, Some(update_guard));
         }
         Ok(None) => {
+            report_update("manual_check", "up_to_date", "ok", None, check_started);
             set_update_menu(DEFAULT_UPDATE_LABEL, true);
             handle
                 .dialog()
@@ -502,6 +510,7 @@ pub async fn install_update(handle: &AppHandle) {
                 None,
                 None,
             );
+            report_update("manual_check", "failed", "error", Some("updater_check_failed"), check_started);
             show_check_error(handle, &error_text);
         }
     }
@@ -628,6 +637,7 @@ async fn download_and_install(
         .body(format!("Downloading Alook {version}…"))
         .show();
 
+    let install_started = Instant::now();
     let mut downloaded = 0_u64;
     let mut displayed_bucket = 0_u8;
     let result = update
@@ -647,6 +657,7 @@ async fn download_and_install(
 
     match result {
         Ok(()) => {
+            report_update("install", "installed", "ok", None, install_started);
             INSTALLED_READY_TO_RESTART.store(true, Ordering::SeqCst);
             set_update_menu(RESTART_TO_FINISH_LABEL, true);
             let app = handle.clone();
@@ -679,6 +690,7 @@ async fn download_and_install(
                 None,
                 None,
             );
+            report_update("install", "failed", "error", Some("updater_install_failed"), install_started);
             clear_automatic_deferred();
             set_update_available(&version);
             handle
@@ -695,13 +707,21 @@ async fn check_automatic_update_once(handle: AppHandle) {
     if should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst)) {
         return;
     }
-    let found = match handle
-        .updater_builder()
-        .timeout(UPDATE_CHECK_TIMEOUT)
-        .build()
-    {
-        Ok(updater) => updater.check().await.ok().flatten(),
-        Err(_) => None,
+    let check_started = Instant::now();
+    let check_result = match handle.updater_builder().timeout(UPDATE_CHECK_TIMEOUT).build() {
+        Ok(updater) => updater.check().await.map_err(|err| ("updater_auto_check_failed", err.to_string())),
+        Err(err) => Err(("updater_auto_build_failed", err.to_string())),
+    };
+    let found = match check_result {
+        Ok(found) => {
+            report_update("auto_check", if found.is_some() { "available" } else { "up_to_date" }, "ok", None, check_started);
+            found
+        }
+        Err((code, error_text)) => {
+            crate::native_telemetry::report_non_fatal("updater_failed", "updater", "UpdaterError", code, &error_text, None, None);
+            report_update("auto_check", "failed", "error", Some(code), check_started);
+            None
+        }
     };
     if should_skip_auto_check(INSTALLED_READY_TO_RESTART.load(Ordering::SeqCst)) {
         return;

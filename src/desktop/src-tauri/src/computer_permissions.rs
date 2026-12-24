@@ -338,14 +338,25 @@ fn read_macos_permissions_status() -> Result<ComputerPermissionsStatus, String> 
     Ok(unsupported_permissions_status())
 }
 
+fn permissions_telemetry_code(status: &ComputerPermissionsStatus) -> (&'static str, Option<&'static str>) {
+    match (status.accessibility == "granted", status.screen_recording == "granted") {
+        (true, true) => ("ok", None), (false, false) => ("error", Some("both_denied")),
+        (false, true) => ("error", Some("ax_denied")), (true, false) => ("error", Some("sc_denied")),
+    }
+}
+
 #[tauri::command]
-pub async fn computer_permissions_status(
-    window: WebviewWindow,
-) -> Result<ComputerPermissionsStatus, String> {
+pub async fn computer_permissions_status(window: WebviewWindow) -> Result<ComputerPermissionsStatus, String> {
     crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(read_macos_permissions_status)
-        .await
-        .map_err(|_| "Could not check permissions right now.".to_string())?
+    let started = std::time::Instant::now();
+    let result = tauri::async_runtime::spawn_blocking(read_macos_permissions_status).await.map_err(|_| "Could not check permissions right now.".to_string())?;
+    let ms = Some(started.elapsed().as_millis() as u64);
+    match &result {
+        Ok(s) if s.supported => { let (o, c) = permissions_telemetry_code(s); crate::native_telemetry::report_analytics_event("operation", "native.permissions", "computer_use", "ax_sc_status", o, c, ms); }
+        Err(_) => crate::native_telemetry::report_analytics_event("operation", "native.permissions", "computer_use", "ax_sc_status", "error", Some("probe_failed"), ms),
+        _ => {}
+    }
+    result
 }
 
 #[tauri::command]
@@ -478,5 +489,13 @@ mod tests {
 
         let mut empty_reader = std::io::Cursor::new(b"" as &[u8]);
         assert_eq!(read_bounded_line(&mut empty_reader, 64), None);
+    }
+
+    #[test]
+    fn classifies_permissions_telemetry_outcomes() {
+        assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "granted", "granted", true)), ("ok", None));
+        assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "denied", "denied", true)), ("error", Some("both_denied")));
+        assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "denied", "granted", true)), ("error", Some("ax_denied")));
+        assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "granted", "denied", true)), ("error", Some("sc_denied")));
     }
 }

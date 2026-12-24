@@ -6,6 +6,8 @@ pub(crate) const PRODUCTION_APP_TARGET: &str = "https://alook.ai/c";
 #[cfg(any(desktop, test))]
 pub(crate) const PRODUCTION_WS_URL: &str = "wss://alook.ai/api/ws/community-daemon";
 pub(crate) const PRODUCTION_TELEMETRY_ENDPOINT: &str = "https://alook.ai/api/client-errors";
+#[cfg(any(desktop, test))]
+pub(crate) const PRODUCTION_ANALYTICS_ENDPOINT: &str = "https://alook.ai/api/analytics/events";
 
 pub(crate) const DEV_ORIGIN: &str = "http://localhost:3000";
 #[cfg(any(not(target_os = "android"), test))]
