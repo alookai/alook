@@ -1762,7 +1762,9 @@
       "application": "Web",
       "candidates": [
         "AgentChannelPreview",
-        "AgentsHubPreview"
+        "AgentsHubPreview",
+        "OnlineBadge",
+        "PreviewShell"
       ],
       "kind": "composition",
       "examples": [
