@@ -1,4 +1,4 @@
-import { isRetryableD1Error } from "@alook/shared/db"
+import { isD1OverloadError, isTransientD1Error } from "@alook/shared/db"
 import {
   createLogger,
   extractErrorCauseMessage,
@@ -66,10 +66,11 @@ export const apiErrorHandler: ErrorHandler<AppEnv> = (err, c) => {
     error: err instanceof Error ? redactErrorMessage(err.message) : "unknown error",
     ...(cause !== undefined ? { cause } : {}),
   }
-  if (isRetryableD1Error(err)) {
-    logger.warn("transient api error", logFields)
+  if (isTransientD1Error(err)) {
+    const overloaded = isD1OverloadError(err)
+    logger.warn("transient api error", { ...logFields, ...(overloaded ? { overload: true } : {}) })
     return withRequestId(
-      c.json({ error: "service temporarily unavailable" }, 503, { "Retry-After": "1" }),
+      c.json({ error: "service temporarily unavailable" }, 503, { "Retry-After": overloaded ? "2" : "1" }),
       requestId,
     )
   }
@@ -87,7 +88,7 @@ export function handleRouteInternalError(
   fields: Record<string, string>,
   err: unknown,
 ): Response {
-  if (isRetryableD1Error(err)) throw err
+  if (isTransientD1Error(err)) throw err
   log.error(event, { ...fields, err: err instanceof Error ? err : String(err) })
   return c.json({ error: "internal error", code: "internal" }, 500)
 }

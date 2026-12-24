@@ -1,5 +1,5 @@
 import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, readBoundedJsonRequest, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
-import { isRetryableD1Error, queries, withD1Retry } from "@alook/shared/db"
+import { isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
@@ -101,7 +101,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
           { route: "community/profile:self-batch" },
         )
       } catch (err) {
-        if (!isHuman || isRetryableD1Error(err)) throw err
+        if (!isHuman || isTransientD1Error(err)) throw err
         batched = await withD1Retry(
           () => queries.communityBatchReads.batchReadSelfProfile(db, userId, { includePendingFirstHumanMessage: false }),
           { route: "community/profile:self-batch-fallback" },

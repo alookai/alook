@@ -39,6 +39,11 @@ const RETRYABLE_SIGNATURES = [
   "socket hang up",
 ]
 
+const OVERLOAD_SIGNATURES = [
+  "d1 db is overloaded",
+  "too many resources consumed",
+] as const
+
 /**
  * Peel a DrizzleQueryError chain to its underlying cause. If Drizzle ever
  * wraps a transient RPC error WITHOUT preserving `.cause` (older versions
@@ -70,6 +75,17 @@ export function isRetryableD1Error(err: unknown): boolean {
     if (msg.includes(sig)) return true
   }
   return false
+}
+
+export function isD1OverloadError(err: unknown): boolean {
+  const { peeled, bareWrapper } = peelDrizzle(err)
+  if (bareWrapper || !(peeled instanceof Error) || typeof peeled.message !== "string") return false
+  const msg = peeled.message.toLowerCase()
+  return OVERLOAD_SIGNATURES.some((sig) => msg.includes(sig))
+}
+
+export function isTransientD1Error(err: unknown): boolean {
+  return isRetryableD1Error(err) || isD1OverloadError(err)
 }
 
 export async function withD1Retry<T>(
@@ -114,7 +130,7 @@ export async function readOrStale<T extends Record<string, unknown>>(
     // are real bugs — surfacing them as `d1_fail_closed` hides them behind
     // an outage-shaped log category and lets the UI render a false-empty
     // state. Rethrow so the route returns 500 and the bug is visible.
-    if (!isRetryableD1Error(err)) throw err
+    if (!isTransientD1Error(err)) throw err
     defaultLogger.warn("d1_fail_closed", {
       category: opts.category ?? "d1_fail_closed",
       route: opts.route,

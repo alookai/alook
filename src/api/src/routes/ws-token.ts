@@ -21,6 +21,19 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
     }),
   )
   if (!authResponse.ok) {
+    if (authResponse.status >= 500) {
+      void authResponse.body?.cancel?.().catch(() => undefined)
+      return Response.json(
+        { error: "session validation failed" },
+        {
+          status: 503,
+          headers: {
+            ...PRIVATE_NO_STORE_HEADERS,
+            "Retry-After": authResponse.headers.get("Retry-After") ?? "1",
+          },
+        },
+      )
+    }
     const failed = new Response(authResponse.body, authResponse)
     failed.headers.set("Cache-Control", PRIVATE_NO_STORE_HEADERS["Cache-Control"])
     failed.headers.set("Vary", PRIVATE_NO_STORE_HEADERS.Vary)
