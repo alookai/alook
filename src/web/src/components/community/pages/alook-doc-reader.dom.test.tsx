@@ -142,4 +142,15 @@ describe("AlookDocReader mailto routing and clipboard feedback", () => {
       expect(copyBtn.textContent).toContain("Copied")
     })
   })
+
+  it("applies the editorial readerProse containment class to rendered read-mode prose", () => {
+    const parsedDoc: DocNode = {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Hello reader" }] }],
+    }
+    const { container } = render(
+      <AlookDocReader title="Doc" markdown="Hello reader" parsedDoc={parsedDoc} fullscreen={false} />,
+    )
+    expect(container.querySelector('[class*="readerProse"]')).not.toBeNull()
+  })
 })

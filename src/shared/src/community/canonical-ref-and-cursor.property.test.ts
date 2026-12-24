@@ -1,7 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs"
-import { resolve } from "node:path"
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import * as fc from "fast-check"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
@@ -16,27 +13,9 @@ import {
 } from "./cli-contract"
 import { advanceCursor } from "./kernel/cursor"
 import type { Database } from "../db"
+import { createD1LikeDb, createMigratedSqlite } from "../db/__tests__/test-harness"
 
 const SEED = 20261224
-const MIGRATIONS_DIR = resolve(import.meta.dirname, "../../../web/migrations")
-
-function openMigratedDb(): { sqlite: Sqlite.Database; db: Database } {
-  const sqlite = new Sqlite(":memory:")
-  sqlite.pragma("foreign_keys = OFF")
-  for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {
-    sqlite.exec(readFileSync(resolve(MIGRATIONS_DIR, file), "utf8"))
-  }
-  const orm = drizzle(sqlite)
-  const batch = async (
-    statements: Array<{ toSQL: () => { sql: string }; all: () => unknown; run: () => unknown }>,
-  ) =>
-    sqlite.transaction(() =>
-      statements.map((stmt) =>
-        sqlite.prepare(stmt.toSQL().sql).reader ? stmt.all() : stmt.run(),
-      ),
-    )()
-  return { sqlite, db: Object.assign(orm, { batch }) as unknown as Database }
-}
 
 const slugArb = fc.stringMatching(/^[a-z][a-z0-9-]{0,14}$/)
 const discArb = fc.integer({ min: 0, max: 9999 }).map((n) => String(n).padStart(4, "0"))
@@ -49,9 +28,8 @@ describe("Canonical Ref / #seq and cursor monotonicity property invariants", () 
   let db: Database
 
   beforeAll(() => {
-    const opened = openMigratedDb()
-    sqlite = opened.sqlite
-    db = opened.db
+    sqlite = createMigratedSqlite({ foreignKeys: false })
+    db = createD1LikeDb(sqlite)
   })
 
   afterAll(() => {

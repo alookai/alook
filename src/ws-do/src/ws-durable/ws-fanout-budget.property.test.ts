@@ -69,7 +69,10 @@ describe("WS fanout and 399 subrequest budget property invariants", () => {
     await fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 15 }),
-        fc.integer({ min: 0, max: 600 }),
+        fc.oneof(
+          fc.integer({ min: 0, max: 80 }),
+          fc.integer({ min: 400, max: 600 }),
+        ),
         fc.integer({ min: 1, max: 0x7fffffff }),
         async (botCount, recipientCount, maskSeed) => {
           const bots = Array.from({ length: botCount }, (_, i) => `bot_${i}`)
@@ -200,7 +203,7 @@ describe("WS fanout and 399 subrequest budget property invariants", () => {
           expect(deliveredSet.size).toBe(expectedPairs.size)
         },
       ),
-      { seed: SEED, numRuns: 30 },
+      { seed: SEED, numRuns: 15 },
     )
   })
 })

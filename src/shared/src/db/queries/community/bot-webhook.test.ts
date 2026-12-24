@@ -1,6 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs"
-import { resolve } from "node:path"
-import Sqlite from "better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as coreSchema from "../../schema"
@@ -9,6 +7,7 @@ import * as machineSchema from "../../community-machine-schema"
 import * as privateInboxSchema from "../../community-bot-private-inbox-schema"
 import * as webhookSchema from "../../community-bot-webhook-schema"
 import type { Database } from "../.."
+import { createMigratedSqlite } from "../../__tests__/test-harness"
 import {
   enqueuePrivateInboxEvent,
   listPendingPrivateInboxEventsForBot,
@@ -40,17 +39,6 @@ const schema = {
   ...machineSchema,
   ...privateInboxSchema,
   ...webhookSchema,
-}
-const migrationsDir = resolve(import.meta.dirname, "../../../../../web/migrations")
-
-function createMigratedSqlite(): Sqlite.Database {
-  const sqlite = new Sqlite(":memory:")
-  sqlite.pragma("foreign_keys = ON")
-  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()
-  for (const file of files) {
-    sqlite.exec(readFileSync(resolve(migrationsDir, file), "utf8"))
-  }
-  return sqlite
 }
 
 describe("community bot private inbox & webhook D1 queries", () => {

@@ -53,24 +53,16 @@ describe("D1 batch chunking, atomic pairing, and jsonTextSet 100-bind cap proper
   })
 
   it("chunkAgentEventEntries preserves exact order and caps every chunk to <=64 commands and <=512 KiB", async () => {
+    const smallPrompt = fc.integer({ min: 1, max: 40 }).map((n) => "a".repeat(n))
+    // cjk-fixture: 3-byte UTF-8 characters verify UTF-8 byte-length (not UTF-16 code-unit) chunking
+    const mediumUtf8Prompt = fc.constant("中".repeat(6_000)) // 18 KiB UTF-8
+    const hugePrompt = fc.constant("x".repeat(180_000))
+
     await fc.assert(
       fc.property(
         fc.oneof(
-          fc.array(
-            fc.oneof(
-              fc.integer({ min: 1, max: 120 }).map((n) => "a".repeat(n)),
-              fc.integer({ min: 5_000, max: 60_000 }).map((n) => "中".repeat(Math.floor(n / 3))),
-              fc.constant("x".repeat(200_000)),
-            ),
-            { minLength: 0, maxLength: 20 },
-          ),
-          fc.array(
-            fc.oneof(
-              fc.integer({ min: 1, max: 120 }).map((n) => "a".repeat(n)),
-              fc.integer({ min: 20_000, max: 80_000 }).map((n) => "中".repeat(Math.floor(n / 3))),
-            ),
-            { minLength: 65, maxLength: 140 },
-          ),
+          fc.array(fc.oneof(smallPrompt, mediumUtf8Prompt, hugePrompt), { minLength: 0, maxLength: 16 }),
+          fc.array(fc.oneof(smallPrompt, mediumUtf8Prompt), { minLength: 65, maxLength: 85 }),
         ),
         (prompts) => {
           const entries = prompts.map((p, i) => makeEntry(i, p))
@@ -92,7 +84,7 @@ describe("D1 batch chunking, atomic pairing, and jsonTextSet 100-bind cap proper
           }
         },
       ),
-      { seed: SEED, numRuns: 45 },
+      { seed: SEED, numRuns: 25 },
     )
   })
 

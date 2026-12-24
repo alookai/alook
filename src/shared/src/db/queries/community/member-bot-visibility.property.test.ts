@@ -1,7 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs"
-import { resolve } from "node:path"
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import * as fc from "fast-check"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
@@ -11,27 +8,17 @@ import {
 } from "./member-bot-visibility"
 import { evaluateResolvedAuthRow } from "../../../community/kernel/authorize-eval"
 import type { Database } from "../.."
+import { createD1LikeDb, createMigratedSqlite } from "../../__tests__/test-harness"
 
 const SEED = 20261224
-const MIGRATIONS_DIR = resolve(import.meta.dirname, "../../../../../web/migrations")
-
-function openMigratedDb(): { sqlite: Sqlite.Database; db: Database } {
-  const sqlite = new Sqlite(":memory:")
-  sqlite.pragma("foreign_keys = OFF")
-  for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {
-    sqlite.exec(readFileSync(resolve(MIGRATIONS_DIR, file), "utf8"))
-  }
-  return { sqlite, db: drizzle(sqlite) as unknown as Database }
-}
 
 describe("member-bot-visibility SQLite property invariants", () => {
   let sqlite: Sqlite.Database
   let db: Database
 
   beforeAll(() => {
-    const opened = openMigratedDb()
-    sqlite = opened.sqlite
-    db = opened.db
+    sqlite = createMigratedSqlite({ foreignKeys: false })
+    db = createD1LikeDb(sqlite)
   })
 
   afterAll(() => {
