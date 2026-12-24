@@ -233,12 +233,12 @@ function finalizeThreadRef(
   );
 }
 
-async function queryChannelIdAuthRow(
+export function buildChannelIdAuthQuery(
   db: Database,
   accountId: string,
   includeComm: boolean,
   whereExpr: SQL<unknown>,
-): Promise<RawAuthChannelRow | undefined> {
+) {
   const a = makeAuthAliases("k_id");
   const dmPeer = alias(communityChannelMember, "k_id_dm_peer");
   const peerU = alias(user, "k_id_peer_u");
@@ -246,7 +246,7 @@ async function queryChannelIdAuthRow(
   const anchorCatId = sql<string | null>`
     CASE WHEN ${communityChannel.parentChannelId} IS NOT NULL THEN ${a.parentCh.categoryId} ELSE ${communityChannel.categoryId} END
   `;
-  const [row] = await applyServerPermJoins(
+  return applyServerPermJoins(
     db
       .select({
         ch: projectChCols(communityChannel, "k_ch"),
@@ -282,6 +282,15 @@ async function queryChannelIdAuthRow(
     .leftJoin(peerU, and(eq(communityChannel.type, "dm"), eq(peerU.id, dmPeer.userId)))
     .where(whereExpr)
     .limit(1);
+}
+
+async function queryChannelIdAuthRow(
+  db: Database,
+  accountId: string,
+  includeComm: boolean,
+  whereExpr: SQL<unknown>,
+): Promise<RawAuthChannelRow | undefined> {
+  const [row] = await buildChannelIdAuthQuery(db, accountId, includeComm, whereExpr);
   return row;
 }
 

@@ -2,6 +2,7 @@ import {
   and,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
@@ -15,15 +16,18 @@ import {
 } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
+  communityAttachment,
   communityBotTaskEvent,
   communityChannel,
   communityMessage,
   communityMessageAttachment,
   communityMessageMark,
 } from "../../community-schema";
+import { communityBotBinding, communityMachine } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch } from "../../batch";
+import { createBatchPlan, runBatch } from "../../batch";
+import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize";
 import { jsonTextSet } from "../json-set";
 import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
 import { serializeBlockedByIds } from "./mark";
@@ -447,6 +451,61 @@ export async function listOwnerBotTaskData(
   return { activeMarks, activePeerMarks, recentDoneEvents, activeDoneParticipants };
 }
 
+export async function getOwnerBotTaskDetailPreflight(
+  db: Database,
+  ownerUserId: string,
+  messageId: string,
+) {
+  const [ownedBots, messageRows, authRows] = await runBatch(db, [
+    db
+      .select({
+        id: user.id,
+        name: user.name,
+        image: user.image,
+        avatarVersion: user.avatarVersion,
+      })
+      .from(user)
+      .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+      .innerJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
+      .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerUserId), isNull(user.deletedAt))),
+    db
+      .select({
+        id: communityMessage.id,
+        channelId: communityMessage.channelId,
+        authorId: communityMessage.authorId,
+        content: communityMessage.content,
+        type: communityMessage.type,
+        seq: communityMessage.seq,
+        replyToId: communityMessage.replyToId,
+        clientNonce: communityMessage.clientNonce,
+        embeds: communityMessage.embeds,
+        deletedAt: communityMessage.deletedAt,
+        createdAt: communityMessage.createdAt,
+        authorName: sql<string>`${user.name}`.as("author_name"),
+        authorImage: sql<string | null>`${user.image}`.as("author_image"),
+        authorAvatarVersion: sql<number>`${user.avatarVersion}`.as("author_avatar_version"),
+      })
+      .from(communityMessage)
+      .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .where(eq(communityMessage.id, messageId))
+      .limit(1),
+    buildChannelIdAuthQuery(
+      db,
+      ownerUserId,
+      true,
+      eq(
+        communityChannel.id,
+        sql`(SELECT channel_id FROM community_message WHERE id = ${messageId} LIMIT 1)`,
+      ),
+    ),
+  ]);
+  return {
+    ownedBots,
+    sourceMessage: messageRows[0] ?? null,
+    authRow: authRows[0],
+  };
+}
+
 export async function getOwnerBotTaskDetailData(
   db: Database,
   opts: {
@@ -454,6 +513,7 @@ export async function getOwnerBotTaskDetailData(
     botIds: readonly string[];
     messageId: string;
     channelId: string;
+    sourceReplyToId?: string | null;
     before?: BotTaskDetailCursor;
     limit?: number;
   },
@@ -473,6 +533,8 @@ export async function getOwnerBotTaskDetailData(
       threadChannelId: null as string | null,
       threadArchived: false,
       sourceHasAttachments: false,
+      sourceAttachments: [],
+      sourceReplyTo: null,
     };
   }
 
@@ -534,23 +596,16 @@ export async function getOwnerBotTaskDetailData(
 
   // Single-wave D1 batch: marks, done history, active-owned done probe, all event bot IDs,
   // paged events, bounded recursive reply chain (with INSTR cycle guard), child thread + paged replies,
-  // and source attachment probe.
-  const [
-    activeMarks,
-    doneEvents,
-    ownerDoneRows,
-    eventBotRows,
-    rawEvents,
-    rawChainReplies,
-    childThreads,
-    rawThreadReplies,
-    sourceAttachmentRows,
-  ] = await runBatch(db, [
+  // source attachments, and optional source replyTo preview.
+  const plan = createBatchPlan();
+  const activeMarksSlot = plan.add(
     detailMarksRead.query.where(and(
       eq(communityMessageMark.messageId, opts.messageId),
       sql`+${user.isBot} = 1`,
       detailMarksRead.where,
     )),
+  );
+  const doneEventsSlot = plan.add(
     detailDoneRead.query
       .where(and(
         eq(communityBotTaskEvent.messageId, opts.messageId),
@@ -559,6 +614,8 @@ export async function getOwnerBotTaskDetailData(
       ))
       .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
       .limit(50),
+  );
+  const ownerDoneSlot = plan.add(
     ownerDoneRead.query
       .where(and(
         eq(communityBotTaskEvent.messageId, opts.messageId),
@@ -569,11 +626,15 @@ export async function getOwnerBotTaskDetailData(
       ))
       .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
       .limit(1),
-    // Seeks idx_bot_task_event_message_created without DISTINCT/TEMP B-TREE; deduped in JS for single-pass Hide-My-Bots
+  );
+  // Seeks idx_bot_task_event_message_created without DISTINCT/TEMP B-TREE; deduped in JS for single-pass Hide-My-Bots
+  const eventBotSlot = plan.add(
     db
       .select({ botId: communityBotTaskEvent.botId })
       .from(communityBotTaskEvent)
       .where(eq(communityBotTaskEvent.messageId, opts.messageId)),
+  );
+  const rawEventsSlot = plan.add(
     db
       .select(eventCols)
       .from(communityBotTaskEvent)
@@ -585,8 +646,10 @@ export async function getOwnerBotTaskDetailData(
       )
       .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
       .limit(pageLimit + 1),
-    // Single-RTT bounded recursive CTE seeking idx_message_channel_reply_seq (0 SCAN, 0 TEMP B-TREE) with INSTR cycle guard.
-    // Note: bounded to BOT_TASK_REPLY_CHAIN_LIMIT (500) direct reply-chain rows.
+  );
+  // Single-RTT bounded recursive CTE seeking idx_message_channel_reply_seq (0 SCAN, 0 TEMP B-TREE) with INSTR cycle guard.
+  // Note: bounded to BOT_TASK_REPLY_CHAIN_LIMIT (500) direct reply-chain rows.
+  const rawChainRepliesSlot = plan.add(
     db
       .select(replyCols)
       .from(sql`(
@@ -620,6 +683,8 @@ export async function getOwnerBotTaskDetailData(
           ? and(eq(communityMessage.id, sql<string>`rc.id`), isNull(communityMessage.deletedAt), messageBeforeCond)
           : and(eq(communityMessage.id, sql<string>`rc.id`), isNull(communityMessage.deletedAt)),
       ),
+  );
+  const childThreadsSlot = plan.add(
     db
       .select({ id: communityChannel.id, archived: communityChannel.archived })
       .from(communityChannel)
@@ -630,6 +695,8 @@ export async function getOwnerBotTaskDetailData(
         eq(communityChannel.type, "thread"),
       ))
       .limit(1),
+  );
+  const rawThreadRepliesSlot = plan.add(
     db
       .select(replyCols)
       .from(communityMessage)
@@ -648,12 +715,56 @@ export async function getOwnerBotTaskDetailData(
       ))
       .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
       .limit(pageLimit + 1),
+  );
+  const sourceAttachmentSlot = plan.add(
     db
-      .select({ ok: sql<number>`1`.as("ok") })
+      .select({
+        ...getTableColumns(communityAttachment),
+        uploaderOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("uploader_owner_user_id"),
+        messageId: communityMessageAttachment.messageId,
+        position: communityMessageAttachment.position,
+      })
       .from(communityMessageAttachment)
-      .where(eq(communityMessageAttachment.messageId, opts.messageId))
-      .limit(1),
-  ]);
+      .crossJoin(communityAttachment)
+      .leftJoin(user, and(eq(user.id, communityAttachment.uploaderId), isNull(user.deletedAt)))
+      .where(and(
+        eq(communityMessageAttachment.messageId, opts.messageId),
+        eq(communityAttachment.id, communityMessageAttachment.attachmentId),
+      )),
+  );
+  const sourceReplyToSlot = plan.addIf(
+    Boolean(opts.sourceReplyToId),
+    () =>
+      db
+        .select({
+          id: communityMessage.id,
+          channelId: communityMessage.channelId,
+          authorId: communityMessage.authorId,
+          content: communityMessage.content,
+          deletedAt: communityMessage.deletedAt,
+          authorName: sql<string>`${user.name}`.as("author_name"),
+        })
+        .from(communityMessage)
+        .innerJoin(user, eq(communityMessage.authorId, user.id))
+        .where(and(
+          eq(communityMessage.id, opts.sourceReplyToId!),
+          eq(communityMessage.channelId, opts.channelId),
+        ))
+        .limit(1),
+    [],
+  );
+
+  const batch = await plan.execute(db);
+  const activeMarks = batch.get(activeMarksSlot);
+  const doneEvents = batch.get(doneEventsSlot);
+  const ownerDoneRows = batch.get(ownerDoneSlot);
+  const eventBotRows = batch.get(eventBotSlot);
+  const rawEvents = batch.get(rawEventsSlot);
+  const rawChainReplies = batch.get(rawChainRepliesSlot);
+  const childThreads = batch.get(childThreadsSlot);
+  const rawThreadReplies = batch.get(rawThreadRepliesSlot);
+  const sourceAttachmentRows = batch.get(sourceAttachmentSlot);
+  const sourceReplyToRows = batch.get(sourceReplyToSlot);
 
   const { rows: events, hasMore: hasMoreEvents } = sliceNewestPage(rawEvents, pageLimit);
   const seenReplyIds = new Set<string>([opts.messageId]);
@@ -670,6 +781,9 @@ export async function getOwnerBotTaskDetailData(
     ownerDoneRows.length > 0 && !doneEvents.some((e) => e.id === ownerDoneRows[0]!.id)
       ? [...doneEvents, ownerDoneRows[0]!]
       : doneEvents;
+  const sourceAttachments = sourceAttachmentRows
+    .map((r) => ({ ...r, targetId: opts.channelId }))
+    .sort((a, b) => a.position - b.position || (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
 
   return {
     activeMarks,
@@ -683,6 +797,8 @@ export async function getOwnerBotTaskDetailData(
     hasMoreThreadReplies: threadPage.hasMore,
     threadChannelId: thread?.id ?? null,
     threadArchived: Boolean(thread?.archived),
-    sourceHasAttachments: sourceAttachmentRows.length > 0,
+    sourceHasAttachments: sourceAttachments.length > 0,
+    sourceAttachments,
+    sourceReplyTo: sourceReplyToRows[0] ?? null,
   };
 }

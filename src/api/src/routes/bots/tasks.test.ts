@@ -9,10 +9,12 @@ import {
 
 const mockResolveMessageRefForBot = vi.fn()
 const mockRequireMessageSurfaceAccess = vi.fn()
+const mockGetDb = vi.fn((..._args: unknown[]) => ({ kind: "read-db" }))
+const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({ kind: "primary-db" }))
 
 vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+  getDb: (...args: unknown[]) => mockGetDb(...args),
+  getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
 
 vi.mock("../../services/resolve-ref", async () => {
@@ -22,7 +24,14 @@ vi.mock("../../services/resolve-ref", async () => {
 
 vi.mock("../../services/permissions", async () => {
   const actual = await vi.importActual<typeof import("../../services/permissions")>("../../services/permissions")
-  return { ...actual, requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }
+  return {
+    ...actual,
+    requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
+    evaluateKernelMessageSurfaceAccess: (row: unknown, ...rest: unknown[]) =>
+      row && typeof row === "object" && "ok" in row
+        ? row
+        : (actual.evaluateKernelMessageSurfaceAccess as (...a: unknown[]) => unknown)(row, ...rest),
+  }
 })
 
 const q = vi.hoisted(() => ({
@@ -38,6 +47,7 @@ const q = vi.hoisted(() => ({
     BOT_TASK_DETAIL_MAX_LIMIT: 100,
     appendBotTaskEvent: vi.fn(),
     listOwnerBotTaskData: vi.fn(),
+    getOwnerBotTaskDetailPreflight: vi.fn(),
     getOwnerBotTaskDetailData: vi.fn(),
     listBotTaskEventsPage: vi.fn(),
   },
@@ -104,6 +114,16 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityMember.getMembersByUserIds.mockResolvedValue([])
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set<string>())
     q.communityAttachment.listByMessageIds.mockResolvedValue([])
+    q.communityBotTask.getOwnerBotTaskDetailPreflight.mockImplementation(async (dbArg: unknown, ownerId: string, msgId: string) => {
+      const [ownedBots, sourceMessage] = await Promise.all([
+        q.communityBot.listBotsForOwner(dbArg, ownerId),
+        q.communityMessage.getMessage(dbArg, msgId),
+      ])
+      const authRow = sourceMessage && sourceMessage.deletedAt === null && ownedBots.length > 0
+        ? await mockRequireMessageSurfaceAccess(dbArg, sourceMessage.channelId, ownerId, { computeCanSend: true })
+        : { ok: false, status: 404, error: "not found" }
+      return { ownedBots, sourceMessage, authRow }
+    })
   })
 
   it("handles blocked validation, auto-follow pause/resume, progress/resumed/done events, and standalone BOT_TASK_UPDATE", async () => {
@@ -990,5 +1010,65 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     const detailSlicedRes = await req.human("GET", "/api/community/bots/tasks/msg_hmb?limit=1", { env })
     expect(detailSlicedRes.status).toBe(200)
     expect(q.user.getUsersByIdsInternal).not.toHaveBeenCalled()
+
+    // Read-replica routing: ?before= uses getDb (first-unconstrained) while !before uses getPrimaryDb (first-primary),
+    // and prefetched sourceAttachments + sourceReplyTo skip listByMessageIds/getMessagesByIdsInChannels, while visible-peer-only blockers still resolve via delta.
+    mockGetDb.mockClear()
+    mockGetPrimaryDb.mockClear()
+    q.communityAttachment.listByMessageIds.mockClear()
+    q.communityMessage.getMessagesByIdsInChannels.mockClear()
+    q.user.getUsersByIdsInternal.mockClear()
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_prefetched", channelId: "ch_1", authorId: "owner_1", authorName: "Owner",
+      authorImage: null, authorAvatarVersion: 0, content: "Opener with attachment",
+      type: "default", seq: 70, replyToId: "msg_quoted", deletedAt: null, createdAt: "2026-12-22T02:00:00.000Z",
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [
+        { botId: "bot_1", note: "Working", blocked: 0, blockedBy: null, createdAt: "2026-12-22T02:01:00.000Z", updatedAt: "2026-12-22T02:05:00.000Z" },
+        { botId: "peer_vis", note: "Blocked on Bob", blocked: 1, blockedBy: '["u_bob"]', createdAt: "2026-12-22T02:02:00.000Z", updatedAt: "2026-12-22T02:06:00.000Z", botName: "PeerVis", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_other", botDeletedAt: null },
+      ],
+      doneEvents: [],
+      eventBotIds: ["bot_1", "peer_vis"],
+      events: [],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [],
+      hasMoreThreadReplies: false,
+      threadChannelId: null,
+      threadArchived: false,
+      sourceHasAttachments: true,
+      sourceAttachments: [
+        { id: "att_src", messageId: "msg_prefetched", targetId: "ch_1", filename: "spec.png", r2Key: "k/spec.png", contentType: "image/png", size: 1024, width: 100, height: 100, position: 0 },
+      ],
+      sourceReplyTo: { id: "msg_quoted", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", content: "Parent ask", deletedAt: null },
+    })
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set())
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([
+      { id: "u_bob", name: "Bob", discriminator: "2222", image: null, avatarVersion: 0, isBot: false, deletedAt: null },
+    ])
+    const olderRes = await req.human(
+      "GET",
+      `/api/community/bots/tasks/msg_prefetched?before=${encodeURIComponent("2026-12-22T02:10:00.000Z|zzz")}`,
+      { env },
+    )
+    expect(olderRes.status).toBe(200)
+    expect(mockGetDb).toHaveBeenCalledTimes(1)
+    expect(q.communityBotTask.getOwnerBotTaskDetailPreflight).toHaveBeenLastCalledWith({ kind: "read-db" }, "owner_1", "msg_prefetched")
+    expect(q.communityAttachment.listByMessageIds).not.toHaveBeenCalled()
+    expect(q.communityMessage.getMessagesByIdsInChannels).not.toHaveBeenCalled()
+    expect(q.user.getUsersByIdsInternal).toHaveBeenCalledWith({ kind: "read-db" }, ["u_bob"])
+    expect(await olderRes.json()).toMatchObject({
+      task: { blockedBy: [{ id: "u_bob", name: "Bob", avatar: "B" }] },
+      sourceMessage: {
+        id: "msg_prefetched",
+        replyTo: { id: "msg_quoted", authorName: "Owner", text: "Parent ask" },
+        attachments: [expect.objectContaining({ id: "att_src", name: "spec.png" })],
+      },
+    })
   })
 })

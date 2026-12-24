@@ -85,7 +85,8 @@ function shouldSkipRedundantOverlayDispatch(
 function pruneDeletedMessageFromOpenBotTaskDetails(
   queryClient: CommunityWsHandlerContext["queryClient"],
   deletedMessageId: string,
-) {
+): Set<string> {
+  const prunedTaskIds = new Set<string>()
   type DetailPage = { replies?: Array<{ id: string }> }
   for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
     if (query.queryKey.length !== 3) continue
@@ -97,35 +98,110 @@ function pruneDeletedMessageFromOpenBotTaskDetails(
         changed = true
         return { ...page, replies: page.replies.filter((r) => r.id !== deletedMessageId) }
       })
+      if (changed && typeof query.queryKey[2] === "string") {
+        prunedTaskIds.add(query.queryKey[2])
+      }
       return changed ? { ...prev, pages: nextPages } : prev
     })
   }
+  return prunedTaskIds
+}
+
+type BotTaskDetailChannelEvent =
+  | { kind: "create"; channelId: string; replyToId?: string | null }
+  | { kind: "update"; channelId: string; messageId: string }
+  | { kind: "delete"; channelId: string; messageId: string; prunedTaskIds?: ReadonlySet<string> }
+
+type CachedTaskDetailReply = {
+  id: string
+  replyToId?: string | null
+  replyTo?: { id?: string | null } | null
+}
+
+type CachedTaskDetailPage = {
+  task?: { messageId: string; channelId: string }
+  sourceMessage?: { replyToId?: string | null; replyTo?: { id?: string | null } | null } | null
+  replies?: readonly CachedTaskDetailReply[]
+  replyChannelId?: string | null
+  threadChannelId?: string | null
+  hasMoreOlder?: boolean
+}
+
+function matchesReplyChain(
+  replyToId: string,
+  taskMessageId: string,
+  pages: readonly CachedTaskDetailPage[],
+  messages: { get: (id: string) => { replyToId?: string | null } | undefined } | undefined,
+): boolean {
+  const loadedReplyIds = new Set<string>()
+  for (const page of pages) {
+    for (const r of page.replies ?? []) loadedReplyIds.add(r.id)
+  }
+  let cursor: string | null | undefined = replyToId
+  for (let hop = 0; hop < 8 && cursor; hop += 1) {
+    if (cursor === taskMessageId || loadedReplyIds.has(cursor)) return true
+    cursor = messages?.get(cursor)?.replyToId
+  }
+  return false
+}
+
+function matchesLoadedTaskMessage(
+  messageId: string,
+  detail: CachedTaskDetailPage,
+  pages: readonly CachedTaskDetailPage[],
+): boolean {
+  if (
+    detail.sourceMessage?.replyToId === messageId
+    || detail.sourceMessage?.replyTo?.id === messageId
+  ) {
+    return true
+  }
+  return pages.some((page) =>
+    page.replies?.some(
+      (r) => r.id === messageId || r.replyToId === messageId || r.replyTo?.id === messageId,
+    ),
+  )
 }
 
 function invalidateOpenChannelBotTaskDetails(
   queryClient: CommunityWsHandlerContext["queryClient"],
-  channelId: string,
-  directMessageId?: string | null,
+  event: BotTaskDetailChannelEvent,
 ) {
+  const directMessageId = event.kind === "create" ? event.replyToId : event.messageId
   if (directMessageId) {
     scheduleBotTaskDetailNewestRefresh(queryClient, directMessageId)
   }
-  const parentMsgId = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)?.parentMessageId
+  const registry = getCommunityDbRegistry(queryClient)
+  const parentMsgId = registry?.collections.channels.get(event.channelId)?.parentMessageId
   for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
     if (query.queryKey.length !== 3 || query.getObserversCount() === 0) continue
-    type DetailShape = {
-      task?: { messageId: string; channelId: string }
-      replyChannelId?: string | null
-      threadChannelId?: string | null
+    const raw = query.state.data as (CachedTaskDetailPage & { pages?: CachedTaskDetailPage[] }) | undefined
+    const pages = raw?.pages?.length ? raw.pages : raw ? [raw] : []
+    const detail = pages[0]
+    if (!detail?.task || detail.task.messageId === directMessageId) continue
+
+    const isDedicatedThread =
+      detail.threadChannelId === event.channelId
+      || (Boolean(detail.replyChannelId) && detail.replyChannelId !== detail.task.channelId && detail.replyChannelId === event.channelId)
+      || (Boolean(parentMsgId) && detail.task.messageId === parentMsgId)
+    if (isDedicatedThread) {
+      scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
+      continue
     }
-    const raw = query.state.data as (DetailShape & { pages?: DetailShape[] }) | undefined
-    const detail = raw?.pages ? raw.pages[0] : raw
-    if (!detail?.task) continue
+    if (detail.task.channelId !== event.channelId) continue
+
+    if (event.kind === "create") {
+      if (!event.replyToId) continue
+      const hasUnloadedOlder = Boolean(pages[pages.length - 1]?.hasMoreOlder)
+      if (hasUnloadedOlder || matchesReplyChain(event.replyToId, detail.task.messageId, pages, registry?.collections.messages)) {
+        scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
+      }
+      continue
+    }
+
     if (
-      detail.task.channelId === channelId
-      || detail.replyChannelId === channelId
-      || detail.threadChannelId === channelId
-      || (parentMsgId && detail.task.messageId === parentMsgId)
+      (event.kind === "delete" && event.prunedTaskIds?.has(detail.task.messageId))
+      || matchesLoadedTaskMessage(event.messageId, detail, pages)
     ) {
       scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
     }
@@ -229,7 +305,11 @@ export function handleMessageCreate(
   }
 
   clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
-  invalidateOpenChannelBotTaskDetails(queryClient, event.channelId, event.message.replyToId ?? projected.replyTo?.id)
+  invalidateOpenChannelBotTaskDetails(queryClient, {
+    kind: "create",
+    channelId: event.channelId,
+    replyToId: event.message.replyToId ?? projected.replyTo?.id,
+  })
 
   if (
     event.serverId &&
@@ -293,7 +373,11 @@ export function handleMessageUpdated(
   if (event.approval && (event.approval.status !== "pending" || event.approval.waitingOn !== "you")) {
     invalidateFriends(context.projection)
   }
-  invalidateOpenChannelBotTaskDetails(context.queryClient, event.channelId, event.messageId)
+  invalidateOpenChannelBotTaskDetails(context.queryClient, {
+    kind: "update",
+    channelId: event.channelId,
+    messageId: event.messageId,
+  })
 }
 
 export function handleMessageDelete(
@@ -307,8 +391,13 @@ export function handleMessageDelete(
   if (cachedBotTasks?.tasks?.some((t) => t.messageId === event.messageId)) {
     void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   }
-  pruneDeletedMessageFromOpenBotTaskDetails(context.queryClient, event.messageId)
-  invalidateOpenChannelBotTaskDetails(context.queryClient, event.channelId, event.messageId)
+  const prunedTaskIds = pruneDeletedMessageFromOpenBotTaskDetails(context.queryClient, event.messageId)
+  invalidateOpenChannelBotTaskDetails(context.queryClient, {
+    kind: "delete",
+    channelId: event.channelId,
+    messageId: event.messageId,
+    prunedTaskIds,
+  })
   const registry = getCommunityDbRegistry(context.queryClient)
   const needsAttentionReconcile = !registry || (
     [...registry.collections.attentionScopes.values()].some(

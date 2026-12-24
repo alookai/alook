@@ -10,7 +10,7 @@ import {
 } from "../index";
 import { queries, withD1Retry, type Database } from "../db/exports";
 import { channelRowFromKernelHead, resolveAndAuthorize } from "./kernel/index";
-import { evaluateResolvedAuthRow, type RawChRow } from "./kernel/authorize-eval";
+import { evaluateResolvedAuthRow, type RawAuthChannelRow, type RawChRow } from "./kernel/authorize-eval";
 import type { CommunityChannelRow } from "../db/queries/community/channel";
 import type { buildMessageSurfaceAccessContext } from "../lib/community-capabilities";
 
@@ -316,6 +316,20 @@ export const requireMessageSurfaceAccess = (
     enforcePostingPolicy: false,
     computeCanSend: opts?.computeCanSend,
   });
+
+export function evaluateKernelMessageSurfaceAccess(
+  row: RawAuthChannelRow | undefined,
+  userId: string,
+  opts?: { computeCanSend?: boolean },
+): PermissionResult<MessageSurfaceAccess> {
+  const includeComm = opts?.computeCanSend === true;
+  const res = evaluateResolvedAuthRow(row, userId, { includeCommunicationChecks: includeComm });
+  return kernelResultToSurfaceAccess(res, {
+    checkCommunication: false,
+    enforcePostingPolicy: false,
+    includeCanSendOnDm: includeComm,
+  });
+}
 
 export const requireMessageSurfaceCommunicationAccess = (
   db: Database,
