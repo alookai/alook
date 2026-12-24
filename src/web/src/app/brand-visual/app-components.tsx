@@ -1,21 +1,12 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import type { WorkTurnBlock } from "@alook/shared"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
-import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Dialog } from "@/components/ui/dialog"
 import { ReactionDetailsDialog } from "@/components/community/messages/message-reactions"
 import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
-import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
-import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
-import { WorkTurnBlocks } from "@/components/community/work/work-turn-blocks"
-import { WorkThreadsSidebarView } from "@/components/community/work/work-threads-sidebar"
-import { WorkThreadHeader } from "@/components/community/work/work-thread-chrome"
-import { WorkPendingInputCard } from "@/components/community/work/work-pending-input-card"
-import { WorkThreadRuntimeBar } from "@/components/community/work/work-thread-runtime-bar"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
@@ -31,11 +22,9 @@ import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-
 import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
 import { InboxMessagePreview } from "@/components/community/shell/inbox/inbox-message-preview"
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import {
-  buildDemoUnreadServers, DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS, DEMO_INBOX_WORK_THREADS, DEMO_INITIAL_WORK_UNREAD_IDS,
-  DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_WORK_MACHINES, DEMO_WORK_PENDING_INPUT,
-  DEMO_WORK_PROJECTS, DEMO_WORK_THREADS, stampDemoWorkThreads, useDemoClientNowMs,
+  buildDemoUnreadServers, DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS,
+  DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS,
 } from "@/components/home/landing-interactive-shell-data"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { MemberList } from "@/components/community/members/member-list"
@@ -339,9 +328,9 @@ export function AppComponents() {
         <Specimen label="Server rail" note="Click a server" className={s.specRail}>
           <div className={s.railHost}>
             <ServerRail servers={DEMO_SERVERS} folders={[]} activeServerId={railView === "server" ? server : ""} view={railView}
-              workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={0}
+              bottomInset={0}
               footer={<ActiveSessionsRailCounterView snapshot={DEMO_ACTIVE_SESSIONS_SNAPSHOT} />}
-              onHome={() => setRailView("dm")} onThreads={() => setRailView("threads")} onServer={() => setRailView("server")}
+              onHome={() => setRailView("dm")} onServer={() => setRailView("server")}
               onServerNavigate={(id: string) => { setServer(id); setRailView("server") }} />
           </div>
         </Specimen>
@@ -406,7 +395,6 @@ export function AppComponents() {
                     lastUnreadSeq: 4,
                     unreadCount: 4,
                   }]}
-                  unreadWorkThreads={DEMO_INBOX_WORK_THREADS.filter((wt) => !inboxReadIds.has(wt.channelId))}
                   mentions={[]}
                   marked={inboxUnmarkedIds.has(MESSAGES[0]?.id ?? "m1") ? [] : [{
                     id: MESSAGES[0]?.id ?? "m1",
@@ -510,200 +498,6 @@ export function AppComponents() {
             {channelOpen ? <CreateChannelDialog category="Product" onClose={() => setChannelOpen(false)} onCreate={() => {}} /> : null}
           </div>
         </Specimen>
-      </div>
-    </Fixtures>
-  )
-}
-
-const WORK_TURN_COMPLETED_BLOCKS: readonly WorkTurnBlock[] = [
-  {
-    kind: "reasoning",
-    text: "Checking work-thread mobile layout bounds at 375px and verifying inline diff containment before patching.",
-  },
-  {
-    kind: "tool_call",
-    callId: "bv-read-1",
-    name: "Read",
-    category: "read",
-    target: "src/components/community/work/work-turn-blocks.tsx",
-    status: "completed",
-    durationMs: 42,
-  },
-  {
-    kind: "tool_call",
-    callId: "bv-edit-2",
-    name: "Edit",
-    category: "edit",
-    target: "src/components/community/work/work-turn-blocks.tsx",
-    diff: {
-      added: 6,
-      removed: 2,
-      preview: [
-        "@@ -12,4 +12,6 @@",
-        "-const MUTED_ROW_BTN = \"flex h-5 min-w-0 cursor-pointer items-center\"",
-        "+const MUTED_ROW_BTN = \"flex min-h-9 min-w-0 max-w-full cursor-pointer items-center py-1.5 sm:h-5 sm:min-h-0 sm:py-0\"",
-      ].join("\n"),
-    },
-    status: "completed",
-    durationMs: 128,
-  },
-  {
-    kind: "tool_call",
-    callId: "bv-cmd-3",
-    name: "Bash",
-    category: "command",
-    target: "pnpm --filter @alook/web exec vitest run src/components/community/work",
-    outputPreview: "Test Files  4 passed (4)\nTests       36 passed (36)\nDuration    1.18s",
-    status: "completed",
-    durationMs: 1180,
-  },
-  {
-    kind: "text",
-    text: "Updated mobile touch targets to 36px while keeping desktop rows at 20px. Verified **0px horizontal overflow** at 375px and 390px.",
-  },
-]
-
-const WORK_TURN_STREAMING_BLOCKS: readonly WorkTurnBlock[] = [
-  {
-    kind: "tool_call",
-    callId: "bv-live-cmd",
-    name: "Bash",
-    category: "command",
-    target: "pnpm --filter @alook/web knip",
-    status: "running",
-  },
-  {
-    kind: "reasoning",
-    text: "Checking unused exports across brand-visual and work-thread modules before finishing.",
-  },
-]
-
-const WORK_TURN_STOPPED_BLOCKS: readonly WorkTurnBlock[] = [
-  {
-    kind: "tool_call",
-    callId: "bv-stop-cmd",
-    name: "Bash",
-    category: "command",
-    target: "pnpm --filter @alook/web test:watch",
-    status: "error",
-    durationMs: 2400,
-  },
-]
-
-const EMPTY_WORK_BLOCKS: readonly WorkTurnBlock[] = []
-const WORK_SPECIMEN_UNREAD_IDS = new Set(DEMO_INITIAL_WORK_UNREAD_IDS)
-
-export function WorkTurnBlocksSpecimen() {
-  const clientNowMs = useDemoClientNowMs()
-  const [activeThreadId, setActiveThreadId] = useState(DEMO_WORK_THREADS[0]!.channelId)
-  const [specimenThreads, setSpecimenThreads] = useState(() => [...DEMO_WORK_THREADS])
-  const displayThreads = stampDemoWorkThreads(specimenThreads, clientNowMs)
-  const activeThread = displayThreads.find((t) => t.channelId === activeThreadId) ?? displayThreads[0]!
-  return (
-    <Fixtures>
-      <div className="flex flex-col gap-6">
-        <Specimen label="Workbench chrome" note="Folders sidebar, thread header, pending input prompt, and runtime selector">
-          <div className="grid grid-cols-1 divide-y divide-border/70 bg-(--tn-paper-raised) sm:grid-cols-[260px_minmax(0,1fr)] sm:divide-x sm:divide-y-0">
-            <div className="flex h-96 min-w-0 flex-col bg-sidebar">
-              <WorkThreadsSidebarView projects={DEMO_WORK_PROJECTS} threads={displayThreads} machines={DEMO_WORK_MACHINES} activeChannelId={activeThread.channelId} unreadChannelIds={WORK_SPECIMEN_UNREAD_IDS} onSelectThread={setActiveThreadId} />
-            </div>
-            <div className="flex min-w-0 flex-col justify-between bg-background">
-              <WorkThreadHeader channelId={activeThread.channelId} thread={activeThread} compactRuntime={compactRuntimeLabel(activeThread.runtime)}
-                mobileLocationLabel="alook" machineDisplayName={DEMO_WORK_MACHINES[0]!.displayName} machineOnline
-                isActive={activeThread.status === "running" || activeThread.status === "waiting_input"} isWaitingInput={activeThread.status === "waiting_input"}
-                stopping={false} renaming={false} renameDraft="" membersOpen={false} headerMenuOpen={false}
-                onMobileBack={noop} onOpenRuntimePicker={noop} onStartRename={noop} onRenameDraftChange={noop}
-                onCommitRename={noop} onCancelRename={noop} onStopThread={noop} onToggleMembers={noop} onHeaderMenuOpenChange={noop}
-                onTogglePin={noop} onToggleArchive={noop} onDeleteThread={noop} />
-              <div className="flex flex-col gap-2 px-4 py-3">
-                <WorkPendingInputCard pendingInput={DEMO_WORK_PENDING_INPUT} onRespond={async () => {}} />
-                <WorkThreadRuntimeBar thread={{ ...activeThread, status: "idle", activeTurnId: null }} machines={DEMO_WORK_MACHINES} canChangeAgent={false}
-                  onUpdateThread={(patch) => setSpecimenThreads((items) => items.map((wt) => wt.channelId === activeThread.channelId ? { ...wt, ...patch } : wt))} />
-              </div>
-            </div>
-          </div>
-        </Specimen>
-        <Specimen
-          label="WorkTurnBlocks"
-          note="Work turns & tool calls · expand steps to inspect diffs and command output"
-        >
-        <div className="grid grid-cols-1 divide-y divide-border/70 bg-(--tn-paper-raised) md:grid-cols-2 md:divide-x md:divide-y-0">
-          <div className="flex min-w-0 flex-col gap-3 p-4">
-            <span className="font-mono text-xs text-muted-foreground">Completed multi-step turn</span>
-            <MessageCellLayout
-              renderer="current"
-              slots={{
-                actions: null,
-                reply: null,
-                selection: null,
-                footer: null,
-                header: null,
-                content: null,
-                avatar: (
-                  <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
-                    <ProviderLogo provider="claude" className="size-5" />
-                  </div>
-                ),
-              }}
-            >
-              <MessageAuthorLine
-                authorName="Claude Code"
-                timestamp="claude-sonnet-4-6 · medium"
-                variant="message"
-              />
-              <WorkTurnBlocks
-                messageId="bv-work-completed"
-                blocks={WORK_TURN_COMPLETED_BLOCKS}
-                status="completed"
-              />
-            </MessageCellLayout>
-          </div>
-          <div className="flex min-w-0 flex-col gap-4 p-4">
-            <span className="font-mono text-xs text-muted-foreground">Live streaming & terminal states</span>
-            <MessageCellLayout
-              renderer="current"
-              slots={{
-                actions: null,
-                reply: null,
-                selection: null,
-                footer: null,
-                header: null,
-                content: null,
-                avatar: (
-                  <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
-                    <ProviderLogo provider="codex" className="size-5" />
-                  </div>
-                ),
-              }}
-            >
-              <MessageAuthorLine
-                authorName="Codex"
-                timestamp="gpt-5.4 · high"
-                variant="message"
-              />
-              <WorkTurnBlocks
-                messageId="bv-work-streaming"
-                blocks={WORK_TURN_STREAMING_BLOCKS}
-                streaming
-                phaseLabel="Streaming…"
-              />
-            </MessageCellLayout>
-            <div className="flex min-w-0 flex-col gap-3 border-t border-border/60 pt-3">
-              <WorkTurnBlocks
-                messageId="bv-work-stopped"
-                blocks={WORK_TURN_STOPPED_BLOCKS}
-                status="interrupted"
-              />
-              <WorkTurnBlocks
-                messageId="bv-work-failed"
-                blocks={EMPTY_WORK_BLOCKS}
-                status="failed"
-                error="Machine disconnected before the turn finished — reconnect to resume."
-              />
-            </div>
-          </div>
-        </div>
-      </Specimen>
       </div>
     </Fixtures>
   )

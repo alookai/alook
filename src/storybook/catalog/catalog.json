@@ -883,8 +883,7 @@
         "Fixtures",
         "ReactionDetailsLauncher",
         "ShareImageLauncher",
-        "Specimen",
-        "WorkTurnBlocksSpecimen"
+        "Specimen"
       ],
       "kind": "composition",
       "examples": [

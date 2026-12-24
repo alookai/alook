@@ -5,7 +5,7 @@ import dynamic from "next/dynamic"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { messagePreviewText, type NotifLevel, type WorkThreadSummary } from "@alook/shared"
+import { messagePreviewText, type NotifLevel } from "@alook/shared"
 import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
@@ -29,29 +29,20 @@ import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/compo
 import { ProfileCard } from "@/components/community/social/profile-card"
 import type { OpenProfile, Profile } from "@/components/community/social/profile-types"
 import { MemberList } from "@/components/community/members/member-list"
-import { WorkThreadsSidebarView } from "@/components/community/work/work-threads-sidebar"
-import { extractLeafFolder, WorkThreadHeader } from "@/components/community/work/work-thread-chrome"
-import { WorkPendingInputCard, type WorkPendingInputResponse } from "@/components/community/work/work-pending-input-card"
-import { WorkThreadRuntimeBar } from "@/components/community/work/work-thread-runtime-bar"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useInboxShortcut } from "@/hooks/community/use-inbox-shortcut"
-import { useWorkFooterTrayInset } from "@/hooks/community/use-work-footer-tray-inset"
 import { useLandingAnnotationDismiss } from "@/hooks/home/use-landing-annotation-dismiss"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
-import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
 import { applyMessageReaction } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
-import type { InboxPinnedDm, Marked, Mention, UnreadWorkThread } from "@/lib/community/models/inbox"
+import type { InboxPinnedDm, Marked, Mention } from "@/lib/community/models/inbox"
 import {
   buildDemoUnreadServers, DEMO_ACTIVE_BOT_RUNTIMES, DEMO_ACTIVE_OWNED_BOTS, DEMO_CHANNELS, DEMO_DMS,
-  DEMO_INITIAL_WORK_UNREAD_IDS, DEMO_MENTIONS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_UNREADS,
-  DEMO_WORK_MACHINES, DEMO_WORK_MESSAGES, DEMO_WORK_PROJECTS, DEMO_WORK_THREADS, stampDemoWorkThreads,
-  toUnreadWorkThread, useDemoClientNowMs,
+  DEMO_MENTIONS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_UNREADS,
 } from "./landing-interactive-shell-data"
 import { LandingBotLog } from "./landing-bot-log"
 import { LandingShellBotAnnotation } from "./landing-shell-bot-annotation"
@@ -96,24 +87,17 @@ function profileData(id: string): Profile {
     identity: person.kind === "bot" ? { kind: "bot", runtime: person.botRuntime ?? null, ownerProfile: { id: person.ownerUserId ?? "demo-gus", handle: person.ownerHandle ?? "Gus#1813" }, ownedByViewer: false } : { kind: "human" } }
 }
 const members: Member[] = [...DEMO_PROFILES.values()].map((person) => ({ id: person.id, userId: person.id, name: person.name!, avatar: person.avatar!, avatarVersion: 0, discriminator: person.discriminator ?? "", status: person.presence ?? "online", sub: person.aboutMe ?? "", role: person.id === "demo-gus" ? "owner" : "member" }))
-const botMembers: Member[] = members.filter((member) => DEMO_PROFILES.get(member.userId)?.kind === "bot")
-const noop = () => {}
 
 function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope?: ResolvedThemeScope; serverThemeMap?: Readonly<Record<string, string>> }) {
   const breakpoint = useBreakpoint()
-  const clientNowMs = useDemoClientNowMs()
   const defaultShellScope = useShellThemeScope()
   const effectiveShellScope = shellThemeScope ?? defaultShellScope
   const [serverId, setServerId] = useState("demo-studio")
   const [conversation, setConversation] = useState("demo-general")
-  const [homePage, setHomePage] = useState<"friends" | "bots" | "machines" | "dm" | "workbench" | null>(null)
+  const [homePage, setHomePage] = useState<"friends" | "bots" | "machines" | "dm" | null>(null)
   const [surface, setSurface] = useState<"list" | "detail">("list")
   const [messages, setMessages] = useState<Record<string, Msg[]>>(DEMO_MESSAGES)
   const [unread, setUnread] = useState(DEMO_UNREADS)
-  const [workThreads, setWorkThreads] = useState<WorkThreadSummary[]>(() => [...DEMO_WORK_THREADS])
-  const [workMessages, setWorkMessages] = useState<Record<string, Msg[]>>(DEMO_WORK_MESSAGES)
-  const [activeWorkThreadId, setActiveWorkThreadId] = useState<string>(DEMO_WORK_THREADS[0]!.channelId)
-  const [workUnreadIds, setWorkUnreadIds] = useState<ReadonlySet<string>>(() => new Set(DEMO_INITIAL_WORK_UNREAD_IDS))
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null)
   const [presentVersion, setPresentVersion] = useState(0)
   const [submitVersion, setSubmitVersion] = useState(0)
@@ -130,7 +114,6 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const [threadMessages, setThreadMessages] = useState<Record<string, Msg[]>>({})
   const [annotationDismissed, setAnnotationDismissed] = useState(false)
   const [annotationRemoved, setAnnotationRemoved] = useState(false)
-  const { bindOverlay: bindWorkFooterOverlay, bindSpacer: bindWorkFooterSpacer } = useWorkFooterTrayInset()
   const fileUrls = useRef<string[]>([])
   useEffect(() => () => { fileUrls.current.forEach((url) => URL.revokeObjectURL(url)) }, [])
   const dismissAnnotation = useCallback(() => setAnnotationDismissed(true), [])
@@ -139,7 +122,6 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   useInboxShortcut(true, toggleInboxShortcut)
 
   const direct = homePage === "dm"
-  const isWorkbench = homePage === "workbench"
   const server = DEMO_SERVERS.find((item) => item.id === serverId)!
   const categories = DEMO_CHANNELS[serverId].map((group) => ({ ...group, channels: group.channels.filter((item) => !leftChannelIds.includes(item.id)) })).filter((group) => group.channels.length > 0)
   const activeGroup = categories.find((item) => item.channels.some((room) => room.id === conversation))
@@ -150,41 +132,23 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const activeMembers = isGroupDm
     ? members.filter((member) => dm.memberPreviews?.some((preview) => preview.id === member.userId))
     : members
-  const displayWorkThreads = useMemo(() => stampDemoWorkThreads(workThreads, clientNowMs), [clientNowMs, workThreads])
-  const activeWorkThread = displayWorkThreads.find((item) => item.channelId === activeWorkThreadId) ?? displayWorkThreads[0]!
-  const activeWorkProject = activeWorkThread.projectId ? DEMO_WORK_PROJECTS.find((project) => project.id === activeWorkThread.projectId) ?? null : null
-  const activeWorkRows = workMessages[activeWorkThread.channelId] ?? []
   const allRows = messages[conversation] ?? []
   const pending = unread[conversation] ?? 0
 
   useEffect(() => {
-    if (!scrollRoot || !pending || isWorkbench) return
+    if (!scrollRoot || !pending) return
     const onScroll = () => {
       if (scrollRoot.clientHeight > 0 && scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 2) setUnread((current) => ({ ...current, [conversation]: 0 }))
     }
     scrollRoot.addEventListener("scroll", onScroll, { passive: true })
     return () => scrollRoot.removeEventListener("scroll", onScroll)
-  }, [conversation, isWorkbench, pending, scrollRoot])
-
-  const patchWorkThread = (channelId: string, patch: Partial<WorkThreadSummary>) =>
-    setWorkThreads((items) => items.map((wt) => (wt.channelId === channelId ? { ...wt, ...patch } : wt)))
-  const clearWorkUnread = (channelId: string) =>
-    setWorkUnreadIds((prev) => { if (!prev.has(channelId)) return prev; const next = new Set(prev); next.delete(channelId); return next })
-
-  const unreadWorkThreads = useMemo<UnreadWorkThread[]>(() => displayWorkThreads.flatMap((wt) => (
-    wt.archivedAt || (wt.status !== "waiting_input" && !workUnreadIds.has(wt.channelId))
-      ? []
-      : [toUnreadWorkThread(wt, (workMessages[wt.channelId] ?? []).length)]
-  )), [displayWorkThreads, workMessages, workUnreadIds])
+  }, [conversation, pending, scrollRoot])
 
   const activeSessionsSnapshot = useMemo(() => buildActiveSessionsSnapshot({
     ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES,
   }), [])
 
-  const channelUnreadCount = Object.values(unread).filter((count) => count > 0).length
-  const workbenchNeedsInputCount = displayWorkThreads.filter((wt) => !wt.archivedAt && wt.status === "waiting_input").length
-  const workbenchUnreadCount = unreadWorkThreads.length
-  const totalUnread = channelUnreadCount + workbenchUnreadCount
+  const totalUnread = Object.values(unread).filter((count) => count > 0).length
 
   const openProfile: OpenProfile = (name, event, _discriminator, id) => {
     const person = id ?? [...DEMO_PROFILES.values()].find((item) => item.name === name)?.id
@@ -196,11 +160,6 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const pickDm = (id: string) => { setHomePage("dm"); pickConversation(id) }
   const messagePerson = (id: string) => { setExtension("none"); pickDm(DEMO_DMS.find((item) => item.userId === id)?.id ?? `demo-dm-${id.slice(5)}`) }
   const showHome = (page: "friends" | "bots" | "machines") => { setHomePage(page); setSurface("detail"); setProfile(null); setThread(null) }
-  const openWorkThread = (channelId: string, nextSurface: "list" | "detail" = "detail") => {
-    setHomePage("workbench"); setActiveWorkThreadId(channelId); setSurface(nextSurface); setExtension("none"); clearTransient()
-    if (nextSurface === "detail") clearWorkUnread(channelId)
-  }
-  const openWorkbench = () => openWorkThread(activeWorkThreadId, breakpoint === "mobile" ? "list" : "detail")
   const catchUp = () => { setUnread((current) => ({ ...current, [conversation]: 0 })); setPresentVersion((value) => value + 1) }
 
   const makeAttachmentList = (files?: SendAttachment[]) => files?.map(({ file, width, height }) => {
@@ -224,42 +183,20 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     return true
   }
 
-  const respondWorkInput = async (channelId: string, payload: WorkPendingInputResponse) => {
-    const target = workThreads.find((wt) => wt.channelId === channelId)
-    const content = payload.text?.trim() || target?.pendingInput?.options.find((opt) => opt.id === payload.optionId)?.label || (payload.approved === false ? "Request changes" : "Approved")
-    const now = new Date().toISOString()
-    setWorkMessages((cur) => ({ ...cur, [channelId]: [...(cur[channelId] ?? []), buildChatMsg(content, (cur[channelId]?.length ?? 0) + 1)] }))
-    patchWorkThread(channelId, { status: "idle", activeTurnId: null, pendingInput: null, lastMessageAt: now, updatedAt: now })
-    clearWorkUnread(channelId); setSubmitVersion((v) => v + 1)
-  }
-  const sendWork = (text: string, files?: SendAttachment[]) => {
-    const trimmed = text.trim()
-    if (!trimmed && !files?.length) return false
-    if (activeWorkThread.status === "waiting_input" && activeWorkThread.pendingInput) {
-      void respondWorkInput(activeWorkThread.channelId, { requestId: activeWorkThread.pendingInput.requestId, turnId: activeWorkThread.pendingInput.turnId, text: trimmed })
-      setReply(null); return true
-    }
-    const now = new Date().toISOString()
-    const id = activeWorkThread.channelId
-    setWorkMessages((cur) => ({ ...cur, [id]: [...(cur[id] ?? []), buildChatMsg(trimmed, (cur[id]?.length ?? 0) + 1, files, reply)] }))
-    patchWorkThread(id, { lastMessageAt: now, updatedAt: now }); setReply(null); setSubmitVersion((v) => v + 1)
-    return true
-  }
-
   const openUnread = (targetServer: string, id: string) => { setServerId(targetServer); setHomePage(null); pickConversation(id); setUnread((items) => ({ ...items, [id]: 0 })); setPresentVersion((value) => value + 1); setExtension("none") }
   const unreadMentions = (id: string) => unread[id] > 0 ? messages[id].slice(-unread[id]).filter((message) => DEMO_MENTIONS[id]?.includes(message.id)) : []
   const unreadServers = buildDemoUnreadServers(unread, messages)
   const mentions: Mention[] = unreadServers.flatMap((item) => item.channels.flatMap((room) => unreadMentions(room.channelId).map((m) => ({ id: room.channelId, server: item.serverName, serverId: item.serverId, channel: room.channelName, channelId: room.channelId, m }))))
 
   const inbox = <InboxPopover surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} viewerUserId="demo-gus"
-    unreads={unreadServers} unreadDms={[]} unreadWorkThreads={unreadWorkThreads} mentions={mentions} marked={marked} pinnedDms={pinnedDms}
+    unreads={unreadServers} unreadDms={[]} mentions={mentions} marked={marked} pinnedDms={pinnedDms}
     hasProjectedUnreads={totalUnread > 0} hasMarkableUnreads={totalUnread > 0} hasProjectedMentions={mentions.length > 0}
     activeTab={inboxTab} onActiveTabChange={setInboxTab} onOpenChannel={(item, room) => openUnread(item.serverId, room.channelId)}
-    onOpenWorkThread={(wt) => openWorkThread(wt.channelId)} onOpenPinnedDm={(item) => { setExtension("none"); pickDm(item.channelId) }}
+    onOpenPinnedDm={(item) => { setExtension("none"); pickDm(item.channelId) }}
     onUnpinDm={(id) => setPinnedDms((items) => items.filter((item) => item.channelId !== id))}
     onOpenMarked={(item) => openUnread(item.serverId ?? serverId, item.channelId)} onUnmark={(id) => setMarked((items) => items.filter((item) => item.m.id !== id))}
     renderUnreadMessages={({ channelId, onToggleReaction, onReact, onCopyMessage, onReplyMessage }) => {
-      const list = workMessages[channelId] ? workMessages[channelId].slice(-1) : (messages[channelId] ?? []).slice(-(unread[channelId] ?? 0))
+      const list = (messages[channelId] ?? []).slice(-(unread[channelId] ?? 0))
       return <MessageOverlayHostProvider><div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
         {list.map((message, index) => {
           const authorName = (message.authorId ? DEMO_PROFILES.get(message.authorId)?.name : undefined) ?? message.authorName ?? "Member"
@@ -279,59 +216,13 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
       setMessages((current) => ({ ...current, [id]: [...(current[id] ?? []), buildChatMsg(content.trim(), (current[id]?.length ?? 0) + 1, options?.attachments, target)] }))
       setUnread((items) => ({ ...items, [id]: 0 }))
     }}
-    onSendWorkTurn={async (channelId, content) => {
-      setWorkMessages((current) => ({ ...current, [channelId]: [...(current[channelId] ?? []), buildChatMsg(content.trim(), (current[channelId]?.length ?? 0) + 1)] }))
-      clearWorkUnread(channelId)
-    }}
-    onRespondWorkInput={respondWorkInput}
-    onMarkChannelRead={async (id) => { setUnread((items) => ({ ...items, [id]: 0 })); clearWorkUnread(id) }}
-    onMarkAllRead={() => { setUnread({}); setWorkUnreadIds(new Set()); setPresentVersion((value) => value + 1) }} />
+    onMarkChannelRead={async (id) => { setUnread((items) => ({ ...items, [id]: 0 })) }}
+    onMarkAllRead={() => { setUnread({}); setPresentVersion((value) => value + 1) }} />
 
   const selfProfile = <ProfileCard extension data={profileData("demo-gus")} x={0} y={0} bp={breakpoint} onClose={() => setExtension("none")} />
-  const sidebar = isWorkbench
-    ? <WorkThreadsSidebarView projects={DEMO_WORK_PROJECTS} threads={displayWorkThreads} machines={DEMO_WORK_MACHINES} activeChannelId={activeWorkThread.channelId} unreadChannelIds={workUnreadIds} onSelectThread={openWorkThread} />
-    : homePage
-      ? <DmSidebar dms={DEMO_DMS} activeDm={direct ? conversation : null} onPickDm={pickDm} onShowFriends={() => showHome("friends")} onShowBots={() => showHome("bots")} onShowMachines={() => showHome("machines")} onNewFriend={() => showHome("friends")} onNewBot={() => showHome("bots")} friendsActive={homePage === "friends"} botsActive={homePage === "bots"} machinesActive={homePage === "machines"} />
-      : <ChannelSidebarTreeOwner key={serverId} scopeKey={`landing:${serverId}`} categories={categories.map((group) => ({ ...group, channels: group.channels.map((item) => ({ ...item, active: item.id === conversation, unread: (unread[item.id] ?? 0) > 0 })) }))} serverName={server.name} activeChannel={conversation} setActiveChannel={pickConversation} isAdmin={false} currentUserId="demo-gus" />
-
-  const workIsActive = isWorkThreadActiveStatus(activeWorkThread.status)
-  const workIsWaitingInput = activeWorkThread.status === "waiting_input"
-  const workCompactRuntime = compactRuntimeLabel(activeWorkThread.runtime)
-  const workMachine = DEMO_WORK_MACHINES[0]!
-
-  const workbenchView = <>
-    <WorkThreadHeader channelId={activeWorkThread.channelId} thread={activeWorkThread} compactRuntime={workCompactRuntime}
-      mobileLocationLabel={activeWorkProject?.name ?? extractLeafFolder(activeWorkThread.cwd) ?? workMachine.displayName}
-      machineDisplayName={workMachine.displayName} machineOnline isActive={workIsActive} isWaitingInput={workIsWaitingInput} stopping={false}
-      renaming={false} renameDraft="" membersOpen={membersOpen} headerMenuOpen={false}
-      onMobileBack={() => setSurface("list")} onOpenRuntimePicker={noop} onStartRename={noop} onRenameDraftChange={noop}
-      onCommitRename={noop} onCancelRename={noop} onHeaderMenuOpenChange={noop} onTogglePin={noop} onToggleArchive={noop} onDeleteThread={noop}
-      onStopThread={() => patchWorkThread(activeWorkThread.channelId, { status: "idle", activeTurnId: null, pendingInput: null })}
-      onToggleMembers={() => setMembersOpen((open) => !open)} />
-    <main data-slot="community-conversation-surface" className={`${styles.messageSurface} flex min-h-0 flex-1 flex-col`}>
-      <ConversationFooterSlotProvider>
-        <MessageList key={activeWorkThread.channelId} channel={activeWorkThread.title || "Thread"} variant="dm" messages={activeWorkRows}
-          workAgentRuntime={activeWorkThread.runtime} alignTop={activeWorkRows.length > 0} disableForward historyStartKnown localSubmitVersion={submitVersion} viewerUserId="demo-gus"
-          onOpenProfile={openProfile} onOpenThread={noop} onReply={(id) => setReply(activeWorkRows.find((row) => row.id === id) ?? null)}
-          resolveUserName={(id) => DEMO_PROFILES.get(id)?.name ?? "Member"}
-          onToggleReaction={(id, emoji) => setWorkMessages((current) => ({ ...current, [activeWorkThread.channelId]: (current[activeWorkThread.channelId] ?? []).map((row) => row.id === id ? { ...row, reactions: applyMessageReaction(row.reactions, emoji, "demo-gus", !row.reactions?.some((reaction) => reaction.emoji === emoji && reaction.me), "demo-gus") } : row) }))}
-          trailingContent={<div ref={bindWorkFooterSpacer} aria-hidden="true" data-slot="work-footer-tray-spacer" className="pointer-events-none shrink-0" />} />
-        <ConversationFooterShell>
-          <div ref={bindWorkFooterOverlay} data-slot="work-footer-overlay" className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex h-0 flex-col justify-end overflow-visible">
-            {workIsWaitingInput && activeWorkThread.pendingInput && (
-              <div className="pointer-events-auto min-w-0">
-                <WorkPendingInputCard key={activeWorkThread.pendingInput.requestId} pendingInput={activeWorkThread.pendingInput} onRespond={(payload) => respondWorkInput(activeWorkThread.channelId, payload)} />
-              </div>
-            )}
-          </div>
-          <WorkThreadRuntimeBar thread={activeWorkThread} machines={DEMO_WORK_MACHINES} canChangeAgent={false} onUpdateThread={(patch) => patchWorkThread(activeWorkThread.channelId, patch)} />
-          <Composer key={activeWorkThread.channelId} channel={activeWorkThread.channelId} context="work" members={botMembers} sendContract="accepted" hideAttach={workIsWaitingInput}
-            placeholder={workIsWaitingInput ? "Type your answer…" : `Ask ${workCompactRuntime}, or @bot to jump in…`} onAcceptSend={sendWork} autoFocus={false}
-            replyingTo={reply ? { authorId: reply.authorId, authorName: DEMO_PROFILES.get(reply.authorId ?? "")?.name ?? "", text: reply.content ?? "" } : undefined} onCancelReply={() => setReply(null)} />
-        </ConversationFooterShell>
-      </ConversationFooterSlotProvider>
-    </main>
-  </>
+  const sidebar = homePage
+    ? <DmSidebar dms={DEMO_DMS} activeDm={direct ? conversation : null} onPickDm={pickDm} onShowFriends={() => showHome("friends")} onShowBots={() => showHome("bots")} onShowMachines={() => showHome("machines")} onNewFriend={() => showHome("friends")} onNewBot={() => showHome("bots")} friendsActive={homePage === "friends"} botsActive={homePage === "bots"} machinesActive={homePage === "machines"} />
+    : <ChannelSidebarTreeOwner key={serverId} scopeKey={`landing:${serverId}`} categories={categories.map((group) => ({ ...group, channels: group.channels.map((item) => ({ ...item, active: item.id === conversation, unread: (unread[item.id] ?? 0) > 0 })) }))} serverName={server.name} activeChannel={conversation} setActiveChannel={pickConversation} isAdmin={false} currentUserId="demo-gus" />
 
   const groupDmChrome = {
     displayName: dm.name,
@@ -379,14 +270,14 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   return <CommunityShellLayout breakpoint={breakpoint} surface={surface} testId="landing-interactive-shell" label="Alook workspace"
     shellThemeScope={shellThemeScope} serverThemeScope={activeServerThemeScope} userBarClearancePx={userBarClearancePx}
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]}
-      view={isWorkbench ? "threads" : homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
-      workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={userBarClearancePx}
+      view={homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
+      bottomInset={userBarClearancePx}
       footer={<ActiveSessionsRailCounterView snapshot={activeSessionsSnapshot} onOpenBot={messagePerson} />}
-      onHome={() => { showHome("friends"); setSurface("list") }} onThreads={openWorkbench} onServerNavigate={pickServer} />}
+      onHome={() => { showHome("friends"); setSurface("list") }} onServerNavigate={pickServer} />}
     sidebar={sidebar}
-    main={<div className="flex min-h-0 flex-1 flex-col bg-background">{isWorkbench ? workbenchView : homePage && homePage !== "dm" ? <WorkspaceHome page={homePage} onBack={() => setSurface("list")} onDm={messagePerson} onOpenProfile={openProfile} onMachines={() => showHome("machines")} /> : conversationView}</div>}
+    main={<div className="flex min-h-0 flex-1 flex-col bg-background">{homePage && homePage !== "dm" ? <WorkspaceHome page={homePage} onBack={() => setSurface("list")} onDm={messagePerson} onOpenProfile={openProfile} onMachines={() => showHome("machines")} /> : conversationView}</div>}
     userBar={<UserBar breakpoint={breakpoint} user={{ id: "demo-gus", name: "Gus", avatar: DEMO_PROFILES.get("demo-gus")!.avatar!, runningBotCount: activeSessionsSnapshot.botGroups.length }}
-      inboxBar={<InboxDockTrigger breakpoint={breakpoint} hasUnread={totalUnread > 0} unreadCount={totalUnread} todoCount={workbenchNeedsInputCount} open={extension === "inbox"} onOpenChange={(open) => setExtension(open ? "inbox" : "none")} />}
+      inboxBar={<InboxDockTrigger breakpoint={breakpoint} hasUnread={totalUnread > 0} unreadCount={totalUnread} todoCount={0} open={extension === "inbox"} onOpenChange={(open) => setExtension(open ? "inbox" : "none")} />}
       hasUnread={false} inboxOpen={extension === "inbox"} onInboxOpenChange={(open) => setExtension(open ? "inbox" : "none")}
       onOpenProfile={() => setExtension((current) => current === "profile" ? "none" : "profile")} onEditProfile={() => setExtension("profile")}
       extension={{ active: extension, inbox, profile: selfProfile, onDismiss: () => setExtension("none") }} />}

@@ -1,6 +1,6 @@
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { ReactNode } from "react"
-import type { UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
+import type { UnreadServer } from "@/lib/community/models/inbox"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
 import LandingInteractiveShell from "./landing-interactive-shell"
@@ -11,7 +11,6 @@ import {
   DEMO_SERVERS,
   DEMO_MENTIONS,
   DEMO_UNREADS,
-  DEMO_WORK_MESSAGES,
 } from "./landing-interactive-shell-data"
 
 const viewport = vi.hoisted(() => ({ breakpoint: "desktop" as "desktop" | "mobile" }))
@@ -20,21 +19,12 @@ vi.mock("@/components/community/shell/community-shell-layout", () => ({ Communit
 vi.mock("@/components/community/shell/inbox/community-inbox-popover", () => ({
   InboxPopover: ({
     unreads,
-    unreadWorkThreads = [],
     onOpenChannel,
-    onOpenWorkThread,
   }: {
     unreads: UnreadServer[]
-    unreadWorkThreads?: UnreadWorkThread[]
     onOpenChannel: (server: UnreadServer, channel: UnreadServer["channels"][number]) => void
-    onOpenWorkThread?: (wt: UnreadWorkThread) => void
   }) => (
     <div data-testid="mock-inbox-popover">
-      {unreadWorkThreads.map((wt) => (
-        <button key={wt.channelId} onClick={() => onOpenWorkThread?.(wt)}>
-          work:{wt.title}{wt.needsInput ? " (needs-input)" : ""}
-        </button>
-      ))}
       {unreads.flatMap((server) => server.channels.map((channel) => (
         <button key={channel.channelId} onClick={() => onOpenChannel(server, channel)}>
           {channel.channelName} {channel.mentionCount}
@@ -129,11 +119,11 @@ describe("interactive landing workspace", () => {
   it("catches up, reduces the Inbox count, and keeps local messages in their room", async () => {
     render(<LandingInteractiveShell />)
     expect(screen.getByTestId("typing-names")).toHaveTextContent("Alli")
-    expect(screen.getByText(/5 unread conversations or requests/)).toBeInTheDocument()
+    expect(screen.getByText(/3 unread conversations or requests/)).toBeInTheDocument()
     const divider = screen.getByTestId("new-divider").textContent
     fireEvent.click(screen.getByRole("button", { name: "Catch up 3" }))
     expect(screen.getByTestId("new-divider")).toHaveTextContent(divider!)
-    expect(screen.getByText(/4 unread conversations or requests/)).toBeInTheDocument()
+    expect(screen.getByText(/2 unread conversations or requests/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Send test message" }))
     expect(await screen.findByText("A local test message")).toBeVisible()
     expect(screen.getByTestId("new-divider")).toHaveTextContent(divider!)
@@ -141,7 +131,7 @@ describe("interactive landing workspace", () => {
     expect(screen.getByTestId("typing-names")).toBeEmptyDOMElement()
     expect(screen.queryByText("A local test message")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Catch up 2" }))
-    expect(screen.getByText(/3 unread conversations or requests/)).toBeInTheDocument()
+    expect(screen.getByText(/1 unread conversations or requests/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "general" }))
     expect(screen.getByText("A local test message")).toBeVisible()
     expect(screen.queryByRole("button", { name: "Reset demo" })).toBeNull()
@@ -152,52 +142,21 @@ describe("interactive landing workspace", () => {
     const root = screen.getByTestId("mock-message-scroll")
     Object.defineProperties(root, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 }, scrollTop: { value: 500, writable: true } })
     fireEvent.scroll(root)
-    expect(screen.getByText(/5 unread conversations or requests/)).toBeInTheDocument()
+    expect(screen.getByText(/3 unread conversations or requests/)).toBeInTheDocument()
     root.scrollTop = 800
     fireEvent.scroll(root)
-    expect(screen.getByText(/4 unread conversations or requests/)).toBeInTheDocument()
+    expect(screen.getByText(/2 unread conversations or requests/)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Catch up 3" })).toBeNull()
   })
 
-  it("opens an Inbox room or Work Thread at the latest messages and clears its unread immediately", async () => {
+  it("opens an Inbox room at the latest messages and clears its unread immediately without Workbench rail chrome", async () => {
     render(<LandingInteractiveShell />)
+    expect(screen.queryByTestId("community-server-rail-threads")).toBeNull()
     await setupUser().click(screen.getByTestId("community-inbox-trigger"))
-    expect(await screen.findByRole("button", { name: "work:Split welcome flow for mobile (needs-input)" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "design-review 0" }))
-    expect(screen.getByText(/4 unread conversations or requests/)).toBeInTheDocument()
+    expect(screen.getByText(/2 unread conversations or requests/)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Catch up 2" })).toBeNull()
     expect(screen.getByText(DEMO_MESSAGES["demo-design-review"].at(-1)!.content!)).toBeVisible()
-
-    await setupUser().click(screen.getByTestId("community-inbox-trigger"))
-    fireEvent.click(await screen.findByRole("button", { name: "work:Clear note field on Add another" }))
-    expect(screen.getByTestId("work-threads-sidebar")).toBeVisible()
-    expect(screen.getByTestId("work-thread-header-title")).toHaveTextContent("Clear note field on Add another")
-    expect(screen.getByText(/3 unread conversations or requests/)).toBeInTheDocument()
-  })
-
-  it("opens Workbench from the ServerRail, answers a pending input, and switches back to channels", async () => {
-    const user = setupUser()
-    render(<LandingInteractiveShell />)
-    const workbenchLink = screen.getByTestId("community-server-rail-threads")
-    expect(workbenchLink).toBeVisible()
-    expect(workbenchLink).toHaveAttribute("aria-label", "Workbench")
-    expect(screen.queryByTestId("community-server-rail-threads-needs-input")).toBeNull()
-    expect(screen.queryByTestId("community-server-rail-threads-badge")).toBeNull()
-    await user.click(workbenchLink)
-    expect(screen.getByTestId("work-threads-sidebar")).toBeVisible()
-    expect(screen.getByTestId("work-thread-header-title")).toHaveTextContent("Split welcome flow for mobile")
-    expect(screen.getByTestId("work-pending-input-card")).toBeVisible()
-    expect(screen.getByTestId("work-runtime-trigger")).toBeVisible()
-    expect(screen.getByText(DEMO_WORK_MESSAGES["demo-wt-onboarding"]!.at(-1)!.content!)).toBeVisible()
-
-    await user.click(screen.getByTestId("work-pending-option-collapsed"))
-    await user.click(screen.getByTestId("work-pending-submit-button"))
-    expect(screen.queryByTestId("work-pending-input-card")).toBeNull()
-    expect(screen.getByText("Collapsed by default")).toBeVisible()
-
-    await user.click(screen.getByTestId("community-server-icon-demo-studio"))
-    expect(screen.queryByTestId("work-threads-sidebar")).toBeNull()
-    expect(screen.getByText(DEMO_MESSAGES["demo-general"]![0]!.content!)).toBeVisible()
   })
 
   it("renders the bottom-left dot-matrix active sessions counter and jumps to active bots", async () => {
@@ -212,7 +171,6 @@ describe("interactive landing workspace", () => {
     const botRow = await screen.findByTestId("community-server-rail-active-sessions-bot-row-demo-alli")
     await user.click(botRow)
     expect(screen.queryByTestId("community-server-rail-active-sessions-popover")).toBeNull()
-    expect(screen.queryByTestId("work-threads-sidebar")).toBeNull()
     expect(screen.getByText(DEMO_MESSAGES["demo-dm-alli"]!.at(-1)!.content!)).toBeVisible()
   })
 

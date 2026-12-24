@@ -76,7 +76,7 @@ function compareThreadsStable(a: WorkThreadSummary, b: WorkThreadSummary): numbe
   )
 }
 
-export type WorkThreadsSidebarViewProps = {
+type WorkThreadsSidebarViewProps = {
   projects: readonly WorkProjectSummary[]; threads: readonly WorkThreadSummary[]; machines: readonly MachineSummary[]
   activeChannelId: string | null; activeDraftProjectId?: string | null; activeDraftInScratch?: boolean
   unreadChannelIds?: ReadonlySet<string>; collapseOverrides?: Readonly<Record<string, boolean>>
@@ -568,7 +568,7 @@ function WorkThreadsSidebarViewBody({
   )
 }
 
-export function WorkThreadsSidebarView(props: WorkThreadsSidebarViewProps) {
+function WorkThreadsSidebarView(props: WorkThreadsSidebarViewProps) {
   return (
     <CommunityDndProvider>
       <WorkThreadsSidebarViewBody {...props} />
