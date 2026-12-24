@@ -11,22 +11,16 @@ const SHELL_SURFACES = [
     name: "live /c shell (ShellFrameView)",
     file: path.join(SRC_ROOT, "components/community/shell/shell-frame-view.tsx"),
     inboxComponent: "LazyInboxPopover",
-    railSpreadAllowsOnThreads: true,
-    inboxSpreadAllowsWorkThreads: true,
   },
   {
     name: "landing demo (LandingInteractiveShell)",
     file: path.join(SRC_ROOT, "components/home/landing-interactive-shell.tsx"),
     inboxComponent: "InboxPopover",
-    railSpreadAllowsOnThreads: false,
-    inboxSpreadAllowsWorkThreads: false,
   },
   {
     name: "/brand-visual showcase (AppComponents)",
     file: path.join(SRC_ROOT, "app/brand-visual/app-components.tsx"),
     inboxComponent: "InboxPopover",
-    railSpreadAllowsOnThreads: false,
-    inboxSpreadAllowsWorkThreads: false,
   },
 ] as const
 
@@ -63,10 +57,6 @@ function collectImportedIdentifiers(sf: ts.SourceFile): Set<string> {
 
 function hasJsxProp(attrs: ts.JsxAttributes, name: string): boolean {
   return attrs.properties.some((prop) => ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === name)
-}
-
-function hasJsxSpread(attrs: ts.JsxAttributes): boolean {
-  return attrs.properties.some((prop) => ts.isJsxSpreadAttribute(prop))
 }
 
 function getJsxBooleanPropValue(attrs: ts.JsxAttributes, name: string): boolean | undefined {
@@ -114,8 +104,6 @@ describe("shell chrome synchronization contract", () => {
           getJsxBooleanPropValue(inbox, "showHeaderTitle"),
           `${surface.name} <${surface.inboxComponent}> must pass showHeaderTitle={false}`,
         ).toBe(false)
-        const hasWorkThreads = hasJsxProp(inbox, "unreadWorkThreads") || (surface.inboxSpreadAllowsWorkThreads && hasJsxSpread(inbox))
-        expect(hasWorkThreads, `${surface.name} <${surface.inboxComponent}> must pass unreadWorkThreads`).toBe(true)
       }
     })
   }

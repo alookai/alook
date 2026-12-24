@@ -28,12 +28,6 @@ import {
   MachineHelpGallery,
   MachinePrivacyTile,
 } from "@/components/community/onboarding-tiles/machine-help-gallery"
-import {
-  WorkbenchAgentTile,
-  WorkbenchHelpGallery,
-  WorkbenchMentionBotTile,
-  WorkbenchProjectTile,
-} from "@/components/community/onboarding-tiles/workbench-help-gallery"
 import { MachineList, MachineListSkeleton, MachineUpdateDialog } from "@/components/community/machines/machine-list"
 import { PairMachineSheet, PairMachineSteps, type PairMachineSheetMode } from "@/components/community/machines/pair-machine-sheet"
 import { MachineCapacityUsage, MachineLimitDialog } from "@/components/community/machines/machine-capacity"
@@ -145,8 +139,6 @@ function TileSpecimens() {
   const [botHelpMounted, setBotHelpMounted] = useState(false)
   const [machineHelpOpen, setMachineHelpOpen] = useState(false)
   const [machineHelpMounted, setMachineHelpMounted] = useState(false)
-  const [workbenchHelpOpen, setWorkbenchHelpOpen] = useState(false)
-  const [workbenchHelpMounted, setWorkbenchHelpMounted] = useState(false)
   const tiles = [
     ["Connect (landing)", "Landing showcase", <ConnectTile key="c" idPrefix="bv-connect" />],
     ["Create", "Bot empty state", <CreateTile key="cr" idPrefix="bv-create" />],
@@ -159,9 +151,6 @@ function TileSpecimens() {
     ["Interactive cards & Docs", "Bots help #3", <BotRichOutputTile key="br" idPrefix="bv-br" />],
     ["Schedules & triggers", "Bots help #4", <BotScheduleTriggerTile key="bs" idPrefix="bv-bs" />],
     ["Private & in control", "Bots help #5", <BotPrivacyTile key="bv" idPrefix="bv-bv" />],
-    ["Local workspace", "Workbench help #1", <WorkbenchProjectTile key="wbp" idPrefix="bv-wbp" />],
-    ["Run any AI agent", "Workbench help #2", <WorkbenchAgentTile key="wba" idPrefix="bv-wba" />],
-    ["Pull in your bots", "Workbench help #3", <WorkbenchMentionBotTile key="wbm" idPrefix="bv-wbm" />],
   ] as const
   return (
     <div style={grid}>
@@ -174,12 +163,8 @@ function TileSpecimens() {
       <Specimen label="How your bots work" note="Bots help gallery">
         <Pad><Button onClick={() => { setBotHelpMounted(true); setBotHelpOpen(true) }}>Open bots gallery</Button></Pad>
       </Specimen>
-      <Specimen label="How Workbench works" note="Workbench help gallery">
-        <Pad><Button onClick={() => { setWorkbenchHelpMounted(true); setWorkbenchHelpOpen(true) }}>Open workbench gallery</Button></Pad>
-      </Specimen>
       {machineHelpMounted ? <MachineHelpGallery open={machineHelpOpen} onOpenChange={setMachineHelpOpen} /> : null}
       {botHelpMounted ? <AgentHelpGallery open={botHelpOpen} onOpenChange={setBotHelpOpen} /> : null}
-      {workbenchHelpMounted ? <WorkbenchHelpGallery open={workbenchHelpOpen} onOpenChange={setWorkbenchHelpOpen} /> : null}
     </div>
   )
 }
