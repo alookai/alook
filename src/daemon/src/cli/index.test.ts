@@ -911,8 +911,8 @@ describe("inbox pull", () => {
 
   it.each([
     [0, undefined],
-    [1, "You have 1 marked message. Resolve it before going dark unless blocked."],
-    [3, "You have 3 marked messages. Resolve them before going dark unless blocked."],
+    [1, "You have 1 marked message. Resolve it before going dark unless on hold."],
+    [3, "You have 3 marked messages. Resolve them before going dark unless on hold."],
   ])("projects markedCount=%i without fabricating a message", async (markedCount, expected) => {
     const env = await runCli(["inbox", "pull"], {
       inboxPull: async () => ({ messages: [], hasMore: false, markedCount }),

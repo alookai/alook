@@ -100,7 +100,7 @@ describe("unreadDelivery", () => {
     expect(result.text).toContain(
       "If any unread message addresses you, pause your current work immediately to reply and help first, then resume. More unread remain. Run `inbox pull` to read the rest.",
     );
-    expect(result.text).toContain("You have 2 marked messages. Resolve them before going dark unless blocked.");
+    expect(result.text).toContain("You have 2 marked messages. Resolve them before going dark unless on hold.");
     expect(result.text).not.toContain("message mark list");
   });
 
@@ -118,6 +118,7 @@ describe("unreadDelivery", () => {
     expect(normal.kind).toBe("inlined");
     if (normal.kind !== "inlined") return;
     expect(normal.ackBeaconId).toBe("a7f2");
+    expect(normal.text).not.toContain("marked message");
     expect(normal.text).toContain("You have 1 new unread message [ack:a7f2]:");
     expect(normal.text).toContain(
       "If any unread message addresses you, pause your current work immediately to reply (passing `--ack a7f2` on `message send`) and help first, then resume. Otherwise run `inbox pull --ack a7f2`.",

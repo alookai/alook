@@ -365,7 +365,7 @@ export function BotTasksOverview({
                           data-slot="overview-group-toggle"
                           data-testid={`overview-group-toggle-${group.key}`}
                           aria-expanded={isGroupExpanded}
-                          aria-controls={listId}
+                          aria-controls={isGroupExpanded ? listId : undefined}
                           onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
                           className={cn(
                             "h-auto min-h-11 w-full justify-between rounded-xl px-3 py-2 text-xs hover:bg-accent/55 aria-expanded:bg-transparent aria-expanded:hover:bg-accent/55 sm:min-h-8 sm:py-1.5",

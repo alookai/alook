@@ -617,7 +617,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const effectiveFollow =
       effectiveHold !== undefined
         ? !effectiveHold
-        : effectiveBlocked !== undefined
+        : effectiveBlocked !== undefined || hasBlockedBy
           ? (prevMark?.hold ? undefined : true)
           : undefined
 

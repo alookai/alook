@@ -353,13 +353,24 @@ export async function listBotChannelFollowsForMachine(
     }
 
     if (!ref) continue;
-    const rawMarks: Array<{
-      msgRef: string;
-      createdAt: string;
-      messageId: string;
-      blocked: boolean;
-      blockedBy: string[];
-    }> = [];
+    const buildRawFollowMark = (
+      msgRef: string,
+      mark: { createdAt: string; messageId: string; blocked: number; blockedBy: string | null },
+    ) => {
+      const blocked = mark.blocked !== 0;
+      return {
+        msgRef,
+        createdAt: mark.createdAt,
+        messageId: mark.messageId,
+        blocked,
+        blockedBy: blocked
+          ? parseBlockedByIds(mark.blockedBy)
+              .map((id) => blockerHandleById.get(id))
+              .filter((handle): handle is string => Boolean(handle))
+          : [],
+      };
+    };
+    const rawMarks: Array<ReturnType<typeof buildRawFollowMark>> = [];
     if (row.parentChannelId && row.parentMessageId) {
       const parent = parentChannelById.get(row.parentChannelId);
       const openerMark = openerMarkByBotMessage.get(`${row.botId}:${row.parentMessageId}`);
@@ -367,35 +378,13 @@ export async function listBotChannelFollowsForMachine(
         const serverHandle = serverHandleById.get(parent.serverId);
         if (serverHandle) {
           const parentForumRef = formatCanonicalRef({ type: "forum", serverHandle, name: parent.name });
-          const blocked = openerMark.blocked !== 0;
-          rawMarks.push({
-            msgRef: `${parentForumRef}#${openerMark.seq}`,
-            createdAt: openerMark.createdAt,
-            messageId: openerMark.messageId,
-            blocked,
-            blockedBy: blocked
-              ? parseBlockedByIds(openerMark.blockedBy)
-                  .map((id) => blockerHandleById.get(id))
-                  .filter((h): h is string => Boolean(h))
-              : [],
-          });
+          rawMarks.push(buildRawFollowMark(`${parentForumRef}#${openerMark.seq}`, openerMark));
         }
       }
     }
     for (const m of marksByBotChannel.get(`${row.botId}:${row.channelId}`) ?? []) {
       if (m.seq === null) continue;
-      const blocked = m.blocked !== 0;
-      rawMarks.push({
-        msgRef: `${ref}#${m.seq}`,
-        createdAt: m.createdAt,
-        messageId: m.messageId,
-        blocked,
-        blockedBy: blocked
-          ? parseBlockedByIds(m.blockedBy)
-              .map((id) => blockerHandleById.get(id))
-              .filter((h): h is string => Boolean(h))
-          : [],
-      });
+      rawMarks.push(buildRawFollowMark(`${ref}#${m.seq}`, m));
     }
     rawMarks.sort(
       (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),

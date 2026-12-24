@@ -4329,7 +4329,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(turn2Prompt).toMatch(/You have 2 new unread messages \[ack:[a-z0-9]{4}\]:/);
       expect(turn2Prompt).toContain("batch 1 alook msg");
       expect(turn2Prompt).toContain("batch 2 alook msg");
-      expect(turn2Prompt).toContain("You have 1 marked message. Resolve it before going dark unless blocked.");
+      expect(turn2Prompt).toContain("You have 1 marked message. Resolve it before going dark unless on hold.");
       expect(turn2Prompt).not.toContain("message mark list");
       expect(turn2Prompt).toContain('"platform":"telegram"');
       expect(turn2Prompt).toContain("[Webhook: GitHub] PR #1620 opened by Elwira");

@@ -347,9 +347,10 @@ export async function isMessageMarked(
 }
 
 /**
- * Cheap covering-index prefilter returning the subset of `userIds` that hold
- * at least one mark row, allowing multi-bot callers (e.g. daemon resync-wakes)
- * to skip scoped `countMarksForUser` joins for bots with zero marks.
+ * Cheap prefilter returning the subset of `userIds` that hold at least one
+ * active (non-hold) mark row, allowing multi-bot callers (e.g. daemon
+ * resync-wakes) to skip scoped `countMarksForUser` joins for bots with zero
+ * active marks.
  */
 export async function listUserIdsWithAnyMarks(
   db: Database,
@@ -360,7 +361,12 @@ export async function listUserIdsWithAnyMarks(
   const rows = await db
     .selectDistinct({ userId: communityMessageMark.userId })
     .from(communityMessageMark)
-    .where(inArray(communityMessageMark.userId, jsonTextSet(db, uniqueUserIds)));
+    .where(
+      and(
+        inArray(communityMessageMark.userId, jsonTextSet(db, uniqueUserIds)),
+        eq(communityMessageMark.hold, 0),
+      ),
+    );
   return new Set(rows.map((row) => row.userId));
 }
 
@@ -462,6 +468,7 @@ export function buildCountMarksForUserAnchorScopedQuery(
     .where(
       and(
         eq(communityMessageMark.userId, userId),
+        eq(communityMessageMark.hold, 0),
         inArray(
           sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           jsonTextSet(db, uniqueAnchorIds),
@@ -477,7 +484,7 @@ export function buildUserMarkAnchorsQuery(db: Database, userId: string) {
     })
     .from(communityMessageMark)
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId))
-    .where(eq(communityMessageMark.userId, userId));
+    .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.hold, 0)));
 }
 
 export async function countMarksForUser(
@@ -503,6 +510,7 @@ export async function countMarksForUser(
         .where(
           and(
             eq(communityMessageMark.userId, userId),
+            eq(communityMessageMark.hold, 0),
             inArray(communityMessageMark.channelId, ids)
           )
         );

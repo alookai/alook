@@ -192,16 +192,34 @@ describe("durable mark notes", () => {
     expect(await marks.getMessageMark(db, "owner", "opener-msg")).toMatchObject({ following: false, note: "opener active" })
   })
 
-  it("counts only the requesting user and channels in the visible chunks", async () => {
-    await marks.markMessage(db, { ...own, userId: "other" })
-    await marks.markMessage(db, { userId: "owner", channelId: "hidden", messageId: "hidden-message" })
+  it("counts only the requesting user and channels in the visible chunks, excluding held marks while keeping running/blocked and listMarksForUser intact", async () => {
+    await marks.markMessage(db, { ...own, userId: "other", hold: true, following: false })
+    await marks.markMessage(db, { userId: "owner", channelId: "hidden", messageId: "hidden-message", blocked: true, blockedBy: ["other"] })
     const emptyChannels = Array.from({ length: 100 }, (_, index) => `empty-${index}`)
 
+    // owner has 1 running mark (own) + 1 blocked mark (hidden); other has only a held mark.
     await expect(marks.countMarksForUser(db, "owner", { visibleChannelIds: ["channel"] })).resolves.toBe(1)
-    await expect(marks.countMarksForUser(db, "other", { visibleChannelIds: ["hidden"] })).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "owner", { visibleAnchorChannelIds: ["channel"] })).resolves.toBe(1)
+    await expect(marks.countMarksForUser(db, "other", { visibleChannelIds: ["channel", "hidden"] })).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "other", { visibleAnchorChannelIds: ["channel", "hidden"] })).resolves.toBe(0)
     await expect(marks.countMarksForUser(db, "owner", {
       visibleChannelIds: ["channel", ...emptyChannels, "hidden"],
     })).resolves.toBe(2)
+    await expect(marks.countMarksForUser(db, "owner", {
+      visibleAnchorChannelIds: ["channel", "hidden"],
+    })).resolves.toBe(2)
+
+    // listUserIdsWithAnyMarks & buildUserMarkAnchorsQuery exclude hold=1 marks while keeping running/blocked.
+    await expect(marks.listUserIdsWithAnyMarks(db, ["owner", "other"])).resolves.toEqual(new Set(["owner"]))
+    await expect(marks.buildUserMarkAnchorsQuery(db, "other")).resolves.toEqual([])
+    expect((await marks.buildUserMarkAnchorsQuery(db, "owner")).map((r) => r.anchorId).sort()).toEqual(["channel", "hidden"])
+
+    // Putting owner's channel mark on hold drops channel count to 0 while keeping blocked mark & listMarksForUser intact.
+    await marks.markMessage(db, { ...own, hold: true, following: false })
+    await expect(marks.countMarksForUser(db, "owner", { visibleChannelIds: ["channel"] })).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "owner", { visibleAnchorChannelIds: ["channel"] })).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "owner", { visibleChannelIds: ["channel", "hidden"] })).resolves.toBe(1)
+    await expect(marks.listMarksForUser(db, "other", { visibleChannelIds: ["channel"] })).resolves.toHaveLength(1)
   })
 
   it("lists notes from current rows and excludes invisible channels in the query", async () => {

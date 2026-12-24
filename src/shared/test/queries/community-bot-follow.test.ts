@@ -276,7 +276,7 @@ describe("communityBotFollow queries (real migrations)", () => {
 
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", note: "active root", blocked: true, blockedBy: ["owner_1"] })
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_pub_2", note: "parked", following: false, hold: true })
-      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum", messageId: "msg_forum_opener", note: "track post" })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum", messageId: "msg_forum_opener", note: "track post", blocked: true, blockedBy: ["owner_1"] })
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum_thread", messageId: "msg_forum_reply", note: "implement PR" })
 
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:04:00.000Z" })
@@ -296,6 +296,7 @@ describe("communityBotFollow queries (real migrations)", () => {
         channel: "/Alook#5620/issues/#354",
         lastActivityAt: "2026-12-04T06:15:00.000Z",
         markRefs: ["/Alook#5620/issues#354", "/Alook#5620/issues/#354#2"],
+        blockedByRef: { "/Alook#5620/issues#354": ["@Gus#1813"] },
       })
 
       // Unauthorized machine cannot clear another machine's bot follows.

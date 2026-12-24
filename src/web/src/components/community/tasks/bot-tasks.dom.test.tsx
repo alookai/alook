@@ -490,23 +490,31 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const runToggle = view.getByTestId("overview-group-toggle-running")
       const holdToggle = view.getByTestId("overview-group-toggle-hold")
       expect(byYouToggle.getAttribute("aria-expanded")).toBe("true")
+      expect(byYouToggle.getAttribute("aria-controls")).toBeTruthy()
+      expect(document.getElementById(byYouToggle.getAttribute("aria-controls")!)).not.toBeNull()
       expect(runToggle.getAttribute("aria-expanded")).toBe("true")
+      expect(runToggle.getAttribute("aria-controls")).toBeTruthy()
       expect(holdToggle.getAttribute("aria-expanded")).toBe("false")
+      expect(holdToggle.getAttribute("aria-controls")).toBeNull()
       expect(view.getByTestId("overview-task-row-h_by_you")).toBeTruthy()
       expect(view.getByTestId("overview-task-row-h_run")).toBeTruthy()
       expect(view.queryByTestId("overview-task-row-h_hold_1")).toBeNull()
 
-      // Clicking any active group collapses it; clicking hold expands it cleanly
+      // Clicking any active group collapses it (removing dangling aria-controls); clicking hold expands it cleanly
       fireEvent.click(byYouToggle)
       expect(byYouToggle.getAttribute("aria-expanded")).toBe("false")
+      expect(byYouToggle.getAttribute("aria-controls")).toBeNull()
       expect(view.queryByTestId("overview-task-row-h_by_you")).toBeNull()
 
       fireEvent.click(runToggle)
       expect(runToggle.getAttribute("aria-expanded")).toBe("false")
+      expect(runToggle.getAttribute("aria-controls")).toBeNull()
       expect(view.queryByTestId("overview-task-row-h_run")).toBeNull()
 
       fireEvent.click(holdToggle)
       expect(holdToggle.getAttribute("aria-expanded")).toBe("true")
+      expect(holdToggle.getAttribute("aria-controls")).toBeTruthy()
+      expect(document.getElementById(holdToggle.getAttribute("aria-controls")!)).not.toBeNull()
       const holdRow1 = view.getByTestId("overview-task-row-h_hold_1")
       expect(holdRow1.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       expect(holdRow1.querySelector('[data-task-status-glyph="running"]')).toBeNull()
