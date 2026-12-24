@@ -549,7 +549,7 @@ export async function expectMessageCreateIdentity(
   frames: Awaited<ReturnType<typeof proxyCommunityWebSockets>>["frames"],
   channelId: string,
   message: PostedMessageIdentity,
-  nonce: string,
+  nonce: string | null,
 ): Promise<void> {
   expect(message.id.length).toBeGreaterThan(0)
   expect(message.seq).toBeGreaterThan(0)

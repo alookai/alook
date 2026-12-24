@@ -386,9 +386,124 @@ it("batches all decision card text fields into a single filterBatchWithResult ev
   })).rejects.toMatchObject({ status: 422, code: "PII_BLOCKED" });
 
   expect(batchSpy).toHaveBeenCalledTimes(1);
-  expect(batchSpy.mock.calls[0]?.[1]).toHaveLength(7);
+  expect(batchSpy.mock.calls[0]?.[1]).toHaveLength(8);
+  expect(batchSpy.mock.calls[0]?.[1]).toContain("ask-pii-batch");
   expect(singleSpy).not.toHaveBeenCalled();
   expect(seen).toHaveLength(0);
+});
+
+it("blocks PII in body.nonce, extra content fields, and decision card id/mentions fields before upstream", async () => {
+  const { proxy, a, store, seen, request } = await fixture();
+  const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
+  const secretKey = `sk_test_${"a".repeat(24)}`;
+  await store.local("a", {
+    action: "add",
+    name: "Codename",
+    description: "Block internal codename",
+    source: 'export default (text: string) => text.includes("ZEPHYR_SECRET");',
+  });
+
+  // 1. PII in body.nonce on normal send, attachment-only send, and decision card send -> 422 PII_BLOCKED
+  for (const body of [
+    { channel: "/test#1234/general", content: { text: "Clean message" }, nonce: "leak-alice@example.com" },
+    { channel: "/test#1234/general", content: {}, attachments: ["file-1"], nonce: secretKey },
+    {
+      channel: "/test#1234/general",
+      content: { text: "" },
+      nonce: "nonce-ZEPHYR_SECRET",
+      question: {
+        summary: "Clean summary",
+        questions: [{ question: "Pick one?", options: [{ label: "Yes" }, { label: "No" }] }],
+      },
+    },
+    { channel: "/test#1234/general", content: { text: "Clean message", extra: "alice@example.com" }, nonce: "clean-1" },
+    { channel: "/test#1234/general", content: { text: "Clean message", phone: 13800138000 }, nonce: "clean-2" },
+    { channel: "/test#1234/general", content: { text: "Clean message" }, attachments: ["alice@example.com"] },
+    {
+      channel: "/test#1234/general",
+      content: { text: "Clean message" },
+      nonce: "clean-page-nonce",
+      page: { id: "page_ZEPHYR_SECRET" },
+    },
+  ]) {
+    const res = await request("/api/community/channels/resolve/messages", body);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: "PII_BLOCKED" });
+  }
+
+  // 2. PII/secret in question.id, option.id, and question.mentions -> 422 PII_BLOCKED
+  for (const question of [
+    {
+      summary: "Clean summary",
+      questions: [
+        { id: secretKey, question: "Pick one?", options: [{ label: "Yes" }, { label: "No" }] },
+      ],
+    },
+    {
+      summary: "Clean summary",
+      questions: [
+        {
+          id: "q_clean",
+          question: "Pick one?",
+          options: [{ id: "13800138000", label: "Yes" }, { id: "opt_b", label: "No" }],
+        },
+      ],
+    },
+    {
+      mentions: ["@alice@example.com#1234"],
+      summary: "Clean summary",
+      questions: [
+        { id: "q_clean", question: "Pick one?", options: [{ label: "Yes" }, { label: "No" }] },
+      ],
+    },
+    {
+      mentions: ["@ZEPHYR_SECRET#1234"],
+      summary: "Clean summary",
+      questions: [
+        { id: "q_clean", question: "Pick one?", options: [{ label: "Yes" }, { label: "No" }] },
+      ],
+    },
+  ]) {
+    await expect(api.send({
+      agentId: "a",
+      channel: "/test#1234/general",
+      content: { text: "" },
+      nonce: "550e8400-e29b-41d4-a716-446655440000",
+      question,
+    })).rejects.toMatchObject({ status: 422, code: "PII_BLOCKED" });
+  }
+  expect(seen).toHaveLength(0);
+
+  // Clean UUID nonce + clean decision card IDs & mentions pass and forward verbatim
+  const cleanCard = {
+    mentions: ["@gus#1813"],
+    summary: "Approve release?",
+    questions: [
+      {
+        id: "release_step_1",
+        header: "Deploy",
+        question: "Proceed with release?",
+        options: [
+          { id: "opt_yes", label: "Yes", description: "Ship now" },
+          { id: "opt_no", label: "No", description: "Hold" },
+        ],
+      },
+    ],
+  };
+  const cleanRes = await request("/api/community/channels/resolve/messages", {
+    channel: "/test#1234/general",
+    content: { text: "" },
+    nonce: "550e8400-e29b-41d4-a716-446655440000",
+    question: cleanCard,
+    replyTo: "alice@example.com",
+    smuggled: "ZEPHYR_SECRET",
+  });
+  expect(cleanRes.status).toBe(200);
+  expect(seen).toHaveLength(1);
+  expect(seen[0]!.body.nonce).toBe("550e8400-e29b-41d4-a716-446655440000");
+  expect(seen[0]!.body.question).toEqual(cleanCard);
+  expect(seen[0]!.body).not.toHaveProperty("replyTo");
+  expect(seen[0]!.body).not.toHaveProperty("smuggled");
 });
 
 it("strips caller-forged piiSpans on clean sends and blocks PII hits locally", async () => {

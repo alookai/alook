@@ -793,4 +793,99 @@ describe("message delivery route", () => {
     ])
   })
 
+  it("delivers clientNonce only to authorId and strips it for all other contentUserIds", async () => {
+    const delivered = new Map<string, InternalBundleBody>()
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      delivered.set(target, await request.clone().json() as InternalBundleBody)
+      return successfulReceipt(request)
+    })
+
+    const nonceBatch: MessageDeliveryBatch = {
+      ...batch,
+      messageEvent: {
+        ...messageEvent,
+        profiles: [
+          ...messageEvent.profiles,
+          { id: "peer-1", name: "Bob", discriminator: "0002", avatar: null, avatarVersion: 0 },
+        ],
+        message: { ...messageEvent.message, replyToId: "message-0", clientNonce: "author-secret-nonce-123" },
+        relatedMessages: [
+          {
+            ...messageEvent.message,
+            id: "message-0",
+            authorId: "peer-1",
+            authorName: "Bob",
+            seq: 3,
+            clientNonce: "peer-related-nonce-456",
+          },
+        ],
+      },
+      contentUserIds: ["author", "peer-1", "peer-2"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }
+
+    const response = await suite.handler.fetch(await deliveryRequest(nonceBatch), suite.env as never)
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
+
+    const authorEvent = delivered.get("author")?.events[0] as {
+      message: { clientNonce: string | null }
+      relatedMessages?: Array<{ clientNonce: string | null }>
+    }
+    const peer1Event = delivered.get("peer-1")?.events[0] as {
+      message: { clientNonce: string | null }
+      relatedMessages?: Array<{ clientNonce: string | null }>
+    }
+    const peer2Event = delivered.get("peer-2")?.events[0] as {
+      message: { clientNonce: string | null }
+      relatedMessages?: Array<{ clientNonce: string | null }>
+    }
+
+    expect(authorEvent.message.clientNonce).toBe("author-secret-nonce-123")
+    expect(authorEvent.relatedMessages?.[0]?.clientNonce).toBeNull()
+    expect(peer1Event.message.clientNonce).toBeNull()
+    expect(peer1Event.relatedMessages?.[0]?.clientNonce).toBeNull()
+    expect(peer2Event.message.clientNonce).toBeNull()
+    expect(peer2Event.relatedMessages?.[0]?.clientNonce).toBeNull()
+    expect(delivered.get("peer-1")?.operationDigest).toBe(delivered.get("peer-2")?.operationDigest)
+    expect(delivered.get("author")?.operationDigest).not.toBe(delivered.get("peer-1")?.operationDigest)
+
+    // When authorId is not in contentUserIds (e.g. bot author), every recipient receives clientNonce: null
+    delivered.clear()
+    const nonAuthorOnlyBatch: MessageDeliveryBatch = {
+      ...nonceBatch,
+      contentUserIds: ["peer-1", "peer-2"],
+    }
+    const res2 = await suite.handler.fetch(await deliveryRequest(nonAuthorOnlyBatch), suite.env as never)
+    expect(res2.status).toBe(200)
+    type MsgEvt = {
+      message: { clientNonce: string | null }
+      relatedMessages?: Array<{ clientNonce: string | null }>
+    }
+    expect((delivered.get("peer-1")?.events[0] as MsgEvt).message.clientNonce).toBeNull()
+    expect((delivered.get("peer-2")?.events[0] as MsgEvt).message.clientNonce).toBeNull()
+
+    // Even when message.clientNonce is null, relatedMessages[*].clientNonce is scrubbed for all recipients
+    delivered.clear()
+    const relatedOnlyNonceBatch: MessageDeliveryBatch = {
+      ...nonceBatch,
+      messageEvent: {
+        ...nonceBatch.messageEvent,
+        message: { ...nonceBatch.messageEvent.message, clientNonce: null },
+      },
+    }
+    const res3 = await suite.handler.fetch(
+      await deliveryRequest(relatedOnlyNonceBatch),
+      suite.env as never,
+    )
+    expect(res3.status).toBe(200)
+    expect((delivered.get("author")?.events[0] as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
+    expect((delivered.get("peer-1")?.events[0] as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
+  })
+
 })

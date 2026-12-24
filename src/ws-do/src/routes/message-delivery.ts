@@ -145,11 +145,33 @@ export async function handleMessageDelivery(
   const bundles = new Map<string, BundleItem[]>()
 
   if (batch.contentUserIds.length > 0) {
-    const preparedMessageItem: BundleItem = {
+    const authorId = batch.messageEvent.message.authorId
+    const hasRelatedNonce = Boolean(batch.messageEvent.relatedMessages?.some((m) => m.clientNonce !== null))
+    const baseEvent = hasRelatedNonce
+      ? {
+          ...batch.messageEvent,
+          relatedMessages: batch.messageEvent.relatedMessages!.map((m) => ({ ...m, clientNonce: null })),
+        }
+      : batch.messageEvent
+    const hasMessageNonce = baseEvent.message.clientNonce !== null
+    let authorItem: BundleItem | null = null
+    let redactedItem: BundleItem | null = null
+    const prepare = (event: CommunityWsEvent): BundleItem => ({
       kind: "prepared",
-      result: prepareCommunityDeliveryEvent(batch.messageEvent, batch.communityContract),
+      result: prepareCommunityDeliveryEvent(event, batch.communityContract),
+    })
+    for (const userId of batch.contentUserIds) {
+      if (!hasMessageNonce || userId === authorId) {
+        authorItem ??= prepare(baseEvent)
+        addBundleItem(bundles, userId, authorItem)
+      } else {
+        redactedItem ??= prepare({
+          ...baseEvent,
+          message: { ...baseEvent.message, clientNonce: null },
+        })
+        addBundleItem(bundles, userId, redactedItem)
+      }
     }
-    for (const userId of batch.contentUserIds) addBundleItem(bundles, userId, preparedMessageItem)
   }
   const unreadBase = {
     type: WS_EVENTS.UNREAD_BUMP,
