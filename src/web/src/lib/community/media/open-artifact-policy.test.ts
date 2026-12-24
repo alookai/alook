@@ -61,6 +61,52 @@ describe("open-artifact-policy", () => {
     })
   })
 
+  it("rejects embeds on the same origin as the host app even when present in allowedOrigins", () => {
+    expect(
+      verifyOpenArtifactEmbedUrl(
+        "https://alook.ai/_p/v1/sig/index.html",
+        ["https://alook.ai", "https://art-1.alook.page"],
+        "https://alook.ai",
+      ),
+    ).toEqual({
+      ok: false,
+      reason: "untrusted-origin",
+    })
+    expect(
+      verifyOpenArtifactEmbedUrl(
+        "https://art-1.alook.page/_p/v1/sig/index.html",
+        ["https://alook.ai", "https://art-1.alook.page"],
+        "https://alook.ai",
+      ),
+    ).toEqual({
+      ok: true,
+      url: "https://art-1.alook.page/_p/v1/sig/index.html",
+      origin: "https://art-1.alook.page",
+    })
+
+    const originalWindow = globalThis.window
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { location: { origin: "https://tauri.localhost" } },
+    })
+    try {
+      expect(
+        verifyOpenArtifactEmbedUrl(
+          "https://tauri.localhost/_p/v1/sig/index.html",
+          ["https://tauri.localhost"],
+        ),
+      ).toEqual({
+        ok: false,
+        reason: "untrusted-origin",
+      })
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: originalWindow,
+      })
+    }
+  })
+
   it("validates external http/https links", () => {
     expect(isSafeExternalHttpUrl("https://alook.ai/docs")).toBe("https://alook.ai/docs")
     expect(isSafeExternalHttpUrl("javascript:void(0)")).toBeNull()

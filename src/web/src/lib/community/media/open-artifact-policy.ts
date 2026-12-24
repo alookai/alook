@@ -40,6 +40,7 @@ export type VerifiedOpenArtifactEmbed =
 export function verifyOpenArtifactEmbedUrl(
   candidateUrl: string,
   allowedOrigins: readonly string[],
+  currentOrigin?: string | null,
 ): VerifiedOpenArtifactEmbed {
   const trimmed = candidateUrl.trim()
   if (!trimmed) return { ok: false, reason: "invalid-url" }
@@ -54,6 +55,13 @@ export function verifyOpenArtifactEmbedUrl(
   }
   if (parsed.origin === "null" || parsed.username || parsed.password) {
     return { ok: false, reason: "invalid-url" }
+  }
+  const rawHostOrigin = currentOrigin !== undefined
+    ? currentOrigin
+    : (typeof window !== "undefined" ? window.location?.origin : undefined)
+  const hostOrigin = rawHostOrigin ? normalizeAllowedOrigin(rawHostOrigin) : null
+  if (hostOrigin && parsed.origin === hostOrigin) {
+    return { ok: false, reason: "untrusted-origin" }
   }
   const allowlist = new Set(normalizeAllowedOrigins(allowedOrigins))
   if (!allowlist.has(parsed.origin)) {
