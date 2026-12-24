@@ -59,25 +59,17 @@ export async function resolveBotTriggerTarget(
   if (actor.kind === "work_thread_machine") {
     return { ok: false, status: 403, error: "forbidden: not available to work threads" }
   }
-  if (actor.kind === "bot") {
-    if (rawBotId !== "me") {
-      return { ok: false, status: 403, error: "Bots can only access their own triggers" }
-    }
-    const bot = await queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId)
-    if (!bot) return { ok: false, status: 404, error: "bot not found" }
-    return {
-      ok: true,
-      ownerUserId: actor.ownerUserId,
-      botId: actor.userId,
-      bot: { id: bot.id, machineId: bot.machineId ?? null },
-    }
+  if (actor.kind === "bot" && rawBotId !== "me") {
+    return { ok: false, status: 403, error: "Bots can only access their own triggers" }
   }
-  const bot = await queries.communityBot.getBotOwnedBy(db, rawBotId, actor.userId)
+  const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+  const botId = actor.kind === "bot" ? actor.userId : rawBotId
+  const bot = await queries.communityBot.getBotOwnedBy(db, botId, ownerUserId)
   if (!bot) return { ok: false, status: 404, error: "bot not found" }
   return {
     ok: true,
-    ownerUserId: actor.userId,
-    botId: rawBotId,
+    ownerUserId,
+    botId,
     bot: { id: bot.id, machineId: bot.machineId ?? null },
   }
 }
@@ -114,14 +106,62 @@ function normalizeEmailAllowedSenders(
   return { ok: true, senders: out }
 }
 
-function buildDaemonTriggerSyncPayload(
-  botId: string,
-  webhook: StoredBotWebhook,
-): Parameters<typeof pushImConfigSyncToMachine>[2] | null {
-  if (webhook.transport !== "daemon_poll" || !isDaemonTriggerProvider(webhook.provider)) {
-    return null
+type EncryptResult = { ok: true; encrypted: string } | { ok: false; status: 503; error: string }
+
+async function encryptOrFail(encrypt: () => Promise<string>, error: string): Promise<EncryptResult> {
+  try {
+    return { ok: true, encrypted: await encrypt() }
+  } catch {
+    return { ok: false, status: 503, error }
   }
-  return {
+}
+
+const encryptSecretOrFail = (
+  env: ApiWebhookSecretEnv,
+  secret: string,
+  error = "webhook signing secret service unavailable",
+) => encryptOrFail(() => encryptBotWebhookSecret(env, secret), error)
+
+const encryptOutboundCredsOrFail = (env: ApiWebhookSecretEnv, creds: ApiOutboundImCreds) =>
+  encryptOrFail(() => encryptOutboundImCreds(env, creds), "credential encryption service unavailable")
+
+async function rotateWebhookToken() {
+  const token = newBotWebhookToken()
+  return { token, tokenHash: await hashBotWebhookToken(token) }
+}
+
+async function generateAndEncryptSigningSecret(env: ApiWebhookSecretEnv) {
+  const secret = newBotWebhookSigningSecret()
+  const enc = await encryptSecretOrFail(env, secret)
+  if (!enc.ok) return enc
+  return { ok: true as const, secret, encrypted: enc.encrypted }
+}
+
+function issuePairingCode(config: BotImConfig): void {
+  config.pairingCode = newImPairingCode()
+  config.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
+}
+
+function deriveEmailAccessPolicy(readScope: BotImConfig["readScope"]): BotImConfig["accessPolicy"] {
+  return (readScope ?? DEFAULT_EMAIL_READ_SCOPE) === "folder" ? "anyone" : "allowlist"
+}
+
+function assignDefined<T, K extends keyof T>(target: T, key: K, value: T[K] | undefined): boolean {
+  if (value === undefined) return false
+  target[key] = value
+  return true
+}
+
+async function syncBotTriggerToMachine(
+  env: ApiWsDoEnv,
+  botId: string,
+  machineId: string | null,
+  webhook: StoredBotWebhook,
+): Promise<void> {
+  if (!machineId || webhook.transport !== "daemon_poll" || !isDaemonTriggerProvider(webhook.provider)) {
+    return
+  }
+  await pushImConfigSyncToMachine(env, machineId, {
     type: "im:config_sync",
     botId,
     triggerId: webhook.id,
@@ -140,7 +180,7 @@ function buildDaemonTriggerSyncPayload(
           readScope: webhook.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
         }
       : {}),
-  }
+  })
 }
 
 function checkWebhookSecretFlags(
@@ -177,18 +217,26 @@ function checkWebhookSecretFlags(
   return null
 }
 
-function validateFeishuVerificationConfig(
+function buildValidatedFeishuCreds(
   label: string,
-  verificationToken: string | null | undefined,
-  encryptKey: string | null | undefined,
-) {
+  appId: string,
+  appSecret: string,
+  verificationToken: string | null,
+  encryptKey: string | null,
+): { ok: true; creds: ApiOutboundImCreds } | { ok: false; status: 400; error: string } {
+  if (!appId || !appSecret) {
+    return { ok: false, status: 400, error: `${label} App ID and App Secret are required` }
+  }
   if (!verificationToken && !encryptKey) {
-    return { ok: false as const, status: 400 as const, error: `${label} Encrypt Key or Verification Token is required` }
+    return { ok: false, status: 400, error: `${label} Encrypt Key or Verification Token is required` }
   }
   if (encryptKey && !verificationToken) {
-    return { ok: false as const, status: 400 as const, error: `${label} Verification Token is required when Encrypt Key is configured` }
+    return { ok: false, status: 400, error: `${label} Verification Token is required when Encrypt Key is configured` }
   }
-  return null
+  return {
+    ok: true,
+    creds: { platform: "feishu", appId, appSecret, verificationToken, encryptKey },
+  }
 }
 
 export async function executeCreateBotWebhook(
@@ -211,8 +259,7 @@ export async function executeCreateBotWebhook(
   const secretErr = checkWebhookSecretFlags(meta, body)
   if (secretErr) return { ok: false, status: 400, error: secretErr }
 
-  const rawToken = newBotWebhookToken()
-  const tokenHash = await hashBotWebhookToken(rawToken)
+  const { token: rawToken, tokenHash } = await rotateWebhookToken()
   const webhookUrl =
     meta.transport === "cloud_webhook" ? buildBotWebhookUrl(req, rawToken) : undefined
 
@@ -233,7 +280,7 @@ export async function executeCreateBotWebhook(
     config.folderOrLabel = body.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL
     config.outboundPolicy = body.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY
     config.readScope = body.readScope ?? DEFAULT_EMAIL_READ_SCOPE
-    config.accessPolicy = config.readScope === "folder" ? "anyone" : "allowlist"
+    config.accessPolicy = deriveEmailAccessPolicy(config.readScope)
     config.requireMentionInGroups = false
   }
   if (
@@ -242,8 +289,7 @@ export async function executeCreateBotWebhook(
     && config.accessPolicy === "allowlist"
     && config.allowedSenders.length === 0
   ) {
-    config.pairingCode = newImPairingCode()
-    config.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
+    issuePairingCode(config)
   }
 
   if (body.provider === "telegram") {
@@ -256,28 +302,17 @@ export async function executeCreateBotWebhook(
     outboundCreds = { platform: "telegram", botToken }
     config.botUsername = registered.botUsername
   } else if (isFeishuFamilyProvider(body.provider)) {
-    const appId = body.feishuAppId?.trim()
-    const appSecret = body.feishuAppSecret?.trim()
-    if (!appId || !appSecret) {
-      return {
-        ok: false,
-        status: 400,
-        error: `${meta.label} App ID and App Secret are required`,
-      }
-    }
-    const verificationToken = body.feishuVerificationToken?.trim() || null
-    const encryptKey = body.feishuEncryptKey?.trim() || null
-    const feishuConfigErr = validateFeishuVerificationConfig(meta.label, verificationToken, encryptKey)
-    if (feishuConfigErr) return feishuConfigErr
+    const validated = buildValidatedFeishuCreds(
+      meta.label,
+      body.feishuAppId?.trim() ?? "",
+      body.feishuAppSecret?.trim() ?? "",
+      body.feishuVerificationToken?.trim() || null,
+      body.feishuEncryptKey?.trim() || null,
+    )
+    if (!validated.ok) return validated
     config.region = resolveFeishuRegion(body.provider, body.feishuRegion)
-    config.feishuAppId = appId
-    outboundCreds = {
-      platform: "feishu",
-      appId,
-      appSecret,
-      verificationToken,
-      encryptKey,
-    }
+    config.feishuAppId = body.feishuAppId!.trim()
+    outboundCreds = validated.creds
   } else if (body.provider === "slack") {
     const signingSecret = body.signingSecret?.trim()
     const botToken = body.botToken?.trim()
@@ -296,36 +331,31 @@ export async function executeCreateBotWebhook(
   } else if (body.provider === "wechat") {
     config.daemonStatus = "scan_required"
     config.requireMentionInGroups = false
-  } else if (meta.secretMode === "generated") {
+  } else if (
+    meta.secretMode === "generated"
+    || (meta.secretMode === "optional" && body.signingSecret === undefined && body.requireSecret === true)
+  ) {
     returnedSigningSecret = newBotWebhookSigningSecret()
     secretToEncrypt = returnedSigningSecret
-  } else if (meta.secretMode === "external") {
-    if (body.signingSecret !== undefined) secretToEncrypt = body.signingSecret
-  } else if (meta.secretMode === "optional") {
-    if (body.signingSecret !== undefined) {
-      secretToEncrypt = body.signingSecret
-    } else if (body.requireSecret === true) {
-      returnedSigningSecret = newBotWebhookSigningSecret()
-      secretToEncrypt = returnedSigningSecret
-    }
+  } else if (
+    (meta.secretMode === "external" || meta.secretMode === "optional")
+    && body.signingSecret !== undefined
+  ) {
+    secretToEncrypt = body.signingSecret
   }
 
   let signingSecretEnc: string | null = null
   if (secretToEncrypt) {
-    try {
-      signingSecretEnc = await encryptBotWebhookSecret(env, secretToEncrypt)
-    } catch {
-      return { ok: false, status: 503, error: "webhook signing secret service unavailable" }
-    }
+    const enc = await encryptSecretOrFail(env, secretToEncrypt)
+    if (!enc.ok) return enc
+    signingSecretEnc = enc.encrypted
   }
 
   let outboundCredsEnc: string | null = null
   if (outboundCreds) {
-    try {
-      outboundCredsEnc = await encryptOutboundImCreds(env, outboundCreds)
-    } catch {
-      return { ok: false, status: 503, error: "credential encryption service unavailable" }
-    }
+    const enc = await encryptOutboundCredsOrFail(env, outboundCreds)
+    if (!enc.ok) return enc
+    outboundCredsEnc = enc.encrypted
   }
 
   const created = await queries.communityBotWebhook.createBotWebhook(db, {
@@ -353,12 +383,7 @@ export async function executeCreateBotWebhook(
     }
   }
 
-  const syncPayload = bot.machineId
-    ? buildDaemonTriggerSyncPayload(bot.id, created.webhook)
-    : null
-  if (syncPayload && bot.machineId) {
-    await pushImConfigSyncToMachine(env, bot.machineId, syncPayload)
-  }
+  await syncBotTriggerToMachine(env, bot.id, bot.machineId, created.webhook)
 
   const machineContext = await getBotMachineContext(db, ownerUserId, bot.machineId)
   return {
@@ -402,17 +427,12 @@ export async function executeUpdateBotWebhook(
   let newTokenHash: string | undefined
   let returnedSigningSecret: string | null | undefined
   let nextSigningSecretEnc: string | null | undefined
-  let hasSigningSecretEnc = false
   let nextOutboundCredsEnc: string | null | undefined
-  let hasOutboundCredsEnc = false
 
   const nextConfig: BotImConfig = { ...existing.config }
   let hasConfig = false
   if (meta.category === "im" || meta.category === "email") {
-    if (body.accessPolicy !== undefined) {
-      nextConfig.accessPolicy = body.accessPolicy
-      hasConfig = true
-    }
+    if (assignDefined(nextConfig, "accessPolicy", body.accessPolicy)) hasConfig = true
     if (body.allowedSenders !== undefined) {
       if (meta.category === "email") {
         const checked = normalizeEmailAllowedSenders(body.allowedSenders)
@@ -423,30 +443,16 @@ export async function executeUpdateBotWebhook(
       }
       hasConfig = true
     }
-    if (body.requireMentionInGroups !== undefined && meta.supportsGroups) {
-      nextConfig.requireMentionInGroups = body.requireMentionInGroups
+    if (meta.supportsGroups && assignDefined(nextConfig, "requireMentionInGroups", body.requireMentionInGroups)) {
       hasConfig = true
     }
   }
   if (meta.category === "email") {
-    if (body.accountEmail !== undefined) {
-      nextConfig.accountEmail = body.accountEmail
-      hasConfig = true
-    }
-    if (body.folderOrLabel !== undefined) {
-      nextConfig.folderOrLabel = body.folderOrLabel
-      hasConfig = true
-    }
-    if (body.outboundPolicy !== undefined) {
-      nextConfig.outboundPolicy = body.outboundPolicy
-      hasConfig = true
-    }
-    if (body.readScope !== undefined) {
-      nextConfig.readScope = body.readScope
-      hasConfig = true
-    }
-    const effectiveReadScope = nextConfig.readScope ?? DEFAULT_EMAIL_READ_SCOPE
-    const derivedPolicy = effectiveReadScope === "folder" ? "anyone" : "allowlist"
+    if (assignDefined(nextConfig, "accountEmail", body.accountEmail)) hasConfig = true
+    if (assignDefined(nextConfig, "folderOrLabel", body.folderOrLabel)) hasConfig = true
+    if (assignDefined(nextConfig, "outboundPolicy", body.outboundPolicy)) hasConfig = true
+    if (assignDefined(nextConfig, "readScope", body.readScope)) hasConfig = true
+    const derivedPolicy = deriveEmailAccessPolicy(nextConfig.readScope)
     if (nextConfig.accessPolicy !== derivedPolicy) {
       nextConfig.accessPolicy = derivedPolicy
       hasConfig = true
@@ -454,8 +460,7 @@ export async function executeUpdateBotWebhook(
   }
   if (meta.category === "im" && meta.transport === "cloud_webhook") {
     if (body.regeneratePairingCode === true) {
-      nextConfig.pairingCode = newImPairingCode()
-      nextConfig.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
+      issuePairingCode(nextConfig)
       hasConfig = true
     } else if (nextConfig.accessPolicy === "anyone" || nextConfig.allowedSenders.length > 0) {
       if (nextConfig.pairingCode || nextConfig.pairingExpiresAtMs) {
@@ -469,8 +474,7 @@ export async function executeUpdateBotWebhook(
       && nextConfig.allowedSenders.length === 0
       && !nextConfig.pairingCode
     ) {
-      nextConfig.pairingCode = newImPairingCode()
-      nextConfig.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
+      issuePairingCode(nextConfig)
     }
   }
 
@@ -482,8 +486,7 @@ export async function executeUpdateBotWebhook(
         body.botToken?.trim()
         ?? (existingCreds?.platform === "telegram" ? existingCreds.botToken : null)
       if (!botToken) return { ok: false, status: 400, error: "Telegram Bot Token is required" }
-      newToken = newBotWebhookToken()
-      newTokenHash = await hashBotWebhookToken(newToken)
+      ;({ token: newToken, tokenHash: newTokenHash } = await rotateWebhookToken())
       const secretToken = newTelegramSecretToken()
       const registered = await registerTelegramWebhook(
         botToken,
@@ -491,17 +494,15 @@ export async function executeUpdateBotWebhook(
         secretToken,
       )
       if (!registered.ok) return { ok: false, status: 400, error: registered.error }
-      try {
-        nextSigningSecretEnc = await encryptBotWebhookSecret(env, secretToken)
-        hasSigningSecretEnc = true
-        nextOutboundCredsEnc = await encryptOutboundImCreds(env, {
-          platform: "telegram",
-          botToken,
-        })
-        hasOutboundCredsEnc = true
-      } catch {
-        return { ok: false, status: 503, error: "credential encryption service unavailable" }
-      }
+      const secretEnc = await encryptSecretOrFail(env, secretToken, "credential encryption service unavailable")
+      if (!secretEnc.ok) return secretEnc
+      const credsEnc = await encryptOutboundCredsOrFail(env, {
+        platform: "telegram",
+        botToken,
+      })
+      if (!credsEnc.ok) return credsEnc
+      nextSigningSecretEnc = secretEnc.encrypted
+      nextOutboundCredsEnc = credsEnc.encrypted
       nextConfig.botUsername = registered.botUsername
       hasConfig = true
     }
@@ -511,14 +512,10 @@ export async function executeUpdateBotWebhook(
         nextConfig.region = "global"
         hasConfig = true
       }
-    } else if (body.feishuRegion !== undefined) {
-      nextConfig.region = body.feishuRegion
+    } else if (assignDefined(nextConfig, "region", body.feishuRegion)) {
       hasConfig = true
     }
-    if (body.feishuAppId !== undefined) {
-      nextConfig.feishuAppId = body.feishuAppId
-      hasConfig = true
-    }
+    if (assignDefined(nextConfig, "feishuAppId", body.feishuAppId)) hasConfig = true
     const updatingCreds =
       body.feishuAppId !== undefined
       || body.feishuAppSecret !== undefined
@@ -530,39 +527,30 @@ export async function executeUpdateBotWebhook(
       const appId =
         body.feishuAppId?.trim() ?? prevFeishu?.appId ?? existing.config.feishuAppId ?? ""
       const appSecret = body.feishuAppSecret?.trim() ?? prevFeishu?.appSecret ?? ""
-      if (!appId || !appSecret) {
-        return {
-          ok: false,
-          status: 400,
-          error: `${meta.label} App ID and App Secret are required`,
-        }
-      }
-      const nextCreds: ApiOutboundImCreds = {
-        platform: "feishu",
+      const verificationToken =
+        body.feishuVerificationToken !== undefined
+          ? body.feishuVerificationToken.trim() || null
+          : (prevFeishu?.verificationToken ?? null)
+      const encryptKey =
+        body.feishuEncryptKey !== undefined
+          ? body.feishuEncryptKey.trim() || null
+          : (prevFeishu?.encryptKey ?? null)
+      const validated = buildValidatedFeishuCreds(
+        meta.label,
         appId,
         appSecret,
-        verificationToken:
-          body.feishuVerificationToken !== undefined
-            ? body.feishuVerificationToken.trim() || null
-            : (prevFeishu?.verificationToken ?? null),
-        encryptKey:
-          body.feishuEncryptKey !== undefined
-            ? body.feishuEncryptKey.trim() || null
-            : (prevFeishu?.encryptKey ?? null),
-      }
-      const feishuConfigErr = validateFeishuVerificationConfig(meta.label, nextCreds.verificationToken, nextCreds.encryptKey)
-      if (feishuConfigErr) return feishuConfigErr
-      try {
-        nextOutboundCredsEnc = await encryptOutboundImCreds(env, nextCreds)
-        hasOutboundCredsEnc = true
-      } catch {
-        return { ok: false, status: 503, error: "credential encryption service unavailable" }
-      }
+        verificationToken,
+        encryptKey,
+      )
+      if (!validated.ok) return validated
+      const credsEnc = await encryptOutboundCredsOrFail(env, validated.creds)
+      if (!credsEnc.ok) return credsEnc
+      nextOutboundCredsEnc = credsEnc.encrypted
       const credsChanged =
         appId !== (prevFeishu?.appId ?? existing.config.feishuAppId ?? "")
         || appSecret !== (prevFeishu?.appSecret ?? "")
-        || nextCreds.encryptKey !== (prevFeishu?.encryptKey ?? null)
-        || nextCreds.verificationToken !== (prevFeishu?.verificationToken ?? null)
+        || encryptKey !== (prevFeishu?.encryptKey ?? null)
+        || verificationToken !== (prevFeishu?.verificationToken ?? null)
       if (credsChanged) {
         nextConfig.feishuVerifiedAtMs = null
         hasConfig = true
@@ -573,19 +561,15 @@ export async function executeUpdateBotWebhook(
       hasConfig = true
     }
     if (body.rotateCredentials === true) {
-      newToken = newBotWebhookToken()
-      newTokenHash = await hashBotWebhookToken(newToken)
+      ;({ token: newToken, tokenHash: newTokenHash } = await rotateWebhookToken())
       nextConfig.feishuVerifiedAtMs = null
       hasConfig = true
     }
   } else if (existing.provider === "slack") {
     if (body.signingSecret !== undefined) {
-      try {
-        nextSigningSecretEnc = await encryptBotWebhookSecret(env, body.signingSecret)
-      } catch {
-        return { ok: false, status: 503, error: "webhook signing secret service unavailable" }
-      }
-      hasSigningSecretEnc = true
+      const enc = await encryptSecretOrFail(env, body.signingSecret)
+      if (!enc.ok) return enc
+      nextSigningSecretEnc = enc.encrypted
     }
     if (body.botToken !== undefined) {
       const token = body.botToken.trim()
@@ -596,19 +580,15 @@ export async function executeUpdateBotWebhook(
           error: "Slack Bot User OAuth Token must start with xoxb-",
         }
       }
-      try {
-        nextOutboundCredsEnc = await encryptOutboundImCreds(env, {
-          platform: "slack",
-          botToken: token,
-        })
-        hasOutboundCredsEnc = true
-      } catch {
-        return { ok: false, status: 503, error: "credential encryption service unavailable" }
-      }
+      const credsEnc = await encryptOutboundCredsOrFail(env, {
+        platform: "slack",
+        botToken: token,
+      })
+      if (!credsEnc.ok) return credsEnc
+      nextOutboundCredsEnc = credsEnc.encrypted
     }
     if (body.rotateCredentials === true) {
-      newToken = newBotWebhookToken()
-      newTokenHash = await hashBotWebhookToken(newToken)
+      ;({ token: newToken, tokenHash: newTokenHash } = await rotateWebhookToken())
     }
   } else if (existing.category === "email") {
     if (body.signingSecret !== undefined || body.rotateCredentials === true) {
@@ -620,62 +600,37 @@ export async function executeUpdateBotWebhook(
     }
   } else if (existing.provider !== "wechat") {
     if (body.signingSecret !== undefined) {
-      try {
-        nextSigningSecretEnc = await encryptBotWebhookSecret(env, body.signingSecret)
-      } catch {
-        return { ok: false, status: 503, error: "webhook signing secret service unavailable" }
-      }
-      hasSigningSecretEnc = true
+      const enc = await encryptSecretOrFail(env, body.signingSecret)
+      if (!enc.ok) return enc
+      nextSigningSecretEnc = enc.encrypted
     }
 
+    let secretAction: "generate" | "clear" | null = null
     if (body.rotateCredentials === true) {
-      newToken = newBotWebhookToken()
-      newTokenHash = await hashBotWebhookToken(newToken)
+      ;({ token: newToken, tokenHash: newTokenHash } = await rotateWebhookToken())
       if (meta.secretMode === "generated") {
-        returnedSigningSecret = newBotWebhookSigningSecret()
-        try {
-          nextSigningSecretEnc = await encryptBotWebhookSecret(env, returnedSigningSecret)
-        } catch {
-          return { ok: false, status: 503, error: "webhook signing secret service unavailable" }
-        }
-        hasSigningSecretEnc = true
+        secretAction = "generate"
       } else if (meta.secretMode === "optional" && body.signingSecret === undefined) {
-        const shouldHaveSecret =
-          body.requireSecret !== undefined
-            ? body.requireSecret
-            : existing.signingSecretEnc !== null
-        if (shouldHaveSecret) {
-          returnedSigningSecret = newBotWebhookSigningSecret()
-          try {
-            nextSigningSecretEnc = await encryptBotWebhookSecret(env, returnedSigningSecret)
-          } catch {
-            return { ok: false, status: 503, error: "webhook signing secret service unavailable" }
-          }
-          hasSigningSecretEnc = true
-        } else {
-          returnedSigningSecret = null
-          nextSigningSecretEnc = null
-          hasSigningSecretEnc = true
-        }
+        const shouldHaveSecret = body.requireSecret ?? (existing.signingSecretEnc !== null)
+        secretAction = shouldHaveSecret ? "generate" : "clear"
       }
     } else if (
       meta.secretMode === "optional"
       && body.requireSecret !== undefined
       && body.signingSecret === undefined
     ) {
-      if (body.requireSecret && existing.signingSecretEnc === null) {
-        returnedSigningSecret = newBotWebhookSigningSecret()
-        try {
-          nextSigningSecretEnc = await encryptBotWebhookSecret(env, returnedSigningSecret)
-        } catch {
-          return { ok: false, status: 503, error: "webhook signing secret service unavailable" }
-        }
-        hasSigningSecretEnc = true
-      } else if (!body.requireSecret && existing.signingSecretEnc !== null) {
-        returnedSigningSecret = null
-        nextSigningSecretEnc = null
-        hasSigningSecretEnc = true
-      }
+      if (body.requireSecret && existing.signingSecretEnc === null) secretAction = "generate"
+      else if (!body.requireSecret && existing.signingSecretEnc !== null) secretAction = "clear"
+    }
+
+    if (secretAction === "generate") {
+      const generated = await generateAndEncryptSigningSecret(env)
+      if (!generated.ok) return generated
+      returnedSigningSecret = generated.secret
+      nextSigningSecretEnc = generated.encrypted
+    } else if (secretAction === "clear") {
+      returnedSigningSecret = null
+      nextSigningSecretEnc = null
     }
   }
 
@@ -703,23 +658,18 @@ export async function executeUpdateBotWebhook(
       instruction: body.instruction,
       tokenHash: newTokenHash,
       signingSecretEnc: nextSigningSecretEnc,
-      hasSigningSecretEnc,
+      hasSigningSecretEnc: nextSigningSecretEnc !== undefined,
       config: hasConfig ? nextConfig : undefined,
       hasConfig,
       runtimeConfig: nextRuntimeConfig,
       hasRuntimeConfig,
       outboundCredsEnc: nextOutboundCredsEnc,
-      hasOutboundCredsEnc,
+      hasOutboundCredsEnc: nextOutboundCredsEnc !== undefined,
     },
   )
   if (!updated) return { ok: false, status: 404, error: "webhook not found" }
 
-  const updateSyncPayload = bot.machineId
-    ? buildDaemonTriggerSyncPayload(bot.id, updated)
-    : null
-  if (updateSyncPayload && bot.machineId) {
-    await pushImConfigSyncToMachine(env, bot.machineId, updateSyncPayload)
-  }
+  await syncBotTriggerToMachine(env, bot.id, bot.machineId, updated)
 
   const [lastDelivery, machineContext] = await Promise.all([
     queries.communityBotWebhook.getLatestDeliveryForWebhook(db, webhookId),
@@ -830,12 +780,7 @@ export async function executeAllowBotImSender(
     return { ok: false, status: 400, error: "maximum allowed senders reached" }
   }
 
-  const allowSyncPayload = bot.machineId
-    ? buildDaemonTriggerSyncPayload(bot.id, result.webhook)
-    : null
-  if (allowSyncPayload && bot.machineId) {
-    await pushImConfigSyncToMachine(env, bot.machineId, allowSyncPayload)
-  }
+  await syncBotTriggerToMachine(env, bot.id, bot.machineId, result.webhook)
 
   const [machineContext, lastDelivery] = await Promise.all([
     getBotMachineContext(db, ownerUserId, bot.machineId),

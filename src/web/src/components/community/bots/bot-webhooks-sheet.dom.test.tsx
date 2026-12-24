@@ -1280,4 +1280,25 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view2.getByTestId(tid.botWebhookSubmit))
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Gmail connected"))
   })
+
+  it("shows provider-specific rotate confirmation descriptions for external-secret and secretless webhooks", () => {
+    mocks.webhooks = [
+      webhookItem({ id: "wh_stripe", name: "Stripe", provider: "stripe", hasSigningSecret: true }),
+      webhookItem({ id: "wh_plain", name: "Plain hook", provider: "generic", hasSigningSecret: false }),
+    ]
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookRotate("wh_stripe")))
+    expect(
+      view.getByText("The current link will stop working right away. Your saved credentials stay unchanged."),
+    ).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+
+    fireEvent.click(view.getByTestId(tid.botWebhookRotate("wh_plain")))
+    expect(
+      view.getByText("The current link will stop working right away. Update the other app with the new link."),
+    ).toBeInTheDocument()
+  })
 })

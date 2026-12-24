@@ -764,4 +764,80 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect(badSecret.status).toBe(400)
   })
+
+  it("rotates generated/optional signing secrets and returns 503 when encryption keys are unavailable", async () => {
+    const db = {} as Parameters<typeof executeUpdateBotWebhook>[1]
+    const bot = { id: "bot-1", machineId: null }
+    const urlReq = { url: "https://api.alook.test/api/community/bots/bot-1/webhooks/wh-1" }
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(makeWebhookRow({ id: "wh-gh", provider: "github" }))
+    q.communityBotWebhook.updateBotWebhook.mockImplementation(
+      async (_db: unknown, _o: unknown, _b: unknown, id: string, input: Record<string, unknown>) =>
+        makeWebhookRow({
+          id,
+          provider: id === "wh-gen" ? "generic" : "github",
+          signingSecretEnc: input.hasSigningSecretEnc ? (input.signingSecretEnc as string | null) : "v1:aa:bb",
+        }),
+    )
+
+    const rotatedGh = await executeUpdateBotWebhook(
+      makeEnv(),
+      db,
+      urlReq,
+      "owner-1",
+      bot,
+      "wh-gh",
+      { rotateCredentials: true },
+    )
+    expect(rotatedGh.ok).toBe(true)
+    if (rotatedGh.ok) {
+      expect(rotatedGh.webhookUrl).toContain("/api/webhooks/bot/")
+      expect(rotatedGh.signingSecret).toBeTruthy()
+    }
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({ id: "wh-gen", provider: "generic", signingSecretEnc: null }),
+    )
+    const enabledSecret = await executeUpdateBotWebhook(
+      makeEnv(),
+      db,
+      urlReq,
+      "owner-1",
+      bot,
+      "wh-gen",
+      { requireSecret: true },
+    )
+    expect(enabledSecret.ok).toBe(true)
+    if (enabledSecret.ok) expect(enabledSecret.signingSecret).toBeTruthy()
+
+    const noKeyEnv = makeEnv(undefined, { ENCRYPTION_KEY: "", BETTER_AUTH_SECRET: "" })
+    const failedSecret = await executeUpdateBotWebhook(
+      noKeyEnv,
+      db,
+      urlReq,
+      "owner-1",
+      bot,
+      "wh-gen",
+      { requireSecret: true },
+    )
+    expect(failedSecret).toEqual({
+      ok: false,
+      status: 503,
+      error: "webhook signing secret service unavailable",
+    })
+
+    const failedCreds = await executeCreateBotWebhook(noKeyEnv, db, urlReq, "owner-1", bot, {
+      name: "Feishu",
+      provider: "feishu",
+      instruction: "",
+      feishuAppId: "cli_1",
+      feishuAppSecret: "sec_1",
+      feishuVerificationToken: "vt_1",
+    })
+    expect(failedCreds).toEqual({
+      ok: false,
+      status: 503,
+      error: "credential encryption service unavailable",
+    })
+  })
 })
