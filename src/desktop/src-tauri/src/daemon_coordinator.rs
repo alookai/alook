@@ -2136,10 +2136,7 @@ async fn run_managed_daemon_command_once(
         ));
     }
     #[cfg(target_os = "macos")]
-    let verified_helper = blocking_opt(|| {
-        std::env::current_exe().ok().as_deref().and_then(crate::daemon_commands::resolve_bundled_computer_helper)
-    })
-    .await;
+    let verified_helper = blocking_opt(crate::computer_permissions::resolve_computer_helper).await;
     #[cfg(not(target_os = "macos"))]
     let verified_helper: Option<PathBuf> = None;
     apply_managed_computer_helper_env(

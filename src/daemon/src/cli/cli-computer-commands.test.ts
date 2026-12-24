@@ -1,5 +1,6 @@
+import { spawn } from "node:child_process";
 import * as http from "node:http";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -390,6 +391,211 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     symlinkSync(realHelpers, helpersDir, process.platform === "win32" ? "junction" : "dir");
     expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBeUndefined();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "stages bundled macOS helper externally with golden SHA-256 parity, lock safety, and fallback guards",
+    () => {
+      const GOLDEN_STAMP = "c9f0c87ed70e89dd8e4b2f5b203e8f9b78203dcfde70b6ba7702d9fd101fa2b7";
+      const copyBundle = process.platform === "darwin"
+        ? undefined
+        : (src: string, dst: string) => cpSync(src, dst, { recursive: true });
+      const root = mkdtempSync(join(tmpdir(), "alook-helper-stage-"));
+      cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+      const bundledApp = join(root, "Alook.app", "Contents", "Helpers", "Alook Computer Use.app");
+      const bundledBin = join(bundledApp, "Contents", "MacOS", "Alook Computer Use");
+      const bundledPlist = join(bundledApp, "Contents", "Info.plist");
+      const bundledCodeRes = join(bundledApp, "Contents", "_CodeSignature", "CodeResources");
+      const bundledIcon = join(bundledApp, "Contents", "Resources", "icon.icns");
+      mkdirSync(dirname(bundledBin), { recursive: true });
+      mkdirSync(dirname(bundledCodeRes), { recursive: true });
+      mkdirSync(dirname(bundledIcon), { recursive: true });
+      writeFileSync(bundledPlist, "<plist>golden-v1</plist>", "utf8");
+      writeFileSync(bundledBin, "#!/bin/sh\necho golden-v1\n", "utf8");
+      writeFileSync(bundledCodeRes, "<code-resources-v1/>", "utf8");
+      writeFileSync(bundledIcon, "icns-golden-v1", "utf8");
+      chmodSync(bundledBin, 0o755);
+
+      const stageRoot = join(root, "Support", "Alook");
+      const stagedApp = join(stageRoot, "Alook Computer Use.app");
+      const stagedBin = join(stagedApp, "Contents", "MacOS", "Alook Computer Use");
+      const stagedIcon = join(stagedApp, "Contents", "Resources", "icon.icns");
+      const stampPath = join(stageRoot, "Alook Computer Use.app.stamp");
+      const opts = { platform: "darwin" as const, searchRoots: [root], stageRoot, copyBundle };
+
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+      expect(readFileSync(stagedIcon, "utf8")).toBe("icns-golden-v1");
+      expect(readFileSync(stampPath, "utf8").trim()).toBe(GOLDEN_STAMP);
+
+      // Fast-path cache hit skips copy and preserves staged binary inode.
+      const inoBefore = statSync(stagedBin).ino;
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+      expect(statSync(stagedBin).ino).toBe(inoBefore);
+
+      // Tampering staged binary or stray dir at stampPath triggers clean re-sync.
+      writeFileSync(stagedBin, "#!/bin/sh\necho tampered\n", "utf8");
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+      expect(readFileSync(stagedBin, "utf8")).toBe("#!/bin/sh\necho golden-v1\n");
+
+      rmSync(stampPath);
+      mkdirSync(stampPath);
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+      expect(readFileSync(stampPath, "utf8").trim()).toBe(GOLDEN_STAMP);
+
+      // Updating bundled source refreshes staged copy and stamp.
+      writeFileSync(bundledBin, "#!/bin/sh\necho v2\n", "utf8");
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+      expect(readFileSync(stagedBin, "utf8")).toBe("#!/bin/sh\necho v2\n");
+      expect(readFileSync(stampPath, "utf8").trim()).not.toBe(GOLDEN_STAMP);
+
+      // Stray regular file and stray symlink at stagedApp are cleanly replaced.
+      rmSync(stagedApp, { recursive: true, force: true });
+      writeFileSync(stagedApp, "stray-file", "utf8");
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+
+      const strayTarget = join(root, "stray-target");
+      writeFileSync(strayTarget, "x", "utf8");
+      rmSync(stagedApp, { recursive: true, force: true });
+      symlinkSync(strayTarget, stagedApp);
+      expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
+
+      // Non-empty stale .stage.lock (e.g. .DS_Store inside) is atomically renamed and removed.
+      const staleStageRoot = join(root, "StaleLock", "Alook");
+      const staleLockPath = join(staleStageRoot, ".stage.lock");
+      mkdirSync(staleLockPath, { recursive: true, mode: 0o700 });
+      chmodSync(staleStageRoot, 0o700);
+      writeFileSync(join(staleLockPath, ".DS_Store"), "finder", "utf8");
+      const oldDate = new Date(Date.now() - 60_000);
+      utimesSync(staleLockPath, oldDate, oldDate);
+      const staleStagedBin = join(staleStageRoot, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use");
+      expect(
+        resolveDaemonMacosHelperPath({}, { ...opts, stageRoot: staleStageRoot }),
+      ).toBe(staleStagedBin);
+      expect(existsSync(staleLockPath)).toBe(false);
+
+      // Inode-verified unlock must NOT unlink a replacement .stage.lock created by another holder.
+      const inoRoot = join(root, "InoStage", "Alook");
+      const inoLockPath = join(inoRoot, ".stage.lock");
+      let replacementIno = -1;
+      expect(
+        resolveDaemonMacosHelperPath(
+          {},
+          {
+            ...opts,
+            stageRoot: inoRoot,
+            copyBundle: (src, dst) => {
+              cpSync(src, dst, { recursive: true });
+              // Keep the original inode allocated so ext4 does not recycle it on mkdirSync.
+              renameSync(inoLockPath, join(inoRoot, ".kept-old-lock"));
+              mkdirSync(inoLockPath, { mode: 0o700 });
+              replacementIno = lstatSync(inoLockPath).ino;
+            },
+          },
+        ),
+      ).toBe(join(inoRoot, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use"));
+      expect(existsSync(inoLockPath)).toBe(true);
+      expect(lstatSync(inoLockPath).ino).toBe(replacementIno);
+
+      // Fresh lock respects bounded stageLockWaitMs and falls back cleanly without spinning.
+      rmSync(join(inoRoot, "Alook Computer Use.app.stamp"), { force: true });
+      const started = Date.now();
+      expect(
+        resolveDaemonMacosHelperPath({}, { ...opts, stageRoot: inoRoot, stageLockWaitMs: 60 }),
+      ).toBe(bundledBin);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(45);
+
+      // Symlink stageRoot, group-writable stageRoot, and unwritable parent all fall back cleanly.
+      const realStage = join(root, "RealStage");
+      const symStage = join(root, "SymStage");
+      mkdirSync(realStage, { recursive: true, mode: 0o700 });
+      symlinkSync(realStage, symStage, "dir");
+      expect(resolveDaemonMacosHelperPath({}, { ...opts, stageRoot: symStage })).toBe(bundledBin);
+
+      const gwStage = join(root, "GwStage");
+      mkdirSync(gwStage, { recursive: true });
+      chmodSync(gwStage, 0o770);
+      expect(resolveDaemonMacosHelperPath({}, { ...opts, stageRoot: gwStage })).toBe(bundledBin);
+
+      const blockedParent = join(root, "blocked-parent");
+      writeFileSync(blockedParent, "not-a-dir", "utf8");
+      expect(
+        resolveDaemonMacosHelperPath({}, { ...opts, stageRoot: join(blockedParent, "Alook") }),
+      ).toBe(bundledBin);
+
+      // Relative HOME is rejected for default stageRoot (falls back to bundled helper, never relative path).
+      expect(
+        resolveDaemonMacosHelperPath({ HOME: "relative/home" }, { platform: "darwin", searchRoots: [root], stageRoot: undefined }),
+      ).toBe(bundledBin);
+      // Unset HOME exercises os.homedir() fallback safely without touching real ~/Library when stageRoot is null.
+      resolveDaemonMacosHelperPath({}, { platform: "darwin", stageRoot: null });
+
+      // Default stageRoot derives ~/Library/Application Support/Alook from absolute env.HOME hermetically.
+      const fakeHome = join(root, "FakeHome");
+      const homeBundledBin = join(
+        fakeHome, "Applications", "Alook.app", "Contents", "Helpers",
+        "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use",
+      );
+      mkdirSync(dirname(homeBundledBin), { recursive: true });
+      writeFileSync(join(dirname(dirname(homeBundledBin)), "Info.plist"), "<plist>home</plist>", "utf8");
+      writeFileSync(homeBundledBin, "#!/bin/sh\necho home\n", "utf8");
+      chmodSync(homeBundledBin, 0o755);
+      const expectedDefaultStaged = join(
+        fakeHome, "Library", "Application Support", "Alook",
+        "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use",
+      );
+      expect(resolveDaemonMacosHelperPath({ HOME: fakeHome }, { platform: "darwin", copyBundle })).toBe(expectedDefaultStaged);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "waits on cross-process .stage.lock and reuses freshly staged bundle on post-lock re-check without re-copying",
+    async () => {
+      const copyBundle = process.platform === "darwin"
+        ? undefined
+        : (src: string, dst: string) => cpSync(src, dst, { recursive: true });
+      const root = mkdtempSync(join(tmpdir(), "alook-helper-lock-"));
+      cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+      const bundledApp = join(root, "Alook.app", "Contents", "Helpers", "Alook Computer Use.app");
+      const bundledBin = join(bundledApp, "Contents", "MacOS", "Alook Computer Use");
+      mkdirSync(dirname(bundledBin), { recursive: true });
+      writeFileSync(join(bundledApp, "Contents", "Info.plist"), "<plist>lock</plist>", "utf8");
+      writeFileSync(bundledBin, "#!/bin/sh\necho lock\n", "utf8");
+      chmodSync(bundledBin, 0o755);
+
+      // First stage cleanly into a seed root to grab the exact expected bundle + stamp.
+      const seedRoot = join(root, "Seed");
+      const seedBin = resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root], stageRoot: seedRoot, copyBundle });
+      expect(seedBin).toBeTruthy();
+
+      const stageRoot = join(root, "SharedStage");
+      const lockPath = join(stageRoot, ".stage.lock");
+      mkdirSync(lockPath, { recursive: true, mode: 0o700 });
+      chmodSync(stageRoot, 0o700);
+
+      // Child holds .stage.lock for 120ms, populates the staged bundle + stamp, then releases lock.
+      const stagedApp = join(stageRoot, "Alook Computer Use.app");
+      const stampPath = join(stageRoot, "Alook Computer Use.app.stamp");
+      const child = spawn(
+        process.execPath,
+        [
+          "-e",
+          `const fs = require("node:fs");
+setTimeout(() => {
+  fs.cpSync(${JSON.stringify(join(seedRoot, "Alook Computer Use.app"))}, ${JSON.stringify(stagedApp)}, { recursive: true });
+  fs.copyFileSync(${JSON.stringify(join(seedRoot, "Alook Computer Use.app.stamp"))}, ${JSON.stringify(stampPath)});
+  fs.rmSync(${JSON.stringify(lockPath)}, { recursive: true, force: true });
+}, 120);`,
+        ],
+        { stdio: "ignore" },
+      );
+
+      const stagedBin = join(stagedApp, "Contents", "MacOS", "Alook Computer Use");
+      const resolved = resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root], stageRoot, copyBundle });
+      await new Promise<void>((resolvePromise) => child.once("close", () => resolvePromise()));
+
+      expect(resolved).toBe(stagedBin);
+      expect(existsSync(lockPath)).toBe(false);
+    },
+  );
 
   it("fails closed in createDaemonComputerDriver on macOS when ALOOK_COMPUTER_HELPER_DISABLED=1 without falling back to prebuilt helper", async () => {
     await expect(

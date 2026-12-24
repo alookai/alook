@@ -132,7 +132,8 @@ jobs:
             --app-bundle "$helper_app" \
             --bundle-id ai.alook.computer-use \
             --bundle-name "Alook Computer Use" \
-            --bundle-version "$VERSION"
+            --bundle-version "$VERSION" \
+            --icon src/desktop/src-tauri/icons/icon.icns
           codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$helper_app"
           codesign --verify --deep --strict --verbose=2 "$helper_app"
           node -e '

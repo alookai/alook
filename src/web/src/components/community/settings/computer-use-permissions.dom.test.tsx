@@ -35,6 +35,32 @@ function renderWithQuery(node: React.ReactNode) {
   })
 }
 
+function makeStatus(overrides: Partial<ComputerPermissionsStatus> = {}): ComputerPermissionsStatus {
+  return {
+    supported: true,
+    accessibility: "denied",
+    screenRecording: "denied",
+    helperBundled: true,
+    ...overrides,
+  }
+}
+
+function renderPermissions(
+  overrides: Partial<ComputerPermissionsStatus> = {},
+  extra: { controller?: ComputerPermissionsController; initialResetDialogOpen?: boolean } = {},
+) {
+  const status = makeStatus(overrides)
+  const mock = makeController(status)
+  const view = renderWithQuery(
+    <ComputerUsePermissions
+      controller={extra.controller ?? mock.controller}
+      initialStatus={status}
+      initialResetDialogOpen={extra.initialResetDialogOpen}
+    />,
+  )
+  return { mock, status, view }
+}
+
 function makeController(initial: ComputerPermissionsStatus): {
   controller: ComputerPermissionsController
   setNext: (next: ComputerPermissionsStatus) => void
@@ -59,6 +85,7 @@ function makeController(initial: ComputerPermissionsStatus): {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   Reflect.deleteProperty(window, "__TAURI__")
   Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
@@ -123,6 +150,20 @@ describe("ComputerUsePermissions", () => {
 
     // Neither granted: Step 1 active, Step 2 pending (still clickable), Step 3 pending.
     expect(stepStates()).toEqual(["active", "pending", "pending"])
+    expect(
+      screen.getByText(
+        (_, node) =>
+          node?.tagName === "P"
+          && node.textContent?.startsWith("Turn on Alook Computer Use so your assistant can read") === true,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        (_, node) =>
+          node?.tagName === "P"
+          && node.textContent?.startsWith("Turn on Alook Computer Use so your assistant can capture") === true,
+      ),
+    ).toBeInTheDocument()
     const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
     expect(openButtons).toHaveLength(2)
 
@@ -145,6 +186,14 @@ describe("ComputerUsePermissions", () => {
       expect(stepStates()).toEqual(["done", "active", "pending"])
     })
     expect(screen.getAllByRole("button", { name: /Open System Settings/i })).toHaveLength(1)
+    expect(
+      screen.getByText(
+        (_, node) =>
+          node?.tagName === "P"
+          && node.textContent
+            === "Turn on Alook Computer Use in System Settings, then switch back here — status updates automatically.",
+      ),
+    ).toBeInTheDocument()
 
     // Both granted -> manual Refresh status transitions all 3 steps to done and shows Ready to use.
     mock.setNext({
@@ -233,19 +282,7 @@ describe("ComputerUsePermissions", () => {
 
   it("requires AlertDialog confirmation before resetting permissions", async () => {
     const user = setupUser()
-    const mock = makeController({
-      supported: true,
-      accessibility: "granted",
-      screenRecording: "granted",
-      helperBundled: true,
-    })
-
-    renderWithQuery(
-      <ComputerUsePermissions
-        controller={mock.controller}
-        initialStatus={{ supported: true, accessibility: "granted", screenRecording: "granted", helperBundled: true }}
-      />,
-    )
+    const { mock } = renderPermissions({ accessibility: "granted", screenRecording: "granted" })
 
     await user.click(screen.getByRole("button", { name: /Reset permissions/i }))
     const dialog = await screen.findByRole("alertdialog")
@@ -263,6 +300,191 @@ describe("ComputerUsePermissions", () => {
       expect(mock.resetPermissions).toHaveBeenCalledTimes(1)
     })
     expect(screen.getAllByRole("button", { name: /Open System Settings/i })).toHaveLength(2)
+  })
+
+  it("polls boundedly after opening System Settings and stops once granted or after 60s", async () => {
+    vi.useFakeTimers()
+    const { mock, view } = renderPermissions()
+
+    const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
+    await act(async () => {
+      fireEvent.click(openButtons[0]!)
+      await Promise.resolve()
+    })
+    expect(mock.openSystemSettings).toHaveBeenCalledWith("accessibility")
+    expect(mock.getStatus).toHaveBeenCalledTimes(0)
+
+    // Still denied on first poll tick -> no premature Reset hint yet.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
+
+    // Grant Accessibility on second poll tick -> updates live and stops polling immediately.
+    mock.setNext(makeStatus({ accessibility: "granted" }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(2)
+    expect(screen.getByText("Granted")).toBeInTheDocument()
+
+    // No further polls after the target permission is granted.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(2)
+
+    // Open Screen Recording and keep it denied -> polling stops automatically at the 60s bound.
+    const scButton = screen.getByRole("button", { name: /Open System Settings/i })
+    await act(async () => {
+      fireEvent.click(scButton)
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(75_000)
+    })
+    const countAfterCap = mock.getStatus.mock.calls.length
+    expect(countAfterCap).toBeGreaterThanOrEqual(40)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(countAfterCap)
+
+    view.unmount()
+  })
+
+  it("shows a calm Reset hint when Accessibility stays denied after opening settings, and clears on reset or grant", async () => {
+    const user = setupUser()
+    renderPermissions()
+
+    expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
+
+    // Open Accessibility settings, then return while still denied -> inline Reset hint appears.
+    const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
+    await user.click(openButtons[0]!)
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    await waitFor(() => {
+      expect(screen.getByText(/Already turned on in System Settings/i)).toBeInTheDocument()
+    })
+
+    // Confirming Reset clears the hint and names Alook Computer Use in the dialog.
+    await user.click(screen.getByRole("button", { name: /Reset permissions/i }))
+    const dialog = await screen.findByRole("alertdialog")
+    expect(within(dialog).getByText(/Alook Computer Use so you can grant them fresh/i)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "Reset permissions" }))
+    await waitFor(() => {
+      expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
+    })
+  })
+
+  it("shows the Reset hint after 4 denied poll ticks (6s) without focus and clears it once Accessibility is granted", async () => {
+    vi.useFakeTimers()
+    const { mock, view } = renderPermissions()
+
+    const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
+    await act(async () => {
+      fireEvent.click(openButtons[0]!)
+      await Promise.resolve()
+    })
+
+    // Ticks 1..3 (4.5s) keep hint hidden.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_500)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(3)
+    expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
+
+    // Tick 4 (6s) triggers the inline Reset hint without requiring a focus event.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(4)
+    expect(screen.getByText(/Already turned on in System Settings/i)).toBeInTheDocument()
+
+    // Granting Accessibility on the next tick clears the hint and stops polling.
+    mock.setNext(makeStatus({ accessibility: "granted" }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500)
+    })
+    expect(mock.getStatus).toHaveBeenCalledTimes(5)
+    expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
+    expect(screen.getByText("Granted")).toBeInTheDocument()
+
+    view.unmount()
+  })
+
+  it("disables overlapping Open and Reset clicks while openSystemSettings is in flight and ignores stale open after Reset", async () => {
+    vi.useFakeTimers()
+    let resolveOpen!: () => void
+    const getStatus = vi.fn(async () => makeStatus())
+    const openSystemSettings = vi.fn(() => new Promise<void>((resolve) => { resolveOpen = resolve }))
+    const resetPermissions = vi.fn(async () => makeStatus())
+    const controller = { getStatus, openSystemSettings, resetPermissions }
+
+    // Case 1: overlapping Open clicks & Reset button disabled while opening.
+    const { view: view1 } = renderPermissions({}, { controller })
+
+    const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
+    await act(async () => {
+      fireEvent.click(openButtons[0]!)
+    })
+    expect(openSystemSettings).toHaveBeenCalledTimes(1)
+    expect(openButtons[0]).toBeDisabled()
+    expect(openButtons[1]).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Reset permissions/i })).toBeDisabled()
+
+    await act(async () => {
+      fireEvent.click(openButtons[1]!)
+    })
+    expect(openSystemSettings).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveOpen()
+      await Promise.resolve()
+    })
+    expect(screen.getByRole("button", { name: /Reset permissions/i })).not.toBeDisabled()
+    view1.unmount()
+
+    // Case 2: confirmReset runs while an earlier openSystemSettings is still pending;
+    // when the stale open resolves afterwards, it must NOT start polling or arm the Reset hint.
+    openSystemSettings.mockClear()
+    getStatus.mockClear()
+    let resolveStaleOpen!: () => void
+    openSystemSettings.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveStaleOpen = resolve }),
+    )
+
+    const { view: view2 } = renderPermissions({}, { controller, initialResetDialogOpen: true })
+
+    // Start openSystemSettings via Accessibility button before confirming the already-open Reset dialog.
+    const openBtns2 = screen.getAllByRole("button", { name: /Open System Settings/i, hidden: true })
+    await act(async () => {
+      fireEvent.click(openBtns2[0]!)
+    })
+    expect(openSystemSettings).toHaveBeenCalledTimes(1)
+
+    const dialog = screen.getByRole("alertdialog")
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Reset permissions" }))
+      await Promise.resolve()
+    })
+    expect(resetPermissions).toHaveBeenCalledTimes(1)
+
+    // Resolve the stale openSystemSettings after Reset completed -> must NOT start polling or show hint.
+    await act(async () => {
+      resolveStaleOpen()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_000)
+    })
+    expect(getStatus).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
+
+    view2.unmount()
   })
 })
 

@@ -26,9 +26,22 @@ const COMPUTER_HELPER_BUNDLE_ID: &str = "ai.alook.computer-use";
 #[cfg(any(target_os = "macos", test))]
 const DESKTOP_APP_BUNDLE_ID: &str = "ai.alook.desktop";
 #[cfg(any(target_os = "macos", test))]
-const RESET_TCC_SERVICES: [&str; 2] = ["Accessibility", "ScreenCapture"];
+const BUNDLED_RESET_TARGETS: [(&str, &str); 3] = [
+    ("Accessibility", COMPUTER_HELPER_BUNDLE_ID),
+    ("ScreenCapture", COMPUTER_HELPER_BUNDLE_ID),
+    ("ScreenCapture", DESKTOP_APP_BUNDLE_ID),
+];
+#[cfg(any(target_os = "macos", test))]
+const UNBUNDLED_RESET_TARGETS: [(&str, &str); 2] = [
+    ("Accessibility", DESKTOP_APP_BUNDLE_ID),
+    ("ScreenCapture", DESKTOP_APP_BUNDLE_ID),
+];
+#[cfg(any(target_os = "macos", test))]
+const PROMPT_REGISTER_GRACE_MS: u64 = 400;
 #[cfg(target_os = "macos")]
 const MAX_UDS_LINE_BYTES: usize = 64 * 1024;
+#[cfg(all(desktop, target_os = "macos"))]
+pub(crate) use crate::computer_helper_stage::resolve_computer_helper;
 
 #[cfg(target_os = "macos")]
 #[derive(serde::Deserialize)]
@@ -58,11 +71,37 @@ struct PermsResp {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn reset_bundle_id(helper_bundled: bool) -> &'static str {
+fn reset_tcc_targets(helper_bundled: bool) -> &'static [(&'static str, &'static str)] {
     if helper_bundled {
-        COMPUTER_HELPER_BUNDLE_ID
+        &BUNDLED_RESET_TARGETS
     } else {
-        DESKTOP_APP_BUNDLE_ID
+        &UNBUNDLED_RESET_TARGETS
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn permissions_request_payload(prompt: Option<&str>) -> Option<&'static str> {
+    match prompt {
+        None => Some("{\"op\":\"permissions\"}\n"),
+        Some("accessibility") => {
+            Some("{\"op\":\"permissions\",\"params\":{\"prompt\":\"accessibility\"}}\n")
+        }
+        Some("screen_recording") => {
+            Some("{\"op\":\"permissions\",\"params\":{\"prompt\":\"screen_recording\"}}\n")
+        }
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn should_wait_post_prompt_grace(
+    prompt: Option<&str>,
+    parsed: Option<&(String, String)>,
+) -> bool {
+    match (prompt, parsed) {
+        (Some("accessibility"), Some((ax, _))) => ax != "granted",
+        (Some("screen_recording"), Some((_, sc))) => sc != "granted",
+        _ => false,
     }
 }
 
@@ -128,23 +167,43 @@ fn permissions_probe_lock() -> &'static std::sync::Mutex<()> {
 
 #[cfg(target_os = "macos")]
 #[allow(clippy::disallowed_methods)]
-fn run_command_status_with_timeout(
+pub(crate) fn run_command_with_timeout(
     cmd: &mut std::process::Command,
     timeout: std::time::Duration,
-) -> Option<std::process::ExitStatus> {
+    capture_stderr: bool,
+) -> Option<(std::process::ExitStatus, String)> {
+    use std::io::Read;
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(if capture_stderr {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        });
     let mut child = cmd.spawn().ok()?;
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.by_ref().take(16 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
     let deadline = std::time::Instant::now() + timeout;
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
+    let status = loop {
+        if let Ok(Some(st)) = child.try_wait() {
+            break Some(st);
         }
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return None;
+            break None;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+    };
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    status.map(|st| (st, stderr))
 }
 
 #[cfg(target_os = "macos")]
@@ -165,11 +224,14 @@ fn read_direct_macos_permissions() -> (String, String) {
 
 #[cfg(target_os = "macos")]
 #[allow(clippy::disallowed_methods)]
-fn query_bundled_helper_permissions(helper_bin: &std::path::Path) -> Option<(String, String)> {
-    use std::io::{BufReader, Read, Write};
+fn query_bundled_helper_permissions(
+    helper_bin: &std::path::Path,
+    prompt: Option<&str>,
+) -> Option<(String, String)> {
+    use std::io::{BufReader, Write};
     use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
     use std::os::unix::net::UnixStream;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     use std::time::{Duration, Instant};
 
     const MACOS_O_NOFOLLOW: i32 = 0x0100;
@@ -208,13 +270,8 @@ fn query_bundled_helper_permissions(helper_bin: &std::path::Path) -> Option<(Str
 
     let bundle_path = helper_bin.parent()?.parent()?.parent()?;
     let uid = unsafe { getuid() };
-    let mut rand_bytes = [0u8; 24];
-    std::fs::File::open("/dev/urandom")
-        .ok()?
-        .read_exact(&mut rand_bytes)
-        .ok()?;
-    let dir_hex: String = rand_bytes[..8].iter().map(|b| format!("{b:02x}")).collect();
-    let token: String = rand_bytes[8..].iter().map(|b| format!("{b:02x}")).collect();
+    let dir_hex = crate::managed_runtime::random_hex(8).ok()?;
+    let token = crate::managed_runtime::random_hex(16).ok()?;
 
     let run_dir = std::path::PathBuf::from(format!("/tmp/cdp-{uid}-{dir_hex}"));
     std::fs::DirBuilder::new().mode(0o700).create(&run_dir).ok()?;
@@ -253,11 +310,8 @@ fn query_bundled_helper_permissions(helper_bin: &std::path::Path) -> Option<(Str
         .arg(&socket_path)
         .arg("--token-file")
         .arg(&token_path)
-        .args(["--idle-timeout-ms", "6000"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let status = run_command_status_with_timeout(&mut open_cmd, Duration::from_secs(5))?;
+        .args(["--idle-timeout-ms", "6000"]);
+    let (status, _) = run_command_with_timeout(&mut open_cmd, Duration::from_secs(5), false)?;
     if !status.success() {
         return None;
     }
@@ -296,10 +350,17 @@ fn query_bundled_helper_permissions(helper_bin: &std::path::Path) -> Option<(Str
         return None;
     }
 
-    stream.write_all(b"{\"op\":\"permissions\"}\n").ok()?;
+    let req_payload = permissions_request_payload(prompt)?;
+    stream.write_all(req_payload.as_bytes()).ok()?;
     stream.flush().ok()?;
     let perms_resp = read_bounded_line(&mut reader, MAX_UDS_LINE_BYTES)?;
     let parsed = parse_helper_permissions_response(&perms_resp);
+
+    // Give macOS TCC/universalAccessAuthWarn XPC a brief window to finish registering
+    // the helper bundle before shutting it down.
+    if should_wait_post_prompt_grace(prompt, parsed.as_ref()) {
+        std::thread::sleep(Duration::from_millis(PROMPT_REGISTER_GRACE_MS));
+    }
 
     // Ask the helper to exit cleanly and briefly wait for its ack/EOF before Drop checks liveness.
     if stream.write_all(b"{\"op\":\"shutdown\"}\n").is_ok() && stream.flush().is_ok() {
@@ -311,14 +372,23 @@ fn query_bundled_helper_permissions(helper_bin: &std::path::Path) -> Option<(Str
 }
 
 #[cfg(target_os = "macos")]
-fn read_macos_permissions_status_unlocked() -> Result<ComputerPermissionsStatus, String> {
-    let bundled = std::env::current_exe()
-        .ok()
-        .as_deref()
-        .and_then(crate::daemon_commands::resolve_bundled_computer_helper);
+fn prompt_macos_permission_best_effort(permission: &str) {
+    let Some(helper_bin) = resolve_computer_helper() else {
+        return;
+    };
+    let _guard = permissions_probe_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _ = query_bundled_helper_permissions(&helper_bin, Some(permission));
+}
 
-    if let Some(helper_bin) = bundled {
-        let (ax, sc) = query_bundled_helper_permissions(&helper_bin)
+#[cfg(target_os = "macos")]
+fn read_macos_permissions_status_unlocked(
+    helper_bin: Option<&std::path::Path>,
+    prompt: Option<&str>,
+) -> Result<ComputerPermissionsStatus, String> {
+    if let Some(helper_bin) = helper_bin {
+        let (ax, sc) = query_bundled_helper_permissions(helper_bin, prompt)
             .ok_or_else(|| "Could not check macOS permissions right now.".to_string())?;
         return Ok(ComputerPermissionsStatus::new(true, &ax, &sc, true));
     }
@@ -330,7 +400,8 @@ fn read_macos_permissions_status_unlocked() -> Result<ComputerPermissionsStatus,
 #[cfg(target_os = "macos")]
 fn read_macos_permissions_status() -> Result<ComputerPermissionsStatus, String> {
     let _guard = permissions_probe_lock().lock().unwrap_or_else(|e| e.into_inner());
-    read_macos_permissions_status_unlocked()
+    let helper_bin = resolve_computer_helper();
+    read_macos_permissions_status_unlocked(helper_bin.as_deref(), None)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -368,16 +439,16 @@ pub async fn computer_permissions_open_settings(
     crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
-        let url = system_settings_url_for_permission(permission.trim())
+        let normalized = permission.trim().to_string();
+        let url = system_settings_url_for_permission(&normalized)
             .ok_or_else(|| "Unsupported permission setting.".to_string())?;
         tauri::async_runtime::spawn_blocking(move || {
+            prompt_macos_permission_best_effort(&normalized);
             let mut cmd = std::process::Command::new("/usr/bin/open");
-            cmd.arg(url)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            let status = run_command_status_with_timeout(&mut cmd, std::time::Duration::from_secs(5))
-                .ok_or_else(|| "Could not open System Settings.".to_string())?;
+            cmd.arg(url);
+            let (status, _) =
+                run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(5), false)
+                    .ok_or_else(|| "Could not open System Settings.".to_string())?;
             if status.success() {
                 Ok(())
             } else {
@@ -404,25 +475,18 @@ pub async fn computer_permissions_reset(
     {
         tauri::async_runtime::spawn_blocking(|| {
             let _guard = permissions_probe_lock().lock().unwrap_or_else(|e| e.into_inner());
-            let bundled = std::env::current_exe()
-                .ok()
-                .as_deref()
-                .and_then(crate::daemon_commands::resolve_bundled_computer_helper)
-                .is_some();
-            let bundle_id = reset_bundle_id(bundled);
-            for service in RESET_TCC_SERVICES {
-                let output = std::process::Command::new("/usr/bin/tccutil")
-                    .args(["reset", service, bundle_id])
-                    .output()
-                    .map_err(|_| "Could not reset permissions.".to_string())?;
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    if !is_benign_tccutil_missing_entry(&stderr) {
-                        return Err("Could not reset permissions.".to_string());
-                    }
+            let helper_bin = resolve_computer_helper();
+            for &(service, bundle_id) in reset_tcc_targets(helper_bin.is_some()) {
+                let mut cmd = std::process::Command::new("/usr/bin/tccutil");
+                cmd.args(["reset", service, bundle_id]);
+                let (status, stderr) =
+                    run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(5), true)
+                        .ok_or_else(|| "Could not reset permissions.".to_string())?;
+                if !status.success() && !is_benign_tccutil_missing_entry(&stderr) {
+                    return Err("Could not reset permissions.".to_string());
                 }
             }
-            read_macos_permissions_status_unlocked()
+            read_macos_permissions_status_unlocked(helper_bin.as_deref(), Some("accessibility"))
         })
         .await
         .map_err(|_| "Could not reset permissions.".to_string())?
@@ -454,11 +518,59 @@ mod tests {
 
     #[test]
     fn selects_strict_hardcoded_reset_targets_and_services() {
-        assert_eq!(reset_bundle_id(true), "ai.alook.computer-use");
-        assert_eq!(reset_bundle_id(false), "ai.alook.desktop");
-        assert_eq!(RESET_TCC_SERVICES, ["Accessibility", "ScreenCapture"]);
-        assert!(is_benign_tccutil_missing_entry("tccutil: No such bundle identifier \"ai.alook.computer-use\""));
+        assert_eq!(
+            reset_tcc_targets(true),
+            &[
+                ("Accessibility", "ai.alook.computer-use"),
+                ("ScreenCapture", "ai.alook.computer-use"),
+                ("ScreenCapture", "ai.alook.desktop"),
+            ]
+        );
+        assert_eq!(
+            reset_tcc_targets(false),
+            &[
+                ("Accessibility", "ai.alook.desktop"),
+                ("ScreenCapture", "ai.alook.desktop"),
+            ]
+        );
+        assert!(is_benign_tccutil_missing_entry(
+            "tccutil: No such bundle identifier \"ai.alook.computer-use\""
+        ));
         assert!(!is_benign_tccutil_missing_entry("tccutil: Permission denied"));
+    }
+
+    #[test]
+    fn builds_allowlisted_permission_prompt_payloads_and_grace_rules() {
+        assert_eq!(
+            permissions_request_payload(None),
+            Some("{\"op\":\"permissions\"}\n")
+        );
+        assert_eq!(
+            permissions_request_payload(Some("accessibility")),
+            Some("{\"op\":\"permissions\",\"params\":{\"prompt\":\"accessibility\"}}\n")
+        );
+        assert_eq!(
+            permissions_request_payload(Some("screen_recording")),
+            Some("{\"op\":\"permissions\",\"params\":{\"prompt\":\"screen_recording\"}}\n")
+        );
+        for bad in ["", "all", "microphone", "accessibility\"}\n"] {
+            assert_eq!(permissions_request_payload(Some(bad)), None);
+        }
+
+        let denied = ("denied".to_string(), "denied".to_string());
+        let ax_only = ("granted".to_string(), "denied".to_string());
+        let sc_only = ("denied".to_string(), "granted".to_string());
+        let both = ("granted".to_string(), "granted".to_string());
+
+        assert!(!should_wait_post_prompt_grace(None, Some(&denied)));
+        assert!(should_wait_post_prompt_grace(Some("accessibility"), Some(&denied)));
+        assert!(should_wait_post_prompt_grace(Some("accessibility"), Some(&sc_only)));
+        assert!(!should_wait_post_prompt_grace(Some("accessibility"), Some(&ax_only)));
+        assert!(!should_wait_post_prompt_grace(Some("accessibility"), Some(&both)));
+        assert!(should_wait_post_prompt_grace(Some("screen_recording"), Some(&ax_only)));
+        assert!(!should_wait_post_prompt_grace(Some("screen_recording"), Some(&sc_only)));
+        assert!(!should_wait_post_prompt_grace(Some("accessibility"), None));
+        assert_eq!(PROMPT_REGISTER_GRACE_MS, 400);
     }
 
     #[test]

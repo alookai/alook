@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +32,10 @@ function escapeXml(value) {
     .replaceAll("'", "&apos;");
 }
 
-function buildInfoPlist({ bundleId, bundleName, bundleVersion }) {
+function buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile }) {
+  const iconEntry = iconFile
+    ? `  <key>CFBundleIconFile</key>\n  <string>${escapeXml(iconFile)}</string>\n`
+    : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -41,7 +46,7 @@ function buildInfoPlist({ bundleId, bundleName, bundleVersion }) {
   <string>${escapeXml(bundleName)}</string>
   <key>CFBundleExecutable</key>
   <string>${escapeXml(bundleName)}</string>
-  <key>CFBundleIdentifier</key>
+${iconEntry}  <key>CFBundleIdentifier</key>
   <string>${escapeXml(bundleId)}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
@@ -88,7 +93,34 @@ if (process.platform !== "darwin") {
 
 const argv = process.argv.slice(2);
 const appBundleArg = readFlag(argv, "--app-bundle");
+const hasIconFlag = argv.includes("--icon");
+const iconIdx = argv.indexOf("--icon");
+const iconArg = hasIconFlag ? argv[iconIdx + 1] : undefined;
 const outArg = readFlag(argv, "--out");
+if (hasIconFlag) {
+  if (!iconArg || iconArg.startsWith("-")) {
+    console.error("--icon requires a non-empty file path.");
+    process.exit(1);
+  }
+  if (!appBundleArg) {
+    console.error("--icon requires --app-bundle.");
+    process.exit(1);
+  }
+}
+const iconSrcPath = hasIconFlag ? resolve(iconArg) : null;
+if (iconSrcPath) {
+  let validIcon = false;
+  try {
+    const st = statSync(iconSrcPath);
+    validIcon = st.isFile() && st.size > 0;
+  } catch {
+    validIcon = false;
+  }
+  if (!validIcon) {
+    console.error(`Icon file must exist and be non-empty: ${iconSrcPath}`);
+    process.exit(1);
+  }
+}
 const scratch = mkdtempSync(join(tmpdir(), "computer-driver-macos-build-"));
 try {
   const arm64Out = join(scratch, "helper-arm64");
@@ -105,10 +137,19 @@ try {
     const bundleVersion = readFlag(argv, "--bundle-version") || "1.0.0";
     const contentsDir = join(bundlePath, "Contents");
     const macosDir = join(contentsDir, "MacOS");
+    const resourcesDir = join(contentsDir, "Resources");
     rmSync(join(contentsDir, "_CodeSignature"), { recursive: true, force: true });
+    rmSync(join(resourcesDir, "icon.icns"), { force: true });
     mkdirSync(macosDir, { recursive: true });
+    let iconFile;
+    if (iconSrcPath) {
+      iconFile = "icon.icns";
+      mkdirSync(resourcesDir, { recursive: true });
+      copyFileSync(iconSrcPath, join(resourcesDir, iconFile));
+    }
     binaryOutPath = join(macosDir, bundleName);
-    writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist({ bundleId, bundleName, bundleVersion }), "utf8");
+    const plist = buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile });
+    writeFileSync(join(contentsDir, "Info.plist"), plist, "utf8");
   } else {
     binaryOutPath = outArg ? resolve(outArg) : resolve(packageRoot, "assets/macos/alook-computer-macos");
     mkdirSync(dirname(binaryOutPath), { recursive: true });

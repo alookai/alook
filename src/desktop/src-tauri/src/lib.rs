@@ -2,6 +2,8 @@
 mod app_origin;
 mod commands;
 mod current_listener;
+#[cfg(all(desktop, target_os = "macos"))]
+mod computer_helper_stage;
 #[cfg(desktop)]
 mod computer_permissions;
 #[cfg(desktop)]
