@@ -20,7 +20,7 @@ export function isBotCapability(value: string): value is BotCapability {
   return BOT_CAPABILITY_SET.has(value);
 }
 
-export type WriteScope =
+type WriteScope =
   | { readonly kind: "all" }
   | {
       readonly kind: "allowlist";
@@ -45,7 +45,7 @@ export type ScopeTargetKind =
   | "schedule_item_guard"
   | "ack_cursors_body";
 
-export interface PolicyNarrowing {
+interface PolicyNarrowing {
   readonly deny?: readonly BotCapability[];
   readonly allow?: readonly BotCapability[];
   readonly writeScope?: WriteScope;
@@ -65,7 +65,7 @@ export interface ProxyAuthorizationTarget {
   readonly ackCursors?: readonly unknown[] | null;
 }
 
-export type PolicyDecision =
+type PolicyDecision =
   | { readonly allowed: true }
   | {
       readonly allowed: false;

@@ -353,7 +353,12 @@ export async function getAccountAttentionProjectionWithChannels(
   }
 
   const allAssignedQuestions = rawPendingQuestionRows.filter((row) =>
-    isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.channelId)),
+    isAssignedDecisionCardForUser(
+      row.embeds,
+      userId,
+      readableDmIdSet.has(row.channelId)
+        || Boolean(row.parentChannelId && readableDmIdSet.has(row.parentChannelId)),
+    ),
   );
   const hasMoreTodos = allAssignedQuestions.length > todoLimit;
   const assignedQuestions = allAssignedQuestions.slice(0, todoLimit);

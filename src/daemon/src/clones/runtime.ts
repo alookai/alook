@@ -13,7 +13,6 @@ import {
 import type { CloneOrigin, CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import {
   attachCloneSidechatInHost,
-  bindCloneOwnerDmInHost,
   SidechatCoordinator,
   type SidechatAttachInput,
   type SidechatAttachResult,
@@ -364,23 +363,6 @@ export class LocalCloneRuntime {
     return this.store.resolveCloneByOwnerDmChannelId(agentId, channelId);
   }
 
-  resolveCloneById(agentId: string, cloneId: string): LocalCloneRecord | null {
-    return this.store.resolveCloneById(agentId, cloneId);
-  }
-
-  bindOwnerDm(
-    agentId: string,
-    handle: string,
-    binding: { channelId: string; channelRef: string },
-  ): LocalCloneRecord | null {
-    return bindCloneOwnerDmInHost(
-      { store: this.store, broker: this.opts.broker, onClonesChanged: this.opts.onClonesChanged },
-      agentId,
-      handle,
-      binding,
-    );
-  }
-
   trackSidechatAttach<T>(botId: string, channelId: string, task: () => Promise<T>): Promise<T> {
     return this.sidechat.queueAttach(botId, channelId, task);
   }
@@ -692,6 +674,7 @@ export class LocalCloneRuntime {
   async wipeAgent(agentId: string): Promise<void> {
     this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
     this.mainWakeDirty.delete(agentId);
+    this.sidechat.clearAgent(agentId);
     this.clearAgentGcTimers(agentId);
     const keyPrefix = `${agentId}::`;
     const pendingStarts: Promise<void>[] = [];
@@ -721,6 +704,7 @@ export class LocalCloneRuntime {
     this.closing = true;
     if (this.softDeleteGcTimer) { clearInterval(this.softDeleteGcTimer); this.softDeleteGcTimer = null; }
     this.mainWakeDirty.clear();
+    this.sidechat.clearAll();
     this.clearAllGcTimers();
     const agentIds = new Set<string>();
     for (const entry of this.entries.values()) agentIds.add(entry.agentId);

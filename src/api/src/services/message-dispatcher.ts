@@ -4,6 +4,7 @@ import {
   createLogger,
   formatCanonicalRef,
   formatHandle,
+  isDmRef,
   mapWithConcurrency,
   MAX_LOCAL_WAKE_FRAMES,
   reachIsParticipantSet,
@@ -93,27 +94,30 @@ async function buildWakeCommandsForCandidates(
   }
   const attentionSet = new Set(core.attentionIds)
 
-  const isViewerRelativeDmScope =
-    core.channel.type === "dm"
-    || (core.channel.type === "thread" && !core.channel.serverId && Boolean(core.channel.parentChannelId))
+  const isDirectDm = core.channel.type === "dm"
+  const isUnscopedDirectThread =
+    core.channel.type === "thread" && !core.channel.serverId && Boolean(core.channel.parentChannelId)
   let sharedChannelRef: Awaited<
     ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>
   > = null
-  if (!isViewerRelativeDmScope) {
-    const outcome: SharedChannelRefOutcome = prefetchedChannelRefPromise
-      ? await prefetchedChannelRefPromise
-      : await withD1Retry(
-          () =>
-            queries.communityAgentInbox.resolveUnreadNoticeChannel(
-              db,
-              { channelId: core.channel.id, channel: core.channel },
-              candidates[0]!.botUserId,
-            ),
-          { route: "message-dispatcher:wake-channel-ref" },
-        ).then(
-          (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
-          (err): SharedChannelRefOutcome => ({ ok: false, err }),
-        )
+  let isViewerRelativeThread = false
+  if (!isDirectDm) {
+    const prefetched = prefetchedChannelRefPromise ? await prefetchedChannelRefPromise : null
+    const outcome: SharedChannelRefOutcome =
+      prefetched && (!prefetched.ok || prefetched.ref !== null)
+        ? prefetched
+        : await withD1Retry(
+            () =>
+              queries.communityAgentInbox.resolveUnreadNoticeChannel(
+                db,
+                { channelId: core.channel.id, channel: core.channel },
+                candidates[0]!.botUserId,
+              ),
+            { route: "message-dispatcher:wake-channel-ref" },
+          ).then(
+            (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
+            (err): SharedChannelRefOutcome => ({ ok: false, err }),
+          )
     if (!outcome.ok) {
       log.warn("committed_message_direct_wake_fallback", {
         messageId: core.message.id,
@@ -129,12 +133,14 @@ async function buildWakeCommandsForCandidates(
     }
     sharedChannelRef = outcome.ref
     if (!sharedChannelRef) return { byMachine, fallbackBotIds, channelRefFailed: false }
+    isViewerRelativeThread = isUnscopedDirectThread && isDmRef(sharedChannelRef)
   }
 
-  for (const candidate of candidates) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!
     let channelRef = sharedChannelRef
-    if (isViewerRelativeDmScope) {
-      if (core.channel.type === "dm" && core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
+    if (isDirectDm || (isViewerRelativeThread && i > 0)) {
+      if (isDirectDm && core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
         channelRef = formatCanonicalRef({
           type: "dm",
           peerSegment: formatHandle(core.authorResourceProfile.name, core.authorResourceProfile.discriminator),
@@ -293,15 +299,14 @@ function createCommittedMessageDispatchHandle(
   const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
   const sharedChannelRefPromise = corePromise.then(
     (core): Promise<SharedChannelRefOutcome | null> | null => {
-      if (
-        core.channel.type === "dm"
-        || (core.channel.type === "thread" && !core.channel.serverId && Boolean(core.channel.parentChannelId))
-        || core.notificationUserIds.length === 0
-      ) {
+      if (core.channel.type === "dm" || core.notificationUserIds.length === 0) {
         return null
       }
       if (committed?.channelRef) {
         return Promise.resolve({ ok: true, ref: committed.channelRef })
+      }
+      if (core.channel.type === "thread" && !core.channel.serverId && Boolean(core.channel.parentChannelId)) {
+        return null
       }
       return withD1Retry(
         () =>

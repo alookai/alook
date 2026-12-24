@@ -269,7 +269,7 @@ export async function submitServerSetupRequest(
   ownerId: string,
   requesterId: string,
   input: ServerSetupSubmit,
-  options?: { targetChannelId?: string },
+  options?: { targetChannelId?: string; targetChannelVerified?: boolean },
 ) {
   const existing = await getServerSetupRequest(db, input.requestId, { requesterId })
   if (existing) {
@@ -293,7 +293,9 @@ export async function submitServerSetupRequest(
   const spec = buildNormalizedSpec(input, owner, requester, resolved)
 
   let targetChannelId: string
-  if (options?.targetChannelId) {
+  if (options?.targetChannelId && options.targetChannelVerified) {
+    targetChannelId = options.targetChannelId
+  } else if (options?.targetChannelId) {
     const [chRows, ownerDm] = await Promise.all([
       db.select({ id: communityChannel.id, type: communityChannel.type, parentChannelId: communityChannel.parentChannelId, archived: communityChannel.archived })
         .from(communityChannel)

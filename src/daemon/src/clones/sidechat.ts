@@ -146,7 +146,7 @@ export function formatCloudSidechatWakePrompt(notice: PendingCloudWakeNotice): s
   ].join("\n");
 }
 
-export function bindCloneOwnerDmInHost(
+function bindCloneOwnerDmInHost(
   host: Pick<SidechatAttachHost, "store" | "broker" | "onClonesChanged">,
   agentId: string,
   handle: string,

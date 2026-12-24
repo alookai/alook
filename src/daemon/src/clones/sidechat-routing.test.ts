@@ -104,7 +104,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     // Verify computeOpaqueCloneId matches exact ws-do SHA-256 formula
     const expectedOpaqueId = `c_${crypto.createHash("sha256").update(`bot_1\u0000${created.handle.toLowerCase()}`).digest().subarray(0, 8).toString("hex")}`;
     expect(computeOpaqueCloneId("bot_1", created.handle)).toBe(expectedOpaqueId);
-    expect(rt1.resolveCloneById("bot_1", expectedOpaqueId)?.handle).toBe(created.handle);
+    expect(rt1.store.resolveCloneById("bot_1", expectedOpaqueId)?.handle).toBe(created.handle);
     expect(matchCloneRecordById("bot_1", [created], "")).toBeNull();
     expect(matchCloneRecordById("bot_1", [created], created.handle)?.handle).toBe(created.handle);
     await expect(
@@ -221,7 +221,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     await rt2.deleteClone("bot_1", ownerAttached.handle, { soft: true });
     // Bind a replacement clone to ch_dm_99 while old clone is soft-deleted
     const freshClone = await rt2.createClone("bot_1", "Replacement sidechat owner");
-    expect(rt2.bindOwnerDm("bot_1", freshClone.handle, { channelId: "ch_dm_99", channelRef: "/.dm/gus#1813/#99" })).not.toBeNull();
+    expect(rt2.store.bindOwnerDm("bot_1", freshClone.handle, { channelId: "ch_dm_99", channelRef: "/.dm/gus#1813/#99" })).not.toBeNull();
     // Recover old clone -> MUST recover as local-only (ownerDmChannelId stripped so two active clones never own ch_dm_99!)
     rt2.recoverClone("bot_1", ownerAttached.handle);
     const recoveredOld = rt2.store.getClone("bot_1", ownerAttached.handle)!;
@@ -244,8 +244,19 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     expect(rt2.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_99")?.handle).toBe(freshClone.handle);
     expect(rt2.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_200")?.handle).toBe(nonHijacked.handle);
     // Direct store bindOwnerDm also refuses to rebind an already-bound clone or duplicate an active channelId
-    expect(rt2.bindOwnerDm("bot_1", freshClone.handle, { channelId: "ch_dm_201", channelRef: "/.dm/gus#1813/#201" })).toBeNull();
-    expect(rt2.bindOwnerDm("bot_1", recoveredOld.handle, { channelId: "ch_dm_99", channelRef: "/.dm/gus#1813/#99" })).toBeNull();
+    expect(rt2.store.bindOwnerDm("bot_1", freshClone.handle, { channelId: "ch_dm_201", channelRef: "/.dm/gus#1813/#201" })).toBeNull();
+    expect(rt2.store.bindOwnerDm("bot_1", recoveredOld.handle, { channelId: "ch_dm_99", channelRef: "/.dm/gus#1813/#99" })).toBeNull();
+
+    // wipeAgent & closeAll clear pending SidechatCoordinator cloud wake notices cleanly
+    const sidechatInternal = (rt2 as unknown as { sidechat: SidechatCoordinator }).sidechat;
+    sidechatInternal.enqueueCloudWake("bot_1", freshClone.handle, { channelId: "ch_dm_99", channel: "/.dm/gus#1813/#99", latestSeq: 10 });
+    sidechatInternal.enqueueCloudWake("bot_2", "Other#0001#1111", { channelId: "ch_dm_2", channel: "/.dm/gus#1813/#2", latestSeq: 1 });
+    await rt2.wipeAgent("bot_1");
+    expect(sidechatInternal.takePendingCloudWake("bot_1", freshClone.handle)).toBeNull();
+    expect(sidechatInternal.takePendingCloudWake("bot_2", "Other#0001#1111")?.latestSeq).toBe(1);
+    sidechatInternal.enqueueCloudWake("bot_2", "Other#0001#1111", { channelId: "ch_dm_2", channel: "/.dm/gus#1813/#2", latestSeq: 2 });
+    await rt2.closeAll();
+    expect(sidechatInternal.takePendingCloudWake("bot_2", "Other#0001#1111")).toBeNull();
 
     // Direct SidechatCoordinator helper coverage (restorePendingCloudWake / clearAgent / clearAll)
     const coord = new SidechatCoordinator();

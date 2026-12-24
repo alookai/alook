@@ -4,7 +4,8 @@ import {
 } from "@alook/shared"
 import type { AnalyticsEngineDataPointShape } from "@alook/shared/analytics"
 import { queries } from "@alook/shared/db"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { dispatchCommittedMessage } from "../../services/message-dispatcher"
 import {
   createKernelHarness,
   type KernelHarness,
@@ -334,13 +335,27 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
     })
     expect([403, 404]).toContain(foreignPull.status)
 
-    // 3. Bot replies in sidechat -> Owner's attention snapshot includes DM child thread cleanly & validates!
+    // 3. Bot replies in sidechat AND posts an unassigned --ask Decision Card -> Owner's attention snapshot includes both cleanly!
     const botReply = await h.callApi("/api/community/channels/resolve/messages", {
       method: "POST",
       headers: h.botHeaders(h.tokens.botRwBearer),
       body: JSON.stringify({ channel: botSidechatRef, content: { text: "Sidechat reply for Alice" } }),
     })
     expect(botReply.status).toBe(200)
+
+    const botAsk = await h.callApi("/api/community/channels/resolve/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channel: botSidechatRef,
+        content: { text: "" },
+        question: {
+          summary: "Ship sidechat fix today?",
+          questions: [{ question: "Proceed with release?", options: [{ label: "Ship", recommended: true }, { label: "Wait" }] }],
+        },
+      }),
+    })
+    expect(botAsk.status).toBe(200)
 
     const attRes = await h.callApi("/api/community/users/me/attention", {
       headers: h.humanHeaders(h.tokens.aliceCookie),
@@ -352,8 +367,84 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
     if (parsedAtt.success) {
       expect(parsedAtt.data.scopes.some((s) => s.channelId === sc.channelId && s.parentChannelId === h.ids.dmAliceBotId)).toBe(true)
       expect(parsedAtt.data.included.channels.some((c) => c.id === sc.channelId && c.parentChannelId === h.ids.dmAliceBotId)).toBe(true)
+      // Unassigned Decision Card in DM sidechat MUST surface in owner's Inbox To-Do items
+      expect(parsedAtt.data.items.some((item) => item.kind === "question" && item.scopeId === sc.channelId)).toBe(true)
       // Top-level dms list MUST NOT contain the child thread itself
       expect(parsedAtt.data.included.dms.some((d) => d.id === sc.channelId)).toBe(false)
+    }
+
+    // 4. POST /users/me/inbox/dms/read-all MUST clear unread DM sidechat badges too
+    const readAllRes = await h.callApi("/api/community/users/me/inbox/dms/read-all", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+    })
+    expect(readAllRes.status).toBe(200)
+
+    const attAfterReadAll = AccountAttentionSnapshotSchema.parse(
+      await (
+        await h.callApi("/api/community/users/me/attention", {
+          headers: h.humanHeaders(h.tokens.aliceCookie),
+        })
+      ).json(),
+    )
+    expect(attAfterReadAll.scopes.some((s) => s.channelId === sc.channelId && s.ordinaryUnread)).toBe(false)
+  })
+
+  it("resolves group_dm side-thread channel ref strictly once across multiple candidate bots (zero N+1)", async () => {
+    const nowIso = new Date().toISOString()
+    // Ensure both bot-rw and bot-ro are access + notify members of group_dm and its side thread
+    for (const botId of ["bot-rw", "bot-ro"]) {
+      h.sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+           VALUES (?, ?, ?, 'access', 'explicit', ?, 0)`,
+        )
+        .run(`mem-gdm-${botId}`, h.ids.groupDmId, botId, nowIso)
+      h.sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+           VALUES (?, ?, ?, 'notify', 'added', ?, 0)`,
+        )
+        .run(`mem-gdmt-${botId}`, h.ids.groupDmThreadId, botId, nowIso)
+    }
+
+    // Create a message in the group_dm side thread and dispatch WITHOUT committed.channelRef (coldest path)
+    const msgId = "msg-gdm-thread-n1-check"
+    const seqRow = h.sqlite
+      .prepare("SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM community_message WHERE channel_id = ?")
+      .get(h.ids.groupDmThreadId) as { maxSeq: number }
+    const nextSeq = seqRow.maxSeq + 1
+    h.sqlite
+      .prepare(
+        `INSERT INTO community_message (id, channel_id, author_id, author_role, content, type, seq, created_at)
+         VALUES (?, ?, 'alice', 'user', 'Group thread ping for both bots', 'default', ?, ?)`,
+      )
+      .run(msgId, h.ids.groupDmThreadId, nextSeq, nowIso)
+    h.sqlite
+      .prepare("UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?")
+      .run(nextSeq, nextSeq, h.ids.groupDmThreadId)
+
+    h.resetCounters()
+    const resolveSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannel")
+    try {
+      await dispatchCommittedMessage({ db: h.db, env: h.env, executionCtx: h.execCtx }, msgId)
+      await h.flushWaitUntil()
+
+      expect(resolveSpy).toHaveBeenCalledTimes(1)
+      const wokenBots = h.counters.wsDoRpcs
+        .filter((rpc) => rpc.path.includes("forward-agent-wake"))
+        .flatMap((rpc) => {
+          const body = rpc.body as { commands?: Array<{ agentId: string; unreadNotice: { channel: string } }>; agentId?: string; unreadNotice?: { channel: string } }
+          return Array.isArray(body.commands) ? body.commands : body.agentId ? [body as { agentId: string; unreadNotice: { channel: string } }] : []
+        })
+      const wokenIds = new Set(wokenBots.map((c) => c.agentId))
+      expect(wokenIds.has("bot-rw")).toBe(true)
+      expect(wokenIds.has("bot-ro")).toBe(true)
+      for (const cmd of wokenBots) {
+        expect(cmd.unreadNotice.channel).toMatch(new RegExp(`^/\\.group/${h.ids.groupDmId}/#\\d+$`))
+      }
+    } finally {
+      resolveSpy.mockRestore()
     }
   })
 

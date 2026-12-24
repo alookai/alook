@@ -74,7 +74,7 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
         actor.ownerUserId,
         actor.userId,
         parsed.data,
-        ...(targetChannelId ? [{ targetChannelId }] : []),
+        ...(targetChannelId ? [{ targetChannelId, targetChannelVerified: true }] : []),
       )
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)

@@ -72,7 +72,7 @@ export async function submitCreationRequest(
   ownerId: string,
   requesterId: string,
   input: BotCreationSubmit,
-  options?: { targetChannelId?: string },
+  options?: { targetChannelId?: string; targetChannelVerified?: boolean },
 ) {
   const existing = await getCreationRequest(db, input.requestId, { requesterId })
   if (existing) {
@@ -88,7 +88,9 @@ export async function submitCreationRequest(
     reasoningEffort: configured[index]!.reasoningEffort, machineName: configured[index]!.machine.displayName,
     createdBot: null }))
   let targetChannelId: string
-  if (options?.targetChannelId) {
+  if (options?.targetChannelId && options.targetChannelVerified) {
+    targetChannelId = options.targetChannelId
+  } else if (options?.targetChannelId) {
     const [chRows, ownerDm] = await Promise.all([
       db.select({ id: communityChannel.id, type: communityChannel.type, parentChannelId: communityChannel.parentChannelId, archived: communityChannel.archived })
         .from(communityChannel)

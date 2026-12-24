@@ -29,6 +29,7 @@ import { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import { LOCAL_CLONES_PATH, LOCAL_COMPUTER_PATH } from "./local-paths.js";
 import { PROXY_ROUTE_TABLE, matchProxyRoute } from "./route-policy.js";
 import { LocalCloneRuntime, type CloneManagedSession } from "../clones/runtime.js";
+import { computeOpaqueCloneId } from "../clones/sidechat.js";
 import { cleanupCloneWorkspace } from "../clones/workspace.js";
 import type { PiiProxy } from "../pii/proxy.js";
 
@@ -683,7 +684,13 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     // 2. Bound clone inbox/pull injects channelId=ownerDmChannelId, merges local /.local/clones unread,
     // and keeps ack beacons + alignment guard strictly isolated from main bot!
     const created = await h.clones.createClone("bot_1", "Bound inbox worker");
-    h.clones.bindOwnerDm("bot_1", created.handle, { channelId: BOUND_ID, channelRef: BOUND_REF });
+    await h.clones.attachSidechat({
+      botId: "bot_1",
+      channelId: BOUND_ID,
+      channelRef: BOUND_REF,
+      cloneId: computeOpaqueCloneId("bot_1", created.handle),
+      origin: "bot",
+    });
     const boundLive = h.broker.mintClone("bot_1", created.handle, "rk_main", {
       ownerDmChannelId: BOUND_ID,
       ownerDmRef: BOUND_REF,

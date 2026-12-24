@@ -42,6 +42,7 @@ export interface ApiCommittedMessageDispatchContext {
   parentChannel?: {
     creatorId: string | null
     botDefaultPermission: string | null
+    type?: string | null
   } | null
   channelRef?: string
   attentionIds?: readonly string[]

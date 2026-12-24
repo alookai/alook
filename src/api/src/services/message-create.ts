@@ -514,14 +514,26 @@ export async function createCommunityMessage(
       && replyToId
       && resolvedReplyMsg?.type === DECISION_CARD_MESSAGE_TYPE,
   )
-  const questionAssigneeUserIds =
-    type === DECISION_CARD_MESSAGE_TYPE
-      ? isDmTarget(target)
-        ? target.otherUserId !== authorId
-          ? [target.otherUserId]
-          : []
-        : [...mentionTargets].filter((userId) => userId !== authorId)
-      : undefined
+  let questionAssigneeUserIds: string[] | undefined
+  if (type === DECISION_CARD_MESSAGE_TYPE) {
+    if (isDmTarget(target)) {
+      questionAssigneeUserIds = target.otherUserId !== authorId ? [target.otherUserId] : []
+    } else if (mentionTargets.size > 0) {
+      questionAssigneeUserIds = [...mentionTargets].filter((userId) => userId !== authorId)
+    } else if (
+      target.kind === "thread"
+      && target.serverId === null
+      && (resolvedParentChannel?.type === "dm" || (resolvedChannelRef !== undefined && isDmRef(resolvedChannelRef)))
+    ) {
+      const dmMembers = await withD1Retry(
+        () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.parentChannelId),
+        { route: "message-handler:dm-sidechat-question-assignee" },
+      )
+      questionAssigneeUserIds = dmMembers.filter((userId) => userId !== authorId)
+    } else {
+      questionAssigneeUserIds = []
+    }
+  }
 
   const baseMessageData: Omit<
     Parameters<typeof queries.communityMessage.createMessage>[1],
