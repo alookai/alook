@@ -1,5 +1,5 @@
 /* ── Task Status Tokens & Badge (Technostalgia backlit amber focal > calm emerald > quiet muted) ── */
-.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph {
+.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph, .overviewRoot {
   --tb-amber: #d97706;
   --tb-ink: #231404;
   --tb-border: #d97706;
@@ -10,9 +10,9 @@
   --tb-dot-bg: #f59e0b;
   --tb-dot-shadow: 0 0 0 2px rgb(245 158 11 / 0.28);
 }
-:global(.alook-tn[data-tn-mode="dark"]) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph),
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph),
-:global(.dark) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph) {
+:global(.alook-tn[data-tn-mode="dark"]) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph, .overviewRoot),
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph, .overviewRoot),
+:global(.dark) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph, .overviewRoot) {
   --tb-amber: #fbbf24;
   --tb-ink: #1c1002;
   --tb-border: #fcd34d;
@@ -89,6 +89,302 @@
   .taskChip:hover .taskChipArrow { transform: translate3d(2px, -2px, 0); color: var(--foreground); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .taskChip, .taskChipArrow { transition: none !important; }
+  .taskChip, .taskChipArrow, .overviewGroupToggle, .overviewRow, .overviewGroupChevron { transition: none !important; }
   .taskChip:active { transform: none; }
+}
+
+/* ── Tasks Overview Card (Technostalgia sibling of ActiveSessions Live card) ── */
+.overviewRoot {
+  --tb-well-bg: color-mix(in oklab, var(--foreground) 3.2%, transparent);
+  --tb-well-border: color-mix(in oklab, var(--tn-line, var(--border)) 62%, transparent);
+  --tb-tab-bg: color-mix(in oklab, var(--foreground) 2.6%, transparent);
+  --tb-tab-border: color-mix(in oklab, var(--tn-line, var(--border)) 58%, transparent);
+  --tb-focal-border: rgb(217 119 6 / 0.3);
+  --tb-focal-hover-border: rgb(217 119 6 / 0.55);
+  --tb-hold-bg: color-mix(in oklab, var(--foreground) 1.6%, transparent);
+  --tb-hold-border: color-mix(in oklab, var(--tn-line, var(--border)) 68%, transparent);
+  --tb-focal-bevel: inset 0 1px 0 rgb(255 255 255 / 0.6);
+  --tb-focal-hover-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), 0 4px 10px -6px rgb(180 83 9 / 0.22);
+  --tb-hover-bg: var(--tn-paper, color-mix(in oklab, var(--accent) 65%, transparent));
+  --tb-hover-shadow: var(--tn-paper-lift, none);
+}
+
+:global(.alook-tn[data-tn-mode="dark"]) .overviewRoot,
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .overviewRoot,
+:global(.dark) .overviewRoot {
+  --tb-well-bg: color-mix(in oklab, var(--foreground) 4.2%, transparent);
+  --tb-well-border: color-mix(in oklab, var(--foreground) 9%, transparent);
+  --tb-tab-bg: color-mix(in oklab, var(--foreground) 3.2%, transparent);
+  --tb-tab-border: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --tb-focal-border: rgb(251 191 36 / 0.28);
+  --tb-focal-hover-border: rgb(251 191 36 / 0.48);
+  --tb-hold-bg: color-mix(in oklab, var(--foreground) 2%, transparent);
+  --tb-hold-border: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --tb-focal-bevel: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --tb-focal-hover-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09);
+  --tb-hover-bg: var(--tn-surface-2, color-mix(in oklab, var(--accent) 55%, transparent));
+  --tb-hover-shadow: none;
+}
+
+.overviewStatusDot {
+  width: 0.375rem;
+  height: 0.375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+.overviewStatusDot[data-dot-tone="focal"] {
+  background: var(--tb-dot-bg);
+  box-shadow: var(--tb-dot-shadow);
+}
+.overviewStatusDot[data-dot-tone="blocked"] {
+  background: var(--tb-amber);
+  opacity: 0.72;
+}
+.overviewStatusDot[data-dot-tone="running"] {
+  background: var(--status-online);
+}
+.overviewStatusDot[data-dot-tone="hold"] {
+  background: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+}
+
+.overviewGroupToggle {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  padding: 0 0.4375rem 0 0.5rem;
+  cursor: pointer;
+  background: transparent;
+  color: var(--muted-foreground);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out;
+}
+@media (min-width: 640px) {
+  .overviewGroupToggle { min-height: 1.75rem; }
+  .overviewGroupToggle[aria-expanded="false"] { min-height: 2rem; }
+}
+.overviewGroupToggle[aria-expanded="false"] {
+  border-color: var(--tb-tab-border);
+  background: var(--tb-tab-bg);
+}
+.overviewGroupToggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+@media (hover: hover) and (pointer: fine) {
+  .overviewGroupToggle:hover {
+    background: var(--tb-hover-bg);
+    color: var(--foreground);
+  }
+  .overviewGroupToggle[aria-expanded="false"]:hover {
+    border-color: var(--tn-line, var(--border));
+    box-shadow: var(--tb-hover-shadow);
+  }
+}
+
+.overviewGroupLabelWrap {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.overviewGroupTitle {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--muted-foreground) 88%, transparent);
+}
+.overviewGroupTitle[data-group-tone="focal"] {
+  color: var(--tb-amber);
+}
+:global(.alook-tn) .overviewGroupTitle[data-group-tone="blocked"],
+:global(.alook-tn) .overviewGroupTitle[data-group-tone="running"] {
+  color: color-mix(in oklab, var(--tn-blue) 82%, var(--muted-foreground));
+}
+.overviewGroupTitle[data-group-tone="hold"] {
+  color: color-mix(in oklab, var(--muted-foreground) 78%, transparent);
+}
+
+.overviewGroupTrailing {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.overviewGroupCount {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, transparent);
+}
+.overviewGroupCount[data-group-tone="focal"] {
+  color: var(--tb-amber);
+}
+
+.overviewGroupChevronWrap {
+  display: inline-flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+@media (min-width: 640px) {
+  .overviewGroupChevronWrap {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}
+
+.overviewGroupChevron {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms ease-out;
+}
+.overviewGroupChevron[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+.overviewRow {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  align-items: flex-start;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  padding: 0.4375rem 0.625rem;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out, opacity 140ms ease-out;
+}
+.overviewRow:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.overviewRow[data-blocked-by-you="true"] {
+  border-color: var(--tb-focal-border);
+  background: var(--tb-chip-bg);
+  box-shadow: var(--tb-focal-bevel);
+}
+.overviewRow[data-task-status="blocked"]:not([data-blocked-by-you="true"]) {
+  border-color: var(--tb-well-border);
+  background: var(--tb-well-bg);
+}
+.overviewRow[data-task-status="hold"] {
+  border-style: dashed;
+  border-color: var(--tb-hold-border);
+  background: var(--tb-hold-bg);
+  opacity: 0.84;
+}
+@media (hover: hover) and (pointer: fine) {
+  .overviewRow:hover {
+    background: var(--tb-hover-bg);
+    box-shadow: var(--tb-hover-shadow);
+  }
+  .overviewRow[data-blocked-by-you="true"]:hover {
+    border-color: var(--tb-focal-hover-border);
+    background: var(--tb-chip-hover-bg);
+    box-shadow: var(--tb-focal-hover-shadow);
+  }
+  .overviewRow[data-task-status="blocked"]:not([data-blocked-by-you="true"]):hover {
+    border-color: var(--tn-line, var(--border));
+    background: var(--tb-hover-bg);
+    box-shadow: var(--tb-hover-shadow);
+  }
+  .overviewRow[data-task-status="hold"]:hover {
+    opacity: 1;
+    border-color: var(--tn-line, var(--border));
+    background: var(--tb-hover-bg);
+    box-shadow: var(--tb-hover-shadow);
+  }
+}
+
+.overviewRowIndicator {
+  display: flex;
+  width: 0.875rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.overviewRowBody {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.overviewRowTitleLine {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.overviewRowTitle {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.overviewRowTime {
+  margin-top: 0.125rem;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: color-mix(in oklab, var(--muted-foreground) 76%, transparent);
+}
+
+.overviewRowNote {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.overviewRowMeta {
+  margin-top: 0.125rem;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.25;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, transparent);
+}
+
+.overviewRowWaiting {
+  margin-top: 0.125rem;
+  display: flex;
+  width: 100%;
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  color: color-mix(in oklab, var(--muted-foreground) 85%, transparent);
 }

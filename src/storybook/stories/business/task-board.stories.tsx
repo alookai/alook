@@ -400,6 +400,48 @@ export const DesktopIdleTasksLight: Story = {
 export const DesktopTasksCardLight: Story = {
   args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
+  play: async () => {
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
+      if (!el?.querySelector('[data-slot="bot-tasks-overview-header"]')) throw new Error("Waiting for Tasks popover")
+      return el
+    })
+    const header = popover.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-header"]')!
+    const closeBtn = popover.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-close"]')!
+    const byYouToggle = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked_by_you"]')!
+    const blockedToggle = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked"]')!
+    const runningToggle = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-running"]')!
+    const chevron = byYouToggle.querySelector<SVGElement>("svg")!
+    await expect(popover.offsetWidth).toBe(320)
+    await expect(header.textContent?.trim()).toBe("Tasks")
+    await waitFor(async () => {
+      const closeCenter = closeBtn.getBoundingClientRect().left + closeBtn.getBoundingClientRect().width / 2
+      const chevronCenter = chevron.getBoundingClientRect().left + chevron.getBoundingClientRect().width / 2
+      await expect(Math.abs(closeCenter - chevronCenter)).toBeLessThanOrEqual(0.5)
+    })
+
+    // Verify tight collapsed drawer stacking with zero hollow gap, then restore expanded state
+    byYouToggle.click()
+    blockedToggle.click()
+    runningToggle.click()
+    await waitFor(async () => {
+      await expect(byYouToggle.getAttribute("aria-expanded")).toBe("false")
+      await expect(blockedToggle.getAttribute("aria-expanded")).toBe("false")
+      await expect(runningToggle.getAttribute("aria-expanded")).toBe("false")
+    })
+    const gap1 = blockedToggle.getBoundingClientRect().top - byYouToggle.getBoundingClientRect().bottom
+    const gap2 = runningToggle.getBoundingClientRect().top - blockedToggle.getBoundingClientRect().bottom
+    await expect(gap1).toBeGreaterThanOrEqual(2)
+    await expect(gap1).toBeLessThanOrEqual(6)
+    await expect(gap2).toBeGreaterThanOrEqual(2)
+    await expect(gap2).toBeLessThanOrEqual(6)
+    byYouToggle.click()
+    blockedToggle.click()
+    runningToggle.click()
+    await waitFor(async () => {
+      await expect(byYouToggle.getAttribute("aria-expanded")).toBe("true")
+    })
+  },
 }
 export const DesktopTasksCardDark: Story = {
   globals: { theme: "dark" },

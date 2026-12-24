@@ -440,12 +440,18 @@ describe("ActiveSessionsRailCounterView", () => {
 
     fireEvent.pointerEnter(trigger.parentElement!)
     await waitFor(() => {
-      expect(getByTestId(tid.serverRailActiveSessionsPopover)).toHaveTextContent("Bots")
+      expect(getByTestId(tid.serverRailActiveSessionsPopover)).toHaveTextContent("Alli")
     })
 
     const popover = getByTestId(tid.serverRailActiveSessionsPopover)
     expect(popover.querySelector('[data-slot="active-sessions-popover-header"]')).toBeNull()
+    expect(popover.querySelector('[data-slot="active-sessions-section-heading"]')).toBeNull()
     expect(popover.querySelectorAll('[data-slot="active-sessions-section-count"]')).toHaveLength(0)
+    const liveHeader = popover.querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')!
+    expect(liveHeader.className).toContain("border-dashed")
+    expect(liveHeader.textContent?.trim()).toBe("Live")
+    expect(liveHeader.querySelector('[data-slot="active-sessions-live-heading"]')?.className).toContain("font-brand")
+    expect(popover.className).toContain("w-80")
     expect(popover).toHaveTextContent("Alli")
     expect(popover).toHaveTextContent("2 tasks")
     expect(popover).toHaveTextContent("Build ServerRail active sessions counter")
@@ -1334,12 +1340,12 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(claudetteStatus.querySelector('[data-slot="dm-bot-task-spinner"]')).toBeNull()
     expect(claudetteMeta.querySelector(".sr-only")).toHaveTextContent("Idle")
 
-    // Working solo bot (Austina): online dot, line-2 spinner, py-2 spacing, semibold name
+    // Working solo bot (Austina): online dot, line-2 spinner, py-1.5 spacing, semibold name
     const austinaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-austina"))
     expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-avatar"] [data-presence="online"]')).not.toBeNull()
     expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-status"] [data-slot="dm-bot-task-spinner"]')).not.toBeNull()
     const austinaRow = austinaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
-    expect(austinaRow.className).toContain("py-2")
+    expect(austinaRow.className).toContain("py-1.5")
     expect(austinaRow.querySelector(".truncate")?.className).toContain("font-semibold")
 
     // Working solo bot with no model metadata still shows line-2 working spinner without empty meta wrapper
@@ -1351,9 +1357,9 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-model"]')).toBeNull()
     expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-task-count"]')).toBeNull()
 
-    // Expanded vs collapsed bot row spacing (pt-2 pb-1 when expanded, py-2 when collapsed)
+    // Expanded vs collapsed bot row spacing (pt-1.5 pb-1 when expanded, py-1.5 when collapsed)
     const ceciliaRow = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
-    expect(ceciliaRow.className).toContain("pt-2 pb-1")
+    expect(ceciliaRow.className).toContain("pt-1.5 pb-1")
     expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).not.toBeNull()
 
     // Cross-model detection: same-model (including snapshot-date-stripped match & inherited) omits data-cross-model;
@@ -1366,7 +1372,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(metaFor("t-diff-provider")).toHaveAttribute("data-cross-model", "true")
 
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-cecilia")))
-    expect(ceciliaRow.className).toContain("py-2")
+    expect(ceciliaRow.className).toContain("py-1.5")
     expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).toBeNull()
   })
 })

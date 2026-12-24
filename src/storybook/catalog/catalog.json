@@ -7199,8 +7199,7 @@
         "ActiveSessionsLivePopoverBody",
         "ActiveSessionsPopoverBody",
         "ActiveSessionsPopoverBodyView",
-        "InlineModelIcon",
-        "SectionHeading"
+        "InlineModelIcon"
       ],
       "kind": "composition",
       "examples": [

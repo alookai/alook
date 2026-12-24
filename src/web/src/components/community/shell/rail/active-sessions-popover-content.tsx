@@ -18,7 +18,7 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { formatSessionModelLabel } from "@/lib/community/bots/model-logo-provider"
 import { dmHref } from "@/lib/community/navigation/community-route"
-import { formatActiveSessionsCount, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
+import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
@@ -28,12 +28,6 @@ type ActiveSessionsPopoverBodyProps = {
   onClose?: () => void
   onOpenBot?: (botId: string) => void
 }
-
-const SectionHeading = ({ title }: { title: string }) => (
-  <div className="flex min-h-7 items-center justify-between gap-2 px-2">
-    <h4 data-slot="active-sessions-section-heading" className="text-xs font-semibold text-muted-foreground/80">{title}</h4>
-  </div>
-)
 
 function InlineModelIcon({ provider }: { provider?: string | null }) {
   if (!provider) return null
@@ -73,7 +67,6 @@ function ActiveSessionsLiveList({
         <ScrollAreaContent className="flex flex-col p-2">
           {hasBots && (
             <section aria-label="Bots" className="flex flex-col">
-              <SectionHeading title="Bots" />
               <ul className="flex flex-col">
                 {snapshot.botGroups.map((group) => {
                   const hasTasks = group.tasks.length > 0
@@ -88,7 +81,7 @@ function ActiveSessionsLiveList({
                         data-slot="active-sessions-bot-row"
                         className={cn(
                           "group/dm-row relative flex w-full items-center rounded-lg px-2 transition-colors duration-150",
-                          hasTasks && isExpanded ? "pt-2 pb-1" : "py-2",
+                          hasTasks && isExpanded ? "pt-1.5 pb-1" : "py-1.5",
                         )}
                       >
                         <button
@@ -202,14 +195,14 @@ function ActiveSessionsPopoverBodyView({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <header
         data-slot="active-sessions-live-header"
-        className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-dashed border-border/60 px-4"
       >
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h3 className="shrink-0 text-sm font-semibold tracking-tight text-foreground">Live</h3>
-          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-            {formatActiveSessionsCount(snapshot.total)}
-          </span>
-        </div>
+        <h3
+          data-slot="active-sessions-live-heading"
+          className="min-w-0 shrink-0 font-brand text-xl leading-none font-bold tracking-tight text-foreground"
+        >
+          Live
+        </h3>
         {showClose && onClose && (
           <IconButton
             type="button"
