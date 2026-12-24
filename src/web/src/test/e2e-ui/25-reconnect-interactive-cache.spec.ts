@@ -1,6 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test"
 import { test, expect } from "./_fixtures/case-fixture"
-import { composerEditable, gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { composerEditable, expectMinTouchTarget, gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 
 test("a real WebSocket outage keeps cached content interactive and Retry reconnects", async ({ caseActors, caseResources }, testInfo) => {
@@ -136,7 +136,7 @@ test("a real WebSocket outage keeps cached content interactive and Retry reconne
       }
     })
     expect(retryMetrics.visualHeight).toBeCloseTo(36, 2)
-    expect(retryMetrics.touchHeight).toBeGreaterThanOrEqual(44 - 0.01)
+    expectMinTouchTarget(retryMetrics.touchHeight)
 
     holdReconnectAuth = true
     recoveryStartedAt = performance.now()

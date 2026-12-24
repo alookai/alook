@@ -1,6 +1,6 @@
 import { communityFixtureFetch } from "./_fixtures/business-contract"
 import { expect, test } from "./_fixtures/case-fixture"
-import { gotoAfterUserWsAuth, waitForElementMotion } from "./_fixtures/actions"
+import { expectMinTouchTarget, gotoAfterUserWsAuth, waitForElementMotion } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import { WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
@@ -272,7 +272,7 @@ let caseJourneyFailure2Present = false
     await expect(alice.page.getByTestId(tid.profileBotBadge).locator('[data-provider-logo="codex"]')).toBeVisible()
     await expect(ownerLink).toBeVisible()
     const ownerLinkBox = await ownerLink.boundingBox()
-    expect(ownerLinkBox?.height).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget(ownerLinkBox?.height)
     const ownerHandle = await ownerLink.textContent()
     await ownerLink.click()
     await expect(alice.page.getByTestId(tid.profileCard)).toHaveCount(1)

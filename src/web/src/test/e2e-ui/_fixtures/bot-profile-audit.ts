@@ -1,6 +1,7 @@
 import { communityFixtureFetch, currentCommunityFixtureError } from "./business-contract"
 import type { Locator, Page, Route, TestInfo, WebSocket as BrowserSocket } from "@playwright/test"
 import { expect } from "./case-fixture"
+import { expectMinTouchTarget } from "./actions"
 import { tid } from "./testids"
 import { WEB_URL } from "../_setup/paths"
 import { connectMachine } from "./community-machine"
@@ -291,7 +292,7 @@ export async function expectFooterGeometry(
   })
   for (const actionRect of actionRects) {
     expect(actionRect.width).toBeLessThan(footerRect.width * 0.75)
-    if (width < 640) expect(actionRect.height).toBeGreaterThanOrEqual(44)
+    if (width < 640) expectMinTouchTarget(actionRect.height)
   }
   for (let index = 1; index < actionRects.length; index++) {
     expect(actionRects[index]!.x).toBeGreaterThan(actionRects[index - 1]!.x)

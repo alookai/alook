@@ -20,6 +20,15 @@ export async function waitForElementMotion(locator: Locator): Promise<void> {
 }
 
 export const GEOMETRY_EPSILON = 0.01
+export const MIN_TOUCH_TARGET_PX = 44
+export const MIN_TOUCH_TARGET_BOUND = MIN_TOUCH_TARGET_PX - GEOMETRY_EPSILON
+
+export function expectMinTouchTarget(
+  actual: number | null | undefined,
+  minPx = MIN_TOUCH_TARGET_PX,
+): void {
+  expect(actual ?? 0).toBeGreaterThanOrEqual(minPx - GEOMETRY_EPSILON)
+}
 
 export async function installInputCapability(
   page: Page,

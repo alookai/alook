@@ -1,7 +1,7 @@
 import { expectInertBackground } from "./_fixtures/inert-background"
 import { expectPaintedInboxCardSurface, expectSeamlessInboxCard } from "./_fixtures/inbox-divider"
 import { expect, test } from "./_fixtures/case-fixture"
-import { GEOMETRY_EPSILON, composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture, installInputCapability, waitForElementMotion } from "./_fixtures/actions"
+import { GEOMETRY_EPSILON, MIN_TOUCH_TARGET_BOUND, composerEditable, expectMinTouchTarget, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture, installInputCapability, waitForElementMotion } from "./_fixtures/actions"
 import { type CapturedCommunityFrame, communityFrameEvents, proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 import { tid } from "./_fixtures/testids"
 
@@ -281,7 +281,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const closedTriggerSurfaceStyle = await readTriggerSurfaceStyle()
     const closedTriggerFocusRing = await readTriggerFocusRing()
     expect(closedTriggerSurfaceStyle.targetHeight).toBe(44)
-    expect(closedTriggerSurfaceStyle.targetWidth).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget(closedTriggerSurfaceStyle.targetWidth)
     expect(closedTriggerSurfaceStyle.surfaceHeight).toBe(36)
     expect(closedTriggerSurfaceStyle.surfaceWidth).toBeGreaterThan(36)
     await inboxTrigger.click()
@@ -913,7 +913,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         leftAligned: Math.abs(current.card.left - before.card.left) <= 4,
         cardTopWithinBounds: current.card.top >= current.bounds.top - GEOMETRY_EPSILON,
         cardBottomWithinBounds: current.card.bottom <= current.bounds.bottom + GEOMETRY_EPSILON,
-        composerHeightOk: current.composer.height >= 44,
+        composerHeightOk: current.composer.height >= MIN_TOUCH_TARGET_BOUND,
         composerTopWithinScroll: current.composer.top >= current.scroll.top - GEOMETRY_EPSILON,
         composerBottomWithinScroll: current.composer.bottom <= current.scroll.bottom + GEOMETRY_EPSILON,
         composerBottomWithinCard: current.composer.bottom <= current.card.bottom + GEOMETRY_EPSILON,
@@ -945,7 +945,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     expect(Math.abs(after.card.left - before.card.left)).toBeLessThanOrEqual(4)
     expect(after.card.top).toBeGreaterThanOrEqual(after.bounds.top - GEOMETRY_EPSILON)
     expect(after.card.bottom).toBeLessThanOrEqual(after.bounds.bottom + GEOMETRY_EPSILON)
-    expect(after.composer.height).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget(after.composer.height)
     expect(after.composer.top).toBeGreaterThanOrEqual(after.scroll.top - GEOMETRY_EPSILON)
     expect(after.composer.bottom).toBeLessThanOrEqual(after.scroll.bottom + GEOMETRY_EPSILON)
     expect(after.composer.bottom).toBeLessThanOrEqual(after.card.bottom + GEOMETRY_EPSILON)

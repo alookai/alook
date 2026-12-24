@@ -1,6 +1,6 @@
 import { currentCommunityFixtureError } from "./_fixtures/business-contract"
 import { type CaseActors, type CaseResources, expect, test } from "./_fixtures/case-fixture"
-import { gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { expectMinTouchTarget, gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import { REPO_ROOT, STATE_DIR, WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
@@ -308,7 +308,7 @@ test.describe("bot memberships", () => {
     const box = (await sheet.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x+box.width).toBeLessThanOrEqual(390)
-    expect((await sheet.getByTestId(tid.botMembershipsLeave(studio.privateRef)).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget((await sheet.getByTestId(tid.botMembershipsLeave(studio.privateRef)).boundingBox())!.height)
     const actions = sheet.getByTestId(/^bot-memberships-leave-/)
     expect(await actions.count()).toBeGreaterThan(2)
     const privateRow = sheet.getByTestId(tid.botMembershipsChannel(studio.privateRef))
@@ -319,8 +319,8 @@ test.describe("bot memberships", () => {
     await expect(sheet.getByTestId(tid.botMembershipsChannel(`/${studio.handle}/announcements`)).getByLabel("Private channel",{exact:true})).toHaveCount(0)
     for (const action of await actions.all()) {
       const bounds = (await action.boundingBox())!
-      expect(bounds.height).toBeGreaterThanOrEqual(44)
-      expect(bounds.width).toBeGreaterThanOrEqual(44)
+      expectMinTouchTarget(bounds.height)
+      expectMinTouchTarget(bounds.width)
       await expect(action).toHaveAccessibleName(/Leave/)
       expect((await action.innerText()).trim()).toBe("")
     }
@@ -328,8 +328,8 @@ test.describe("bot memberships", () => {
     await sheet.getByTestId(tid.botMembershipsLeave(studio.privateRef)).click()
     const confirmation = page.getByRole("alertdialog")
     await expect(confirmation).toContainText("Membership-studio")
-    expect((await page.getByTestId(tid.botMembershipsConfirm).boundingBox())!.height).toBeGreaterThanOrEqual(44)
-    expect((await confirmation.getByRole("button",{name:"Cancel",exact:true}).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget((await page.getByTestId(tid.botMembershipsConfirm).boundingBox())!.height)
+    expectMinTouchTarget((await confirmation.getByRole("button",{name:"Cancel",exact:true}).boundingBox())!.height)
     await page.screenshot({path:testInfo.outputPath("memberships-mobile-confirm.png"),style})
     await confirmation.getByRole("button",{name:"Cancel",exact:true}).click()
     await sheet.getByTestId(tid.botMembershipsLeave(`/${studio.handle}/announcements`)).click()

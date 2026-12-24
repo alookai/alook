@@ -1,4 +1,5 @@
 import { test, expect } from "./_fixtures/case-fixture"
+import { MIN_TOUCH_TARGET_BOUND } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import {
   test as browserTest,
@@ -381,7 +382,7 @@ browserTest.describe("native OAuth status actions", () => {
     })
     await browserExpect.poll(async () => (
       await page.getByRole("button", { name: "Cancel" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(44)
+    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await expectCenteredNativeOauthState(page, {
@@ -408,7 +409,7 @@ browserTest.describe("native OAuth status actions", () => {
     })
     await browserExpect.poll(async () => (
       await page.getByRole("button", { name: "Try again" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(44)
+    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
 
     failPrepare = true
     await page.getByRole("button", { name: "Try again" }).click()
@@ -420,7 +421,7 @@ browserTest.describe("native OAuth status actions", () => {
     })
     await browserExpect.poll(async () => (
       await page.getByRole("button", { name: "Try again" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(44)
+    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await expectCenteredNativeOauthState(page, {
