@@ -19,7 +19,6 @@ const mocks = vi.hoisted(() => ({
   listUnreadForumOpeners: vi.fn(),
   listThreadOpenersByChildIds: vi.fn(),
   loadUserNotificationSettingLookup: vi.fn(),
-  listAttentionWorkThreadsForOwner: vi.fn(),
 }))
 
 vi.mock("../../../community/kernel/discovery", () => ({
@@ -166,14 +165,6 @@ vi.mock("./mention", async (importOriginal) => {
   }
 })
 vi.mock("./server", () => ({ getServersByIds: mocks.getServersByIds }))
-vi.mock("./work-thread-attention", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./work-thread-attention")>()
-  return {
-    ...actual,
-    buildAttentionWorkThreadsQuery: mocks.listAttentionWorkThreadsForOwner,
-    mapAttentionWorkThreadRows: (rows: any[]) => ({ workThreads: rows ?? [], channels: [] }),
-  }
-})
 
 const mockDb = {
   batch: (stmts: Promise<unknown>[]) => Promise.all(stmts),
@@ -212,7 +203,6 @@ beforeEach(() => {
   mocks.listEligibleUnreadGroupDms.mockResolvedValue([])
   mocks.listEligibleUnreadGroupDmThreads.mockResolvedValue([])
   mocks.loadUserNotificationSettingLookup.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
-  mocks.listAttentionWorkThreadsForOwner.mockResolvedValue([])
 })
 
 describe("getAccountAttentionProjection", () => {

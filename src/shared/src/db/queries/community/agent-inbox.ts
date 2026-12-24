@@ -101,11 +101,6 @@ export { listMessagesBySeq };
 export type RawAgentMessage = RawSeqMessage;
 
 const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
-const nonSilentWorkTurn = sql`NOT (
-  ${communityChannel.type} = 'work_thread'
-  AND ${communityMessage.authorRole} = 'work_agent'
-  AND trim(COALESCE(${communityMessage.content}, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
-)`;
 const channelJoinBaselineGuard = sql`
   ${communityMessage.createdAt} > COALESCE(
     ${communityChannelMember.addedAt},
@@ -161,7 +156,6 @@ function buildScopeInfo(
         : ctx.parent?.type === "group_dm"
           ? ctx.parent.id
           : undefined,
-    workThreadId: storedType === "work_thread" ? ch.id : undefined,
   });
   return ref === null
     ? null
@@ -401,7 +395,6 @@ export const listAccessVisibleAnchorScopeForUser = (
 export async function discoverAgentInboxPull(db: Database, botUserId: string) {
   const plan = createBatchPlan();
   const readDiscovery = addAccountDiscoverySlots(plan, db, botUserId, {
-    includeWorkThreads: true,
     includeThreadOpenerSeq: true,
   });
   const marksSlot = plan.add(buildUserMarkAnchorsQuery(db, botUserId));
@@ -411,7 +404,6 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
     ...discovery.visibleTopLevelChannels.map((ch) => ch.id),
     ...discovery.dmChannelIds,
     ...discovery.groupDmChannelIds,
-    ...discovery.workThreadChannelIds,
   ]);
   const markedCount = res.get(marksSlot).filter((m) => anchorSet.has(m.anchorId)).length;
 
@@ -623,7 +615,6 @@ const agentUnreadMessageWindow = or(
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
-    nonSilentWorkTurn,
     sql`${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
     channelJoinBaselinePostFilter,
   ),
@@ -633,7 +624,6 @@ const agentUnreadMessageWindow = or(
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
-    nonSilentWorkTurn,
     sql`+${communityMessage.seq} > 0`,
     channelJoinBaselineGuard,
   ),
@@ -709,7 +699,6 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
               gt(communityMessage.seq, explicitSeenSeq),
               isNull(communityMessage.deletedAt),
               nonSystemAgentMessage,
-              nonSilentWorkTurn,
               channelJoinBaselinePostFilter,
             ),
       ),

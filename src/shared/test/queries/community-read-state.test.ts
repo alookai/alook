@@ -393,10 +393,8 @@ describe("markAllServerChannelsRead", () => {
     const db = makeMassMarkDbMock(13);
     const dmModule = await import("../../src/db/queries/community/dm");
     const groupDmModule = await import("../../src/db/queries/community/group-dm");
-    const wtAttentionModule = await import("../../src/db/queries/community/work-thread-attention");
     const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
     const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue([]);
-    const wtSpy = vi.spyOn(wtAttentionModule, "listActiveWorkThreadChannelIdsForOwner").mockResolvedValue([]);
 
     await expect(readStateQueries.markAllDmsRead(db, "u_1")).resolves.toEqual({
       count: 0,
@@ -405,7 +403,6 @@ describe("markAllServerChannelsRead", () => {
     });
     dmSpy.mockRestore();
     groupSpy.mockRestore();
-    wtSpy.mockRestore();
   });
 
   it("includes group_dm channels and participating group_dm side threads in markAllDmsRead", async () => {
@@ -414,10 +411,8 @@ describe("markAllServerChannelsRead", () => {
     const groupDmModule = await import("../../src/db/queries/community/group-dm");
     const threadModule = await import("../../src/db/queries/community/thread");
     const messageModule = await import("../../src/db/queries/community/message");
-    const wtAttentionModule = await import("../../src/db/queries/community/work-thread-attention");
     const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
     const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue(["grp12345"]);
-    const wtSpy = vi.spyOn(wtAttentionModule, "listActiveWorkThreadChannelIdsForOwner").mockResolvedValue([]);
     const threadSpy = vi
       .spyOn(threadModule, "listParticipatingThreadIdsByParentIds")
       .mockResolvedValue(["grp_thread_1"]);
@@ -435,7 +430,6 @@ describe("markAllServerChannelsRead", () => {
     expect(latestSpy).toHaveBeenCalledWith(db, ["grp12345", "grp_thread_1"]);
     dmSpy.mockRestore();
     groupSpy.mockRestore();
-    wtSpy.mockRestore();
     threadSpy.mockRestore();
     latestSpy.mockRestore();
   });

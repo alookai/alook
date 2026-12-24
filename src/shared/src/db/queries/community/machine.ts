@@ -11,7 +11,6 @@ import {
 } from "../../community-machine-schema";
 import { user } from "../../schema";
 import { communityServerMember, communityUserProfile } from "../../community-schema";
-import { workThreadMeta } from "../../work-threads-schema";
 import { assertMachineCapacity } from "../product-plan";
 import type { Database } from "../..";
 import {
@@ -740,33 +739,15 @@ export async function deleteMachineForUser(
   userId: string,
   machineId: string
 ): Promise<MachineRow | null> {
-  const now = new Date().toISOString();
-  const [, rows] = await db.batch([
-    db
-      .update(workThreadMeta)
-      .set({
-        status: "failed",
-        activeTurnId: null,
-        lastError: "Machine removed",
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(workThreadMeta.machineId, machineId),
-          eq(workThreadMeta.ownerUserId, userId),
-          inArray(workThreadMeta.status, ["running", "waiting_input"]),
-        ),
-      ),
-    db
-      .delete(communityMachine)
-      .where(
-        and(
-          eq(communityMachine.userId, userId),
-          eq(communityMachine.id, machineId)
-        )
+  const rows = await db
+    .delete(communityMachine)
+    .where(
+      and(
+        eq(communityMachine.userId, userId),
+        eq(communityMachine.id, machineId)
       )
-      .returning(),
-  ]);
+    )
+    .returning();
   return rows.length ? (rows[0] as MachineRow) : null;
 }
 

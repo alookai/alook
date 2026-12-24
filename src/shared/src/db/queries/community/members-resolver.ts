@@ -92,14 +92,8 @@ export async function resolveChannelNotificationRecipientUserIds(
       return runQuery("thread-participants", () => listThreadParticipantUserIds(db, channelId));
     case "dm-pair":
       return runQuery("dm-members", () => listReadableDmMemberUserIds(db, channelId));
-    case "group-roster": {
-      const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
-      if (type !== "work_thread") return memberIds;
-      const creatorId = preloadedChannel && preloadedChannel.id === channelId
-        ? preloadedChannel.creatorId
-        : (await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId)))?.anchorCreatorId ?? null;
-      return creatorId && !memberIds.includes(creatorId) ? [...memberIds, creatorId] : memberIds;
-    }
+    case "group-roster":
+      return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
     case "server-or-roster":
       return runQuery(
         "scope-members",
@@ -170,12 +164,6 @@ export async function resolveChannelContentRecipientUserIds(
   if (scope.type === "group_dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
   }
-  if (scope.type === "work_thread") {
-    const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
-    return scope.anchorCreatorId && !memberIds.includes(scope.anchorCreatorId)
-      ? [...memberIds, scope.anchorCreatorId]
-      : memberIds;
-  }
   if (!scope.serverId) {
     return scope.parentChannelId
       ? runQuery("dm-members", () => listChannelMemberUserIds(db, scope.parentChannelId!))
@@ -222,12 +210,11 @@ export async function resolveChannelsContentRecipientUserIdsBatch(
       if (!waveTaskMap.has(k)) {
         waveTaskMap.set(k, { kind: "dm", query: buildListReadableDmMemberPairsQuery(db, scope.id) });
       }
-    } else if (scope.type === "group_dm" || scope.type === "work_thread") {
+    } else if (scope.type === "group_dm") {
       const k = `u:${scope.id}`;
       if (!waveTaskMap.has(k)) {
         waveTaskMap.set(k, { kind: "users", query: buildListChannelMemberUserIdsQuery(db, scope.id) });
       }
-      if (scope.type === "work_thread" && scope.anchorCreatorId) recipients.add(scope.anchorCreatorId);
     } else if (!scope.serverId) {
       const pid = scope.parentChannelId;
       if (pid && !waveTaskMap.has(`u:${pid}`)) {

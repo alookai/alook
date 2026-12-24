@@ -15,7 +15,6 @@ import { getLatestMessagesByChannelIds } from "./message";
 import { listDMs } from "./dm";
 import { listGroupDmChannelIdsForUser } from "./group-dm";
 import { listParticipatingThreadIdsByParentIds } from "./thread";
-import { listActiveWorkThreadChannelIdsForOwner } from "./work-thread-attention";
 import {
   markManyChannelMentionsReadBuilder,
   unreadAnyChannelMentionThroughSeqCondition,
@@ -267,15 +266,14 @@ export async function markAllServerChannelsRead(
 }
 
 export async function markAllDmsRead(db: Database, userId: string): Promise<ReadAllResult> {
-  const [dms, groupDmIds, workThreadIds] = await Promise.all([
+  const [dms, groupDmIds] = await Promise.all([
     listDMs(db, userId),
     listGroupDmChannelIdsForUser(db, userId),
-    listActiveWorkThreadChannelIdsForOwner(db, userId),
   ]);
   const groupDmThreadIds =
     groupDmIds.length > 0 ? await listParticipatingThreadIdsByParentIds(db, userId, groupDmIds) : [];
   return markAllServerChannelsRead(db, userId, [
-    ...new Set([...dms.map((d) => d.id), ...groupDmIds, ...groupDmThreadIds, ...workThreadIds]),
+    ...new Set([...dms.map((d) => d.id), ...groupDmIds, ...groupDmThreadIds]),
   ]);
 }
 

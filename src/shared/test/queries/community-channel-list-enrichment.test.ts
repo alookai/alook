@@ -15,7 +15,6 @@ import { listGroupDMs } from "../../src/db/queries/community/group-dm";
 import { listReadableDmChannelIds } from "../../src/db/queries/community/inbox";
 import { listUnreadMentions } from "../../src/db/queries/community/mention";
 import { listUserServers } from "../../src/db/queries/community/server";
-import { listAccessibleWorkThreadsForUser } from "../../src/db/queries/community/work-thread-channel";
 
 function seedUser(handle: MigratedDbHandle, id: string, name: string, disc: string, isBot = 0, owner: string | null = null) {
   handle.sqlite.prepare(
@@ -80,8 +79,7 @@ describe("community channel-list enrichment queries", () => {
         ('ch_replied', 'srv_1', 'replied', 'text', '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z', NULL),
         ('ch_no_cursor', 'srv_1', 'fresh', 'text', '2026-01-01T00:00:00.000Z', '2026-01-02T00:02:00.000Z', NULL),
         ('ch_empty', 'srv_1', 'empty', 'text', '2026-01-01T00:00:00.000Z', NULL, NULL),
-        ('dm_1', NULL, NULL, 'dm', '2026-01-01T00:00:00.000Z', '2026-01-02T00:03:00.000Z', NULL),
-        ('wt_1', NULL, 'Build PR', 'work_thread', '2026-01-01T00:00:00.000Z', '2026-01-02T00:04:00.000Z', 'u_me');
+        ('dm_1', NULL, NULL, 'dm', '2026-01-01T00:00:00.000Z', '2026-01-02T00:03:00.000Z', NULL);
     `);
 
     // 1. Read mention + trailing system & deleted replies by u_me -> still unrepliedMention (#2)
@@ -98,33 +96,24 @@ describe("community channel-list enrichment queries", () => {
     seedMsg(handle, "f1", "ch_no_cursor", "u_alice", 1, "pre-added", "2026-01-01T12:00:00.000Z");
     seedMsg(handle, "f2", "ch_no_cursor", "u_alice", 2, "new msg", "2026-01-02T00:01:00.000Z");
     seedMsg(handle, "f3", "ch_no_cursor", "u_alice", 3, "sys", "2026-01-02T00:02:00.000Z", { type: "system" });
-    // 4. DM without cursor + attachment-only latest message from soft-deleted user (P2-2 & P2-6); 5. Work thread with pre-join msg + work_turn
+    // 4. DM without cursor + attachment-only latest message from soft-deleted user (P2-2 & P2-6)
     handle.sqlite.exec(`
       INSERT INTO user (id, name, email, emailVerified, discriminator, deletedAt, createdAt, updatedAt)
       VALUES ('u_gone', 'OldUser', 'gone@example.test', 1, '9999', '2026-01-02T00:05:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_attachment (id, uploader_id, r2_key, filename, content_type, size, created_at)
       VALUES ('att_1', 'u_gone', 'k/1.png', '1.png', 'image/png', 10, '2026-01-02T00:03:00.000Z');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
-        ('cm_priv', 'ch_no_cursor', 'u_me', 'access', 'added', '2026-01-02T00:00:00.000Z'),
-        ('cm_wt', 'wt_1', 'u_me', 'access', 'added', '2026-01-02T00:02:00.000Z');
+        ('cm_priv', 'ch_no_cursor', 'u_me', 'access', 'added', '2026-01-02T00:00:00.000Z');
     `);
     seedMsg(handle, "d1", "dm_1", "u_gone", 1, "", "2026-01-02T00:03:00.000Z");
     handle.sqlite.exec(`INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('d1', 'att_1', 0);`);
-    seedMsg(handle, "w0", "wt_1", "u_bot", 1, "pre-join msg", "2026-01-02T00:01:00.000Z");
-    seedMsg(handle, "w1", "wt_1", "u_bot", 2, "need @Gus#1813", "2026-01-02T00:03:00.000Z");
-    seedMsg(handle, "w2", "wt_1", "u_me", 3, "assistant reply", "2026-01-02T00:04:00.000Z", {
-      clientNonce: "srv:work-turn:t1",
-      embeds: JSON.stringify([{ kind: "work_turn", runtime: "claude" }]),
-      authorRole: "work_agent",
-    });
 
     handle.sqlite.exec(`
       INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
         ('mn_1', 'm2', 'u_me', 'mention', 1, '2026-01-02T00:02:00.000Z', 'ch_read_mention', 2),
         ('mn_2', 'r1', 'u_me', 'mention', 1, '2026-01-02T00:01:00.000Z', 'ch_replied', 1),
         ('mn_2r', 'r3', 'u_me', 'reply', 0, '2026-01-02T00:03:00.000Z', 'ch_replied', 3),
-        ('mn_3', 'd1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'dm_1', 1),
-        ('mn_4', 'w1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'wt_1', 2);
+        ('mn_3', 'd1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'dm_1', 1);
       INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES
         ('u_me', 'ch_read_mention', 0, 0, 3, 'm3', '2026-01-02T00:03:00.000Z', 0, 0),
         ('u_me', 'ch_replied', 0, 0, 2, 'r2', '2026-01-02T00:02:00.000Z', 0, 0);
@@ -136,7 +125,6 @@ describe("community channel-list enrichment queries", () => {
       { id: "ch_no_cursor", ref: "/Alook#5620/fresh", type: "text", serverId: "srv_1" },
       { id: "ch_empty", ref: "/Alook#5620/empty", type: "text", serverId: "srv_1" },
       { id: "dm_1", ref: "/.dm/Alice#0001", type: "dm" },
-      { id: "wt_1", ref: "/.work/wt_1", type: "work_thread" },
     ]);
 
     expect(map.get("ch_read_mention")).toEqual({
@@ -149,10 +137,6 @@ describe("community channel-list enrichment queries", () => {
     expect(map.get("dm_1")).toEqual({
       unread: 1, unrepliedMention: true, unrepliedMentionRef: "/.dm/Alice#0001#1",
       last: { at: "2026-01-02T00:03:00.000Z", from: "Deleted user", text: "[attachment]" },
-    });
-    expect(map.get("wt_1")).toEqual({
-      unread: 2, unrepliedMention: true, unrepliedMentionRef: "/.work/wt_1#2",
-      last: { at: "2026-01-02T00:04:00.000Z", from: "Work Agent (claude)", text: "assistant reply" },
     });
   });
 
@@ -189,17 +173,9 @@ describe("community channel-list enrichment queries", () => {
     expect(map.get("ch_huge")?.unread).toBe(200);
   });
 
-  it("batchDiscoverGlobalRecentChannels matches legacy queries across private channels, threads, DMs, group DMs, work threads, inactive bots, and >limit mention fallback", async () => {
+  it("batchDiscoverGlobalRecentChannels matches legacy queries across private channels, threads, DMs, group DMs, and >limit mention fallback", async () => {
     seedUser(handle, "u_blocked", "Blocked", "0002");
-    seedUser(handle, "u_bot_inactive", "Snooze", "9999", 1, "u_me");
     handle.sqlite.exec(`
-      INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at)
-      VALUES ('mach_1', 'u_me', 'Mac', 'online', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
-      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at) VALUES
-        ('u_bot', 'mach_1', 'claude', 1, '2026-01-01T00:00:00.000Z'),
-        ('u_bot_inactive', 'mach_1', 'claude', 0, '2026-01-01T00:00:00.000Z');
-      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
-      VALUES ('sm_4', 'srv_1', 'u_bot_inactive', 'member', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_category (id, server_id, name, position, private, creator_id)
       VALUES ('cat_priv', 'srv_1', 'Secret', 1, 1, 'u_me');
       INSERT INTO community_channel (id, server_id, category_id, name, type, position, created_at, last_message_at, creator_id) VALUES
@@ -208,10 +184,7 @@ describe("community channel-list enrichment queries", () => {
         ('ch_priv_hidden', 'srv_1', 'cat_priv', 'hidden', 'text', 2, '2026-01-01T00:00:00.000Z', '2026-01-02T00:03:00.000Z', 'u_alice'),
         ('dm_ok', NULL, NULL, NULL, 'dm', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:04:00.000Z', NULL),
         ('dm_blk', NULL, NULL, NULL, 'dm', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z', NULL),
-        ('grp_1', NULL, NULL, 'Crew', 'group_dm', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:06:00.000Z', 'u_me'),
-        ('wt_1', NULL, NULL, 'Ship Bench', 'work_thread', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:07:00.000Z', 'u_me');
-      INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
-      VALUES ('wt_1', 'u_me', 'mach_1', 'claude', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-02T00:07:00.000Z');
+        ('grp_1', NULL, NULL, 'Crew', 'group_dm', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:06:00.000Z', 'u_me');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
         ('cm_p1', 'ch_priv', 'u_me', 'access', 'added', '2026-01-01T00:00:00.000Z'),
         ('cm_p2', 'ch_priv', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'),
@@ -221,9 +194,7 @@ describe("community channel-list enrichment queries", () => {
         ('cm_b2', 'dm_blk', 'u_blocked', 'access', 'added', '2026-01-01T00:00:00.000Z'),
         ('cm_g1', 'grp_1', 'u_me', 'access', 'added', '2026-01-01T00:00:00.000Z'),
         ('cm_g2', 'grp_1', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-        ('cm_g3', 'grp_1', 'u_alice', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-        ('cm_w1', 'wt_1', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-        ('cm_w2', 'wt_1', 'u_bot_inactive', 'access', 'added', '2026-01-01T00:00:00.000Z');
+        ('cm_g3', 'grp_1', 'u_alice', 'access', 'added', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at)
       VALUES ('fr_blk', 'u_me', 'u_blocked', 'blocked', 'u_me', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
     `);
@@ -245,17 +216,16 @@ describe("community channel-list enrichment queries", () => {
 
     // 1. Human owner with limit=1 triggers the >limit mention rescoping fallback (2 hidden mentions ahead of ch_pub)
     const humanBatched = await batchDiscoverGlobalRecentChannels(handle.db, "u_me", 1);
-    const [legacyServers, legacyDms, legacyReadableDmIds, legacyGroupDms, legacyWt, legacyThreads] = await Promise.all([
+    const [legacyServers, legacyDms, legacyReadableDmIds, legacyGroupDms, legacyThreads] = await Promise.all([
       listUserServers(handle.db, "u_me"),
       listDMs(handle.db, "u_me"),
       listReadableDmChannelIds(handle.db, "u_me"),
       listGroupDMs(handle.db, "u_me"),
-      listAccessibleWorkThreadsForUser(handle.db, "u_me"),
       listParticipatingActiveThreadsForUser(handle.db, "u_me"),
     ]);
     const legacyTopMap = await listServerChannelsForViewerBatch(handle.db, legacyServers.map((s) => s.id), "u_me");
     const legacyTopIds = [...legacyTopMap.values()].flat().filter((c) => !c.archived).map((c) => c.id).sort();
-    const legacyAnchors = [...legacyTopIds, ...legacyGroupDms.map((g) => g.id), ...legacyReadableDmIds, ...legacyWt.map((w) => w.channelId)];
+    const legacyAnchors = [...legacyTopIds, ...legacyGroupDms.map((g) => g.id), ...legacyReadableDmIds];
     const legacyMentions = await listUnreadMentions(handle.db, "u_me", { limit: 1, visibleAnchorChannelIds: legacyAnchors });
 
     expect(humanBatched.discovery.visibleTopLevelChannels.filter((c) => !c.archived).map((c) => c.id).sort()).toEqual(legacyTopIds);
@@ -263,60 +233,13 @@ describe("community channel-list enrichment queries", () => {
     expect(humanBatched.discovery.privateTopLevelChannelIds.has("ch_pub")).toBe(false);
     expect(humanBatched.discovery.dmChannelIds).toEqual(legacyDms.filter((d) => legacyReadableDmIds.includes(d.id)).map((d) => d.id));
     expect(humanBatched.discovery.groupDmChannelIds).toEqual(legacyGroupDms.map((g) => g.id));
-    expect(humanBatched.workThreads).toEqual(legacyWt);
     expect(humanBatched.participatingThreads.map((t) => ({ id: t.id, seq: t.parentMessageSeq }))).toEqual(
       legacyThreads.map((t) => ({ id: t.id, seq: 17 })),
     );
     expect([...humanBatched.unreadMentionChannelIds]).toEqual(legacyMentions.map((m) => m.message.channelId));
 
-    // 2. Active bot sees wt_1 + ch_priv (owner u_me has access); inactive bot sees 0 work threads
+    // 2. Active bot sees ch_priv (owner u_me has access)
     const botBatched = await batchDiscoverGlobalRecentChannels(handle.db, "u_bot", 10);
-    expect(botBatched.workThreads).toEqual(await listAccessibleWorkThreadsForUser(handle.db, "u_bot"));
     expect(botBatched.discovery.visibleTopLevelChannels.map((c) => c.id).sort()).toEqual(["ch_priv", "ch_pub"]);
-    const inactiveBatched = await batchDiscoverGlobalRecentChannels(handle.db, "u_bot_inactive", 10);
-    expect(inactiveBatched.workThreads).toEqual([]);
-  });
-
-  it("excludes archived work threads with zero extra follow-up queries and orders bot workThreads by updatedAt DESC", async () => {
-    const loggedSql: string[] = [];
-    const logged = createMigratedDb({ logQuery: (s) => loggedSql.push(s) });
-    try {
-      seedUser(logged, "u_me", "Gus", "1813");
-      seedUser(logged, "u_bot", "Maia", "6751", 1, "u_me");
-      logged.sqlite.exec(`
-        INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at)
-        VALUES ('mach_1', 'u_me', 'Mac', 'online', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
-        INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
-        VALUES ('u_bot', 'mach_1', 'claude', 1, '2026-01-01T00:00:00.000Z');
-        INSERT INTO community_channel (id, name, type, created_at, last_message_at, creator_id) VALUES
-          ('wt_arch', 'Archived Work', 'work_thread', '2026-01-01T00:00:00.000Z', '2026-01-02T00:01:00.000Z', 'u_me'),
-          ('wt_old', 'Older Work', 'work_thread', '2026-01-01T00:00:00.000Z', '2026-01-02T00:02:00.000Z', 'u_me'),
-          ('wt_new', 'Newer Work', 'work_thread', '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z', 'u_me');
-        INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at, archived_at) VALUES
-          ('wt_arch', 'u_me', 'mach_1', 'claude', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-02T00:01:00.000Z', '2026-01-02T00:03:00.000Z'),
-          ('wt_old', 'u_me', 'mach_1', 'claude', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-02T00:02:00.000Z', NULL),
-          ('wt_new', 'u_me', 'mach_1', 'claude', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z', NULL);
-        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
-          ('m_h_arch', 'wt_arch', 'u_me', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-          ('m_b_arch', 'wt_arch', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-          ('m_b_old', 'wt_old', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-          ('m_b_new', 'wt_new', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z');
-      `);
-
-      // Human with an archived work thread: excluded and only the single Wave-2 batch (9 statements) executes.
-      loggedSql.length = 0;
-      const humanRes = await batchDiscoverGlobalRecentChannels(logged.db, "u_me", 10);
-      expect(humanRes.workThreads.map((w) => w.channelId)).toEqual(["wt_new", "wt_old"]);
-      expect(loggedSql).toHaveLength(9);
-
-      // Bot with 2 accessible work threads + 1 archived: strictly ordered by updatedAt DESC, matching listAccessibleWorkThreadsForUser.
-      loggedSql.length = 0;
-      const botRes = await batchDiscoverGlobalRecentChannels(logged.db, "u_bot", 10);
-      expect(loggedSql).toHaveLength(9);
-      expect(botRes.workThreads).toEqual(await listAccessibleWorkThreadsForUser(logged.db, "u_bot"));
-      expect(botRes.workThreads.map((w) => w.channelId)).toEqual(["wt_new", "wt_old"]);
-    } finally {
-      logged.sqlite.close();
-    }
   });
 });

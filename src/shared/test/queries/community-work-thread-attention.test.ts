@@ -16,13 +16,13 @@ import { SendWorkTurnSchema, WorkLocalOriginSchema } from "../../src/community/w
 import { communityMachine } from "../../src/db/community-machine-schema";
 import { workProject, workThreadMeta } from "../../src/db/work-threads-schema";
 import * as workThread from "../../src/db/queries/community/work-thread";
+import * as workThreadAttention from "../../src/db/queries/community/work-thread-attention";
 import * as attentionQueries from "../../src/db/queries/community/attention";
 import * as readStateQueries from "../../src/db/queries/community/read-state";
 import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
 import * as messageQueries from "../../src/db/queries/community/message";
 import * as dmQueries from "../../src/db/queries/community/dm";
 import * as channelQueries from "../../src/db/queries/community/channel";
-import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import * as notifEligibility from "../../src/db/queries/community/notification-eligibility";
 import { advanceCursor, markManyKernelCursorsBuilder, resolveAndAuthorize } from "../../src/community/kernel";
 import { communityChannelMember } from "../../src/db/community-schema";
@@ -253,12 +253,11 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       skipAuthorWatermark: true,
     });
 
-    // Owner attention projection
-    const { projection: ownerProjection, prefetchedChannels } =
-      await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
-
-    expect(ownerProjection.included.workThreads).toHaveLength(2);
-    expect(ownerProjection.included.workThreads).toEqual(
+    // Direct work-thread-attention query still projects both work threads (until N4b removes module)
+    const rawAttentionRows = await workThreadAttention.buildAttentionWorkThreadsQuery(db, "owner");
+    const mappedAttention = workThreadAttention.mapAttentionWorkThreadRows(rawAttentionRows);
+    expect(mappedAttention.workThreads).toHaveLength(2);
+    expect(mappedAttention.workThreads).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           channelId: threadWaiting.channelId,
@@ -268,7 +267,6 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
           status: "waiting_input",
           lastUnreadSeq: 0,
           unreadCount: 0,
-          pendingInput: null,
         }),
         expect.objectContaining({
           channelId: threadUnread.channelId,
@@ -278,49 +276,18 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
           status: "idle",
           lastUnreadSeq: doneA!.message.seq,
           unreadCount: 1,
-          pendingInput: null,
         }),
       ]),
     );
-
-    const workScopes = ownerProjection.scopes.filter((s) => s.kind === "work_thread");
-    expect(workScopes).toHaveLength(2);
-    expect(workScopes).toEqual(
-      expect.arrayContaining([
-        {
-          scopeId: threadWaiting.channelId,
-          channelId: threadWaiting.channelId,
-          serverId: null,
-          parentChannelId: null,
-          kind: "work_thread",
-          ordinaryUnread: false,
-          needsInput: true,
-          lastUnreadSeq: 0,
-          lastAttentionSeq: null,
-          attentionCount: 0,
-        },
-        {
-          scopeId: threadUnread.channelId,
-          channelId: threadUnread.channelId,
-          serverId: null,
-          parentChannelId: null,
-          kind: "work_thread",
-          ordinaryUnread: true,
-          passiveUnread: true,
-          lastUnreadSeq: doneA!.message.seq,
-          unreadCount: 1,
-          lastAttentionSeq: null,
-          attentionCount: 0,
-        },
-      ]),
-    );
-
-    // Normal text channel self-message did NOT leak as unread
-    expect(ownerProjection.scopes.some((s) => s.channelId === "ch-text-1")).toBe(false);
-    // prefetchedChannels includes both work threads with 0 extra lookups needed
-    expect(prefetchedChannels.map((c) => c.id)).toEqual(
+    expect(mappedAttention.channels.map((c) => c.id)).toEqual(
       expect.arrayContaining([threadUnread.channelId, threadWaiting.channelId]),
     );
+
+    // Owner attention projection no longer includes detached work_thread scopes
+    const { projection: ownerProjection } =
+      await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(ownerProjection.included.workThreads).toBeUndefined();
+    expect(ownerProjection.scopes.some((s) => s.channelId === "ch-text-1")).toBe(false);
     // Normal DMs are completely unaffected
     expect(await dmQueries.listDMs(db, "owner")).toEqual([]);
 
@@ -375,56 +342,50 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     ).toBeNull();
   });
 
-  it("markAllDmsRead clears completed work_thread unreads while preserving waiting_input until answered", async () => {
+  it("markAllDmsRead leaves detached work_threads untouched while direct work-thread-attention tracks read vs waiting_input", async () => {
     const { db } = database;
     const threadDone = await createOwnerThread("Completed thread");
     const done = await completeTextTurn(threadDone.channelId, "t-done", "Finished");
 
     const threadWait = await createOwnerThread("Waiting thread");
-    await completeTextTurn(threadWait.channelId, "t-wait-0", "First turn output");
+    const waitTurn = await completeTextTurn(threadWait.channelId, "t-wait-0", "First turn output");
     await startWaitingTurn(threadWait.channelId, "t-wait-1");
 
-    const { projection: before } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
-    expect(before.included.workThreads?.map((w) => w.channelId).sort()).toEqual(
+    const before = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(before.map((w) => w.id).sort()).toEqual(
       [threadDone.channelId, threadWait.channelId].sort(),
     );
 
     const markResult = await readStateQueries.markAllDmsRead(db, "owner");
-    expect(markResult.count).toBe(2);
-    expect(markResult.changed).toBe(true);
+    expect(markResult.count).toBe(0);
+    expect(markResult.changed).toBe(false);
 
-    // Completed thread is now read and cleared; waiting_input thread stays in attention with unreadCount: 0
-    const { projection: afterMarkAll } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
-    expect(afterMarkAll.included.workThreads).toEqual([
+    // Advancing read cursor on both threads clears completed thread while waiting_input stays listed
+    await advanceCursor(db, "owner", threadDone.channelId, done!.message.seq, { actorKind: "human" });
+    await advanceCursor(db, "owner", threadWait.channelId, waitTurn!.message.seq, { actorKind: "human" });
+
+    const afterMarkRead = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(afterMarkRead).toEqual([
       expect.objectContaining({
-        channelId: threadWait.channelId,
+        id: threadWait.channelId,
         status: "waiting_input",
         unreadCount: 0,
         lastUnreadSeq: 0,
-      }),
-    ]);
-    expect(afterMarkAll.scopes).toEqual([
-      expect.objectContaining({
-        channelId: threadWait.channelId,
-        kind: "work_thread",
-        ordinaryUnread: false,
-        needsInput: true,
       }),
     ]);
 
     // Verify last_read_seq actually advanced on completed thread
     expect((await getOwnerReadState(threadDone.channelId))?.readSeq).toBe(done!.message.seq);
 
-    // Answering the waiting_input clears it from attention
+    // Answering the waiting_input clears it from direct work-thread-attention
     await workThread.setWorkThreadWaitingInput(db, {
       channelId: threadWait.channelId,
       machineId: "mach-1",
       turnId: "t-wait-1",
       waiting: false,
     });
-    const { projection: afterAnswered } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
-    expect(afterAnswered.included.workThreads).toBeUndefined();
-    expect(afterAnswered.scopes).toEqual([]);
+    const afterAnswered = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(afterAnswered).toEqual([]);
   });
 
   it("reports attentionChangedChannelIds when reconcileMachineWorkThreads transitions waiting_input threads", async () => {
@@ -509,10 +470,10 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     });
 
     // unreadCount counts ONLY the 2 lowercase srv:work-turn:* replies, and lastUnreadSeq is done2.seq (NOT trailing user prompt seq!)
-    const { projection: projInterleaved } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
-    expect(projInterleaved.included.workThreads).toEqual([
+    const projInterleaved = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(projInterleaved).toEqual([
       expect.objectContaining({
-        channelId: thread.channelId,
+        id: thread.channelId,
         unreadCount: 2,
         lastUnreadSeq: done2!.message.seq,
       }),
@@ -530,8 +491,8 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
 
     // Zeroed last_seq with message_count > 0 still surfaces unread assistant reply cleanly
     await db.update(communityChannel).set({ lastSeq: 0, lastVisibleSeq: 0 }).where(eq(communityChannel.id, thread.channelId)).run();
-    const { projection: projMissingSeq } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
-    expect(projMissingSeq.included.workThreads).toHaveLength(1);
+    const projMissingSeq = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(projMissingSeq).toHaveLength(1);
 
     // Already-read second work thread is skipped by listActiveWorkThreadChannelIdsForOwner / markAllDmsRead
     const alreadyRead = await createOwnerThread("Already read skip");
@@ -712,12 +673,6 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
 
     const strangerReadable = await channelQueries.listReadableChannelsForUser(db, "stranger", [thread.channelId]);
     expect(strangerReadable).toEqual([]);
-
-    const contentRecipients = await membersResolver.resolveChannelContentRecipientUserIds(db, thread.channelId);
-    expect(contentRecipients).toContain("owner");
-
-    const notifRecipients = await membersResolver.resolveChannelNotificationRecipientUserIds(db, thread.channelId);
-    expect(notifRecipients).toContain("owner");
 
     const accessible = await workThread.listAccessibleWorkThreadsForUser(db, "owner");
     expect(accessible.map((r) => r.channelId)).toContain(thread.channelId);

@@ -479,25 +479,12 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       childChannelType: null,
       initialProfileIds: ["bob"],
       openerReplyTo: { parentChannelId: "ch-forum", replyToId: "fm-reply" },
-      newBoundary: { afterSeq: 1, isWorkThread: false },
+      newBoundary: { afterSeq: 1 },
     });
     expect(enrichedThread.latestSeq).toBe(3);
     expect(enrichedThread.openerReplyRows.map((r) => r.id)).toEqual(["fm-reply"]);
     expect(enrichedThread.newBoundaryTarget?.id).toBe("m-2");
     expect(enrichedThread.initialProfiles.map((p) => p.id).sort()).toEqual(["alice", "bob"]);
-
-    // batchEnrichEntryMessages (work_thread newBoundary + forum childChannelType:"thread")
-    const enrichedWork = await batchEnrichEntryMessages(db, {
-      channelId: "wt-1",
-      viewerId: "alice",
-      messageIds: ["wt-m1", "wt-m2"],
-      replyToIds: [],
-      includeChildChannels: false,
-      childChannelType: null,
-      initialProfileIds: ["alice"],
-      newBoundary: { afterSeq: 1, isWorkThread: true },
-    });
-    expect(enrichedWork.newBoundaryTarget?.id).toBe("wt-m2");
 
     const enrichedForum = await batchEnrichEntryMessages(db, {
       channelId: "ch-forum",
