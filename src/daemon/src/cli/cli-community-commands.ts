@@ -267,7 +267,7 @@ async function cmdChannelRename(opts: Record<string, unknown>): Promise<unknown>
   } catch {
     throw new CliError("channel rename: malformed channel ref");
   }
-  if (parsed.server === DM_SERVER) {
+  if (parsed.server === DM_SERVER && parsed.threadRootSeq === undefined) {
     throw new CliError("channel rename: DMs cannot be renamed; use a /#N side thread ref");
   }
   if (parsed.seq !== undefined) {

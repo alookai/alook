@@ -1,5 +1,9 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { formatLocalUnreadPrompt } from "./prompt.js";
+import {
+  formatCloudSidechatWakePrompt,
+  type PendingCloudWakeNotice,
+} from "./sidechat.js";
 import type { LocalClonesStore } from "./store.js";
 import {
   isNonResumeError,
@@ -59,6 +63,8 @@ export interface CloneEventHost {
   fallbackFromStaleResume(entry: ActiveCloneEntry): void;
   terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void>;
   postCloneNoticeAndWake(agentId: string, handle: string, mainHandle: string, reasonText: string): Promise<void>;
+  takePendingCloudWake?(agentId: string, handle: string): PendingCloudWakeNotice | null;
+  restorePendingCloudWake?(agentId: string, handle: string, notice: PendingCloudWakeNotice): void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
@@ -336,10 +342,16 @@ export function handleCloneSessionEvent(
 
 export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEntry): Promise<void> {
   if (entry.stopping) return;
+  const combinePrompts = (localText: string | null, cloudWake: PendingCloudWakeNotice | null): string => {
+    const cloudText = cloudWake ? formatCloudSidechatWakePrompt(cloudWake) : null;
+    if (localText && cloudText) return `${cloudText}\n\n${localText}`;
+    return cloudText ?? localText ?? "";
+  };
   if (entry.busy) {
     if (!canSteerEntry(entry) || entry.steeringInFlight) return;
     const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, { isMain: false, max: 20 });
-    if (pulled.messages.length === 0) {
+    const cloudWake = host.takePendingCloudWake?.(entry.agentId, entry.handle) ?? null;
+    if (pulled.messages.length === 0 && !cloudWake) {
       entry.dirty = false;
       return;
     }
@@ -348,21 +360,28 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     entry.steeringInFlight = true;
     entry.steerReturnedWhileInFlight = false;
     entry.dirty = pulled.hasMore;
-    const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+    const localText = pulled.messages.length > 0
+      ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
+      : null;
+    const text = combinePrompts(localText, cloudWake);
     try {
       const outcome = await entry.session.send({ text, steer: true });
       if (entry.stopping || entry.flushGen !== gen) return;
       if (entry.steerReturnedWhileInFlight || (outcome && outcome.delivered === false)) {
+        if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
         steerRefused = true;
         entry.dirty = true;
         return;
       }
-      pulled.commitDelivery();
-      entry.committedSteerReverts.push(pulled.revertDelivery);
-      if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
+      if (pulled.messages.length > 0) {
+        pulled.commitDelivery();
+        entry.committedSteerReverts.push(pulled.revertDelivery);
+        if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
+      }
       if (entry.busy) armEntryStuckTurnTimer(host, entry);
     } catch (err) {
       if (entry.stopping || entry.flushGen !== gen) return;
+      if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
       steerRefused = true;
       entry.dirty = true;
       host.onError?.(entry.agentId, entry.handle, err);
@@ -385,7 +404,8 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     max: 20,
     autoAck: true,
   });
-  if (pulled.messages.length === 0) {
+  const cloudWake = host.takePendingCloudWake?.(entry.agentId, entry.handle) ?? null;
+  if (pulled.messages.length === 0 && !cloudWake) {
     entry.dirty = false;
     armEntryIdleTimer(host, entry);
     host.onCloneIdle(entry);
@@ -396,17 +416,21 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   entry.dirty = pulled.hasMore;
   entry.busy = true;
   entry.turnStartedForCurrentSend = false;
-  entry.pendingCommit = pulled.commitDelivery;
+  entry.pendingCommit = pulled.messages.length > 0 ? pulled.commitDelivery : null;
   host.setCloneWorking(entry, true);
   armEntryStuckTurnTimer(host, entry);
 
-  const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+  const localText = pulled.messages.length > 0
+    ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
+    : null;
+  const text = combinePrompts(localText, cloudWake);
 
   try {
     await entry.session.send({ text });
     if (entry.stopping || entry.flushGen !== gen) return;
   } catch (err) {
     if (entry.stopping || entry.flushGen !== gen) return;
+    if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
     if (!entry.sessionEstablished && entry.backendId) {
       const code = (err as { code?: unknown } | undefined)?.code;
       if (typeof code === "string") host.onRuntimeSpawnFailed?.(entry.backendId, code);

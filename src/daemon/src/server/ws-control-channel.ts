@@ -90,6 +90,11 @@ export interface WsControlChannelOpts {
   /** Called on explicit `AUTH_REJECTED` frame or confirmed `verifyMachineIdentity()` 401. */
   onAuthRejected?: (info?: AuthRejectedInfo) => void;
   onTelemetry?: (event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" }) => void;
+  /**
+   * When true for an `agent:wake`, bypass the main-bot WakeCoordinator and
+   * dispatch straight to listeners (used for clone-bound Owner Sidechat wakes).
+   */
+  shouldBypassWakeCoordinator?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
   now?: () => number;
   /** Defaults to `createLogger({ header: "@alook/daemon:ws" })`. */
   logger?: Logger;
@@ -785,6 +790,10 @@ export class WsControlChannel implements HostControlChannel {
       return;
     }
     if (cmd.type === "agent:wake") {
+      if (this.opts.shouldBypassWakeCoordinator?.(cmd)) {
+        await this.dispatchListeners(cmd);
+        return "accepted";
+      }
       const result = await this.wakeCoordinator.run(cmd, (accepted) =>
         this.dispatchListeners(accepted), (advanced) => {
           for (const cb of this.wakeDesiredCbs) {

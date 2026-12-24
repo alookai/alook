@@ -27,6 +27,7 @@ import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
 } from "./proxy-inbox-observer.js";
+import { localAlignmentActorKey } from "./proxy-local-clones.js";
 import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
@@ -130,15 +131,16 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   // ── 7. Response transforms & self-upload cache capture setup ─────────────
   const observer = matched?.spec.responseObserver;
   const declaredResponseTransforms = matched?.spec.responseTransform ?? [];
+  const actorKey = localAlignmentActorKey(reg);
   const consumeAckState = createAckStateConsumer({
-    agentId: reg.agentId,
+    agentId: actorKey,
     ackBeacons,
     pullSendAlignmentGuard,
     sentAckChannelIdByRef,
   });
 
   const responseTransforms: JsonResponseTransform[] = [];
-  if (declaredResponseTransforms.includes("syncChannelFollow")) {
+  if (declaredResponseTransforms.includes("syncChannelFollow") && reg.policy.writeScope.kind === "all") {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
@@ -191,7 +193,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   }
   outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
   outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
-  outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
+  outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.policy.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {
     outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
   }
@@ -208,12 +210,12 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
 
   let responded = false;
   let upstreamRes: http.IncomingMessage | undefined;
-  const releaseInFlightPull = isInboxPull ? pullSendAlignmentGuard.beginInboxPull(reg.agentId) : null;
+  const releaseInFlightPull = isInboxPull ? pullSendAlignmentGuard.beginInboxPull(actorKey) : null;
   const tryWriteLocalInboxFallback = (beforeWrite?: () => void): boolean => {
     if (!isInboxPull || !appendLocalInboxPull || requestHasAckCursors) return false;
     const localFallback = appendLocalInboxPull(0);
     if (!localFallback || localFallback.messages.length === 0) return false;
-    pullSendAlignmentGuard.recordInboxPull(reg.agentId, { messages: localFallback.messages });
+    pullSendAlignmentGuard.recordInboxPull(actorKey, { messages: localFallback.messages });
     releaseInFlightPull?.();
     beforeWrite?.();
     writeJson(res, 200, {
@@ -256,6 +258,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
           upstreamRes: res_,
           res,
           agentId: reg.agentId,
+          alignmentActorKey: actorKey,
           isInboxPull,
           isInboxAck,
           requestAckPulled,

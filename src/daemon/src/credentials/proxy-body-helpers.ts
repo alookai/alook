@@ -22,6 +22,45 @@ export function writeJson(res: http.ServerResponse, status: number, body: unknow
   res.end(JSON.stringify(body));
 }
 
+export function parseJsonObjectFromBuffer(body: Buffer | undefined): Record<string, unknown> | null {
+  if (!body || body.byteLength === 0) return null;
+  const sliced =
+    body.byteLength >= 3 && body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf
+      ? body.subarray(3)
+      : body;
+  try {
+    const parsed = JSON.parse(new TextDecoder("utf-8").decode(sliced)) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readIdentityJsonBuffer(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  maxBytes: number,
+): Promise<{ ok: true; body: Buffer } | { ok: false }> {
+  if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
+    req.resume();
+    writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
+    return { ok: false };
+  }
+  const raw = await readBoundedRawBody(req, maxBytes);
+  if (res.destroyed) return { ok: false };
+  if (!raw.ok) {
+    if (raw.reason === "too_large") {
+      writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
+    } else if (!res.writableEnded) {
+      res.destroy();
+    }
+    return { ok: false };
+  }
+  return { ok: true, body: raw.body };
+}
+
 export function firstHeaderValue(value: string | string[] | undefined): string | null {
   if (typeof value === "string") return value;
   if (Array.isArray(value) && value.length > 0) return value[0] ?? null;

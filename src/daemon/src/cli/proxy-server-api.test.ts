@@ -876,7 +876,7 @@ it("sends cover bytes unchanged through the credential proxy with attach capabil
  const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
  expect(await api.pageCover({ id: "page_test", data, contentType: "image/png" })).toEqual({ id: "page_test", etag: '"revision"' });
  expect(fetchImpl).toHaveBeenCalledWith("http://proxy.test/api/community/pages/page_test/cover", { method: "PUT", headers: { authorization: "Bearer vch_test", "content-type": "image/png" }, body: data });
- expect(resolveProxyCapability("PUT", "/api/community/pages/page_test/cover")).toBe("attach");
+ expect(resolveProxyCapability("PUT", "/api/community/pages/page_test/cover")).toBe("artifact:write");
 });
 
 describe("notification settings proxy client + route policy", () => {
@@ -929,11 +929,11 @@ describe("notification settings proxy client + route policy", () => {
       },
     ]);
 
-    expect(resolveProxyCapability("GET", "/api/community/users/me/notifications")).toBe("read");
-    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/server/resolve")).toBe("profile");
-    expect(resolveProxyCapability("DELETE", "/api/community/users/me/notifications/server/resolve")).toBe("profile");
-    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/channel/resolve")).toBe("profile");
-    expect(resolveProxyCapability("DELETE", "/api/community/users/me/notifications/channel/resolve")).toBe("profile");
+    expect(resolveProxyCapability("GET", "/api/community/users/me/notifications")).toBe("bot:self_admin");
+    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/server/resolve")).toBe("bot:self_admin");
+    expect(resolveProxyCapability("DELETE", "/api/community/users/me/notifications/server/resolve")).toBe("bot:self_admin");
+    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/channel/resolve")).toBe("bot:self_admin");
+    expect(resolveProxyCapability("DELETE", "/api/community/users/me/notifications/channel/resolve")).toBe("bot:self_admin");
     expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/server/srv_raw_id")).toBeUndefined();
     expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/channel/ch_raw_id")).toBeUndefined();
   });
@@ -986,8 +986,8 @@ describe("Alook Docs proxy client + route policy", () => {
       },
     ]);
 
-    expect(resolveProxyCapability("GET", "/api/community/pages/page_doc_9/doc")).toBe("read");
-    expect(resolveProxyCapability("PUT", "/api/community/pages/page_doc_9/doc")).toBe("send");
+    expect(resolveProxyCapability("GET", "/api/community/pages/page_doc_9/doc")).toBe("chat:read");
+    expect(resolveProxyCapability("PUT", "/api/community/pages/page_doc_9/doc")).toBe("artifact:write");
     expect(resolveProxyCapability("POST", "/api/community/pages/page_doc_9/doc")).toBeUndefined();
   });
 });
@@ -1224,7 +1224,7 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         expect(matched!.methodMismatchStatus, `${call.label} method mismatch`).toBeUndefined();
         expect(matched!.queryMismatchStatus, `${call.label} query mismatch`).toBeUndefined();
         expect(matched!.spec.locality.kind, `${call.label} must not hit a denied fallback`).not.toBe("denied");
-        expect(matched!.capability, `${call.label} must require a capability`).toBeTruthy();
+        expect(matched!.requiredCapability, `${call.label} must require a capability`).toBeTruthy();
 
         if (call.method !== "GET" && call.method !== "HEAD") {
           const policyKey = `${call.method} ${matched!.spec.id}`;

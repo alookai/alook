@@ -354,7 +354,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
     serverUrl: server.url,
     machineKey: "cmk_contract",
     workingDirectoryBase,
-    capabilities: ["send", "read"],
+    capabilities: ["chat:write", "chat:read", "memory:write"],
     runtimeReport: [
       { id: "codex", available: true, version: "1.0.0" },
       { id: "claude", available: true, version: "1.0.0" },
@@ -376,7 +376,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         const reg = ctx.credentialProxy.broker.mint(
           ctx.agentId,
           ctx.launchId ?? `l_${sessions.length}`,
-          ["send", "read"],
+          ["chat:write", "chat:read", "memory:write"],
           ctx.credentialProxy.runnerKey,
         );
         latestVoucher = reg.voucher;

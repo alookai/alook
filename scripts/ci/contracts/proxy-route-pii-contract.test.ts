@@ -315,7 +315,10 @@ describe("PROXY_ROUTE_TABLE write-route PII classification contract", () => {
     const reg = {
       agentId: "bot_contract",
       launchId: "launch_contract",
-      capabilities: new Set(["read", "send", "attach", "profile", "server"]),
+      policy: {
+        capabilities: new Set(["chat:read", "chat:write", "artifact:write", "computer:exec", "schedule:write", "external:comms", "memory:write", "bot:self_admin"]),
+        writeScope: { kind: "all" },
+      },
       runnerKey: "synthetic-key",
     } as unknown as InternalRegistration
 
@@ -326,7 +329,8 @@ describe("PROXY_ROUTE_TABLE write-route PII classification contract", () => {
       const matched: MatchedProxyRoute = {
         spec,
         params: {},
-        capability: "send",
+        requiredCapability: "chat:write",
+        scopeTargetKind: "none",
         auditOperation: null,
         requestTransform: transform,
       }

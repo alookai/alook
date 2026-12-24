@@ -11,9 +11,10 @@ import {
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
+import { authorizeProxyRequest } from "./bot-policy.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { normalizeContentEncoding, readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
+import { readIdentityJsonBuffer, writeJson } from "./proxy-body-helpers.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
 const STRICT_POS_INT_RE = /^[1-9]\d*$/;
@@ -94,21 +95,8 @@ async function readStrictJsonObject(
   res: http.ServerResponse,
   maxBytes = 32 * 1024,
 ): Promise<Record<string, unknown> | null> {
-  if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-    req.resume();
-    writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-    return null;
-  }
-  const raw = await readBoundedRawBody(req, maxBytes);
-  if (res.destroyed) return null;
-  if (!raw.ok) {
-    if (raw.reason === "too_large") {
-      writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-    } else if (!res.writableEnded) {
-      res.destroy();
-    }
-    return null;
-  }
+  const raw = await readIdentityJsonBuffer(req, res, maxBytes);
+  if (!raw.ok) return null;
   if (raw.body.byteLength === 0) return {};
   try {
     const parsed = JSON.parse(raw.body.toString("utf8")) as unknown;
@@ -154,21 +142,8 @@ export async function checkLocalRefBodyBarrier(params: {
     if (req.headers["content-length"] === undefined && req.headers["transfer-encoding"] === undefined) {
       return { handled: false };
     }
-    if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-      req.resume();
-      writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-      return { handled: true };
-    }
-    const raw = await readBoundedRawBody(req, 256 * 1024);
-    if (res.destroyed) return { handled: true };
-    if (!raw.ok) {
-      if (raw.reason === "too_large") {
-        writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-      } else if (!res.writableEnded) {
-        res.destroy();
-      }
-      return { handled: true };
-    }
+    const raw = await readIdentityJsonBuffer(req, res, 256 * 1024);
+    if (!raw.ok) return { handled: true };
     bodyBuf = raw.body;
   }
 
@@ -178,7 +153,9 @@ export async function checkLocalRefBodyBarrier(params: {
       if (obj && typeof obj === "object" && !Array.isArray(obj)) {
         const blocked =
           (isProp && typeof obj.channel === "string" && isLocalRef(obj.channel))
-          || (isSched && typeof obj.sourceMessageRef === "string" && isLocalRef(obj.sourceMessageRef))
+          || (isSched
+            && ((typeof obj.sourceMessageRef === "string" && isLocalRef(obj.sourceMessageRef))
+              || (typeof obj.messageRef === "string" && isLocalRef(obj.messageRef))))
           || (isAck
             && Array.isArray(obj.cursors)
             && obj.cursors.some(
@@ -226,9 +203,11 @@ export async function handleClonesManageRoute(params: {
   if (isCreate && !body) return;
   try {
     switch (matched.spec.id) {
-      case "local.clones.list":
-        writeJson(res, 200, { clones: clonesService.listActiveClones(reg.agentId) });
+      case "local.clones.list": {
+        const clones = clonesService.listActiveClones(reg.agentId);
+        writeJson(res, 200, { clones, total: clones.length });
         return;
+      }
       case "local.clones.deleted":
         writeJson(res, 200, { clones: clonesService.listDeletedClones(reg.agentId) });
         return;
@@ -288,6 +267,13 @@ export async function handleClonesChatRoute(params: {
   if (matched.spec.id === "local.clones.messages" && method === "POST") {
     const body = await readStrictJsonObject(req, res, LOCAL_CLONES_CHAT_HTTP_MAX_BYTES);
     if (!body) return;
+    const scopeDecision = authorizeProxyRequest(reg.policy, matched, {
+      bodyChannelRef: typeof body.channel === "string" ? body.channel : undefined,
+    });
+    if (!scopeDecision.allowed) {
+      writeJson(res, scopeDecision.status, { error: scopeDecision.error, code: scopeDecision.code });
+      return;
+    }
     const target = parseLocalClonesThread(typeof body.channel === "string" ? body.channel : "");
     if (!target.ok) {
       writeJson(res, target.status, {
@@ -438,7 +424,8 @@ export async function dispatchLocalInboxPull(params: {
   let threadSeq: number | undefined;
   let effectiveAck = ack;
 
-  if (!reg.clone) {
+  const routeLocalAckOnly = !reg.clone || Boolean(reg.clone.ownerDmChannelId);
+  if (routeLocalAckOnly) {
     if (!ack) return false;
     const hasOwnLocalBeacon = Boolean(clonesService?.hasLocalBeacon(reg.agentId, sender, ack));
     if (!hasOwnLocalBeacon) {

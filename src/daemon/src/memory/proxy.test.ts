@@ -16,7 +16,7 @@ async function setup(reset = vi.fn(async () => {})) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commit-proxy-"));
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "vouchers") });
-  const registration = broker.mint("bot", "launch", ["send"], "synthetic-runner");
+  const registration = broker.mint("bot", "launch", ["memory:write"], "synthetic-runner");
   const voucher = registration.voucher;
   const commit = vi.fn((identity: { agentId: string; launchId: string }, input: { log: string; reset: boolean }): LocalCommitResult => {
     expect(identity.agentId).toBe("bot"); expect(identity.launchId).toBe("launch");
@@ -88,7 +88,7 @@ describe("authenticated local memory commit", () => {
   it("rejects invalid credentials, forged targets and oversize logs without writing or resetting", async () => {
     const s = await setup();
     expect((await s.request({ log: "ok", reset: true }, "invalid")).status).toBe(401);
-    const readOnly = s.broker.mint("bot", "read", ["read"], "synthetic-runner").voucher;
+    const readOnly = s.broker.mint("bot", "read", ["chat:read"], "synthetic-runner").voucher;
     expect((await s.request({ log: "ok", reset: true }, readOnly)).status).toBe(403);
     for (const body of [{ log: "ok", reset: true, agentId: "foreign" }, { log: "🎉".repeat(6145), reset: true }]) expect((await s.request(body)).status).toBe(400);
     expect(s.commit).not.toHaveBeenCalled(); expect(s.reset).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ describe("authenticated local memory commit", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commit-proxy-err-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "vouchers") });
-    const reg = broker.mint("bot", "launch", ["send"], "synthetic-runner");
+    const reg = broker.mint("bot", "launch", ["memory:write"], "synthetic-runner");
     const proxy = await startCredentialProxy(broker, {
       onMemoryCommit: () => { throw new Error("EACCES: secret /Users/internal/path"); },
     });

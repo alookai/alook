@@ -44,7 +44,9 @@ import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-i
 import { createStartupReceiptWriter, type DaemonStartupBootTiming } from "./daemon-startup-receipt.js";
 import { refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 
-const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
+import { MAIN_BOT_CAPABILITIES } from "../credentials/bot-policy.js";
+
+const CAPABILITIES = [...MAIN_BOT_CAPABILITIES];
 export const DAEMON_LOG_MAX_BYTES = 8 * 1024 * 1024;
 const DAEMON_ERROR_MESSAGE_MAX_CHARS = 512;
 const DIAGNOSTIC_MAX_LINE_BYTES = 128 * 1024;

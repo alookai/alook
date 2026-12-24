@@ -37,6 +37,7 @@ import type {
 import { AgentRouter } from "../manager/agent-router";
 import { WsControlChannel } from "../server/ws-control-channel";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
+import { MAIN_BOT_CAPABILITIES, MAIN_BOT_POLICY } from "../credentials/bot-policy";
 import { CredentialBroker } from "../credentials/credential-proxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import {
@@ -569,7 +570,7 @@ describe("daemon durable local work", () => {
       machineKey: "cmk_follow_restart",
       serverUrl: "http://server.invalid",
       sessionFactory: capturingSessionFactory(sessions, { onStart: (input) => starts.push(input.text) }),
-      capabilities: ["send"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       channelFollowClock: followClock.clock,
     });
     try {
@@ -1182,7 +1183,7 @@ describe("createDaemon", () => {
           broker,
           proxyUrl: "http://127.0.0.1:9/proxy",
           runnerKey: "runner-test",
-          capabilities: ["send"],
+          capabilities: [...MAIN_BOT_CAPABILITIES],
         },
         config: {},
       };
@@ -1246,7 +1247,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         broker,
         proxyUrl: "http://127.0.0.1:9/proxy",
         runnerKey: "runner-fresh",
-        capabilities: ["send"],
+        capabilities: [...MAIN_BOT_CAPABILITIES],
       },
       config: {},
     };
@@ -1315,7 +1316,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       reg: {
         agentId: "bot_1",
         launchId: "launch_1",
-        capabilities: new Set(["send"]),
+        policy: MAIN_BOT_POLICY,
+        policy: MAIN_BOT_POLICY,
         voucherFile: "/unused",
         runnerKey: "runner_test",
       },
@@ -1336,7 +1338,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
       sessionFactory: capturingSessionFactory(sessions),
-      capabilities: ["send"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       channelFollowClock: followClock.clock,
     });
 
@@ -1408,7 +1410,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
       sessionFactory: capturingSessionFactory(sessions),
-      capabilities: ["send"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       channelFollowClock: followClock.clock,
     });
 
@@ -4106,7 +4108,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       serverUrl: upstream?.url ?? "http://server.invalid",
       ...(batch ? { sessionSupportsBatchPreparation: true, sessionFactory: batch.sessionFactory } : { sessionFactory: opts.sessionFactory }),
       providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
       workingDirectoryBase,
     });
     try {
@@ -4612,7 +4614,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
         ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 21 }],
       },
       fallback: {},
-      batch: { mode: "direct", mintVoucher: { capabilities: ["send", "read"] } },
+      batch: { mode: "direct", mintVoucher: { capabilities: ["chat:write", "chat:read"] } },
     }, async ({ batch: b, sendWake, postProxy }) => {
       const batch = b!;
       sendWake("launch_trunc_25", "/demo#1234/ch-burst", 25);
@@ -4663,7 +4665,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
             };
       },
       fallback: {},
-      batch: { mode: "direct", mintVoucher: { capabilities: ["send", "read"] } },
+      batch: { mode: "direct", mintVoucher: { capabilities: ["chat:write", "chat:read"] } },
     }, async ({ sockets, batch: b, sendWake, postProxy }) => {
       const batch = b!;
       sendWake("launch_pre", "/demo#1234/ch-pre-reset", 5);
@@ -4856,7 +4858,7 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
       workingDirectoryBase,
       activityReassertMs: 40,
       tickIntervalMs: 1_000_000,
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
       sessionFactory: ({ ctx }) => {
         if (ctx.credentialProxy) {
           vouchers.set(
@@ -5135,7 +5137,7 @@ describe("createDaemon — follow hydration", () => {
       channelFollowClock: followClock.clock,
       sessionFactory: daemonSessionFactory({ onStart: (input) => { deliveredPrompts.push(input.text); } }),
       providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
       workingDirectoryBase,
     });
 
@@ -5222,7 +5224,7 @@ describe("createDaemon — follow hydration", () => {
         return daemonFakeSession();
       },
       providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
       workingDirectoryBase,
     });
 
@@ -5295,7 +5297,7 @@ describe("createDaemon — follow hydration", () => {
       followHydrationRetryDelaysMs: [25],
       channelFollowClock: followClock.clock,
       providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
       workingDirectoryBase,
     });
 
@@ -5916,7 +5918,7 @@ async function startReminderDaemon(opts: {
       mainVoucher = ctx.credentialProxy.broker.mint(
         ctx.agentId,
         ctx.launchId ?? `launch_${opts.botId}`,
-        ["read", "send"],
+        MAIN_BOT_CAPABILITIES,
         ctx.credentialProxy.runnerKey,
       ).voucher;
     }
@@ -5948,7 +5950,7 @@ async function startReminderDaemon(opts: {
     runtimeReport: [{ id: "codex" }],
     driverFor: () => persistentDirectDriver(),
     sessionFactory,
-    capabilities: ["read", "send"],
+    capabilities: [...MAIN_BOT_CAPABILITIES],
     ...(opts.logger ? { logger: opts.logger } : {}),
     runningLivenessClock: clock.clock,
     memorySizeReminderClock: { now: clock.clock.now },

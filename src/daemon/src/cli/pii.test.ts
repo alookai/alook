@@ -22,7 +22,7 @@ async function fixture() {
   const store = new PiiStore(join(directory, "bots"));
   cleanup.push(() => store.close());
   const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: join(directory, "vouchers") });
-  const voucher = broker.mint("old-bot", "launch", ["send", "read"], "synthetic-key");
+  const voucher = broker.mint("old-bot", "launch", ["bot:self_admin", "chat:read"], "synthetic-key");
   const proxy = await startCredentialProxy(broker, { pii: store });
   cleanup.push(() => proxy.close());
   const token = join(directory, "token");

@@ -53,7 +53,7 @@ afterAll(async () => {
 
 describe("daemon credential chain — real local proxy against the real web app", () => {
   it("a valid per-launch voucher reaches the canonical channel-messages read door", async () => {
-    const reg = broker.mint(fixture.bot.botUserId, "launch-1", ["read", "send"], runnerKey)
+    const reg = broker.mint(fixture.bot.botUserId, "launch-1", ["chat:read", "chat:write"], runnerKey)
     const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher })
 
     const page = await api.read({

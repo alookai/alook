@@ -343,7 +343,12 @@ describe("Track 3 daemon op telemetry hooks", () => {
     const pinStore = new PeerKeyPinStore();
     pinStore.pin("bot_1", "cm_target", peerA.pubKeyB64Url);
     const broker = new CredentialBroker({ upstreamBaseUrl: "https://alook.ai" });
-    const reg = { agentId: "bot_1", runnerKey: "rk", capabilities: new Set(["read"]), voucher: "v" } as never;
+    const reg = {
+      agentId: "bot_1",
+      runnerKey: "rk",
+      policy: { capabilities: new Set(["chat:read"]), writeScope: { kind: "all" } },
+      voucher: "v",
+    } as never;
 
     const client = createRemoteTunnelClient({
       fetchUpstream: async () => ({

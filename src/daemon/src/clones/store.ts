@@ -19,7 +19,10 @@ import {
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
 
-export { extractMentionTargets, normalizeHandle, LocalClonesError, type LocalClonesErrorOptions };
+import type { CloneOrigin } from "../credentials/credential-broker.js";
+import { computeOpaqueCloneId, matchCloneRecordById } from "./sidechat.js";
+
+export { extractMentionTargets, normalizeHandle, LocalClonesError, computeOpaqueCloneId, type LocalClonesErrorOptions };
 
 export type LocalCloneStatus = "idle" | "working";
 
@@ -36,6 +39,15 @@ export interface LocalCloneRecord {
   externalSessionId?: string;
   backendId?: string;
   override?: LocalCloneOverride;
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+  origin?: CloneOrigin;
+}
+
+export interface CreateCloneMeta {
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+  origin?: CloneOrigin;
 }
 
 export interface LocalClonesStoreOptions {
@@ -322,6 +334,7 @@ export class LocalClonesStore {
     mainHandleRaw: string,
     purposeRaw: string,
     override?: LocalCloneOverride,
+    meta?: CreateCloneMeta,
   ): LocalCloneRecord {
     const purpose = purposeRaw.trim();
     if (!purpose) {
@@ -347,6 +360,8 @@ export class LocalClonesStore {
     }
 
     const nowMs = Date.now();
+    const cleanChannelId = meta?.ownerDmChannelId?.trim() || undefined;
+    const cleanChannelRef = meta?.ownerDmRef?.trim().toLowerCase() || undefined;
     const record: LocalCloneRecord = {
       handle: allocated,
       purpose,
@@ -354,12 +369,83 @@ export class LocalClonesStore {
       createdAt: new Date(nowMs).toISOString(),
       lastSpokeAt: nowMs,
       ...(override ? { override: { ...override } } : {}),
+      ...(cleanChannelId ? { ownerDmChannelId: cleanChannelId } : {}),
+      ...(cleanChannelRef ? { ownerDmRef: cleanChannelRef } : {}),
+      ...(meta?.origin ? { origin: meta.origin } : {}),
     };
     state.clones.set(allocated.toLowerCase(), record);
     state.cloneThreads.set(allocated.toLowerCase(), new Set([null]));
     state.cloneBornAtSeq.set(allocated.toLowerCase(), state.nextSeq - 1);
     this.persistClones(agentId, state);
     return cloneRecordSnapshot(record);
+  }
+
+  resolveCloneByOwnerDmChannelId(agentId: string, channelId: string): LocalCloneRecord | null {
+    const cleanId = channelId.trim();
+    if (!cleanId) return null;
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state) return null;
+    for (const clone of state.clones.values()) {
+      if (clone.ownerDmChannelId === cleanId) return cloneRecordSnapshot(clone);
+    }
+    return null;
+  }
+
+  resolveSoftDeletedCloneByOwnerDmChannelId(agentId: string, channelId: string): LocalCloneRecord | null {
+    const cleanId = channelId.trim();
+    if (!cleanId) return null;
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state) return null;
+    this.purgeExpiredInLoadedAgent(agentId, state, Date.now());
+    let newest: LocalCloneRecord | null = null;
+    for (const clone of state.deletedClones.values()) {
+      if (clone.ownerDmChannelId !== cleanId) continue;
+      if (!newest || (clone.deletedAt ?? 0) > (newest.deletedAt ?? 0)) newest = clone;
+    }
+    return newest ? cloneRecordSnapshot(newest) : null;
+  }
+
+  resolveCloneById(agentId: string, cloneId: string): LocalCloneRecord | null {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state) return null;
+    const found = matchCloneRecordById(agentId, state.clones.values(), cloneId);
+    return found ? cloneRecordSnapshot(found) : null;
+  }
+
+  bindOwnerDm(
+    agentId: string,
+    handle: string,
+    binding: { channelId: string; channelRef: string },
+  ): LocalCloneRecord | null {
+    const cleanId = binding.channelId.trim();
+    const cleanRef = binding.channelRef.trim().toLowerCase();
+    if (!cleanId || !cleanRef) return null;
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone) return null;
+    if (clone.ownerDmChannelId && clone.ownerDmChannelId !== cleanId) {
+      return null;
+    }
+    for (const other of state.clones.values()) {
+      if (other !== clone && other.ownerDmChannelId === cleanId) {
+        return null;
+      }
+    }
+    if (clone.ownerDmChannelId === cleanId && clone.ownerDmRef === cleanRef) {
+      return cloneRecordSnapshot(clone);
+    }
+    clone.ownerDmChannelId = cleanId;
+    clone.ownerDmRef = cleanRef;
+    this.persistClones(agentId, state);
+    return cloneRecordSnapshot(clone);
+  }
+
+  touchCloneActivity(agentId: string, handle: string, nowMs = Date.now()): void {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone) return;
+    clone.lastSpokeAt = nowMs;
+    this.persistClones(agentId, state);
   }
 
   getClone(agentId: string, handle: string): LocalCloneRecord | null {
@@ -752,6 +838,12 @@ export class LocalClonesStore {
     const state = this.agents.get(agentId);
     if (!state) return false;
     return this.collectUnreadEntries(state, mainHandle, true, true).length > 0;
+  }
+
+  hasUnreadForClone(agentId: string, cloneHandle: string): boolean {
+    const state = this.agents.get(agentId);
+    if (!state) return false;
+    return this.collectUnreadEntries(state, cloneHandle, false, true).length > 0;
   }
 
   checkAlignment(

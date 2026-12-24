@@ -6,7 +6,10 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, full local execution, cloud read-only, max 32 active)")
+    .description(
+      "manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete,"
+      + " scoped projection of main bot, max 32 active)",
+    )
     .addHelpText(
       "after",
       [
@@ -17,7 +20,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover --handle <handle>` to resume it).",
         "  - `clone delete --handle <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
-        "  - Inspect active clones (handle, status, purpose, backend, model) with `alook clone list`.",
+        "  - Inspect active clones (handle, status, purpose, backend, model, ownerDmRef, origin, total)"
+        + " with `alook clone list`.",
       ].join("\n"),
     )
     .exitOverride();
@@ -80,13 +84,18 @@ export function registerCloneCommands(program: Command, output: (value: { succes
   list.action(async () => {
     const opts = list.opts<{ deleted?: boolean }>();
     const endpoint = opts.deleted ? `${LOCAL_CLONES_PATH}/deleted` : LOCAL_CLONES_PATH;
-    const parsed = (await requestJson(endpoint, "GET")) as { clones?: unknown[] } | undefined;
-    output({ success: { clones: parsed?.clones ?? [] } });
+    const parsed = (await requestJson(endpoint, "GET")) as { clones?: unknown[]; total?: number } | undefined;
+    const clones = parsed?.clones ?? [];
+    output({
+      success: opts.deleted
+        ? { clones }
+        : { clones, total: typeof parsed?.total === "number" ? parsed.total : clones.length },
+    });
   });
 
   const create = clone
     .command("create")
-    .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
+    .description("spawn a local clone in /.local/clones (scoped projection of main bot)")
     .exitOverride()
     .requiredOption("--purpose <text>", "short description of why this clone is created")
     .option("--backend <id>", "override agent backend ID ONLY when your owner explicitly asks (omit by default to inherit host bot's backend; other backends may use separate paid quotas)")

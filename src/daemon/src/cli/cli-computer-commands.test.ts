@@ -276,7 +276,7 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-cli-computer-proxy-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}`, voucherDir: join(dir, "vouchers") });
-    const reg = broker.mint("bot-1", "launch-1", ["read", "send"], "crk_test");
+    const reg = broker.mint("bot-1", "launch-1", ["chat:read", "chat:write", "computer:exec"], "crk_test");
     const proxy = await startCredentialProxy(broker, {
       computerDriverFactory: () => createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
     });

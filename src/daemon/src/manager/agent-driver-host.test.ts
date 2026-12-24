@@ -33,7 +33,7 @@ function context(
       broker,
       proxyUrl: "http://127.0.0.1:9/proxy",
       runnerKey: "runner-test",
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
     },
     config: {},
     ...overrides,
@@ -93,7 +93,7 @@ describe("createDaemonAgentDriverHost", () => {
     if (!result.ok) return;
     expect(result.resource.environmentLayers.platformProtected.ALOOK_ACTIVE_CAPABILITIES).toBe("");
     const voucher = fs.readFileSync(String(result.resource.environmentLayers.credentialSensitive.ALOOK_PROXY_TOKEN_FILE), "utf8");
-    expect(cred.check(`Bearer ${voucher}`, "send").ok).toBe(false);
+    expect(cred.check(`Bearer ${voucher}`, "chat:write").ok).toBe(false);
   });
 
   it("injects protected platform, runtime, network, identity, and credential layers", async () => {
@@ -118,7 +118,7 @@ describe("createDaemonAgentDriverHost", () => {
     expect(result.resource.environmentLayers.platformProtected).toMatchObject({
       ALOOK_ID: "a3f90c21beef",
       ALOOK_LAUNCH_ID: "launch_1",
-      ALOOK_ACTIVE_CAPABILITIES: "send,read",
+      ALOOK_ACTIVE_CAPABILITIES: "chat:write,chat:read",
     });
     expect(result.resource.environmentLayers.runtimeProtected).toMatchObject({ ALOOK_SERVER_ID: "srv", ALOOK_WORKSPACE_PATH: "/work" });
     expect(result.resource.environmentLayers.networkProtected.NO_PROXY).toContain("localhost");

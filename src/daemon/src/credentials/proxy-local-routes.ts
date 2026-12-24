@@ -15,6 +15,7 @@ import {
 } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
+import { authorizeCapability } from "./bot-policy.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
@@ -148,22 +149,11 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  const isCloneAllowedLocal =
-    matched.spec.locality.handler === "clonesChat"
-    || matched.spec.locality.handler === "computerLocal"
-    || (matched.spec.cloneReadAllowed === true && method === "GET");
-  if (localVerdict.reg.clone && !isCloneAllowedLocal) {
-    writeJson(res, 403, {
-      error: "local clone cannot perform Alook cloud writes or main-bot management actions",
-      code: "clone_read_only",
-    });
-    req.resume();
-    return;
-  }
-  if (matched.capability && !localVerdict.reg.capabilities.has(matched.capability)) {
-    writeJson(res, 403, {
-      error: `capability '${matched.capability}' not granted to this voucher`,
-      code: "capability_denied",
+  const capDecision = authorizeCapability(localVerdict.reg.policy, matched.requiredCapability);
+  if (!capDecision.allowed) {
+    writeJson(res, capDecision.status, {
+      error: capDecision.error,
+      code: capDecision.code,
     });
     req.resume();
     return;

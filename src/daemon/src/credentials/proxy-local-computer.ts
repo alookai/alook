@@ -624,7 +624,7 @@ export async function handleLocalComputerRoute(
     return fail(400, "invalid_argument", "Computer command body must be valid JSON.");
   }
 
-  const allowMutations = reg.capabilities.has("send") || Boolean(reg.clone);
+  const allowMutations = reg.policy.capabilities.has("computer:exec");
   if (remoteMachineId) {
     const validated = await validateComputerPayload(parsed, allowMutations);
     if (!validated.ok) return writeJson(res, validated.result.status, validated.result.body);

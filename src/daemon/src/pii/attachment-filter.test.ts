@@ -127,7 +127,7 @@ async function createUploadProxyFixture() {
   cleanup.push(() => store.close());
   const selfUploads = new LocalSelfUploadCache({ maxEntryBytes: 2 * 1024 * 1024 });
   const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${address.port}`, voucherDir: join(directory, "vouchers") });
-  const bot = broker.mint("bot-a", "launch-a", ["send", "read", "attach", "profile"], "synthetic-a");
+  const bot = broker.mint("bot-a", "launch-a", ["chat:write", "chat:read", "artifact:write", "bot:self_admin"], "synthetic-a");
   const proxy = await startCredentialProxy(broker, { localServices: { pii: store, selfUploads } });
   cleanup.push(() => proxy.close());
 

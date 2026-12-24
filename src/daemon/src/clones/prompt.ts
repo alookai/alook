@@ -40,6 +40,7 @@ export function buildCloneSystemPrompt(input: CloneSystemPromptInput): string {
       cloneHandle: safeCloneHandle,
       parentHandle: safeParentHandle,
       purpose: input.purpose,
+      ...(input.ownerDmRef ? { ownerDmRef: sanitizeSingleLine(input.ownerDmRef) } : {}),
     },
   });
 }

@@ -4,9 +4,21 @@ import * as os from "os";
 import * as path from "path";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { sanitizePathSegment } from "../util/security.js";
+import {
+  MAIN_BOT_POLICY,
+  authorizeCapability,
+  bindOwnerDmScope,
+  isBotCapability,
+  localOnlyClonePolicy,
+  normalizeChannelRefOrLower,
+  ownerDmClonePolicy,
+  policyFromCapabilities,
+  type BotCapability,
+  type BotPolicy,
+} from "./bot-policy.js";
 
 /** A capability token gating which actions a voucher may perform. */
-export type Capability = string;
+export type Capability = BotCapability;
 
 /** Header names the proxy stamps onto the upstream request. Host-overridable. */
 export interface ProxyHeaderNames {
@@ -29,9 +41,22 @@ export interface CredentialBrokerConfig {
   voucherDir?: string;
 }
 
+export type CloneOrigin = "bot" | "owner";
+
 export interface CloneVoucherIdentity {
   parentAgentId: string;
   cloneHandle: string;
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+  origin?: CloneOrigin;
+}
+
+export interface MintCloneOptions {
+  parentPolicy?: BotPolicy;
+  allowedCapabilities?: readonly string[];
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+  origin?: CloneOrigin;
 }
 
 export interface VoucherRegistration {
@@ -39,6 +64,7 @@ export interface VoucherRegistration {
   agentId: string;
   launchId: string;
   capabilities: Capability[];
+  policy: BotPolicy;
   voucherFile: string;
   clone?: CloneVoucherIdentity;
 }
@@ -46,7 +72,8 @@ export interface VoucherRegistration {
 export interface InternalRegistration {
   agentId: string;
   launchId: string;
-  capabilities: Set<Capability>;
+  policy: BotPolicy;
+  parentPolicy?: BotPolicy;
   voucherFile: string;
   runnerKey: string;
   clone?: CloneVoucherIdentity;
@@ -94,6 +121,19 @@ function removeDirectoryIfReal(dirPath: string): void {
   }
 }
 
+function isBotPolicyObject(value: readonly string[] | BotPolicy): value is BotPolicy {
+  return !Array.isArray(value) && typeof value === "object" && value !== null && "writeScope" in value;
+}
+
+function resolveCapabilitiesToPolicy(input: readonly string[] | BotPolicy): BotPolicy {
+  if (isBotPolicyObject(input)) return input;
+  const valid: BotCapability[] = [];
+  for (const cap of input) {
+    if (isBotCapability(cap)) valid.push(cap);
+  }
+  return policyFromCapabilities(valid);
+}
+
 export class CredentialBroker {
   private readonly registrations = new Map<string, InternalRegistration>();
   private readonly voucherPrefix: string;
@@ -111,7 +151,12 @@ export class CredentialBroker {
     this.voucherDir = config.voucherDir ?? path.join(os.homedir(), ".alook", "vouchers");
   }
 
-  mint(agentId: string, launchId: string, capabilities: Capability[], runnerKey: string): VoucherRegistration {
+  mint(
+    agentId: string,
+    launchId: string,
+    capabilitiesOrPolicy: readonly string[] | BotPolicy,
+    runnerKey: string,
+  ): VoucherRegistration {
     if (!runnerKey) throw new Error("CredentialBroker.mint: runnerKey is required (per-agent tier-2 credential)");
     const voucher = randomVoucher(this.voucherPrefix);
     ensurePrivateDir(this.voucherDir, VOUCHER_DIR_OPTS);
@@ -123,21 +168,23 @@ export class CredentialBroker {
     );
     writeVoucherFileStrict(voucherFile, voucher);
 
+    const policy = resolveCapabilitiesToPolicy(capabilitiesOrPolicy);
+    const capabilities = [...policy.capabilities];
     this.registrations.set(voucher, {
       agentId,
       launchId,
-      capabilities: new Set(capabilities),
+      policy,
       voucherFile,
       runnerKey,
     });
-    return { voucher, agentId, launchId, capabilities: [...capabilities], voucherFile };
+    return { voucher, agentId, launchId, capabilities, policy, voucherFile };
   }
 
   mintClone(
     agentId: string,
     cloneHandle: string,
     runnerKey: string,
-    allowedCapabilities?: readonly Capability[],
+    optionsOrAllowedCapabilities?: readonly string[] | MintCloneOptions,
   ): VoucherRegistration {
     if (!runnerKey) throw new Error("CredentialBroker.mintClone: runnerKey is required");
     const voucher = randomVoucher(this.voucherPrefix);
@@ -150,21 +197,70 @@ export class CredentialBroker {
     ensurePrivateDir(dir, VOUCHER_DIR_OPTS);
     const voucherFile = path.join(dir, "voucher.token");
     writeVoucherFileStrict(voucherFile, voucher);
-    const defaultCloneCaps: Capability[] = ["read", "attach", "server", "friend", "profile"];
-    const allowedSet = allowedCapabilities ? new Set(allowedCapabilities) : null;
-    const capabilities: Capability[] = allowedSet
-      ? defaultCloneCaps.filter((cap) => allowedSet.has(cap))
-      : defaultCloneCaps;
-    const clone: CloneVoucherIdentity = { parentAgentId: agentId, cloneHandle };
+
+    const opts: MintCloneOptions = Array.isArray(optionsOrAllowedCapabilities)
+      ? { allowedCapabilities: optionsOrAllowedCapabilities }
+      : ((optionsOrAllowedCapabilities ?? {}) as MintCloneOptions);
+    const parentPolicy = opts.parentPolicy
+      ?? (opts.allowedCapabilities
+        ? resolveCapabilitiesToPolicy(opts.allowedCapabilities)
+        : MAIN_BOT_POLICY);
+
+    const cleanChannelId = opts.ownerDmChannelId?.trim() || undefined;
+    const cleanChannelRef = opts.ownerDmRef?.trim()
+      ? normalizeChannelRefOrLower(opts.ownerDmRef)
+      : undefined;
+    const policy = cleanChannelId && cleanChannelRef
+      ? ownerDmClonePolicy(parentPolicy, cleanChannelId, cleanChannelRef)
+      : localOnlyClonePolicy(parentPolicy);
+    const capabilities = [...policy.capabilities];
+    const clone: CloneVoucherIdentity = {
+      parentAgentId: agentId,
+      cloneHandle,
+      ...(cleanChannelId ? { ownerDmChannelId: cleanChannelId } : {}),
+      ...(cleanChannelRef ? { ownerDmRef: cleanChannelRef } : {}),
+      ...(opts.origin ? { origin: opts.origin } : {}),
+    };
     this.registrations.set(voucher, {
       agentId,
       launchId,
-      capabilities: new Set(capabilities),
+      policy,
+      parentPolicy,
       voucherFile,
       runnerKey,
       clone,
     });
-    return { voucher, agentId, launchId, capabilities, voucherFile, clone };
+    return { voucher, agentId, launchId, capabilities, policy, voucherFile, clone };
+  }
+
+  updateCloneOwnerDm(
+    agentId: string,
+    cloneHandle: string,
+    ownerDmChannelId: string,
+    ownerDmRef: string,
+  ): number {
+    const cleanId = ownerDmChannelId.trim();
+    const cleanRef = normalizeChannelRefOrLower(ownerDmRef);
+    if (!cleanId || !cleanRef) return 0;
+    const targetLower = cloneHandle.trim().replace(/^@+/, "").toLowerCase();
+    let updated = 0;
+    for (const reg of this.registrations.values()) {
+      if (
+        reg.agentId !== agentId
+        || !reg.clone
+        || reg.clone.cloneHandle.trim().replace(/^@+/, "").toLowerCase() !== targetLower
+      ) {
+        continue;
+      }
+      reg.clone = {
+        ...reg.clone,
+        ownerDmChannelId: cleanId,
+        ownerDmRef: cleanRef,
+      };
+      reg.policy = bindOwnerDmScope(reg.policy, cleanId, cleanRef, reg.parentPolicy ?? MAIN_BOT_POLICY);
+      updated += 1;
+    }
+    return updated;
   }
 
   revoke(voucher: string): boolean {
@@ -237,13 +333,16 @@ export class CredentialBroker {
     if (!reg) {
       return { ok: false, status: 401, code: "invalid_proxy_token", error: "invalid local agent proxy token" };
     }
-    if (requiredCapability && !reg.capabilities.has(requiredCapability)) {
-      return {
-        ok: false,
-        status: 403,
-        code: "capability_denied",
-        error: `capability '${requiredCapability}' not granted to this voucher`,
-      };
+    if (requiredCapability) {
+      const decision = authorizeCapability(reg.policy, requiredCapability);
+      if (!decision.allowed) {
+        return {
+          ok: false,
+          status: decision.status,
+          code: decision.code,
+          error: decision.error,
+        };
+      }
     }
     return { ok: true, reg };
   }

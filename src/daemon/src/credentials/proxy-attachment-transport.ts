@@ -106,7 +106,7 @@ export function fetchUpstreamAttachmentViaPool(
           authorization: `Bearer ${reg.runnerKey}`,
           [broker.headerNames.agentId.toLowerCase()]: reg.agentId,
           [broker.headerNames.client.toLowerCase()]: broker.clientLabel,
-          [broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
+          [broker.headerNames.capabilities.toLowerCase()]: [...reg.policy.capabilities].join(","),
           connection: "keep-alive",
         },
         agent: upstreamAgent,
