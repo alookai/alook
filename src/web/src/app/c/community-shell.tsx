@@ -175,25 +175,55 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     retry: (failureCount, error) => failureCount < 1 && !isAbortError(error) && !(error instanceof DOMException && error.name === "TimeoutError"),
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
-  const stalled = useBootGateTimeout(!selfReady && !projection.isError && !isError, SELF_PROFILE_BOOT_STALL_TIMEOUT_MS, stallRetry)
+  const stalled = useBootGateTimeout(
+    !runtimeBoot.blocking && !selfReady && !projection.isError && !isError,
+    SELF_PROFILE_BOOT_STALL_TIMEOUT_MS,
+    stallRetry,
+  )
   const bootstrapFailed = projection.isError || isError || fetchStatus === "paused" || stalled
   const bootstrapContext = {
     error: selfProfileError,
     endpoint: "/api/community/users/me/profile",
   }
-  useCommunityBootStageSignal("profile_bootstrap", bootstrapFailed, selfReady)
+  useCommunityBootStageSignal("profile_bootstrap", !runtimeBoot.blocking && bootstrapFailed, selfReady)
   useOnlineErrorSurfaceTelemetry(
-    !selfReady && bootstrapFailed,
+    !runtimeBoot.blocking && !selfReady && bootstrapFailed,
     "community_shell_bootstrap",
     stalled ? "profile_stall" : projection.isError ? "projection_error" : "profile_load_failed",
     bootstrapContext,
   )
 
+  const wasRuntimeBootBlockingRef = useRef(runtimeBoot.blocking)
   useEffect(() => {
+    const wasBlocking = wasRuntimeBootBlockingRef.current
+    wasRuntimeBootBlockingRef.current = runtimeBoot.blocking
+    if (
+      wasBlocking
+      && !runtimeBoot.blocking
+      && !selfReady
+      && isError
+      && !isFetching
+      && selfProfileError instanceof DOMException
+      && selfProfileError.name === "TimeoutError"
+    ) {
+      void refetch()
+      return
+    }
     if (projection.isReady && !projection.isError && !hasCanonicalSelf && isSuccess && !isFetching) {
       void refetch()
     }
-  }, [projection.isReady, projection.isError, hasCanonicalSelf, isSuccess, isFetching, refetch])
+  }, [
+    hasCanonicalSelf,
+    isError,
+    isFetching,
+    isSuccess,
+    projection.isError,
+    projection.isReady,
+    refetch,
+    runtimeBoot.blocking,
+    selfProfileError,
+    selfReady,
+  ])
 
   if (runtimeBoot.blocking) {
     return (

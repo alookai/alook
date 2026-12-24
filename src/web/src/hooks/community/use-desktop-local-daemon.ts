@@ -21,9 +21,10 @@ import {
   markLocalMachineOnline,
   pairLocalDaemon,
   recordAutoPairedLocalMachine,
-  reserveLocalDaemonOperation,
+  recordAutoPairGuardBlocked,
   startLocalDaemon,
   subscribeLocalDaemonState,
+  type LocalDaemonMachine,
   type LocalDaemonStateSnapshot,
 } from "@/lib/community/desktop-local-daemon"
 import {
@@ -52,6 +53,7 @@ import {
 } from "@/lib/community/desktop-runtime-boot"
 import {
   getSyncedDesktopAccountSnapshot,
+  isDesktopAccountSyncOutdated,
   refreshLocalBridgeStatus,
   syncDesktopActiveAccount,
 } from "@/lib/community/notifications/desktop-local-bridge"
@@ -72,6 +74,31 @@ export type LocalReconnectOutcome =
   | { status: "fallback"; reason?: string }
 
 export type DesktopRuntimeBootState = DesktopRuntimeBootStateProjection
+
+function isTerminalPassThroughStage(stage: LocalBootStage): boolean {
+  return (
+    stage.kind === "connected"
+    || stage.kind === "incompatible_shell"
+    || stage.kind === "reconnect_required"
+    || (stage.kind === "no_local_needed" && stage.reason !== "signed_out_or_non_desktop")
+  )
+}
+
+function pickBestOwnedLocalMachine(
+  machines: readonly LocalDaemonMachine[],
+  accountId: string,
+  excludeMachineId?: string,
+): LocalDaemonMachine | undefined {
+  const owned = machines.filter(
+    (m) => m.ownerUserId === accountId && m.machineId !== excludeMachineId,
+  )
+  return (
+    owned.find((m) => m.running && m.hasLaunchRecord)
+    ?? owned.find((m) => !m.busy && m.hasLaunchRecord)
+    ?? owned.find((m) => m.hasLaunchRecord)
+    ?? owned[0]
+  )
+}
 
 export function useLocalDaemonState(): LocalDaemonStateSnapshot {
   return useSyncExternalStore(
@@ -125,14 +152,16 @@ export function useDesktopRuntimeBoot({
         ? { kind: "pending", step: "checking" }
         : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" }
 
+  const checkKey = `${accountId}:${retryNonce}`
   const latestRef = useRef({
+    checkKey,
     onlineAccount,
     localOfflineError: localStage.kind === "error" && localStage.offline,
     localDiscoveryUnknown: localStage.kind === "discovery_unknown",
-    nativePhase: nativeSnapshot.phase,
   })
   const autoPairAttemptedRef = useRef(new Set<string>())
   const externalReusedReportedRef = useRef(new Set<string>())
+  const terminalLatchRef = useRef<string | null>(null)
   const activeOpRunRef = useRef<{ accountId: string; retryNonce: number; controller: AbortController; inFlight: boolean } | null>(null)
   const nativeReady = nativeSnapshot.phase === "ready"
   const accountSyncRef = useRef<{ accountId: string | null; promise: Promise<boolean> }>({
@@ -171,7 +200,6 @@ export function useDesktopRuntimeBoot({
     && localStage.kind === "pending"
     && localStage.step === "checking"
     && (nativeSnapshot.phase === "checking" || nativeSnapshot.phase === "ready")
-  const checkKey = `${accountId}:${retryNonce}`
   const checkingRevealed = isCheckingPhase && revealedCheckKey === checkKey
 
   useEffect(() => {
@@ -201,13 +229,21 @@ export function useDesktopRuntimeBoot({
   const startingElapsedMs =
     startingStartedAtMs === null ? 0 : Math.max(0, startingTickNowMs - startingStartedAtMs)
 
-  useEffect(() => () => {
-    activeOpRunRef.current?.controller.abort()
-    activeOpRunRef.current = null
+  useEffect(() => {
+    if (!desktop || !accountId) {
+      terminalLatchRef.current = null
+    }
+    return () => {
+      activeOpRunRef.current?.controller.abort()
+      activeOpRunRef.current = null
+      terminalLatchRef.current = null
+    }
   }, [accountId, desktop, retryNonce])
 
   useEffect(() => {
     if (!desktop || !accountId) return
+    const latchKey = `${accountId}:${retryNonce}`
+    if (terminalLatchRef.current === latchKey) return
     const cur = activeOpRunRef.current
     if (cur?.inFlight && cur.accountId === accountId && cur.retryNonce === retryNonce) return
 
@@ -222,6 +258,13 @@ export function useDesktopRuntimeBoot({
       stepTimedOut = true
       stepController.abort()
     }
+    const commitStage = (stage: LocalBootStage) => {
+      if (isAbortedByLifecycle()) return
+      if (isTerminalPassThroughStage(stage)) {
+        terminalLatchRef.current = latchKey
+      }
+      setLocalStageForAccount(stage)
+    }
     const reportExternalReuseOnce = (machineId: string, durationMs: number) => {
       const key = `${accountId}:${machineId}`
       if (externalReusedReportedRef.current.has(key)) return
@@ -234,12 +277,13 @@ export function useDesktopRuntimeBoot({
         const checkStartedAt = Date.now()
         const synced = await ensureAccountSynced(accountId)
         if (isStepCancelled()) return
+        if (isDesktopRuntimeBootShellIncompatible() || isDesktopAccountSyncOutdated()) {
+          commitStage({ kind: "incompatible_shell" })
+          void discoverLocalDaemonMachines()
+          return
+        }
         if (!synced) {
-          if (isDesktopRuntimeBootShellIncompatible()) {
-            setLocalStageForAccount({ kind: "incompatible_shell" })
-            return
-          }
-          if (nativeReady) setLocalStageForAccount(isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage())
+          if (nativeReady) commitStage(isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage())
           return
         }
         if (!nativeReady) {
@@ -247,7 +291,8 @@ export function useDesktopRuntimeBoot({
           if (isStepCancelled()) return
           if (isBridgeVerifiedForMachine(earlyBridge, accountId) && isExternalBridgeInstallSource(earlyBridge.installSource)) {
             reportExternalReuseOnce(earlyBridge.machineId, Date.now() - checkStartedAt)
-            setLocalStageForAccount({ kind: "connected", machineId: earlyBridge.machineId })
+            commitStage({ kind: "connected", machineId: earlyBridge.machineId })
+            void discoverLocalDaemonMachines()
           }
           return
         }
@@ -271,7 +316,7 @@ export function useDesktopRuntimeBoot({
             recordAutoPairedLocalMachine(accountId, bridge.machineId)
             void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
           }
-          setLocalStageForAccount({ kind: "connected", machineId: bridge.machineId })
+          commitStage({ kind: "connected", machineId: bridge.machineId })
           return
         }
 
@@ -280,29 +325,28 @@ export function useDesktopRuntimeBoot({
             discovery.reason === "incompatible_shell"
             || isDesktopRuntimeBootShellIncompatible()
           ) {
-            setLocalStageForAccount({ kind: "incompatible_shell" })
+            commitStage({ kind: "incompatible_shell" })
             return
           }
-          setLocalStageForAccount(
+          commitStage(
             isBrowserOffline()
               ? makeOfflineBootErrorStage()
               : { kind: "discovery_unknown", reason: discovery.reason },
           )
           return
         }
-        const localMachines = discovery.machines
+        let knownMachines = discovery.machines
+        let candidate = pickBestOwnedLocalMachine(knownMachines, accountId)
+        let triedSiblingPass = false
 
-        const owned = localMachines.find(
-          (m) => m.ownerUserId === accountId && findLocalMachineForAccount(localMachines, m.machineId, accountId),
-        )
-
-        if (owned) {
+        while (candidate) {
+          const owned = candidate
           if (autoPairAttemptedRef.current.has(accountId)) {
             recordAutoPairedLocalMachine(accountId, owned.machineId)
             void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
           }
           if (!owned.hasLaunchRecord) {
-            setLocalStageForAccount({
+            commitStage({
               kind: "reconnect_required",
               machineId: owned.machineId,
               reason: "missing_launch_record",
@@ -313,19 +357,19 @@ export function useDesktopRuntimeBoot({
             const recheckedBridge = await refreshLocalBridgeStatus().catch(() => null)
             if (isAbortedByLifecycle()) return
             if (isBridgeVerifiedForMachine(recheckedBridge, accountId, owned.machineId)) {
-              setLocalStageForAccount({ kind: "connected", machineId: recheckedBridge.machineId })
+              commitStage({ kind: "connected", machineId: recheckedBridge.machineId })
               return
             }
-            setLocalStageForAccount({ kind: "discovery_unknown", reason: "bridge_unavailable" })
+            commitStage({ kind: "discovery_unknown", reason: "bridge_unavailable" })
             return
           }
           if (owned.busy) {
-            setLocalStageForAccount(makeGenericBootErrorStage())
+            commitStage(makeGenericBootErrorStage())
             return
           }
           const syncedSnapshot = getSyncedDesktopAccountSnapshot()
           if (!syncedSnapshot || syncedSnapshot.userId !== accountId) {
-            setLocalStageForAccount(
+            commitStage(
               isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
             )
             return
@@ -344,12 +388,12 @@ export function useDesktopRuntimeBoot({
               )
             } catch {
               if (isAbortedByLifecycle()) return
-              setLocalStageForAccount({ kind: "discovery_unknown", reason: "primary_verify_timeout" })
+              commitStage({ kind: "discovery_unknown", reason: "primary_verify_timeout" })
               return
             }
             if (isAbortedByLifecycle()) return
             if (primaryStatus === "aborted") {
-              setLocalStageForAccount({ kind: "discovery_unknown", reason: "primary_verify_aborted" })
+              commitStage({ kind: "discovery_unknown", reason: "primary_verify_aborted" })
               return
             }
             if (primaryStatus === "deleted") {
@@ -359,12 +403,51 @@ export function useDesktopRuntimeBoot({
               })
               if (isAbortedByLifecycle()) return
               if (cleanup.outcome === "cleaned") {
+                if (!triedSiblingPass) {
+                  const sibling = pickBestOwnedLocalMachine(knownMachines, accountId, owned.machineId)
+                  if (sibling) {
+                    triedSiblingPass = true
+                    candidate = sibling
+                    continue
+                  }
+                }
                 cleanedDeletedOwned = true
               } else if (cleanup.outcome === "rotated") {
-                setLocalStageForAccount({ kind: "reconnect_required", machineId: owned.machineId, reason: "auth_rejected" })
-                return
+                if (!triedSiblingPass) {
+                  const rediscovery = await discoverLocalDaemonMachines()
+                  if (isAbortedByLifecycle()) return
+                  if (rediscovery.status === "unknown") {
+                    commitStage(
+                      rediscovery.reason === "incompatible_shell" || isDesktopRuntimeBootShellIncompatible()
+                        ? { kind: "incompatible_shell" }
+                        : isBrowserOffline()
+                          ? makeOfflineBootErrorStage()
+                          : { kind: "discovery_unknown", reason: rediscovery.reason },
+                    )
+                    return
+                  }
+                  if (
+                    rediscovery.machines.some(
+                      (m) => m.ownerUserId === accountId && m.machineId === owned.machineId,
+                    )
+                  ) {
+                    commitStage({ kind: "discovery_unknown", reason: "cleanup_rotated" })
+                    return
+                  }
+                  knownMachines = rediscovery.machines
+                  const sibling = pickBestOwnedLocalMachine(knownMachines, accountId, owned.machineId)
+                  if (sibling) {
+                    triedSiblingPass = true
+                    candidate = sibling
+                    continue
+                  }
+                  cleanedDeletedOwned = true
+                } else {
+                  commitStage({ kind: "discovery_unknown", reason: "cleanup_rotated" })
+                  return
+                }
               } else {
-                setLocalStageForAccount({
+                commitStage({
                   kind: "discovery_unknown",
                   reason: cleanup.outcome === "unknown_liveness" ? "unknown_liveness" : `cleanup_${cleanup.outcome}`,
                 })
@@ -373,8 +456,9 @@ export function useDesktopRuntimeBoot({
             }
           }
           if (cleanedDeletedOwned) {
-            // Fall through cleanly past owned-start to step 3 auto first-pair.
-          } else {
+            break
+          }
+
           const startAt = Date.now()
           setLocalStageForAccount({
             kind: "pending",
@@ -382,7 +466,6 @@ export function useDesktopRuntimeBoot({
             stage: "start_local",
             startedAtMs: startAt,
           })
-          const releaseOp = reserveLocalDaemonOperation()
           runToken.inFlight = true
           try {
             const started = await withBootTimeout(
@@ -395,59 +478,56 @@ export function useDesktopRuntimeBoot({
             )
             if (isStepCancelled()) return
             if (started.busy) {
-              setLocalStageForAccount(makeGenericBootErrorStage())
+              commitStage(makeGenericBootErrorStage())
               return
             }
             if (started.success && !started.alreadyRunning) {
               reportDesktopBootTiming({ bootKind: "restart", bootTotalMs: Date.now() - startAt, ...(started.bootTiming ? { bootTiming: started.bootTiming } : {}) })
               void refreshLocalBridgeStatus()
-              setLocalStageForAccount({ kind: "connected", machineId: owned.machineId })
+              commitStage({ kind: "connected", machineId: owned.machineId })
               return
             }
             if (started.alreadyRunning) {
               const verifiedBridge = await refreshLocalBridgeStatus().catch(() => null)
               if (isStepCancelled()) return
               if (isBridgeVerifiedForMachine(verifiedBridge, accountId, owned.machineId)) {
-                setLocalStageForAccount({ kind: "connected", machineId: verifiedBridge.machineId })
+                commitStage({ kind: "connected", machineId: verifiedBridge.machineId })
                 return
               }
-              setLocalStageForAccount({ kind: "discovery_unknown", reason: "bridge_unavailable" })
+              commitStage({ kind: "discovery_unknown", reason: "bridge_unavailable" })
               return
             }
-            setLocalStageForAccount(
+            commitStage(
               isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
             )
             return
           } catch {
             if (isAbortedByLifecycle()) return
             if (isBrowserOffline()) {
-              setLocalStageForAccount(makeOfflineBootErrorStage())
+              commitStage(makeOfflineBootErrorStage())
               return
             }
             reportDesktopBootClientError("Desktop local start failed (launch_error_or_timeout)", {
               kind: "native_boot_failed",
               code: "native_boot_failed",
             })
-            setLocalStageForAccount(makeGenericBootErrorStage())
+            commitStage(makeGenericBootErrorStage())
             return
           } finally {
             runToken.inFlight = false
-            releaseOp()
-          }
           }
         }
 
         // 3. Confirmed Known([]) for this account: block offline cold starts; never pair while signed out.
         if (isBrowserOffline()) {
-          setLocalStageForAccount(makeOfflineBootErrorStage())
+          commitStage(makeOfflineBootErrorStage())
           return
         }
         if (!latestRef.current.onlineAccount) {
-          setLocalStageForAccount({ kind: "no_local_needed", reason: "signed_out_or_non_desktop" })
+          commitStage({ kind: "no_local_needed", reason: "signed_out_or_non_desktop" })
           return
         }
 
-        const releaseOp = reserveLocalDaemonOperation()
         runToken.inFlight = true
         let pairStartAt: number | null = null
         try {
@@ -483,9 +563,9 @@ export function useDesktopRuntimeBoot({
               reportDesktopBootTiming({ bootKind: "first_pair", bootTotalMs: Date.now() - pairStartAt, ...(outcome.bootTiming ? { bootTiming: outcome.bootTiming } : {}) })
             }
             if (outcome.machineId) {
-              setLocalStageForAccount({ kind: "connected", machineId: outcome.machineId })
+              commitStage({ kind: "connected", machineId: outcome.machineId })
             } else {
-              setLocalStageForAccount({
+              commitStage({
                 kind: "discovery_unknown",
                 reason: "missing_paired_machine_id",
               })
@@ -494,17 +574,17 @@ export function useDesktopRuntimeBoot({
           }
 
           if (outcome.kind === "incompatible_shell") {
-            setLocalStageForAccount({ kind: "incompatible_shell" })
+            commitStage({ kind: "incompatible_shell" })
             return
           }
 
           if (outcome.kind === "discovery_unknown") {
-            setLocalStageForAccount({ kind: "discovery_unknown", reason: outcome.reason })
+            commitStage({ kind: "discovery_unknown", reason: outcome.reason })
             return
           }
 
           if (outcome.kind === "pair_in_progress") {
-            setLocalStageForAccount(makeGenericBootErrorStage())
+            commitStage(makeGenericBootErrorStage())
             return
           }
 
@@ -515,7 +595,7 @@ export function useDesktopRuntimeBoot({
               code: "native_boot_failed",
               state: { endpoint: "/api/community/machines/pair" },
             })
-            setLocalStageForAccount(
+            commitStage(
               offline ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
             )
             return
@@ -523,7 +603,7 @@ export function useDesktopRuntimeBoot({
 
           if (outcome.kind === "request_failed") {
             if (isBrowserOffline()) {
-              setLocalStageForAccount(makeOfflineBootErrorStage())
+              commitStage(makeOfflineBootErrorStage())
               return
             }
             reportDesktopBootClientError("Desktop auto-pair failed (pair_request_failed)", {
@@ -531,17 +611,20 @@ export function useDesktopRuntimeBoot({
               code: "native_boot_failed",
               state: { endpoint: "/api/community/machines/pair" },
             })
-            setLocalStageForAccount(makeGenericBootErrorStage())
+            commitStage(makeGenericBootErrorStage())
             return
           }
 
           if (outcome.kind === "ineligible") {
-            setLocalStageForAccount({ kind: "no_local_needed", reason: outcome.reason })
+            if (outcome.reason === "pair_guard_blocked") {
+              recordAutoPairGuardBlocked(accountId)
+            }
+            commitStage({ kind: "no_local_needed", reason: outcome.reason })
           }
         } catch {
           if (isAbortedByLifecycle()) return
           if (isBrowserOffline()) {
-            setLocalStageForAccount(makeOfflineBootErrorStage())
+            commitStage(makeOfflineBootErrorStage())
             return
           }
           reportDesktopBootClientError("Desktop auto-pair failed (pair_timeout)", {
@@ -549,14 +632,13 @@ export function useDesktopRuntimeBoot({
             code: "native_boot_failed",
             state: { endpoint: "/api/community/machines/pair" },
           })
-          setLocalStageForAccount(makeGenericBootErrorStage())
+          commitStage(makeGenericBootErrorStage())
         } finally {
           runToken.inFlight = false
-          releaseOp()
         }
       } catch {
         if (isAbortedByLifecycle()) return
-        setLocalStageForAccount(
+        commitStage(
           isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
         )
       }
@@ -576,6 +658,7 @@ export function useDesktopRuntimeBoot({
     ensureAccountSynced,
     localStepTimeoutMs,
     nativeReady,
+    onlineAccount,
     queryClient,
     retryNonce,
     setLocalStageForAccount,
@@ -593,7 +676,9 @@ export function useDesktopRuntimeBoot({
     }
     const onOnline = () => {
       if (isBrowserOffline()) return
-      if (latestRef.current.nativePhase === "error") {
+      if (terminalLatchRef.current === latestRef.current.checkKey) return
+      if (getDesktopRuntimeBootSnapshot().phase === "error") {
+        terminalLatchRef.current = null
         setRevealedCheckKey(null)
         setLocalStageForAccount({ kind: "pending", step: "checking" })
         void retryDesktopRuntimeBootNative()
@@ -601,6 +686,7 @@ export function useDesktopRuntimeBoot({
         return
       }
       if (latestRef.current.localOfflineError || latestRef.current.localDiscoveryUnknown) {
+        terminalLatchRef.current = null
         setRevealedCheckKey(null)
         setLocalStageForAccount({ kind: "pending", step: "checking" })
         setRetryNonce((value) => value + 1)
@@ -621,12 +707,12 @@ export function useDesktopRuntimeBoot({
 
   useLayoutEffect(() => {
     latestRef.current = {
+      checkKey,
       onlineAccount,
       localOfflineError,
       localDiscoveryUnknown,
-      nativePhase: nativeSnapshot.phase,
     }
-  }, [localDiscoveryUnknown, localOfflineError, nativeSnapshot.phase, onlineAccount])
+  }, [checkKey, localDiscoveryUnknown, localOfflineError, onlineAccount])
 
   useEffect(() => {
     if (!desktop) return
@@ -644,15 +730,18 @@ export function useDesktopRuntimeBoot({
       code: "ui_retry",
       force: true,
     })
+    if (getLocalDaemonStateSnapshot().autoPairGuardBlockedAccountId === accountId) {
+      recordAutoPairGuardBlocked(null)
+    }
     setRevealedCheckKey(null)
     setLocalStageForAccount({ kind: "pending", step: "checking" })
     // Rust launcher owns slot repair/re-provision on proven slot failure; Web only retries
-    // native runtime prep when the native boot stream itself is in "error".
-    if (nativeSnapshot.phase === "error") {
+    // native runtime prep when the live native boot stream itself is in "error".
+    if (getDesktopRuntimeBootSnapshot().phase === "error") {
       void retryDesktopRuntimeBootNative()
     }
     setRetryNonce((value) => value + 1)
-  }, [nativeSnapshot.phase, setLocalStageForAccount])
+  }, [accountId, setLocalStageForAccount])
 
   return buildDesktopRuntimeBootState({
     desktop,
@@ -684,7 +773,6 @@ export function useDesktopLocalReconnect({
       if (!isDesktopLocalDaemonSupported()) return { status: "not_local" }
       if (isLocalMachineReconnecting(machineId)) return { status: "already_in_progress" }
 
-      const releaseOp = reserveLocalDaemonOperation()
       let finish: ((options?: { keepUntilOnlineMs?: number }) => void) | null = null
       try {
         const discovery = await discoverLocalDaemonMachines()
@@ -699,7 +787,7 @@ export function useDesktopLocalReconnect({
         if (!capability?.available) {
           return {
             status: "fallback",
-            reason: capability?.reason ?? "Node.js 22.12+ and npm 10+ are required to reconnect.",
+            reason: capability?.reason ?? "Alook's local runtime is unavailable on this computer. Try restarting Alook or reconnect manually.",
           }
         }
 
@@ -711,7 +799,12 @@ export function useDesktopLocalReconnect({
           assert()
         }
         const synced = getSyncedDesktopAccountSnapshot()
-        if (!synced || !synced.userId || (accountId && synced.userId !== accountId)) {
+        const legacyOutdatedShell = isDesktopAccountSyncOutdated()
+        if (legacyOutdatedShell) {
+          if (!accountId) {
+            return { status: "fallback", reason: "Active desktop account is required to reconnect." }
+          }
+        } else if (!synced || !synced.userId || (accountId && synced.userId !== accountId)) {
           return { status: "fallback", reason: "Active desktop account is required to reconnect." }
         }
 
@@ -724,10 +817,16 @@ export function useDesktopLocalReconnect({
           { method: "POST", signal: assert.signal, assertActive: assert },
         )
         assert()
-        const result = await pairLocalDaemon(tokenId, machineId, {
-          expectedOwnerUserId: synced.userId,
-          authGeneration: synced.authGeneration,
-        })
+        const result = await pairLocalDaemon(
+          tokenId,
+          machineId,
+          legacyOutdatedShell
+            ? undefined
+            : {
+                expectedOwnerUserId: synced!.userId,
+                authGeneration: synced!.authGeneration,
+              },
+        )
         assert()
         if (!result.success) {
           finish()
@@ -747,8 +846,6 @@ export function useDesktopLocalReconnect({
         const reason = errorMessage(error)
         toast.error(reason)
         return { status: "fallback", reason }
-      } finally {
-        releaseOp()
       }
     },
     [accountId, origin, source],

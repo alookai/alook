@@ -52,7 +52,7 @@ export function buildDesktopRuntimeBootState({
   if (!desktop) {
     return { ...base, downloadedBytes: 0, totalBytes: null, blocking: false, phase: "ready", connectionOutcome: { kind: "no_local_needed", reason: "signed_out_or_non_desktop" } }
   }
-  if (localStage.kind === "connected") {
+  if (localStage.kind === "connected" || localStage.kind === "incompatible_shell") {
     return { ...base, blocking: false, phase: "ready", connectionOutcome: localStage }
   }
   if (nativeSnapshot.phase === "downloading" || nativeSnapshot.phase === "verifying" || nativeSnapshot.phase === "checking" || nativeSnapshot.phase === "error") {

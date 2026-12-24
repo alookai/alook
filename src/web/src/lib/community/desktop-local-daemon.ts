@@ -44,8 +44,6 @@ export type LocalDaemonStartResult = {
   busy: boolean
   message: string
   bootTiming?: DesktopBootReceiptTiming
-  failureStage?: string | null
-  credentialDelivered?: boolean
 }
 
 export type LocalDaemonPairResult = {
@@ -55,8 +53,6 @@ export type LocalDaemonPairResult = {
   message: string
   machineId: string | null
   bootTiming?: DesktopBootReceiptTiming
-  failureStage?: string | null
-  credentialDelivered?: boolean
 }
 
 export type AutoPairEligibility = {
@@ -71,6 +67,7 @@ export type LocalDaemonStateSnapshot = {
   localMachines: readonly LocalDaemonMachine[]
   reconnectingMachineIds: ReadonlySet<string>
   autoPairedMachine: { accountId: string; machineId: string } | null
+  autoPairGuardBlockedAccountId: string | null
 }
 
 export const LOCAL_RECONNECT_SETTLE_MS = 15_000
@@ -79,10 +76,11 @@ const EMPTY_MACHINES: readonly LocalDaemonMachine[] = Object.freeze([])
 
 let outdatedBinary = false
 let coordinatorOutdated = false
+let cleanupOutdated = false
 let localMachinesCache: readonly LocalDaemonMachine[] = EMPTY_MACHINES
 let autoPairedMachineCache: { accountId: string; machineId: string } | null = null
+let autoPairGuardBlockedAccountIdCache: string | null = null
 let reconnectingIds = new Set<string>()
-let reservedManualOps = 0
 const settleTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const stateListeners = new Set<() => void>()
 
@@ -90,6 +88,7 @@ let stateSnapshot: LocalDaemonStateSnapshot = Object.freeze({
   localMachines: EMPTY_MACHINES,
   reconnectingMachineIds: new Set<string>(),
   autoPairedMachine: null,
+  autoPairGuardBlockedAccountId: null,
 })
 
 function emitState(): void {
@@ -97,6 +96,7 @@ function emitState(): void {
     localMachines: localMachinesCache,
     reconnectingMachineIds: new Set(reconnectingIds),
     autoPairedMachine: autoPairedMachineCache,
+    autoPairGuardBlockedAccountId: autoPairGuardBlockedAccountIdCache,
   })
   for (const listener of stateListeners) listener()
 }
@@ -247,17 +247,14 @@ function resolveOwnerInvocationArgs(context?: DesktopDaemonOwnerContext): {
 
 type RawDaemonCmdResult = {
   status?: unknown; success?: unknown; alreadyRunning?: unknown; busy?: unknown;
-  message?: unknown; machineId?: unknown; bootTiming?: unknown; failureStage?: unknown; credentialDelivered?: unknown;
+  message?: unknown; machineId?: unknown; bootTiming?: unknown;
 }
 
 function parseDaemonCmdMeta(result: RawDaemonCmdResult | undefined) {
   const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
-  const failureStage = typeof result?.failureStage === "string" && result.failureStage.trim() ? result.failureStage.trim() : null
   return {
     message: typeof result?.message === "string" ? result.message : "",
     ...(bootTiming ? { bootTiming } : {}),
-    ...(failureStage ? { failureStage } : {}),
-    ...(result?.credentialDelivered === true ? { credentialDelivered: true } : {}),
   }
 }
 
@@ -303,7 +300,7 @@ export async function cleanupDeletedLocalMachine(
   machineId: string,
   ownerContext?: DesktopDaemonOwnerContext,
 ): Promise<{ outcome: DeletedLocalMachineCleanupOutcome }> {
-  if (!isDesktopLocalDaemonSupported()) {
+  if (!isDesktopLocalDaemonSupported() || cleanupOutdated) {
     return { outcome: "unsupported" }
   }
   clearSettleTimer(machineId)
@@ -332,7 +329,10 @@ export async function cleanupDeletedLocalMachine(
     }
     return { outcome: "error" }
   } catch (error) {
-    if (isOutdatedNativeError(error)) outdatedBinary = true
+    if (isOutdatedNativeError(error)) {
+      cleanupOutdated = true
+      return { outcome: "unsupported" }
+    }
     return { outcome: "error" }
   }
 }
@@ -381,16 +381,6 @@ export async function pairLocalDaemon(
 
 export const isLocalMachineReconnecting = (machineId: string): boolean => reconnectingIds.has(machineId)
 
-export function reserveLocalDaemonOperation(): () => void {
-  reservedManualOps += 1
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    reservedManualOps = Math.max(0, reservedManualOps - 1)
-  }
-}
-
 export function beginLocalMachineReconnect(
   machineId: string,
 ): (options?: { keepUntilOnlineMs?: number }) => void {
@@ -428,20 +418,37 @@ export function recordAutoPairedLocalMachine(accountId: string, machineId: strin
     trimmedAccount && trimmedMachine
       ? Object.freeze({ accountId: trimmedAccount, machineId: trimmedMachine })
       : null
+  const nextGuardBlocked =
+    next && autoPairGuardBlockedAccountIdCache === next.accountId
+      ? null
+      : autoPairGuardBlockedAccountIdCache
   if (
     autoPairedMachineCache?.accountId === next?.accountId
     && autoPairedMachineCache?.machineId === next?.machineId
+    && autoPairGuardBlockedAccountIdCache === nextGuardBlocked
   ) {
     return
   }
   autoPairedMachineCache = next
+  autoPairGuardBlockedAccountIdCache = nextGuardBlocked
   emitState()
 }
 
-export function getAutoPairedMachineIdForAccount(accountId: string): string | null {
+export function recordAutoPairGuardBlocked(accountId: string | null): void {
+  const trimmed = typeof accountId === "string" ? accountId.trim() : ""
+  const next = trimmed || null
+  if (autoPairGuardBlockedAccountIdCache === next) return
+  autoPairGuardBlockedAccountIdCache = next
+  emitState()
+}
+
+export function getAutoPairedMachineIdForAccount(
+  accountId: string,
+  snapshot: LocalDaemonStateSnapshot = stateSnapshot,
+): string | null {
   const trimmedAccount = accountId.trim()
-  if (!trimmedAccount || autoPairedMachineCache?.accountId !== trimmedAccount) return null
-  return autoPairedMachineCache.machineId
+  if (!trimmedAccount || snapshot.autoPairedMachine?.accountId !== trimmedAccount) return null
+  return snapshot.autoPairedMachine.machineId
 }
 
 export function resetDesktopLocalDaemonForTest(): void {
@@ -449,9 +456,10 @@ export function resetDesktopLocalDaemonForTest(): void {
   settleTimers.clear()
   outdatedBinary = false
   coordinatorOutdated = false
-  reservedManualOps = 0
+  cleanupOutdated = false
   localMachinesCache = EMPTY_MACHINES
   autoPairedMachineCache = null
+  autoPairGuardBlockedAccountIdCache = null
   reconnectingIds = new Set<string>()
   emitState()
 }

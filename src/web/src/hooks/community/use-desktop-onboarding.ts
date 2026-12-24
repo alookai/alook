@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { isPresenceOnline, requiresExplicitModel } from "@alook/shared"
 import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
@@ -30,7 +30,11 @@ import {
   type DesktopOnboardingAgent,
   type DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
-import { getAutoPairedMachineIdForAccount } from "@/lib/community/desktop-local-daemon"
+import {
+  getAutoPairedMachineIdForAccount,
+  getLocalDaemonStateSnapshot,
+  subscribeLocalDaemonState,
+} from "@/lib/community/desktop-local-daemon"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
@@ -88,7 +92,13 @@ export function useDesktopOnboarding({
   const acceptedPairing = useAcceptedMachinePairing()
   const createThread = useCreateWorkThread()
 
-  const logoAutoPairedMachineId = getAutoPairedMachineIdForAccount(accountId)
+  const localDaemonState = useSyncExternalStore(
+    subscribeLocalDaemonState,
+    getLocalDaemonStateSnapshot,
+    getLocalDaemonStateSnapshot,
+  )
+  const logoAutoPairedMachineId = getAutoPairedMachineIdForAccount(accountId, localDaemonState)
+  const autoPairGuardBlocked = localDaemonState.autoPairGuardBlockedAccountId === accountId
 
   const {
     machinesQuery,
@@ -117,6 +127,7 @@ export function useDesktopOnboarding({
     : null
   const eligible =
     !completed
+    && !autoPairGuardBlocked
     && allSettledEmpty
     && (!logoAutoPairedMachineId || Boolean(logoAutoPairedOnlineMachine))
 
@@ -183,6 +194,7 @@ export function useDesktopOnboarding({
   } = useDesktopMachinePair({
     enabled: sessionActive,
     silent: true,
+    blockedByAutoPairGuard: autoPairGuardBlocked,
     mutationKey: ["community", "desktop-onboarding-connect"],
     origin,
     source,
@@ -259,6 +271,7 @@ export function useDesktopOnboarding({
   useEffect(() => {
     if (
       !sessionActive
+      || autoPairGuardBlocked
       || Boolean(logoAutoPairedMachineId)
       || !source.online
       || checkingRuntime
@@ -277,6 +290,7 @@ export function useDesktopOnboarding({
     autoConnectSignalRef.current = source.signal
     void runConnect()
   }, [
+    autoPairGuardBlocked,
     checkingRuntime,
     connectSilentError,
     connectTimedOut,
@@ -546,7 +560,7 @@ export function useDesktopOnboarding({
       : hadConnectedMachine && !connecting
         ? "Lost connection to this computer. Try again."
         : !checkingRuntime && runtimeCapability && !runtimeCapability.available
-          ? (runtimeCapability.reason ?? "Node.js 22.12+ and npm 10+ are required to connect this computer.")
+          ? (runtimeCapability.reason ?? "Alook's local runtime is unavailable on this computer. Try again.")
           : launchError
             ?? (connectTimedOut ? "Setup took too long. Try again." : connectSilentError)
     if (errorMessage) {

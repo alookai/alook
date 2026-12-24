@@ -15,6 +15,7 @@ const fixtures = vi.hoisted(() => ({
   user: { id: "user-a", name: "A", email: "a@example.test", avatar: "A" },
   pending: false, signedIn: true, sessionError: null as Error | null, refetch: vi.fn(async () => {}),
   fetch: vi.fn(), notifications: vi.fn(), ws: vi.fn(), attention: vi.fn(() => ({ isError: false, isSuccess: true, hasEmbeddedReadState: false })), projectionError: false,
+  runtimeBootBlocking: false,
 }))
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: fixtures.signedIn ? { user: fixtures.user } : null, isPending: fixtures.pending, error: fixtures.sessionError, refetch: fixtures.refetch }),
@@ -54,6 +55,29 @@ vi.mock("@/components/perf/perf-trace-bootstrap", () => ({ PerfTraceBootstrap: (
 vi.mock("@/components/community/shell/community-ws-reconnect-overlay", () => ({ CommunityWsReconnectBoundary: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock("@/components/community/shell/community-restore-bootstrap", () => ({ CommunityRestoreBoundary: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock("@/components/community/shell/owner-server-delete-route-guard", () => ({ OwnerServerDeleteRouteGuard: () => null }))
+vi.mock("@/hooks/community/use-desktop-local-daemon", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/use-desktop-local-daemon")>()
+  return {
+    ...actual,
+    useDesktopRuntimeBoot: (args: Parameters<typeof actual.useDesktopRuntimeBoot>[0]) => {
+      const actualState = actual.useDesktopRuntimeBoot(args)
+      if (!fixtures.runtimeBootBlocking) return actualState
+      return {
+        ...actualState,
+        blocking: true,
+        phase: "downloading" as const,
+        connectionOutcome: { kind: "pending" as const, step: "checking" as const },
+        downloadedBytes: 1024,
+        totalBytes: 4096,
+        offline: false,
+        errorMessage: null,
+        checkingRevealed: true,
+        startingStage: null,
+        startingElapsedMs: 0,
+      }
+    },
+  }
+})
 import { CommunityShell } from "./community-shell"
 
 const registries = new Map<string, CommunityDbRegistry>()
@@ -96,6 +120,7 @@ beforeEach(async () => {
   fixtures.pending = false; fixtures.signedIn = true; fixtures.sessionError = null; fixtures.refetch.mockClear()
   fixtures.notifications.mockClear()
   fixtures.projectionError = false
+  fixtures.runtimeBootBlocking = false
   fixtures.ws.mockClear()
   fixtures.attention.mockClear()
   registries.clear(); seen.length = 0
@@ -509,5 +534,41 @@ it("gates /me/profile on onlineAccount so pending boot emits zero app.boot abort
   } finally {
     abortedView.unmount()
     resetAnalyticsFoundationForTests()
+  }
+})
+
+it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen is blocking and refetches after a 15s TimeoutError once unblocked", async () => {
+  vi.useFakeTimers()
+  fixtures.runtimeBootBlocking = true
+  let attempt = 0
+  fixtures.fetch.mockReset().mockImplementation((path: string) => {
+    if (path === "/api/community/users/me/profile") {
+      attempt += 1
+      if (attempt === 1) return Promise.reject(new DOMException("Timed out loading your profile", "TimeoutError"))
+      return Promise.resolve(self(fixtures.user.id))
+    }
+    if (path === "/api/community/users/me/read-state") return Promise.resolve({ revision: 0, readStates: [] })
+    throw new Error(`Unexpected bootstrap endpoint: ${path}`)
+  })
+
+  const view = render(tree())
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000)
+    })
+    // Still showing Desktop boot screen — never renders profile error alert while runtimeBoot.blocking is true.
+    expect(view.queryByText("Could not load your profile.")).toBeNull()
+    expect(selfProfileCalls()).toHaveLength(1)
+
+    // Unblock Desktop runtime boot -> triggers 1-shot refetch after TimeoutError and recovers smoothly to content.
+    fixtures.runtimeBootBlocking = false
+    view.rerender(tree())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(selfProfileCalls()).toHaveLength(2)
+    expect(view.getByText("content")).toBeDefined()
+  } finally {
+    view.unmount()
   }
 })

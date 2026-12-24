@@ -66,7 +66,6 @@ async function installDesktopNotificationBridge(
                   phase: "ready",
                   downloadedBytes: 0,
                   totalBytes: null,
-                  currentAsset: null,
                   errorMessage: null,
                   retryable: false,
                 },
@@ -78,7 +77,6 @@ async function installDesktopNotificationBridge(
                 phase: "ready",
                 downloadedBytes: 0,
                 totalBytes: null,
-                currentAsset: null,
                 errorMessage: null,
                 retryable: false,
               }

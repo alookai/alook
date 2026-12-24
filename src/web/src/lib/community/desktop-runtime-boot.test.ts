@@ -200,7 +200,6 @@ describe("desktop-runtime-boot store", () => {
       phase: "downloading",
       downloadedBytes: 10_000_000,
       totalBytes: 50_000_000,
-      currentAsset: "runtime",
     })
 
     // Any stray native "starting" payload collapses safely to "ready" so Web localStage never hangs.
@@ -599,5 +598,118 @@ describe("desktop-runtime-boot store", () => {
     expect(rawBody).not.toContain("C:\\")
     expect(rawBody).not.toContain("cmt_")
     expect(rawBody).not.toContain("SECRET_999")
+  })
+
+  it("P1-3: coalesces concurrent retryDesktopRuntimeBootNative() calls without resetting downloading progress or invoking dual native retries", async () => {
+    let resolveRetry: ((value: unknown) => void) | null = null
+    let retryInvokes = 0
+    mocks.tauriInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") {
+        return Promise.resolve({
+          registrationId: 31,
+          snapshot: { phase: "error", downloadedBytes: 0, totalBytes: null, errorMessage: "Network lost", retryable: true },
+        })
+      }
+      if (cmd === "desktop_runtime_boot_retry") {
+        retryInvokes += 1
+        return new Promise((resolve) => {
+          resolveRetry = resolve
+        })
+      }
+      return Promise.resolve(undefined)
+    })
+
+    const unsub = subscribeDesktopRuntimeBoot(() => {})
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const first = retryDesktopRuntimeBootNative()
+    // Progress starts streaming over the channel while the retry IPC is still in flight.
+    createdChannels[0]!.onmessage({
+      phase: "downloading",
+      downloadedBytes: 8_000_000,
+      totalBytes: 20_000_000,
+      errorMessage: null,
+      retryable: false,
+    })
+    // Concurrent double-click / online event MUST coalesce without resetting progress back to checking (0%)!
+    const second = retryDesktopRuntimeBootNative()
+    expect(second).toBe(first)
+    expect(retryInvokes).toBe(1)
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
+      phase: "downloading",
+      downloadedBytes: 8_000_000,
+      totalBytes: 20_000_000,
+    })
+
+    resolveRetry!({ phase: "checking", downloadedBytes: 0, totalBytes: null, errorMessage: null, retryable: false })
+    const [res1, res2] = await Promise.all([first, second])
+    expect(res1.phase).toBe("downloading")
+    expect(res2.phase).toBe("downloading")
+    expect(retryInvokes).toBe(1)
+    unsub()
+  })
+
+  it("R2 P1 #2: clears retryInFlight on 120s watchdog timeout so subsequent retries run cleanly and late hung settlements are ignored", async () => {
+    vi.useFakeTimers()
+    try {
+      const resolvers: Array<(value: unknown) => void> = []
+      let retryInvokes = 0
+      mocks.tauriInvoke.mockImplementation((cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") {
+          return Promise.resolve({
+            registrationId: 41,
+            snapshot: { phase: "error", downloadedBytes: 0, totalBytes: null, errorMessage: "Network lost", retryable: true },
+          })
+        }
+        if (cmd === "desktop_runtime_boot_retry") {
+          retryInvokes += 1
+          return new Promise((resolve) => {
+            resolvers.push(resolve)
+          })
+        }
+        return Promise.resolve(undefined)
+      })
+
+      const unsub = subscribeDesktopRuntimeBoot(() => {})
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // First retry hangs until 120s watchdog fires -> transitions to error and clears retryInFlight!
+      const hungRetry = retryDesktopRuntimeBootNative()
+      expect(retryInvokes).toBe(1)
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("checking")
+
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(getDesktopRuntimeBootSnapshot()).toMatchObject({ phase: "error", retryable: true })
+
+      // Second retry MUST NOT coalesce onto the hung promise; it must invoke a fresh native retry.
+      const freshRetry = retryDesktopRuntimeBootNative()
+      expect(freshRetry).not.toBe(hungRetry)
+      expect(retryInvokes).toBe(2)
+
+      // Advance fresh retry to downloading via channel, then settle the old hung retry late -> MUST be ignored!
+      createdChannels[0]!.onmessage({
+        phase: "downloading",
+        downloadedBytes: 5_000_000,
+        totalBytes: 10_000_000,
+        errorMessage: null,
+        retryable: false,
+      })
+      resolvers[0]!({ phase: "error", downloadedBytes: 0, totalBytes: null, errorMessage: "Stale error", retryable: true })
+      await hungRetry
+      expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
+        phase: "downloading",
+        downloadedBytes: 5_000_000,
+        totalBytes: 10_000_000,
+      })
+
+      resolvers[1]!({ phase: "ready", downloadedBytes: 10_000_000, totalBytes: 10_000_000, errorMessage: null, retryable: false })
+      await freshRetry
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+      unsub()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

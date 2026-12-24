@@ -39,6 +39,7 @@ type UseDesktopMachinePairOptions = {
   errorFallback: string
   toastErrorFallback: string
   silent?: boolean
+  blockedByAutoPairGuard?: boolean
   onLimitReached?: () => void
 }
 
@@ -54,6 +55,7 @@ export function useDesktopMachinePair({
   errorFallback,
   toastErrorFallback,
   silent = false,
+  blockedByAutoPairGuard = false,
   onLimitReached,
 }: UseDesktopMachinePairOptions) {
   const capability = useQuery({
@@ -80,7 +82,7 @@ export function useDesktopMachinePair({
 
   const runtimeCapability = capability.data ?? (capability.error ? {
     available: false,
-    reason: nativeErrorMessage(capability.error, "Alook couldn't check Node.js and npm on this computer."),
+    reason: nativeErrorMessage(capability.error, "Alook couldn't check the local runtime on this computer."),
     nodeVersion: null,
   } : null)
   const checkingRuntime = enabled && capability.isPending
@@ -150,7 +152,8 @@ export function useDesktopMachinePair({
   ): Promise<{ key: string } | null> => {
     const requiresExistingToken = pendingTokenId !== undefined
     if (
-      (requiresExistingToken && !pendingTokenId)
+      blockedByAutoPairGuard
+      || (requiresExistingToken && !pendingTokenId)
       || connecting
       || (!options?.ignoreCapabilityCheck && !runtimeCapability?.available)
     ) {
