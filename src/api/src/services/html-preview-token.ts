@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@alook/shared/html-preview"
-import { isRetryableD1Error } from "@alook/shared/db"
+import { isD1OverloadError, isTransientD1Error } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 import { pageHostOrigin } from "@alook/shared/page-viewer"
 import { authorizeAttachment } from "./attachment-media"
@@ -301,13 +301,13 @@ export function validatePreviewableHtmlAttachment(row: {
   return null
 }
 
-function jsonNoStoreError(body: Record<string, string>, status: number): Response {
+function jsonNoStoreError(body: Record<string, string>, status: number, retryAfter = "1"): Response {
   return Response.json(body, {
     status,
     headers: {
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
-      ...(status === 503 ? { "Retry-After": "1" } : {}),
+      ...(status === 503 ? { "Retry-After": retryAfter } : {}),
     },
   })
 }
@@ -432,9 +432,10 @@ export async function handleHtmlPreviewHost(
       attachmentId: verified.attachmentId,
       err: err instanceof Error ? err : String(err),
     }
-    if (isRetryableD1Error(err)) {
-      log.warn("transient_html_preview_error", fields)
-      return jsonNoStoreError({ error: "service temporarily unavailable" }, 503)
+    if (isTransientD1Error(err)) {
+      const overloaded = isD1OverloadError(err)
+      log.warn("transient_html_preview_error", { ...fields, ...(overloaded ? { overload: true } : {}) })
+      return jsonNoStoreError({ error: "service temporarily unavailable" }, 503, overloaded ? "2" : "1")
     }
     log.error("isolated_html_preview_failure", fields)
     return jsonNoStoreError({ error: "internal error", code: "internal" }, 500)

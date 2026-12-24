@@ -11,7 +11,7 @@ import {
   isCommunityMediaReadRequest,
   rejectUnknownCommunityContract,
 } from "./community-contract"
-import { apiErrorHandler, requestIdMiddleware } from "./error-handler"
+import { apiErrorHandler, handleRouteInternalError, requestIdMiddleware } from "./error-handler"
 import { validateJson, validateQuery } from "./validation"
 import type { AppEnv } from "../types"
 
@@ -55,6 +55,32 @@ function buildTestApp() {
         params: ['secret-session-token-xyz\n{"note":"private"}', 1],
         causeMessage: "D1_ERROR: internal error; reference = e_api_503",
       })
+    })
+    .get("/community/d1-overloaded", () => {
+      throw makeD1Error("d1_overloaded", {
+        query: 'select "community_message"."id" from "community_message" where "id" = ?',
+        params: ["secret-overload-param"],
+      })
+    })
+    .get("/community/d1-route-overloaded", (c) => {
+      const routeLog = { error: vi.fn() }
+      return handleRouteInternalError(
+        c,
+        routeLog,
+        "route_boom",
+        { route: "d1-route-overloaded" },
+        makeD1Error("d1_overloaded"),
+      )
+    })
+    .get("/community/d1-route-non-transient", (c) => {
+      const routeLog = { error: vi.fn() }
+      return handleRouteInternalError(
+        c,
+        routeLog,
+        "route_boom",
+        { route: "d1-route-non-transient" },
+        makeD1Error("sqlite_constraint"),
+      )
     })
     .get("/community/d1-constraint", () => {
       throw makeD1Error("sqlite_constraint", {
@@ -321,6 +347,44 @@ describe("community contract and Zod v4 validation middleware", () => {
       const errText = JSON.stringify(errLog)
       expect(errText).not.toContain("params:")
       expect(errText).not.toContain("secret-session-token-abc")
+
+      warnSpy.mockClear()
+      errorSpy.mockClear()
+      const overloadRes = await testApp.request("/api/community/d1-overloaded", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      })
+      expect(overloadRes.status).toBe(503)
+      expect(overloadRes.headers.get("Retry-After")).toBe("2")
+      expect(overloadRes.headers.get("X-Request-ID")).toBeTruthy()
+      await expect(overloadRes.json()).resolves.toEqual({
+        contractVersion: BUSINESS_SCHEMA_VERSION,
+        error: {
+          code: "temporarily_unavailable",
+          message: "service temporarily unavailable",
+          retryable: true,
+        },
+      })
+      expect(warnSpy).toHaveBeenCalledOnce()
+      expect(errorSpy).not.toHaveBeenCalled()
+      const overloadLog = warnSpy.mock.calls[0]?.[0] as Record<string, unknown>
+      expect(overloadLog.msg).toBe("transient api error")
+      expect(overloadLog.overload).toBe(true)
+      expect(JSON.stringify(overloadLog)).not.toContain("secret-overload-param")
+
+      warnSpy.mockClear()
+      const routeOverloadRes = await testApp.request("/api/community/d1-route-overloaded", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      })
+      expect(routeOverloadRes.status).toBe(503)
+      expect(routeOverloadRes.headers.get("Retry-After")).toBe("2")
+      expect(warnSpy).toHaveBeenCalledOnce()
+      expect(errorSpy).not.toHaveBeenCalled()
+
+      const routeNonTransientRes = await testApp.request("/api/community/d1-route-non-transient", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      })
+      expect(routeNonTransientRes.status).toBe(500)
+      expect(routeNonTransientRes.headers.get("Retry-After")).toBeNull()
     } finally {
       warnSpy.mockRestore()
       errorSpy.mockRestore()

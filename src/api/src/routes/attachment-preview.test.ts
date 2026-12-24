@@ -533,6 +533,11 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(isolated503.status).toBe(503)
     expect(isolated503.headers.get("Retry-After")).toBe("1")
 
+    mocks.getReadableAttachmentById.mockRejectedValueOnce(makeD1Error("d1_overloaded"))
+    const isolatedOverload503 = await fetchIsolated(isolatedUrl, { headers: IFRAME_CROSS_SITE }, makeEnv())
+    expect(isolatedOverload503.status).toBe(503)
+    expect(isolatedOverload503.headers.get("Retry-After")).toBe("2")
+
     mocks.getReadableAttachmentById.mockRejectedValueOnce(new Error("unexpected preview boom"))
     const isolated500 = await fetchIsolated(isolatedUrl, { headers: IFRAME_CROSS_SITE }, makeEnv())
     expect(isolated500.status).toBe(500)

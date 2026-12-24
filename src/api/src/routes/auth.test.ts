@@ -1,3 +1,4 @@
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 import {
@@ -263,6 +264,73 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(unauthRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
     expect(unauthRes.headers.get("Vary")).toBe("Cookie")
     expect(getSession).toHaveBeenLastCalledWith(expect.objectContaining({ asResponse: true, query: { disableCookieCache: true } }))
+  })
+
+  it("maps Better Auth 5xx and thrown D1 overload on GET /api/ws/token to 503 with Retry-After while preserving 4xx", async () => {
+    const cancel = vi.fn(async () => undefined)
+    const getSession = vi.fn(async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"code":"INTERNAL_SERVER_ERROR"}'))
+          },
+          cancel,
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+    mockGetAuth.mockReturnValue({ api: { getSession } })
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const ba500Res = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
+      expect(ba500Res.status).toBe(503)
+      expect(ba500Res.headers.get("Retry-After")).toBe("1")
+      expect(ba500Res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+      expect(ba500Res.headers.get("Vary")).toBe("Cookie")
+      await expect(ba500Res.json()).resolves.toEqual({ error: "session validation failed" })
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(warnSpy).toHaveBeenCalledWith(expect.objectContaining({
+        level: "warn",
+        service: "api-ws-token",
+        msg: "ws_token_session_upstream_5xx",
+        status: 500,
+      }))
+
+      getSession.mockResolvedValueOnce(
+        new Response("busy", { status: 503, headers: { "Retry-After": " 5 " } }),
+      )
+      const ba503Res = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
+      expect(ba503Res.status).toBe(503)
+      expect(ba503Res.headers.get("Retry-After")).toBe("5")
+
+      getSession.mockResolvedValueOnce(
+        new Response("busy", { status: 503, headers: { "Retry-After": "   " } }),
+      )
+      const baWhitespaceRes = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
+      expect(baWhitespaceRes.status).toBe(503)
+      expect(baWhitespaceRes.headers.get("Retry-After")).toBe("1")
+
+      getSession.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "rate limited" }), { status: 429 }),
+      )
+      const ba429Res = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
+      expect(ba429Res.status).toBe(429)
+      expect(ba429Res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+      expect(ba429Res.headers.get("Vary")).toBe("Cookie")
+
+      warnSpy.mockClear()
+      getSession.mockRejectedValueOnce(makeD1Error("d1_overloaded"))
+      const thrownRes = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
+      expect(thrownRes.status).toBe(503)
+      expect(thrownRes.headers.get("Retry-After")).toBe("2")
+      expect(warnSpy).toHaveBeenCalledOnce()
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 
   it("serves public GET /api/auth/config for prod, dev OTP, Apple flags, and fails closed on partial Apple config", async () => {

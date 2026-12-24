@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { DrizzleQueryError } from "drizzle-orm/errors"
-import { withD1Retry, readOrStale, isRetryableD1Error } from "../src/db/resilience"
+import {
+  withD1Retry,
+  readOrStale,
+  isRetryableD1Error,
+  isD1OverloadError,
+  isTransientD1Error,
+} from "../src/db/resilience"
 import { mockD1FailingUntil, makeD1Error } from "../src/db/resilience-testing"
 
 describe("withD1Retry", () => {
@@ -204,6 +210,68 @@ describe("classifier — isRetryableD1Error", () => {
       }
     }
     expect(isRetryableD1Error(new BareDQE())).toBe(true)
+    expect(isD1OverloadError(new BareDQE())).toBe(false)
+  })
+
+  it("classifies D1 10s overload as transient and fail-fast (never retried by withD1Retry)", async () => {
+    const prodOverload = makeD1Error("d1_overloaded")
+    const bareResources = new Error("D1_ERROR: too many resources consumed within a 10 second window")
+
+    for (const err of [prodOverload, bareResources]) {
+      expect(isD1OverloadError(err)).toBe(true)
+      expect(isRetryableD1Error(err)).toBe(false)
+      expect(isTransientD1Error(err)).toBe(true)
+    }
+    expect(isD1OverloadError(makeD1Error("internal_error"))).toBe(false)
+    expect(isTransientD1Error(makeD1Error("internal_error"))).toBe(true)
+    expect(isD1OverloadError(makeD1Error("sqlite_constraint"))).toBe(false)
+    expect(isTransientD1Error(makeD1Error("sqlite_constraint"))).toBe(false)
+    expect(isD1OverloadError("not an error")).toBe(false)
+
+    const fn = vi.fn().mockRejectedValue(prodOverload)
+    await expect(withD1Retry(fn, { attempts: 3, baseDelayMs: 10 })).rejects.toBe(prodOverload)
+    expect(fn).toHaveBeenCalledTimes(1)
+
+    // Compound D1 message containing BOTH overload and retryable signature must still fail-fast
+    const compoundOverload = new DrizzleQueryError(
+      "SELECT 1",
+      [],
+      new Error("D1_ERROR: D1 DB is overloaded; internal error; reference = abc"),
+    )
+    expect(isD1OverloadError(compoundOverload)).toBe(true)
+    expect(isRetryableD1Error(compoundOverload)).toBe(false)
+    expect(isTransientD1Error(compoundOverload)).toBe(true)
+    const compoundFn = vi.fn().mockRejectedValue(compoundOverload)
+    await expect(withD1Retry(compoundFn, { attempts: 3, baseDelayMs: 10 })).rejects.toBe(compoundOverload)
+    expect(compoundFn).toHaveBeenCalledTimes(1)
+
+    // Ordinary Error.cause chain (including wrapped DrizzleQueryError) & cycle safety
+    const wrappedOverload = new Error("session lookup failed", { cause: prodOverload })
+    expect(isD1OverloadError(wrappedOverload)).toBe(true)
+    expect(isRetryableD1Error(wrappedOverload)).toBe(false)
+    expect(isTransientD1Error(wrappedOverload)).toBe(true)
+
+    const wrappedRetryable = new Error("outer wrapper", {
+      cause: new Error("middle", { cause: new Error("Network connection lost") }),
+    })
+    expect(isRetryableD1Error(wrappedRetryable)).toBe(true)
+    expect(isD1OverloadError(wrappedRetryable)).toBe(false)
+
+    // Never match query SQL text inside DrizzleQueryError.message when wrapped in Error.cause
+    const queryTextOnly = new Error("wrapper", {
+      cause: new DrizzleQueryError(
+        "SELECT * FROM d1_db_is_overloaded WHERE note = 'D1 DB is overloaded'",
+        [],
+        new Error("SQLITE_CONSTRAINT_UNIQUE: duplicate"),
+      ),
+    })
+    expect(isD1OverloadError(queryTextOnly)).toBe(false)
+    expect(isRetryableD1Error(queryTextOnly)).toBe(false)
+
+    const cyclic = new Error("cyclic failure")
+    cyclic.cause = cyclic
+    expect(isD1OverloadError(cyclic)).toBe(false)
+    expect(isRetryableD1Error(cyclic)).toBe(false)
   })
 })
 
@@ -257,6 +325,19 @@ describe("readOrStale", () => {
     const err = await promise
     expect(err).toBeInstanceOf(Error)
     expect((err as Error).message).toContain("SQLITE_CONSTRAINT_UNIQUE")
+  })
+
+  it("fails closed to stale on D1 overload in a single attempt without retry amplification", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const fn = vi.fn().mockRejectedValue(makeD1Error("d1_overloaded"))
+    const result = await readOrStale(fn, { online: [] as string[] }, { route: "overload-test" })
+    expect(result).toEqual({ value: { online: [] }, stale: true })
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(warnSpy).toHaveBeenCalledWith(expect.objectContaining({
+      level: "warn",
+      msg: "d1_fail_closed",
+      route: "overload-test",
+    }))
   })
 })
 

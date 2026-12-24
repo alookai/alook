@@ -1,10 +1,13 @@
 import { DEV_WS_DO_URL } from "@alook/shared"
+import { createLogger } from "@alook/shared/logger"
 import { Hono } from "hono"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { maybeBuildAnalyticsUidSetCookie } from "../services/session-auth"
 import { parseDevWsPort } from "../services/ws-do-client"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
+
+const log = createLogger({ service: "api-ws-token" })
 
 const PRIVATE_NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, max-age=0",
@@ -21,6 +24,21 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
     }),
   )
   if (!authResponse.ok) {
+    if (authResponse.status >= 500) {
+      void authResponse.body?.cancel?.().catch(() => undefined)
+      log.warn("ws_token_session_upstream_5xx", { status: authResponse.status })
+      const retryAfter = authResponse.headers.get("Retry-After")?.trim() || "1"
+      return Response.json(
+        { error: "session validation failed" },
+        {
+          status: 503,
+          headers: {
+            ...PRIVATE_NO_STORE_HEADERS,
+            "Retry-After": retryAfter,
+          },
+        },
+      )
+    }
     const failed = new Response(authResponse.body, authResponse)
     failed.headers.set("Cache-Control", PRIVATE_NO_STORE_HEADERS["Cache-Control"])
     failed.headers.set("Vary", PRIVATE_NO_STORE_HEADERS.Vary)
