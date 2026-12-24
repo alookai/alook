@@ -5,45 +5,34 @@ import { communityKeys } from "@/lib/query-keys"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import {
   absorbPassiveUnreadBumpInMemory,
-  captureCommunityLiveSnapshotToken,
-  clearAttentionOptimistically,
   clearAttentionScopeOptimistically,
   ingestAttentionSnapshot,
   ingestMessages,
-  publishCommunityLiveSnapshot,
+  ingestReadStateSnapshot,
 } from "./sync"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
-import { retireCommunityNotificationScope } from "./sync-retire"
 
 describe("work_thread attention sync invariants", () => {
-  it("preserves needsInput work_thread scopes across readStates, mark-all-read optimistic clear, and scope retirement, and never swallows work_thread passive bumps", async () => {
+  it("strips work_thread scopes and orphan items on ingest without throwing on included.workThreads, preserves non-work attention, and purges warm-IDB work_thread rows", async () => {
     const { client, registry } = await createCommunityQueryOwner("viewer")
 
-    // Viewer already sent Prompt #1 (lastReadSeq = 1) on wt-wait
-    await publishCommunityLiveSnapshot(client, {
-      snapshot: {
-        kind: "read-state",
-        data: {
-          revision: 1,
-          readStates: [
-            {
-              channelId: "wt-wait",
-              lastReadMessageId: "m-u1",
-              lastReadAt: "2026-10-01T00:00:00.000Z",
-              lastReadSeq: 1,
-            },
-          ],
-        },
+    // Seed pre-existing warm-IDB work_thread row and verify read-state projection purges it cleanly.
+    await registry.collections.attentionScopes.utils.writeInsert([
+      {
+        scopeId: "wt-legacy",
+        channelId: "wt-legacy",
+        kind: "work_thread",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: true,
+        needsInput: true,
+        lastUnreadSeq: 2,
+        lastAttentionSeq: null,
+        attentionCount: 0,
       },
-      proof: {
-        kind: "read-state",
-        token: captureCommunityLiveSnapshotToken(client),
-        signal: undefined,
-        requestGeneration: 1,
-        currentRequestGeneration: 1,
-        targetRevision: 1,
-      },
-    })
+    ])
+    ingestReadStateSnapshot(registry, { revision: 1, readStates: [] })
+    expect(registry.collections.attentionScopes.get("wt-legacy")).toBeUndefined()
 
     const snapshot: AccountAttentionSnapshot = {
       scopes: [
@@ -72,14 +61,56 @@ describe("work_thread attention sync invariants", () => {
           lastAttentionSeq: null,
           attentionCount: 0,
         },
+        {
+          scopeId: "dm-1",
+          channelId: "dm-1",
+          serverId: null,
+          parentChannelId: null,
+          ordinaryUnread: true,
+          lastUnreadSeq: 5,
+          unreadCount: 1,
+          lastAttentionSeq: 5,
+          attentionCount: 1,
+        },
       ],
-      items: [],
+      items: [
+        {
+          id: "mention:wt-orphan",
+          kind: "mention",
+          sourceId: "wt-orphan",
+          scopeId: "wt-done",
+          messageId: "m-wt",
+          actorUserId: "peer-1",
+          createdAt: "2026-10-01T00:01:00.000Z",
+        },
+        {
+          id: "mention:dm-live",
+          kind: "mention",
+          sourceId: "dm-live",
+          scopeId: "dm-1",
+          messageId: "m-dm",
+          actorUserId: "peer-1",
+          createdAt: "2026-10-01T00:02:00.000Z",
+        },
+      ],
       limit: 100,
       truncated: false,
       included: {
         servers: [],
         channels: [],
-        dms: [],
+        dms: [
+          {
+            id: "dm-1",
+            userId: "peer-1",
+            name: "Peer",
+            discriminator: "0001",
+            avatar: "P",
+            avatarVersion: 0,
+            lastMessageAt: "2026-10-01T00:02:00.000Z",
+            lastUnreadSeq: 5,
+          },
+        ],
+        // Intentionally omit matching work_thread rows from resources.channels to verify no mismatch throw.
         workThreads: [
           {
             channelId: "wt-wait",
@@ -92,19 +123,10 @@ describe("work_thread attention sync invariants", () => {
             unreadCount: 0,
             pendingInput: null,
           },
-          {
-            channelId: "wt-done",
-            projectId: null,
-            machineId: "mach-1",
-            title: "Completed",
-            status: "idle",
-            lastMessageAt: "2026-10-01T00:01:00.000Z",
-            lastUnreadSeq: 3,
-            unreadCount: 1,
-            pendingInput: null,
-          },
         ],
-        profiles: [],
+        profiles: [
+          { userId: "peer-1", name: "Peer", discriminator: "0001", avatar: "P", avatarVersion: 0 },
+        ],
         messages: [],
       },
       resources: {
@@ -113,11 +135,11 @@ describe("work_thread attention sync invariants", () => {
         serverMemberships: [],
         channels: [
           {
-            id: "wt-wait",
-            type: "work_thread",
+            id: "dm-1",
+            type: "dm",
             serverId: null,
             categoryId: null,
-            name: "Waiting",
+            name: null,
             topic: "",
             parentChannelId: null,
             parentMessageId: null,
@@ -125,73 +147,31 @@ describe("work_thread attention sync invariants", () => {
             position: 0,
             archived: false,
             createdAt: "2026-10-01T00:00:00.000Z",
-            lastMessageAt: "2026-10-01T00:00:00.000Z",
-            messageCount: 1,
-          },
-          {
-            id: "wt-done",
-            type: "work_thread",
-            serverId: null,
-            categoryId: null,
-            name: "Completed",
-            topic: "",
-            parentChannelId: null,
-            parentMessageId: null,
-            creatorId: "viewer",
-            position: 0,
-            archived: false,
-            createdAt: "2026-10-01T00:00:00.000Z",
-            lastMessageAt: "2026-10-01T00:01:00.000Z",
-            messageCount: 3,
+            lastMessageAt: "2026-10-01T00:02:00.000Z",
+            messageCount: 5,
           },
         ],
         memberships: [
-          { channelId: "wt-wait", userId: "viewer", relation: "access", source: "explicit" },
-          { channelId: "wt-done", userId: "viewer", relation: "access", source: "explicit" },
+          { channelId: "dm-1", userId: "viewer", relation: "access", source: "explicit" },
         ],
-        profiles: [],
+        profiles: [
+          { id: "peer-1", name: "Peer", discriminator: "0001", avatar: "P", avatarVersion: 0 },
+        ],
         messages: [],
       },
     }
 
-    // 1. Ingesting snapshot preserves wt-wait even though readStates has lastReadSeq = 1 > lastUnreadSeq = 0
-    ingestAttentionSnapshot(registry, snapshot)
-    expect(registry.collections.attentionScopes.get("wt-wait")).toMatchObject({
-      scopeId: "wt-wait",
-      kind: "work_thread",
-      needsInput: true,
-      ordinaryUnread: false,
-      lastUnreadSeq: 0,
-    })
-    expect(registry.collections.attentionScopes.get("wt-done")).toMatchObject({
-      scopeId: "wt-done",
-      kind: "work_thread",
-      ordinaryUnread: true,
-      lastUnreadSeq: 3,
-    })
-
-    // 2. absorbPassiveUnreadBumpInMemory never swallows work_thread bumps so unreadCount / needsInput always refresh
-    expect(absorbPassiveUnreadBumpInMemory(client, "wt-done", undefined)).toBe(false)
-    expect(absorbPassiveUnreadBumpInMemory(client, "wt-wait", undefined)).toBe(false)
-
-    // 3. Optimistic Mark All Read clears wt-done while keeping wt-wait alive
-    clearAttentionOptimistically(registry)
+    expect(() => ingestAttentionSnapshot(registry, snapshot)).not.toThrow()
+    expect(registry.collections.attentionScopes.get("wt-wait")).toBeUndefined()
     expect(registry.collections.attentionScopes.get("wt-done")).toBeUndefined()
-    expect(registry.collections.attentionScopes.get("wt-wait")).toMatchObject({
-      scopeId: "wt-wait",
-      needsInput: true,
-      ordinaryUnread: false,
-      lastUnreadSeq: 0,
+    expect(registry.collections.attentionScopes.get("dm-1")).toMatchObject({
+      scopeId: "dm-1",
+      ordinaryUnread: true,
+      attentionCount: 1,
     })
-
-    // 4. Retiring notification scope preserves wt-wait because needsInput is true
-    retireCommunityNotificationScope(registry, "wt-wait")
-    expect(registry.collections.attentionScopes.get("wt-wait")).toMatchObject({
-      scopeId: "wt-wait",
-      needsInput: true,
-      ordinaryUnread: false,
-      lastUnreadSeq: 0,
-    })
+    expect(registry.collections.attentionItems.get("mention:wt-orphan")).toBeUndefined()
+    expect(registry.collections.attentionItems.get("mention:dm-live")).toBeDefined()
+    expect(absorbPassiveUnreadBumpInMemory(client, "wt-done", undefined)).toBe(false)
   })
 
   it("uses O(1) message lookups in clearAttentionScopeOptimistically and short-circuits when items are empty or readTarget.seq is present", async () => {

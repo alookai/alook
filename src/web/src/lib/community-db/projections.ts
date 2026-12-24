@@ -915,7 +915,7 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
 
 export function useAttentionScopes(): readonly AttentionScopeRow[] {
   const { data } = useCollectionQuery("attentionScopes")
-  return data ?? EMPTY_ATTENTION_SCOPES
+  return useMemo(() => (data?.length ? data.filter((row) => row.kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
 export function useServerAttentionScopes(serverId: string | null, enabled = true): readonly AttentionScopeRow[] {

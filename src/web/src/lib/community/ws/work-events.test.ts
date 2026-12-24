@@ -751,179 +751,37 @@ describe("work WS events (Route B)", () => {
     }
   })
 
-  it("lazily imports work-events in ws/registry.ts and drains queued work frames in strict FIFO order", async () => {
-    const order: string[] = []
-    let resolveWorkModule!: (mod: {
-      handleWorkStream: (event: { streamSeq: number }) => void
-      handleWorkThreadUpdated: (event: { channelId: string }) => void
-    }) => void
-    const deferredWorkModule = new Promise<{
-      handleWorkStream: (event: { streamSeq: number }) => void
-      handleWorkThreadUpdated: (event: { channelId: string }) => void
-    }>((resolve) => { resolveWorkModule = resolve })
-
+  it("treats community:work.stream and community:work_thread.updated in ws/registry.ts as silent no-ops without loading ./work-events", async () => {
+    const loadSpy = vi.fn(() => {
+      throw new Error("ws/registry must not load ./work-events")
+    })
     vi.resetModules()
-    vi.doMock("./work-events", () => deferredWorkModule)
+    vi.doMock("./work-events", loadSpy)
     mocks.useRealRegistry = true
     try {
       const { dispatchCommunityWsEvent } = await import("./registry")
       const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      const workStreamMod = await import("@/stores/community/work-stream")
+      workStreamMod.resetWorkStreamStore()
       const queryClient = new QueryClient()
-      const context = makeLazyWsContext(queryClient, createCommunityDbRegistry(queryClient, "u_lazy").runtime, "u_lazy")
+      const context = makeLazyWsContext(queryClient, createCommunityDbRegistry(queryClient, "u_noop").runtime, "u_noop")
 
-      const p1 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_lazy", turnId: "turn_lazy", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "A" } },
-        context,
-      )
-      const p2 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_lazy", turnId: "turn_lazy", streamSeq: 1, patch: { op: "text_delta", blockIndex: 0, text: "B" } },
-        context,
-      )
-      const p3 = dispatchCommunityWsEvent(
-        { type: "community:work_thread.updated", channelId: "ch_lazy", thread: makeThread({ channelId: "ch_lazy" }) },
-        context,
-      )
+      expect(
+        dispatchCommunityWsEvent(
+          { type: "community:work.stream", channelId: "ch_noop", turnId: "turn_noop", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "ignored" } },
+          context,
+        ),
+      ).toBeUndefined()
+      expect(
+        dispatchCommunityWsEvent(
+          { type: "community:work_thread.updated", channelId: "ch_noop", thread: makeThread({ channelId: "ch_noop" }) },
+          context,
+        ),
+      ).toBeUndefined()
 
-      expect(order).toEqual([])
-
-      resolveWorkModule({
-        handleWorkStream: (event) => { order.push(`stream:${event.streamSeq}`) },
-        handleWorkThreadUpdated: (event) => { order.push(`updated:${event.channelId}`) },
-      })
-
-      await Promise.all([p1, p2, p3])
-      expect(order).toEqual(["stream:0", "stream:1", "updated:ch_lazy"])
-
-      // Once loaded, subsequent work events dispatch synchronously
-      const syncResult = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_lazy", turnId: "turn_lazy", streamSeq: 2, patch: { op: "text_delta", blockIndex: 0, text: "C" } },
-        context,
-      )
-      expect(syncResult).toBeUndefined()
-      expect(order).toEqual(["stream:0", "stream:1", "updated:ch_lazy", "stream:2"])
-    } finally {
-      mocks.useRealRegistry = false
-      vi.doUnmock("./work-events")
-      vi.resetModules()
-    }
-  })
-
-  it("drops queued work WS frames on sign-out or runtime lifecycle generation bump mid-lazy-import", async () => {
-    let resolveWorkModule!: (mod: typeof import("./work-events")) => void
-    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => { resolveWorkModule = resolve })
-
-    vi.resetModules()
-    vi.doMock("./work-events", () => deferredWorkModule)
-    mocks.useRealRegistry = true
-    try {
-      const { dispatchCommunityWsEvent } = await import("./registry")
-      const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
-      const { retireCommunityAccount } = await import("@/lib/community/account-cache-lifecycle")
-      const workStreamMod = await import("@/stores/community/work-stream")
-      workStreamMod.resetWorkStreamStore()
-
-      const makeSession = (userId: string) => {
-        const qc = new QueryClient()
-        const reg = createCommunityDbRegistry(qc, userId)
-        return { qc, reg, ctx: makeLazyWsContext(qc, reg.runtime, userId) }
-      }
-      const a = makeSession("user_a")
-      const b = makeSession("user_b")
-      const c = makeSession("user_c")
-
-      const pA1 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_user_a", turnId: "turn_user_a", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Secret A" } },
-        a.ctx,
-      )
-      const pA2 = dispatchCommunityWsEvent(
-        { type: "community:work_thread.updated", channelId: "ch_user_a", thread: makeThread({ channelId: "ch_user_a", title: "Secret A Thread" }) },
-        a.ctx,
-      )
-      const pC1 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_user_c", turnId: "turn_user_c", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Stale Gen C" } },
-        c.ctx,
-      )
-      const pB1 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_user_b", turnId: "turn_user_b", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Active B" } },
-        b.ctx,
-      )
-
-      retireCommunityAccount(a.reg)
-      c.reg.runtime.lifecycle.setState((state) => ({ ...state, generation: state.generation + 1 }))
-
-      const actualWorkEvents = await vi.importActual<typeof import("./work-events")>("./work-events")
-      actualWorkEvents.ensureWorkLifecycleHooksRegistered()
-      resolveWorkModule(actualWorkEvents)
-
-      await Promise.all([pA1, pA2, pC1, pB1])
-
-      expect(workStreamMod.workStreamStore.state.get("ch_user_a")).toBeUndefined()
-      expect(a.qc.getQueryData(communityKeys.workThreads())).toBeUndefined()
-      expect(workStreamMod.workStreamStore.state.get("ch_user_c")).toBeUndefined()
-      expect(workStreamMod.workStreamStore.state.get("ch_user_b")?.blocks).toEqual([{ kind: "text", text: "Active B" }])
-    } finally {
-      mocks.useRealRegistry = false
-      vi.doUnmock("./work-events")
-      vi.resetModules()
-    }
-  })
-
-  it("buffers persisted turn and pruned channel hooks in arrival order while work-events is lazy-loading", async () => {
-    let resolveWorkModule!: (mod: typeof import("./work-events")) => void
-    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => { resolveWorkModule = resolve })
-
-    vi.resetModules()
-    vi.doMock("./work-events", () => deferredWorkModule)
-    mocks.useRealRegistry = true
-    try {
-      const { dispatchCommunityWsEvent } = await import("./registry")
-      const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
-      const hooksMod = await import("@/lib/community/work/work-lifecycle-hooks")
-      const workStreamMod = await import("@/stores/community/work-stream")
-      workStreamMod.resetWorkStreamStore()
-
-      const queryClient = createWorkClient([
-        makeThread({ channelId: "ch_persist", status: "running", activeTurnId: "turn_p1" }),
-        makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }),
-      ])
-      const reg = createCommunityDbRegistry(queryClient, "u_order")
-      const context = makeLazyWsContext(queryClient, reg.runtime, "u_order")
-
-      const p1 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_persist", turnId: "turn_p1", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "Before persist" } },
-        context,
-      )
-      hooksMod.runWorkMessagePersistedHooks(queryClient, {
-        channelId: "ch_persist",
-        clientNonce: "srv:work-turn:turn_p1",
-        createdAt: "2026-12-12T08:30:00.000Z",
-      })
-      const p2 = dispatchCommunityWsEvent(
-        { type: "community:work.stream", channelId: "ch_persist", turnId: "turn_p1", streamSeq: 1, patch: { op: "text_delta", blockIndex: 0, text: " Stale after persist" } },
-        context,
-      )
-      const p3 = dispatchCommunityWsEvent(
-        { type: "community:work_thread.updated", channelId: "ch_prune", thread: makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }) },
-        context,
-      )
-      hooksMod.runWorkPruneChannelHooks(queryClient, "ch_prune")
-
-      const actualWorkEvents = await vi.importActual<typeof import("./work-events")>("./work-events")
-      actualWorkEvents.ensureWorkLifecycleHooksRegistered()
-      resolveWorkModule(actualWorkEvents)
-
-      await Promise.all([p1, p2, p3])
-
-      expect(workStreamMod.workStreamStore.state.get("ch_persist")).toBeUndefined()
-      expect(workStreamMod.isWorkTurnFinalized("turn_p1")).toBe(true)
-      const listAfter = getWorkThreads(queryClient)
-      expect(listAfter?.threads.find((t) => t.channelId === "ch_persist")).toMatchObject({
-        status: "idle",
-        activeTurnId: null,
-        lastMessageAt: "2026-12-12T08:30:00.000Z",
-      })
-      expect(listAfter?.threads.find((t) => t.channelId === "ch_prune")).toBeUndefined()
-      expect(workStreamStore.state.get("ch_prune")).toBeUndefined()
+      expect(loadSpy).not.toHaveBeenCalled()
+      expect(workStreamMod.workStreamStore.state.get("ch_noop")).toBeUndefined()
+      expect(queryClient.getQueryData(communityKeys.workThreads())).toBeUndefined()
     } finally {
       mocks.useRealRegistry = false
       vi.doUnmock("./work-events")

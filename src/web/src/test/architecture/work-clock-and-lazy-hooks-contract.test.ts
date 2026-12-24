@@ -21,7 +21,6 @@ const EXPECTED_LAZY_WORK_HOOK_OWNERS = [
   { key: "work-events", file: "lib/community/ws/work-events.ts" },
   { key: "work-prefs", file: "hooks/community/use-work-threads-prefs.ts" },
   { key: "work-stream", file: "stores/community/work-stream.ts" },
-  { key: "ws-registry-pending", file: "lib/community/ws/registry.ts" },
 ] as const
 
 const OWNER_ID = "user-clock-skew-1"
@@ -242,41 +241,27 @@ describe("±10 minute client/server clock-skew behavioral contract", () => {
         expect(SERVER_T_NEXT > markAll!.seenAt.wt_already_read!).toBe(true)
       })
 
-      it("sync-attention mark-read, mark-all-read, and rollback never stamp browser-clock seenAt even when lastMessageAt is null", async () => {
+      it("sync-attention ignores work_thread scopes without writing browser-clock seenAt into storage", async () => {
         vi.resetModules()
         const storage = stubWindowStorage()
-        storage.setItem(STORAGE_KEY, JSON.stringify({
+        const initial = {
           seenAt: { wt_with_ts: SERVER_T_EARLIER, wt_null_ts: SERVER_T_EARLIER, wt_unrelated: SERVER_T_EARLIER },
           unread: { wt_with_ts: true, wt_null_ts: true },
-        }))
+        }
+        storage.setItem(STORAGE_KEY, JSON.stringify(initial))
         const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
         const { clearAttentionOptimistically, clearAttentionScopeOptimistically, ingestAttentionSnapshot, restoreAttentionOptimisticSnapshot } = await import("@/lib/community-db/sync-attention")
         const { registry } = await createCommunityQueryOwner(OWNER_ID)
 
         ingestAttentionSnapshot(registry, makeAttentionSnapshot("wt_with_ts", SERVER_T0, 3))
-        const singleWithTs = clearAttentionScopeOptimistically(registry, "wt_with_ts", 3)
-        expect(readStored(storage).seenAt.wt_with_ts).toBe(SERVER_T0)
-        expect(readStored(storage).unread.wt_with_ts).toBeUndefined()
-        expect(SERVER_T_NEXT > readStored(storage).seenAt.wt_with_ts!).toBe(true)
-
-        restoreAttentionOptimisticSnapshot(registry, singleWithTs)
-        expect(readStored(storage).seenAt.wt_with_ts).toBe(SERVER_T_EARLIER)
-        expect(readStored(storage).unread.wt_with_ts).toBe(true)
-
-        ingestAttentionSnapshot(registry, makeAttentionSnapshot("wt_null_ts", null, 4))
-        const singleNullTs = clearAttentionScopeOptimistically(registry, "wt_null_ts", 4)
-        expect(readStored(storage).seenAt.wt_null_ts).toBeUndefined()
-        expect(readStored(storage).unread.wt_null_ts).toBeUndefined()
-        expect(readStored(storage).seenAt.wt_unrelated).toBe(SERVER_T_EARLIER)
-
-        restoreAttentionOptimisticSnapshot(registry, singleNullTs)
-        expect(readStored(storage).seenAt.wt_null_ts).toBe(SERVER_T_EARLIER)
-        expect(readStored(storage).unread.wt_null_ts).toBe(true)
+        expect(registry.collections.attentionScopes.get("wt_with_ts")).toBeUndefined()
+        const single = clearAttentionScopeOptimistically(registry, "wt_with_ts", 3)
+        expect(readStored(storage)).toEqual(initial)
+        restoreAttentionOptimisticSnapshot(registry, single)
+        expect(readStored(storage)).toEqual(initial)
 
         clearAttentionOptimistically(registry)
-        expect(readStored(storage).seenAt.wt_null_ts).toBeUndefined()
-        expect(readStored(storage).unread.wt_null_ts).toBeUndefined()
-        expect(readStored(storage).seenAt.wt_unrelated).toBe(SERVER_T_EARLIER)
+        expect(readStored(storage)).toEqual(initial)
       })
 
       it("local-work-events preserves server updatedAt and lastMessageAt on work:waiting_input and work:turn_done", async () => {
@@ -411,16 +396,6 @@ describe("lazy-loaded work lifecycle hooks cold-start contract (vi.resetModules)
       expect(eventsMod.hasPersistedWorkTurnMessage(queryClient, "wt_ev_cold", "turn_ev_1")).toBe(true)
       hooks.runWorkPruneChannelHooks(queryClient, "wt_ev_cold")
       expect(queryClient.getQueryData<{ threads: WorkThreadSummary[] }>(communityKeys.workThreads())?.threads).toEqual([])
-      expect(() => hooks.runWorkAccountResetHooks(queryClient)).not.toThrow()
-    }
-
-    vi.resetModules()
-    {
-      const hooks = await import("@/lib/community/work/work-lifecycle-hooks")
-      await import("@/lib/community/ws/registry")
-      const queryClient = new QueryClient()
-      expect(() => hooks.runWorkPruneChannelHooks(queryClient, "wt_reg_cold")).not.toThrow()
-      expect(() => hooks.runWorkMessagePersistedHooks(queryClient, { channelId: "wt_reg_cold", clientNonce: "srv:work-turn:turn_reg_1", createdAt: SERVER_T0 })).not.toThrow()
       expect(() => hooks.runWorkAccountResetHooks(queryClient)).not.toThrow()
     }
   })

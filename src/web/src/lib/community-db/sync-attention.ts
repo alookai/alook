@@ -8,8 +8,6 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionItemRow, type AttentionScopeRow, type NotificationSettingRow, type ReadStateClockRow, type ReadStateRow } from "./schema"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
 import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
-import { getIncludedWorkThreads, replaceIncludedWorkThreads } from "./work-thread-attention"
-import { runWorkChannelsMarkedReadHooks } from "../community/work/work-lifecycle-hooks"
 import { readCommunityCollectionRow } from "./write"
 
 export function ingestReadStateSnapshot(
@@ -147,8 +145,6 @@ export function publishCommunityConversationReadState(
         replaceRows(registry, "readStateClock", [{ id: "account", revision }], () => true)
         void afterCanonicalWrites(registry, () => {
           projectConfirmedAttention(registry, changedReads)
-          const fullyReadIds = [...changedReads].filter((id) => !isChannelStillUnreadAfterRead(registry, id, readState.lastReadSeq))
-          if (fullyReadIds.length > 0) notifyWorkChannelsMarkedRead(registry, fullyReadIds)
           if (queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined) {
             queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), { revision })
           }
@@ -160,8 +156,6 @@ export function publishCommunityConversationReadState(
     upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
     void afterCanonicalWrites(registry, () => {
       projectConfirmedAttention(registry, changedReads)
-      const fullyReadIds = [...changedReads].filter((id) => !isChannelStillUnreadAfterRead(registry, id, readState.lastReadSeq))
-      if (fullyReadIds.length > 0) notifyWorkChannelsMarkedRead(registry, fullyReadIds)
     })
     return "published" as const
   })
@@ -253,7 +247,16 @@ function confirmedAttentionProjection(
   changedReads: ReadonlySet<string> = new Set(),
   floorOverrides?: ReadonlyMap<string, number>,
 ) {
-  const scopeById = new Map(scopes.map((scope) => [scope.scopeId, scope]))
+  const filteredWorkScopeIds = new Set<string>()
+  const activeScopes: AttentionScopeRow[] = []
+  for (const scope of scopes) {
+    if (scope.kind === "work_thread") {
+      filteredWorkScopeIds.add(scope.scopeId)
+      continue
+    }
+    activeScopes.push(scope)
+  }
+  const scopeById = new Map(activeScopes.map((scope) => [scope.scopeId, scope]))
   const readFloorOf = (channelId: string | undefined) => {
     if (!channelId) return undefined
     const override = floorOverrides?.get(channelId)
@@ -263,6 +266,7 @@ function confirmedAttentionProjection(
   const removedByScope = new Map<string, number>()
   const survivingByScope = new Map<string, number>()
   const nextItems = items.filter((item) => {
+    if (item.scopeId && filteredWorkScopeIds.has(item.scopeId) && !scopeById.has(item.scopeId)) return false
     if (item.kind === "friend_request" || item.kind === "question") return true
     const scope = item.scopeId ? scopeById.get(item.scopeId) : undefined
     const channelId = item.readTarget?.channelId ?? scope?.channelId
@@ -279,17 +283,16 @@ function confirmedAttentionProjection(
     }
     return !removed
   })
-  const nextScopes = scopes.flatMap((scope): AttentionScopeRow[] => {
+  const nextScopes = activeScopes.flatMap((scope): AttentionScopeRow[] => {
     const floor = readFloorOf(scope.channelId)
     if (floor === undefined) return [changedReads.has(scope.channelId) ? { ...scope, unreadCount: undefined } : scope]
     const ordinaryUnread = scope.ordinaryUnread && scope.lastUnreadSeq > floor
     const passiveUnread = Boolean(scope.passiveUnread) && scope.lastUnreadSeq > floor
-    const needsInput = Boolean(scope.needsInput)
     const remaining = scope.lastAttentionSeq != null && scope.lastAttentionSeq <= floor
       ? 0
       : Math.max(0, scope.attentionCount - (removedByScope.get(scope.scopeId) ?? 0))
     const attentionCount = Math.min(scope.attentionCount, Math.max(remaining, survivingByScope.get(scope.scopeId) ?? 0))
-    if (!ordinaryUnread && !passiveUnread && !needsInput && attentionCount === 0) return []
+    if (!ordinaryUnread && !passiveUnread && attentionCount === 0) return []
     const unreadCleared = !ordinaryUnread && !passiveUnread && scope.lastUnreadSeq <= floor
     return [{
       ...scope,
@@ -370,7 +373,6 @@ function attentionProjection(
     const floor = floors.get(scope.scopeId)
     const ordinaryUnread = scope.ordinaryUnread && (!floor || scope.lastUnreadSeq > floor.ordinary)
     const passiveUnread = Boolean(scope.passiveUnread) && (!floor || scope.lastUnreadSeq > floor.ordinary)
-    const needsInput = Boolean(scope.needsInput)
     const lastAttentionSeq = floor && (scope.lastAttentionSeq ?? -1) <= floor.mentions ? null : scope.lastAttentionSeq
     const cleared = floor?.mentions !== undefined && floor.mentions >= 0 ? floor.cleared : 0
     const remaining = lastAttentionSeq === null ? 0 : Math.max(
@@ -378,7 +380,7 @@ function attentionProjection(
       scope.attentionCount - cleared,
     )
     const attentionCount = Math.max(0, Math.min(scope.attentionCount, remaining) - (removedByScope.get(scope.scopeId) ?? 0))
-    if (!ordinaryUnread && !passiveUnread && !needsInput && attentionCount === 0) return []
+    if (!ordinaryUnread && !passiveUnread && attentionCount === 0) return []
     const unreadCleared = !ordinaryUnread && !passiveUnread && Boolean(floor && scope.lastUnreadSeq <= floor.ordinary)
     return [{
       ...scope,
@@ -605,10 +607,8 @@ export function ingestAttentionSnapshot(
   const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
   const profileIds = new Set(resources.profiles.map(profile => profile.id))
   const includedGroupDms = included.groupDms ?? []
-  const includedWorkThreads = included.workThreads ?? []
   if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !profileIds.has(dm.userId))
     || includedGroupDms.some(group => channels.get(group.id)?.type !== "group_dm" || group.memberPreviewIds.some(memberId => !profileIds.has(memberId)))
-    || includedWorkThreads.some(wt => channels.get(wt.channelId)?.type !== "work_thread")
     || included.channels.some(summary => {
       const channel = channels.get(summary.id)
       return !channel || channel.serverId !== summary.serverId || channel.type !== summary.type
@@ -622,14 +622,26 @@ export function ingestAttentionSnapshot(
     memberCount: group.memberCount,
     memberPreviewIds: group.memberPreviewIds,
   }] as const))
+  const filteredWorkScopeIds = new Set<string>()
+  const incomingScopes: AttentionScopeRow[] = []
+  for (const scope of snapshot.scopes) {
+    if (scope.kind === "work_thread") {
+      filteredWorkScopeIds.add(scope.scopeId)
+      continue
+    }
+    incomingScopes.push(scope)
+  }
+  const incomingScopeIds = new Set(incomingScopes.map((scope) => scope.scopeId))
+  const incomingItems = filteredWorkScopeIds.size === 0
+    ? snapshot.items
+    : snapshot.items.filter((item) => !(item.scopeId && filteredWorkScopeIds.has(item.scopeId) && !incomingScopeIds.has(item.scopeId)))
   notifyManager.batch(() => {
     const pending = collectionRows(registry, "friendships").filter((row) => row.kind === "incoming" && row.needsOwnerApproval == null)
     const blocked = new Set(collectionRows(registry, "friendships").filter((row) => row.kind === "blocked").map((row) => row.userId))
     ingestCommunityResources(registry, resources, { alreadyValidated: true })
     upsertRows(registry, "channelMemberships", included.dms.map(dm => canonicalChannelMembershipRow(dm.id, dm.userId, "access", { source: "added" })))
     patchRows(registry, "channels", row => ({ ...row, ...openerHints.get(row.id), ...groupHints.get(row.id) }), row => openerHints.has(row.id) || groupHints.has(row.id))
-    const confirmed = confirmedAttentionProjection(registry, snapshot.scopes, snapshot.items)
-    replaceIncludedWorkThreads(registry, includedWorkThreads)
+    const confirmed = confirmedAttentionProjection(registry, incomingScopes, incomingItems)
     replaceRows(registry, "attentionScopes", confirmed.scopes, () => true)
     replaceRows(registry, "attentionItems", confirmed.items.filter((row) => row.kind !== "friend_request" || !row.actorUserId || (!blocked.has(row.actorUserId) && !isProtectedFromQueryWrite(registry, "friendships", `user:${row.actorUserId}`))), () => true)
     const requests = collectionRows(registry, "attentionItems").filter((row) => row.kind === "friend_request" && row.actorUserId)
@@ -642,84 +654,14 @@ export function ingestAttentionSnapshot(
 
 export type AttentionScopeOptimisticSnapshot = AttentionIntent & { scopeId: string; targetSeq: number }
 
-function pickLatestIsoTimestamp(a?: string | null, b?: string | null): string | undefined {
-  if (a && b) return a > b ? a : b
-  return a || b || undefined
-}
-
-function isChannelStillUnreadAfterRead(registry: CommunityDbRegistry, channelId: string, readSeq: number): boolean {
-  return collectionRows(registry, "attentionScopes").some((scope) =>
-    scope.channelId === channelId
-    && (scope.ordinaryUnread || scope.passiveUnread || scope.attentionCount > 0 || scope.lastUnreadSeq > readSeq || (scope.lastAttentionSeq != null && scope.lastAttentionSeq > readSeq)),
-  )
-}
-
-function notifyWorkChannelsMarkedRead(
-  registry: CommunityDbRegistry,
-  channelIds: readonly string[] | "all",
-): (() => void) | undefined {
-  const includedWorkThreads = getIncludedWorkThreads(registry)
-  const timestamps = new Map<string, string>()
-  const recordTs = (channelId: string, ts?: string | null) => {
-    if (!ts) return
-    const existing = timestamps.get(channelId)
-    if (!existing || ts > existing) timestamps.set(channelId, ts)
-  }
-  if (channelIds === "all") {
-    const rebaselineIds = new Set<string>()
-    for (const [channelId, wt] of includedWorkThreads) {
-      const ts = pickLatestIsoTimestamp(
-        wt.lastMessageAt,
-        readCommunityCollectionRow(registry, "channels", channelId)?.lastMessageAt,
-      )
-      if (ts) recordTs(channelId, ts)
-      else rebaselineIds.add(channelId)
-    }
-    for (const scope of collectionRows(registry, "attentionScopes")) {
-      if (scope.kind === "work_thread") {
-        const ts = pickLatestIsoTimestamp(
-          includedWorkThreads.get(scope.channelId)?.lastMessageAt,
-          readCommunityCollectionRow(registry, "channels", scope.channelId)?.lastMessageAt,
-        )
-        if (ts) recordTs(scope.channelId, ts)
-        else rebaselineIds.add(scope.channelId)
-      }
-    }
-    for (const channel of collectionRows(registry, "channels")) {
-      if (channel.type === "work_thread") recordTs(channel.id, channel.lastMessageAt)
-    }
-    for (const channelId of timestamps.keys()) rebaselineIds.delete(channelId)
-    return runWorkChannelsMarkedReadHooks(
-      "all",
-      timestamps,
-      rebaselineIds.size > 0 ? rebaselineIds : undefined,
-    )
-  }
-  const scopes = collectionRows(registry, "attentionScopes")
-  const targets: string[] = []
-  for (const channelId of channelIds) {
-    const channel = readCommunityCollectionRow(registry, "channels", channelId)
-    const scope = scopes.find((row) => row.scopeId === channelId || row.channelId === channelId)
-    const isWorkThread = channel?.type === "work_thread" || scope?.kind === "work_thread" || includedWorkThreads.has(channelId)
-    const isKnownNonWork = (channel !== undefined && channel.type !== "work_thread") || (scope !== undefined && scope.kind !== "work_thread")
-    if (isKnownNonWork && !isWorkThread) continue
-    targets.push(channelId)
-    const ts = pickLatestIsoTimestamp(includedWorkThreads.get(channelId)?.lastMessageAt, channel?.lastMessageAt)
-    if (ts) timestamps.set(channelId, ts)
-  }
-  if (targets.length === 0) return undefined
-  return runWorkChannelsMarkedReadHooks(targets, timestamps)
-}
-
 export function clearAttentionOptimistically(registry: CommunityDbRegistry): AttentionIntent {
-  const onRollback = notifyWorkChannelsMarkedRead(registry, "all")
   const floors = new Map(collectionRows(registry, "attentionScopes").map((scope) => [scope.scopeId, {
     throughSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
     clearedCount: scope.attentionCount, domain: scope.serverId == null ? "dms" as const : "channels" as const,
     ordinary: true, mentions: true,
   }]))
   const items = collectionRows(registry, "attentionItems").filter((item) => item.kind !== "friend_request" && item.kind !== "question")
-  return beginAttentionIntent(registry, { floors, itemIds: new Set(items.map((item) => item.id)), itemDomains: new Map(items.map((item) => [item.id, "mentions" as const])), clearedAttentionCount: 0, onRollback })
+  return beginAttentionIntent(registry, { floors, itemIds: new Set(items.map((item) => item.id)), itemDomains: new Map(items.map((item) => [item.id, "mentions" as const])), clearedAttentionCount: 0 })
 }
 
 export function commitAttentionOptimisticSnapshot(registry: CommunityDbRegistry, snapshot: AttentionIntent) {
@@ -746,8 +688,6 @@ export function restoreAttentionOptimisticSnapshot(registry: CommunityDbRegistry
 
 export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry, scopeId: string, targetSeq: number): AttentionScopeOptimisticSnapshot {
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.scopeId === scopeId)
-  const latestSeq = Math.max(scope?.lastUnreadSeq ?? 0, scope?.lastAttentionSeq ?? 0)
-  const onRollback = targetSeq >= latestSeq ? notifyWorkChannelsMarkedRead(registry, [scopeId]) : undefined
   const items = collectionRows(registry, "attentionItems").filter((item) => item.scopeId === scopeId && item.kind !== "question")
   const itemIds = new Set<string>()
   const itemDomains = new Map<string, "mentions">()
@@ -768,7 +708,7 @@ export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry,
   }
   const clearedAttentionCount = Math.max(0, (scope?.attentionCount ?? 0) - surviving)
   return beginAttentionIntent(registry, {
-    scopeId, targetSeq, clearedAttentionCount, onRollback,
+    scopeId, targetSeq, clearedAttentionCount,
     floors: new Map([[scopeId, { throughSeq: targetSeq, clearedCount: clearedAttentionCount, domain: scope?.serverId == null ? "dms" : "channels", ordinary: true, mentions: true }]]),
     itemIds, itemDomains,
   }) as AttentionScopeOptimisticSnapshot

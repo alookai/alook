@@ -8,7 +8,6 @@ import { emitPageStateUpdated } from "@/lib/community/media/open-artifact"
 
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { discoverDocumentUpdate, isChunkLoadError } from "@/lib/business-schema-lifecycle"
 
 import type { CommunityWsEvent } from "@alook/shared"
 import type { CommunityWsReconcilePolicy } from "@/lib/community/ws/ws-connection-types"
@@ -65,189 +64,19 @@ import {
   handlePresenceUpdate,
   handleRuntimeModels,
 } from "@/lib/community/ws/presence-machine-events"
-import type { QueryClient } from "@tanstack/react-query"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
-import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { withCommunityCollectionWrites } from "@/lib/community-db/write"
-import {
-  registerWorkLifecycleHooks,
-  runWorkMessagePersistedHooks,
-  runWorkPruneChannelHooks,
-  type WorkPersistedMessagePayload,
-} from "@/lib/community/work/work-lifecycle-hooks"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 
 type CommunityEventType = CommunityWsEvent["type"]
 type CommunityEventFor<T extends CommunityEventType> = Extract<CommunityWsEvent, { type: T }>
-type WorkWsEvent = CommunityEventFor<"community:work.stream"> | CommunityEventFor<"community:work_thread.updated">
-type LazyWorkEventsModule = {
-  handleWorkStream: (event: CommunityEventFor<"community:work.stream">, context: CommunityWsHandlerContext) => void
-  handleWorkThreadUpdated: (event: CommunityEventFor<"community:work_thread.updated">, context: CommunityWsHandlerContext) => void
-}
-type PendingLifecycleGuard =
-  | { kind: "runtime"; registry: CommunityDbRegistry; generation: number }
-  | { kind: "unmanaged" }
-type PendingWorkQueueItem =
-  | {
-      kind: "ws-event"
-      queryClient: QueryClient
-      lifecycleGuard: PendingLifecycleGuard
-      event: WorkWsEvent
-      context: CommunityWsHandlerContext
-    }
-  | {
-      kind: "message-persisted"
-      queryClient: QueryClient
-      lifecycleGuard: PendingLifecycleGuard
-      payload: WorkPersistedMessagePayload
-    }
-  | {
-      kind: "prune-channel"
-      queryClient: QueryClient
-      lifecycleGuard: PendingLifecycleGuard
-      channelId: string
-    }
 
-const MAX_PENDING_WORK_EVENTS = 512
-
-let loadedWorkEvents: LazyWorkEventsModule | null = null
-let workEventsLoadPromise: Promise<void> | null = null
-let isDrainingPendingWorkEvents = false
-const pendingWorkEvents: PendingWorkQueueItem[] = []
-
-function capturePendingLifecycleGuard(queryClient: QueryClient): PendingLifecycleGuard | null {
-  const registry = getCommunityDbRegistry(queryClient)
-  if (!registry) return { kind: "unmanaged" }
-  const lifecycle = registry.runtime.lifecycle.get()
-  if (!lifecycle.active) return null
-  return { kind: "runtime", registry, generation: lifecycle.generation }
-}
-
-function isPendingLifecycleCurrent(queryClient: QueryClient, guard: PendingLifecycleGuard): boolean {
-  if (guard.kind === "unmanaged") return true
-  const currentRegistry = getCommunityDbRegistry(queryClient)
-  if (currentRegistry !== guard.registry) return false
-  const lifecycle = guard.registry.runtime.lifecycle.get()
-  return lifecycle.active && lifecycle.generation === guard.generation
-}
-
-function enqueuePendingWorkItem(item: PendingWorkQueueItem): void {
-  if (pendingWorkEvents.length >= MAX_PENDING_WORK_EVENTS) {
-    pendingWorkEvents.shift()
-  }
-  pendingWorkEvents.push(item)
-}
-
-function clearPendingWorkEvents(queryClient: QueryClient | null): void {
-  if (!queryClient) {
-    pendingWorkEvents.length = 0
-    return
-  }
-  let writeIndex = 0
-  for (let i = 0; i < pendingWorkEvents.length; i += 1) {
-    const item = pendingWorkEvents[i]!
-    if (item.queryClient !== queryClient) {
-      pendingWorkEvents[writeIndex] = item
-      writeIndex += 1
-    }
-  }
-  pendingWorkEvents.length = writeIndex
-}
-
-registerWorkLifecycleHooks("ws-registry-pending", {
-  onResetAccount: (queryClient) => {
-    clearPendingWorkEvents(queryClient)
-  },
-  onPruneChannel: (queryClient, channelId) => {
-    if (isDrainingPendingWorkEvents || loadedWorkEvents || !workEventsLoadPromise) return
-    const lifecycleGuard = capturePendingLifecycleGuard(queryClient)
-    if (!lifecycleGuard) return
-    enqueuePendingWorkItem({
-      kind: "prune-channel",
-      queryClient,
-      lifecycleGuard,
-      channelId,
-    })
-  },
-  onMessagePersisted: (queryClient, payload) => {
-    if (isDrainingPendingWorkEvents || loadedWorkEvents || !workEventsLoadPromise) return
-    const lifecycleGuard = capturePendingLifecycleGuard(queryClient)
-    if (!lifecycleGuard) return
-    enqueuePendingWorkItem({
-      kind: "message-persisted",
-      queryClient,
-      lifecycleGuard,
-      payload,
-    })
-  },
-})
-
-function dispatchWorkEventWithModule(
-  mod: LazyWorkEventsModule,
-  event: WorkWsEvent,
-  context: CommunityWsHandlerContext,
-): void {
-  if (event.type === "community:work.stream") {
-    mod.handleWorkStream(event, context)
-  } else {
-    mod.handleWorkThreadUpdated(event, context)
-  }
-}
-
-function dispatchLazyWorkEvent(
-  event: WorkWsEvent,
-  context: CommunityWsHandlerContext,
-): void | Promise<void> {
-  const lifecycleGuard = capturePendingLifecycleGuard(context.queryClient)
-  if (!lifecycleGuard) return
-  if (loadedWorkEvents && pendingWorkEvents.length === 0 && !isDrainingPendingWorkEvents) {
-    dispatchWorkEventWithModule(loadedWorkEvents, event, context)
-    return
-  }
-  enqueuePendingWorkItem({
-    kind: "ws-event",
-    queryClient: context.queryClient,
-    lifecycleGuard,
-    event,
-    context,
-  })
-  if (!workEventsLoadPromise) {
-    workEventsLoadPromise = import("./work-events")
-      .then((mod) => {
-        loadedWorkEvents = mod
-        isDrainingPendingWorkEvents = true
-        try {
-          while (pendingWorkEvents.length > 0) {
-            const queued = pendingWorkEvents.splice(0, pendingWorkEvents.length)
-            for (const item of queued) {
-              if (!isPendingLifecycleCurrent(item.queryClient, item.lifecycleGuard)) continue
-              if (item.kind === "ws-event") {
-                dispatchWorkEventWithModule(mod, item.event, item.context)
-              } else if (item.kind === "message-persisted") {
-                runWorkMessagePersistedHooks(item.queryClient, item.payload)
-              } else {
-                runWorkPruneChannelHooks(item.queryClient, item.channelId)
-              }
-            }
-          }
-        } finally {
-          isDrainingPendingWorkEvents = false
-        }
-      })
-      .catch((error: unknown) => {
-        pendingWorkEvents.length = 0
-        if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true, force: true })
-      })
-      .finally(() => {
-        workEventsLoadPromise = null
-      })
-  }
-  return workEventsLoadPromise
-}
+function ignoreWorkWsEvent(): void {}
 
 type RegistryEntry<T extends CommunityEventType> = {
   handler?: (event: CommunityEventFor<T>, context: CommunityWsHandlerContext) => void | Promise<void>
-  reconnectPolicies: readonly [CommunityWsReconcilePolicy, ...CommunityWsReconcilePolicy[]]
+  reconnectPolicies: readonly CommunityWsReconcilePolicy[]
 }
 type CommunityWsRegistry = { [T in CommunityEventType]: RegistryEntry<T> }
 
@@ -312,8 +141,8 @@ export const communityWsRegistry = {
   "community:bot.runtime_snapshot": { handler: handleBotRuntimeSnapshot, reconnectPolicies: ["status-overlay"] },
   "community:bot.runtime_update": { handler: handleBotRuntimeUpdate, reconnectPolicies: ["status-overlay"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
-  "community:work.stream": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
-  "community:work_thread.updated": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
+  "community:work.stream": { handler: ignoreWorkWsEvent, reconnectPolicies: [] },
+  "community:work_thread.updated": { handler: ignoreWorkWsEvent, reconnectPolicies: [] },
   "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
   "community:page.state_updated": { handler: (event) => { emitPageStateUpdated(event) }, reconnectPolicies: ["ephemeral-typing"] },
 } satisfies CommunityWsRegistry

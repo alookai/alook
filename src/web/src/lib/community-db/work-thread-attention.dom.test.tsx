@@ -4,11 +4,9 @@ import type { AccountAttentionSnapshot } from "@alook/shared"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityDbProvider, useDmAttentionScopes } from "./projections"
-import { ingestAttentionSnapshot, retireCommunityChannelReading } from "./sync"
+import { ingestAttentionSnapshot } from "./sync"
 import {
-  getIncludedWorkThreads,
-  projectWorkThreadAttention,
-  useIncludedWorkThreads,
+  removeIncludedWorkThreads,
   useWorkThreadAttentionScopes,
   useWorkbenchRailBadge,
 } from "./work-thread-attention"
@@ -179,17 +177,10 @@ function buildSnapshot(): AccountAttentionSnapshot {
   }
 }
 
-describe("work-thread-attention projection", () => {
-  it("separates needsInput and completed scopes and keeps useDmAttentionScopes strictly DM-only", async () => {
+describe("work-thread-attention no-op shim", () => {
+  it("returns empty scopes and zero rail badge even when work_thread scopes arrive while keeping DM attention intact", async () => {
     const { registry } = await createCommunityQueryOwner("viewer")
     const snapshot = buildSnapshot()
-
-    const pure = projectWorkThreadAttention(snapshot.scopes)
-    expect(pure.needsInput.map((s) => s.channelId)).toEqual(["wt-wait"])
-    expect(pure.completed.map((s) => s.channelId)).toEqual(["wt-done"])
-    expect(pure.needsInputCount).toBe(1)
-    expect(pure.completedUnreadCount).toBe(1)
-    expect(pure.unreadCount).toBe(2)
 
     const wrapper = ({ children }: { children: React.ReactNode }) =>
       createElement(CommunityDbProvider, { registry }, children)
@@ -198,7 +189,6 @@ describe("work-thread-attention projection", () => {
       () => ({
         dmScopes: useDmAttentionScopes(),
         workScopes: useWorkThreadAttentionScopes(),
-        included: useIncludedWorkThreads(),
         badge: useWorkbenchRailBadge(),
       }),
       { wrapper },
@@ -209,27 +199,16 @@ describe("work-thread-attention projection", () => {
     })
 
     await waitFor(() => {
-      expect(result.current.workScopes).toHaveLength(2)
+      expect(result.current.dmScopes.map((s) => s.channelId)).toEqual(["dm-1"])
     })
 
-    expect(result.current.dmScopes.map((s) => s.channelId)).toEqual(["dm-1"])
+    expect(result.current.workScopes).toEqual([])
     expect(result.current.badge).toEqual({
-      unreadCount: 2,
-      needsInputCount: 1,
-      completedUnreadCount: 1,
-      hasAttention: true,
+      unreadCount: 0,
+      needsInputCount: 0,
+      completedUnreadCount: 0,
+      hasAttention: false,
     })
-    expect(result.current.included.get("wt-wait")?.title).toBe("Waiting thread")
-    expect(result.current.included.get("wt-done")?.status).toBe("idle")
-
-    act(() => {
-      retireCommunityChannelReading(registry, "wt-done", { reason: "resource-deleted", serverId: null })
-    })
-
-    await waitFor(() => {
-      expect(result.current.badge.unreadCount).toBe(1)
-    })
-    expect(getIncludedWorkThreads(registry).has("wt-done")).toBe(false)
-    expect(getIncludedWorkThreads(registry).has("wt-wait")).toBe(true)
+    expect(() => removeIncludedWorkThreads(registry, new Set(["wt-done"]))).not.toThrow()
   })
 })

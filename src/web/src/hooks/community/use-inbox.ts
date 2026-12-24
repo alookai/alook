@@ -44,7 +44,6 @@ captureCommunityLiveSnapshotToken,
 publishCommunityResourceBundle,
 } from "@/lib/community-db/sync"
 import { useAccountAttentionProjection } from "./use-account-attention"
-import { useIncludedWorkThreads } from "@/lib/community-db/work-thread-attention"
 
 class StaleReadError extends Error {
   constructor() {
@@ -59,6 +58,7 @@ function throwIfStale<T extends { stale?: boolean }>(value: T): T {
 }
 
 const EMPTY_MARKED: readonly Marked[] = Object.freeze([])
+const EMPTY_WORK_THREADS = Object.freeze([]) as unknown as UnreadWorkThread[]
 
 
 /**
@@ -74,6 +74,7 @@ export function useInboxAttention() {
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
     for (const scope of query.scopes) {
+      if (scope.kind === "work_thread") continue
       ids.add(scope.channelId)
       if (scope.parentChannelId) ids.add(scope.parentChannelId)
     }
@@ -96,34 +97,15 @@ export function useInboxAttention() {
   const profilesById = useCanonicalIdentitiesByUserId(friendRequestActorIds, friendRequestActorIds.length > 0)
   const serversById = useCanonicalServersById()
   const dmProjection = useDmProjection({ includePresence: false })
-  const includedWorkThreads = useIncludedWorkThreads()
 
   const projected = useMemo(() => {
     const scopesById = new Map(query.scopes.map((scope) => [scope.scopeId, scope]))
     const dmById = new Map((dmProjection ?? []).map((dm) => [dm.id, dm]))
     const grouped = new Map<string, Map<string, UnreadChannel>>()
     const dms: UnreadDm[] = []
-    const workThreads: UnreadWorkThread[] = []
 
     for (const scope of query.scopes) {
-      if (scope.kind === "work_thread") {
-        const needsInput = Boolean(scope.needsInput)
-        const hasUnread = scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0
-        if (!needsInput && !hasUnread) continue
-        const meta = includedWorkThreads.get(scope.channelId)
-        const channel = channelsById.get(scope.channelId)
-        workThreads.push({
-          channelId: scope.channelId,
-          title: meta?.title || channel?.name || "New thread",
-          status: meta?.status ?? (needsInput ? "waiting_input" : "idle"),
-          needsInput,
-          lastMessageAt: meta?.lastMessageAt ?? channel?.lastMessageAt ?? "",
-          lastUnreadSeq: Math.max(scope.lastUnreadSeq, meta?.lastUnreadSeq ?? 0),
-          unreadCount: scope.unreadCount ?? meta?.unreadCount,
-          pendingInput: meta?.pendingInput ?? null,
-        })
-        continue
-      }
+      if (scope.kind === "work_thread") continue
       if (!scope.ordinaryUnread && scope.attentionCount <= 0) continue
       const channel = channelsById.get(scope.channelId)
       if (!scope.serverId) {
@@ -265,10 +247,6 @@ export function useInboxAttention() {
       return [{ serverId, serverName: server.name, serverIcon: server.icon, channels }]
     })
     dms.sort((left, right) => right.lastMessageAt.localeCompare(left.lastMessageAt))
-    workThreads.sort((left, right) => {
-      if (left.needsInput !== right.needsInput) return left.needsInput ? -1 : 1
-      return right.lastMessageAt.localeCompare(left.lastMessageAt) || left.channelId.localeCompare(right.channelId)
-    })
 
     const friendRequests: InboxFriendRequest[] = query.items.flatMap((item) => {
       if (item.kind !== "friend_request" || !item.actorUserId) return []
@@ -338,18 +316,26 @@ export function useInboxAttention() {
       }
     }
     for (const dm of dms) conversations.add(dm.channelId)
-    for (const workThread of workThreads) conversations.add(workThread.channelId)
     for (const mention of mentions) conversations.add(mention.channelId ?? mention.id)
     for (const todo of todos) conversations.add(todo.channelId)
     const exactAttentionCount = conversations.size + friendRequests.length
-    const needsInputWorkThreadCount = workThreads.reduce((count, wt) => count + (wt.needsInput ? 1 : 0), 0)
-    const hasMarkableUnread = servers.length > 0 || dms.length > 0 || workThreads.some((wt) => !wt.needsInput || wt.lastUnreadSeq > 0)
+    const needsInputWorkThreadCount = 0
+    const hasMarkableUnread = servers.length > 0 || dms.length > 0
 
-    return { servers, dms, workThreads, needsInputWorkThreadCount, hasMarkableUnread, mentions, todos, friendRequests, exactAttentionCount }
+    return {
+      servers,
+      dms,
+      workThreads: EMPTY_WORK_THREADS,
+      needsInputWorkThreadCount,
+      hasMarkableUnread,
+      mentions,
+      todos,
+      friendRequests,
+      exactAttentionCount,
+    }
   }, [
     channelsById,
     dmProjection,
-    includedWorkThreads,
     messagesById,
     profilesById,
     query.items,
@@ -358,7 +344,7 @@ export function useInboxAttention() {
     viewerId,
   ])
 
-  const hasProjectedUnread = projected.servers.length > 0 || projected.dms.length > 0 || projected.workThreads.length > 0
+  const hasProjectedUnread = projected.servers.length > 0 || projected.dms.length > 0
   const hasProjectedMention = projected.mentions.length > 0
   const hasOutstandingFriendRequest = projected.friendRequests.length > 0
   const isDisplayReady = query.data !== undefined || hasRestoredReadState || hasProjectedUnread || hasProjectedMention || hasOutstandingFriendRequest
