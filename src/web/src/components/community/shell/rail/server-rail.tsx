@@ -17,7 +17,7 @@ import {
   type Ref,
 } from "react"
 import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
-import { Download, Plus, Pointer, RefreshCw, Search } from "@/components/icons/lucide";
+import { Download, Plus, RefreshCw, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { RailIcon } from "./rail-icon"
@@ -34,7 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { NumberTicker } from "@/components/ui/number-ticker"
 import { CommunityNavigationLink } from "../community-navigation-link"
-import { serverRootHref, workThreadsHref } from "@/lib/community/navigation/community-route"
+import { serverRootHref } from "@/lib/community/navigation/community-route"
 import { SortableServer } from "./sortable-server"
 import { RailFolder } from "./rail-folder"
 import { RailMegaFolderChildren } from "./rail-mega-folder-children"
@@ -84,7 +84,6 @@ function preloadMeRoutesBundle(): void {
 
 function ServerRailFrame({
   home,
-  threads,
   items,
   add,
   footer,
@@ -101,7 +100,6 @@ function ServerRailFrame({
   children,
 }: {
   home: ReactNode
-  threads?: ReactNode
   items: ReactNode
   add?: ReactNode
   footer?: ReactNode
@@ -143,7 +141,6 @@ function ServerRailFrame({
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
         {home}
-        {threads}
         {items && <Separator className="my-1 bg-border/50 data-horizontal:w-6" />}
       </div>
 
@@ -203,7 +200,6 @@ function ServerRailContent({
   homeHref = "/c/me",
   homeUnread = false,
   homeUnreadCount = 0,
-  threadsHref = workThreadsHref(),
   serverHrefs = {},
   folders,
   topOrder,
@@ -213,13 +209,10 @@ function ServerRailContent({
   retryingServers = false,
   onRetryServers,
   view,
-  workbenchUnreadCount = 0,
-  workbenchNeedsInputCount = 0,
   bottomInset,
   footer,
   renderLowerSection,
   onHome,
-  onThreads,
   onServer,
   onServerNavigate,
   onCreateServer,
@@ -232,7 +225,6 @@ function ServerRailContent({
   homeHref?: string
   homeUnread?: boolean
   homeUnreadCount?: number
-  threadsHref?: string
   serverHrefs?: Readonly<Record<string, string>>
   folders: CommunityFolder[]
   topOrder?: ServerRailEntry[]
@@ -242,13 +234,10 @@ function ServerRailContent({
   retryingServers?: boolean
   onRetryServers?: () => void
   view: View
-  workbenchUnreadCount?: number
-  workbenchNeedsInputCount?: number
   bottomInset?: number
   footer?: ReactNode
   renderLowerSection?: (content: ReactNode) => ReactNode
   onHome: () => void
-  onThreads?: () => void
   onServer?: () => void
   onServerNavigate?: (id: string) => void
   onCreateServer?: (name: string, icon?: File) => void
@@ -502,8 +491,7 @@ function ServerRailContent({
     .filter((server): server is NavigationServer => !!server)
 
   const isHomeActive = view === "dm"
-  const isThreadsActive = view === "threads"
-  const isServerView = view !== "dm" && view !== "threads"
+  const isServerView = view !== "dm"
   const rootEndActive = preview?.operation === "append" && preview.target.kind === "root"
   const activeEndDropFolderId = preview?.operation === "append" && preview.target.kind === "folder-content"
     ? preview.target.id
@@ -543,7 +531,7 @@ function ServerRailContent({
     accountKey,
   })
   const animateRailDisplacement = folderMotionActive && dragSource === null
-  const activeTabKey = isHomeActive ? "home" : isThreadsActive ? "threads" : activeId
+  const activeTabKey = isHomeActive ? "home" : activeId
   const activeTabLayoutKey = `${expanded.join(",")}:${servers.length}:${folders.length}:${activeEntityOffset}`
   const activeTab = useServerRailActiveTab({
     navRef,
@@ -611,74 +599,6 @@ function ServerRailContent({
       <TooltipContent side="right" sideOffset={8}>{homeTooltipLabel}</TooltipContent>
     </Tooltip>
   )
-  const workbenchNeedsInput = Math.max(0, workbenchNeedsInputCount)
-  const workbenchBadgeCount = Math.max(Math.max(0, workbenchUnreadCount), workbenchNeedsInput)
-  const workbenchCompletedUnread = Math.max(0, workbenchBadgeCount - workbenchNeedsInput)
-  const hasWorkbenchAttention = workbenchBadgeCount > 0
-  const workbenchLabel = workbenchNeedsInput > 0 && workbenchCompletedUnread > 0
-    ? `Workbench · ${workbenchNeedsInput} needs input, ${workbenchCompletedUnread} unread`
-    : workbenchNeedsInput > 0
-      ? `Workbench · ${workbenchNeedsInput} needs input`
-      : workbenchBadgeCount > 0
-        ? `Workbench · ${workbenchBadgeCount} unread`
-        : "Workbench"
-  const threads = onThreads ? (
-    <Tooltip>
-      <TooltipTrigger render={<div data-rail-active-tab-target={isThreadsActive ? "threads" : undefined} className="group relative flex w-full justify-center" />}>
-        <RailIndicator
-          active={isThreadsActive}
-          unread={hasWorkbenchAttention}
-          testId={tid.serverRailThreadsIndicator}
-        />
-        <div data-rail-active-tab-box="" className="relative size-10">
-          <CommunityNavigationLink
-            href={threadsHref}
-            active={isThreadsActive}
-            data-slot="community-server-rail-threads"
-            data-active={isThreadsActive ? "true" : undefined}
-            onPointerEnter={preloadMeRoutesBundle}
-            onFocus={preloadMeRoutesBundle}
-            onActivate={onThreads}
-            navigationDisabled={dragSource !== null}
-            aria-label={workbenchLabel}
-            data-testid={tid.serverRailThreads}
-            className={[
-              "grid size-10 shrink-0 place-items-center rounded-[12px] border transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              isThreadsActive
-                ? "border-border/60 bg-accent/80 text-primary shadow-inner"
-                : "border-border/75 bg-card/85 text-muted-foreground shadow-xs hover:bg-accent hover:text-foreground",
-            ].join(" ")}
-          >
-            <Pointer
-              className="size-5"
-              fill={isThreadsActive ? "currentColor" : "none"}
-              strokeWidth={isThreadsActive ? 1.5 : 2}
-              data-filled={isThreadsActive ? "true" : undefined}
-            />
-          </CommunityNavigationLink>
-          {workbenchNeedsInput > 0 && (
-            <span
-              data-testid={tid.serverRailThreadsNeedsInput}
-              data-slot="community-server-rail-threads-needs-input"
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-0.5 -right-0.5 z-2 size-2.5 rounded-full bg-warning ring-2 ring-(--app-frame)"
-            />
-          )}
-          {workbenchBadgeCount > 0 && (
-            <span
-              data-testid={tid.serverRailThreadsBadge}
-              data-slot="community-server-rail-threads-badge"
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-bold leading-none tabular-nums text-primary-foreground ring-2 ring-(--app-frame)"
-            >
-              {workbenchBadgeCount > 99 ? "99+" : <NumberTicker value={workbenchBadgeCount} />}
-            </span>
-          )}
-        </div>
-      </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>{workbenchLabel}</TooltipContent>
-    </Tooltip>
-  ) : null
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0
   const serverItem = (server: NavigationServer, inFolder = false, dndEnabled = true) => {
     const role = server.role ?? (server.isOwner ? "owner" : undefined)
@@ -873,7 +793,6 @@ function ServerRailContent({
     <ServerRailFrame
       ariaLabel="Server navigation"
       home={home}
-      threads={threads}
       items={items}
       footer={serverListPending ? undefined : footer}
       renderLowerSection={serverListPending ? undefined : renderLowerSection}

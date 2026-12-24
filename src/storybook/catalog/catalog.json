@@ -4284,10 +4284,6 @@
         {
           "story": "web-business-shell-details--inbox-unreads-desktop",
           "region": "Inert zero-TipTap static composer shell on non-active Inbox deck cards matching the live InboxReplyComposer and InboxInlineReply footers."
-        },
-        {
-          "story": "web-business-shell-details--workbench-unreads-desktop",
-          "region": "Inert zero-TipTap static composer shell on non-active Workbench and DM Inbox deck cards."
         }
       ],
       "reason": "Rendered inside InboxPopover deck cards for non-active and preview-only cards so swiping never flashes a blank gray placeholder bar."
@@ -5838,14 +5834,9 @@
         "WorkbenchMentionBotTile",
         "WorkbenchProjectTile"
       ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--workbench-help-dialog",
-          "region": "How Workbench works dialog with 3 animated pure-GPU explainer slides"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/pages/alook-doc-editor.tsx",
@@ -13008,18 +12999,6 @@
       "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
     },
     {
-      "id": "web-business-concept-explainer-gallery--workbench-tiles-grid",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Workbench Tiles Grid",
-      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
-    },
-    {
-      "id": "web-business-concept-explainer-gallery--workbench-help-dialog",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Workbench Help Dialog",
-      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
-    },
-    {
       "id": "web-business-conversation-headers--desktop-default",
       "title": "Web/Business/Conversation Headers",
       "name": "Desktop Default",
@@ -14613,18 +14592,6 @@
       "id": "web-business-shell-details--inbox-bot-dm-memory-update-dark",
       "title": "Web/Business/Shell details",
       "name": "Inbox Bot Dm Memory Update Dark",
-      "source": "src/storybook/stories/business/shell-details.stories.tsx"
-    },
-    {
-      "id": "web-business-shell-details--workbench-unreads-desktop",
-      "title": "Web/Business/Shell details",
-      "name": "Workbench Unreads Desktop",
-      "source": "src/storybook/stories/business/shell-details.stories.tsx"
-    },
-    {
-      "id": "web-business-shell-details--workbench-unreads-mobile",
-      "title": "Web/Business/Shell details",
-      "name": "Workbench Unreads Mobile",
       "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {

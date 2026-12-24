@@ -135,7 +135,6 @@ export function EmptyAccountOnboardingShell({
                     view="dm"
                     bottomInset={clearancePx}
                     onHome={fn()}
-                    onThreads={fn()}
                     onServer={fn()}
                     onServerNavigate={fn()}
                   />

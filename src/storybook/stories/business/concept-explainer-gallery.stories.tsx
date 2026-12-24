@@ -11,15 +11,11 @@ import {
   MACHINE_HELP_SLIDES,
   MachineHelpGallery,
 } from "../../../web/src/components/community/onboarding-tiles/machine-help-gallery"
-import {
-  WORKBENCH_HELP_SLIDES,
-  WorkbenchHelpGallery,
-} from "../../../web/src/components/community/onboarding-tiles/workbench-help-gallery"
 import type { HelpGallerySlide } from "../../../web/src/components/community/onboarding-tiles/help-gallery-dialog"
 import styles from "../../../web/src/components/community/onboarding-tiles/onboarding-tiles.module.css"
 import { cn } from "../../../web/src/lib/utils"
 
-type GalleryKind = "machines" | "bots" | "workbench"
+type GalleryKind = "machines" | "bots"
 
 const GALLERY_META: Record<
   GalleryKind,
@@ -44,13 +40,6 @@ const GALLERY_META: Record<
     helpLabel: "How bots work",
     ctaLabel: "Create bot",
     Gallery: AgentHelpGallery,
-  },
-  workbench: {
-    title: "Workbench",
-    subtitle: "Private local sessions",
-    helpLabel: "How Workbench works",
-    ctaLabel: "New thread",
-    Gallery: WorkbenchHelpGallery,
   },
 }
 
@@ -192,21 +181,4 @@ export const MachinesHelpDialog: Story = {
 
 export const BotsHelpDialog: Story = {
   args: { kind: "bots", defaultOpen: true },
-}
-
-export const WorkbenchTilesGrid: Story = {
-  args: { kind: "workbench" },
-  render: () => (
-    <TileGridShowcase
-      heading="How Workbench works"
-      subtitle="Three essentials for private local sessions."
-      slides={WORKBENCH_HELP_SLIDES}
-      idPrefix="sb-workbench"
-      columns={3}
-    />
-  ),
-}
-
-export const WorkbenchHelpDialog: Story = {
-  args: { kind: "workbench", defaultOpen: true },
 }

@@ -183,7 +183,7 @@ const SAMPLE_MESSAGES = [
     authorName: "Aria",
     avatar: "avatar:beam:Aria",
     time: "12:51",
-    body: "Bottom-left counter climbs through Warm Ink (1–3), Theme Blue (4–9), Astral Gradient (10–19), and Space Liftoff (20+) as bots, parallel tasks, and Workbench threads spin up.",
+    body: "Bottom-left counter climbs through Warm Ink (1–3), Theme Blue (4–9), Astral Gradient (10–19), and Space Liftoff (20+) as bots and parallel tasks spin up.",
   },
   {
     id: "m2",
@@ -191,7 +191,7 @@ const SAMPLE_MESSAGES = [
     authorName: "Noah",
     avatar: "avatar:beam:Noah",
     time: "12:54",
-    body: "Hover on desktop or tap on mobile to inspect every active session grouped into Bots and Workbench — zero page navigation.",
+    body: "Hover on desktop or tap on mobile to inspect every active session grouped by Bot — zero page navigation.",
   },
   {
     id: "m3",
@@ -250,7 +250,6 @@ function RailShellSpecimen({
             homeUnreadCount={3}
             bottomInset={clearancePx}
             onHome={fn()}
-            onThreads={fn()}
             onServer={fn()}
             onServerNavigate={fn()}
             footer={(

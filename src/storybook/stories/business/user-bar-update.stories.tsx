@@ -81,11 +81,8 @@ function RailAlertDemo({
             folders={[]}
             activeServerId="demo-studio"
             view="server"
-            workbenchUnreadCount={0}
-            workbenchNeedsInputCount={0}
             bottomInset={COMMUNITY_USER_BAR_DESKTOP_HEIGHT}
             onHome={fn()}
-            onThreads={fn()}
             onServerNavigate={fn()}
             footer={(
               <>

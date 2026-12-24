@@ -104,7 +104,6 @@ function ServerRailOverflowPreview({
             homeUnreadCount={2}
             bottomInset={clearancePx}
             onHome={fn()}
-            onThreads={fn()}
             onServer={fn()}
             onServerNavigate={setActiveServerId}
           />

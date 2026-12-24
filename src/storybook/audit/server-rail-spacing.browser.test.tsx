@@ -283,7 +283,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
   }
 
   for (const dark of [false, true]) {
-    it(`gives ServerRail Home, Workbench, and Server buttons matching 3D keycap bevels in Technostalgia ${dark ? "Dark" : "Light"}`, async () => {
+    it(`gives ServerRail Home and Server buttons matching 3D keycap bevels in Technostalgia ${dark ? "Dark" : "Light"}`, async () => {
       const activeServerId = DEMO_SERVERS[0]!.id
       const host = mountRailSurface({
         shellClassName: technostalgia.theme,
@@ -296,7 +296,6 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
             view="server"
             bottomInset={0}
             onHome={vi.fn()}
-            onThreads={vi.fn()}
             onServer={vi.fn()}
             onServerNavigate={vi.fn()}
           />
@@ -307,7 +306,6 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
       const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
       const home = nav.querySelector<HTMLElement>(`[data-testid="${tid.homeButton}"]`)!
       const homeCap = home.querySelector<HTMLElement>(":scope > div")!
-      const workbench = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-threads"]')!
       const activeServerCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverIcon(activeServerId)}"] > div`)!
       const restingServerCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverIcon(DEMO_SERVERS[1]!.id)}"] > div`)!
 
@@ -317,7 +315,6 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
       const homeAfter = getComputedStyle(homeCap, "::after")
       const restingAfter = getComputedStyle(restingServerCap, "::after")
       const activeAfter = getComputedStyle(activeServerCap, "::after")
-      const wbStyle = getComputedStyle(workbench)
 
       expect(homeStyle.borderRadius).toBe("12px")
       expect(homeStyle.boxShadow).toBe(restingServerStyle.boxShadow)
@@ -328,8 +325,6 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
       expect(homeAfter.backgroundImage).toContain("linear-gradient")
       expect(activeAfter.boxShadow).toContain("inset")
       expect(activeAfter.boxShadow).not.toBe(restingAfter.boxShadow)
-      expect(wbStyle.boxShadow).toContain("inset")
-      expect(wbStyle.boxShadow).toContain(dark ? "2.5px" : "2px")
 
       await userEvent.tab()
       expect(document.activeElement).toBe(home)
