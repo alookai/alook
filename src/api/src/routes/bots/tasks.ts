@@ -8,10 +8,10 @@ import {
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
-import { getPrimaryDb } from "../../services/db"
+import { getDb, getPrimaryDb } from "../../services/db"
 import { groupAttachments } from "../../services/member-dto"
 import { avatarInitial } from "../../services/misc-domain"
-import { requireMessageSurfaceAccess } from "../../services/permissions"
+import { evaluateKernelMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
 
 const DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -571,23 +571,17 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     if (beforeCursor === null) return c.json({ error: "invalid before cursor" }, 400)
     const pageLimit = parseDetailLimit(c.req.query("limit"))
     if (pageLimit === null) return c.json({ error: "invalid limit" }, 400)
-    const db = getPrimaryDb(c.env.DB)
+    const db = beforeCursor ? getDb(c.env.DB) : getPrimaryDb(c.env.DB)
 
-    const [ownedBots, sourceMessage] = await withD1Retry(
-      () => Promise.all([
-        queries.communityBot.listBotsForOwner(db, authUser.userId),
-        queries.communityMessage.getMessage(db, messageId),
-      ]),
-      { route: "community/bots/tasks/[messageId]:lookup" },
+    const { ownedBots, sourceMessage, authRow } = await withD1Retry(
+      () => queries.communityBotTask.getOwnerBotTaskDetailPreflight(db, authUser.userId, messageId),
+      { route: "community/bots/tasks/[messageId]:preflight" },
     )
     if (!sourceMessage || sourceMessage.deletedAt !== null || ownedBots.length === 0) {
       return c.json({ error: "task not found" }, 404)
     }
 
-    const access = await withD1Retry(
-      () => requireMessageSurfaceAccess(db, sourceMessage.channelId, authUser.userId, { computeCanSend: true }),
-      { route: "community/bots/tasks/[messageId]:access" },
-    )
+    const access = evaluateKernelMessageSurfaceAccess(authRow, authUser.userId, { computeCanSend: true })
     if (!access.ok) return c.json({ error: "task not found" }, 404)
 
     const botById = buildBotMap(ownedBots)
@@ -597,6 +591,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
         botIds: [...botById.keys()],
         messageId,
         channelId: sourceMessage.channelId,
+        ...(sourceMessage.replyToId ? { sourceReplyToId: sourceMessage.replyToId } : {}),
         ...(beforeCursor ? { before: beforeCursor } : {}),
         limit: pageLimit,
       }),
@@ -665,6 +660,12 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       [sourceMessage.id, toReplyPreview(sourceMessage, sourceAuthor.name)],
       ...allReplies.map((r) => [r.id, toReplyPreview(r, r.authorName)] as const),
     ])
+    if (detailData.sourceReplyTo) {
+      replyPreviewById.set(
+        detailData.sourceReplyTo.id,
+        toReplyPreview(detailData.sourceReplyTo, detailData.sourceReplyTo.authorName),
+      )
+    }
     const threadChannelId = detailData.threadChannelId ?? null
     const replyLookupChannels =
       threadChannelId && threadChannelId !== sourceMessage.channelId
@@ -696,9 +697,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       return ids
     }
 
-    const slicePage = () => {
+    const slicePage = (resolveEventBot: (botId: string) => BotMeta | undefined = resolveBot) => {
       const visibleEvents = currentEvents.flatMap((ev) => {
-        const bot = resolveBot(ev.botId)
+        const bot = resolveEventBot(ev.botId)
         if (!bot) return []
         return [{
           id: ev.id,
@@ -735,13 +736,10 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const hydrateFor = (
       pageRawReplies: ReadonlyArray<(typeof allReplies)[number]>,
     ): Promise<[AttachmentRows, HydratedReplyRows]> => {
-      const attachmentMessageIds = [
-        ...(detailData.sourceHasAttachments !== false ? [sourceMessage.id] : []),
-        ...pageRawReplies.filter((r) => r.hasAttachments !== false).map((r) => r.id),
-      ]
+      const attachmentMessageIds = pageRawReplies.filter((r) => r.hasAttachments !== false).map((r) => r.id)
       const missingReplyIds = [
         ...new Set(
-          [sourceMessage, ...pageRawReplies]
+          pageRawReplies
             .map((m) => m.replyToId)
             .filter((id): id is string => Boolean(id && !replyPreviewById.has(id))),
         ),
@@ -762,51 +760,46 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       )
     }
 
-    const peerEventsExist = eventBotIds.some((id) => !botById.has(id))
-    const hasBlockedPeerActiveMark = detailData.activeMarks.some(
-      (m) => m.blocked !== 0 && !botById.has(m.botId),
-    )
-    let sliced: ReturnType<typeof slicePage>
-    let attachmentRows: AttachmentRows
-    let hydratedReplyTargets: HydratedReplyRows
-    let blockerById: Map<string, ApiBotTaskBlocker>
+    // Owned-only slice is a guaranteed superset of final pageRawReplies under steady state,
+    // letting peer visibility, reply hydration, and owned blocker hydration execute in 1 parallel wave.
+    const ownedSlice = slicePage((botId) => botById.get(botId))
+    const ownedActiveMarks = detailData.activeMarks.filter((m) => botById.has(m.botId))
+    const ownedBlockerIds = collectDetailBlockerIds(ownedSlice.pageEvents, ownedActiveMarks)
+    const [, [attachmentRows, hydratedReplyTargets], blockerById] = await Promise.all([
+      resolvePeersOnce(),
+      hydrateFor(ownedSlice.pageRawReplies),
+      resolveBlockerMap(db, ownedBlockerIds),
+    ])
 
-    if (!peerEventsExist && !hasBlockedPeerActiveMark) {
-      sliced = slicePage()
-      const ownedActiveMarks = detailData.activeMarks.filter((m) => botById.has(m.botId))
-      const [, [attRows, replyRows], resolvedBlockers] = await Promise.all([
-        resolvePeersOnce(),
-        hydrateFor(sliced.pageRawReplies),
-        resolveBlockerMap(db, collectDetailBlockerIds(sliced.pageEvents, ownedActiveMarks)),
+    // Single SQL re-fetch excluding every hidden bot BEFORE LIMIT+1 so hidden bots never leak via +1 sentinels
+    if (hasMoreEvents && hiddenPeerBotIds.size > 0 && queries.communityBotTask.listBotTaskEventsPage) {
+      const nextPage = await withD1Retry(
+        () => queries.communityBotTask.listBotTaskEventsPage(db, {
+          messageId,
+          ...(beforeCursor ? { before: beforeCursor } : {}),
+          limit: pageLimit,
+          excludeBotIds: [...hiddenPeerBotIds],
+        }),
+        { route: "community/bots/tasks/[messageId]:visible-events" },
+      )
+      currentEvents = nextPage.events
+      hasMoreEvents = nextPage.hasMoreEvents
+    }
+
+    const sliced = visiblePeers.size === 0 && currentEvents === detailData.events ? ownedSlice : slicePage()
+    const visibleActiveMarks = detailData.activeMarks.filter((m) => Boolean(resolveBot(m.botId)))
+    const missingBlockerIds = [...collectDetailBlockerIds(sliced.pageEvents, visibleActiveMarks)]
+      .filter((id) => !ownedBlockerIds.has(id))
+    const ownedReplyIds = new Set(ownedSlice.pageRawReplies.map((r) => r.id))
+    const extraReplies = sliced.pageRawReplies.filter((r) => !ownedReplyIds.has(r.id))
+    if (missingBlockerIds.length > 0 || extraReplies.length > 0) {
+      const [[extraAttRows, extraReplyTargets], extraBlockers] = await Promise.all([
+        hydrateFor(extraReplies),
+        resolveBlockerMap(db, missingBlockerIds),
       ])
-      attachmentRows = attRows
-      hydratedReplyTargets = replyRows
-      blockerById = resolvedBlockers
-    } else {
-      await resolvePeersOnce()
-      // Single SQL re-fetch excluding every hidden bot BEFORE LIMIT+1 so hidden bots never leak via +1 sentinels
-      if (hasMoreEvents && hiddenPeerBotIds.size > 0 && queries.communityBotTask.listBotTaskEventsPage) {
-        const nextPage = await withD1Retry(
-          () => queries.communityBotTask.listBotTaskEventsPage(db, {
-            messageId,
-            ...(beforeCursor ? { before: beforeCursor } : {}),
-            limit: pageLimit,
-            excludeBotIds: [...hiddenPeerBotIds],
-          }),
-          { route: "community/bots/tasks/[messageId]:visible-events" },
-        )
-        currentEvents = nextPage.events
-        hasMoreEvents = nextPage.hasMoreEvents
-      }
-      sliced = slicePage()
-      const visibleActiveMarks = detailData.activeMarks.filter((m) => Boolean(resolveBot(m.botId)))
-      const [[attRows, replyRows], resolvedBlockers] = await Promise.all([
-        hydrateFor(sliced.pageRawReplies),
-        resolveBlockerMap(db, collectDetailBlockerIds(sliced.pageEvents, visibleActiveMarks)),
-      ])
-      attachmentRows = attRows
-      hydratedReplyTargets = replyRows
-      blockerById = resolvedBlockers
+      attachmentRows.push(...extraAttRows)
+      hydratedReplyTargets.push(...extraReplyTargets)
+      for (const [id, meta] of extraBlockers) blockerById.set(id, meta)
     }
 
     const byBot = new Map<string, ApiBotTaskParticipant>()
@@ -843,7 +836,10 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       return blockedBy.length > 0 ? { ...ev, blockedBy } : ev
     })
 
-    const attachmentsByMessage = groupAttachments(attachmentRows)
+    const attachmentsByMessage = groupAttachments([
+      ...(detailData.sourceAttachments ?? []),
+      ...attachmentRows,
+    ])
     for (const target of hydratedReplyTargets) {
       if (target.deletedAt === null) {
         replyPreviewById.set(target.id, toReplyPreview(target, target.authorName))

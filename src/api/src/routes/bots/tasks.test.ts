@@ -9,10 +9,12 @@ import {
 
 const mockResolveMessageRefForBot = vi.fn()
 const mockRequireMessageSurfaceAccess = vi.fn()
+const mockGetDb = vi.fn((..._args: unknown[]) => ({ kind: "read-db" }))
+const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({ kind: "primary-db" }))
 
 vi.mock("../../services/db", () => ({
-  getDb: vi.fn(() => ({ kind: "read-db" })),
-  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+  getDb: (...args: unknown[]) => mockGetDb(...args),
+  getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
 
 vi.mock("../../services/resolve-ref", async () => {
@@ -22,7 +24,14 @@ vi.mock("../../services/resolve-ref", async () => {
 
 vi.mock("../../services/permissions", async () => {
   const actual = await vi.importActual<typeof import("../../services/permissions")>("../../services/permissions")
-  return { ...actual, requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }
+  return {
+    ...actual,
+    requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
+    evaluateKernelMessageSurfaceAccess: (row: unknown, ...rest: unknown[]) =>
+      row && typeof row === "object" && "ok" in row
+        ? row
+        : (actual.evaluateKernelMessageSurfaceAccess as (...a: unknown[]) => unknown)(row, ...rest),
+  }
 })
 
 const q = vi.hoisted(() => ({
@@ -38,6 +47,7 @@ const q = vi.hoisted(() => ({
     BOT_TASK_DETAIL_MAX_LIMIT: 100,
     appendBotTaskEvent: vi.fn(),
     listOwnerBotTaskData: vi.fn(),
+    getOwnerBotTaskDetailPreflight: vi.fn(),
     getOwnerBotTaskDetailData: vi.fn(),
     listBotTaskEventsPage: vi.fn(),
   },
@@ -104,6 +114,16 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityMember.getMembersByUserIds.mockResolvedValue([])
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set<string>())
     q.communityAttachment.listByMessageIds.mockResolvedValue([])
+    q.communityBotTask.getOwnerBotTaskDetailPreflight.mockImplementation(async (dbArg: unknown, ownerId: string, msgId: string) => {
+      const [ownedBots, sourceMessage] = await Promise.all([
+        q.communityBot.listBotsForOwner(dbArg, ownerId),
+        q.communityMessage.getMessage(dbArg, msgId),
+      ])
+      const authRow = sourceMessage && sourceMessage.deletedAt === null && ownedBots.length > 0
+        ? await mockRequireMessageSurfaceAccess(dbArg, sourceMessage.channelId, ownerId, { computeCanSend: true })
+        : { ok: false, status: 404, error: "not found" }
+      return { ownedBots, sourceMessage, authRow }
+    })
   })
 
   it("handles blocked validation, auto-follow pause/resume, progress/resumed/done events, and standalone BOT_TASK_UPDATE", async () => {
@@ -602,12 +622,13 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       threadChannelId: "th_post",
       threadArchived: false,
       sourceHasAttachments: false,
+      sourceAttachments: [],
+      sourceReplyTo: { id: "msg_parent", channelId: "ch_forum", authorId: "owner_1", authorName: "Owner", content: "Parent context" },
     })
     q.communityAttachment.listByMessageIds.mockResolvedValueOnce([
       { id: "att_1", messageId: "tr_2", targetId: "th_post", filename: "shot.png", r2Key: "k/shot.png", contentType: "image/png", size: 2048, width: 320, height: 200 },
     ])
     q.communityMessage.getMessagesByIdsInChannels.mockResolvedValueOnce([
-      { id: "msg_parent", channelId: "ch_forum", authorId: "owner_1", authorName: "Owner", content: "Parent context", deletedAt: null },
       { id: "tr_old_page", channelId: "th_post", authorId: "owner_1", authorName: "Owner", content: "Older thread reply", deletedAt: null },
     ])
     const forumPage1Res = await req.human("GET", "/api/community/bots/tasks/msg_forum?limit=2", { env })
@@ -990,5 +1011,39 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     const detailSlicedRes = await req.human("GET", "/api/community/bots/tasks/msg_hmb?limit=1", { env })
     expect(detailSlicedRes.status).toBe(200)
     expect(q.user.getUsersByIdsInternal).not.toHaveBeenCalled()
+
+    // Concurrent event deletion between Wave 2 and Wave 4 lets an older reply with attachment slide into sliced page -> delta-hydrated
+    q.communityAttachment.listByMessageIds.mockClear()
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_race_reply", channelId: "ch_1", authorId: "owner_1", authorName: "Owner",
+      authorImage: null, authorAvatarVersion: 0, content: "Race task",
+      type: "default", seq: 75, replyToId: null, deletedAt: null, createdAt: "2026-12-22T02:00:00.000Z",
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Running", blocked: 0, blockedBy: null, createdAt: "2026-12-22T02:01:00.000Z", updatedAt: "2026-12-22T02:05:00.000Z" }],
+      doneEvents: [], eventBotIds: ["bot_1", "peer_hidden"],
+      events: [
+        { id: "ev_own_gone", botId: "bot_1", kind: "progress", note: "Disappears before Wave 4", createdAt: "2026-12-22T02:09:00.000Z" },
+        { id: "ev_hid_1", botId: "peer_hidden", kind: "progress", note: "Hidden", createdAt: "2026-12-22T02:10:00.000Z", botName: "Stealth", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_secret", botDeletedAt: null },
+      ],
+      hasMoreEvents: true,
+      directReplies: [{ id: "r_slide", channelId: "ch_1", authorId: "owner_1", content: "Slides in", type: "default", seq: 76, replyToId: "msg_race_reply", createdAt: "2026-12-22T02:08:00.000Z", hasAttachments: true, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 }],
+      threadReplies: [], hasMoreThreadReplies: false, threadChannelId: null, threadArchived: false, sourceHasAttachments: false, sourceAttachments: [], sourceReplyTo: null,
+    })
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["peer_hidden"]))
+    q.communityBotTask.listBotTaskEventsPage.mockResolvedValueOnce({ events: [], hasMoreEvents: false })
+    q.communityAttachment.listByMessageIds.mockResolvedValueOnce([
+      { id: "att_slide", messageId: "r_slide", targetId: "ch_1", filename: "slide.png", r2Key: "k/slide.png", contentType: "image/png", size: 512, width: 50, height: 50 },
+    ])
+    const raceRes = await req.human("GET", "/api/community/bots/tasks/msg_race_reply?limit=1", { env })
+    expect(raceRes.status).toBe(200)
+    expect(q.communityAttachment.listByMessageIds).toHaveBeenCalledWith(expect.anything(), ["r_slide"])
+    expect(await raceRes.json()).toMatchObject({
+      replies: [{ id: "r_slide", attachments: [expect.objectContaining({ id: "att_slide", name: "slide.png" })] }],
+    })
   })
 })

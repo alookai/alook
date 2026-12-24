@@ -1,6 +1,7 @@
 export {
   annotateRestrictedPrivateChannelMembers,
   canCommunicateInServerChannel,
+  evaluateKernelMessageSurfaceAccess,
   evaluatePrefetchedMessageSurfaceAccess,
   requireChannelAccess,
   requireChannelMember,

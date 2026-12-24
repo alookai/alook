@@ -6,10 +6,12 @@ import {
   appendBotTaskEvent,
   BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE,
   getOwnerBotTaskDetailData,
+  getOwnerBotTaskDetailPreflight,
   hasOwnerBotTasks,
   listBotTaskEventsPage,
   listOwnerBotTaskData,
 } from "../../src/db/queries/community/bot-task"
+import { evaluateKernelMessageSurfaceAccess } from "../../src/community/permissions"
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel"
 import { cleanupDroppedPermissionState } from "../../src/db/queries/community/channel-permission-cleanup"
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member"
@@ -89,6 +91,8 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
         threadChannelId: null,
         threadArchived: false,
         sourceHasAttachments: false,
+        sourceAttachments: [],
+        sourceReplyTo: null,
       })
 
     // Mark -> unmark -> re-mark (re-open) + side-thread mark inheritance (th_pub inherits anchor ch_pub)
@@ -288,17 +292,64 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(detail.threadChannelId).toBe("th_pub")
     expect(detail.sourceHasAttachments).toBe(false)
 
-    // Attachment existence probe returns true ONLY for messages that actually have attachments
+    // Attachment rows are returned ordered by position (SQL uq_message_attachment_position, 0 JS sort)
     sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run("att_src", "u_owner", "k/src.png", "src.png", "2026-12-20T01:00:00.000Z")
+      .run("att_src_1", "u_owner", "k/src1.png", "src1.png", "2026-12-20T01:00:00.000Z")
+    sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run("att_src", "u_owner", "k/src.png", "src.png", "2026-12-20T01:01:00.000Z")
+    sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 1)")
+      .run("m_pub", "att_src_1")
     sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)")
       .run("m_pub", "att_src")
     sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)")
       .run("m_thread_msg", "att_src")
-    const detailWithAtt = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
+    const detailWithAtt = await getOwnerBotTaskDetailData(db, {
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_pub",
+      channelId: "ch_pub",
+    })
     expect(detailWithAtt.sourceHasAttachments).toBe(true)
+    expect(detailWithAtt.sourceAttachments).toEqual([
+      expect.objectContaining({
+        id: "att_src",
+        messageId: "m_pub",
+        targetId: "ch_pub",
+        filename: "src.png",
+        r2Key: "k/src.png",
+      }),
+      expect.objectContaining({
+        id: "att_src_1",
+        messageId: "m_pub",
+        targetId: "ch_pub",
+        filename: "src1.png",
+        r2Key: "k/src1.png",
+      }),
+    ])
+    expect(detailWithAtt.sourceReplyTo).toBeNull()
     expect(detailWithAtt.threadReplies.find((r) => r.id === "m_thread_msg")?.hasAttachments).toBe(true)
     expect(detailWithAtt.directReplies.every((r) => r.hasAttachments === false)).toBe(true)
+
+    const detailWithSourceReply = await getOwnerBotTaskDetailData(db, {
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_reply",
+      channelId: "ch_pub",
+      sourceReplyToId: "m_pub",
+    })
+    expect(detailWithSourceReply.sourceReplyTo).toEqual({
+      id: "m_pub",
+      channelId: "ch_pub",
+      authorId: "u_owner",
+      content: "Ship task board",
+      authorName: "Owner",
+    })
+    // Soft-deleted sourceReplyToId is filtered out directly in SQL
+    const detailWithDeletedSourceReply = await getOwnerBotTaskDetailData(db, {
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_reply_after_deleted",
+      channelId: "ch_pub",
+      sourceReplyToId: "m_reply_deleted",
+    })
+    expect(detailWithDeletedSourceReply.sourceReplyTo).toBeNull()
 
     const doneDetail = await getOwnerBotTaskDetailData(db, { botIds: ["b_sam"], messageId: "m_done", channelId: "ch_pub" })
     expect(doneDetail.threadReplies).toEqual([])
@@ -819,5 +870,57 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       const userSearches = plan.filter((r) => /\bSEARCH\s+(?:user|"user"|\S+_u)\b/.test(r.detail))
       expect(userSearches.length, `${marker} plan should not search user twice`).toBe(1)
     }
+
+    // Preflight batch (Wave 1+2 merge): ownedBots + sourceMessage + kernel auth row in 1 runBatch with optimal EQP
+    captured.length = 0
+    const preflightOk = await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_pub")
+    expect(preflightOk.ownedBots.map((b) => b.id).sort()).toEqual(["b_alli", "b_sam"])
+    expect(preflightOk.sourceMessage).toMatchObject({ id: "m_pub", channelId: "ch_pub", authorName: "Owner" })
+    const surfaceOk = evaluateKernelMessageSurfaceAccess(preflightOk.authRow, "u_owner", { computeCanSend: true })
+    expect(surfaceOk.ok).toBe(true)
+    if (surfaceOk.ok) {
+      expect(surfaceOk.value.channel.id).toBe("ch_pub")
+      expect(surfaceOk.value.canSend).toBe(true)
+    }
+
+    const preflightAuthPlan = explainFor("k_ch_id")
+    expect(preflightAuthPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(preflightAuthPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+    const preflightBotsPlan = explainFor("community_bot_binding")
+    expect(preflightBotsPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(preflightBotsPlan.some((r) => r.detail.includes("community_machine"))).toBe(false)
+    const preflightMsgPlan = explainFor("author_avatar_version")
+    expect(preflightMsgPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+
+    // Unauthorized caller on private channel is rejected by kernel evaluator using preflight authRow
+    sqlite.prepare("DELETE FROM community_channel_member WHERE id = 'cm_unatt_o'").run()
+    const preflightDenied = await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_unatt")
+    expect(preflightDenied.sourceMessage?.id).toBe("m_unatt")
+    const surfaceDenied = evaluateKernelMessageSurfaceAccess(preflightDenied.authRow, "u_owner", { computeCanSend: true })
+    expect(surfaceDenied.ok).toBe(false)
+
+    // Missing message returns null sourceMessage and undefined authRow
+    const preflightMissing = await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_does_not_exist")
+    expect(preflightMissing.sourceMessage).toBeNull()
+    expect(preflightMissing.authRow).toBeUndefined()
+
+    // Source attachment hydration & sourceReplyTo preview use index seeks with 0 SCAN / 0 TEMP B-TREE
+    captured.length = 0
+    await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      messageId: "m_pub",
+      channelId: "ch_pub",
+      sourceReplyToId: "m_done",
+    })
+    const sourceAttPlan = explainFor("display_mode")
+    expect(sourceAttPlan.some((r) => r.detail.includes("community_message_attachment") && r.detail.includes("message_id=?"))).toBe(true)
+    expect(sourceAttPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(sourceAttPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+    const sourceReplyToEntry = captured.find((q) => q.sql.includes("author_name") && q.sql.includes("limit ?") && !q.sql.includes("has_attachments"))
+    expect(sourceReplyToEntry).toBeDefined()
+    const sourceReplyToPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sourceReplyToEntry!.sql}`).all(...sourceReplyToEntry!.params) as Array<{ detail: string }>
+    expect(sourceReplyToPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(sourceReplyToPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
   })
 })

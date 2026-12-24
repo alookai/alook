@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { QueryClient } from "@tanstack/react-query"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
+import { communityKeys } from "@/lib/query-keys"
+import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "./message-events"
+
+const scheduleRefreshMock = vi.hoisted(() => vi.fn())
+
+vi.mock("./bot-task-detail-refresh", async () => {
+  const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
+  return { ...actual, scheduleBotTaskDetailNewestRefresh: (...args: unknown[]) => scheduleRefreshMock(...args) }
+})
+
+function makePage(overrides?: Record<string, unknown>) {
+  return {
+    task: { id: "m_root", messageId: "m_root", channelId: "ch_parent" },
+    sourceMessage: { id: "m_root", channelId: "ch_parent", replyToId: "m_source_quoted" },
+    replies: [
+      { id: "r_1", channelId: "ch_parent", replyToId: "m_root" },
+      { id: "r_2", channelId: "ch_parent", replyToId: "r_1", replyTo: { id: "m_reply_quoted" } },
+    ],
+    events: [],
+    canReply: true,
+    replyChannelId: "ch_parent",
+    threadChannelId: "th_side",
+    hasMoreOlder: false,
+    ...overrides,
+  }
+}
+
+function setupOpenDetail(pageOverrides?: Record<string, unknown>) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const registry = createCommunityDbRegistry(client, "owner_1")
+  registerCommunityDbRegistry(registry)
+  const key = communityKeys.botTaskDetail("m_root")
+  client.setQueryData(key, { pages: [makePage(pageOverrides)], pageParams: [null] })
+  // Attach an active observer so getObserversCount() > 0 without mounting React UI
+  const unsub = client.getQueryCache().subscribe(() => {})
+  const query = client.getQueryCache().find({ queryKey: key, exact: true })!
+  const fakeObserver = { onQueryUpdate: () => {}, options: { queryKey: key } }
+  query.addObserver(fakeObserver as never)
+
+  let seq = 20
+  const ctx = {
+    queryClient: client,
+    wsStore: { actions: { hasSeenMessage: () => false, markSeenMessage: () => {} } },
+    sub: { channelId: "ch_parent", secondaryChannelId: null, dmConversationId: null },
+    viewerUserIdRef: { current: "owner_1" },
+    matchesFocus: () => false,
+    projection: {} as never,
+    contract: BUSINESS_SCHEMA_VERSION,
+  }
+
+  const emitCreate = (channelId: string, id: string, replyToId: string | null = null) => {
+    seq += 1
+    handleMessageCreate(
+      {
+        type: "community:message.create",
+        channelId,
+        serverId: "srv1",
+        profiles: [{ id: "u2", name: "Maya", discriminator: "1002", avatar: null, avatarVersion: 0, kind: "human" }],
+        message: {
+          id,
+          channelId,
+          authorId: "u2",
+          content: `Msg ${id}`,
+          type: "chat",
+          seq,
+          replyToId,
+          clientNonce: null,
+          attachments: [],
+          createdAt: "2026-12-22T01:10:00.000Z",
+        },
+      } as never,
+      ctx as never,
+    )
+  }
+
+  const seedMsg = (id: string, replyToId: string | null) =>
+    registry.collections.messages.utils.writeInsert({
+      id,
+      channelId: "ch_parent",
+      authorId: "u2",
+      authorName: "Maya",
+      content: id,
+      type: "chat",
+      seq: ++seq,
+      replyToId,
+      clientNonce: `srv:${id}`,
+      attachments: [],
+      createdAt: "2026-12-22T01:11:00.000Z",
+    } as never)
+
+  const cleanup = () => {
+    query.removeObserver(fakeObserver as never)
+    unsub()
+  }
+
+  return { client, registry, ctx, key, emitCreate, seedMsg, cleanup }
+}
+
+describe("bot-task-detail WS parent-channel refresh filter", () => {
+  beforeEach(() => {
+    scheduleRefreshMock.mockReset()
+  })
+
+  it.each([
+    ["plain non-reply in parent channel", "ch_parent", "m_plain", null, false, {}],
+    ["reply to unrelated msg when !hasMoreOlder", "ch_parent", "m_unrel", "m_other", false, {}],
+    ["direct reply to task root", "ch_parent", "m_direct", "m_root", true, {}],
+    ["nested reply to loaded reply", "ch_parent", "m_nested", "r_2", true, {}],
+    ["reply to unpaged older msg when hasMoreOlder", "ch_parent", "m_older", "r_unpaged", true, { hasMoreOlder: true }],
+    ["dedicated side thread without replyToId", "th_side", "m_th", null, true, {}],
+    ["forum post replyChannelId without replyToId", "th_forum", "m_fp", null, true, { replyChannelId: "th_forum", threadChannelId: null }],
+  ] as const)("message.create: %s -> refresh=%s", (_label, ch, id, replyToId, expected, overrides) => {
+    const h = setupOpenDetail(overrides)
+    try {
+      h.emitCreate(ch, id, replyToId)
+      const calledForRoot = scheduleRefreshMock.mock.calls.some(([, mid]) => mid === "m_root")
+      expect(calledForRoot).toBe(expected)
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  it("refreshes newly created side thread (parentMessageId === task.messageId) and handles update/delete filtering + in-flight races", async () => {
+    const h = setupOpenDetail()
+    try {
+      await h.registry.collections.channels.utils.writeInsert({
+        id: "th_new", serverId: "srv1", categoryId: null, name: "New", type: "thread", topic: "", position: 0,
+        parentChannelId: "ch_parent", parentMessageId: "m_root", creatorId: "owner_1", messageCount: 0,
+        archived: false, muted: false, tags: [], pending: false, lastMessageAt: null, createdAt: "2026-12-22T01:12:00.000Z",
+      } as never)
+      h.emitCreate("th_new", "m_th_first", null)
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+      scheduleRefreshMock.mockClear()
+
+      // Unrelated update & delete -> 0 refreshes
+      handleMessageUpdated({ type: "community:message.updated", channelId: "ch_parent", messageId: "m_other_edit" } as never, h.ctx as never)
+      handleMessageDelete({ type: "community:message.delete", channelId: "ch_parent", messageId: "m_other_del", seq: 99, deletedAt: "2026-12-22T01:20:00.000Z", lastMessageAt: null } as never, h.ctx as never)
+      expect(scheduleRefreshMock.mock.calls.some(([, mid]) => mid === "m_root")).toBe(false)
+
+      // Matching update on root, loaded reply, sourceMessage.replyToId, and reply quote target
+      for (const targetId of ["m_root", "r_1", "m_source_quoted", "m_reply_quoted"]) {
+        scheduleRefreshMock.mockClear()
+        handleMessageUpdated({ type: "community:message.updated", channelId: "ch_parent", messageId: targetId } as never, h.ctx as never)
+        expect(scheduleRefreshMock.mock.calls.some(([, mid]) => mid === "m_root"), `update ${targetId}`).toBe(true)
+      }
+
+      // P1-1: in-flight reply (in collections.messages but NOT yet in detail.pages) updated or deleted MUST refresh!
+      await h.seedMsg("r_inflight", "r_2")
+      scheduleRefreshMock.mockClear()
+      handleMessageUpdated({ type: "community:message.updated", channelId: "ch_parent", messageId: "r_inflight" } as never, h.ctx as never)
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+
+      scheduleRefreshMock.mockClear()
+      handleMessageDelete({ type: "community:message.delete", channelId: "ch_parent", messageId: "r_inflight", seq: 30, deletedAt: "2026-12-22T01:22:00.000Z", lastMessageAt: null } as never, h.ctx as never)
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  it("P1-2: matches deep reply chains up to depth 50, guards cycles, and bridges soft-deleted intermediate replies with bounded tombstones", async () => {
+    const h = setupOpenDetail({ replies: [{ id: "r_only", channelId: "ch_parent", replyToId: "m_root" }] })
+    try {
+      // Soft-delete r_only (collections.messages empty, !hasMoreOlder) -> pruned AND recorded as tombstone
+      handleMessageDelete({ type: "community:message.delete", channelId: "ch_parent", messageId: "r_only", seq: 11, deletedAt: "2026-12-22T01:15:00.000Z", lastMessageAt: null } as never, h.ctx as never)
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+      scheduleRefreshMock.mockClear()
+
+      // Subsequent reply targeting soft-deleted r_only STILL refreshes even with empty collections.messages & !hasMoreOlder!
+      h.emitCreate("ch_parent", "m_after_deleted", "r_only")
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+      scheduleRefreshMock.mockClear()
+
+      // Deep chain (depth 12 > old 8 cap) matches via collections.messages
+      let prev = "m_root"
+      for (let i = 1; i <= 12; i += 1) {
+        const id = `chain_${i}`
+        await h.seedMsg(id, prev)
+        prev = id
+      }
+      h.emitCreate("ch_parent", "m_deep_13", "chain_12")
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+      scheduleRefreshMock.mockClear()
+
+      // Cycle guard: cyc_a <-> cyc_b terminates cleanly with 0 refresh
+      await h.seedMsg("cyc_a", "cyc_b")
+      await h.seedMsg("cyc_b", "cyc_a")
+      h.emitCreate("ch_parent", "m_cycle_child", "cyc_a")
+      expect(scheduleRefreshMock.mock.calls.some(([, mid]) => mid === "m_root")).toBe(false)
+
+      // Bounded tombstone cap (>100 pruned replies evicts oldest cleanly)
+      const bulkReplies = Array.from({ length: 102 }, (_, i) => ({ id: `rb_${i}`, channelId: "ch_parent", replyToId: "m_root" }))
+      h.client.setQueryData(h.key, { pages: [makePage({ replies: bulkReplies })], pageParams: [null] })
+      for (const r of bulkReplies) {
+        handleMessageDelete({ type: "community:message.delete", channelId: "ch_parent", messageId: r.id, seq: 1, deletedAt: "2026-12-22T01:30:00.000Z", lastMessageAt: null } as never, h.ctx as never)
+      }
+      scheduleRefreshMock.mockClear()
+      h.emitCreate("ch_parent", "m_after_bulk_last", "rb_101")
+      expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
+    } finally {
+      h.cleanup()
+    }
+  })
+})
