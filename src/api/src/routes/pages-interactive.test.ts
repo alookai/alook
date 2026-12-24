@@ -10,7 +10,6 @@ import {
 } from "./route-test-helpers"
 
 const mockResolveBotActor = vi.fn()
-const mockResolveWorkThreadMachineActor = vi.fn()
 const mockCheckRateLimit = vi.fn()
 const mockFanOutToUsers = vi.fn()
 const mockTrackLifetime = vi.fn()
@@ -21,7 +20,6 @@ const mockDispatchBotWebhookDelivery = vi.fn()
 vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/bot-auth", () => ({
   resolveBotActor: (...args: unknown[]) => mockResolveBotActor(...args),
-  resolveWorkThreadMachineActor: (...args: unknown[]) => mockResolveWorkThreadMachineActor(...args),
 }))
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),

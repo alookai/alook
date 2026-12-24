@@ -16,7 +16,6 @@ import {
 import { resolveTargetForMember } from "../services/resolve-ref"
 import type {
   ApiBotActor,
-  ApiBotOrWorkThreadActor,
   ApiCommunityActor,
   AppEnv,
 } from "../types"
@@ -154,22 +153,10 @@ export const resolveChannelAccessPrimary = (c: Context<AppEnv>, userId?: string)
   resolveChannelAccessWithDb(c, getPrimaryDb(c.env.DB), userId)
 
 export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
-  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+  if (actor.kind === "bot") {
     return Response.json({ error: "forbidden: not available to bots" }, { status: 403 })
   }
   return null
-}
-
-export function requireBotOrWorkThreadActor(
-  actor: ApiCommunityActor,
-): { ok: true; actor: ApiBotOrWorkThreadActor } | { ok: false; response: Response } {
-  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
-    return { ok: true, actor }
-  }
-  return {
-    ok: false,
-    response: Response.json({ error: "forbidden: bot or work thread required" }, { status: 403 }),
-  }
 }
 
 export function requireBotActor(
@@ -277,7 +264,7 @@ export async function resolveChannelLeaveTarget(
 export async function resolveChannelRenameTarget(
   db: Database,
   url: URL,
-  actor: { kind: "human" | "bot" | "work_thread_machine"; userId: string },
+  actor: { kind: "human" | "bot"; userId: string },
   pathChannelId: string | undefined,
 ): Promise<[string, null] | [null, Response]> {
   if (!pathChannelId) {

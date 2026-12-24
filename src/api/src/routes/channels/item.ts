@@ -28,7 +28,6 @@ import {
 } from "../../services/permissions"
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
-import { emitWorkThreadSystemEvent, normalizeWorkThreadRef } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
@@ -362,15 +361,6 @@ export const channelItemRoutes = new Hono<AppEnv>()
           channelId,
           changes: { name: changes.name },
         })
-        if (actor.kind === "work_thread_machine") {
-          const rawRef = reqUrl.searchParams.get("ref")?.trim()
-          const targetRef = rawRef ? normalizeWorkThreadRef(rawRef) : (channel.name || "thread")
-          await emitWorkThreadSystemEvent(
-            makeDispatchDeps(c, db),
-            actor,
-            `Renamed ${targetRef} to "${changes.name}"`,
-          )
-        }
       }
       const remainingChanges = { ...changes }
       delete remainingChanges.name

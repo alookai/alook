@@ -38,56 +38,6 @@ async function lookupOr503<T>(
   }
 }
 
-export interface ApiResolvedWorkThreadMachineActor {
-  userId: string
-  ownerUserId: string
-  machineId: string
-  workThreadId: string
-}
-
-export async function resolveWorkThreadMachineActor(
-  db: Database,
-  rawToken: string,
-  workThreadId: string,
-): Promise<
-  | { kind: "work_thread_machine"; actor: ApiResolvedWorkThreadMachineActor }
-  | { kind: "error"; response: Response }
-> {
-  const credLookup = await lookupOr503("findActiveCredentialByBearer", () =>
-    queries.communityMachine.findActiveCredentialByBearer(db, rawToken),
-  )
-  if (!credLookup.ok) return { kind: "error", response: credLookup.response }
-  const cred = credLookup.value
-  if (!cred) {
-    return {
-      kind: "error",
-      response: Response.json({ error: "invalid machine key" }, { status: 401 }),
-    }
-  }
-
-  const threadLookup = await lookupOr503("getWorkThreadByChannelId", () =>
-    queries.communityWorkThread.getWorkThreadByChannelId(db, workThreadId),
-  )
-  if (!threadLookup.ok) return { kind: "error", response: threadLookup.response }
-  const thread = threadLookup.value
-  if (!thread || thread.ownerUserId !== cred.userId || thread.machineId !== cred.machineId) {
-    return {
-      kind: "error",
-      response: Response.json({ error: "work thread not found" }, { status: 404 }),
-    }
-  }
-
-  return {
-    kind: "work_thread_machine",
-    actor: {
-      userId: cred.userId,
-      ownerUserId: cred.userId,
-      machineId: cred.machineId,
-      workThreadId,
-    },
-  }
-}
-
 export async function resolveBotActor(
   db: Database,
   authHeader: string | null,

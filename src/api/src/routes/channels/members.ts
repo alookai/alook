@@ -331,9 +331,6 @@ export const channelMembersRoutes = new Hono<AppEnv>()
   })
   .delete("/:id/members/:userId", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "work_thread_machine") {
-      return c.json({ error: "forbidden: not available to work threads" }, 403)
-    }
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const [target, targetErr] = await resolveChannelLeaveTarget(
@@ -572,9 +569,6 @@ export const channelMembersRoutes = new Hono<AppEnv>()
   })
   .delete("/:id/participants/:userId", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "work_thread_machine") {
-      return c.json({ error: "forbidden: not available to work threads" }, 403)
-    }
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const [target, targetErr] = await resolveChannelLeaveTarget(

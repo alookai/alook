@@ -31,8 +31,6 @@ const ALLOWLIST = [
   "src/services/message-send-bot.ts",
   // Shared canonical sender used by the human message doors.
   "src/services/message-send.ts",
-  // Work-thread owner-action audit system receipts emitted inside actor.workThreadId.
-  "src/services/work-thread-system-event.ts",
 ].sort()
 
 function walk(dir: string, acc: string[] = []): string[] {

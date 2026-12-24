@@ -256,11 +256,11 @@ describe("Messaging Kernel V2 black-box: All Channel Types × Actors matrix", ()
     expect([403, 404]).toContain(outsiderGdm.status)
   })
 
-  it("WorkThread: human direct /messages rejected (400), work_thread_machine self-send rejected (403) while owner-proxy server send succeeds (200)", async () => {
+  it("WorkThread: human direct /messages rejected (400) and machine credentials rejected fail-closed (403) on /messages", async () => {
     const humanDirect = await h.callApi(`/api/community/channels/${h.ids.workThreadId}/messages`, {
       method: "POST",
       headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "should use /api/work/threads/:id/send" }),
+      body: JSON.stringify({ content: "should be rejected on retired work thread" }),
     })
     expect(humanDirect.status).toBe(400)
 
@@ -270,17 +270,13 @@ describe("Messaging Kernel V2 black-box: All Channel Types × Actors matrix", ()
       body: JSON.stringify({ channel: `/.work/${h.ids.workThreadId}`, content: { text: "loop" } }),
     })
     expect(selfMachineSend.status).toBe(403)
-    const selfErr = (await selfMachineSend.json()) as { code?: string }
-    expect(selfErr.code).toBe("work_thread_send_forbidden")
 
     const proxyServerSend = await h.callApi("/api/community/channels/resolve/messages", {
       method: "POST",
       headers: h.workMachineHeaders(h.ids.workThreadId),
       body: JSON.stringify({ channel: "/Kernel#0001/general", content: { text: "Owner-proxy work message" } }),
     })
-    expect(proxyServerSend.status).toBe(200)
-    const proxyBody = (await proxyServerSend.json()) as { state: string }
-    expect(proxyBody.state).toBe("sent")
+    expect(proxyServerSend.status).toBe(403)
   })
 
   it("large public server channel (>50 members): delivers to online readable humans with exact active/passive UNREAD_BUMP, blocks perm_none (online & push), and keeps offline push intact", async () => {

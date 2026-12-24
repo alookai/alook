@@ -24,17 +24,16 @@ import {
   makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
-  requireBotOrWorkThreadActor,
+  requireBotActor,
   resolveServerAdminPrimary,
   resolveServerMemberRead,
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
   .post("/setup-requests", requireCommunityActor(), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const actor = gate.actor
-    const workThreadId = actor.kind === "work_thread_machine" ? actor.workThreadId : undefined
+    const actor = gate.bot
 
     const raw = await readBoundedJsonRequest(c.req.raw, SERVER_SETUP_BODY_MAX_BYTES)
     if (!raw.ok && raw.reason === "oversized") {
@@ -62,24 +61,16 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     try {
-      const result = workThreadId
-        ? await queries.communityServerSetup.submitServerSetupRequest(
-            db,
-            actor.ownerUserId,
-            actor.userId,
-            parsed.data,
-            { targetChannelId: workThreadId },
-          )
-        : await queries.communityServerSetup.submitServerSetupRequest(
-            db,
-            actor.ownerUserId,
-            actor.userId,
-            parsed.data,
-          )
+      const result = await queries.communityServerSetup.submitServerSetupRequest(
+        db,
+        actor.ownerUserId,
+        actor.userId,
+        parsed.data,
+      )
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = workThreadId ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
+      const owner = await queries.user.getUserPublic(db, actor.ownerUserId)
       const channelCount = result.row.spec.categories.reduce(
         (sum, category) => sum + category.channels.length,
         0,
@@ -94,9 +85,7 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
           memberCount: result.row.spec.members.length,
           cardMessageId: result.row.messageId,
           dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
-          hint: workThreadId
-            ? "Your owner must approve this request in the work thread before the server is created."
-            : "Your owner must approve this request in DM before the server is created.",
+          hint: "Your owner must approve this request in DM before the server is created.",
         },
         result.isNew ? 201 : 200,
       )

@@ -86,20 +86,6 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           )
         }
         row = attachable
-      } else if (actor.kind === "work_thread_machine") {
-        const channelId = c.req.param("id")
-        if (!channelId || channelId !== actor.workThreadId) {
-          return c.json({ error: "attachment not found" }, 404)
-        }
-        const authz = await authorizeAttachment(actor, db, attachmentId, {
-          channelId: actor.workThreadId,
-          ownUploadScope: "work_thread",
-          excludeRemoteClone: true,
-        })
-        if (!authz.ok || authz.row.uploadScope === "remote_clone") {
-          return c.json({ error: "attachment not found" }, 404)
-        }
-        row = authz.row
       } else {
         const authz = await authorizeAttachment(actor, db, attachmentId)
         if (!authz.ok) {
@@ -217,7 +203,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
       const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
 
-      if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+      if (actor.kind === "bot") {
         const size = row.size ?? obj.size
         const headers: Record<string, string> = {
           "Content-Type": contentType,

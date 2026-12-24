@@ -236,66 +236,6 @@ describe("deterministic call-count regressions: bot inbox ack batching & memoize
     expect(parseSpy).toHaveBeenCalledTimes(25)
   })
 
-  it("never falls back to bot-only bumpReadCursor when ownerSync batch fails transiently", async () => {
-    const fakeDb = { batch: vi.fn(), select: vi.fn() } as unknown as Database
-    vi.spyOn(queries.communityChannel, "listReadableMessageChannelsForUser").mockResolvedValue([
-      {
-        id: "ch_owner_1",
-        serverId: "srv_1",
-        parentChannelId: null,
-        type: "text",
-        isPrivate: false,
-        archived: false,
-        name: "general",
-      },
-      {
-        id: "ch_owner_2",
-        serverId: "srv_1",
-        parentChannelId: null,
-        type: "text",
-        isPrivate: false,
-        archived: false,
-        name: "ops",
-      },
-    ] as never)
-    vi.spyOn(queries.communityReadState, "listMessagesByChannelAndSeqPairs").mockResolvedValue([
-      { id: "m_1", channelId: "ch_owner_1", seq: 4, createdAt: "2026-12-16T00:00:00.000Z" },
-      { id: "m_2", channelId: "ch_owner_2", seq: 7, createdAt: "2026-12-16T00:00:01.000Z" },
-    ])
-    const syncOwnerSpy = vi
-      .spyOn(queries.communityReadState, "syncOwnerAckReadStateBatch")
-      .mockRejectedValue(new Error("D1 transient failure"))
-    const bumpBatchSpy = vi.spyOn(queries.communityReadState, "bumpReadCursorsBatch")
-    const bumpSingleSpy = vi.spyOn(messagingKernel, "advanceCursor")
-
-    const changedChannelIds = new Set<string>()
-    const res = await applyBotAckCursors(
-      fakeDb,
-      "u_owner_1",
-      [
-        { channel: "/Demo#1234/general", channelId: "ch_owner_1", seq: 4 },
-        { channel: "/Demo#1234/ops", channelId: "ch_owner_2", seq: 7 },
-      ],
-      {
-        isolateTransientErrors: true,
-        callerKind: "human",
-        syncOwnerReadState: {
-          fanoutDeps: { db: fakeDb, env: {} as never },
-          changedChannelIds,
-        },
-      },
-    )
-
-    expect(syncOwnerSpy).toHaveBeenCalledTimes(1)
-    expect(bumpBatchSpy).not.toHaveBeenCalled()
-    expect(bumpSingleSpy).not.toHaveBeenCalled()
-    expect(changedChannelIds.size).toBe(0)
-    expect(res.ok).toBe(false)
-    expect(res.applied).toEqual([])
-    expect(res.failed).toHaveLength(2)
-    expect(res.failed.every((item) => item.code === "transient_error")).toBe(true)
-  })
-
   it("batches cross-channel decision card responder hydration into one listReplierUserIdsByReplyTargets call", async () => {
     const fakeDb = { batch: vi.fn() } as unknown as Database
     const repliersSpy = vi

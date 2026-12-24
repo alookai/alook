@@ -24,14 +24,12 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { parseBoundedInt } from "../../services/member-dto"
 import { parseSinceRevision } from "../../services/read-state"
-import { emitWorkThreadAckReceipt } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import {
   buildPrefetchedBundleMessages,
-  makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
-  requireBotOrWorkThreadActor,
+  requireBotActor,
 } from "../route-helpers"
 
 async function broadcastInboxChangedIfNeeded(
@@ -144,7 +142,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     if (stale) return c.json({ ...value, stale: true }, 200)
     return c.json(value, 200)
   })
-  .get("/me/marks", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/me/marks", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId
@@ -323,15 +321,14 @@ export const usersInboxRoutes = new Hono<AppEnv>()
   })
   .get(
     "/me/inbox/snapshot",
-    requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }),
+    requireCommunityActor({ allowInactiveBot: true }),
     async (c) => {
-      const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+      const gate = requireBotActor(c.get("actor")!)
       if (!gate.ok) return gate.response
-      const actor = gate.actor
+      const actor = gate.bot
       const botUserId = actor.userId
-      const isActive = actor.kind === "bot" ? actor.isActive : true
 
-      if (!isActive) {
+      if (!actor.isActive) {
         return c.json({ rows: [], pendingChannels: 0, pendingMessages: 0 }, 200)
       }
 
@@ -357,21 +354,18 @@ export const usersInboxRoutes = new Hono<AppEnv>()
   )
   .post(
     "/me/inbox/pull",
-    requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }),
+    requireCommunityActor({ allowInactiveBot: true }),
     async (c) => {
-      const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+      const gate = requireBotActor(c.get("actor")!)
       if (!gate.ok) return gate.response
-      const actor = gate.actor
-      const isWorkThread = actor.kind === "work_thread_machine"
+      const actor = gate.bot
       const botUserId = actor.userId
-      const isActive = actor.kind === "bot" ? actor.isActive : true
 
-      if (!isActive) {
+      if (!actor.isActive) {
         return c.json({ messages: [], hasMore: false, markedCount: 0 }, 200)
       }
 
       const db = getPrimaryDb(c.env.DB)
-      const fanoutDeps = isWorkThread ? makeFanoutDeps(c, db) : undefined
       let raw: unknown = {}
       try {
         const text = await c.req.raw.text()
@@ -387,20 +381,15 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
       const maxBytes = parsed.data.maxBytes
       const preAckCursors = parsed.data.ackCursors ?? []
-      // Work threads read the owner's unread without clearing red dots until explicit --ack.
-      const ackPulled = !isWorkThread && parsed.data.ackPulled === true
-      const shouldReturnAckResult = isWorkThread || preAckCursors.length > 0 || ackPulled
+      const ackPulled = parsed.data.ackPulled === true
+      const shouldReturnAckResult = preAckCursors.length > 0 || ackPulled
 
-      const preAckChangedChannelIds = isWorkThread ? new Set<string>() : undefined
       const prefetchedUsers = new Map<string, { id: string; name: string; discriminator: string }>()
       const [preAckResult, pulled] = await Promise.all([
         preAckCursors.length > 0
           ? applyBotAckCursors(db, botUserId, preAckCursors, {
               isolateTransientErrors: true,
-              callerKind: isWorkThread ? "human" : "bot",
-              ...(fanoutDeps
-                ? { syncOwnerReadState: { fanoutDeps, changedChannelIds: preAckChangedChannelIds } }
-                : {}),
+              callerKind: "bot",
             })
           : Promise.resolve(null),
         withD1Retry(
@@ -408,14 +397,6 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           { route: "community/users/me/inbox/pull:discovery" },
         ),
       ])
-      if (preAckResult) {
-        await emitWorkThreadAckReceipt(
-          makeDispatchDeps(c, db),
-          actor,
-          preAckResult.applied,
-          preAckChangedChannelIds,
-        )
-      }
       const { markedCount, resolvedChannels, prefetchedScopeRefs } = pulled
       const rows =
         pulled.allIds.length === 0 && pulled.mentionsIds.length === 0
@@ -579,11 +560,10 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       )
     },
   )
-  .post("/me/inbox/ack", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+  .post("/me/inbox/ack", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const actor = gate.actor
-    const isWorkThread = actor.kind === "work_thread_machine"
+    const actor = gate.bot
 
     const db = getPrimaryDb(c.env.DB)
     const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
@@ -593,14 +573,9 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
     }
 
-    const changedChannelIds = isWorkThread ? new Set<string>() : undefined
     const response = await applyBotAckCursors(db, actor.userId, parsed.data.cursors, {
-      callerKind: isWorkThread ? "human" : "bot",
-      ...(isWorkThread
-        ? { syncOwnerReadState: { fanoutDeps: makeFanoutDeps(c, db), changedChannelIds } }
-        : {}),
+      callerKind: "bot",
     })
-    await emitWorkThreadAckReceipt(makeDispatchDeps(c, db), actor, response.applied, changedChannelIds)
     return c.json(response, 200)
   })
   .post("/me/inbox/dms/read-all", requireHumanAuth(), async (c) => {
