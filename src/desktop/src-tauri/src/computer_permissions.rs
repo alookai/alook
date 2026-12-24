@@ -416,15 +416,46 @@ fn permissions_telemetry_code(status: &ComputerPermissionsStatus) -> (&'static s
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn open_settings_telemetry_target(permission: &str) -> &'static str {
+    match permission {
+        "accessibility" => "open_settings_ax",
+        "screen_recording" => "open_settings_sc",
+        _ => "open_settings_unknown",
+    }
+}
+
+fn report_permissions_telemetry(
+    target: &'static str,
+    outcome: &'static str,
+    error_code: Option<&'static str>,
+    started: std::time::Instant,
+) {
+    let ms = Some(started.elapsed().as_millis() as u64);
+    crate::native_telemetry::report_analytics_event(
+        "operation",
+        "native.permissions",
+        "computer_use",
+        target,
+        outcome,
+        error_code,
+        ms,
+    );
+}
+
 #[tauri::command]
 pub async fn computer_permissions_status(window: WebviewWindow) -> Result<ComputerPermissionsStatus, String> {
     crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
     let started = std::time::Instant::now();
-    let result = tauri::async_runtime::spawn_blocking(read_macos_permissions_status).await.map_err(|_| "Could not check permissions right now.".to_string())?;
-    let ms = Some(started.elapsed().as_millis() as u64);
+    let result = tauri::async_runtime::spawn_blocking(read_macos_permissions_status)
+        .await
+        .map_err(|_| "Could not check permissions right now.".to_string())?;
     match &result {
-        Ok(s) if s.supported => { let (o, c) = permissions_telemetry_code(s); crate::native_telemetry::report_analytics_event("operation", "native.permissions", "computer_use", "ax_sc_status", o, c, ms); }
-        Err(_) => crate::native_telemetry::report_analytics_event("operation", "native.permissions", "computer_use", "ax_sc_status", "error", Some("probe_failed"), ms),
+        Ok(s) if s.supported => {
+            let (o, c) = permissions_telemetry_code(s);
+            report_permissions_telemetry("ax_sc_status", o, c, started);
+        }
+        Err(_) => report_permissions_telemetry("ax_sc_status", "error", Some("probe_failed"), started),
         _ => {}
     }
     result
@@ -439,10 +470,14 @@ pub async fn computer_permissions_open_settings(
     crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
+        let started = std::time::Instant::now();
         let normalized = permission.trim().to_string();
-        let url = system_settings_url_for_permission(&normalized)
-            .ok_or_else(|| "Unsupported permission setting.".to_string())?;
-        tauri::async_runtime::spawn_blocking(move || {
+        let target = open_settings_telemetry_target(&normalized);
+        let Some(url) = system_settings_url_for_permission(&normalized) else {
+            report_permissions_telemetry(target, "error", Some("invalid_permission"), started);
+            return Err("Unsupported permission setting.".to_string());
+        };
+        let result = tauri::async_runtime::spawn_blocking(move || {
             prompt_macos_permission_best_effort(&normalized);
             let mut cmd = std::process::Command::new("/usr/bin/open");
             cmd.arg(url);
@@ -456,7 +491,13 @@ pub async fn computer_permissions_open_settings(
             }
         })
         .await
-        .map_err(|_| "Could not open System Settings.".to_string())?
+        .map_err(|_| "Could not open System Settings.".to_string())
+        .and_then(|inner| inner);
+        match &result {
+            Ok(()) => report_permissions_telemetry(target, "ok", None, started),
+            Err(_) => report_permissions_telemetry(target, "error", Some("open_failed"), started),
+        }
+        result
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -473,7 +514,8 @@ pub async fn computer_permissions_reset(
     crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(|| {
+        let started = std::time::Instant::now();
+        let result = tauri::async_runtime::spawn_blocking(|| {
             let _guard = permissions_probe_lock().lock().unwrap_or_else(|e| e.into_inner());
             let helper_bin = resolve_computer_helper();
             for &(service, bundle_id) in reset_tcc_targets(helper_bin.is_some()) {
@@ -489,7 +531,13 @@ pub async fn computer_permissions_reset(
             read_macos_permissions_status_unlocked(helper_bin.as_deref(), Some("accessibility"))
         })
         .await
-        .map_err(|_| "Could not reset permissions.".to_string())?
+        .map_err(|_| "Could not reset permissions.".to_string())
+        .and_then(|inner| inner);
+        match &result {
+            Ok(_) => report_permissions_telemetry("reset", "ok", None, started),
+            Err(_) => report_permissions_telemetry("reset", "error", Some("reset_failed"), started),
+        }
+        result
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -609,5 +657,8 @@ mod tests {
         assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "denied", "denied", true)), ("error", Some("both_denied")));
         assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "denied", "granted", true)), ("error", Some("ax_denied")));
         assert_eq!(permissions_telemetry_code(&ComputerPermissionsStatus::new(true, "granted", "denied", true)), ("error", Some("sc_denied")));
+        assert_eq!(open_settings_telemetry_target("accessibility"), "open_settings_ax");
+        assert_eq!(open_settings_telemetry_target("screen_recording"), "open_settings_sc");
+        assert_eq!(open_settings_telemetry_target("other"), "open_settings_unknown");
     }
 }

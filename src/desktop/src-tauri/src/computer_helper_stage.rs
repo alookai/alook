@@ -319,6 +319,17 @@ fn default_macos_helper_stage_root_for_home(home: Option<&std::ffi::OsStr>) -> O
     )
 }
 
+static STAGE_FALLBACK_REPORTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn should_report_stage_fallback(reported: &std::sync::atomic::AtomicBool, staged: bool) -> bool {
+    if staged {
+        reported.store(false, std::sync::atomic::Ordering::Relaxed);
+        return false;
+    }
+    !reported.swap(true, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn resolve_computer_helper() -> Option<PathBuf> {
     let bundled = std::env::current_exe()
         .ok()
@@ -327,11 +338,36 @@ pub(crate) fn resolve_computer_helper() -> Option<PathBuf> {
     if crate::app_origin::is_dev_mode() {
         return Some(bundled);
     }
+    let started = Instant::now();
     let home = std::env::var_os("HOME");
-    if let Some(stage_root) = default_macos_helper_stage_root_for_home(home.as_deref()) {
-        if let Some(staged) = stage_macos_computer_helper(&bundled, &stage_root) {
-            return Some(staged);
+    let Some(stage_root) = default_macos_helper_stage_root_for_home(home.as_deref()) else {
+        if should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, false) {
+            crate::native_telemetry::report_analytics_event(
+                "operation",
+                "native.permissions",
+                "computer_use",
+                "stage_fallback",
+                "error",
+                Some("invalid_home"),
+                None,
+            );
         }
+        return Some(bundled);
+    };
+    if let Some(staged) = stage_macos_computer_helper(&bundled, &stage_root) {
+        should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, true);
+        return Some(staged);
+    }
+    if should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, false) {
+        crate::native_telemetry::report_analytics_event(
+            "operation",
+            "native.permissions",
+            "computer_use",
+            "stage_fallback",
+            "error",
+            Some("stage_failed"),
+            Some(started.elapsed().as_millis() as u64),
+        );
     }
     Some(bundled)
 }
@@ -374,6 +410,12 @@ mod tests {
             default_macos_helper_stage_root_for_home(Some(std::ffi::OsStr::new("/abs/home"))),
             Some(PathBuf::from("/abs/home/Library/Application Support/Alook"))
         );
+
+        let fallback_flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(should_report_stage_fallback(&fallback_flag, false));
+        assert!(!should_report_stage_fallback(&fallback_flag, false));
+        assert!(!should_report_stage_fallback(&fallback_flag, true));
+        assert!(should_report_stage_fallback(&fallback_flag, false));
 
         let stage_root = tmp.path().join("AppSupport/Alook");
         let staged_bin = stage_macos_computer_helper(&src_bin, &stage_root).unwrap();
