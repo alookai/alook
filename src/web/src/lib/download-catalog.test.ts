@@ -22,7 +22,11 @@ function release(version: string, complete = true, patch: Record<string, unknown
       ...(complete ? [asset("latest.json", version)] : []),
       ...DOWNLOAD_TARGETS.map((target) =>
         asset(
-          target.id === "linux-rpm" ? `Alook-${version}-1.x86_64.rpm` : `Alook_${version}${target.suffix}`,
+          target.id === "linux-rpm"
+            ? `Alook-${version}-1.x86_64.rpm`
+            : target.id === "linux-arm64-rpm"
+              ? `Alook-${version}-1.aarch64.rpm`
+              : `Alook_${version}${target.suffix}`,
           version,
         ),
       ),

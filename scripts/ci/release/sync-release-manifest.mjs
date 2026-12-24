@@ -19,6 +19,9 @@ export const DOWNLOAD_TARGETS = [
   { id: "linux-deb", platform: "linux", suffix: "_amd64.deb" },
   { id: "linux-rpm", platform: "linux", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", platform: "linux", suffix: "_amd64.AppImage" },
+  { id: "linux-arm64-deb", platform: "linux", suffix: "_arm64.deb" },
+  { id: "linux-arm64-rpm", platform: "linux", suffix: ".aarch64.rpm" },
+  { id: "linux-arm64-appimage", platform: "linux", suffix: "_aarch64.AppImage" },
   { id: "android-apk", platform: "android", suffix: "_android.apk" },
 ]
 
@@ -257,9 +260,10 @@ export async function buildReleaseManifest(
       }
       const asset = release.assets.find((item) => {
         if (!item || typeof item.name !== "string") return false
-        if (target.id === "linux-rpm") {
+        if (target.id === "linux-rpm" || target.id === "linux-arm64-rpm") {
           const prefix = `Alook-${versionText}-`
-          return item.name.startsWith(prefix) && /^\d+\.x86_64\.rpm$/.test(item.name.slice(prefix.length))
+          const arch = target.id === "linux-arm64-rpm" ? "aarch64" : "x86_64"
+          return item.name.startsWith(prefix) && new RegExp(`^\\d+\\.${arch}\\.rpm$`).test(item.name.slice(prefix.length))
         }
         return item.name === `Alook_${versionText}${target.suffix}`
       })

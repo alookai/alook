@@ -37,6 +37,12 @@ const SAMPLE_INSTALLERS: DownloadInstaller[] = [
     url: "https://downloads.alook.ai/Alook_0.1.95_amd64.AppImage",
     bytes: 22_000_000,
   },
+  {
+    id: "linux-arm64-appimage",
+    version: "0.1.95",
+    url: "https://downloads.alook.ai/Alook_0.1.95_aarch64.AppImage",
+    bytes: 21_500_000,
+  },
 ]
 
 describe("web-desktop-download-prompt storage", () => {
@@ -153,6 +159,48 @@ describe("resolveWebDesktopDownloadAction", () => {
       openInNewTab: false,
       primaryLabel: "Download for Linux",
       specLabel: "Linux · x64 · v0.1.95",
+      platformIcon: "linux",
+      showAllPlatforms: true,
+    })
+
+    expect(
+      resolveWebDesktopDownloadAction(
+        { platform: "linux", architecture: "arm64" },
+        SAMPLE_INSTALLERS,
+      ),
+    ).toEqual({
+      href: "https://downloads.alook.ai/Alook_0.1.95_aarch64.AppImage",
+      openInNewTab: false,
+      primaryLabel: "Download for Linux",
+      specLabel: "Linux · ARM64 · v0.1.95",
+      platformIcon: "linux",
+      showAllPlatforms: true,
+    })
+
+    expect(
+      resolveWebDesktopDownloadAction(
+        { platform: "linux", architecture: "unknown" },
+        SAMPLE_INSTALLERS,
+      ),
+    ).toEqual({
+      href: "/download#linux",
+      openInNewTab: true,
+      primaryLabel: "Download for Linux",
+      specLabel: "Linux",
+      platformIcon: "linux",
+      showAllPlatforms: true,
+    })
+
+    expect(
+      resolveWebDesktopDownloadAction(
+        { platform: "linux", architecture: "arm64" },
+        SAMPLE_INSTALLERS.filter((item) => item.id !== "linux-arm64-appimage"),
+      ),
+    ).toEqual({
+      href: "/download#linux",
+      openInNewTab: true,
+      primaryLabel: "Download for Linux",
+      specLabel: "Linux",
       platformIcon: "linux",
       showAllPlatforms: true,
     })

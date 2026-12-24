@@ -12,8 +12,21 @@ export const DOWNLOAD_TARGETS = [
   { id: "linux-deb", platform: "linux", label: "Debian / Ubuntu · x64", format: "DEB", suffix: "_amd64.deb" },
   { id: "linux-rpm", platform: "linux", label: "Fedora / RHEL · x64", format: "RPM", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", platform: "linux", label: "Linux x64", format: "AppImage", suffix: "_amd64.AppImage" },
+  { id: "linux-arm64-deb", platform: "linux", label: "Debian / Ubuntu · ARM64", format: "DEB", suffix: "_arm64.deb" },
+  { id: "linux-arm64-rpm", platform: "linux", label: "Fedora / RHEL · ARM64", format: "RPM", suffix: ".aarch64.rpm" },
+  { id: "linux-arm64-appimage", platform: "linux", label: "Linux ARM64", format: "AppImage", suffix: "_aarch64.AppImage" },
   { id: "android-apk", platform: "android", label: "Android", format: "APK", suffix: "_android.apk" },
 ] as const satisfies readonly { id: DownloadTargetId; platform: string; label: string; format: string; suffix: string }[]
+
+export const LINUX_ARM64_TARGET_IDS: ReadonlySet<DownloadTargetId> = new Set([
+  "linux-arm64-deb",
+  "linux-arm64-rpm",
+  "linux-arm64-appimage",
+])
+
+export function hasLinuxArm64Installers(installers: readonly DownloadInstaller[]): boolean {
+  return installers.some((installer) => LINUX_ARM64_TARGET_IDS.has(installer.id))
+}
 
 export type DownloadPlatform = (typeof DOWNLOAD_TARGETS)[number]["platform"] | "ios" | "unknown"
 
@@ -64,8 +77,12 @@ export function currentDownloadTargets(environment: DownloadEnvironment): Downlo
     if (architecture === "x64") return ["mac-intel"]
     return architecture === "unknown" ? ["mac-arm", "mac-intel"] : []
   }
+  if (platform === "linux") {
+    if (architecture === "x64") return ["linux-appimage", "linux-deb", "linux-rpm"]
+    if (architecture === "arm64") return ["linux-arm64-appimage", "linux-arm64-deb", "linux-arm64-rpm"]
+    return architecture === "unknown" ? ["linux-appimage", "linux-arm64-appimage"] : []
+  }
   if (architecture === "arm64" || architecture === "unsupported") return []
   if (platform === "windows") return ["windows-exe", "windows-msi"]
-  if (platform === "linux") return ["linux-appimage", "linux-deb", "linux-rpm"]
   return []
 }

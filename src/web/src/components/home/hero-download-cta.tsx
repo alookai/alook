@@ -21,10 +21,10 @@ const DESKTOP_PLATFORM_CTA = {
 } as const
 
 function needsDirectInstallerCatalog(environment: DownloadEnvironment): boolean {
-  if (environment.platform === "macos") {
+  if (environment.platform === "macos" || environment.platform === "linux") {
     return environment.architecture === "arm64" || environment.architecture === "x64"
   }
-  if (environment.platform === "windows" || environment.platform === "linux") {
+  if (environment.platform === "windows") {
     return environment.architecture !== "arm64" && environment.architecture !== "unsupported"
   }
   return false
@@ -42,14 +42,17 @@ export function resolveHeroDownloadAction(
   ) {
     return { label: fallbackLabel, href: "/download" }
   }
-  if (
-    environment.platform !== "macos"
-    && (environment.architecture === "arm64" || environment.architecture === "unsupported")
-  ) {
+  if (environment.architecture === "unsupported") {
+    return { label: fallbackLabel, href: "/download" }
+  }
+  if (environment.platform === "windows" && environment.architecture === "arm64") {
     return { label: fallbackLabel, href: "/download" }
   }
   const desktop = DESKTOP_PLATFORM_CTA[environment.platform]
-  if (environment.platform === "macos" && environment.architecture === "unknown") {
+  if (
+    (environment.platform === "macos" || environment.platform === "linux")
+    && environment.architecture === "unknown"
+  ) {
     return { label: desktop.label, href: desktop.fallbackHref }
   }
   const targets = currentDownloadTargets(environment)

@@ -21,7 +21,25 @@ it("offers both real Mac packages when the browser does not reveal its chip", ()
   expect(currentDownloadTargets({ platform: "macos", architecture: "x64" })).toEqual(["mac-intel"])
 })
 
-it.each(["windows", "linux"] as const)("does not silently offer an x64 installer to known ARM %s", platform => {
-  expect(currentDownloadTargets({ platform, architecture: "arm64" })).toEqual([])
-  expect(currentDownloadTargets({ platform, architecture: "unsupported" })).toEqual([])
+it("resolves Linux x64, Linux ARM64, and dual Linux chip choices when architecture is unknown", () => {
+  expect(currentDownloadTargets({ platform: "linux", architecture: "x64" })).toEqual([
+    "linux-appimage",
+    "linux-deb",
+    "linux-rpm",
+  ])
+  expect(currentDownloadTargets({ platform: "linux", architecture: "arm64" })).toEqual([
+    "linux-arm64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-rpm",
+  ])
+  expect(currentDownloadTargets({ platform: "linux", architecture: "unknown" })).toEqual([
+    "linux-appimage",
+    "linux-arm64-appimage",
+  ])
+  expect(currentDownloadTargets({ platform: "linux", architecture: "unsupported" })).toEqual([])
+})
+
+it("does not silently offer an x64 installer to known ARM Windows or unsupported Windows", () => {
+  expect(currentDownloadTargets({ platform: "windows", architecture: "arm64" })).toEqual([])
+  expect(currentDownloadTargets({ platform: "windows", architecture: "unsupported" })).toEqual([])
 })

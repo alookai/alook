@@ -6,7 +6,14 @@ import { SiApple, SiLinux, SiAndroid, SiGoogleplay } from "@icons-pack/react-sim
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { LandingFooter } from "@/components/home/landing-footer"
 import { LandingPoster, LandingReachPoster } from "@/components/home/landing-reach-frame"
-import { ALOOK_RELEASES_URL, DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
+import {
+  ALOOK_RELEASES_URL,
+  DOWNLOAD_TARGETS,
+  IOS_TESTFLIGHT_URL,
+  LINUX_ARM64_TARGET_IDS,
+  hasLinuxArm64Installers,
+  type DownloadEnvironment,
+} from "@/lib/download-platforms"
 import type { DownloadCatalog } from "@/lib/download-catalog"
 import { DownloadCurrentPlatform } from "./download-current-platform"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
@@ -21,9 +28,12 @@ const INSTALLER = cn(buttonVariants({ variant: "secondary" }), "h-auto min-h-13 
 const PRIMARY = buttonVariants({ size: "lg" }) + " h-12 px-5 text-sm"
 const SECONDARY = buttonVariants({ size: "lg", variant: "secondary" }) + " h-12 px-5 text-sm"
 
-function InstallerChoices({ platform, catalog, loading = false }: { platform: "macos" | "windows" | "linux" | "android"; catalog: DownloadCatalog; loading?: boolean }) {
+function InstallerChoices({ platform, catalog, loading = false, showLinuxArm64 = false }: { platform: "macos" | "windows" | "linux" | "android"; catalog: DownloadCatalog; loading?: boolean; showLinuxArm64?: boolean }) {
+  const targets = DOWNLOAD_TARGETS.filter(target =>
+    target.platform === platform && (showLinuxArm64 || !LINUX_ARM64_TARGET_IDS.has(target.id)),
+  )
   return <ul className={styles.installers}>
-    {DOWNLOAD_TARGETS.filter(target => target.platform === platform).map(target => {
+    {targets.map(target => {
       const installer = catalog.installers.find(item => item.id === target.id)
       return <li key={target.id}>
         {installer ? <a href={installer.url} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform, delivery: "direct_installer" })} data-variant="secondary" className={`${INSTALLER} ${styles.installer}`}>
@@ -36,6 +46,7 @@ function InstallerChoices({ platform, catalog, loading = false }: { platform: "m
 }
 
 export function DownloadPageView({ catalog, initialEnvironment, loading = false }: { catalog: DownloadCatalog; initialEnvironment?: DownloadEnvironment; loading?: boolean }) {
+  const showLinuxArm64 = hasLinuxArm64Installers(catalog.installers)
   return <div className={`landing ${landing.page} ${styles.page}`}>
     <PublicSiteHeader currentPath="/download" />
     <main>
@@ -58,7 +69,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
             <div className={styles.platformList}>
               <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} loading={loading} /></details>
               <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} loading={loading} /></details>
-              <details className={styles.platform} id="linux" open><summary><SiLinux size={23} aria-hidden="true" /><h3>Linux</h3><span>x64</span></summary><InstallerChoices platform="linux" catalog={catalog} loading={loading} /></details>
+              <details className={styles.platform} id="linux" open><summary><SiLinux size={23} aria-hidden="true" /><h3>Linux</h3><span>{showLinuxArm64 ? "x64 · ARM64" : "x64"}</span></summary><InstallerChoices platform="linux" catalog={catalog} loading={loading} showLinuxArm64={showLinuxArm64} /></details>
             </div>
           </div>
           <p className={styles.releaseNote}>{!loading && catalog.unavailable ? "We couldn’t load the download list. " : "Looking for a different release? "}<a href={ALOOK_RELEASES_URL}>View releases on GitHub <ArrowUpRight size={14} aria-hidden="true" /></a></p>

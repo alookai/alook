@@ -8,7 +8,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { DownloadPageView } from "./download-page"
-import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL } from "@/lib/download-platforms"
+import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, LINUX_ARM64_TARGET_IDS } from "@/lib/download-platforms"
 import { PublicSiteHeader } from "../home/public-site-header"
 
 function expectStoreDestinations(document: Document) {
@@ -69,8 +69,20 @@ describe("complete server-rendered download page", () => {
     expect(html).toContain('id="macos" open=""')
     expect(html).toContain('id="windows" open=""')
     expect(html).toContain('id="linux" open=""')
+    expect(html).toContain("<span>x64 · ARM64</span>")
     expect(html).toContain('href="/c/me"')
     expect(html).toContain('href="https://github.com/alookai/alook/releases"')
+  })
+
+  it("hides Linux ARM64 rows and keeps x64 summary badge before an ARM64 release is published", () => {
+    const preArm64Installers = DOWNLOAD_TARGETS
+      .filter(target => !LINUX_ARM64_TARGET_IDS.has(target.id))
+      .map(target => ({ id: target.id, version: "1.0.0", bytes: 1000, url: `https://github.com/alookai/alook/releases/download/v1.0.0/${target.id}` }))
+    const html = renderToStaticMarkup(createElement(DownloadPageView, { catalog: { installers: preArm64Installers, unavailable: false } }))
+    expect(html).toContain("<span>x64</span>")
+    expect(html).not.toContain("<span>x64 · ARM64</span>")
+    expect(html).not.toContain("ARM64")
+    expect(html).not.toContain("Not available right now")
   })
 
   it("keeps browsing/release fallbacks and store links when the catalog cannot load", () => {

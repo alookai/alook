@@ -61,6 +61,7 @@ const SAMPLE_INSTALLERS: DownloadInstaller[] = [
   { id: "mac-intel", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_x64.dmg", bytes: 44_000_000 },
   { id: "windows-exe", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_x64-setup.exe", bytes: 38_000_000 },
   { id: "linux-appimage", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_amd64.AppImage", bytes: 51_000_000 },
+  { id: "linux-arm64-appimage", version: "0.2.0", url: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_aarch64.AppImage", bytes: 49_000_000 },
 ]
 
 beforeEach(() => {
@@ -90,9 +91,11 @@ describe("resolveHeroDownloadAction", () => {
       .toEqual({ label: "Download Desktop", href: "/download" })
   })
 
-  it("never guesses Mac chip when macOS architecture is unknown", () => {
+  it("never guesses Mac or Linux chip when architecture is unknown", () => {
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
       .toEqual({ label: "Download for Mac", href: "/download#macos" })
+    expect(resolveHeroDownloadAction({ platform: "linux", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Linux", href: "/download#linux" })
   })
 
   it("resolves direct desktop installers when platform and architecture match", () => {
@@ -104,6 +107,10 @@ describe("resolveHeroDownloadAction", () => {
       .toEqual({ label: "Download for Windows", href: SAMPLE_INSTALLERS[2]!.url })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
       .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[3]!.url })
+    expect(resolveHeroDownloadAction({ platform: "linux", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
+      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[4]!.url })
+    expect(resolveHeroDownloadAction({ platform: "linux", architecture: "arm64" }, SAMPLE_INSTALLERS.slice(0, 4), "Download Desktop"))
+      .toEqual({ label: "Download for Linux", href: "/download#linux" })
   })
 
   it("falls back to platform anchors before catalog installers arrive", () => {

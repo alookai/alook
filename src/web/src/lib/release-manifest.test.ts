@@ -24,7 +24,9 @@ function makeValidManifest(overrides: Partial<ReleaseManifest> = {}): ReleaseMan
       const filename =
         target.id === "linux-rpm"
           ? `Alook-${version}-1.x86_64.rpm`
-          : `Alook_${version}${target.suffix}`
+          : target.id === "linux-arm64-rpm"
+            ? `Alook-${version}-1.aarch64.rpm`
+            : `Alook_${version}${target.suffix}`
       return {
         id: target.id,
         version,
@@ -48,6 +50,18 @@ function makeValidManifest(overrides: Partial<ReleaseManifest> = {}): ReleaseMan
         "linux-x86_64-rpm": {
           url: makeInstallerUrl(desktopVersion, `Alook-${desktopVersion}-1.x86_64.rpm`),
           signature: "dW50cnVzdGVkIGNvbW1lbnQ6IHJwbQ==",
+        },
+        "linux-aarch64-rpm": {
+          url: makeInstallerUrl(desktopVersion, `Alook-${desktopVersion}-1.aarch64.rpm`),
+          signature: "dW50cnVzdGVkIGNvbW1lbnQ6IGFybTY0cnBt",
+        },
+        "linux-aarch64-deb": {
+          url: makeInstallerUrl(desktopVersion, `Alook_${desktopVersion}_arm64.deb`),
+          signature: "dW50cnVzdGVkIGNvbW1lbnQ6IGFybTY0ZGVi",
+        },
+        "linux-aarch64-appimage": {
+          url: makeInstallerUrl(desktopVersion, `Alook_${desktopVersion}_aarch64.AppImage`),
+          signature: "dW50cnVzdGVkIGNvbW1lbnQ6IGFybTY0YXBw",
         },
       },
     },

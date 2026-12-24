@@ -17,6 +17,9 @@ const RELEASE_DOWNLOAD_TARGETS = [
   { id: "linux-deb", suffix: "_amd64.deb" },
   { id: "linux-rpm", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", suffix: "_amd64.AppImage" },
+  { id: "linux-arm64-deb", suffix: "_arm64.deb" },
+  { id: "linux-arm64-rpm", suffix: ".aarch64.rpm" },
+  { id: "linux-arm64-appimage", suffix: "_aarch64.AppImage" },
   { id: "android-apk", suffix: "_android.apk" },
 ] as const
 
@@ -169,6 +172,10 @@ function matchesInstallerAssetName(targetId: DownloadTargetId, version: string, 
   if (targetId === "linux-rpm") {
     const prefix = `Alook-${version}-`
     return assetName.startsWith(prefix) && /^\d+\.x86_64\.rpm$/.test(assetName.slice(prefix.length))
+  }
+  if (targetId === "linux-arm64-rpm") {
+    const prefix = `Alook-${version}-`
+    return assetName.startsWith(prefix) && /^\d+\.aarch64\.rpm$/.test(assetName.slice(prefix.length))
   }
   return assetName === `Alook_${version}${target.suffix}`
 }

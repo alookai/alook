@@ -36,6 +36,7 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
 import {
   currentDownloadTargets,
+  LINUX_ARM64_TARGET_IDS,
   type DownloadEnvironment,
   type DownloadInstaller,
 } from "@/lib/download-platforms"
@@ -64,7 +65,8 @@ export function resolveWebDesktopDownloadAction(
 ): WebDesktopDownloadAction {
   const targets = currentDownloadTargets(environment)
   const available = targets.flatMap((id) => installers.find((installer) => installer.id === id) ?? [])
-  const chooseChip = environment.platform === "macos" && environment.architecture === "unknown"
+  const chooseChip = (environment.platform === "macos" || environment.platform === "linux")
+    && environment.architecture === "unknown"
   const directInstaller = !chooseChip ? (available[0] ?? null) : null
 
   if (environment.platform === "macos") {
@@ -96,11 +98,15 @@ export function resolveWebDesktopDownloadAction(
   }
 
   if (environment.platform === "linux") {
+    const archLabel = directInstaller
+      ? (LINUX_ARM64_TARGET_IDS.has(directInstaller.id) ? "ARM64" : "x64")
+      : null
+    const specParts = ["Linux", archLabel, directInstaller ? `v${directInstaller.version}` : null].filter(Boolean)
     return {
       href: directInstaller ? directInstaller.url : "/download#linux",
       openInNewTab: !directInstaller,
       primaryLabel: "Download for Linux",
-      specLabel: directInstaller ? `Linux · x64 · v${directInstaller.version}` : "Linux",
+      specLabel: specParts.join(" · "),
       platformIcon: "linux",
       showAllPlatforms: true,
     }
