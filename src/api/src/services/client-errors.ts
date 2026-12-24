@@ -1,4 +1,5 @@
 import {
+  BOOT_IPC_FAILURE_REASONS,
   BOOT_PATH_SOURCES,
   BOOT_PROBE_IDS,
   BOOT_TIMING_KINDS,
@@ -69,6 +70,8 @@ const clientErrorStateSchema = z.strictObject({
   fromVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE).optional(),
   toVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE).optional(),
   durationMs: z.number().int().min(0).max(86_400_000).optional(),
+  shellVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE).optional(),
+  ipcFailureReason: z.enum(BOOT_IPC_FAILURE_REASONS).optional(),
 })
 
 const clientErrorEventSchema = z.strictObject({

@@ -12,8 +12,9 @@ import {
   evaluateUpdateAttemptBudget, fetchLiveVersion, getLastVersionProbeFailure, isChunkLoadError,
   isChunkResourceErrorEvent, isCurrentBusinessDocument, isValidReleaseVersion, isValidWebBuildId,
   parseBusinessUpdateBudget, parseBusinessUpdateMarker, parseUpdateAttemptRecord, pickHigherReleaseVersion,
-  readUpdateAttemptRecord, resetLastVersionProbeFailureForTests, restoreUpdateAttemptRecord,
-  stripBusinessUpdateParams, writeUpdateAttemptRecord, writeUpdateTimingHandoff,
+  readUpdateAttemptRecord, reregisterServiceWorker, resetLastVersionProbeFailureForTests, restoreUpdateAttemptRecord,
+  runBootRetryNewerDocumentReload, stripBusinessUpdateParams, unregisterServiceWorker, withDeadline,
+  writeUpdateAttemptRecord, writeUpdateTimingHandoff,
   type LiveWebVersion, type UpdateAttemptRecord, type VersionProbeFailure,
 } from "./service-worker/business-upgrade"
 import {
@@ -36,7 +37,6 @@ export { isChunkLoadError, isDocumentCleanForAutoUpdate, notifyAutoReloadBlocker
 
 type UpdateState = { phase: "current" | "updating" | "failed"; expectedVersion: number; availableBuildId?: string; latestDaemonVersion?: string; edgeReady?: true; ready?: true; budgetExhausted?: true }
 type Owner = { retire: (invalidatePersisted: boolean) => Promise<void>; registered: boolean; retired: false | "build" | "schema"; pending?: Promise<void>; failure?: { attempt: number; purpose: "build" | "schema"; error: unknown } }
-type SwUnregisterOutcome = "none" | "unregistered" | "failed"
 type BroadcastPayload = ({ type: "build"; buildId: string } | { type: "schema"; expectedVersion: number } | { type: "daemon"; version: string }) & { sender?: string }
 type AutoUpdateMode = "hidden" | "foreground" | "resume"
 
@@ -132,10 +132,6 @@ export function notePageLifecycleResume(): void {
   }
 }
 
-const withDeadline = <T>(promise: Promise<T>, timeoutMs: number) => new Promise<T>((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error("Operation timed out")), timeoutMs)
-  promise.then(v => { clearTimeout(timer); resolve(v) }, e => { clearTimeout(timer); reject(e) })
-})
 const addListener = (target: EventTarget | undefined, type: string, listener: EventListener, options?: AddEventListenerOptions) => {
   if (!target || typeof target.addEventListener !== "function") return () => {}
   target.addEventListener(type, listener, options)
@@ -189,30 +185,6 @@ function emitBudgetExhaustedOnce(target: "auto_update" | "schema_update", expect
     availableBuildId: buildId,
     recoveryAttempt: MAX_CROSS_BUILD_ATTEMPTS,
   })
-}
-
-async function unregisterServiceWorker(timeoutMs = SW_UNREGISTER_TIMEOUT_MS): Promise<SwUnregisterOutcome> {
-  let hasController = false, foundRegistration = false
-  try {
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return "none"
-    const sw = navigator.serviceWorker
-    if (!sw || typeof sw.getRegistration !== "function") return "none"
-    hasController = Boolean(sw.controller)
-    const registration = await withDeadline(Promise.resolve(sw.getRegistration()), timeoutMs)
-    if (!registration) return "none"
-    foundRegistration = true
-    if (typeof registration.unregister !== "function") return hasController ? "failed" : "none"
-    return Boolean(await withDeadline(Promise.resolve(registration.unregister()), timeoutMs)) ? "unregistered" : "failed"
-  } catch {
-    return foundRegistration || hasController ? "failed" : "none"
-  }
-}
-
-function reregisterServiceWorker(): void {
-  try {
-    const sw = typeof navigator !== "undefined" && "serviceWorker" in navigator ? navigator.serviceWorker : undefined
-    if (sw && typeof sw.register === "function") void Promise.resolve(sw.register("/sw.js", { scope: "/", updateViaCache: "none" })).catch(() => undefined)
-  } catch {}
 }
 
 const restoreSchemaServiceWorker = () => { if (!schemaSwUnregistered) return; schemaSwUnregistered = false; reregisterServiceWorker() }
@@ -990,4 +962,19 @@ export function reloadForLatestDocument(): Promise<boolean> {
   })().finally(() => { if (inFlightManualReload === run) inFlightManualReload = null })
   inFlightManualReload = run
   return run
+}
+
+export function reloadIfNewerDocumentAvailable(timeoutMs = 2_000): Promise<boolean> {
+  const startEpoch = lifecycleEpoch
+  return runBootRetryNewerDocumentReload(timeoutMs, {
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    buildId: WEB_BUILD_ID,
+    canProceed: () =>
+      !pageFrozen
+      && !nativeSuspended
+      && !inFlightManualReload
+      && startEpoch === lifecycleEpoch,
+    evaluateBudget,
+    reload: reloadForLatestDocument,
+  })
 }

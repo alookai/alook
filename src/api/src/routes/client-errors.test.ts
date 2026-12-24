@@ -896,4 +896,59 @@ describe("POST /api/client-errors", () => {
       expect(badRes.status, JSON.stringify(badState)).toBe(400)
     }
   })
+
+  it("accepts valid shellVersion and ipcFailureReason in state without shifting WAE indices and rejects malformed values with 400", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const res = await req.raw("POST", "/api/client-errors", {
+      headers: SAME_ORIGIN,
+      body: {
+        events: [
+          {
+            platform: "desktop_macos",
+            kind: "native_boot_failed",
+            appVersion: "0.1.116",
+            webBuildId: "build-1",
+            schemaVersion: 4,
+            surface: "/c",
+            boundary: "desktop_runtime_boot",
+            code: "ipc_timeout",
+            message: "Desktop runtime boot IPC failed",
+            stack: [],
+            breadcrumbs: [],
+            state: {
+              shellVersion: "0.1.116",
+              ipcFailureReason: "ipc_timeout",
+            },
+          },
+        ],
+      },
+    })
+    expect(res.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+    const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(waePoint.blobs).toHaveLength(13)
+    expect(waePoint.blobs[5]).toBe("native_boot_failed")
+    expect(waePoint.blobs[9]).toBe("ipc_timeout")
+    expect(waePoint.doubles).toEqual([1, 0])
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    const parsedLog = JSON.parse(String(warnSpy.mock.calls[0]?.[0])) as Record<string, unknown>
+    expect(parsedLog.state).toEqual({
+      shellVersion: "0.1.116",
+      ipcFailureReason: "ipc_timeout",
+    })
+
+    for (const badState of [
+      { shellVersion: "not-semver" },
+      { shellVersion: "/Users/alice/app" },
+      { shellVersion: "0.1.116".repeat(8) },
+      { ipcFailureReason: "raw_error_message" },
+      { ipcFailureReason: "" },
+    ]) {
+      const badRes = await req.raw("POST", "/api/client-errors", {
+        headers: SAME_ORIGIN,
+        body: { events: [{ platform: "desktop_macos", kind: "native_boot_failed", state: badState }] },
+      })
+      expect(badRes.status, JSON.stringify(badState)).toBe(400)
+    }
+  })
 })

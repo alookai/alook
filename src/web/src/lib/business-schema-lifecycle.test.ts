@@ -25,6 +25,7 @@ import {
   registerBusinessSchemaOwner,
   reloadBusinessSchemaUpdate,
   reloadForLatestDocument,
+  reloadIfNewerDocumentAvailable,
   rememberBusinessUpdateAttempt,
   requestBusinessSchemaUpdate,
   resetBusinessSchemaLifecycleForTests,
@@ -1811,5 +1812,87 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     } finally {
       removeProbe()
     }
+  })
+
+  it("reloadIfNewerDocumentAvailable returns false when offline, frozen, suspended, or on the same build without a waiting SW", async () => {
+    const h = setupHarness({
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID },
+    })
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+    expect(h.replace).not.toHaveBeenCalled()
+    expect(h.reload).not.toHaveBeenCalled()
+
+    // Offline guard short-circuits without fetching
+    h.fetchMock.mockClear()
+    h.setOnLine(false)
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+    expect(h.fetchMock).not.toHaveBeenCalled()
+    h.setOnLine(true)
+
+    // Frozen and nativeSuspended guards short-circuit without fetching
+    notePageLifecycleFreeze()
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+    expect(h.fetchMock).not.toHaveBeenCalled()
+    notePageLifecycleResume()
+
+    noteNativeLifecycleState("suspended")
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+    expect(h.fetchMock).not.toHaveBeenCalled()
+    noteNativeLifecycleState("resumed")
+  })
+
+  it("reloadIfNewerDocumentAvailable reloads once on newer buildId, respects 2s timeout, pokes waiting SW, and prevents reload loops", async () => {
+    const h = setupHarness({
+      initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-self-heal-next" },
+    })
+
+    // 1) Newer buildId triggers reloadForLatestDocument once; second call for same target is blocked
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
+    expect(h.replace).toHaveBeenCalledTimes(1)
+    expect(h.storage.get("alook:boot-retry-web-reload")).toBe(`${BUSINESS_SCHEMA_VERSION}:build-self-heal-next`)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    h.replace.mockClear()
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+    expect(h.replace).not.toHaveBeenCalled()
+
+    // 2) Waiting SW on same buildId sends SKIP_WAITING and reloads once, then blocks loop
+    resetBusinessSchemaLifecycleForTests()
+    h.storage.clear()
+    h.reload.mockClear()
+    h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+    const postMessage = vi.fn()
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: {
+        getRegistration: vi.fn(async () => ({ waiting: { postMessage }, unregister: h.unregister })),
+        register: h.register,
+      },
+    })
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+    expect(h.reload).toHaveBeenCalledTimes(1)
+    expect(h.storage.get("alook:boot-retry-web-reload")).toBe(`waiting_sw:${WEB_BUILD_ID}`)
+
+    h.reload.mockClear()
+    postMessage.mockClear()
+    expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+    expect(postMessage).not.toHaveBeenCalled()
+    expect(h.reload).not.toHaveBeenCalled()
+
+    // 3) Hanging /version.json respects bounded timeout and returns false cleanly
+    resetBusinessSchemaLifecycleForTests()
+    h.storage.clear()
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: {
+        getRegistration: vi.fn(async () => ({ unregister: h.unregister })),
+        register: h.register,
+      },
+    })
+    h.fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}))
+    const pending = reloadIfNewerDocumentAvailable(5_000)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await pending).toBe(false)
   })
 })

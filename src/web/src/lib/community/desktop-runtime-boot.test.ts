@@ -13,12 +13,17 @@ vi.mock("@alook/shared/mode", () => ({
   tauriInvoke: (...args: unknown[]) => mocks.tauriInvoke(...args),
 }))
 
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
 import {
+  classifyBootIpcError,
   formatBootByteProgress,
+  getCachedDesktopShellVersion,
   getDesktopRuntimeBootSnapshot,
+  getLastDesktopBootIpcFailureReason,
   isDesktopRuntimeBootShellIncompatible,
   normalizeBootSnapshot,
+  primeDesktopShellVersion,
   reportDesktopBootClientError,
   reportDesktopBootTiming,
   resetDesktopRuntimeBootForTest,
@@ -41,6 +46,7 @@ describe("desktop-runtime-boot store", () => {
     mocks.isDesktop = true
     mocks.tauriInvoke.mockReset()
     createdChannels.length = 0
+    resetClientErrorTelemetryForTests()
     resetDesktopRuntimeBootForTest()
     vi.stubGlobal("window", {
       location: { hostname: "alook.ai", pathname: "/c" },
@@ -711,5 +717,149 @@ describe("desktop-runtime-boot store", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("reads shellVersion synchronously from __ALOOK_NATIVE_RUNTIME__, falls back once to __TAURI__.app.getVersion(), and merges it into boot telemetry", async () => {
+    const sendBeacon = vi.fn(() => true)
+    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
+
+    // 1) Sync injected descriptor path
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.116" },
+      __TAURI__: { app: { getVersion: vi.fn(async () => "0.1.999") } },
+    })
+    expect(getCachedDesktopShellVersion()).toBe("0.1.116")
+    primeDesktopShellVersion()
+    expect(
+      (window as unknown as { __TAURI__: { app: { getVersion: ReturnType<typeof vi.fn> } } }).__TAURI__.app.getVersion,
+    ).not.toHaveBeenCalled()
+
+    expect(
+      reportDesktopBootClientError("Desktop runtime boot retry", {
+        kind: "ui_retry",
+        code: "ui_retry",
+        force: true,
+      }),
+    ).toBe(true)
+    const syncBlob = sendBeacon.mock.calls.at(-1)?.[1] as Blob
+    const syncJson = JSON.parse(await syncBlob.text()) as { events: Array<{ state?: Record<string, unknown> }> }
+    expect(syncJson.events[0]?.state?.shellVersion).toBe("0.1.116")
+
+    // 2) Async fallback when descriptor appVersion is absent (older shell)
+    resetDesktopRuntimeBootForTest()
+    const getVersion = vi.fn(async () => "0.1.114")
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __ALOOK_NATIVE_RUNTIME__: { platform: "macos" },
+      __TAURI__: { app: { getVersion } },
+    })
+    expect(getCachedDesktopShellVersion()).toBeUndefined()
+    primeDesktopShellVersion()
+    primeDesktopShellVersion()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getVersion).toHaveBeenCalledTimes(1)
+    expect(getCachedDesktopShellVersion()).toBe("0.1.114")
+
+    // 3) ACL rejection on getVersion() is swallowed silently
+    resetDesktopRuntimeBootForTest()
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __TAURI__: { app: { getVersion: vi.fn(async () => { throw new Error("not allowed by ACL") }) } },
+    })
+    primeDesktopShellVersion()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getCachedDesktopShellVersion()).toBeUndefined()
+  })
+
+  it("classifies boot IPC errors cleanly, emits zero-PII native_boot_failed events, and clears lastBootIpcFailureReason on ready", async () => {
+    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_listen not allowed by ACL"))).toBe("ipc_acl_denied")
+    expect(classifyBootIpcError("Command not allowed on any window")).toBe("ipc_acl_denied")
+    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_status not found"))).toBe("ipc_command_not_found")
+    expect(classifyBootIpcError(new Error("IPC request timed out"))).toBe("ipc_timeout")
+    expect(classifyBootIpcError(new Error("Transport broke at /Users/alice/secret token=cmt_123456"))).toBe("ipc_unknown")
+
+    const sendBeacon = vi.fn(() => true)
+    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.116" },
+      __TAURI__: {
+        core: {
+          Channel: class extends StubChannel {
+            constructor() {
+              super()
+              createdChannels.push(this)
+            }
+          },
+        },
+      },
+    })
+
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") {
+        throw new Error("Unexpected IPC failure at /Users/alice/private/path secret=cmk_99999")
+      }
+      if (cmd === "desktop_runtime_boot_status") {
+        throw new Error("Status request timed out while reading /Users/alice/file")
+      }
+      return undefined
+    })
+
+    const unsub = subscribeDesktopRuntimeBoot(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+    expect(sendBeacon.mock.calls.length).toBeGreaterThanOrEqual(2)
+    const payloads = await Promise.all(
+      sendBeacon.mock.calls.map(async (call) => {
+        const text = await (call[1] as Blob).text()
+        return { text, json: JSON.parse(text) as { events: Array<Record<string, unknown>> } }
+      }),
+    )
+    for (const payload of payloads) {
+      expect(payload.text).not.toContain("/Users/alice")
+      expect(payload.text).not.toContain("cmk_99999")
+    }
+    const events = payloads.flatMap((p) => p.json.events)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "native_boot_failed",
+        boundary: "desktop_runtime_boot",
+        code: "ipc_unknown",
+        message: "Desktop runtime boot IPC failed",
+        breadcrumbs: [],
+        stack: [],
+        state: expect.objectContaining({
+          shellVersion: "0.1.116",
+          ipcFailureReason: "ipc_unknown",
+        }),
+      }),
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "native_boot_failed",
+        boundary: "desktop_runtime_boot",
+        code: "ipc_timeout",
+        state: expect.objectContaining({
+          shellVersion: "0.1.116",
+          ipcFailureReason: "ipc_timeout",
+        }),
+      }),
+    )
+
+    // Transitioning to ready clears lastBootIpcFailureReason.
+    mocks.tauriInvoke.mockResolvedValueOnce({
+      phase: "ready",
+      downloadedBytes: 0,
+      totalBytes: null,
+      errorMessage: null,
+      retryable: false,
+    })
+    await retryDesktopRuntimeBootNative()
+    expect(getLastDesktopBootIpcFailureReason()).toBeNull()
+    unsub()
   })
 })

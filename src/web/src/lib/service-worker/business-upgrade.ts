@@ -4,6 +4,7 @@ import { isCommunityApplicationPath } from "../community/navigation/application-
 export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"
 export const BUSINESS_UPDATE_BUDGET_PARAM = "__alook_update_budget"
 export const UPDATE_ATTEMPT_STORAGE_KEY = "alook:business-schema-update-attempt"
+const BOOT_RETRY_WEB_RELOAD_STORAGE_KEY = "alook:boot-retry-web-reload"
 const UPDATE_TIMING_STORAGE_KEY = "alook:web-update-timing"
 export const WORKER_VERSION_PROBE = "alook:worker-version"
 export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
@@ -45,6 +46,7 @@ export type UpdateTimingHandoff = {
 }
 
 let lastVersionProbeFailure: VersionProbeFailure | null = null
+const bootRetryReloadTargets = new Set<string>()
 
 export function getLastVersionProbeFailure(): VersionProbeFailure | null {
   return lastVersionProbeFailure
@@ -52,6 +54,7 @@ export function getLastVersionProbeFailure(): VersionProbeFailure | null {
 
 export function resetLastVersionProbeFailureForTests(): void {
   lastVersionProbeFailure = null
+  bootRetryReloadTargets.clear()
 }
 
 const WEB_BUILD_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
@@ -567,4 +570,146 @@ export async function fetchLiveVersion(
     if (timer !== undefined) clearTimeout(timer)
     signal?.removeEventListener("abort", onAbort)
   }
+}
+
+export type SwUnregisterOutcome = "none" | "unregistered" | "failed"
+
+export const withDeadline = <T>(promise: Promise<T>, timeoutMs: number) =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Operation timed out")), timeoutMs)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+
+export async function unregisterServiceWorker(timeoutMs: number): Promise<SwUnregisterOutcome> {
+  let hasController = false
+  let foundRegistration = false
+  try {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return "none"
+    const sw = navigator.serviceWorker
+    if (!sw || typeof sw.getRegistration !== "function") return "none"
+    hasController = Boolean(sw.controller)
+    const registration = await withDeadline(Promise.resolve(sw.getRegistration()), timeoutMs)
+    if (!registration) return "none"
+    foundRegistration = true
+    if (typeof registration.unregister !== "function") return hasController ? "failed" : "none"
+    return Boolean(await withDeadline(Promise.resolve(registration.unregister()), timeoutMs)) ? "unregistered" : "failed"
+  } catch {
+    return foundRegistration || hasController ? "failed" : "none"
+  }
+}
+
+export function reregisterServiceWorker(): void {
+  try {
+    const sw = typeof navigator !== "undefined" && "serviceWorker" in navigator ? navigator.serviceWorker : undefined
+    if (sw && typeof sw.register === "function") {
+      void Promise.resolve(sw.register("/sw.js", { scope: "/", updateViaCache: "none" })).catch(() => undefined)
+    }
+  } catch {}
+}
+
+function hasBootRetryReloadTarget(targetKey: string): boolean {
+  if (bootRetryReloadTargets.has(targetKey)) return true
+  try {
+    return sessionStorage.getItem(BOOT_RETRY_WEB_RELOAD_STORAGE_KEY) === targetKey
+  } catch {
+    return false
+  }
+}
+
+function recordBootRetryReloadTarget(targetKey: string): void {
+  bootRetryReloadTargets.add(targetKey)
+  try {
+    sessionStorage.setItem(BOOT_RETRY_WEB_RELOAD_STORAGE_KEY, targetKey)
+  } catch {}
+}
+
+async function readWaitingServiceWorker(timeoutMs: number): Promise<ServiceWorker | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null
+    const sw = navigator.serviceWorker
+    if (!sw || typeof sw.getRegistration !== "function") return null
+    const registration = await Promise.race([
+      Promise.resolve(sw.getRegistration()),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs)
+      }),
+    ])
+    return registration?.waiting ?? null
+  } catch {
+    return null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export async function runBootRetryNewerDocumentReload(
+  timeoutMs: number,
+  deps: {
+    schemaVersion: number
+    buildId: string
+    canProceed: () => boolean
+    evaluateBudget: (marker: string) => UpdateBudgetDecision
+    reload: () => Promise<boolean>
+  },
+): Promise<boolean> {
+  const isOnline = typeof navigator === "undefined" || navigator.onLine !== false
+  if (!isCurrentBusinessDocument() || !isOnline || !deps.canProceed()) return false
+  let origin: string
+  try {
+    origin = new URL(window.location.href).origin
+  } catch {
+    return false
+  }
+  const boundedTimeoutMs =
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.min(2_000, Math.floor(timeoutMs))
+      : 2_000
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  const timer = setTimeout(() => controller?.abort(), boundedTimeoutMs)
+  let waitingSw: ServiceWorker | null = null
+  let live: LiveWebVersion | null = null
+  try {
+    const [foundWaiting, fetchedLive] = await Promise.all([
+      readWaitingServiceWorker(boundedTimeoutMs),
+      fetchLiveVersion(origin, boundedTimeoutMs, controller?.signal).catch(() => null),
+    ])
+    waitingSw = foundWaiting
+    live = fetchedLive
+  } finally {
+    clearTimeout(timer)
+  }
+  const stillOnline = typeof navigator === "undefined" || navigator.onLine !== false
+  if (!isCurrentBusinessDocument() || !stillOnline || !deps.canProceed()) return false
+  const hasNewerBuild =
+    live !== null
+    && (live.schemaVersion > deps.schemaVersion
+      || (live.schemaVersion === deps.schemaVersion && live.buildId !== deps.buildId))
+  if (!hasNewerBuild && !waitingSw) return false
+  const targetKey =
+    hasNewerBuild && live
+      ? `${live.schemaVersion}:${live.buildId}`
+      : `waiting_sw:${deps.buildId}`
+  const marker =
+    hasNewerBuild && live
+      ? businessUpdateMarker(live.schemaVersion, live.buildId)
+      : targetKey
+  if (hasBootRetryReloadTarget(targetKey)) return false
+  if (!deps.evaluateBudget(marker).allowed) return false
+  recordBootRetryReloadTarget(targetKey)
+  if (waitingSw) {
+    try {
+      waitingSw.postMessage({ type: "SKIP_WAITING" })
+    } catch {}
+  }
+  return deps.reload()
 }

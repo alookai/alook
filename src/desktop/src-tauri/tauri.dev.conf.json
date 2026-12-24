@@ -14,7 +14,7 @@
           "remote": {
             "urls": ["http://localhost:3000"]
           },
-          "permissions": ["desktop-commands"]
+          "permissions": ["desktop-commands", "core:app:allow-version"]
         },
         "native-geometry",
         "native-geometry-windows",

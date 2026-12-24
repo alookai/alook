@@ -3209,4 +3209,87 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     rotatedAutoPairView.unmount()
   })
+
+  it("attaches shellVersion and ipcFailureReason to ui_retry telemetry and triggers bounded Web reload probe on Retry", async () => {
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.reportClientError.mockClear()
+    const origPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    window.history.replaceState(null, "", "/c")
+    const origRuntime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
+    Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
+      configurable: true,
+      writable: true,
+      value: { platform: "macos", appVersion: "0.1.116" },
+    })
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ schemaVersion: 1, buildId: "same-build" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+
+    try {
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") {
+          throw new Error("IPC timed out while subscribing")
+        }
+        if (cmd === "desktop_runtime_boot_status") {
+          throw new Error("IPC timed out while polling")
+        }
+        if (cmd === "desktop_runtime_boot_retry") {
+          return {
+            phase: "ready",
+            downloadedBytes: 0,
+            totalBytes: null,
+            errorMessage: null,
+            retryable: false,
+          }
+        }
+        if (cmd === "daemon_local_machines") return []
+        return undefined
+      })
+
+      const view = renderBootHarness()
+      await waitFor(() => {
+        expect(screen.getByTestId("phase")).toHaveTextContent("error")
+      })
+
+      mocks.reportClientError.mockClear()
+      fireEvent.click(screen.getByText("Retry"))
+
+      await waitFor(() => {
+        expect(mocks.reportClientError).toHaveBeenCalledWith(
+          "Desktop runtime boot retry",
+          expect.objectContaining({
+            kind: "ui_retry",
+            code: "ui_retry",
+            boundary: "desktop_runtime_boot",
+            noStack: true,
+            breadcrumbs: [],
+            state: expect.objectContaining({
+              shellVersion: "0.1.116",
+              ipcFailureReason: "ipc_timeout",
+            }),
+          }),
+        )
+      })
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
+      await waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith(
+          expect.stringContaining("/version.json"),
+          expect.objectContaining({ cache: "no-store" }),
+        )
+      })
+      view.unmount()
+    } finally {
+      fetchSpy.mockRestore()
+      window.history.replaceState(null, "", origPath)
+      Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
+        configurable: true,
+        writable: true,
+        value: origRuntime,
+      })
+    }
+  })
 })

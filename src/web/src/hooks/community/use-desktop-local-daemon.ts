@@ -41,10 +41,12 @@ import {
   type DesktopRuntimeBootStateProjection,
   type LocalBootStage,
 } from "@/lib/community/desktop-local-daemon-lifecycle"
+import { reloadIfNewerDocumentAvailable } from "@/lib/business-schema-lifecycle"
 import {
   DESKTOP_RUNTIME_BOOT_CHECK_REVEAL_MS,
   DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS,
   getDesktopRuntimeBootSnapshot,
+  getLastDesktopBootIpcFailureReason,
   isDesktopRuntimeBootShellIncompatible,
   reportDesktopBootClientError,
   reportDesktopBootTiming,
@@ -726,10 +728,12 @@ export function useDesktopRuntimeBoot({
 
   const onRetry = useCallback(() => {
     recordClientErrorBreadcrumb("boot:retry")
+    const ipcFailureReason = getLastDesktopBootIpcFailureReason()
     reportDesktopBootClientError("Desktop runtime boot retry", {
       kind: "ui_retry",
       code: "ui_retry",
       force: true,
+      ...(ipcFailureReason ? { state: { ipcFailureReason } } : {}),
     })
     if (getLocalDaemonStateSnapshot().autoPairGuardBlockedAccountId === accountId) {
       recordAutoPairGuardBlocked(null)
@@ -741,6 +745,7 @@ export function useDesktopRuntimeBoot({
     if (getDesktopRuntimeBootSnapshot().phase === "error") {
       void retryDesktopRuntimeBootNative()
     }
+    void reloadIfNewerDocumentAvailable(2_000).catch(() => false)
     setRetryNonce((value) => value + 1)
   }, [accountId, setLocalStageForAccount])
 
