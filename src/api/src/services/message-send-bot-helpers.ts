@@ -1,8 +1,6 @@
-import { buildDecisionCardEmbed, createLogger, DECISION_CARD_MESSAGE_TYPE, formatDecisionCardSummary, formatHandle, parseNameAndTag, toDecisionCardAgentPayload, WS_EVENTS, type AgentWakeCommand, type DecisionCardAgentPayload, type DecisionCardAssignee, type DecisionCardInput, type WorkAttachmentRef } from "@alook/shared"
+import { buildDecisionCardEmbed, DECISION_CARD_MESSAGE_TYPE, formatDecisionCardSummary, formatHandle, parseNameAndTag, toDecisionCardAgentPayload, type AgentWakeCommand, type DecisionCardAgentPayload, type DecisionCardAssignee, type DecisionCardInput } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { broadcastToUserSafe, type ApiFanoutDeps } from "./fanout"
 import type { ApiMessageTarget } from "./message-create"
-import { generateApiId } from "./member-dto"
 import {
   resolvePrefetchedLocalWakes,
   type ApiDispatchDeps,
@@ -10,9 +8,6 @@ import {
 } from "./message-dispatcher"
 import { readCommunityResourceProfiles } from "./message-payload"
 import type { ApiRateLimitEnv } from "./rate-limit"
-import { dispatchWorkCommand } from "./work-thread"
-
-const log = createLogger({ service: "api-community-message-send" })
 
 export interface ApiMessageSendEnv extends ApiRateLimitEnv {
   COMMUNITY_MEDIA?: R2Bucket
@@ -224,133 +219,4 @@ export function resolveBotLocalWakes(
     },
     "bot_local_wakes_failed",
   )
-}
-
-function toWorkAttachmentRefs(
-  attachments: ReadonlyArray<{ id: string; filename: string; contentType?: string | null; size?: number | null }> | undefined,
-): WorkAttachmentRef[] {
-  return (attachments ?? []).map((att) => ({
-    id: att.id,
-    filename: att.filename,
-    contentType: att.contentType ?? "application/octet-stream",
-    size: att.size ?? 0,
-  }))
-}
-
-function formatWorkActorHandle(
-  actor: { name?: string | null; discriminator?: string | null } | null | undefined,
-): string | undefined {
-  return actor?.name ? formatHandle(actor.name, actor.discriminator ?? "0000") : undefined
-}
-
-function broadcastWorkThreadUpdated(
-  deps: ApiFanoutDeps,
-  ownerUserId: string,
-  channelId: string,
-  thread: Parameters<typeof queries.communityWorkThread.toWorkThreadSummary>[0],
-): Promise<void> {
-  return broadcastToUserSafe(deps, ownerUserId, {
-    type: WS_EVENTS.WORK_THREAD_UPDATED,
-    channelId,
-    thread: queries.communityWorkThread.toWorkThreadSummary(thread),
-  })
-}
-
-export async function autoWakeWorkThreadForBotMessage(
-  deps: ApiMessageSendDeps,
-  input: {
-    channelId: string
-    messageId?: string
-    botUserId: string
-    authorResourceProfile?: { name: string; discriminator: string }
-    content: string
-    attachments?: ReadonlyArray<{ id: string; filename: string; contentType?: string | null; size?: number | null }>
-  },
-): Promise<void> {
-  const { db, env } = deps
-  const { channelId, botUserId, content } = input
-  const maxBotHops = queries.communityWorkThread.MAX_CONSECUTIVE_BOT_WORK_TURNS ?? 3
-  try {
-    const workThread = await queries.communityWorkThread.getWorkThreadByChannelId(db, channelId)
-    if (!workThread || !workThread.machineId || (workThread.status === "waiting_input" && workThread.activeTurnId)) {
-      return
-    }
-    const consecutiveBotTurns = await queries.communityWorkThread.countConsecutiveBotWorkTurnsSinceLastHuman(
-      db,
-      channelId,
-      input.messageId ? { excludeMessageId: input.messageId } : undefined,
-    )
-    if (consecutiveBotTurns >= maxBotHops) return
-
-    const ownerUserId = workThread.ownerUserId
-    const [botUser, ownerUser, machine] = await Promise.all([
-      input.authorResourceProfile
-        ? Promise.resolve(input.authorResourceProfile)
-        : queries.user.getUserSelf(db, botUserId),
-      queries.user.getUserSelf(db, ownerUserId),
-      queries.communityMachine.getMachineByIdForUser(db, ownerUserId, workThread.machineId),
-    ])
-    if (!machine || machine.status !== "online") return
-
-    const rawBotHandle = formatWorkActorHandle(botUser) ?? botUserId
-    const botHandle = rawBotHandle.replace(/[\r\n]+/g, " ").trim() || botUserId
-    const botAttachments = toWorkAttachmentRefs(input.attachments)
-    const sendBotSteer = async (activeTurnId: string) => {
-      const mentionHandle = botHandle.startsWith("@") ? botHandle : `@${botHandle}`
-      await dispatchWorkCommand(env, machine.id, {
-        type: "work:steer",
-        channelId,
-        turnId: activeTurnId,
-        steerId: generateApiId(),
-        prompt: `[Bot ${mentionHandle} — NOT the owner]\n${content}`,
-        ...(botAttachments.length > 0 ? { attachments: botAttachments } : {}),
-      })
-    }
-
-    if (workThread.status === "running" && workThread.activeTurnId) {
-      await sendBotSteer(workThread.activeTurnId)
-      return
-    }
-
-    const turnId = generateApiId()
-    const claimed = await queries.communityWorkThread.startWorkTurn(db, { channelId, ownerUserId, turnId })
-    if (!claimed || !("thread" in claimed)) {
-      const latest = await queries.communityWorkThread.getWorkThreadByChannelId(db, channelId)
-      if (latest?.status === "running" && latest.activeTurnId) {
-        await sendBotSteer(latest.activeTurnId)
-      }
-      return
-    }
-
-    const updated = claimed.thread
-    const ownerHandle = formatWorkActorHandle(ownerUser)
-    const [, dispatched] = await Promise.all([
-      broadcastWorkThreadUpdated(deps, ownerUserId, channelId, updated),
-      dispatchWorkCommand(env, machine.id, {
-        type: "work:send",
-        channelId,
-        turnId,
-        cwd: updated.cwd,
-        runtime: updated.runtime,
-        model: updated.model,
-        effort: updated.effort,
-        externalSessionId: updated.externalSessionId,
-        prompt: content,
-        ...(botAttachments.length > 0 ? { attachments: botAttachments } : {}),
-        sender: { role: "bot", handle: botHandle, ...(botUser?.name ? { displayName: botUser.name } : {}) },
-        ...(ownerHandle ? { ownerHandle } : {}),
-      }),
-    ])
-    if (!dispatched.ok || dispatched.data.sent === 0) {
-      const failed = await queries.communityWorkThread.failWorkTurn(db, {
-        channelId,
-        ownerUserId,
-        turnId,
-        error: dispatched.ok ? "Target machine is offline" : dispatched.error,
-      })
-      if (failed) await broadcastWorkThreadUpdated(deps, ownerUserId, channelId, failed)
-    }
-  } catch (err) {
-    log.warn("work_thread_bot_auto_wake_failed", { channelId, botUserId, err: String(err) })
-  }
 }

@@ -1,9 +1,6 @@
 import {
   createLogger,
   REMOTE_TRANSFER_R2_PREFIX,
-  WORK_THREAD_ARCHIVED_TTL_MS,
-  WORK_THREAD_AUTO_ARCHIVE_TTL_MS,
-  WS_EVENTS,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
@@ -11,14 +8,11 @@ import { billingClient } from "../billing/client"
 import { reconcileBilling } from "../billing/reconcile"
 import type { ApiExecutionContextLike } from "../broadcast"
 import { getPrimaryDb } from "../db"
-import { broadcastToUserSafe } from "../fanout"
 import {
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
 } from "../media-cleanup"
 import { executeAccountDeletion } from "../account-deletion"
-import { scheduleWorkSessionClose } from "../work-thread"
-import { deleteWorkThreadAndFanout } from "../work-thread-delete"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"
@@ -26,8 +20,6 @@ const orphanAttachmentCursorKey = "account-maintenance:orphan-attachment-cursor"
 const RELIABILITY_BUDGET_MS = 2 * 60_000
 const RELIABILITY_BATCH_LIMIT = 200
 const MEDIA_CLEANUP_FALLBACK_MAX_CONSECUTIVE_FAILURES = 3
-const ARCHIVED_WORK_THREAD_PURGE_LIMIT = 50
-const INACTIVE_WORK_THREAD_AUTO_ARCHIVE_LIMIT = 50
 const EPHEMERAL_TRANSFER_ORPHAN_GRACE_MS = 10 * 60_000
 
 async function recordMediaCleanupRowFailure(
@@ -55,98 +47,11 @@ async function recordMediaCleanupRowFailure(
   return errorCategory
 }
 
-async function purgeExpiredArchivedWorkThreads(
-  db: Database,
-  env: ApiEnv,
-  ctx: ApiExecutionContextLike | undefined,
-  deadline: number,
-): Promise<void> {
-  if (Date.now() >= deadline) return
-  try {
-    const cutoffIso = new Date(Date.now() - WORK_THREAD_ARCHIVED_TTL_MS).toISOString()
-    const expired = await queries.communityWorkThread.listExpiredArchivedWorkThreads(
-      db,
-      cutoffIso,
-      ARCHIVED_WORK_THREAD_PURGE_LIMIT,
-    )
-    if (expired.length === 0) return
-    const fanoutDeps = { db, env, executionCtx: ctx }
-    for (const row of expired) {
-      if (Date.now() >= deadline) break
-      try {
-        await deleteWorkThreadAndFanout(fanoutDeps, {
-          channelId: row.channelId,
-          ownerUserId: row.ownerUserId,
-          machineId: row.machineId,
-          requireWorkThreadArchivedBefore: cutoffIso,
-          mediaCleanupWarningEvent: "archived_work_thread_purge_media_cleanup_failed",
-        })
-      } catch {
-        log.warn("archived_work_thread_purge_failed", { channelId: row.channelId })
-      }
-    }
-  } catch {
-    log.warn("archived_work_thread_purge_pass_failed")
-  }
-}
-
-async function autoArchiveInactiveWorkThreads(
-  db: Database,
-  env: ApiEnv,
-  ctx: ApiExecutionContextLike | undefined,
-  deadline: number,
-): Promise<void> {
-  if (Date.now() >= deadline) return
-  try {
-    const cutoffIso = new Date(Date.now() - WORK_THREAD_AUTO_ARCHIVE_TTL_MS).toISOString()
-    const inactive = await queries.communityWorkThread.listInactiveWorkThreadsForAutoArchive(
-      db,
-      cutoffIso,
-      INACTIVE_WORK_THREAD_AUTO_ARCHIVE_LIMIT,
-    )
-    if (inactive.length === 0) return
-    const fanoutDeps = { db, env, executionCtx: ctx }
-    for (const row of inactive) {
-      if (Date.now() >= deadline) break
-      try {
-        const archived = await queries.communityWorkThread.autoArchiveInactiveWorkThread(db, {
-          channelId: row.channelId,
-          ownerUserId: row.ownerUserId,
-          cutoffIso,
-        })
-        if (!archived) continue
-        scheduleWorkSessionClose(env, ctx, archived.machineId, archived.channelId)
-        const summary = queries.communityWorkThread.toWorkThreadSummary(archived)
-        await Promise.allSettled([
-          broadcastToUserSafe(fanoutDeps, row.ownerUserId, {
-            type: WS_EVENTS.WORK_THREAD_UPDATED,
-            channelId: summary.channelId,
-            thread: summary,
-          }),
-          broadcastToUserSafe(fanoutDeps, row.ownerUserId, {
-            type: WS_EVENTS.UNREAD_BUMP,
-            userId: row.ownerUserId,
-            channelId: summary.channelId,
-          }),
-        ])
-      } catch {
-        log.warn("inactive_work_thread_auto_archive_failed", { channelId: row.channelId })
-      }
-    }
-  } catch {
-    log.warn("inactive_work_thread_auto_archive_pass_failed")
-  }
-}
-
 async function maintainReliabilityStorage(
   db: Database,
   env: ApiEnv,
-  ctx?: ApiExecutionContextLike,
 ) {
   const deadline = Date.now() + RELIABILITY_BUDGET_MS
-
-  await purgeExpiredArchivedWorkThreads(db, env, ctx, deadline)
-  await autoArchiveInactiveWorkThreads(db, env, ctx, deadline)
 
   if (Date.now() < deadline && env.COMMUNITY_MEDIA) {
     try {
@@ -423,5 +328,5 @@ export async function maintainAccounts(
       }
     }
   }
-  await maintainReliabilityStorage(db, env, ctx)
+  await maintainReliabilityStorage(db, env)
 }

@@ -9,7 +9,6 @@
     "src/api/src/routes/messages/properties.ts#GET /:id/properties": 1,
     "src/api/src/routes/servers/preferences-and-setup.ts#POST /:id/onboard": 3,
     "src/api/src/routes/users/inbox.ts#GET /me/marks": 1,
-    "src/api/src/services/account-maintenance/maintain.ts#autoArchiveInactiveWorkThreads": 1,
     "src/api/src/services/account-maintenance/maintain.ts#maintainAccounts": 3,
     "src/api/src/services/automation-setup.ts#runAutomationSetup": 4,
     "src/api/src/services/billing/reconcile.ts#notifyDeactivated": 2,
