@@ -4,7 +4,7 @@ import { hydrateRoot, type Root } from "react-dom/client"
 import { act } from "@/test/react-dom-harness"
 import { afterEach, expect, it, vi } from "vitest"
 
-vi.mock("@/hooks/community/use-me-route-memory", () => ({ useMeRouteMemory: () => {} }))
+vi.mock("@/hooks/community/use-me-route-memory", () => ({ useMeRouteMemory: () => {}, useLegacyWorkRedirect: () => {} }))
 vi.mock("./community-me-routes-bundle", () => ({
   FriendsRoute: () => null,
   BotsRoute: () => null,
