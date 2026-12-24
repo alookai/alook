@@ -174,18 +174,19 @@ function publishConversationEntryResult(
     if (entry.pinnedMessageIds !== undefined) {
       const entryPinnedIds = entry.pinnedMessageIds
       void afterCommunityCollectionWrites(registry, () => {
-        const existing = client.getQueryData<{ pins: Array<{ id: string } & Record<string, unknown>>; observed?: boolean }>(communityKeys.pins(channel.id))
-        const nextSet = new Set(entryPinnedIds)
-        const sameIds = existing !== undefined
-          && existing.pins.length === nextSet.size
-          && existing.pins.every((pin) => nextSet.has(pin.id))
-        if (!sameIds || (entryPinnedIds.length === 0 && existing?.observed !== true)) {
-          const existingById = new Map(existing?.pins.map((pin) => [pin.id, pin]))
-          client.setQueryData(communityKeys.pins(channel.id), {
-            pins: entryPinnedIds.map((id) => existingById.get(id) ?? { id }),
-            observed: entryPinnedIds.length === 0,
-          })
+        if (entryPinnedIds.length === 0) {
+          client.removeQueries({ queryKey: communityKeys.pinnedIdsSeed(channel.id), exact: true })
+          const existing = client.getQueryData<{ pins: Array<{ id: string }>; observed?: boolean }>(communityKeys.pins(channel.id))
+          if (existing === undefined || existing.pins.length > 0 || existing.observed !== true) {
+            client.setQueryData(communityKeys.pins(channel.id), { pins: [], observed: true })
+          }
+          return
         }
+        const existingSeed = client.getQueryData<string[]>(communityKeys.pinnedIdsSeed(channel.id))
+        const sameSeed = existingSeed !== undefined
+          && existingSeed.length === entryPinnedIds.length
+          && existingSeed.every((id, index) => id === entryPinnedIds[index])
+        if (!sameSeed) client.setQueryData(communityKeys.pinnedIdsSeed(channel.id), entryPinnedIds)
       })
     }
     if (entry.forumFeed) {

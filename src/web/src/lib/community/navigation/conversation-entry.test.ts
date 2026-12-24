@@ -1153,33 +1153,33 @@ describe("local New boundary derivation and cross-window lookup", () => {
     expect(getStaleTime(conversationEntryOptions(client, target))).toBe(0)
   })
 
-  it("hydrates communityKeys.pins synchronously from entry.pinnedMessageIds (observed=true when empty, observed=false when non-empty)", async () => {
+  it("seeds pinnedIdsSeed without writing partial stubs into communityKeys.pins, and marks empty pins observed=true", async () => {
     const { client } = await createCommunityQueryOwner()
 
-    // Non-empty pins seed cache with observed=false so pins drawer still hydrates full pin metadata on demand
+    // Non-empty pins seed the dedicated pinnedIdsSeed cache and NEVER write partial { id } stubs into communityKeys.pins
     load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m1", "m2"] })
     await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
-    const seeded = client.getQueryData<{ pins: Array<{ id: string }>; observed?: boolean }>(communityKeys.pins("c1"))
-    expect(seeded).toEqual({ pins: [{ id: "m1" }, { id: "m2" }], observed: false })
+    expect(client.getQueryData(communityKeys.pins("c1"))).toBeUndefined()
+    const seeded = client.getQueryData<string[]>(communityKeys.pinnedIdsSeed("c1"))
+    expect(seeded).toEqual(["m1", "m2"])
 
-    // Re-publishing identical pin IDs keeps the cached object reference intact (no spurious rerender)
-    load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m2", "m1"] })
+    // Re-publishing identical pin IDs keeps the cached seed array reference intact (no spurious rerender)
+    load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m1", "m2"] })
     await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
-    expect(client.getQueryData(communityKeys.pins("c1"))).toBe(seeded)
+    expect(client.getQueryData(communityKeys.pinnedIdsSeed("c1"))).toBe(seeded)
 
-    // Merging a pin delta preserves existing hydrated pin metadata for surviving IDs instead of clobbering with { id } stubs
-    const richPin = { id: "m1", content: "Hydrated pin content", authorName: "Maya" }
-    client.setQueryData(communityKeys.pins("c1"), { pins: [richPin], observed: true })
+    // Already-hydrated full pins cache stays untouched when a subsequent entry seeds non-empty pin IDs
+    const hydratedPins = { pins: [{ id: "m1" }], observed: true }
+    client.setQueryData(communityKeys.pins("c1"), hydratedPins)
     load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m1", "m3"] })
     await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
-    expect(client.getQueryData(communityKeys.pins("c1"))).toEqual({
-      pins: [richPin, { id: "m3" }],
-      observed: false,
-    })
+    expect(client.getQueryData(communityKeys.pins("c1"))).toBe(hydratedPins)
+    expect(client.getQueryData(communityKeys.pinnedIdsSeed("c1"))).toEqual(["m1", "m3"])
 
-    // Empty pinnedMessageIds marks pins observed=true so empty-pin channels skip redundant /pins fetches
+    // Empty pinnedMessageIds clears any stale seed and marks communityKeys.pins observed=true
     load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: [] })
     await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
+    expect(client.getQueryData(communityKeys.pinnedIdsSeed("c1"))).toBeUndefined()
     expect(client.getQueryData(communityKeys.pins("c1"))).toEqual({ pins: [], observed: true })
   })
 })

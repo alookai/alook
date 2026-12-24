@@ -91,6 +91,8 @@ export const communityKeys = {
 
   pins: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "pins"] as const,
+  pinnedIdsSeed: (channelId: string) =>
+    [...communityKeys.all, "channel", channelId, "pinned-ids-seed"] as const,
   serverFollowingBots: (serverId: string) =>
     [...communityKeys.all, "server", serverId, "following-bots"] as const,
   dmFollowingBots: () =>

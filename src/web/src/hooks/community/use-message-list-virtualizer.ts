@@ -9,8 +9,11 @@ import {
   type Virtualizer,
 } from "@tanstack/react-virtual"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
-import { computeWarmTailRowLimit, isFlatItemLayoutEquivalent } from "@/components/community/messages/list/message-list-height-cache"
-import { resolveItemCacheKey as defaultResolveItemCacheKey } from "@/lib/community/messages/message-list-height-key"
+import {
+  computeWarmTailRowLimit,
+  isFlatItemLayoutEquivalent,
+  resolveItemCacheKey as defaultResolveItemCacheKey,
+} from "@/lib/community/messages/message-list-height-key"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElementWithStatus,
@@ -845,12 +848,15 @@ export function useMessageListVirtualizer({
     const mountedCandidateKeys = new Set<string>()
     for (let i = 0; i < connectedNodes.length; i += 1) {
       const node = connectedNodes[i]!
-      if (justMeasured?.has(node)) continue
       const index = virtualizer.indexFromElement(node)
       if (!Number.isInteger(index) || index < 0 || index >= items.length) continue
       const item = items[index]!
       const key = virtualizer.options.getItemKey(index)
       if (virtualizer.elementsCache.get(key) !== node) continue
+      if (justMeasured?.has(node)) {
+        mountedCandidateKeys.add(item.key)
+        continue
+      }
       const prevItem = prevItemsByKey.get(item.key)
       // Newly mounted rows (!prevItem) were already handled by the mount batch
       // effect above; this pass only re-measures existing rows whose layout inputs changed.

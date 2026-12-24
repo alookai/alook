@@ -1581,14 +1581,13 @@ describe("MessageList virtualized scroll integration", () => {
         onScrollTargetCancelled,
       }))
       const foldDuringTargetJump = getFoldRow("b1") ?? getFoldRow("a1")
-      if (foldDuringTargetJump) {
-        act(() => {
-          fireEvent.click(foldDuringTargetJump.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
-        })
-        runFrames()
-        expect(scrollState.current!.readPositionReady).toBe(true)
-        expect(scrollState.current!.followingTail).toBe(false)
-      }
+      expect(foldDuringTargetJump).not.toBeNull()
+      act(() => {
+        fireEvent.click(foldDuringTargetJump!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+      })
+      runFrames()
+      expect(scrollState.current!.readPositionReady).toBe(true)
+      expect(scrollState.current!.followingTail).toBe(false)
     } finally {
       scrollToSpy.mockRestore()
       matchMediaSpy.mockRestore()

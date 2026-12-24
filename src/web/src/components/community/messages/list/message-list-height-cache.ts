@@ -419,62 +419,6 @@ export function resolveItemSize(
     ?? estimateFlatItemSize(item, viewportWidth, fontScale)
 }
 
-export function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
-  if (prev === next) return true
-  if (prev.kind !== next.kind || prev.key !== next.key) return false
-  switch (prev.kind) {
-    case "message":
-      return next.kind === "message"
-        && prev.m === next.m
-        && prev.chainRole === next.chainRole
-        && Boolean(prev.hasBotTask) === Boolean(next.hasBotTask)
-        && prev.paddingTop === next.paddingTop
-        && prev.paddingBottom === next.paddingBottom
-    case "leading":
-      return next.kind === "leading"
-        && Boolean(prev.hidden) === Boolean(next.hidden)
-        && (prev.leadingState ?? (prev.hidden ? "hidden" : "hero")) === (next.leadingState ?? (next.hidden ? "hidden" : "hero"))
-    case "trailing":
-      return next.kind === "trailing"
-    case "divider":
-      return next.kind === "divider" && prev.dateLabel === next.dateLabel && prev.newDivider === next.newDivider
-    case "private_event":
-      return next.kind === "private_event" && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-    case "private_event_fold":
-      return next.kind === "private_event_fold" && prev.count === next.count && prev.expanded === next.expanded
-        && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-    case "bot_error_fold":
-      return next.kind === "bot_error_fold" && prev.count === next.count && prev.expanded === next.expanded
-        && prev.collapseAll === next.collapseAll && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-    case "message_chain_fold":
-      return next.kind === "message_chain_fold" && prev.count === next.count && prev.expanded === next.expanded
-        && prev.participants.length === next.participants.length
-        && prev.replyTo?.id === next.replyTo?.id && prev.replyTo?.text === next.replyTo?.text
-        && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-  }
-}
-
-export function computeWarmTailRowLimit(
-  items: readonly FlatItem[],
-  targetHeight: number,
-  resolveSize: (item: FlatItem) => number,
-): number {
-  if (!Number.isFinite(targetHeight) || targetHeight <= 0 || items.length <= 5) return 5
-  let hasTailFold = false
-  for (let i = items.length - 1; i >= Math.max(0, items.length - 5); i -= 1) {
-    if (items[i]!.kind === "message_chain_fold") { hasTailFold = true; break }
-  }
-  if (!hasTailFold) return 5
-  let total = 0
-  let count = 0
-  for (let i = items.length - 1; i >= 0 && count < 14; i -= 1) {
-    total += resolveSize(items[i]!)
-    count += 1
-    if (count >= 5 && total >= targetHeight) break
-  }
-  return Math.max(5, Math.min(14, count))
-}
-
 export function clearMessageListHeightCache(): void {
   scopeCache.clear()
   observedScrollRectByScope.clear()

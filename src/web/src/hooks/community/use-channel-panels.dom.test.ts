@@ -1,4 +1,4 @@
-import { messageResourceFixture, resourceBundleFixture } from "@/test/community-resource-fixtures"
+import { channelResourceFixture, fullResourceBundleFixture, messageResourceFixture, resourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import { createElement, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
@@ -114,5 +114,36 @@ describe("usePins", () => {
     const invalidatedPins = renderHook(() => usePins("c1"), { wrapper })
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/community/channels/c1/pins", expect.anything()))
     invalidatedPins.unmount()
+  })
+
+  it("exposes seeded pinnedIds synchronously before /pins resolves without polluting communityKeys.pins, then clears seed on hydration", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    owner.client.setQueryData(communityKeys.pinnedIdsSeed("c_seeded"), ["m1", "m2"])
+    let resolvePins!: (value: { pins: Array<{ id: string }>; resources: ReturnType<typeof resourceBundleFixture> }) => void
+    api.mockReset().mockImplementation(() => new Promise((resolve) => { resolvePins = resolve }))
+    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+
+    const rendered = renderHook(() => usePins("c_seeded"), { wrapper })
+    // Frame 1: pinnedIds reflects seeded IDs immediately while full pins query stays cleanly pending (no partial stubs)
+    expect(rendered.result.current.pinnedIds).toEqual(["m1", "m2"])
+    expect(rendered.result.current.data).toBeUndefined()
+    expect(rendered.result.current.pins).toEqual([])
+    expect(owner.client.getQueryData(communityKeys.pins("c_seeded"))).toBeUndefined()
+
+    // Resolving /pins clears the temporary seed and switches pinnedIds + pins to the authoritative payload
+    await waitFor(() => expect(resolvePins).toBeTypeOf("function"))
+    const m1 = messageResourceFixture({ id: "m1", channelId: "c_seeded", authorId: "u1", content: "Pinned m1" })
+    await act(async () => {
+      resolvePins({
+        pins: [{ id: "m1" }],
+        resources: fullResourceBundleFixture("viewer", [serverResourceFixture({ id: "s1" })], [channelResourceFixture({ id: "c_seeded" })], [m1]),
+      })
+    })
+    await waitFor(() => expect(rendered.result.current.data).toEqual({ pins: [{ id: "m1" }], observed: true }))
+    expect(owner.client.getQueryData(communityKeys.pinnedIdsSeed("c_seeded"))).toBeUndefined()
+    expect(rendered.result.current.pinnedIds).toEqual(["m1"])
+    expect(rendered.result.current.pins.map((row) => row.id)).toEqual(["m1"])
+    rendered.unmount()
   })
 })

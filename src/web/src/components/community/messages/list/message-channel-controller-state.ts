@@ -152,10 +152,11 @@ export function useMessageChannelController({
   const { mutateAsync: deleteMessageAsync } = useDeleteMessage()
   const { mutateAsync: uploadFileAsync } = useUploadFile()
   const typingScope = `ch:${channelId}`
-  const pinnedIds = useMemo(
-    () => (feed.pinned.length === 0 ? EMPTY_PINNED_IDS : new Set(feed.pinned.map((message) => message.id))),
-    [feed.pinned],
-  )
+  const pinnedIds = useMemo(() => {
+    const sourceIds = feed.pinnedIds
+    if (sourceIds) return sourceIds.length === 0 ? EMPTY_PINNED_IDS : new Set(sourceIds)
+    return feed.pinned.length === 0 ? EMPTY_PINNED_IDS : new Set(feed.pinned.map((message) => message.id))
+  }, [feed.pinnedIds, feed.pinned])
   const consumeScrollTarget = useCallback((targetId: string) => {
     let matched = false
     setScrollTargetId((current) => {
