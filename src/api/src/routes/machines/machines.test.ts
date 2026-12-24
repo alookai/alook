@@ -294,16 +294,13 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(cachedBotDiscover.status).toBe(200)
     await expect(cachedBotDiscover.json()).resolves.toMatchObject({ source: "cached_report", requestId: "req_2" })
 
-    // work_thread_machine bound to m_1 MUST get 403 MACHINE_MISMATCH on another machine's discover-models
-    m.findActiveCredentialByBearer.mockResolvedValueOnce({ userId: "u_1", machineId: "m_1" })
-    m.getWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "u_1", machineId: "m_1" })
+    // Machine credentials fail closed with 403 on discover-models
     const crossMachineWtDiscover = await req.raw("POST", "/api/community/machines/m_other/discover-models", {
       headers: { Authorization: "Bearer cmk_wt_1", [WORK_THREAD_HEADER]: "wt_1" },
       body: { runtimeId: "codex", requestId: "req_x" },
       env,
     })
     expect(crossMachineWtDiscover.status).toBe(403)
-    await expect(crossMachineWtDiscover.json()).resolves.toMatchObject({ code: "MACHINE_MISMATCH" })
 
     expect((await req.human("POST", "/api/community/machines/m_1/discover-models", {
       body: { runtimeId: "codex", requestId: "req_3", extra: "x".repeat(4096) },
@@ -411,50 +408,12 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     })
   })
 
-  it("allows work_thread_machine actors on platform machine read/model/discover routes and blocks control mutations", async () => {
-    m.findActiveCredentialByBearer.mockResolvedValue({ userId: "u_owner", machineId: "m_1" })
-    m.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_mach_1", ownerUserId: "u_owner", machineId: "m_1" })
-    const runtime = {
-      id: "claude",
-      name: "Claude Code",
-      available: true,
-      models: [{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" }],
-    }
-    m.listMachinesForUser.mockResolvedValueOnce([
-      {
-        id: "m_1",
-        hostname: "devbox.local",
-        displayName: "Dev Box",
-        platform: "darwin",
-        arch: "arm64",
-        osRelease: "24.0",
-        daemonVersion: "0.1.94",
-        lastSeenAt: "2026-01-01T00:00:00.000Z",
-        status: "online",
-        availableRuntimes: [runtime],
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      },
-    ])
-    m.getMachineForOwner.mockResolvedValue({ id: "m_1", status: "online", availableRuntimes: [runtime] })
-
+  it("rejects machine credentials fail-closed with 403 on platform machine read, model, and control routes", async () => {
     const wtHeaders = { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_mach_1" }
 
-    const listRes = await req.raw("GET", "/api/community/machines", { headers: wtHeaders })
-    expect(listRes.status).toBe(200)
-    await expect(listRes.json()).resolves.toEqual({
-      machines: [{ id: "m_1", name: "Dev Box", status: "online", daemonVersion: "0.1.94" }],
-      requesterMachineId: "m_1",
-    })
-
-    const detailRes = await req.raw("GET", "/api/community/machines/m_1", { headers: wtHeaders })
-    expect(detailRes.status).toBe(200)
-    await expect(detailRes.json()).resolves.toMatchObject({ machineId: "m_1", status: "online" })
-
-    const modelsRes = await req.raw("GET", "/api/community/machines/m_1/models?backend=claude", { headers: wtHeaders })
-    expect(modelsRes.status).toBe(200)
-    await expect(modelsRes.json()).resolves.toMatchObject({ machineId: "m_1", backendId: "claude" })
-
+    expect((await req.raw("GET", "/api/community/machines", { headers: wtHeaders })).status).toBe(403)
+    expect((await req.raw("GET", "/api/community/machines/m_1", { headers: wtHeaders })).status).toBe(403)
+    expect((await req.raw("GET", "/api/community/machines/m_1/models?backend=claude", { headers: wtHeaders })).status).toBe(403)
     expect((await req.human("POST", "/api/community/machines/m_1/stop", { headers: wtHeaders })).status).toBe(403)
   })
 

@@ -15,7 +15,7 @@ import type { AppEnv } from "../../types"
 import { rejectBotResponse } from "../route-helpers"
 
 export const friendsReadRoutes = new Hono<AppEnv>()
-  .get("/accepted", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/accepted", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId
@@ -104,7 +104,7 @@ export const friendsReadRoutes = new Hono<AppEnv>()
     )
     return c.json(value, 200)
   })
-  .get("/pending", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/pending", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId

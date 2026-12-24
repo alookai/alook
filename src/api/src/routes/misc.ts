@@ -176,7 +176,7 @@ export const diagnosticsRoutes = new Hono<AppEnv>().get(
 
 export const platformRoutes = new Hono<AppEnv>().post(
   "/feedback",
-  requireCommunityActor({ allowWorkThreadMachine: true }),
+  requireCommunityActor(),
   async (c) => {
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response

@@ -62,7 +62,7 @@ function fanOutPageStateToBrowsers(c: Context<AppEnv>, db: Database, page: { id:
 }
 
 export const pagesInteractiveRoutes = new Hono<AppEnv>()
-  .get("/:id/state", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/state", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const res = await resolveInteractivePage(c, db, c.get("actor")!)
     if ("error" in res) return res.error
@@ -73,7 +73,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
       updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null, canWrite,
     })
   })
-  .put("/:id/state", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .put("/:id/state", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const rate = await checkRateLimit(c.env, "community:pageStateWrite", actor.userId)
     if (!rate.allowed) return json({ error: "Too many updates" }, 429, { "Retry-After": String(rate.retryAfterSec) })

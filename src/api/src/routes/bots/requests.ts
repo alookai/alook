@@ -71,7 +71,7 @@ function toStoredTriggerResult(
 }
 
 export const botsRequestRoutes = new Hono<AppEnv>()
-  .post("/creation-requests", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .post("/creation-requests", requireCommunityActor(), async (c) => {
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const actor = gate.actor

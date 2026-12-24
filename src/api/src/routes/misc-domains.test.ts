@@ -625,15 +625,13 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
     expect(okFeedback.status).toBe(201)
     await expect(okFeedback.json()).resolves.toEqual({ kind: "bot_feedback", createdAt: "2026-12-14T00:00:00.000Z" })
 
-    m.findActiveCredentialByBearer.mockResolvedValueOnce({ userId: "u_owner", machineId: "m_1" })
-    m.getWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "u_owner", machineId: "m_1" })
     m.submitFeedback.mockClear()
     const wtFeedback = await req.raw("POST", "/api/community/platform/feedback", {
       headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
-      body: { text: "Work Thread feedback!" },
+      body: { text: "Machine credential feedback rejected" },
       env,
     })
-    expect(wtFeedback.status).toBe(201)
-    expect(m.submitFeedback).toHaveBeenCalledWith({ kind: "primary-db" }, "u_owner", "u_owner", { text: "Work Thread feedback!" })
+    expect(wtFeedback.status).toBe(403)
+    expect(m.submitFeedback).not.toHaveBeenCalled()
   })
 })
