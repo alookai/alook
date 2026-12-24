@@ -1201,7 +1201,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
   it("forwards canonical /api/community/pages routes through the real credential proxy HTTP door", async () => {
     const { upstream, proxy, reg } = await createTestProxy({
       agentId: "agent-pages",
-      capabilities: ["artifact:write", "chat:read", "chat:write"],
+      capabilities: ["artifact:write", "bot:self_admin", "chat:read", "chat:write"],
     });
 
     const send = (reqPath: string, opts?: Parameters<typeof proxyRequest>[3]) =>

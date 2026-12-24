@@ -1412,6 +1412,57 @@ describe("current socket frame version admission", () => {
     }])
   })
 
+  it("preserves idle sidechat clones across replace_machine ready resends while still clearing clones after offline reconnect (C7)", async () => {
+    const { durable, ws } = setupAuthUserDO("u_owner")
+    const postJson = (body: Record<string, unknown>) => postOwnedBotRuntime(durable, body).then((r) => r.json())
+    const sidechatClone = {
+      id: "c_abcdef0123456789",
+      purpose: "Owner sidechat",
+      status: "idle" as const,
+      createdAt: "2026-12-25T00:00:00.000Z",
+      dmChannelId: "ch_sc_1",
+      dmChannelRef: "/.dm/gus#1813/#7",
+      origin: "owner" as const,
+    }
+
+    await postJson({
+      op: "upsert_bot",
+      botId: "bot_sc",
+      machineId: "m_1",
+      online: true,
+      state: "idle",
+      clones: [sidechatClone],
+    })
+    ws.send.mockClear()
+
+    // Ready resend (e.g. after turn completion or 5m quota refresh) with bot idle + preserveExistingClones: true
+    // MUST preserve idle sidechat clones and emit 0 spurious clears.
+    await expect(postJson({
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [
+        { botId: "bot_sc", online: true, state: "idle", preserveExistingClones: true, preserveOnlineState: false },
+      ],
+    })).resolves.toEqual({ sent: 0, changed: false })
+    expect(ws.send).not.toHaveBeenCalled()
+
+    // Going offline and reconnecting clears stale clones until daemon resyncs fresh activities.
+    await postJson({ op: "offline_machine", machineId: "m_1" })
+    ws.send.mockClear()
+    await expect(postJson({
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [
+        { botId: "bot_sc", online: true, state: "idle", preserveExistingClones: true, preserveOnlineState: false },
+      ],
+    })).resolves.toEqual({ sent: 1, changed: true })
+    expect(readSentFrames(ws)).toEqual([{
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "bot_sc", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
+  })
+
   it("bounds ownedBotRuntime to MAX_OWNED_BOT_RUNTIME_ENTRIES by evicting oldest bots on overflow", async () => {
     const { durable, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])

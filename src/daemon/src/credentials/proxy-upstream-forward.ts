@@ -140,11 +140,11 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   const responseTransforms: JsonResponseTransform[] = [];
-  if (declaredResponseTransforms.includes("syncChannelFollow") && reg.policy.writeScope.kind === "all") {
+  if (declaredResponseTransforms.includes("syncChannelFollow")) {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
-        applyFollowMutation,
+        applyFollowMutation: reg.policy.writeScope.kind === "all" ? applyFollowMutation : undefined,
       }),
     );
   }

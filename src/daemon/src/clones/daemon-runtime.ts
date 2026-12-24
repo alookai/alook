@@ -37,6 +37,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   getManager: () => AgentProcessManager | null;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
+  onCloudSidechatWakeAdmitted?: (agentId: string, channelId: string, channelRef: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
@@ -96,6 +97,7 @@ export function createDaemonLocalCloneRuntime(
     ...(deps.inactivityDeleteMs !== undefined ? { inactivityDeleteMs: deps.inactivityDeleteMs } : {}),
     ...(deps.maxLifetimeMs !== undefined ? { maxLifetimeMs: deps.maxLifetimeMs } : {}),
     ...(deps.softDeleteTtlMs !== undefined ? { softDeleteTtlMs: deps.softDeleteTtlMs } : {}),
+    ...(deps.onCloudSidechatWakeAdmitted ? { onCloudSidechatWakeAdmitted: deps.onCloudSidechatWakeAdmitted } : {}),
     softDeleteGcIntervalMs: deps.softDeleteGcIntervalMs ?? DEFAULT_SOFT_DELETE_GC_INTERVAL_MS,
     resolveMainAgent: (agentId) => {
       const botMeta = deps.getBot(agentId);
@@ -115,9 +117,13 @@ export function createDaemonLocalCloneRuntime(
         ?? runtimeModelName(manager?.agentRuntimeConfig(agentId) ?? undefined)
         ?? botMeta.modelName
         ?? null;
+      const ownerHandle = botMeta.ownerName && botMeta.ownerDiscriminator
+        ? formatHandle(botMeta.ownerName, botMeta.ownerDiscriminator)
+        : undefined;
       return {
         handle: formatHandle(botMeta.name, botMeta.discriminator),
         name: botMeta.name,
+        ...(ownerHandle ? { ownerHandle } : {}),
         runnerKey,
         capabilities: deps.capabilities,
         online: true,

@@ -1,7 +1,8 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import type { HostAgentActivity } from "@alook/shared";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
-import { isOwnerDmSidechatRef } from "../credentials/bot-policy.js";
+import { formatHandle } from "@alook/shared/lib/discriminator";
+import { isDmSidechatRefSyntax, isOwnerDmSidechatRef } from "../credentials/bot-policy.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { buildBotHostConfig } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
@@ -381,16 +382,43 @@ export function createDaemonRouter(args: {
       ? {
           routeWakeToClone: async (cmd) => {
             const channelId = cmd.unreadNotice.channelId;
-            if (!channelId) return false;
             const clones = args.localClones!;
-            await clones.awaitPendingSidechatAttach(cmd.agentId, channelId);
-            const existing = clones.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId);
-            const isSidechatRef = isOwnerDmSidechatRef(cmd.unreadNotice.channel);
-            if (!existing && !isSidechatRef) {
+            if (channelId) {
+              await clones.awaitPendingSidechatAttach(cmd.agentId, channelId);
+            }
+            const readOwnerHandle = () => {
+              const bot = args.botSync.getBot(cmd.agentId);
+              return bot?.ownerName && bot?.ownerDiscriminator
+                ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
+                : null;
+            };
+            let ownerHandle = readOwnerHandle();
+            let existing = channelId
+              ? clones.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId)
+              : null;
+            let isVerifiedOwnerSidechat = isOwnerDmSidechatRef(cmd.unreadNotice.channel, ownerHandle);
+            if (!existing && !isVerifiedOwnerSidechat && !ownerHandle && isDmSidechatRefSyntax(cmd.unreadNotice.channel)) {
+              await args.botSync.ensureBotEnrolled(cmd.agentId);
+              ownerHandle = readOwnerHandle();
+              existing = channelId
+                ? clones.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId)
+                : null;
+              isVerifiedOwnerSidechat = isOwnerDmSidechatRef(cmd.unreadNotice.channel, ownerHandle);
+            }
+            if (!existing && !isVerifiedOwnerSidechat) {
               return false;
+            }
+            if (!channelId) {
+              args.log.warn("ignoring owner DM sidechat wake without channelId", {
+                agentId: cmd.agentId,
+                channel: cmd.unreadNotice.channel,
+              });
+              return true;
             }
             await args.botSync.ensureBotEnrolled(cmd.agentId);
             args.ensureAgentWorkdir?.(cmd.agentId);
+            await clones.awaitPendingSidechatAttach(cmd.agentId, channelId);
+            existing = clones.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId);
             if (!existing) {
               await clones.attachSidechat({
                 botId: cmd.agentId,
@@ -399,10 +427,11 @@ export function createDaemonRouter(args: {
                 origin: "owner",
               });
             }
-            return clones.wakeCloneForOwnerDm(cmd.agentId, channelId, {
+            const routed = clones.wakeCloneForOwnerDm(cmd.agentId, channelId, {
               channel: cmd.unreadNotice.channel,
               latestSeq: cmd.unreadNotice.latestSeq,
             });
+            return routed || isVerifiedOwnerSidechat;
           },
         }
       : {}),

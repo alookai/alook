@@ -482,6 +482,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
     },
+    onCloudSidechatWakeAdmitted: () => {
+      selfSleepScheduler?.observeMessage();
+    },
     activeAccountIdFor,
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       router?.recordRuntimeSpawnFailure(runtimeId, reason);
@@ -626,12 +629,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onAuthRejected: opts.onAuthRejected,
     onTelemetry: telemetry.recordWsControlTelemetry,
-    shouldBypassWakeCoordinator: (cmd) =>
-      Boolean(
-        isOwnerDmSidechatRef(cmd.unreadNotice.channel)
+    shouldBypassWakeCoordinator: (cmd) => {
+      const bot = botSyncRef?.getBot(cmd.agentId);
+      const ownerHandle = bot?.ownerName && bot?.ownerDiscriminator
+        ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
+        : null;
+      return Boolean(
+        isOwnerDmSidechatRef(cmd.unreadNotice.channel, ownerHandle)
         || (cmd.unreadNotice.channelId
           && localClonesRef?.runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
-      ),
+      );
+    },
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     logger: log.child("ws"),

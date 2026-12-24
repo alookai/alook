@@ -347,7 +347,7 @@ export async function handleReadyFrame(
             botId: bot.id,
             online: true,
             state: isRunning ? "working" : "idle",
-            preserveExistingClones: isRunning,
+            preserveExistingClones: true,
             preserveOnlineState: isRunning,
           }
         }),

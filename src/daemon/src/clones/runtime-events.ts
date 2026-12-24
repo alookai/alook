@@ -45,6 +45,7 @@ export interface ActiveCloneEntry {
   idleTimer: ReturnType<typeof setTimeout> | null;
   stuckTurnTimer: ReturnType<typeof setTimeout> | null;
   pendingCommit: (() => void) | null;
+  pendingCloudWake: PendingCloudWakeNotice | null;
 }
 
 export interface CloneEventHost {
@@ -77,6 +78,7 @@ export function canSteerEntry(entry: ActiveCloneEntry): boolean {
   return entry.busy
     && entry.turnStartedForCurrentSend
     && entry.pendingCommit === null
+    && entry.pendingCloudWake === null
     && !entry.stopping
     && entry.session.midTurnDelivery === "steer";
 }
@@ -134,7 +136,14 @@ function scheduleEntryRetry(host: CloneEventHost, entry: ActiveCloneEntry): void
 function commitPendingDelivery(entry: ActiveCloneEntry): void {
   const commit = entry.pendingCommit;
   entry.pendingCommit = null;
+  entry.pendingCloudWake = null;
   commit?.();
+}
+
+export function rollbackPendingCloudWake(host: CloneEventHost, entry: ActiveCloneEntry): void {
+  const pending = entry.pendingCloudWake;
+  entry.pendingCloudWake = null;
+  if (pending) host.restorePendingCloudWake?.(entry.agentId, entry.handle, pending);
 }
 
 export function handleCloneSessionEvent(
@@ -275,9 +284,11 @@ export function handleCloneSessionEvent(
         && !entry.sessionEstablished
         && isResetRequiredError(event)
       ) {
+        rollbackPendingCloudWake(host, entry);
         host.fallbackFromStaleResume(entry);
         return;
       }
+      rollbackPendingCloudWake(host, entry);
       entry.pendingCommit = null;
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
@@ -327,9 +338,11 @@ export function handleCloneSessionEvent(
         && !entry.sessionEstablished
         && (isResetRequiredError(event) || !isNonResumeError(event))
       ) {
+        rollbackPendingCloudWake(host, entry);
         host.fallbackFromStaleResume(entry);
         return;
       }
+      rollbackPendingCloudWake(host, entry);
       void host.terminateCloneWithNotice(
         entry.agentId,
         entry.handle,
@@ -366,21 +379,37 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     const text = combinePrompts(localText, cloudWake);
     try {
       const outcome = await entry.session.send({ text, steer: true });
-      if (entry.stopping || entry.flushGen !== gen) return;
+      if (entry.stopping || entry.flushGen !== gen) {
+        if (!entry.stopping && cloudWake) {
+          host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
+          entry.dirty = true;
+        }
+        return;
+      }
       if (entry.steerReturnedWhileInFlight || (outcome && outcome.delivered === false)) {
         if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
         steerRefused = true;
         entry.dirty = true;
         return;
       }
-      if (pulled.messages.length > 0) {
-        pulled.commitDelivery();
-        entry.committedSteerReverts.push(pulled.revertDelivery);
+      if (pulled.messages.length > 0) pulled.commitDelivery();
+      if (pulled.messages.length > 0 || cloudWake) {
+        const revertLocal = pulled.messages.length > 0 ? pulled.revertDelivery : null;
+        entry.committedSteerReverts.push(() => {
+          revertLocal?.();
+          if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
+        });
         if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
       }
       if (entry.busy) armEntryStuckTurnTimer(host, entry);
     } catch (err) {
-      if (entry.stopping || entry.flushGen !== gen) return;
+      if (entry.stopping || entry.flushGen !== gen) {
+        if (!entry.stopping && cloudWake) {
+          host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
+          entry.dirty = true;
+        }
+        return;
+      }
       if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
       steerRefused = true;
       entry.dirty = true;
@@ -417,6 +446,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   entry.busy = true;
   entry.turnStartedForCurrentSend = false;
   entry.pendingCommit = pulled.messages.length > 0 ? pulled.commitDelivery : null;
+  entry.pendingCloudWake = cloudWake;
   host.setCloneWorking(entry, true);
   armEntryStuckTurnTimer(host, entry);
 
@@ -429,8 +459,11 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     await entry.session.send({ text });
     if (entry.stopping || entry.flushGen !== gen) return;
   } catch (err) {
-    if (entry.stopping || entry.flushGen !== gen) return;
-    if (cloudWake) host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
+    if (entry.stopping || entry.flushGen !== gen) {
+      if (!entry.stopping) rollbackPendingCloudWake(host, entry);
+      return;
+    }
+    rollbackPendingCloudWake(host, entry);
     if (!entry.sessionEstablished && entry.backendId) {
       const code = (err as { code?: unknown } | undefined)?.code;
       if (typeof code === "string") host.onRuntimeSpawnFailed?.(entry.backendId, code);

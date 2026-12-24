@@ -590,7 +590,10 @@ export async function startCredentialProxy(
         onPullSettled: reg.clone ? undefined : onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
-        ...(isInboxPull && clonesService && (reg.policy.writeScope.kind === "all" || Boolean(boundCloudChannelId))
+        ...(isInboxPull
+          && clonesService
+          && (reg.policy.writeScope.kind === "all"
+            || (Boolean(boundCloudChannelId) && reg.policy.writeScope.localClones))
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {

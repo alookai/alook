@@ -799,7 +799,7 @@ describe("WebSocketDurableObject", () => {
         op: "replace_machine",
         machineId: "cm_1",
         bots: [
-          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: true, preserveOnlineState: false },
           { botId: "bot-running", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
         ],
       }])

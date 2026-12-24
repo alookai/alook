@@ -6,13 +6,17 @@ import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { sanitizePathSegment } from "../util/security.js";
 import {
   MAIN_BOT_POLICY,
+  attenuatePolicy,
   authorizeCapability,
   bindOwnerDmScope,
   isBotCapability,
+  isDmSidechatRefSyntax,
+  isOwnerDmSidechatRef,
   localOnlyClonePolicy,
   normalizeChannelRefOrLower,
   ownerDmClonePolicy,
   policyFromCapabilities,
+  singleBoundCloudChannelId,
   type BotCapability,
   type BotPolicy,
 } from "./bot-policy.js";
@@ -126,7 +130,7 @@ function isBotPolicyObject(value: readonly string[] | BotPolicy): value is BotPo
 }
 
 function resolveCapabilitiesToPolicy(input: readonly string[] | BotPolicy): BotPolicy {
-  if (isBotPolicyObject(input)) return input;
+  if (isBotPolicyObject(input)) return attenuatePolicy(input, {});
   const valid: BotCapability[] = [];
   for (const cap of input) {
     if (isBotCapability(cap)) valid.push(cap);
@@ -202,23 +206,29 @@ export class CredentialBroker {
       ? { allowedCapabilities: optionsOrAllowedCapabilities }
       : ((optionsOrAllowedCapabilities ?? {}) as MintCloneOptions);
     const parentPolicy = opts.parentPolicy
-      ?? (opts.allowedCapabilities
+      ? attenuatePolicy(opts.parentPolicy, {})
+      : opts.allowedCapabilities
         ? resolveCapabilitiesToPolicy(opts.allowedCapabilities)
-        : MAIN_BOT_POLICY);
+        : MAIN_BOT_POLICY;
 
     const cleanChannelId = opts.ownerDmChannelId?.trim() || undefined;
     const cleanChannelRef = opts.ownerDmRef?.trim()
       ? normalizeChannelRefOrLower(opts.ownerDmRef)
       : undefined;
-    const policy = cleanChannelId && cleanChannelRef
-      ? ownerDmClonePolicy(parentPolicy, cleanChannelId, cleanChannelRef)
+    const validChannelBinding = Boolean(cleanChannelId && cleanChannelRef && isDmSidechatRefSyntax(cleanChannelRef));
+    const policy = validChannelBinding
+      ? ownerDmClonePolicy(parentPolicy, cleanChannelId!, cleanChannelRef!)
       : localOnlyClonePolicy(parentPolicy);
+    const boundChannelId = singleBoundCloudChannelId(policy);
+    const boundChannelRef =
+      boundChannelId && policy.writeScope.kind === "allowlist" && policy.writeScope.cloudChannelRefs.size === 1
+        ? [...policy.writeScope.cloudChannelRefs][0]
+        : undefined;
     const capabilities = [...policy.capabilities];
     const clone: CloneVoucherIdentity = {
       parentAgentId: agentId,
       cloneHandle,
-      ...(cleanChannelId ? { ownerDmChannelId: cleanChannelId } : {}),
-      ...(cleanChannelRef ? { ownerDmRef: cleanChannelRef } : {}),
+      ...(boundChannelId && boundChannelRef ? { ownerDmChannelId: boundChannelId, ownerDmRef: boundChannelRef } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
     };
     this.registrations.set(voucher, {
@@ -238,10 +248,14 @@ export class CredentialBroker {
     cloneHandle: string,
     ownerDmChannelId: string,
     ownerDmRef: string,
+    ownerHandle?: string,
   ): number {
     const cleanId = ownerDmChannelId.trim();
     const cleanRef = normalizeChannelRefOrLower(ownerDmRef);
-    if (!cleanId || !cleanRef) return 0;
+    const refValid = ownerHandle !== undefined
+      ? isOwnerDmSidechatRef(cleanRef, ownerHandle)
+      : isDmSidechatRefSyntax(cleanRef);
+    if (!cleanId || !cleanRef || !refValid) return 0;
     const targetLower = cloneHandle.trim().replace(/^@+/, "").toLowerCase();
     let updated = 0;
     for (const reg of this.registrations.values()) {
@@ -252,12 +266,19 @@ export class CredentialBroker {
       ) {
         continue;
       }
+      if (reg.clone.ownerDmChannelId && reg.clone.ownerDmChannelId !== cleanId) {
+        continue;
+      }
+      const nextPolicy = bindOwnerDmScope(reg.policy, cleanId, cleanRef, reg.parentPolicy ?? MAIN_BOT_POLICY);
+      if (singleBoundCloudChannelId(nextPolicy) !== cleanId) {
+        continue;
+      }
+      reg.policy = nextPolicy;
       reg.clone = {
         ...reg.clone,
         ownerDmChannelId: cleanId,
         ownerDmRef: cleanRef,
       };
-      reg.policy = bindOwnerDmScope(reg.policy, cleanId, cleanRef, reg.parentPolicy ?? MAIN_BOT_POLICY);
       updated += 1;
     }
     return updated;

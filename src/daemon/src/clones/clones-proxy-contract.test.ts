@@ -170,14 +170,19 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       expect(allowedGet.status, `GET ${allowedPath}`).toBe(200);
     }
 
-    // Allowed user-resource writes on Pages/Docs/approval cards pass for local clones
+    // Unbound local-only clones are denied artifact:write (Pages mutations) and bot:self_admin (pages.delete).
+    // Bound Owner Sidechat clones gain artifact:write for Pages create/edit while still denied pages.delete.
+    const boundCloneVch = h.broker.mintClone("bot-1", created.handle, "rk_main", {
+      ownerDmChannelId: "ch_sc_contract",
+      ownerDmRef: "/.dm/gus#1813/#1",
+      origin: "owner",
+    });
     for (const [method, urlPath, body] of [
       ["POST", "/api/community/pages", JSON.stringify({ archiveAttachmentId: "att_1" })],
       ["PUT", "/api/community/pages/pg_1", JSON.stringify({ archiveAttachmentId: "att_2" })],
       ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "ok", ifMatch: "e1" })],
-      ["DELETE", "/api/community/pages/pg_1"],
     ] as Array<[string, string, string?]>) {
-      const r = await fetch(`${h.proxy.url}${urlPath}`, {
+      const unboundRes = await fetch(`${h.proxy.url}${urlPath}`, {
         method,
         headers: {
           authorization: `Bearer ${cloneVch.voucher}`,
@@ -185,8 +190,27 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         },
         ...(body ? { body } : {}),
       });
-      expect(r.status, `${method} ${urlPath}`).toBe(200);
+      expect(unboundRes.status, `unbound ${method} ${urlPath}`).toBe(403);
+
+      const boundRes = await fetch(`${h.proxy.url}${urlPath}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${boundCloneVch.voucher}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body } : {}),
+      });
+      expect(boundRes.status, `bound ${method} ${urlPath}`).toBe(200);
     }
+    expect(
+      (
+        await fetch(`${h.proxy.url}/api/community/pages/pg_1`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${boundCloneVch.voucher}` },
+        })
+      ).status,
+    ).toBe(403);
+    h.broker.revoke(boundCloneVch.voucher);
 
     // Fail-closed: bot:self_admin / memory:write / external:comms are 403 capability_denied,
     // while out-of-scope channel/schedule writes for an unbound clone are 403 scope_denied.

@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { normalizeChannelRefOrLower } from "../credentials/bot-policy.js";
+import { isOwnerDmSidechatRef, normalizeChannelRefOrLower } from "../credentials/bot-policy.js";
 import type { CloneOrigin, CredentialBroker } from "../credentials/credential-broker.js";
 import { normalizeHandle } from "./jsonl-log.js";
 import { LocalClonesError, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
@@ -33,6 +33,7 @@ export interface SidechatAttachHost {
   readonly broker: CredentialBroker;
   isClosing(): boolean;
   resolveMainHandle(agentId: string): string | null;
+  resolveOwnerHandle(agentId: string): string | null;
   purgeAndExpire(agentId: string): void;
   armGcTimer(agentId: string, handle: string): void;
   recoverClone(agentId: string, handle: string): { handle: string } | Promise<{ handle: string }>;
@@ -48,15 +49,16 @@ export interface SidechatAttachHost {
 const cloneWakeKey = (agentId: string, handle: string): string =>
   `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
 
-const attachQueueKey = (botId: string, channelId: string): string =>
+const channelQueueKey = (botId: string, channelId: string): string =>
   `${botId.trim()}\u0000${channelId.trim()}`;
 
 export class SidechatCoordinator {
   private readonly pendingCloudWakes = new Map<string, PendingCloudWakeNotice>();
+  private readonly admittedSeqs = new Map<string, number>();
   private readonly inFlightAttaches = new Map<string, Promise<unknown>>();
 
   queueAttach<T>(botId: string, channelId: string, task: () => Promise<T>): Promise<T> {
-    const key = attachQueueKey(botId, channelId);
+    const key = channelQueueKey(botId, channelId);
     const prev = this.inFlightAttaches.get(key) ?? Promise.resolve();
     const run = prev.catch(() => undefined).then(() => task());
     const marker = run.then(() => undefined, () => undefined);
@@ -70,16 +72,32 @@ export class SidechatCoordinator {
   }
 
   async awaitPendingAttach(botId: string, channelId: string): Promise<void> {
-    const pending = this.inFlightAttaches.get(attachQueueKey(botId, channelId));
-    if (pending) await pending;
+    const key = channelQueueKey(botId, channelId);
+    while (true) {
+      const pending = this.inFlightAttaches.get(key);
+      if (!pending) return;
+      await pending;
+    }
   }
 
-  enqueueCloudWake(agentId: string, handle: string, notice: PendingCloudWakeNotice): void {
+  enqueueCloudWake(
+    agentId: string,
+    handle: string,
+    notice: PendingCloudWakeNotice,
+    options?: { bypassWatermark?: boolean },
+  ): boolean {
+    const chanKey = channelQueueKey(agentId, notice.channelId);
+    if (!options?.bypassWatermark) {
+      const admitted = this.admittedSeqs.get(chanKey) ?? 0;
+      if (notice.latestSeq <= admitted) return false;
+      this.admittedSeqs.set(chanKey, notice.latestSeq);
+    }
     const key = cloneWakeKey(agentId, handle);
     const prev = this.pendingCloudWakes.get(key);
     if (!prev || notice.latestSeq >= prev.latestSeq) {
       this.pendingCloudWakes.set(key, notice);
     }
+    return true;
   }
 
   takePendingCloudWake(agentId: string, handle: string): PendingCloudWakeNotice | null {
@@ -90,22 +108,37 @@ export class SidechatCoordinator {
   }
 
   restorePendingCloudWake(agentId: string, handle: string, notice: PendingCloudWakeNotice): void {
-    this.enqueueCloudWake(agentId, handle, notice);
+    const chanKey = channelQueueKey(agentId, notice.channelId);
+    if (this.admittedSeqs.get(chanKey) === notice.latestSeq) {
+      const lowered = Math.max(0, notice.latestSeq - 1);
+      if (lowered === 0) this.admittedSeqs.delete(chanKey);
+      else this.admittedSeqs.set(chanKey, lowered);
+    }
+    this.enqueueCloudWake(agentId, handle, notice, { bypassWatermark: true });
   }
 
-  clearCloneWake(agentId: string, handle: string): void {
-    this.pendingCloudWakes.delete(cloneWakeKey(agentId, handle));
+  clearCloneWake(agentId: string, handle: string, channelId?: string): void {
+    const key = cloneWakeKey(agentId, handle);
+    const pending = this.pendingCloudWakes.get(key);
+    this.pendingCloudWakes.delete(key);
+    const cid = channelId ?? pending?.channelId;
+    if (cid) this.admittedSeqs.delete(channelQueueKey(agentId, cid));
   }
 
   clearAgent(agentId: string): void {
-    const prefix = `${agentId}::`;
+    const wakePrefix = `${agentId}::`;
     for (const key of this.pendingCloudWakes.keys()) {
-      if (key.startsWith(prefix)) this.pendingCloudWakes.delete(key);
+      if (key.startsWith(wakePrefix)) this.pendingCloudWakes.delete(key);
+    }
+    const chanPrefix = `${agentId.trim()}\u0000`;
+    for (const key of this.admittedSeqs.keys()) {
+      if (key.startsWith(chanPrefix)) this.admittedSeqs.delete(key);
     }
   }
 
   clearAll(): void {
     this.pendingCloudWakes.clear();
+    this.admittedSeqs.clear();
   }
 }
 
@@ -146,11 +179,11 @@ export function formatCloudSidechatWakePrompt(notice: PendingCloudWakeNotice): s
   ].join("\n");
 }
 
-function bindCloneOwnerDmInHost(
+export function bindCloneOwnerDmInHost(
   host: Pick<SidechatAttachHost, "store" | "broker" | "onClonesChanged">,
   agentId: string,
   handle: string,
-  binding: { channelId: string; channelRef: string },
+  binding: { channelId: string; channelRef: string; ownerHandle?: string },
 ): LocalCloneRecord | null {
   const cleanRef = normalizeChannelRefOrLower(binding.channelRef);
   const updated = host.store.bindOwnerDm(agentId, handle, {
@@ -158,7 +191,7 @@ function bindCloneOwnerDmInHost(
     channelRef: cleanRef,
   });
   if (!updated) return null;
-  host.broker.updateCloneOwnerDm(agentId, updated.handle, binding.channelId, cleanRef);
+  host.broker.updateCloneOwnerDm(agentId, updated.handle, binding.channelId, cleanRef, binding.ownerHandle);
   host.onClonesChanged?.(agentId);
   return updated;
 }
@@ -180,6 +213,14 @@ export async function attachCloneSidechatInHost(
   }
   const mainHandle = host.resolveMainHandle(botId);
   if (!mainHandle) throw new LocalClonesError(503, "agent_unavailable", `main bot ${botId} is not ready`);
+  const ownerHandle = host.resolveOwnerHandle(botId);
+  if (!isOwnerDmSidechatRef(channelRef, ownerHandle)) {
+    throw new LocalClonesError(
+      400,
+      "invalid_sidechat_attach",
+      "sidechat.attach channelRef must be a DM thread with the bot owner",
+    );
+  }
 
   host.purgeAndExpire(botId);
 
@@ -199,7 +240,11 @@ export async function attachCloneSidechatInHost(
   const alreadyBound = host.store.resolveCloneByOwnerDmChannelId(botId, channelId);
   if (alreadyBound) {
     const updated =
-      bindCloneOwnerDmInHost(host, botId, alreadyBound.handle, { channelId, channelRef }) ?? alreadyBound;
+      bindCloneOwnerDmInHost(host, botId, alreadyBound.handle, {
+        channelId,
+        channelRef,
+        ownerHandle: ownerHandle ?? undefined,
+      }) ?? alreadyBound;
     return toResult(updated.handle, false, updated.origin ?? "bot");
   }
 
@@ -208,19 +253,30 @@ export async function attachCloneSidechatInHost(
     // Refuse to hijack a clone already bound to a different sidechat; leave it untouched and spawn/recover below.
     if (existing && !existing.ownerDmChannelId) {
       const updated =
-        bindCloneOwnerDmInHost(host, botId, existing.handle, { channelId, channelRef }) ?? existing;
+        bindCloneOwnerDmInHost(host, botId, existing.handle, {
+          channelId,
+          channelRef,
+          ownerHandle: ownerHandle ?? undefined,
+        }) ?? existing;
       return toResult(updated.handle, false, updated.origin ?? "bot");
     }
   }
 
   const softDeleted = host.store.resolveSoftDeletedCloneByOwnerDmChannelId(botId, channelId);
   if (softDeleted) {
-    await host.recoverClone(botId, softDeleted.handle);
-    const recovered =
-      bindCloneOwnerDmInHost(host, botId, softDeleted.handle, { channelId, channelRef })
-      ?? host.store.getClone(botId, softDeleted.handle);
-    if (recovered) {
-      return toResult(recovered.handle, false, recovered.origin ?? "owner");
+    try {
+      await host.recoverClone(botId, softDeleted.handle);
+      const recovered =
+        bindCloneOwnerDmInHost(host, botId, softDeleted.handle, {
+          channelId,
+          channelRef,
+          ownerHandle: ownerHandle ?? undefined,
+        }) ?? host.store.getClone(botId, softDeleted.handle);
+      if (recovered) {
+        return toResult(recovered.handle, false, recovered.origin ?? "owner");
+      }
+    } catch {
+      // If recovery fails (e.g. an override backend was uninstalled), fall through to spawn on the main backend.
     }
   }
 
@@ -242,4 +298,39 @@ export async function attachCloneSidechatInHost(
     );
   }
   return toResult(created.handle, true, origin);
+}
+
+export function wakeCloneForOwnerDmInHost(
+  host: Pick<SidechatAttachHost, "store" | "broker" | "isClosing" | "resolveOwnerHandle" | "onClonesChanged"> & {
+    readonly sidechat: SidechatCoordinator;
+    wakeClone(agentId: string, handle: string): void;
+    onCloudSidechatWakeAdmitted?: (agentId: string, channelId: string, channelRef: string) => void;
+  },
+  agentId: string,
+  channelId: string,
+  notice: { channel: string; latestSeq: number },
+): boolean {
+  if (host.isClosing()) return false;
+  const clone = host.store.resolveCloneByOwnerDmChannelId(agentId, channelId);
+  if (!clone) return false;
+  const nextRef = normalizeChannelRefOrLower(notice.channel);
+  const ownerHandle = host.resolveOwnerHandle(agentId);
+  if (nextRef && nextRef !== clone.ownerDmRef && isOwnerDmSidechatRef(nextRef, ownerHandle)) {
+    bindCloneOwnerDmInHost(host, agentId, clone.handle, {
+      channelId,
+      channelRef: nextRef,
+      ...(ownerHandle ? { ownerHandle } : {}),
+    });
+  }
+  const effectiveChannel = nextRef || notice.channel;
+  const admitted = host.sidechat.enqueueCloudWake(agentId, clone.handle, {
+    channelId,
+    channel: effectiveChannel,
+    latestSeq: notice.latestSeq,
+  });
+  if (!admitted) return true;
+  host.onCloudSidechatWakeAdmitted?.(agentId, channelId, effectiveChannel);
+  host.store.touchCloneActivity(agentId, clone.handle);
+  host.wakeClone(agentId, clone.handle);
+  return true;
 }

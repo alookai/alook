@@ -21,9 +21,14 @@ afterEach(async () => {
   }
 });
 
-function createFakeCloneSession() {
+function createFakeCloneSession(opts: {
+  onSend?: (input: { text: string; steer?: boolean }) => Promise<{ delivered?: boolean } | void>;
+} = {}) {
   const sent: Array<{ text: string; steer?: boolean }> = [];
   const listeners = new Set<(event: unknown) => void>();
+  const emit = (event: unknown) => {
+    for (const cb of [...listeners]) cb(event);
+  };
   const session: CloneManagedSession = {
     backendId: "codex-cli",
     configuredModel: "gpt-5.4",
@@ -34,10 +39,11 @@ function createFakeCloneSession() {
     },
     send: async (input) => {
       sent.push(input);
+      return await opts.onSend?.(input);
     },
     close: async () => {},
   };
-  return { session, sent };
+  return { session, sent, emit };
 }
 
 describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent:wake routing", () => {
@@ -64,14 +70,17 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     const changedAgents: string[] = [];
     const mainWakes: string[] = [];
 
-    const makeRuntime = () => new LocalCloneRuntime({
+    let currentOwnerHandle = "gus#1813";
+    const makeRuntime = (extraOpts: { inactivityDeleteMs?: number } = {}) => new LocalCloneRuntime({
       stateDir,
       broker,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
+      ...(extraOpts.inactivityDeleteMs !== undefined ? { inactivityDeleteMs: extraOpts.inactivityDeleteMs } : {}),
       resolveMainAgent: () => ({
         handle: "Maia#6751",
         name: "Maia",
+        ownerHandle: currentOwnerHandle,
         runnerKey: "rk_main",
         capabilities: [...MAIN_BOT_CAPABILITIES],
         online: true,
@@ -107,8 +116,17 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     expect(rt1.store.resolveCloneById("bot_1", expectedOpaqueId)?.handle).toBe(created.handle);
     expect(matchCloneRecordById("bot_1", [created], "")).toBeNull();
     expect(matchCloneRecordById("bot_1", [created], created.handle)?.handle).toBe(created.handle);
+    // P2 #4: listActiveClones defaults legacy origin to "bot"
+    expect(rt1.listActiveClones("bot_1")[0]?.origin).toBe("bot");
+    // C4: attachSidechat rejects blank fields, non-DM refs, and DM refs belonging to non-owner peers
     await expect(
       rt1.attachSidechat({ botId: "bot_1", channelId: "  ", channelRef: "/.dm/gus#1813/#1" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_sidechat_attach" });
+    await expect(
+      rt1.attachSidechat({ botId: "bot_1", channelId: "ch_bad_peer", channelRef: "/.dm/stranger#9999/#1" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_sidechat_attach" });
+    await expect(
+      rt1.attachSidechat({ botId: "bot_1", channelId: "ch_bad_srv", channelRef: "/demo#1234/general/#1" }),
     ).rejects.toMatchObject({ status: 400, code: "invalid_sidechat_attach" });
 
     expect(rt1.hasUnreadForClone("bot_1", created.handle)).toBe(false);
@@ -152,6 +170,19 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       body: JSON.stringify({ channel: "/.dm/gus#1813/#42", content: { text: "after bind" } }),
     });
     expect(afterBind.status).toBe(200);
+
+    // P2 #1: Owner handle rename refreshes store + active voucher ownerDmRef on wakeCloneForOwnerDm
+    currentOwnerHandle = "gus_renamed#1813";
+    expect(rt1.wakeCloneForOwnerDm("bot_1", "ch_dm_42", { channel: "/.dm/gus_renamed#1813/#42", latestSeq: 1 })).toBe(true);
+    expect(rt1.store.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_42")?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#42");
+    const afterRename = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${liveVoucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/.dm/gus_renamed#1813/#42", content: { text: "after rename" } }),
+    });
+    expect(afterRename.status).toBe(200);
+    currentOwnerHandle = "gus#1813";
+    expect(rt1.wakeCloneForOwnerDm("bot_1", "ch_dm_42", { channel: "/.dm/gus#1813/#42", latestSeq: 2 })).toBe(true);
 
     // 3. Owner clicked "New sidechat" (attachSidechat without cloneId) -> creates origin:"owner" + notifies main bot!
     const ownerAttached = await rt1.attachSidechat({
@@ -282,14 +313,19 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     });
     const cloneSessions = new Map<string, ReturnType<typeof createFakeCloneSession>>();
     const mainWakes: string[] = [];
+    const sleepMessagesObserved: string[] = [];
     const runtime = new LocalCloneRuntime({
       stateDir: path.join(tmpDir, "clones-state"),
       broker,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
+      onCloudSidechatWakeAdmitted: (_agentId, _channelId, channelRef) => {
+        sleepMessagesObserved.push(channelRef);
+      },
       resolveMainAgent: () => ({
         handle: "Maia#6751",
         name: "Maia",
+        ownerHandle: "gus#1813",
         runnerKey: "rk_ws",
         capabilities: [...MAIN_BOT_CAPABILITIES],
         online: true,
@@ -335,7 +371,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       },
       shouldBypassWakeCoordinator: (cmd) =>
         Boolean(
-          isOwnerDmSidechatRef(cmd.unreadNotice.channel)
+          isOwnerDmSidechatRef(cmd.unreadNotice.channel, "gus#1813")
           || (cmd.unreadNotice.channelId && runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
         ),
     });
@@ -401,7 +437,10 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       } as never,
       channel,
       machineService: undefined as never,
-      botSync: { ensureBotEnrolled } as never,
+      botSync: {
+        ensureBotEnrolled,
+        getBot: () => ({ name: "Maia", discriminator: "6751", ownerName: "gus", ownerDiscriminator: "1813" }),
+      } as never,
       telemetry: {
         dailyTokenUsage: { timeZone: "UTC" },
         providerQuotaSnapshots: () => [],
@@ -560,7 +599,54 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     await vi.waitFor(() => expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_offline_88")?.handle).toBe(offlineClone.handle));
     expect(mainManagerDeliver).toHaveBeenCalledTimes(1);
 
-    // 7. Errors during sidechat.attach are caught & logged cleanly without crashing the daemon
+    // 7. C6: Duplicate/stale latestSeq wakes are suppressed by watermark & advancing wakes observe selfSleepScheduler
+    const admittedBeforeDup = sleepMessagesObserved.length;
+    const sentBeforeDup = cloneSessions.get(offlineClone.handle)?.sent.length ?? 0;
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_dup_88",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#88",
+        channelId: "ch_offline_88",
+        latestSeq: 5,
+      },
+    });
+    expect(sleepMessagesObserved.length).toBe(admittedBeforeDup);
+    expect(cloneSessions.get(offlineClone.handle)?.sent.length).toBe(sentBeforeDup);
+
+    // 8. C4 & C8: Verified owner DM sidechat without channelId never wakes main bot; non-owner DM thread never spawns owner sidechat
+    const mainBeforeGuard = mainManagerDeliver.mock.calls.length;
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_no_cid",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#91",
+        latestSeq: 1,
+      },
+    });
+    expect(mainManagerDeliver).toHaveBeenCalledTimes(mainBeforeGuard);
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_stranger_92")).toBeNull();
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_stranger_92",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/stranger#9999/#92",
+        channelId: "ch_stranger_92",
+        latestSeq: 1,
+      },
+    });
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_stranger_92")).toBeNull();
+
+    // 9. Errors during sidechat.attach are caught & logged cleanly without crashing the daemon
     ensureBotEnrolled.mockRejectedValueOnce(new Error("enroll failed"));
     const errAccepted = await channel.ingestCommand({
       type: "sidechat.attach",
@@ -572,5 +658,135 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     });
     expect(errAccepted).toBe(true);
     await vi.waitFor(() => expect(warnLog).toHaveBeenCalled());
+  });
+
+  it("C5 + P2 #2: preserves pendingCloudWake across async turn_failed, stale-resume session_closed, steer_returned, and flushGen mismatch, and soft-deletes expired sidechat clones", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-sidechat-c5-"));
+    const mainWorkdir = path.join(tmpDir, "main-wd");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: path.join(tmpDir, "vouchers"),
+    });
+    const sessions: Array<ReturnType<typeof createFakeCloneSession>> = [];
+    let holdNextSteer: (() => void) | null = null;
+    const runtime = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones-state"),
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      sendRetryBaseMs: 10,
+      inactivityDeleteMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        runnerKey: "rk_c5",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => {
+        const fake = createFakeCloneSession({
+          onSend: async (input) => {
+            if (input.steer && holdNextSteer) {
+              await new Promise<void>((r) => {
+                const prev = holdNextSteer!;
+                holdNextSteer = () => {
+                  prev();
+                  r();
+                };
+              });
+            }
+          },
+        });
+        sessions.push(fake);
+        return fake.session;
+      },
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => {
+      await runtime.closeAll();
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const attached = await runtime.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_c5_1",
+      channelRef: "/.dm/gus#1813/#101",
+      title: "Async recovery",
+      origin: "owner",
+    });
+
+    // 1. Pre-start async turn_failed restores pendingCloudWake and retries automatically
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 1 })).toBe(true);
+    await vi.waitFor(() => expect(sessions).toHaveLength(1));
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "turn_failed", reason: "transient upstream 503" });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2));
+    expect(sessions[0]!.sent[1]!.text).toContain("latest #1");
+
+    // 2. Active turn + accepted steer cloudWake -> async steer_returned restores & re-delivers on turn_completed
+    sessions[0]!.emit({ type: "session_started", externalSessionId: "ext_sid_1" });
+    sessions[0]!.emit({ type: "turn_started" });
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 2 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(3));
+    expect(sessions[0]!.sent[2]!.steer).toBe(true);
+    sessions[0]!.emit({ type: "steer_returned" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(4));
+    expect(sessions[0]!.sent[3]!.text).toContain("latest #2");
+
+    // 3. In-flight steer whose flushGen is bumped by turn_failed restores pendingCloudWake
+    sessions[0]!.emit({ type: "turn_started" });
+    holdNextSteer = () => {};
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 3 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(5));
+    // Bump flushGen mid-steer via turn_failed, then release the steer send promise
+    sessions[0]!.emit({ type: "turn_failed", reason: "mid-turn error" });
+    const releaseSteer = holdNextSteer!;
+    holdNextSteer = null;
+    releaseSteer();
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(6));
+    expect(sessions[0]!.sent[5]!.text).toContain("latest #3");
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+
+    // 4. Stale-resume session_closed restores pendingCloudWake and delivers on fresh fallback session
+    await runtime.hibernateAgentClones("bot_1");
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 4 })).toBe(true);
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    sessions[1]!.emit({ type: "session_closed", reason: "stale session", code: "resume_failed" });
+    await vi.waitFor(() => expect(sessions).toHaveLength(3));
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
+    expect(sessions[2]!.sent[0]!.text).toContain("latest #4");
+
+    // 5. P2 #2: Sidechat inactivity expiry soft-deletes (keeping clone recoverable for 72h) instead of hard-deleting
+    const expiredRt = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones-state"),
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      inactivityDeleteMs: 1,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        runnerKey: "rk_c5",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => createFakeCloneSession().session,
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => { await expiredRt.closeAll(); });
+    // Touch clone activity into the past and trigger expiry sweep via listActiveClones
+    await new Promise((r) => setTimeout(r, 15));
+    expect(expiredRt.listActiveClones("bot_1")).toEqual([]);
+    expect(expiredRt.listDeletedClones("bot_1").some((c) => c.handle === attached.handle)).toBe(true);
   });
 });
