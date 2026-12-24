@@ -1,5 +1,8 @@
+import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
+
 export const DEFAULT_LIVENESS_REMINDER_INTERVAL_MS = 30 * 60_000;
 export const DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS = 3;
+const MAX_LOG_ERROR_LEN = 160;
 
 export interface RunningLivenessActivity {
   parentRunning: boolean;
@@ -33,7 +36,6 @@ interface AgentLivenessState {
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: boolean;
   consecutiveErrors: number;
-  pausedByError: boolean;
   generation: number;
 }
 
@@ -42,32 +44,21 @@ function classifySurface(activity: RunningLivenessActivity): RunningLivenessTele
   return activity.hasWorkingClones ? "clone" : "bot";
 }
 
+function sanitizeErrorDetail(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  return scrubAuditSecrets(raw).replace(/\s+/g, " ").trim().slice(0, MAX_LOG_ERROR_LEN);
+}
+
 export function formatSilentDuration(ms: number): string {
-  const safeMs = Math.max(0, Math.round(ms));
-  if (safeMs < 1_000) return `${safeMs}ms`;
-  const totalSeconds = Math.round(safeMs / 1_000);
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const totalMinutes = Math.round(totalSeconds / 60);
+  const totalMinutes = Math.max(1, Math.round(Math.max(0, ms) / 60_000));
   if (totalMinutes < 60) return `${totalMinutes} minute${totalMinutes === 1 ? "" : "s"}`;
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   return minutes === 0 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${hours}h ${minutes}m`;
 }
 
-export function buildLivenessReminderPrompt(
-  elapsedMs: number,
-  activity: RunningLivenessActivity,
-): string {
-  const surface = classifySurface(activity);
-  const subject = surface === "bot_and_clone"
-    ? "You and your local clone(s) have been running"
-    : surface === "clone"
-      ? "Your local clone(s) have been running"
-      : "You have been running";
-  const action = surface === "bot"
-    ? "Consider sending a brief progress update to sync with the user or channel if appropriate"
-    : "Check your active local clone(s) if needed and consider sending a brief progress update to sync with the user or channel if appropriate";
-  return `[Liveness Reminder] ${subject} continuously for ${formatSilentDuration(elapsedMs)} without sending an outbound message update. ${action} (no need to reply to this reminder itself).`;
+export function buildLivenessReminderPrompt(elapsedMs: number): string {
+  return `[Liveness Reminder] You have been running continuously for ${formatSilentDuration(elapsedMs)} without sending a message update. Consider sending a brief progress update to sync if appropriate (no need to reply to this reminder).`;
 }
 
 export class RunningLivenessReminder {
@@ -83,10 +74,7 @@ export class RunningLivenessReminder {
     this.intervalMs = options.intervalMs !== undefined && Number.isFinite(options.intervalMs) && options.intervalMs > 0
       ? Math.floor(options.intervalMs)
       : DEFAULT_LIVENESS_REMINDER_INTERVAL_MS;
-    this.maxConsecutiveErrors = Math.max(
-      1,
-      Math.floor(options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS),
-    );
+    this.maxConsecutiveErrors = Math.max(1, Math.floor(options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS));
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((cb, delayMs) => setTimeout(cb, delayMs));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
@@ -94,19 +82,10 @@ export class RunningLivenessReminder {
 
   observeActivity(agentId: string, running: boolean): void {
     if (this.stopped) return;
-    if (!running) {
-      this.clearAgent(agentId);
-      return;
-    }
+    if (!running) { this.clearAgent(agentId); return; }
     if (this.agents.has(agentId)) return;
     const state: AgentLivenessState = {
-      silentSinceMs: this.now(),
-      reminderCount: 0,
-      timer: null,
-      inFlight: false,
-      consecutiveErrors: 0,
-      pausedByError: false,
-      generation: 1,
+      silentSinceMs: this.now(), reminderCount: 0, timer: null, inFlight: false, consecutiveErrors: 0, generation: 1,
     };
     this.agents.set(agentId, state);
     this.armTimer(agentId, state, this.intervalMs);
@@ -119,7 +98,6 @@ export class RunningLivenessReminder {
     state.silentSinceMs = this.now();
     state.reminderCount = 0;
     state.consecutiveErrors = 0;
-    state.pausedByError = false;
     state.generation += 1;
     this.cancelTimer(state);
     if (!state.inFlight) this.armTimer(agentId, state, this.intervalMs);
@@ -132,9 +110,7 @@ export class RunningLivenessReminder {
     this.agents.delete(agentId);
   }
 
-  isTracking(agentId: string): boolean {
-    return this.agents.has(agentId);
-  }
+  isTracking(agentId: string): boolean { return this.agents.has(agentId); }
 
   stop(): void {
     this.stopped = true;
@@ -143,10 +119,9 @@ export class RunningLivenessReminder {
   }
 
   private cancelTimer(state: AgentLivenessState): void {
-    if (state.timer !== null) {
-      this.clearTimer(state.timer);
-      state.timer = null;
-    }
+    if (state.timer === null) return;
+    this.clearTimer(state.timer);
+    state.timer = null;
   }
 
   private armTimer(agentId: string, state: AgentLivenessState, delayMs: number): void {
@@ -159,81 +134,60 @@ export class RunningLivenessReminder {
     state.timer = timer;
   }
 
-  private emitTelemetry(event: RunningLivenessTelemetryEvent): void {
-    try {
-      this.options.onTelemetry?.(event);
-    } catch {}
-  }
+  private emitTelemetry(event: RunningLivenessTelemetryEvent): void { try { this.options.onTelemetry?.(event); } catch {} }
 
   private async fire(agentId: string): Promise<void> {
     const state = this.agents.get(agentId);
     if (!state || state.inFlight) return;
-
     const activity = this.options.getActivity(agentId);
     if (!activity.parentRunning && !activity.hasWorkingClones) {
       this.clearAgent(agentId);
       return;
     }
-
     const nowMs = this.now();
     const elapsedMs = Math.max(this.intervalMs, nowMs - state.silentSinceMs);
     const nextCount = state.reminderCount + 1;
     const surface = classifySurface(activity);
     const target: RunningLivenessTelemetryEvent["target"] = activity.parentRunning ? "steer" : "wake";
-    const message = {
-      id: `${agentId}:liveness:${nowMs}:${nextCount}`,
-      text: buildLivenessReminderPrompt(elapsedMs, activity),
-    };
-
     state.inFlight = true;
     const fireGen = state.generation;
     let delivered = false;
-    let threw = false;
     let errorDetail: string | undefined;
-
+    let threw = false;
     try {
-      delivered = (await this.options.deliver(agentId, message)) === true;
+      delivered = (await this.options.deliver(agentId, {
+        id: `${agentId}:liveness:${nowMs}:${nextCount}`,
+        text: buildLivenessReminderPrompt(elapsedMs),
+      })) === true;
     } catch (error) {
       threw = true;
-      errorDetail = error instanceof Error ? error.message : String(error);
+      errorDetail = sanitizeErrorDetail(error);
     } finally {
       state.inFlight = false;
     }
-
-    if (delivered) {
-      this.emitTelemetry({ surface, target, outcome: "ok", durationMs: elapsedMs, value: nextCount });
-    } else {
+    if (delivered) this.emitTelemetry({ surface, target, outcome: "ok", durationMs: elapsedMs, value: nextCount });
+    if (this.stopped || this.agents.get(agentId) !== state) return;
+    if (!delivered) {
       const errorCode = threw ? "deliver_threw" : "deliver_rejected";
       this.emitTelemetry({ surface, target, outcome: "error", errorCode, durationMs: elapsedMs });
       this.options.onLog?.("warn", "running liveness reminder delivery failed", {
-        agentId,
-        surface,
-        target,
-        errorCode,
-        ...(errorDetail ? { error: errorDetail } : {}),
+        agentId, surface, target, errorCode, ...(errorDetail ? { error: errorDetail } : {}),
       });
     }
-
-    if (this.stopped || this.agents.get(agentId) !== state) return;
-
     if (state.generation !== fireGen) {
       this.armTimer(agentId, state, state.silentSinceMs + this.intervalMs - this.now());
       return;
     }
-
     if (delivered) {
       state.reminderCount = nextCount;
       state.consecutiveErrors = 0;
       this.armTimer(agentId, state, this.intervalMs);
       return;
     }
-
     state.consecutiveErrors += 1;
     if (state.consecutiveErrors >= this.maxConsecutiveErrors) {
-      state.pausedByError = true;
       this.options.onLog?.("warn", "running liveness reminder paused after consecutive delivery failures", {
-        agentId,
-        consecutiveErrors: state.consecutiveErrors,
+        agentId, consecutiveErrors: state.consecutiveErrors,
       });
       return;
     }

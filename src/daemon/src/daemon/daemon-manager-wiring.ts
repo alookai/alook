@@ -116,7 +116,10 @@ export function createEffectiveActivitySync(deps: {
       ? "running"
       : (parentState ?? "idle");
     const prevState = lastEffectiveState.get(agentId);
-    if (prevState === nextState) return false;
+    if (prevState === nextState) {
+      if (nextState === "running") deps.getLivenessReminder?.()?.observeActivity(agentId, true);
+      return false;
+    }
     if (source === "clone" && prevState === undefined && nextState === "idle") return false;
     lastEffectiveState.set(agentId, nextState);
 

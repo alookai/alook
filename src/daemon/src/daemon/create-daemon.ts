@@ -787,12 +787,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
-    clearEffectiveActivity: syncEffectiveActivity.clearAgent,
+    getLivenessReminder: () => livenessReminder,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
     onBotRemoved: (agentId) => {
       prepareUnreadDelivery.clearAgent(agentId);
       memoryTurnTracker.clearAgent(agentId);
+      syncEffectiveActivity.clearAgent(agentId);
     },
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,

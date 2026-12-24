@@ -2738,25 +2738,18 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     }
   });
 
-  it("fires onOutboundMessageSent only on 2xx main-bot cloud/external/mail sends and never on 409, 422 PII, 5xx, drafts, local clones, or work threads", async () => {
+  it("fires onOutboundMessageSent only on 2xx main-bot cloud/external/mail/work-reply sends and never on 409, 422 PII, 5xx, drafts, local clones, or work-thread vouchers", async () => {
     let cloudStatus = 200;
     const upstream = await startTestServer((req, res) => {
       if (req.url === "/api/community/users/me/inbox/pull") {
-        sendJson(res, {
-          messages: [{ channel: "/demo#1234/general", channelId: "ch_aligned", seq: 7 }],
-          hasMore: false,
-        });
+        sendJson(res, { messages: [{ channel: "/demo#1234/general", channelId: "ch_aligned", seq: 7 }], hasMore: false });
         return;
       }
       if (req.url?.startsWith("/api/community/channels/") && req.method === "POST") {
         sendJson(res, cloudStatus === 200 ? { ok: true, id: "m1" } : { error: "upstream error" }, cloudStatus);
         return;
       }
-      if (req.url === "/api/community/messages/external-send" && req.method === "POST") {
-        sendJson(res, { ok: true, id: "ext_1" }, 200);
-        return;
-      }
-      sendJson(res, { ok: true }, 200);
+      sendJson(res, { ok: true, id: "ext_1" }, 200);
     });
     registerCleanup(() => upstream.close());
 
@@ -2768,58 +2761,31 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const mainReg = broker.mint("bot_1", "launch_1", ["read", "send"], REAL_KEY);
     const wtReg = broker.mintWorkThread("bot_wt", "ch_wt", ["read", "send"], REAL_KEY);
 
+    const hasPii = (text: string) => (text.includes("BLOCK_PII") ? [{ id: "pii_1", name: "secret" }] : []);
     const pii = {
       hasEnabledFilters: () => true,
-      filterWithResult: async (_botId: string, text: string) => (
-        text.includes("BLOCK_PII")
-          ? { text, triggeredFilters: [{ id: "pii_1", name: "secret" }] }
-          : { text, triggeredFilters: [] }
-      ),
-      filterBatchWithResult: async (_botId: string, texts: readonly string[]) => {
-        const hit = texts.some((t) => t.includes("BLOCK_PII"));
-        return {
-          texts: [...texts],
-          triggeredFilters: hit ? [{ id: "pii_1", name: "secret" }] : [],
-        };
-      },
+      filterWithResult: async (_b: string, text: string) => ({ text, triggeredFilters: hasPii(text) }),
+      filterBatchWithResult: async (_b: string, texts: readonly string[]) => ({
+        texts: [...texts],
+        triggeredFilters: texts.some((t) => t.includes("BLOCK_PII")) ? [{ id: "pii_1", name: "secret" }] : [],
+      }),
       local: async () => ({ filters: [] }),
     };
-
     const fakeGmail = {
-      triggerConfig: {
-        triggerId: "trig_1",
-        accountEmail: "bot@example.test",
-        enabled: true,
-        sendPolicy: "allow_all",
-        allowedRecipients: [],
-      },
+      triggerConfig: { triggerId: "trig_1", accountEmail: "bot@example.test", enabled: true, sendPolicy: "allow_all", allowedRecipients: [] },
       outboundPolicy: "auto_send",
       getAccountEmail: () => "bot@example.test",
-      resolveOutboundTarget: (input: { to?: string[]; cc?: string[]; bcc?: string[]; subject?: string }) => ({
+      resolveOutboundTarget: (i: { to?: string[]; cc?: string[]; bcc?: string[]; subject?: string }) => ({
         ok: true as const,
-        target: {
-          to: input.to ?? [],
-          cc: input.cc ?? [],
-          bcc: input.bcc ?? [],
-          subject: input.subject ?? "",
-        },
+        target: { to: i.to ?? [], cc: i.cc ?? [], bcc: i.bcc ?? [], subject: i.subject ?? "" },
       }),
       sendDirect: async () => ({ messageId: "gm_1", threadId: "th_1", accountEmail: "bot@example.test" }),
       createDraft: async () => ({ draftId: "dr_1", accountEmail: "bot@example.test" }),
     };
-    const fakeImConnectorManager = {
-      resolveGmailConnector: () => fakeGmail,
-      listEmailAccounts: () => [],
-      reportEmailOutboundDelivery: () => {},
-    };
-    const fakeClonesService = {
-      sendMessage: () => ({ msg_ref: "/.local/clones#1", seq: 1 }),
-    };
-
     const proxy = await startCredentialProxy(broker, {
       pii: pii as never,
-      imConnectorManager: fakeImConnectorManager as never,
-      localServices: { clones: fakeClonesService as never },
+      imConnectorManager: { resolveGmailConnector: () => fakeGmail, listEmailAccounts: () => [], reportEmailOutboundDelivery: () => {} } as never,
+      localServices: { clones: { sendMessage: () => ({ msg_ref: "/.local/clones#1", seq: 1 }) } as never },
       onLocalExternalSend: async () => ({ ok: true, response: { id: "wx_1" } as never }),
       onOutboundMessageSent: (agentId) => {
         sentAgents.push(agentId);
@@ -2828,81 +2794,40 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     });
     registerCleanup(() => proxy.close());
 
-    // 1. 500 upstream failure -> must NOT fire.
-    cloudStatus = 500;
-    const res500 = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/channels/ch_1/messages", {
-      body: { channel: "/demo#1234/other", content: { text: "sync" } },
-    });
-    expect(res500.status).toBe(500);
-    expect(sentAgents).toEqual([]);
-
-    // 2. 422 PII-blocked cloud send, external-send, and local mail send -> must NOT fire.
-    cloudStatus = 200;
-    const resPiiCloud = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/channels/ch_1/messages", {
-      body: { channel: "/demo#1234/other", content: { text: "BLOCK_PII" } },
-    });
-    expect(resPiiCloud.status).toBe(422);
-
-    const resPiiExt = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/messages/external-send", {
-      body: { externalRef: "ext_wx_123", text: "BLOCK_PII" },
-    });
-    expect(resPiiExt.status).toBe(422);
-
-    const resPiiMail = await proxyRequest(proxy.url, mainReg.voucher, "/__alook/local/mail/send", {
-      body: { to: ["user@example.test"], subject: "Update", text: "BLOCK_PII" },
-    });
-    expect(resPiiMail.status).toBe(422);
-    expect(sentAgents).toEqual([]);
-
-    // 3. 409 channel_not_aligned -> must NOT fire.
-    const pullRes = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/users/me/inbox/pull", {
-      body: { max: 10 },
-    });
+    const post = (voucher: string, reqPath: string, body: unknown) => proxyRequest(proxy.url, voucher, reqPath, { body });
+    const pullRes = await post(mainReg.voucher, "/api/community/users/me/inbox/pull", { max: 10 });
     expect(pullRes.status).toBe(200);
-    const res409 = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/channels/ch_aligned/messages", {
-      body: { channel: "/demo#1234/general", content: { text: "unaligned send" } },
-    });
-    expect(res409.status).toBe(409);
+
+    // Non-resetting cases: 500 upstream, 422 PII (cloud/external/mail), 409 alignment, 200 draft, 200 /.local/clones, 200 work-thread voucher.
+    cloudStatus = 500;
+    expect((await post(mainReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "sync" } })).status).toBe(500);
+    cloudStatus = 200;
+    const blockedOrIgnored: Array<[string, string, unknown, number]> = [
+      [mainReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "BLOCK_PII" } }, 422],
+      [mainReg.voucher, "/api/community/messages/external-send", { externalRef: "ext_wx_123", text: "BLOCK_PII" }, 422],
+      [mainReg.voucher, "/__alook/local/mail/send", { to: ["user@example.test"], subject: "Update", text: "BLOCK_PII" }, 422],
+      [mainReg.voucher, "/api/community/channels/ch_aligned/messages", { channel: "/demo#1234/general", content: { text: "unaligned" } }, 409],
+      [mainReg.voucher, "/__alook/local/mail/drafts", { to: ["user@example.test"], subject: "Draft", text: "draft" }, 200],
+      [mainReg.voucher, "/__alook/local/clones/messages", { channel: "/.local/clones", text: "internal note" }, 200],
+      [wtReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "wt voucher" } }, 200],
+    ];
+    for (const [voucher, reqPath, body, status] of blockedOrIgnored) {
+      expect((await post(voucher, reqPath, body)).status).toBe(status);
+    }
     expect(sentAgents).toEqual([]);
 
-    // 4. 200 mail draft, 200 /.local/clones message, and 200 work-thread send -> must NOT fire.
-    const resDraft = await proxyRequest(proxy.url, mainReg.voucher, "/__alook/local/mail/drafts", {
-      body: { to: ["user@example.test"], subject: "Draft", text: "draft body" },
-    });
-    expect(resDraft.status).toBe(200);
-
-    const resCloneChat = await proxyRequest(proxy.url, mainReg.voucher, "/__alook/local/clones/messages", {
-      body: { channel: "/.local/clones", text: "internal note" },
-    });
-    expect(resCloneChat.status).toBe(200);
-
-    const resWorkThread = await proxyRequest(proxy.url, wtReg.voucher, "/api/community/channels/ch_1/messages", {
-      body: { channel: "/demo#1234/other", content: { text: "work thread send" } },
-    });
-    expect(resWorkThread.status).toBe(200);
-    expect(sentAgents).toEqual([]);
-
-    // 5. 200 cloud send, 200 local external send, 200 cloud external send, and 200 local mail send -> ALL fire!
-    const resCloudOk = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/channels/ch_1/messages", {
-      body: { channel: "/demo#1234/other", content: { text: "all good" } },
-    });
-    expect(resCloudOk.status).toBe(200);
-
-    const resLocalExtOk = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/messages/external-send", {
-      body: { externalRef: "ext_wx_123", text: "wechat update" },
-    });
-    expect(resLocalExtOk.status).toBe(200);
-
-    const resCloudExtOk = await proxyRequest(proxy.url, mainReg.voucher, "/api/community/messages/external-send", {
-      body: { externalRef: "ext_tg_123", text: "telegram update" },
-    });
-    expect(resCloudExtOk.status).toBe(200);
-
+    // Resetting 2xx cases: cloud channel, main-bot reply in /.work/wt_1, local external-send, cloud external-send, and local mail send (fail-open on throw).
+    const resettingSends: Array<[string, unknown]> = [
+      ["/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "all good" } }],
+      ["/api/community/channels/resolve/messages", { channel: "/.work/wt_1", content: { text: "owner workbench sync" } }],
+      ["/api/community/messages/external-send", { externalRef: "ext_wx_123", text: "wechat update" }],
+      ["/api/community/messages/external-send", { externalRef: "ext_tg_123", text: "telegram update" }],
+    ];
+    for (const [reqPath, body] of resettingSends) {
+      expect((await post(mainReg.voucher, reqPath, body)).status).toBe(200);
+    }
     throwInCallback = true;
-    const resMailOk = await proxyRequest(proxy.url, mainReg.voucher, "/__alook/local/mail/send", {
-      body: { to: ["user@example.test"], subject: "Update", text: "email progress" },
-    });
-    expect(resMailOk.status).toBe(200);
-    expect(sentAgents).toEqual(["bot_1", "bot_1", "bot_1", "bot_1"]);
+    expect((await post(mainReg.voucher, "/__alook/local/mail/send", { to: ["user@example.test"], subject: "Update", text: "email progress" })).status).toBe(200);
+    expect(sentAgents).toEqual(["bot_1", "bot_1", "bot_1", "bot_1", "bot_1"]);
   });
 });

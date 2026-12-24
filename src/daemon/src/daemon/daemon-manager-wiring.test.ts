@@ -122,33 +122,40 @@ describe("createEffectiveActivitySync", () => {
     expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", true);
     expect(h.livenessObserve).toHaveBeenCalledTimes(2);
 
-    // Clone starts, parent becomes idle -> effective state remains running (no false transition).
+    // Clone starts, parent becomes idle -> effective state remains running (idempotent liveness sync, no extra WS emit).
     h.setHasWorkingClones(true);
     h.sync("bot-1", "clone");
     h.sync("bot-1", "parent", "idle");
-    expect(h.livenessObserve).toHaveBeenCalledTimes(2);
+    expect(h.reportAgentActivity).toHaveBeenCalledTimes(2);
+    expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", true);
 
     // Clone finishes while parent is idle -> effective state transitions to idle -> cancels liveness.
     h.setHasWorkingClones(false);
     h.sync("bot-1", "clone");
     expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", false);
-    expect(h.livenessObserve).toHaveBeenCalledTimes(3);
   });
 
-  it("clears cached effective state alongside liveness reminder so a stop-grace wake re-arms liveness", () => {
+  it("self-heals liveness tracking when fire() auto-clears during resetting while effective state stays running", () => {
     const h = makeSyncHarness({ hasWorkingClones: false });
 
     h.sync("bot-1", "parent", "running");
+    expect(h.reportAgentActivity).toHaveBeenCalledTimes(1);
     expect(h.livenessObserve).toHaveBeenCalledTimes(1);
 
-    h.sync.clearAgent("bot-1");
-    expect(h.livenessClear).toHaveBeenCalledExactlyOnceWith("bot-1");
-
-    // If a clone wakes (or stop fails) before parent exits, next running sync must NOT short-circuit.
+    // Simulate fire() auto-clearing livenessReminder during transient resetting without changing lastEffectiveState.
+    // Next running sync (e.g., clone starts or parent stays running) returns false (no spurious WS emit)
+    // but still re-arms livenessReminder via idempotent observeActivity(agentId, true).
     h.setHasWorkingClones(true);
-    h.sync("bot-1", "clone");
+    expect(h.sync("bot-1", "clone")).toBe(false);
+    expect(h.reportAgentActivity).toHaveBeenCalledTimes(1);
     expect(h.livenessObserve).toHaveBeenCalledTimes(2);
     expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", true);
+
+    // bot:removed clearAgent clears both lastEffectiveState and livenessReminder.
+    h.sync.clearAgent("bot-1");
+    expect(h.livenessClear).toHaveBeenCalledExactlyOnceWith("bot-1");
+    expect(h.sync("bot-1", "clone")).toBe(true);
+    expect(h.reportAgentActivity).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -200,9 +207,10 @@ describe("liveness reminder outbound send, recovery helper & WS handler wiring",
     expect(rejected).toBe(false);
   });
 
-  it("clears effective activity & liveness reminder on agent:stop and bot:removed but not on agent:reset", () => {
+  it("clears only livenessReminder on agent:stop, clears bot via onBotRemoved on bot:removed, and preserves agent:reset", () => {
     const commandHandlers: Array<(cmd: unknown) => unknown> = [];
-    const clearEffectiveActivity = vi.fn();
+    const livenessClear = vi.fn();
+    const onBotRemoved = vi.fn();
 
     registerDaemonWsHandlers({
       opts: { serverUrl: "https://alook.test", machineKey: "cmk_test" },
@@ -226,21 +234,23 @@ describe("liveness reminder outbound send, recovery helper & WS handler wiring",
       log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
       isStopping: () => false,
       getFollowWatchdog: () => null,
-      clearEffectiveActivity,
+      getLivenessReminder: () => ({ clearAgent: livenessClear }),
+      onBotRemoved,
       invalidateAgentUnreadBoundary: vi.fn(),
       refreshMachineQuotas: vi.fn(),
     });
 
     for (const fn of commandHandlers) fn({ type: "agent:reset", agentId: "bot-1" });
-    expect(clearEffectiveActivity).not.toHaveBeenCalled();
+    expect(livenessClear).not.toHaveBeenCalled();
+    expect(onBotRemoved).not.toHaveBeenCalled();
 
     for (const fn of commandHandlers) fn({ type: "agent:stop", agentId: "bot-1" });
-    expect(clearEffectiveActivity).toHaveBeenCalledTimes(1);
-    expect(clearEffectiveActivity).toHaveBeenLastCalledWith("bot-1");
+    expect(livenessClear).toHaveBeenCalledExactlyOnceWith("bot-1");
+    expect(onBotRemoved).not.toHaveBeenCalled();
 
     for (const fn of commandHandlers) fn({ type: "bot:removed", botId: "bot-2" });
-    expect(clearEffectiveActivity).toHaveBeenCalledTimes(2);
-    expect(clearEffectiveActivity).toHaveBeenLastCalledWith("bot-2");
+    expect(livenessClear).toHaveBeenCalledTimes(1);
+    expect(onBotRemoved).toHaveBeenCalledExactlyOnceWith("bot-2");
   });
 });
 

@@ -21,6 +21,7 @@ import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DaemonRecoveryController } from "./daemon-recovery.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
+import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import {
   buildBotRuntimeConfig,
   type CreateDaemonOptions,
@@ -133,7 +134,7 @@ export interface RegisterDaemonWsHandlersDeps {
   log: Logger;
   isStopping: () => boolean;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
-  clearEffectiveActivity?: (agentId: string) => void;
+  getLivenessReminder?: () => Pick<RunningLivenessReminder, "clearAgent"> | null;
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
   onBotRemoved?: (agentId: string) => void;
@@ -370,6 +371,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     if (cmd.type === "agent:stop") {
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
+      deps.getLivenessReminder?.()?.clearAgent(agentId);
     } else {
       try {
         resolvePinStore()?.clear(agentId);
@@ -382,7 +384,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
     deps.getFollowWatchdog()?.clearAgent(agentId);
-    deps.clearEffectiveActivity?.(agentId);
   });
   channel.onCommand((cmd) => {
     botSync.handleBotFrame(cmd);
