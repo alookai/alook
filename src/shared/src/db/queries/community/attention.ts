@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type {
   AccountAttentionProjection,
@@ -10,19 +11,21 @@ import {
 } from "../../../community/decision-card";
 import type { Database } from "../..";
 import { createBatchPlan } from "../../batch";
+import { communityChannel } from "../../community-schema";
 import { addAccountDiscoverySlots } from "../../../community/kernel/discovery";
-import { getChannelsByIds, type CommunityChannelRow } from "./channel";
+import type { CommunityChannelRow } from "./channel";
 import { listGroupDmSummariesByChannelIds } from "./group-dm";
 import {
+  addUnreadForumOpenersSlots,
   buildThreadOpenersByChildIdsQuery,
   listPendingQuestionMessages,
-  listThreadOpenersByChildIds,
-  listUnreadForumOpeners,
   mapThreadOpenerRows,
   type PendingQuestionRow,
+  type UnreadForumChannelMeta,
 } from "./inbox";
 import {
   addUnreadBucketSlots,
+  buildChannelsByIdsQuery,
   buildHomeUnreadQuery,
   buildServerUnreadQuery,
   mapHomeUnreadRows,
@@ -35,10 +38,10 @@ import {
   buildUnreadMentionScopesAnchorScopedQuery,
   deriveMentionScopesFromRows,
   filterUnreadMentionScopes,
-  listUnreadMentions,
   mapUnreadMentionBatchRow,
 } from "./mention";
 import {
+  hasSuppressedNotificationSetting,
   notificationLevelAllowsMentions,
   resolveEffectiveNotificationLevel,
 } from "./notification-eligibility";
@@ -273,6 +276,26 @@ export async function getAccountAttentionProjectionWithChannels(
     () => buildThreadOpenersByChildIdsQuery(db, userId, candidateThreadIds),
     [],
   );
+  const needsMentionRescope =
+    mentionsTruncatedRaw && mappedMentions.length <= limit && mentionAnchorIds.length > 0;
+  const suppressMutedMentions =
+    needsMentionRescope && hasSuppressedNotificationSetting(notificationSettings);
+  const rescopedMentionsSlot = w3.addIf(
+    needsMentionRescope,
+    () =>
+      buildUnreadMentionsBatchQuery(
+        db,
+        userId,
+        limit + 1,
+        [
+          sql`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id}) IN (
+            SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify(mentionAnchorIds)})
+          )`,
+        ],
+        suppressMutedMentions,
+      ),
+    [],
+  );
   const fullReadStateSlot = w3.addIf(needsFullReadStateFallback, () =>
     accountReadStateRowsBuilder(db, userId),
   );
@@ -280,16 +303,7 @@ export async function getAccountAttentionProjectionWithChannels(
     accountReadStateRevisionBuilder(db, userId),
   );
 
-  const [r3, rescopedMentions] = await Promise.all([
-    w3.size > 0 ? w3.execute(db) : Promise.resolve(null),
-    mentionsTruncatedRaw && mappedMentions.length <= limit && mentionAnchorIds.length > 0
-      ? listUnreadMentions(db, userId, {
-          limit: limit + 1,
-          visibleAnchorChannelIds: mentionAnchorIds,
-          settings: notificationSettings,
-        })
-      : Promise.resolve(null),
-  ]);
+  const r3 = w3.size > 0 ? await w3.execute(db) : null;
 
   const channelRows = r3 ? readServerUnread(r3) : [];
   const dmRows = (r3 ? readDmUnread(r3) : []).flatMap((r) => {
@@ -301,6 +315,23 @@ export async function getAccountAttentionProjectionWithChannels(
     const parentChannelId = groupDmThreadParentById.get(r.channelId);
     return parentChannelId ? [{ ...r, parentChannelId }] : [];
   });
+  const rescopedMentions =
+    needsMentionRescope && r3
+      ? (() => {
+          const rows = r3.get(rescopedMentionsSlot).map(mapUnreadMentionBatchRow);
+          return suppressMutedMentions
+            ? rows.filter((row) =>
+                notificationLevelAllowsMentions(
+                  resolveEffectiveNotificationLevel(notificationSettings, {
+                    id: row.message.channelId,
+                    serverId: row.channelServerId,
+                    parentChannelId: row.channelParentChannelId,
+                  }),
+                ),
+              )
+            : rows;
+        })()
+      : null;
   const allMentionRows = rescopedMentions ?? mappedMentions;
   const mentionScopeRows = mentionsTruncatedRaw
     ? filterUnreadMentionScopes(r3 ? r3.get(mentionScopeSlot) : [], notificationSettings)
@@ -400,17 +431,25 @@ export async function getAccountAttentionProjectionWithChannels(
   }
   const preliminaryScopes = [...scopesById.values()];
 
-  const forumParentIds = [
-    ...new Set(
-      channelRows.flatMap((r) =>
-        (r.ordinaryUnread !== false || (attentionByScope.get(r.channelId)?.attentionCount ?? 0) > 0)
-        && !r.parentChannelId
-        && r.type === "forum"
-          ? [r.channelId]
-          : [],
-      ),
-    ),
-  ];
+  const forumMetaMap = new Map<string, UnreadForumChannelMeta>();
+  for (const r of channelRows) {
+    if (
+      (r.ordinaryUnread !== false || (attentionByScope.get(r.channelId)?.attentionCount ?? 0) > 0)
+      && !r.parentChannelId
+      && r.type === "forum"
+      && !forumMetaMap.has(r.channelId)
+    ) {
+      const ch = topLevelById.get(r.channelId);
+      forumMetaMap.set(r.channelId, {
+        id: r.channelId,
+        serverId: ch ? ch.serverId : r.serverId,
+        parentChannelId: ch ? ch.parentChannelId : r.parentChannelId,
+        type: ch ? ch.type : r.type,
+        archived: ch ? (ch.archived ?? 0) : 0,
+      });
+    }
+  }
+  const forumMeta = [...forumMetaMap.values()];
   const preloadedOpenerSet = new Set(preloadedThreadOpeners.map((o) => o.childChannelId));
   const missingOpenerChildIds = [
     ...new Set(preliminaryScopes.flatMap((s) => (s.parentChannelId ? [s.channelId] : []))),
@@ -457,32 +496,40 @@ export async function getAccountAttentionProjectionWithChannels(
   ];
   const uncachedChannelIds = preliminaryChannelIds.filter((id) => !discovery.channelById.has(id));
 
-  const [allForumOpeners, fetchedThreadOpeners, groupDmSummaries, fetchedChannels] =
-    await Promise.all([
-      forumParentIds.length > 0
-        ? listUnreadForumOpeners(db, userId, forumParentIds, {
-            limit: limit + 1,
-            settings: notificationSettings,
-            includeChildChannel: true,
-            prefetchedForumChannels: visibleTopLevelChannels.map((ch) => ({
-              id: ch.id,
-              serverId: ch.serverId,
-              parentChannelId: ch.parentChannelId,
-              type: ch.type,
-              archived: ch.archived ?? 0,
-            })),
-          })
-        : Promise.resolve([]),
-      missingOpenerChildIds.length > 0
-        ? listThreadOpenersByChildIds(db, userId, missingOpenerChildIds, {
-            settings: notificationSettings,
-          })
-        : Promise.resolve([]),
-      referencedGroupDmIds.length > 0
-        ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
-        : Promise.resolve([]),
-      uncachedChannelIds.length > 0 ? getChannelsByIds(db, uncachedChannelIds) : Promise.resolve([]),
-    ]);
+  const w4 = createBatchPlan();
+  const readForumOpeners =
+    forumMeta.length > 0
+      ? addUnreadForumOpenersSlots(w4, db, userId, forumMeta, notificationSettings, {
+          limit: limit + 1,
+          includeChildChannel: true,
+        })
+      : () => [];
+  const missingOpenerSlot = w4.addIf(
+    missingOpenerChildIds.length > 0,
+    () => buildThreadOpenersByChildIdsQuery(db, userId, missingOpenerChildIds),
+    [],
+  );
+  const readGroupDmSummaries =
+    referencedGroupDmIds.length > 0
+      ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds, {
+          plan: w4,
+          prefetchedChannels: discovery.channelById,
+        })
+      : () => [];
+  const fetchedChannelsSlot = w4.addIf(
+    uncachedChannelIds.length > 0,
+    () => buildChannelsByIdsQuery(db, uncachedChannelIds),
+    [] as CommunityChannelRow[],
+  );
+  const r4 = w4.size > 0 ? await w4.execute(db) : null;
+
+  const allForumOpeners = r4 ? readForumOpeners(r4) : [];
+  const fetchedThreadOpeners =
+    r4 && missingOpenerChildIds.length > 0
+      ? mapThreadOpenerRows(r4.get(missingOpenerSlot), notificationSettings)
+      : [];
+  const groupDmSummaries = r4 ? readGroupDmSummaries(r4) : [];
+  const fetchedChannels = r4 ? r4.get(fetchedChannelsSlot) : [];
 
   const childThreadOpeners = [...preloadedThreadOpeners, ...fetchedThreadOpeners];
   const forumOpenersTruncated = allForumOpeners.length > limit;
@@ -510,7 +557,7 @@ export async function getAccountAttentionProjectionWithChannels(
     return !channelOwnerMap.has(id);
   });
   if (missingChIds.length > 0) {
-    for (const ch of await getChannelsByIds(db, missingChIds)) channelOwnerMap.set(ch.id, ch);
+    for (const ch of await buildChannelsByIdsQuery(db, missingChIds)) channelOwnerMap.set(ch.id, ch);
   }
 
   const channelOwners = [...channelOwnerMap.values()];

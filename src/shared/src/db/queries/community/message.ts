@@ -1,4 +1,7 @@
-import { eq, ne, and, asc, desc, gt, gte, isNull, lt, lte, or, sql, inArray, type GetColumnData, type SQLWrapper } from "drizzle-orm";
+import {
+  eq, ne, and, asc, desc, gt, gte, isNotNull, isNull, lt, lte, or, sql, inArray,
+  type GetColumnData, type SQLWrapper,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
@@ -11,7 +14,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch } from "../../batch";
+import { runBatch, runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
@@ -24,7 +27,7 @@ import {
 
 export { isMessageAttachmentConflict, isMessagePageConflict, type InsertedMessageAuthorProfile };
 import { createLogger } from "../../../logger";
-import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
+import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 
 const DEFAULT_LIMIT = 50;
 
@@ -637,12 +640,22 @@ export async function listReplierUserIdsByReplyTargets(
   db: Database,
   channelId: string,
   replyToIds: readonly string[],
+): Promise<Map<string, string[]>>;
+export async function listReplierUserIdsByReplyTargets(
+  db: Database,
+  targetsByChannel: ReadonlyMap<string, readonly string[]>,
+): Promise<Map<string, string[]>>;
+export async function listReplierUserIdsByReplyTargets(
+  db: Database,
+  channelIdOrTargets: string | ReadonlyMap<string, readonly string[]>,
+  replyToIds?: readonly string[],
 ): Promise<Map<string, string[]>> {
-  const result = new Map<string, string[]>();
-  const rows = await queryInChunks(
-    replyToIds.filter((id) => id.length > 0),
-    D1_MAX_IN_PARAMS - 1,
-    (batch) =>
+  const targets: ReadonlyArray<[string, readonly string[]]> =
+    typeof channelIdOrTargets === "string"
+      ? [[channelIdOrTargets, replyToIds ?? []]]
+      : [...channelIdOrTargets.entries()];
+  const statements = targets.flatMap(([channelId, ids]) =>
+    chunk([...new Set(ids.filter((id) => id.length > 0))], D1_MAX_IN_PARAMS - 1).map((batch) =>
       db
         .selectDistinct({
           replyToId: communityMessage.replyToId,
@@ -653,10 +666,23 @@ export async function listReplierUserIdsByReplyTargets(
           and(
             eq(communityMessage.channelId, channelId),
             inArray(communityMessage.replyToId, batch),
+            isNotNull(communityMessage.replyToId),
             isNull(communityMessage.deletedAt),
           ),
         ),
+    ),
   );
+  const result = new Map<string, string[]>();
+  if (statements.length === 0) return result;
+  const rows: Array<{ replyToId: string | null; authorId: string }> = [];
+  for (const part of chunk(statements, 50)) {
+    const partRows = (
+      (await runBatchDynamic(db, part)) as Array<
+        Array<{ replyToId: string | null; authorId: string }>
+      >
+    ).flat();
+    rows.push(...partRows);
+  }
   for (const row of rows) {
     if (!row.replyToId) continue;
     const list = result.get(row.replyToId) ?? [];

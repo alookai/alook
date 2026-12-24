@@ -27,6 +27,7 @@ import {
 } from "../../community-schema";
 import type { Database } from "../..";
 import type { NotificationLevelValue } from "../../../constants/community";
+import { CHANNEL_COLUMNS } from "./channel";
 import type { NotificationSettingLookup } from "./notification-eligibility";
 
 export type UnreadQueryMode = "all" | "mentions" | "passive";
@@ -553,6 +554,15 @@ export async function batchUnreadCandidatesAndThreads(
       ? await buildParticipatingUnreadCandidateThreadsQuery(db, userId, uPar, opts)
       : [],
   ];
+}
+
+export function buildChannelsByIdsQuery(db: Database, channelIds: readonly string[]) {
+  const idSet = jsonTextSet(db, [...new Set(channelIds)]).as("att_ch_ids");
+  return db
+    .select(CHANNEL_COLUMNS)
+    .from(idSet)
+    .crossJoin(communityChannel)
+    .where(eq(communityChannel.id, idSet.value));
 }
 
 export function projectForumChildChannelColumns(

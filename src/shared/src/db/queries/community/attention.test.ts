@@ -84,6 +84,7 @@ vi.mock("./inbox-unread-helpers", async (importOriginal) => {
   let callIndex = 0
   return {
     ...actual,
+    buildChannelsByIdsQuery: mocks.getChannelsByIds,
     addUnreadBucketSlots: (plan: any) => {
       const idx = callIndex++ % 4
       const fn = [
@@ -103,10 +104,20 @@ vi.mock("./channel", () => ({
 }))
 vi.mock("./group-dm", () => ({
   listGroupDmChannelIdsForUser: mocks.listGroupDmChannelIdsForUser,
-  listGroupDmSummariesByChannelIds: mocks.listGroupDmSummariesByChannelIds,
+  listGroupDmSummariesByChannelIds: (db: unknown, ids: unknown, opts?: { plan?: any }) => {
+    if (opts?.plan) {
+      const slot = opts.plan.add(Promise.resolve().then(() => mocks.listGroupDmSummariesByChannelIds(db, ids)))
+      return (res: any) => res.get(slot) ?? []
+    }
+    return mocks.listGroupDmSummariesByChannelIds(db, ids)
+  },
 }))
 vi.mock("./inbox", () => ({
-  buildThreadOpenersByChildIdsQuery: () => Promise.resolve([]),
+  addUnreadForumOpenersSlots: (plan: any, ...args: unknown[]) => {
+    const slot = plan.add(Promise.resolve().then(() => mocks.listUnreadForumOpeners(...args)))
+    return (res: any) => res.get(slot) ?? []
+  },
+  buildThreadOpenersByChildIdsQuery: mocks.listThreadOpenersByChildIds,
   mapThreadOpenerRows: (rows: unknown[]) => rows,
   listPendingQuestionMessages: mocks.listPendingQuestionMessages,
   listUnreadForumOpeners: mocks.listUnreadForumOpeners,
