@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { analyticsNowMs, classifyOperationError, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -325,19 +326,53 @@ export function DecisionCard({
     if (previousExpandedOverride !== null) setExpandedOverride(null)
     setSubmitting(true)
 
+    const startedAt = embedded ? 0 : analyticsNowMs()
     try {
       const receipt = await onSubmit(messageId, content, nonce)
       if (receipt.replyToId !== messageId) {
+        if (!embedded) {
+          trackAnalyticsEvent({
+            kind: "operation",
+            name: "decision_card.respond",
+            surface: "channel",
+            outcome: "error",
+            errorCode: "reply_mismatch",
+            durationMs: Math.max(0, analyticsNowMs() - startedAt),
+          })
+        }
         setPendingNonce(null)
         if (previousExpandedOverride === true) setExpandedOverride(true)
         setErrorMessage("Could not link your answer to this question — reload and try again.")
         return
+      }
+      if (!embedded) {
+        if (!receipt.queued) {
+          trackAnalyticsEvent({
+            kind: "operation",
+            name: "decision_card.respond",
+            surface: "channel",
+            outcome: "ok",
+            durationMs: Math.max(0, analyticsNowMs() - startedAt),
+          })
+        }
+        trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "channel", target: "decision_card" })
       }
       setPendingNonce(null)
       if (!receipt.queued) {
         setSubmittedNotice(true)
       }
     } catch (error) {
+      if (!embedded) {
+        const { outcome, errorCode } = classifyOperationError(error)
+        trackAnalyticsEvent({
+          kind: "operation",
+          name: "decision_card.respond",
+          surface: "channel",
+          outcome,
+          errorCode,
+          durationMs: Math.max(0, analyticsNowMs() - startedAt),
+        })
+      }
       if (previousExpandedOverride === true) setExpandedOverride(true)
       if (!isAbortError(error)) {
         setErrorMessage(error instanceof Error ? error.message : "Could not send answer — try again.")

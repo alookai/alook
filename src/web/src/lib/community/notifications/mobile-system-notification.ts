@@ -540,6 +540,7 @@ export function createMobileSystemNotificationActivationController(
   deps: MobileSystemNotificationActivationDeps,
 ) {
   const activation = createNotificationActivationDrain({
+    surface: "mobile",
     peek: () => deps.peek(),
     ack: deps.ack,
     expectedViewerUserId: deps.expectedViewerUserId,

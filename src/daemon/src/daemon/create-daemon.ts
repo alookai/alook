@@ -251,6 +251,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let botSyncRef: DaemonBotSyncController | null = null;
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
     getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
+    onTelemetry: telemetry.recordPiiTelemetry,
   });
   const imConnectorManager = createDaemonImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
@@ -541,6 +542,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       },
       computerController,
       emitBotAuditEvent,
+      onOpTelemetry: telemetry.recordOpTelemetry,
     }),
   );
   localClones.setProxyUrl(proxy.url);
@@ -588,6 +590,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
     },
     onAuthRejected: opts.onAuthRejected,
+    onTelemetry: telemetry.recordWsControlTelemetry,
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     logger: log.child("ws"),
@@ -711,6 +714,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       telemetry.observeWorkThreadActivity(channelId, active, attribution);
     },
     onTokenUsage: telemetry.recordWorkThreadTokenUsage,
+    onOpTelemetry: telemetry.recordOpTelemetry,
     onRuntimeError: (info) => {
       if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
     },
@@ -778,6 +782,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   telemetry.startQuotaRefreshTimer();
+  telemetry.startOpTelemetryTimer();
 
   channel.connect();
   await router.start();
@@ -805,6 +810,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopping = true;
       stopAbort.abort();
       telemetry.stopQuotaRefreshTimer();
+      telemetry.stopOpTelemetryTimer();
       const failures: unknown[] = [];
       try {
         recovery.snapshotInterruptedTurnsForShutdown(manager);

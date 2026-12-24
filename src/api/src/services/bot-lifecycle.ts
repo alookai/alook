@@ -1,5 +1,6 @@
 import { AuditLogCliInvocationPayloadSchema, AuditLogErrorPayloadSchema, AuditLogModelChangedPayloadSchema, AuditLogNapPayloadSchema, AuditLogProviderChangedPayloadSchema, AuditLogSessionResetPayloadSchema, AuditLogTextPayloadSchema, AuditLogThinkingPayloadSchema, AuditLogToolCallPayloadSchema, AuditLogTurnInterruptPayloadSchema, AuditLogWakeTriggerPayloadSchema, BOT_WEBHOOK_PROVIDER_META, BotCreationError, calendarDayKeyDaysAgo, canonicalCommunityUserImage, CommunityBotCreateRequestSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, dayKeyInTimeZone, DM_SERVER, formatHandle, formatRef, makeRuntimeConfig, parseCommunityBotsProfileRead, requiresExplicitModel, resolveBotCreationConfiguration, resolveModelConfig, tokenUsageCapability, utcDayKey, utcDayKeyDaysAgo, type BotTriggerRequestAction, type BotTriggerStoredResult, type DailyUsageBreakdownEntry, type DailyUsageMetric } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
 import { pushBotEventToMachine } from "./bot-push"
 import { generateApiId } from "./member-dto"
@@ -238,9 +239,10 @@ export async function createBotFromValidatedBody(
   userId: string,
   body: ReturnType<typeof CommunityBotCreateRequestSchema.parse>,
 ): Promise<Response> {
+  const startedAt = Date.now()
   const capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
   if (capacity.ownedCount >= capacity.limit) {
-    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: capacity.plan.id, outcome: "error", errorCode: "bot_limit_reached" })
+    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: capacity.plan.id, outcome: "error", errorCode: "bot_limit_reached", durationMs: Date.now() - startedAt })
     return botLimitReachedResponse(capacity)
   }
 
@@ -282,7 +284,9 @@ export async function createBotFromValidatedBody(
     })
   } catch (error) {
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
-    return botLimitReachedResponse(await queries.productPlan.getBotCapacitySummary(db, userId))
+    const currentCapacity = await queries.productPlan.getBotCapacitySummary(db, userId)
+    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: currentCapacity.plan.id, outcome: "error", errorCode: "bot_limit_reached", durationMs: Date.now() - startedAt })
+    return botLimitReachedResponse(currentCapacity)
   }
 
   const owner = await queries.user.getUserPublic(db, userId)
@@ -309,6 +313,16 @@ export async function createBotFromValidatedBody(
     ],
     { greet: body.greet },
   )
+
+  recordAnalyticsEvent(env, {
+    kind: "operation",
+    name: "bot.create",
+    actorId: userId,
+    surface: "bot_create",
+    target: sanitizeAnalyticsSlug(body.runtime, "unknown"),
+    outcome: "ok",
+    durationMs: Date.now() - startedAt,
+  })
 
   return Response.json(
     {

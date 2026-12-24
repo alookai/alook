@@ -28,7 +28,9 @@ import {
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useCommunityWsStore, type CommunityWsConnectionStatus } from "@/stores/community/ws"
 import {
+  beginWorkTurnTelemetry,
   clearWorkLiveTurn,
+  finishWorkTurnTelemetry,
   flushBufferedWorkLiveTurn,
   getWorkLiveTurn,
   hydrateWorkLiveTurn,
@@ -630,12 +632,15 @@ export function useSendWorkTurn(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: SendWorkTurnInput) => measureAnalyticsOperation(
-      "message.send",
+      input.mode === "steer" ? "work.steer" : "message.send",
       () => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
       { surface: "workbench" },
     ),
-    onSuccess: (res) => {
+    onSuccess: (res, input) => {
       if (res.thread && !res.localDispatched) patchThreadCache(queryClient, res.thread)
+      if (res.turnId && input.mode !== "steer" && input.mode !== "queue") {
+        beginWorkTurnTelemetry(res.turnId, res.localDispatched ? "local_bridge" : "cloud_ws")
+      }
       captureWorkbenchFirstHumanMessage(queryClient, currentUserId)
     },
   })
@@ -666,11 +671,19 @@ export function useRespondWorkInput(currentUserId?: string | null) {
 export function useStopWorkThread(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (channelId: string) => stopWorkThreadLocalFirst(queryClient, channelId, currentUserId),
+    mutationFn: (channelId: string) => measureAnalyticsOperation(
+      "work.stop",
+      () => stopWorkThreadLocalFirst(queryClient, channelId, currentUserId),
+      { surface: "workbench" },
+    ),
     onSuccess: (res, channelId) => {
+      const live = getWorkLiveTurn(channelId)
+      const prevTurnId = live?.turnId
+        ?? queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads.find((t) => t.channelId === channelId)?.activeTurnId
+        ?? null
       if (res.thread) patchThreadCache(queryClient, res.thread)
       if (res.stopped !== false && res.thread && !isWorkThreadActiveStatus(res.thread.status)) {
-        const live = getWorkLiveTurn(channelId)
+        if (prevTurnId) finishWorkTurnTelemetry(prevTurnId, "interrupted", "cloud_ws")
         if (
           live?.turnId
           && !live.localPendingSync

@@ -1,3 +1,4 @@
+import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { releasePushActivationLock, runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 
 const MAX_ACTIVATIONS_PER_DRAIN = 32
@@ -5,6 +6,7 @@ const MAX_ACTIVATIONS_PER_DRAIN = 32
 export function createNotificationActivationDrain<
   Activation extends { notificationId: string; viewerUserId?: string | null },
 >(deps: {
+  surface?: "desktop" | "mobile"
   peek: () => Promise<Activation | null>
   ack?: (notificationId: string) => Promise<void>
   expectedViewerUserId?: string
@@ -18,6 +20,16 @@ export function createNotificationActivationDrain<
   let disposed = false
   let draining = false
   let rerun = false
+  const report = (startedAt: number, outcome: "ok" | "error" | "cancelled", errorCode?: string) => {
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "push.activate",
+      ...(deps.surface ? { surface: deps.surface } : {}),
+      outcome,
+      ...(errorCode ? { errorCode } : {}),
+      durationMs: Math.max(0, analyticsNowMs() - startedAt),
+    })
+  }
   async function drain() {
     if (disposed) return
     if (draining) { rerun = true; return }
@@ -50,23 +62,27 @@ export function createNotificationActivationDrain<
               continue
             }
 
+            const startedAt = analyticsNowMs()
             const href = deps.hrefFor(activation)
             const targetId = deps.targetIdFor?.(activation)
             try { deps.queueDismiss(activation.notificationId, href, targetId) }
             catch { /* Activation navigation survives unavailable dismissal storage. */ }
-            if (disposed || deps.shouldAbortAck?.()) break
+            if (disposed || deps.shouldAbortAck?.()) { report(startedAt, "cancelled", "aborted"); break }
             try { deps.prewarm?.(activation, href) }
             catch { /* Pre-warm is best-effort and must never block navigation. */ }
-            if (disposed || deps.shouldAbortAck?.()) break
+            if (disposed || deps.shouldAbortAck?.()) { report(startedAt, "cancelled", "aborted"); break }
             try {
               deps.navigate(href)
               navigatedInPass = true
             } catch {
+              report(startedAt, "error", "navigate_failed")
               break
             }
-            if (!deps.ack || disposed || deps.shouldAbortAck?.()) break
+            if (!deps.ack) { report(startedAt, "ok"); break }
+            if (disposed || deps.shouldAbortAck?.()) { report(startedAt, "cancelled", "aborted"); break }
             try { await deps.ack(activation.notificationId) }
-            catch { break }
+            catch { report(startedAt, "error", "ack_failed"); break }
+            report(startedAt, "ok")
           }
         } while (rerun && !disposed)
       })

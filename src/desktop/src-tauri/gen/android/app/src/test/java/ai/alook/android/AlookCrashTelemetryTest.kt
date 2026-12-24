@@ -306,4 +306,149 @@ class AlookCrashTelemetryTest {
         assertNotNull(bytes)
         assertTrue("serialized size ${bytes!!.size} exceeded 4 KiB", bytes.size <= AlookCrashTelemetry.MAX_PENDING_WRITE_BYTES)
     }
+
+    @Test
+    fun flushesRustNonFatalAndAnalyticsJsonlQueuesToMatchingEndpoints() {
+        val dir = createTempDir("alook-rust-queues")
+        try {
+            val nonFatal = File(dir, AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME)
+            val analytics = File(dir, AlookCrashTelemetry.PENDING_RUST_ANALYTICS_FILENAME)
+            nonFatal.writeText("{\"kind\":\"webview_terminated\",\"code\":\"oom\"}\nnot-json\n{\"kind\":\"native_boot_failed\",\"code\":\"boot\"}\n")
+            analytics.writeText("{\"kind\":\"lifecycle\",\"name\":\"native.startup\",\"outcome\":\"ok\"}\n")
+
+            val posted = mutableListOf<Pair<String, String>>()
+            AlookCrashTelemetry.flushRustQueuesInDir(dir) { endpoint, batchJson ->
+                posted.add(endpoint to batchJson)
+                204
+            }
+
+            assertEquals(2, posted.size)
+            assertEquals(AlookCrashTelemetry.TELEMETRY_ENDPOINT, posted[0].first)
+            assertTrue(posted[0].second.contains("\"webview_terminated\""))
+            assertTrue(posted[0].second.contains("\"native_boot_failed\""))
+            assertFalse(posted[0].second.contains("not-json"))
+            assertEquals(AlookCrashTelemetry.ANALYTICS_ENDPOINT, posted[1].first)
+            assertTrue(posted[1].second.contains("\"native.startup\""))
+            assertFalse(nonFatal.exists())
+            assertFalse(analytics.exists())
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun chunksNonFatalAndAnalyticsBatchesWithinApiEventAndByteLimits() {
+        val nonFatalLines = (1..8).map { idx -> "{\"kind\":\"webview_terminated\",\"code\":\"err_$idx\"}" }
+        val nonFatalChunks = AlookCrashTelemetry.chunkJsonObjects(
+            nonFatalLines,
+            AlookCrashTelemetry.MAX_CLIENT_ERROR_BATCH_EVENTS,
+            AlookCrashTelemetry.MAX_PENDING_READ_BYTES.toInt(),
+        )
+        assertEquals(2, nonFatalChunks.size)
+        assertTrue(nonFatalChunks[0].contains("\"err_1\"") && nonFatalChunks[0].contains("\"err_5\""))
+        assertFalse(nonFatalChunks[0].contains("\"err_6\""))
+        assertTrue(nonFatalChunks[1].contains("\"err_6\"") && nonFatalChunks[1].contains("\"err_8\""))
+        for (chunk in nonFatalChunks) {
+            assertTrue(chunk.toByteArray(Charsets.UTF_8).size <= AlookCrashTelemetry.MAX_PENDING_READ_BYTES.toInt())
+        }
+
+        val bigPad = "a".repeat(2033)
+        val rawNear8k = (1..4).map { idx -> "{\"k\":$idx,\"m\":\"$bigPad\"}" }
+        val rawByteLen = rawNear8k.joinToString("\n").toByteArray(Charsets.UTF_8).size
+        assertTrue("expected raw near 8 KiB, got $rawByteLen", rawByteLen in 8180..8192)
+        val splitNear8k = AlookCrashTelemetry.chunkJsonObjects(
+            rawNear8k,
+            AlookCrashTelemetry.MAX_CLIENT_ERROR_BATCH_EVENTS,
+            AlookCrashTelemetry.MAX_PENDING_READ_BYTES.toInt(),
+        )
+        assertEquals(2, splitNear8k.size)
+        for (chunk in splitNear8k) {
+            assertTrue(chunk.toByteArray(Charsets.UTF_8).size <= AlookCrashTelemetry.MAX_PENDING_READ_BYTES.toInt())
+        }
+
+        val analyticsLines = (1..30).map { idx -> "{\"kind\":\"operation\",\"name\":\"native.op\",\"seq\":$idx}" }
+        val analyticsChunks = AlookCrashTelemetry.chunkJsonObjects(
+            analyticsLines,
+            AlookCrashTelemetry.MAX_ANALYTICS_BATCH_EVENTS,
+            AlookCrashTelemetry.MAX_ANALYTICS_READ_BYTES.toInt(),
+        )
+        assertEquals(2, analyticsChunks.size)
+        assertTrue(analyticsChunks[0].contains("\"seq\":25"))
+        assertFalse(analyticsChunks[0].contains("\"seq\":26"))
+        assertTrue(analyticsChunks[1].contains("\"seq\":26") && analyticsChunks[1].contains("\"seq\":30"))
+        for (chunk in analyticsChunks) {
+            assertTrue(chunk.toByteArray(Charsets.UTF_8).size <= AlookCrashTelemetry.MAX_ANALYTICS_READ_BYTES.toInt())
+        }
+    }
+
+    @Test
+    fun preservesOfflineNonFatalDrainingQueueWhileDeletingOnSuccessAndAnalytics() {
+        val dir = createTempDir("alook-rust-offline")
+        try {
+            val nonFatal = File(dir, AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME)
+            val analytics = File(dir, AlookCrashTelemetry.PENDING_RUST_ANALYTICS_FILENAME)
+            nonFatal.writeText((1..7).joinToString("\n") { idx -> "{\"kind\":\"webview_terminated\",\"code\":\"c_$idx\"}" })
+            analytics.writeText("{\"kind\":\"lifecycle\",\"name\":\"native.startup\",\"outcome\":\"ok\"}\n")
+
+            var nonFatalCalls = 0
+            AlookCrashTelemetry.flushRustQueuesInDir(dir) { endpoint, _ ->
+                if (endpoint == AlookCrashTelemetry.TELEMETRY_ENDPOINT) {
+                    nonFatalCalls += 1
+                    if (nonFatalCalls == 1) 204 else null
+                } else {
+                    null
+                }
+            }
+            assertEquals(2, nonFatalCalls)
+            assertFalse(nonFatal.exists())
+            assertFalse(analytics.exists())
+            val remainingDraining = dir.listFiles().orEmpty()
+                .filter { it.name.startsWith("${AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME}.draining.") }
+            assertEquals(1, remainingDraining.size)
+            val remainingText = remainingDraining[0].readText(Charsets.UTF_8)
+            assertFalse("already-sent chunk should not remain", remainingText.contains("\"c_1\""))
+            assertTrue("unsent chunk must be preserved", remainingText.contains("\"c_6\"") && remainingText.contains("\"c_7\""))
+
+            val retried = mutableListOf<String>()
+            AlookCrashTelemetry.flushRustQueuesInDir(dir) { endpoint, batchJson ->
+                if (endpoint == AlookCrashTelemetry.TELEMETRY_ENDPOINT) retried.add(batchJson)
+                204
+            }
+            assertEquals(1, retried.size)
+            assertTrue(retried[0].contains("\"c_6\"") && retried[0].contains("\"c_7\""))
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun atomicRenameDrainPreservesConcurrentLiveWritesAndDrainsPreExistingFiles() {
+        val dir = createTempDir("alook-rust-drain-rename")
+        try {
+            val preExisting = File(dir, "${AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME}.draining.1")
+            preExisting.writeText("{\"kind\":\"native_boot_failed\",\"code\":\"old\"}\n")
+            val live = File(dir, AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME)
+            live.writeText("{\"kind\":\"webview_terminated\",\"code\":\"live\"}\n")
+
+            val posted = mutableListOf<String>()
+            AlookCrashTelemetry.flushRustQueuesInDir(dir) { endpoint, batchJson ->
+                if (endpoint == AlookCrashTelemetry.TELEMETRY_ENDPOINT) {
+                    posted.add(batchJson)
+                    if (posted.size == 1) {
+                        live.writeText("{\"kind\":\"webview_terminated\",\"code\":\"concurrent_new\"}\n")
+                    }
+                }
+                204
+            }
+            assertEquals(2, posted.size)
+            assertTrue(posted.any { it.contains("\"old\"") })
+            assertTrue(posted.any { it.contains("\"live\"") })
+            assertTrue("new live write during flush must remain intact", live.exists())
+            assertTrue(live.readText(Charsets.UTF_8).contains("\"concurrent_new\""))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

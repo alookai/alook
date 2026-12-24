@@ -3,7 +3,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 #[cfg(any(target_os = "ios", test))]
 use sha2::{Digest, Sha256};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -407,6 +410,32 @@ pub extern "system" fn Java_ai_alook_android_StartupLog_handoffReturned(
 
 static START: OnceLock<Instant> = OnceLock::new();
 static RECORDER: OnceLock<Mutex<Recorder>> = OnceLock::new();
+static WAE_STARTUP_EMITTED: AtomicBool = AtomicBool::new(false);
+static WAE_HANDOFF_FAILED_EMITTED: AtomicBool = AtomicBool::new(false);
+
+fn terminal_startup_telemetry(r: &Recorder) -> Option<(&'static str, &'static str, Option<&'static str>, Option<u64>)> {
+    let (surface, outcome) = match r.navigation {
+        NavigationOutcome::FinishedCallback => ("finished", "ok"),
+        NavigationOutcome::Recovery => ("recovery", "error"),
+        NavigationOutcome::InitializationFailed => ("init_failed", "error"),
+        NavigationOutcome::InterruptedOrRedirected => ("interrupted", "cancelled"),
+        NavigationOutcome::MismatchedCompletion => ("mismatched", "error"),
+        _ => return None,
+    };
+    let code = (outcome == "error").then_some(surface);
+    let dur_us = r.interval(Phase::BusinessRequest, Phase::BusinessFinishedCallback).or_else(|| r.events.last().map(|e| e.elapsed_us));
+    Some((surface, outcome, code, dur_us.map(|us| us / 1_000)))
+}
+
+fn handoff_failure_telemetry(r: &Recorder) -> Option<(&'static str, &'static str, Option<&'static str>, Option<u64>)> {
+    if !r.native_handoff_failed {
+        return None;
+    }
+    let dur_us = r
+        .interval(Phase::NativeHandoffDispatch, Phase::NativeHandoffReturned)
+        .or_else(|| r.events.last().map(|e| e.elapsed_us));
+    Some(("handoff", "error", Some("native_handoff_failed"), dur_us.map(|us| us / 1_000)))
+}
 
 fn update<T>(action: impl FnOnce(&mut Recorder, u64) -> T) -> T {
     let start = START.get_or_init(Instant::now);
@@ -520,7 +549,7 @@ fn system_records(launch_id: &str, summary: &str) -> Vec<String> {
 }
 
 pub(crate) fn publish() {
-    update(|recorder, _| {
+    let (analytics, handoff_failure) = update(|recorder, _| {
         if let Ok(summary) = serde_json::to_string(&recorder.summary()) {
             #[cfg(target_os = "ios")]
             for record in system_records(&recorder.launch_id, &summary) {
@@ -533,7 +562,18 @@ pub(crate) fn publish() {
             }
             log::info!(target: "alook_startup", "{summary}");
         }
+        (terminal_startup_telemetry(recorder), handoff_failure_telemetry(recorder))
     });
+    if let Some((surface, outcome, code, duration_ms)) = analytics {
+        if !WAE_STARTUP_EMITTED.swap(true, Ordering::SeqCst) {
+            crate::native_telemetry::report_analytics_event("lifecycle", "native.startup", surface, "cold", outcome, code, duration_ms);
+        }
+    }
+    if let Some((surface, outcome, code, duration_ms)) = handoff_failure {
+        if !WAE_HANDOFF_FAILED_EMITTED.swap(true, Ordering::SeqCst) {
+            crate::native_telemetry::report_analytics_event("lifecycle", "native.startup", surface, "cold", outcome, code, duration_ms);
+        }
+    }
 }
 
 fn log_plugin<R: tauri::Runtime>(file: bool) -> tauri::plugin::TauriPlugin<R> {
@@ -739,5 +779,46 @@ mod tests {
         assert!(value["business_ready_received_us"].is_null());
         assert_eq!(value["unmeasured"].as_array().unwrap().len(), 4);
         assert!(!value["launch_id"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn maps_terminal_startup_navigation_states_and_skips_non_terminal() {
+        let mut r = Recorder::new();
+        assert_eq!(terminal_startup_telemetry(&r), None);
+        r.request(1000);
+        assert_eq!(terminal_startup_telemetry(&r), None);
+        r.document(true, "https://alook.ai/c", 2000);
+        assert_eq!(terminal_startup_telemetry(&r), None);
+        r.document(false, "https://alook.ai/c", 6500);
+        assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", None, Some(5))));
+        assert_eq!(handoff_failure_telemetry(&r), None);
+
+        r.mark(Phase::NativeHandoffDispatch, 7000);
+        r.native_handoff(false, 8500);
+        assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", None, Some(5))));
+        assert_eq!(
+            handoff_failure_telemetry(&r),
+            Some(("handoff", "error", Some("native_handoff_failed"), Some(7)))
+        );
+
+        let mut rec = Recorder::new();
+        rec.abandon(Phase::RecoveryEntered, 4000);
+        assert_eq!(terminal_startup_telemetry(&rec), Some(("recovery", "error", Some("recovery"), Some(4))));
+
+        let mut init_fail = Recorder::new();
+        init_fail.abandon(Phase::InitializationFailed, 3000);
+        assert_eq!(terminal_startup_telemetry(&init_fail), Some(("init_failed", "error", Some("init_failed"), Some(3))));
+
+        let mut interrupted = Recorder::new();
+        interrupted.request(1000);
+        interrupted.document(true, "a", 2000);
+        interrupted.document(true, "b", 3000);
+        assert_eq!(terminal_startup_telemetry(&interrupted), Some(("interrupted", "cancelled", None, Some(2))));
+
+        let mut mismatched = Recorder::new();
+        mismatched.request(1000);
+        mismatched.document(true, "a", 2000);
+        mismatched.document(false, "b", 5000);
+        assert_eq!(terminal_startup_telemetry(&mismatched), Some(("mismatched", "error", Some("mismatched"), Some(5))));
     }
 }

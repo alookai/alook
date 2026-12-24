@@ -366,4 +366,39 @@ describe("ForumChannelSurface ownership", () => {
     expect(order).toEqual([])
     expect(onOpenPost).not.toHaveBeenCalled()
   })
+
+  it("emits thread.open error and cancelled telemetry via failAnalyticsTimer when forum creation or post-create assertActive rejects", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      const props = surfaceProps()
+      act(() => { render(React.createElement(ForumChannelSurface, props)) })
+      const forumProps = mockedForumSurface.mock.calls.at(-1)![0]
+
+      const err = Object.assign(new Error("forum failed"), { status: 500 })
+      mocks.createForumThread.mockRejectedValueOnce(err)
+      await expect(forumProps.onCreatePost?.({ nonce: "n_err", name: "Fail", content: "Body" })).rejects.toBe(err)
+
+      const abortErr = new DOMException("aborted", "AbortError")
+      mocks.createForumThread.mockRejectedValueOnce(abortErr)
+      await expect(forumProps.onCreatePost?.({ nonce: "n_abort", name: "Abort", content: "Body" })).rejects.toBe(abortErr)
+
+      // Post-create assertActive AbortError also fails the nav timer instead of leaking it
+      let calls = 0
+      const postAbort = Object.assign(() => {
+        if (++calls > 1) throw new DOMException("retired", "AbortError")
+      }, { signal: new AbortController().signal })
+      mocks.createForumThread.mockResolvedValueOnce({ threadId: "post_retired" })
+      await expect(forumProps.onCreatePost?.({ nonce: "n_retired", name: "Retired", content: "Body", assertActive: postAbort })).rejects.toMatchObject({ name: "AbortError" })
+
+      const events = await analytics.flushAndRead()
+      expect(events.map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["thread.open", "create", "error", "http_500"],
+        ["thread.open", "create", "cancelled", "aborted"],
+        ["thread.open", "create", "cancelled", "aborted"],
+      ])
+    } finally {
+      analytics.restore()
+    }
+  })
 })

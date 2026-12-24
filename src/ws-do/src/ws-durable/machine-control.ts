@@ -30,7 +30,9 @@ import {
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
 } from "@alook/shared"
+import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { createDb, queries } from "@alook/shared/db"
+import { recordWsDoAnalyticsEvent } from "./analytics"
 import { settleInBatches } from "../settle-in-batches"
 import { channelRoomDoName } from "./scope-room"
 import { notifyUserDO } from "./presence-typing"
@@ -567,6 +569,23 @@ function tunnelErr(
   }
 }
 
+function recordTunnelAnalytics(
+  context: WsDurableContext,
+  res: MachineTunnelResFrame,
+  startedAt: number,
+): void {
+  const isOk = res.status === 200
+  const outcome = isOk ? "ok" : res.code === "TUNNEL_TIMEOUT" ? "timeout" : "error"
+  recordWsDoAnalyticsEvent(context.env, {
+    kind: "operation",
+    name: "machine.tunnel",
+    surface: "ws_tunnel",
+    outcome,
+    ...(!isOk ? { errorCode: sanitizeAnalyticsSlug(res.code, `http_${res.status}`) } : {}),
+    durationMs: Date.now() - startedAt,
+  })
+}
+
 export function clearPendingTunnels(context: WsDurableContext): void {
   const pending = context.pendingTunnels
   if (!pending) return
@@ -581,10 +600,18 @@ async function dispatchMachineTunnel(
   context: WsDurableContext,
   frame: MachineTunnelReqFrame,
 ): Promise<MachineTunnelResFrame> {
+  const startedAt = Date.now()
+  const res = await dispatchMachineTunnelInner(context, frame)
+  recordTunnelAnalytics(context, res, startedAt)
+  return res
+}
+
+async function dispatchMachineTunnelInner(
+  context: WsDurableContext,
+  frame: MachineTunnelReqFrame,
+): Promise<MachineTunnelResFrame> {
   const pending = context.pendingTunnels
-  if (!pending) {
-    return tunnelErr(frame.requestId, 503, "tunnel state unavailable", "MACHINE_OFFLINE")
-  }
+  if (!pending) return tunnelErr(frame.requestId, 503, "tunnel state unavailable", "MACHINE_OFFLINE")
   if (pending.size >= MAX_PENDING_TUNNELS) {
     return tunnelErr(
       frame.requestId,
@@ -615,16 +642,14 @@ async function dispatchMachineTunnel(
     if (sent === 0) {
       pending.delete(frame.requestId)
       clearTimeout(entry.timer)
-      resolve(
-        unsupported > 0
-          ? tunnelErr(
-              frame.requestId,
-              409,
-              "target machine daemon requires upgrade for remote computer execution",
-              "UPGRADE_REQUIRED",
-            )
-          : tunnelErr(frame.requestId, 503, "target machine is offline", "MACHINE_OFFLINE"),
-      )
+      resolve(unsupported > 0
+        ? tunnelErr(
+            frame.requestId,
+            409,
+            "target machine daemon requires upgrade for remote computer execution",
+            "UPGRADE_REQUIRED",
+          )
+        : tunnelErr(frame.requestId, 503, "target machine is offline", "MACHINE_OFFLINE"))
     }
   })
 }
@@ -703,9 +728,7 @@ export async function handleMachineTunnelUplinkFrame(
   context.pendingTunnels?.delete(requestId)
   clearTimeout(entry.timer)
   const oversized = typeof raw.envelope?.ct === "string" && raw.envelope.ct.length > REMOTE_TUNNEL_MAX_BYTES
-  entry.resolve(
-    oversized
-      ? tunnelErr(requestId, 413, "remote response exceeds tunnel size limit", "PAYLOAD_TOO_LARGE")
-      : tunnelErr(requestId, 502, "remote machine returned invalid tunnel frame", "INVALID_UPSTREAM_RESPONSE"),
-  )
+  entry.resolve(oversized
+    ? tunnelErr(requestId, 413, "remote response exceeds tunnel size limit", "PAYLOAD_TOO_LARGE")
+    : tunnelErr(requestId, 502, "remote machine returned invalid tunnel frame", "INVALID_UPSTREAM_RESPONSE"))
 }

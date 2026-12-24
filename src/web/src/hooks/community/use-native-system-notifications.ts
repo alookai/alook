@@ -324,6 +324,7 @@ export function createDesktopSystemNotificationActivationController(
   deps: DesktopSystemNotificationActivationDeps,
 ) {
   const activation = createNotificationActivationDrain({
+    surface: "desktop",
     peek: () => deps.peek(),
     ack: deps.ack,
     expectedViewerUserId: deps.expectedViewerUserId,

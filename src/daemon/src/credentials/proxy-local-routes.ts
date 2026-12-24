@@ -13,6 +13,7 @@ import {
   type PiiProxy,
 } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
@@ -68,6 +69,7 @@ export interface LocalOnlyRouteContext {
   piiAlertCooldowns?: Map<string, number>;
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   emitProxyRequestObservation?: (
     agentId: string,
     method: string,
@@ -99,6 +101,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     piiAlertCooldowns,
     piiErrorAlertCooldownMs,
     sendOwnerApprovalCard,
+    onOpTelemetry,
     emitProxyRequestObservation,
   } = ctx;
   if (matched.queryMismatchStatus) {
@@ -204,6 +207,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         remoteTunnel,
         piiProxy,
         serverBaseUrl: broker.upstreamBaseUrl,
+        onOpTelemetry,
       });
       return;
     case "mailLocal":

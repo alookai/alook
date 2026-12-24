@@ -28,9 +28,11 @@ import type { WsControlChannel } from "../server/ws-control-channel.js";
 import {
   ActiveRuntimeTracker,
   DailyTokenUsageStore,
+  OpTelemetryBuffer,
   WorkThreadDailyUsageStore,
   fingerprintWorkThreadUsageWindow,
   parentRuntimeWorkerKey,
+  type DaemonOpEvent,
 } from "../telemetry/index.js";
 import type { WorkThreadRuntimeAttribution, WorkThreadTokenUsageEvent } from "../work-threads/turn-telemetry.js";
 import type { CreateDaemonOptions } from "./daemon-types.js";
@@ -82,6 +84,15 @@ export interface DaemonTelemetryController {
   observeWorkThreadActivity: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   reportWorkThreadUsage: () => void;
   resetWorkThreadUsageSync: () => void;
+  recordOpTelemetry: (event: DaemonOpEvent) => void;
+  incrementOpCounter: (key: string, base: Omit<DaemonOpEvent, "value">, delta?: number) => void;
+  recordPiiTelemetry: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
+  recordWsControlTelemetry: (
+    event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" },
+  ) => void;
+  flushOpTelemetry: () => boolean;
+  startOpTelemetryTimer: () => void;
+  stopOpTelemetryTimer: () => void;
   handleProviderQuota: (info: {
     agentId: string;
     backendId: BuiltinBackendId;
@@ -144,6 +155,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       : undefined,
   );
   const activeWorkThreads = new Set<string>();
+  const opTelemetry = new OpTelemetryBuffer();
+  let lastWakeCounters = { localWin: 0, wsWin: 0, localErr: 0 };
+  let opTelemetryTimer: ReturnType<typeof setInterval> | null = null;
   let lastSentWorkThreadUsageFingerprint: string | null = null;
   let workThreadUsageDirty = false;
   let workThreadUsageSyncGen = 0;
@@ -263,25 +277,51 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
   });
 
+  const collectWakeCounterDeltas = (): void => {
+    const c = deps.getChannel()?.getLocalWakeCounters?.();
+    if (!c) return;
+    const deltas = [
+      ["local_win", c.localWin - lastWakeCounters.localWin, "ok", undefined],
+      ["ws_win", c.wsWin - lastWakeCounters.wsWin, "ok", undefined],
+      ["local_err", c.localErr - lastWakeCounters.localErr, "error", "local_err"],
+    ] as const;
+    lastWakeCounters = { localWin: c.localWin, wsWin: c.wsWin, localErr: c.localErr };
+    for (const [target, delta, outcome, errorCode] of deltas) {
+      if (delta > 0) opTelemetry.increment(`wake:${target}`, { kind: "operation", name: "daemon.local_wake", surface: "wake_ingress", target, outcome, ...(errorCode ? { errorCode } : {}) }, delta);
+    }
+  };
+  const flushOpTelemetry = (): boolean => {
+    const channel = !deps.isStopping() ? deps.getChannel() : null;
+    if (!channel?.reportMachineTelemetry || channel.status !== "open") return false;
+    collectWakeCounterDeltas();
+    const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : [];
+    return analyticsEvents.length > 0 ? channel.reportMachineTelemetry({ analyticsEvents }) : false;
+  };
+
   const reportWorkThreadUsage = (): void => {
     if (deps.isStopping() || !workThreadDailyUsage.hasAnyUsage()) return;
     workThreadUsageReportTail = workThreadUsageReportTail
       .then(async () => {
         if (deps.isStopping() || !workThreadDailyUsage.hasAnyUsage()) return;
         const channel = deps.getChannel();
-        if (!channel?.reportMachineTelemetry) return;
+        if (!channel?.reportMachineTelemetry || channel.status !== "open") return;
         const capturedGen = workThreadUsageSyncGen;
         const window = await workThreadDailyUsage.usageWindow();
         if (deps.isStopping() || window.snapshots.length === 0) return;
+        const latestChannel = deps.getChannel();
+        if (!latestChannel?.reportMachineTelemetry || latestChannel.status !== "open") return;
         const fingerprint = fingerprintWorkThreadUsageWindow(window);
         if (workThreadUsageSyncGen === capturedGen && fingerprint === lastSentWorkThreadUsageFingerprint) {
           workThreadUsageDirty = false;
           return;
         }
-        const sent = channel.reportMachineTelemetry({
+        collectWakeCounterDeltas();
+        const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : undefined;
+        const sent = latestChannel.reportMachineTelemetry({
           usageTimeZone: window.usageTimeZone,
           usageDay: window.usageDay,
           workThreadUsage: window.snapshots,
+          ...(analyticsEvents && analyticsEvents.length > 0 ? { analyticsEvents } : {}),
         });
         if (sent && workThreadUsageSyncGen === capturedGen) {
           lastSentWorkThreadUsageFingerprint = fingerprint;
@@ -725,6 +765,27 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         workThreadUsageDirty = true;
       }
     },
+    recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
+    incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },
+    recordPiiTelemetry: ({ outcome, code }) => {
+      if (deps.isStopping()) return;
+      if (outcome === "blocked") {
+        opTelemetry.increment("pii:blocked", { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok" });
+      } else {
+        opTelemetry.increment(`pii:${outcome}:${code ?? "err"}`, { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome, ...(code ? { errorCode: code } : {}) });
+      }
+    },
+    recordWsControlTelemetry: (ev) => {
+      if (deps.isStopping()) return;
+      if (ev.kind === "reconnect") {
+        opTelemetry.record({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: ev.durationMs, value: ev.attempt });
+      } else {
+        opTelemetry.record({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" });
+      }
+    },
+    flushOpTelemetry,
+    startOpTelemetryTimer: () => { if (!opTelemetryTimer) { opTelemetryTimer = setInterval(flushOpTelemetry, 60_000); opTelemetryTimer.unref?.(); } },
+    stopOpTelemetryTimer: () => { if (opTelemetryTimer) { clearInterval(opTelemetryTimer); opTelemetryTimer = null; } },
     handleProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       if (!isProviderQuotaBackend(backendId)) return;
       const tagged = deps.accountCoordinator?.tagObservation(backendId, quota, accountId) ?? quota;

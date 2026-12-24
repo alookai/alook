@@ -14,6 +14,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import { syncWorkThreadGuide, syncWorkThreadInlineHtmlGuide } from "../drivers/workspace-guides.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { Logger } from "../logger.js";
 import { checkWorkCwd, listWorkDirs, removeScratchDir, resolveScratchDir, type WorkCwdCheckResult, type WorkListDirsResult } from "./cwd-check.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
@@ -71,6 +72,7 @@ export interface WorkThreadManagerOpts {
   verifyWorkThread?: (channelId: string) => Promise<WorkThreadAuthResult>;
   onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   onRuntimeError?: (info: {
     channelId: string;
     backendId: BuiltinBackendId;
@@ -603,7 +605,7 @@ export class WorkThreadManager {
           return;
         }
         const activeTurn: ManagedWorkTurn = {
-          turnId: cmd.turnId, startedAt, startedAtMs, admitting: true, drainingSteers: false, pendingSettlement: null, stopRequested: false, stopTimer: null, settled: false,
+          turnId: cmd.turnId, startedAt, startedAtMs, firstOutputAtMs: null, admitting: true, drainingSteers: false, pendingSettlement: null, stopRequested: false, stopTimer: null, settled: false,
           sessionPhase: entry.started ? "running" : "starting", compacting: false, pendingInputs: [], usage: null, attachmentIds: [],
           subagents: new SubagentTracker(), subagentTimer: null,
           bridge: new TurnStreamBridge({ channelId: cmd.channelId, turnId: cmd.turnId, runtime: spec.runtime, cwd: resolvedCwd, emitStream: (f) => this.emitWorkFrame(f), flushIntervalMs: this.opts.streamFlushMs, now: this.now }),
@@ -787,6 +789,8 @@ export class WorkThreadManager {
   private settleTurn(entry: ManagedThread, turn: ManagedWorkTurn, status: WorkTurnTerminalStatus, error?: string): void {
     if (turn.settled) return;
     const durationMs = Math.max(0, Math.round(this.now() - turn.startedAtMs));
+    const ttftMs = turn.firstOutputAtMs !== null ? Math.max(0, Math.round(turn.firstOutputAtMs - turn.startedAtMs)) : undefined;
+    try { this.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.work_ttft", surface: entry.spec.runtime, target: this.localWin.isKnownLocalTurn(entry.channelId, turn.turnId) ? "local" : "cloud", outcome: status === "completed" ? "ok" : status === "interrupted" ? "cancelled" : "error", ...(ttftMs !== undefined ? { durationMs: ttftMs } : {}) }); } catch {}
     const done = turn.bridge.buildDoneFrame({
       status, resolvedModel: entry.resolvedModel, resolvedEffort: entry.spec.effort,
       gitBranch: entry.gitBranch, externalSessionId: entry.externalSessionId,

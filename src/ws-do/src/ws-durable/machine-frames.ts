@@ -61,20 +61,20 @@ export async function handleCommunityMachineMessage(
       handleDiagnosticCommandAck(context, ws, parsed, identity)
       return
     case "machine_update_status":
-      await handleMachineUpdateStatusFrame(context, parsed, identity)
+      await handleMachineUpdateStatusFrame(context, parsed, identity, ws)
       return
     case "agent_wake_ack":
     case "agent_stopped_ack":
-      await handleAgentCommandAck(context, parsed, identity, hooks)
+      await handleAgentCommandAck(context, parsed, identity, hooks, ws)
       return
     case "session.error":
-      await handleSessionErrorFrame(context, parsed, identity, hooks)
+      await handleSessionErrorFrame(context, parsed, identity, hooks, ws)
       return
     case "agent_activity":
       await handleActivityFrame(context, parsed, identity)
       return
     case "machine_telemetry":
-      await handleMachineTelemetryFrame(context, parsed, identity)
+      await handleMachineTelemetryFrame(context, parsed, identity, ws)
       return
     case "agent_session":
       await handleAgentSessionFrame(context, parsed, identity, hooks)

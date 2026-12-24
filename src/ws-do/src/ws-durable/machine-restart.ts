@@ -1,5 +1,7 @@
 import { AgentSessionMessageSchema, SessionErrorFrameSchema, WS_EVENTS } from "@alook/shared"
+import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert } from "./bot-error-alert"
 import { markRuntimeErrorOverlayPresence } from "./machine-ready"
@@ -27,6 +29,7 @@ export async function handleAgentCommandAck(
   parsed: unknown,
   identity: CommunityMachineIdentity,
   hooks: MachineRestartHooks,
+  ws?: WebSocket,
 ): Promise<boolean> {
   if (
     !parsed || typeof parsed !== "object" || !("type" in parsed) ||
@@ -43,6 +46,19 @@ export async function handleAgentCommandAck(
     launchId?: string
     status?: string
     error?: { code?: string; message?: string }
+  }
+  if (ack.type === "agent_wake_ack" && (ack.status === "ok" || ack.status === "error")) {
+    recordWsDoAnalyticsEvent(
+      context.env,
+      {
+        kind: "operation",
+        name: "bot.wake_ack",
+        surface: "bot_wake",
+        outcome: ack.status,
+        ...(ack.status === "error" ? { errorCode: sanitizeAnalyticsSlug(ack.error?.code, "wake_error") } : {}),
+      },
+      readMachineSocketAnalyticsDefaults(ws, identity),
+    )
   }
   if (ack.status === "error") {
     context.log.warn("agent command ack error", {
@@ -88,9 +104,22 @@ export async function handleSessionErrorFrame(
   parsed: unknown,
   identity: CommunityMachineIdentity,
   hooks: MachineRestartHooks,
+  ws?: WebSocket,
 ): Promise<boolean> {
   const sessionErrorParse = SessionErrorFrameSchema.safeParse(parsed)
   if (!sessionErrorParse.success || sessionErrorParse.data.code !== "runtime_not_available") return false
+
+  recordWsDoAnalyticsEvent(
+    context.env,
+    {
+      kind: "operation",
+      name: "bot.session_error",
+      surface: "bot_session",
+      outcome: "error",
+      errorCode: "runtime_not_available",
+    },
+    readMachineSocketAnalyticsDefaults(ws, identity),
+  )
 
   const payload = sessionErrorParse.data.payload ?? {}
   const requested = typeof payload.requested === "string" ? payload.requested : ""

@@ -222,6 +222,18 @@ async function relayEncryptedTunnel(c: Context<AppEnv>, input: { ownerUserId: st
   if (!parsed.success) return jsonError(c, 400, "invalid tunnel payload", "INVALID_TUNNEL")
   const pair = await authorizeTargetMachinePair(c, input)
   if (!pair.ok) return pair.response
+  const startedAt = Date.now()
+  const recordTunnel = (outcome: "ok" | "error" | "timeout", errorCode?: string) =>
+    recordAnalyticsEvent(c.env, {
+      kind: "operation",
+      name: "remote_computer.tunnel",
+      actorId: input.ownerUserId,
+      surface: "remote_computer",
+      target: "cross_machine",
+      outcome,
+      ...(errorCode ? { errorCode } : {}),
+      durationMs: Date.now() - startedAt,
+    })
   try {
     const res = await wsDoFetch(
       c.env,
@@ -244,18 +256,21 @@ async function relayEncryptedTunnel(c: Context<AppEnv>, input: { ownerUserId: st
     )
     if (res.status !== 200 && (res.status < 400 || res.status > 599)) {
       void res.body?.cancel()
+      recordTunnel("error", "invalid_upstream_status")
       return jsonError(c, 502, "remote tunnel returned invalid status", "INVALID_UPSTREAM_RESPONSE")
     }
     const text = await res.text().catch(() => "")
     try {
       const body = text.length > 0 ? JSON.parse(text) : {}
-      if (res.status === 200) recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "remote_computer", target: "cross_machine" })
+      recordTunnel(res.status === 200 ? "ok" : "error", res.status !== 200 ? `http_${res.status}` : undefined)
       return c.json(body, res.status as 200)
     } catch {
+      recordTunnel("error", "invalid_upstream_response")
       return jsonError(c, 502, "remote tunnel returned invalid response", "INVALID_UPSTREAM_RESPONSE")
     }
   } catch (err) {
     const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
+    recordTunnel(timeout ? "timeout" : "error", timeout ? "rpc_timeout" : "rpc_unavailable")
     return jsonError(c, timeout ? 504 : 503, timeout ? "remote tunnel timed out" : "remote tunnel unavailable", timeout ? "RPC_TIMEOUT" : "RPC_UNAVAILABLE")
   }
 }

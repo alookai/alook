@@ -8,6 +8,7 @@ import {
   queueTaskIdentity,
   readBoundedJsonRequest,
 } from "@alook/shared"
+import { recordWorkerAnalyticsEvent, sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { fetchViaBindingOrDevFallback, withInternalTokenFetcher } from "@alook/shared/ws-do-client"
 import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
@@ -17,6 +18,7 @@ import { createMobilePushBatchContext } from "./mobile-push"
 import { executeQueueTask } from "./task-handler"
 
 const log = createLogger({ service: "queue-worker" })
+const QUEUE_ANALYTICS_DEFAULTS = { clientType: "api" as const, platform: "server" as const }
 const DEV_HTTP_MAX_ATTEMPTS = 3
 const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
 const DEV_HTTP_MAX_BODY_BYTES = 512 * 1024
@@ -162,6 +164,17 @@ async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): P
       targetId: fields.targetId,
       persisted,
     })
+    recordWorkerAnalyticsEvent(
+      env.ANALYTICS,
+      {
+        kind: "operation",
+        name: "queue.dlq_exhausted",
+        surface: sanitizeAnalyticsSlug(fields.kind.replace(/-/g, "_"), "unknown"),
+        outcome: "error",
+        errorCode: persisted ? "dlq_exhausted" : "dlq_persist_failed",
+      },
+      QUEUE_ANALYTICS_DEFAULTS,
+    )
     msg.ack()
   })
 }
@@ -267,6 +280,8 @@ export default {
       : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
+      const startedAt = Date.now()
+      const surface = task.kind === "bot-wake" ? "bot_wake" : "mobile_push"
       try {
         const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
           ? mobilePushBatchContext
@@ -280,8 +295,33 @@ export default {
             }
           : undefined
         await (opts ? executeQueueTask(db, runtimeEnv, task, undefined, opts) : executeQueueTask(db, runtimeEnv, task))
+        recordWorkerAnalyticsEvent(
+          env.ANALYTICS,
+          {
+            kind: "operation",
+            name: "queue.consume",
+            ...(task.kind === "mobile-push" ? { actorId: task.userId } : {}),
+            surface,
+            outcome: "ok",
+            durationMs: Date.now() - startedAt,
+          },
+          QUEUE_ANALYTICS_DEFAULTS,
+        )
         msg.ack()
       } catch (err) {
+        recordWorkerAnalyticsEvent(
+          env.ANALYTICS,
+          {
+            kind: "operation",
+            name: "queue.consume",
+            ...(task.kind === "mobile-push" ? { actorId: task.userId } : {}),
+            surface,
+            outcome: "error",
+            errorCode: "retry",
+            durationMs: Date.now() - startedAt,
+          },
+          QUEUE_ANALYTICS_DEFAULTS,
+        )
         log.warn("queue_task_failed_retrying", {
           kind: task.kind,
           messageId: task.messageId,

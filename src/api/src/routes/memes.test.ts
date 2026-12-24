@@ -288,7 +288,9 @@ describe("community/memes routes", () => {
       ctx,
     )
     expect(deniedRes.status).toBe(200)
-    expect(deniedWrite).not.toHaveBeenCalled()
+    expect(deniedWrite).not.toHaveBeenCalledWith(expect.objectContaining({
+      blobs: expect.arrayContaining(["feature", "feature.use"]),
+    }))
     const body = (await res.json()) as { meme: Record<string, unknown>; deduped: boolean }
     expect(body.deduped).toBe(false)
     expect(body.meme).toMatchObject({

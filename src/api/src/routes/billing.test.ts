@@ -320,7 +320,7 @@ describe("billing and stripe/webhook routes", () => {
       analyticsEnv,
     )
     expect(errRes.status).toBe(409)
-    expect(writeDataPoint).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "checkout.start", "u1", "error", "already_subscribed"]),
     }))
   })

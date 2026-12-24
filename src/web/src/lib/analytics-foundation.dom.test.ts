@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cancelAnalyticsTimer,
   clearAnalyticsAccountState,
+  failAnalyticsTimer,
   finishAnalyticsTimer,
   flushAnalyticsEvents,
   measureAnalyticsOperation,
@@ -537,6 +538,41 @@ describe("analytics-foundation client SDK", () => {
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
     expect(payload.events).toEqual([
       expect.objectContaining({ name: "conversation.load", surface: "older", outcome: "timeout", errorCode: "timeout" }),
+    ])
+  })
+
+  it("failAnalyticsTimer classifies errors/abort/timeout, preserves matchId, honors token guard, and fails open", async () => {
+    expect(failAnalyticsTimer("missing", new Error("boom"))).toBe(false)
+
+    const t1 = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    vi.advanceTimersByTime(18)
+    expect(failAnalyticsTimer("nav", Object.assign(new Error("fail"), { status: 502 }), t1)).toBe(true)
+    expect(failAnalyticsTimer("nav", new Error("already finished"), t1)).toBe(false)
+
+    const t2 = startAnalyticsTimer("nav", "thread.open", { surface: "create", matchId: "th_1" })
+    vi.advanceTimersByTime(12)
+    expect(failAnalyticsTimer("nav", new DOMException("aborted", "AbortError"), t2)).toBe(true)
+
+    const t3 = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    vi.advanceTimersByTime(9)
+    expect(failAnalyticsTimer("nav", new DOMException("timed out", "TimeoutError"), t3)).toBe(true)
+
+    const staleToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    const newerToken = startAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_2" })
+    expect(failAnalyticsTimer("nav", new Error("stale failure"), staleToken)).toBe(false)
+    expect(failAnalyticsTimer("nav", Object.assign(new Error("limited"), { code: "RATE_LIMITED" }), newerToken)).toBe(true)
+
+    const throwingToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    const throwingError = { get name() { throw new Error("boom") } }
+    expect(failAnalyticsTimer("nav", throwingError, throwingToken)).toBe(false)
+
+    flushAnalyticsEvents()
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events.map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      ["thread.open", "create", "error", "http_502"],
+      ["thread.open", "create", "cancelled", "aborted"],
+      ["thread.open", "create", "timeout", "timeout"],
+      ["channel.switch", "channel", "error", "rate_limited"],
     ])
   })
 })

@@ -1,7 +1,7 @@
 import { messagePreviewText } from "@alook/shared"
 import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
-import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import {
   buildTextSelectionQuote,
@@ -188,7 +188,7 @@ export function createMessageActions({
         original()
         actionContext.get().onOpenThread?.(data.id)
       } catch (error) {
-        cancelAnalyticsTimer("nav", timerToken)
+        failAnalyticsTimer("nav", error, timerToken)
         toastApiError(error, "Failed to create thread", original)
       }
     },

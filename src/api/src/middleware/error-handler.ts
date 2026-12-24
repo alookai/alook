@@ -7,6 +7,7 @@ import {
 } from "@alook/shared/logger"
 import type { Context, ErrorHandler, MiddlewareHandler } from "hono"
 import { HTTPException } from "hono/http-exception"
+import { recordApiRequestAnalytics } from "./analytics"
 import type { AppEnv } from "../types"
 
 const logger = createLogger({ service: "alook-api" })
@@ -35,12 +36,19 @@ function withRequestId(response: Response, requestId: string): Response {
 }
 
 export const requestIdMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const startedAt = Date.now()
   const requestId = c.req.header("X-Request-ID") || crypto.randomUUID()
   c.set("requestId", requestId)
-  await next()
-  const prevRes = c.res
-  c.res = undefined
-  c.res = withRequestId(prevRes, requestId)
+  let status = 500
+  try {
+    await next()
+    const prevRes = c.res
+    status = prevRes?.status ?? 500
+    c.res = undefined
+    c.res = withRequestId(prevRes, requestId)
+  } finally {
+    recordApiRequestAnalytics(c, startedAt, status)
+  }
 }
 
 export const apiErrorHandler: ErrorHandler<AppEnv> = (err, c) => {

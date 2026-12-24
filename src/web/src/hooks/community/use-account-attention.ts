@@ -10,6 +10,7 @@ import {
   type AccountAttentionSnapshot,
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
@@ -62,9 +63,13 @@ async function fetchAccountAttention(
   const headers = new Headers(options.headers)
   headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_RESOURCE_CONTRACT_VERSION))
   headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
-  const response = await apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
-    attentionRequestUrl(includeReadState, sinceReadRevision),
-    { ...options, headers },
+  const response = await measureAnalyticsOperation(
+    "attention.sync",
+    () => apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
+      attentionRequestUrl(includeReadState, sinceReadRevision),
+      { ...options, headers },
+    ),
+    { surface: "inbox" },
   )
   if (response.stale) throw new StaleAttentionReadError("stale")
   const { stale: _stale, ...payload } = response

@@ -4,6 +4,7 @@ import type { BillingOffer } from "@alook/shared"
 import { ArrowRight } from "@/components/icons/lucide"
 import { PlanBotDots } from "@/components/pricing/plan-bot-dots"
 import { Button } from "@/components/ui/button"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { resolveUpgradeTiers, type PlanCapacityKind, type PlanCapacityRef, type PlanUpgradeTier } from "@/lib/billing/plan-upgrade"
 
 export type CapacityLimitDialogProps = {
@@ -129,7 +130,20 @@ export function CapacityUpgradeStrip({ kind, summary, offers, onUpgrade, testId 
       </p>
       <div className="flex shrink-0 items-center gap-3">
         {kind === "bot" && <PlanBotDots count={tiers[0]!.botLimit} className="hidden h-6 w-14 shrink-0 text-foreground/45 sm:block" />}
-        <Button variant="secondary" size="sm" className="w-fit shrink-0 px-3" onClick={onUpgrade}>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-fit shrink-0 px-3"
+          onClick={() => {
+            trackAnalyticsEvent({
+              kind: "interaction",
+              name: "paywall.upgrade_click",
+              surface: kind === "bot" ? "bot_limit" : "machine_limit",
+              target: "capacity_strip",
+            })
+            onUpgrade()
+          }}
+        >
           Upgrade plan
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </Button>

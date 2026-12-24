@@ -12,6 +12,7 @@ import {
   type WorkTurnBlock,
   type WorkTurnTerminalStatus,
 } from "@alook/shared"
+import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { completeDesktopOnboardingSetupReply } from "@/lib/community/desktop-onboarding"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
 
@@ -59,12 +60,58 @@ const MAX_BUFFERED_PATCHES = 256
 const MAX_PENDING_TERMINAL_TURNS_PER_CHANNEL = 8
 const MAX_RESPONDED_INPUT_IDS_PER_CHANNEL = 16
 const MAX_RESPONDED_INPUT_CHANNELS = 128
+const MAX_TRACKED_WORK_TURNS = 32
 const EMPTY_PENDING_TERMINAL_TURNS: readonly WorkLiveTurnState[] = Object.freeze([])
 const EMPTY_RESPONDED_INPUT_IDS: readonly string[] = Object.freeze([])
 const finalizedTurnIds = new Set<string>()
 const locallyTerminalTurnIds = new Set<string>()
 const turnFinalizedWaiters = new Map<string, Set<(finalized: boolean) => void>>()
 const bufferedPatchQueues = new Map<string, { turnId: string; bySeq: Map<number, BufferedStreamPatch> }>()
+const workTurnTelemetry = new Map<string, { startedAt: number; ttftSent: boolean; source: "local_bridge" | "cloud_ws" }>()
+
+export function beginWorkTurnTelemetry(turnId: string, source: "local_bridge" | "cloud_ws"): void {
+  if (!turnId || workTurnTelemetry.has(turnId)) return
+  if (workTurnTelemetry.size >= MAX_TRACKED_WORK_TURNS) {
+    workTurnTelemetry.delete(workTurnTelemetry.keys().next().value!)
+  }
+  workTurnTelemetry.set(turnId, { startedAt: analyticsNowMs(), ttftSent: false, source })
+}
+
+export function recordWorkTurnTtft(turnId: string, source: "local_bridge" | "cloud_ws"): void {
+  const entry = workTurnTelemetry.get(turnId)
+  if (!entry || entry.ttftSent) return
+  entry.ttftSent = true
+  entry.source = source
+  trackAnalyticsEvent({
+    kind: "operation",
+    name: "work.turn",
+    surface: source,
+    target: "ttft",
+    outcome: "ok",
+    durationMs: Math.max(0, analyticsNowMs() - entry.startedAt),
+  })
+}
+
+export function finishWorkTurnTelemetry(
+  turnId: string,
+  status: WorkTurnTerminalStatus,
+  source?: "local_bridge" | "cloud_ws",
+): void {
+  const entry = workTurnTelemetry.get(turnId)
+  if (!entry) return
+  workTurnTelemetry.delete(turnId)
+  const outcome = status === "completed" ? "ok" : status === "interrupted" ? "cancelled" : "error"
+  const errorCode = status === "interrupted" ? "interrupted" : status === "failed" ? "turn_failed" : undefined
+  trackAnalyticsEvent({
+    kind: "operation",
+    name: "work.turn",
+    surface: source ?? entry.source,
+    target: "complete",
+    outcome,
+    ...(errorCode ? { errorCode } : {}),
+    durationMs: Math.max(0, analyticsNowMs() - entry.startedAt),
+  })
+}
 
 export const workStreamStore = new Store<ReadonlyMap<string, WorkLiveTurnState>>(new Map())
 const workPendingTerminalStore = new Store<ReadonlyMap<string, readonly WorkLiveTurnState[]>>(new Map())
@@ -411,6 +458,7 @@ export function startOptimisticWorkLiveTurn(
   options?: WorkLiveTurnMeta & { localPendingSync?: boolean; optimisticPending?: boolean },
 ): void {
   if (!turnId || isWorkTurnEnded(turnId)) return
+  if (options?.localPendingSync) beginWorkTurnTelemetry(turnId, "local_bridge")
   if (options?.optimisticPending) {
     clearPendingTerminalTurns(channelId)
   } else {
@@ -542,6 +590,7 @@ export function applyLocalWorkTurnDone(
   },
 ): void {
   if (!frame.turnId || isWorkTurnFinalized(frame.turnId)) return
+  finishWorkTurnTelemetry(frame.turnId, frame.status, "local_bridge")
   completeDesktopOnboardingSetupReply({
     channelId,
     turnId: frame.turnId,
@@ -804,6 +853,7 @@ export function resetWorkStreamStore(): void {
   finalizedTurnIds.clear()
   locallyTerminalTurnIds.clear()
   bufferedPatchQueues.clear()
+  workTurnTelemetry.clear()
   workStreamStore.setState(() => new Map())
   workPendingTerminalStore.setState(() => new Map())
   workRespondedInputStore.setState(() => new Map())

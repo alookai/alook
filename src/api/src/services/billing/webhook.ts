@@ -11,7 +11,7 @@ export async function handleBillingWebhook(
   env: Pick<
     ApiEnv,
     "STRIPE_SECRET_KEY" | "STRIPE_WEBHOOK_SECRET" | "GA4_API_SECRET" | "WS_DO_WORKER" | "DEV_WS_DO_URL"
-  >,
+  > & Partial<Pick<ApiEnv, "ANALYTICS">>,
   raw: string,
   signature: string | null,
 ) {

@@ -219,6 +219,7 @@ pub(crate) async fn execute_work_command_for_target(
         token.as_deref(),
         target.expected_owner.as_deref(),
     );
+    let started = std::time::Instant::now();
     let Some(response) = send_ipc_http_bounded(
         &target.endpoint,
         request,
@@ -228,6 +229,7 @@ pub(crate) async fn execute_work_command_for_target(
     )
     .await
     else {
+        crate::native_telemetry::report_analytics_event("operation", "native.local_bridge", "work_cmd", "ipc", "error", Some("unreachable"), Some(started.elapsed().as_millis() as u64));
         return Ok(LocalBridgeWorkCommandResult::unreachable());
     };
     let parsed_body =
@@ -734,6 +736,7 @@ async fn run_sse_reader_loop_for_target<F>(
         }
         if is_connected {
             is_connected = false;
+            crate::native_telemetry::report_analytics_event("operation", "native.local_bridge", "work_sse", "ipc", "error", Some("sse_disconnected"), connected_duration.map(|d| d.as_millis() as u64));
             if !on_event(LocalBridgeWorkStreamEvent::State { connected: false }) {
                 break;
             }

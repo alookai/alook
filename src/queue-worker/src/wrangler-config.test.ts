@@ -77,4 +77,10 @@ describe("queue-worker wrangler.toml", () => {
       },
     ])
   })
+
+  it("isolates prod and staging ANALYTICS WAE datasets", () => {
+    const toml = readFileSync(resolve(import.meta.dirname, "../wrangler.toml"), "utf8")
+    expect(toml).toMatch(/\[\[analytics_engine_datasets\]\]\nbinding = "ANALYTICS"\ndataset = "alook_analytics"/)
+    expect(toml).toMatch(/\[\[env\.staging\.analytics_engine_datasets\]\]\nbinding = "ANALYTICS"\ndataset = "alook_analytics_staging"/)
+  })
 })

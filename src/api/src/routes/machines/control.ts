@@ -79,13 +79,22 @@ export const machineControlRoutes = new Hono<AppEnv>()
     const id = c.req.param("id")
     if (!id) return c.json({ error: "machine id is required" }, 400)
     const db = getPrimaryDb(c.env.DB)
+    const startedAt = Date.now()
 
     try {
       const token = await queries.communityMachine.createReconnectPairingToken(db, human.userId, id)
+      recordAnalyticsEvent(c.env, {
+        kind: "operation",
+        name: "machine.enroll",
+        actorId: human.userId,
+        surface: "reconnect",
+        outcome: "ok",
+        durationMs: Date.now() - startedAt,
+      })
       return c.json(buildMachinePairPayload(token, c.env), 200)
     } catch (err) {
       if (err instanceof queries.productPlan.MachineLimitReachedError) {
-        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: err.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached" })
+        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: err.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached", durationMs: Date.now() - startedAt })
         return c.json({ error: "MACHINE_LIMIT_REACHED", machineCapacity: err.capacity }, 409)
       }
       if (err instanceof queries.productPlan.ProductEntitlementUnavailableError) {

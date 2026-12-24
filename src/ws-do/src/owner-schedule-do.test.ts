@@ -247,9 +247,11 @@ describe("OwnerScheduleDurableObject doNamesCache eviction", () => {
       })
     })
 
+    const writeDataPoint = vi.fn()
     const env = {
       DB: {} as D1Database,
       WS_DO: { idFromName: vi.fn((n: string) => n), get: vi.fn(() => ({ fetch: vi.fn() })) },
+      ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
     } as unknown as Env
     const ctx = {
       storage: {
@@ -267,7 +269,34 @@ describe("OwnerScheduleDurableObject doNamesCache eviction", () => {
       expect(phase1Calls).toBe(1)
       expect(phase2Calls).toBe(2)
       expect(mocks.dispatchBotPrivateInboxEvent).toHaveBeenCalledTimes(1)
+      expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+        indexes: ["operation:schedule.alarm_fire:api"],
+        blobs: ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "dispatched", "ok", "", ""],
+      }))
       expect(mocks.dispatchBotPrivateInboxEvent.mock.calls[0]?.[3]).not.toHaveProperty("prefetchedRun")
+
+      writeDataPoint.mockClear()
+      mocks.listDueEventsForOwner.mockResolvedValueOnce(dueEvents as never)
+      mocks.claimDueEventOccurrences.mockResolvedValueOnce([
+        {
+          event: dueEvents[0]!,
+          run: { id: "srun_skip", ownerUserId: "owner-1", eventId: "sch_1", eventVersion: 1, botUserId: "bot-1", scheduledAtMs: 1_700_000_000_000, status: "pending" },
+          inboxEvent: { id: "bpi_skip", ownerUserId: "owner-1", botUserId: "bot-1", status: "pending" },
+        },
+        {
+          event: dueEvents[0]!,
+          run: { id: "srun_err", ownerUserId: "owner-1", eventId: "sch_1", eventVersion: 1, botUserId: "bot-1", scheduledAtMs: 1_700_000_000_000, status: "pending" },
+          inboxEvent: { id: "bpi_err", ownerUserId: "owner-1", botUserId: "bot-1", status: "pending" },
+        },
+      ])
+      mocks.dispatchBotPrivateInboxEvent
+        .mockResolvedValueOnce({ outcome: "skipped" })
+        .mockResolvedValueOnce({ outcome: "blocked_access" })
+      await obj.alarm()
+      expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
+        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "skipped", "cancelled", "", ""],
+        ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "blocked_access", "error", "blocked_access", ""],
+      ])
     } finally {
       mocks.claimDueEventOccurrences.mockReset()
       mocks.withD1Retry.mockImplementation(async <T>(op: () => Promise<T>) => op())

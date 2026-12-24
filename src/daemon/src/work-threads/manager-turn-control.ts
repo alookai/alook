@@ -40,6 +40,7 @@ export interface ManagedWorkTurn {
   turnId: string;
   startedAt: string;
   startedAtMs: number;
+  firstOutputAtMs: number | null;
   bridge: TurnStreamBridge;
   admitting: boolean;
   drainingSteers: boolean;
@@ -304,6 +305,12 @@ export async function handleWorkStop(host: WorkTurnControlHost, channelId: strin
   if (!activeTurn.admitting) await interruptOrEscalateWorkTurn(host, entry, activeTurn);
 }
 
+function markFirstOutput(entry: ManagedThread, host: WorkTurnControlHost): void {
+  if (entry.activeTurn && entry.activeTurn.firstOutputAtMs === null) {
+    entry.activeTurn.firstOutputAtMs = host.now();
+  }
+}
+
 export function handleWorkSessionEvent(
   host: WorkTurnControlHost,
   entry: ManagedThread,
@@ -412,13 +419,14 @@ export function handleWorkSessionEvent(
       else if (change === "detail") host.emitSubagents(entry, turn, false);
       return;
     }
-    case "assistant_reasoning_delta": entry.activeTurn?.bridge.onReasoningDelta(event.text); return;
-    case "assistant_reasoning_completed": entry.activeTurn?.bridge.onReasoningCompleted(event.text); return;
-    case "assistant_message_delta": entry.activeTurn?.bridge.onMessageDelta(event.text); return;
-    case "assistant_message_completed": entry.activeTurn?.bridge.onMessageCompleted(event.text); return;
+    case "assistant_reasoning_delta": markFirstOutput(entry, host); entry.activeTurn?.bridge.onReasoningDelta(event.text); return;
+    case "assistant_reasoning_completed": markFirstOutput(entry, host); entry.activeTurn?.bridge.onReasoningCompleted(event.text); return;
+    case "assistant_message_delta": markFirstOutput(entry, host); entry.activeTurn?.bridge.onMessageDelta(event.text); return;
+    case "assistant_message_completed": markFirstOutput(entry, host); entry.activeTurn?.bridge.onMessageCompleted(event.text); return;
     case "tool_started": {
       const turn = entry.activeTurn;
       if (!turn || turn.settled) return;
+      markFirstOutput(entry, host);
       turn.bridge.onToolStarted({ callId: event.callId, name: event.name, input: event.input });
       turn.subagents.observeRootToolStart(event.callId, event.name, event.input);
       if (!turn.stopRequested) {

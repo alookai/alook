@@ -54,7 +54,7 @@ let cachedPlatform: AnalyticsPlatform | null = null
 let lastDauAccountId: string | null = null
 let lifecycleBound = false
 
-function nowMs(): number {
+export function analyticsNowMs(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now()
@@ -242,7 +242,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     if (typeof window === "undefined" || !key || !name) return 0
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return 0
     ensureLifecycle()
-    const now = nowMs()
+    const now = analyticsNowMs()
     for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
     const cur = pendingTimers.get(key)
     if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) {
@@ -262,6 +262,17 @@ export function cancelAnalyticsTimer(key: string, token?: number): void {
   pendingTimers.delete(key); cancelPendingRaf(key)
 }
 
+export function failAnalyticsTimer(key: string, error: unknown, token?: number): boolean {
+  try {
+    const entry = pendingTimers.get(key)
+    if (!entry || (token !== undefined && entry.token !== token)) return false
+    const { outcome, errorCode } = classifyOperationError(error)
+    return finishAnalyticsTimer(key, { outcome, errorCode, matchId: entry.matchId })
+  } catch {
+    return false
+  }
+}
+
 export function finishAnalyticsTimer(
   key: string,
   options?: { outcome?: AnalyticsEventOutcome; errorCode?: string; surface?: string; target?: string; afterPaint?: boolean; matchId?: string },
@@ -271,10 +282,10 @@ export function finishAnalyticsTimer(
     if (!entry) return false
     if (entry.matchId && options?.matchId !== entry.matchId) return false
     pendingTimers.delete(key)
-    const elapsed = nowMs() - entry.startedAt
+    const elapsed = analyticsNowMs() - entry.startedAt
     if (elapsed < 0 || elapsed > PENDING_TIMER_TTL_MS) return false
     const emit = () => {
-      const ms = nowMs() - entry.startedAt
+      const ms = analyticsNowMs() - entry.startedAt
       if (ms < 0 || ms > PENDING_TIMER_TTL_MS) return
       trackAnalyticsEvent({
         kind: "operation", name: entry.name, outcome: options?.outcome ?? "ok", errorCode: options?.errorCode,
@@ -291,7 +302,7 @@ export function finishAnalyticsTimer(
 
 export function clearAnalyticsAccountState(): void { lastDauAccountId = null; clearPendingTimers() }
 
-function classifyOperationError(
+export function classifyOperationError(
   error: unknown,
   resolver?: (error: unknown) => string | undefined,
 ): { outcome: Exclude<AnalyticsEventOutcome, "ok">; errorCode: string } {
@@ -332,13 +343,13 @@ export function measureAnalyticsOperation<T>(
   fn: () => T,
   meta?: MeasureAnalyticsOperationMeta,
 ): T {
-  const start = nowMs()
+  const start = analyticsNowMs()
   const recordOk = () => {
     trackAnalyticsEvent({
       kind: "operation",
       name,
       outcome: "ok",
-      durationMs: Math.max(0, nowMs() - start),
+      durationMs: Math.max(0, analyticsNowMs() - start),
       surface: meta?.surface,
       target: meta?.target,
       value: meta?.value,
@@ -352,7 +363,7 @@ export function measureAnalyticsOperation<T>(
       name,
       outcome: classified.outcome,
       errorCode: classified.errorCode,
-      durationMs: Math.max(0, nowMs() - start),
+      durationMs: Math.max(0, analyticsNowMs() - start),
       surface: meta?.surface,
       target: meta?.target,
       value: meta?.value,

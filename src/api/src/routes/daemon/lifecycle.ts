@@ -1,4 +1,4 @@
-import type { AnalyticsPlatform } from "@alook/shared/analytics"
+import { normalizeAnalyticsPlatform } from "@alook/shared/analytics"
 import { CommunityDaemonActivateRequestSchema, CommunityDaemonEnrollAgentRequestSchema, createLogger, WS_EVENTS, type CommunityDaemonActivateResponse, type CommunityDaemonEnrollAgentResponse, type CommunityMachineCreated } from "@alook/shared"
 import { isRetryableD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -13,7 +13,6 @@ import type { AppEnv } from "../../types"
 import { parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const activateLog = createLogger({ service: "api-community-daemon-activate" })
-const DAEMON_PLATFORMS: Record<string, AnalyticsPlatform> = { darwin: "macos", macos: "macos", win32: "windows", windows: "windows", linux: "linux" }
 
 export const daemonLifecycleRoutes = new Hono<AppEnv>()
   .post("/activate", requirePairingToken(), async (c) => {
@@ -40,7 +39,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const executionCtx = tryGetExecutionCtx(c)
     const startedAt = Date.now()
-    const platform: AnalyticsPlatform = DAEMON_PLATFORMS[String(parsed.data.platform ?? "").toLowerCase()] ?? "server"
+    const platform = normalizeAnalyticsPlatform(parsed.data.platform)
 
     try {
       const { runtimeReport, expectedMachineId, ...rest } = parsed.data

@@ -1,9 +1,48 @@
+import {
+  CLIENT_ERROR_NATIVE_CLIENT_HEADER,
+  CLIENT_ERROR_NATIVE_CLIENT_VALUE,
+} from "@alook/shared/client-errors"
 import { resolveMode } from "@alook/shared/mode"
 import { normalizeRateLimitClientIp } from "./auth-client-ip"
 import { sha256Hex } from "./native-oauth"
 import { isCookieHumanSameOrigin } from "./session-auth"
 
 const MAX_LOGGED_USER_AGENT_LENGTH = 160
+const BROWSER_METADATA_HEADERS = [
+  "Origin",
+  "Sec-Fetch-Site",
+  "Sec-Fetch-Mode",
+  "Sec-Fetch-Dest",
+  "Referer",
+] as const
+
+export function emptyNoStoreResponse(
+  status: number,
+  extraHeaders?: Record<string, string>,
+): Response {
+  return new Response(null, {
+    status,
+    headers: { "Cache-Control": "no-store, max-age=0", ...extraHeaders },
+  })
+}
+
+export function classifyTelemetryIngestRequest(
+  request: Request,
+): "browser" | "native" | "rejected" {
+  const { headers } = request
+  const isNativeClaim =
+    headers.get(CLIENT_ERROR_NATIVE_CLIENT_HEADER) === CLIENT_ERROR_NATIVE_CLIENT_VALUE
+  const hasBrowserHeaders = BROWSER_METADATA_HEADERS.some((name) => headers.has(name))
+  if (isNativeClaim) {
+    const mediaType = headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase()
+    return !hasBrowserHeaders && !headers.has("Cookie") && mediaType === "application/json"
+      ? "native"
+      : "rejected"
+  }
+  return isCookieHumanSameOrigin(request) && headers.get("Sec-Fetch-Site") !== "cross-site"
+    ? "browser"
+    : "rejected"
+}
 
 export type RequestSecurityContext = {
   ipHash: string

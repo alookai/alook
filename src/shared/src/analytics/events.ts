@@ -91,6 +91,30 @@ export interface AnalyticsEngineDataPointShape {
   doubles: [number, number]
 }
 
+export interface AnalyticsEngineDatasetLike {
+  writeDataPoint(event: AnalyticsEngineDataPointShape): void
+}
+
+const ANALYTICS_PLATFORM_ALIASES: Readonly<Record<string, AnalyticsPlatform>> = {
+  darwin: "macos",
+  macos: "macos",
+  win32: "windows",
+  windows: "windows",
+  linux: "linux",
+  ios: "ios",
+  android: "android",
+  web: "web",
+  server: "server",
+}
+
+export function normalizeAnalyticsPlatform(
+  raw: unknown,
+  fallback: AnalyticsPlatform = "server",
+): AnalyticsPlatform {
+  if (typeof raw !== "string") return fallback
+  return ANALYTICS_PLATFORM_ALIASES[raw.trim().toLowerCase()] ?? fallback
+}
+
 const ANALYTICS_OPTIONAL_OUTCOMES = [...ANALYTICS_EVENT_OUTCOMES, ""] as const
 const EVENT_NAME_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/
 const SLUG_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/
@@ -113,6 +137,33 @@ function parseOptionalMatch(value: unknown, pattern: RegExp, fallback = ""): str
 
 export function isValidAnalyticsSlug(value: string): boolean {
   return SLUG_RE.test(value) && !PURE_NUMERIC_RE.test(value) && !IPV4_LIKE_RE.test(value)
+}
+
+function isAsciiAlnum(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 48 && code <= 57)
+}
+
+export function sanitizeAnalyticsSlug(raw: string | null | undefined, fallback = ""): string {
+  if (typeof raw !== "string") return fallback
+  const lower = raw.trim().toLowerCase()
+  let mapped = ""
+  let inInvalidRun = false
+  for (let i = 0; i < lower.length; i += 1) {
+    const code = lower.charCodeAt(i)
+    if (isAsciiAlnum(code) || code === 95 || code === 46 || code === 45) {
+      mapped += lower[i]!
+      inInvalidRun = false
+    } else if (!inInvalidRun) {
+      mapped += "_"
+      inInvalidRun = true
+    }
+  }
+  let start = 0
+  while (start < mapped.length && !isAsciiAlnum(mapped.charCodeAt(start))) start += 1
+  let end = mapped.length
+  while (end > start && !isAsciiAlnum(mapped.charCodeAt(end - 1))) end -= 1
+  const cleaned = mapped.slice(start, Math.min(end, start + 48))
+  return cleaned && isValidAnalyticsSlug(cleaned) ? cleaned : fallback
 }
 
 function parseOptionalSlug(value: unknown): string | null {
@@ -213,6 +264,29 @@ export function toAnalyticsEngineDataPoint(e: NormalizedAnalyticsEvent): Analyti
     ],
     doubles: [e.durationMs, e.value],
   }
+}
+
+export function writeNormalizedAnalyticsEvent(
+  dataset: AnalyticsEngineDatasetLike | undefined,
+  event: NormalizedAnalyticsEvent,
+): boolean {
+  try {
+    if (!dataset || typeof dataset.writeDataPoint !== "function") return false
+    dataset.writeDataPoint(toAnalyticsEngineDataPoint(event))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function recordWorkerAnalyticsEvent(
+  dataset: AnalyticsEngineDatasetLike | undefined,
+  event: AnalyticsEventInput | NormalizedAnalyticsEvent,
+  defaults?: AnalyticsEventDefaults,
+): boolean {
+  const normalized = parseAnalyticsEvent(event, defaults)
+  if (!normalized) return false
+  return writeNormalizedAnalyticsEvent(dataset, normalized)
 }
 
 const stripeZeroDecimalChargeCurrencies = new Set([

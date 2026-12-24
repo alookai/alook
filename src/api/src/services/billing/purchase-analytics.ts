@@ -1,7 +1,8 @@
 import { queries, type Database } from "@alook/shared/db"
-import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
+import { ANALYTICS_MAX_VALUE, stripeAmountToMajorUnit } from "@alook/shared/analytics"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
+import { recordAnalyticsEvent } from "../analytics"
 import {
   API_GA4_CLIENT_ID_METADATA,
   API_GA4_CONSENT_REVISION_METADATA,
@@ -116,7 +117,7 @@ function finalizedFields(input: {
 export async function deliverInvoicePurchase(
   db: Database,
   stripe: Stripe,
-  env: Pick<ApiEnv, "STRIPE_SECRET_KEY" | "GA4_API_SECRET">,
+  env: Pick<ApiEnv, "STRIPE_SECRET_KEY" | "GA4_API_SECRET"> & Partial<Pick<ApiEnv, "ANALYTICS">>,
   webhookInvoice: Stripe.Invoice,
   userId: string,
 ) {
@@ -182,6 +183,15 @@ export async function deliverInvoicePurchase(
     return
   }
   const fields = { purchaseType: type, currency, valueMinor, planId: target.planId }
+  recordAnalyticsEvent(env, {
+    kind: "operation",
+    name: "checkout.complete",
+    actorId: userId,
+    surface: "billing",
+    target: target.planId,
+    outcome: "ok",
+    value: Math.min(Math.round(value), ANALYTICS_MAX_VALUE),
+  })
   let consent: Awaited<ReturnType<typeof queries.billing.getAnalyticsConsent>>
   try {
     consent = await queries.billing.getAnalyticsConsent(db, userId)

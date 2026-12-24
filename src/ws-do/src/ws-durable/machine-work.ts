@@ -12,6 +12,7 @@ import {
   type WorkStreamPatch,
 } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
+import { recordWorkTurnAnalytics } from "./analytics"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { setBoundedMapEntry } from "./bounded-map"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
@@ -807,6 +808,7 @@ export async function handleWorkUplinkFrame(
 
     const isDuplicate = committed ? committed.isDuplicate : false
     const thread = committed ? committed.thread : reconciledLocal!.thread
+    if (!isDuplicate) recordWorkTurnAnalytics(context.env, ws, identity, frame)
 
     const localSockets = getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null)
     if (reconciledLocal && !reconciledLocal.alreadyPersisted && reconciledLocal.userMessage) {

@@ -235,6 +235,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onTokenUsageStatus: telemetry.setTokenUsageAvailability,
     onTokenUsage: telemetry.recordTokenUsage,
     onProviderQuota: telemetry.handleProviderQuota,
+    onOpTelemetry: telemetry.recordOpTelemetry,
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
     ...(deps.onRuntimeError ? { onRuntimeError: deps.onRuntimeError } : {}),
     onBotAuditEvent: (agentId, event, context) => {

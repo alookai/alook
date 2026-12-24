@@ -26,6 +26,7 @@ import type { ResumeSessionResolution } from "../timeline/timeline.js";
 import type { SystemEntryType } from "../timeline/types.js";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
 import type { Message } from "../server/contract.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 
 export const SESSION_STOP_GRACE_MS = 2_000;
 
@@ -110,6 +111,9 @@ export interface ActiveSpawnState {
   terminationSemantics: string | null;
   hadActiveTurnAtInterrupt: boolean;
   spawnOrdinal: number;
+  spawnStartedAtMs: number;
+  turnStartedAtMs: number | null;
+  turnTtftRecorded: boolean;
   launchIdSnapshot: string | null;
   initialUnreadLaunchId: string | null;
   nextTurnOrdinal: number;
@@ -298,6 +302,7 @@ export interface ManagerRuntimeOpts {
     }
   ) => void;
   onAgentLocallyStopped?: (info: { agentId: string; reason: "stop" | "terminate_stalled" }) => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   onRuntimeRawLine?: (agentId: string, line: string) => void;
   onFsmTransition?: (rec: ManagerTraceRecord) => void;
   timeline?: TimelineRecorder;
@@ -344,6 +349,7 @@ type OptionalRuntimeOptKeys =
   | "onRuntimeError"
   | "onBotAuditEvent"
   | "onAgentLocallyStopped"
+  | "onOpTelemetry"
   | "onRuntimeRawLine"
   | "onFsmTransition"
   | "timeline"

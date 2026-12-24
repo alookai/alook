@@ -413,4 +413,30 @@ describe("closed-Inbox account attention message hydration", () => {
       owner.client.clear()
     }
   })
+
+  it("measures attention.sync (surface: inbox) for ok, error, and AbortError", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock
+      .mockResolvedValueOnce(snapshot())
+      .mockRejectedValueOnce(Object.assign(new Error("down"), { status: 503 }))
+      .mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
+    try {
+      await reconcileAccountAttention(owner.registry)
+      await expect(reconcileAccountAttention(owner.registry)).rejects.toThrow("down")
+      await expect(reconcileAccountAttention(owner.registry)).rejects.toMatchObject({ name: "AbortError" })
+
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "attention.sync", "inbox", "ok", ""],
+        ["operation", "attention.sync", "inbox", "error", "http_503"],
+        ["operation", "attention.sync", "inbox", "cancelled", "aborted"],
+      ])
+    } finally {
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+      analytics.restore()
+    }
+  })
 })

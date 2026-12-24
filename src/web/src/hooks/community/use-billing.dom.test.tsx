@@ -496,4 +496,34 @@ describe("billing queries and redirects", () => {
       view.unmount()
     }
   })
+
+  it("measures billing.portal for manage and change_plan surfaces including errors", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    const view = setup()
+    await waitFor(() => expect(view.result.current.data).toEqual(free))
+    const originalWindow = window
+    const assign = vi.fn()
+    vi.stubGlobal("window", new Proxy(originalWindow, { get: (target, key) => key === "location" ? { assign } : Reflect.get(target, key, target) }))
+    try {
+      mocks.api.mockImplementation((url: string) =>
+        url.endsWith("/portal") ? Promise.reject(Object.assign(new Error("portal down"), { status: 502 })) : Promise.resolve(free),
+      )
+      await act(async () => { await view.result.current.portal("price_studio") })
+
+      mocks.api.mockImplementation((url: string) =>
+        Promise.resolve(url.endsWith("/portal") ? { url: "https://billing.stripe.com/p/ok" } : free),
+      )
+      await act(async () => { await view.result.current.portal() })
+
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "billing.portal", "change_plan", "error", "http_502"],
+        ["operation", "billing.portal", "manage", "ok", ""],
+      ])
+    } finally {
+      vi.stubGlobal("window", originalWindow)
+      analytics.restore()
+      view.unmount()
+    }
+  })
 })

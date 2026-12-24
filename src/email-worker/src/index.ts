@@ -1,3 +1,4 @@
+import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
 import {
   guardInternalWorkerHttpRequest,
   isJsonContentType,
@@ -52,13 +53,41 @@ export default {
     if (body.html !== undefined && typeof body.html !== "string") {
       return Response.json({ error: "html must be a string" }, { status: 400 })
     }
-    await env.SEND_EMAIL.send({
-      from: toAlookAddress("no-reply"),
-      to,
-      subject,
-      html: body.html ?? "",
-    })
-    return Response.json({ ok: true })
+    const startedAt = Date.now()
+    try {
+      await env.SEND_EMAIL.send({
+        from: toAlookAddress("no-reply"),
+        to,
+        subject,
+        html: body.html ?? "",
+      })
+      recordWorkerAnalyticsEvent(
+        env.ANALYTICS,
+        {
+          kind: "operation",
+          name: "email.send_otp",
+          surface: "otp",
+          outcome: "ok",
+          durationMs: Date.now() - startedAt,
+        },
+        { clientType: "api", platform: "server" },
+      )
+      return Response.json({ ok: true })
+    } catch (error) {
+      recordWorkerAnalyticsEvent(
+        env.ANALYTICS,
+        {
+          kind: "operation",
+          name: "email.send_otp",
+          surface: "otp",
+          outcome: "error",
+          errorCode: "provider_error",
+          durationMs: Date.now() - startedAt,
+        },
+        { clientType: "api", platform: "server" },
+      )
+      throw error
+    }
   },
 
   email(message: ForwardableEmailMessage): void {

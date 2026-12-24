@@ -3065,4 +3065,122 @@ describe("useUserWs", () => {
       resetClientErrorTelemetryForTests()
     }
   })
+
+  it("emits ws.connect telemetry for initial, reconnect, token/connect errors & timeouts, and tears down cleanly without spurious errors", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const mod = await import("./use-user-ws")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+    const wsEvents = () => trackSpy.mock.calls
+      .map((c) => c[0])
+      .filter((e) => e.name === "ws.connect")
+      .map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode ?? ""])
+
+    try {
+      // 1. Initial connect ok -> disconnect -> reconnect ok
+      setupTokenFetch()
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      const ws1 = MockWebSocket.instances[0]!
+      ws1.authenticate()
+      expect(wsEvents()).toEqual([
+        ["operation", "ws.connect", "initial", "ok", ""],
+      ])
+      ws1.simulateClose(1006)
+      await vi.advanceTimersByTimeAsync(1_500)
+      await flushPromises()
+      const ws2 = MockWebSocket.instances[1]!
+      ws2.authenticate()
+      expect(wsEvents()).toEqual([
+        ["operation", "ws.connect", "initial", "ok", ""],
+        ["operation", "ws.connect", "reconnect", "ok", ""],
+      ])
+
+      // 2. Clean teardown on visibility hidden / offline / unmount emits ZERO extra errors
+      ws2.simulateClose(1006)
+      await vi.advanceTimersByTimeAsync(1_500)
+      await flushPromises()
+      expect(MockWebSocket.instances).toHaveLength(3)
+      setVisibility("hidden")
+      MockWebSocket.instances[2]!.simulateClose(1006)
+      setVisibility("visible")
+      await flushPromises()
+      goOffline()
+      goOnline()
+      effectCleanup?.()
+      effectCleanup = null
+      expect(wsEvents()).toHaveLength(2)
+
+      // 3. Token HTTP 503 error
+      trackSpy.mockClear()
+      resetMockState()
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "http_503"]])
+      effectCleanup?.(); effectCleanup = null
+
+      // 4. Token fetch network throw
+      trackSpy.mockClear()
+      resetMockState()
+      mockFetch.mockRejectedValueOnce(new Error("dns fail"))
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "token_fetch_failed"]])
+      effectCleanup?.(); effectCleanup = null
+
+      // 5. Token timeout
+      trackSpy.mockClear()
+      resetMockState()
+      mockFetch.mockImplementationOnce(() => new Promise(() => {}))
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "timeout", "token_timeout"]])
+      effectCleanup?.(); effectCleanup = null
+
+      // 6. Token viewer mismatch
+      trackSpy.mockClear()
+      resetMockState()
+      mockFetch.mockResolvedValueOnce(tokenResponse("wrong-user", "tok-x"))
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "viewer_mismatch"]])
+      effectCleanup?.(); effectCleanup = null
+
+      // 7. Connect timeout + pre-auth close + contract mismatch + WebSocket creation throw
+      trackSpy.mockClear()
+      resetMockState()
+      setupTokenFetch()
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "timeout", "connect_timeout"]])
+      effectCleanup?.(); effectCleanup = null
+
+      trackSpy.mockClear()
+      resetMockState()
+      setupTokenFetch()
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      MockWebSocket.instances[0]!.simulateClose(1006)
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "ws_close_1006"]])
+      effectCleanup?.(); effectCleanup = null
+
+      trackSpy.mockClear()
+      resetMockState()
+      setupTokenFetch()
+      await mountHook(vi.fn(), { viewerUserId: "user-1" })
+      MockWebSocket.instances[0]!.simulateOpen()
+      MockWebSocket.instances[0]!.simulateMessage({ type: "auth.error", communityContract: BUSINESS_SCHEMA_VERSION + 1 })
+      expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "contract_mismatch"]])
+      effectCleanup?.(); effectCleanup = null
+
+      trackSpy.mockClear()
+      resetMockState()
+      setupTokenFetch()
+      vi.stubGlobal("WebSocket", class { constructor() { throw new Error("ws blocked") } })
+      try {
+        await mountHook(vi.fn(), { viewerUserId: "user-1" })
+        expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "ws_create_failed"]])
+      } finally {
+        vi.stubGlobal("WebSocket", MockWebSocket)
+        effectCleanup?.(); effectCleanup = null
+      }
+    } finally {
+      trackSpy.mockRestore()
+    }
+  })
 })

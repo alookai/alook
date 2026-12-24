@@ -4,7 +4,65 @@ import {
   type CommunityBrowserEventFailureReason,
 } from "@alook/shared"
 import { reportClientError } from "@alook/shared/client-errors/collector"
+import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { authClient } from "@/lib/auth-client"
+
+export const WS_RECONNECT_INIT = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_DELAY_MS) || 1000
+export const WS_RECONNECT_MAX = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_MAX_DELAY_MS) || 30_000
+export const WS_TOKEN_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_TOKEN_TIMEOUT_MS) || 10_000
+
+export type PendingConnectionValidation = {
+  ws: WebSocket
+  generation: number
+  nonce: string
+  timeout: ReturnType<typeof setTimeout>
+}
+
+export type PendingTokenAttempt = {
+  controller: AbortController
+  generation: number
+}
+
+export type CredentialRetry = {
+  rejectedSessionId: string | null
+  refreshUsed: boolean
+  stopped: boolean
+  refetchUsed: boolean
+}
+
+export function createWsConnectTelemetry() {
+  let attempt: { generation: number; startedAt: number; surface: "initial" | "reconnect" } | null = null
+  const clear = () => { attempt = null }
+  const start = (generation: number, reconnect: boolean) => {
+    attempt = { generation, startedAt: analyticsNowMs(), surface: reconnect ? "reconnect" : "initial" }
+  }
+  const finish = (generation: number, outcome: "ok" | "error" | "timeout", errorCode?: string) => {
+    if (!attempt || attempt.generation !== generation) return
+    const current = attempt
+    attempt = null
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ws.connect",
+      surface: current.surface,
+      outcome,
+      ...(errorCode ? { errorCode } : {}),
+      durationMs: Math.max(0, analyticsNowMs() - current.startedAt),
+    })
+  }
+  const onPreAuthClose = (
+    generation: number,
+    suppressed: boolean,
+    protocolRejection: unknown,
+    code: unknown,
+  ) => {
+    if (suppressed) { clear(); return }
+    const closeCode = protocolRejection
+      ? "contract_mismatch"
+      : Number.isInteger(code) ? `ws_close_${code}` : "ws_closed"
+    finish(generation, "error", closeCode)
+  }
+  return { start, finish, clear, onPreAuthClose }
+}
 
 export function currentSdkWsSession(viewerUserId: string | null | undefined) {
   if (!viewerUserId) return

@@ -70,12 +70,21 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       return rateLimitExceededResponse(rate.retryAfterSec, "Too many pairing requests")
     }
     const db = getPrimaryDb(c.env.DB)
+    const startedAt = Date.now()
     try {
       const token = await queries.communityMachine.createPairingToken(db, human.userId)
+      recordAnalyticsEvent(c.env, {
+        kind: "operation",
+        name: "machine.enroll",
+        actorId: human.userId,
+        surface: "pair",
+        outcome: "ok",
+        durationMs: Date.now() - startedAt,
+      })
       return c.json(buildMachinePairPayload(token, c.env), 200)
     } catch (error) {
       if (error instanceof queries.productPlan.MachineLimitReachedError) {
-        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: error.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached" })
+        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: error.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached", durationMs: Date.now() - startedAt })
         return c.json(
           { error: "MACHINE_LIMIT_REACHED", machineCapacity: error.capacity },
           409,

@@ -957,7 +957,7 @@ describe("pages & public-pages routes", () => {
     expect(q.communityPage.setPagePublicShareToken).toHaveBeenLastCalledWith(expect.anything(), "page_1", "owner_1", prevToken)
   })
 
-  it("emits anonymous aggregate feature.use (empty actorId) on bot POST /api/community/pages", async () => {
+  it("emits page.upload operation event with ownerUserId on bot POST /api/community/pages (ok and error branches)", async () => {
     const writeDataPoint = vi.fn()
     mockResolveBotActor.mockResolvedValueOnce({
       kind: "bot",
@@ -983,7 +983,32 @@ describe("pages & public-pages routes", () => {
     )
     expect(res.status).toBe(201)
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: ["feature", "feature.use", "", "api", "server", expect.any(String), "page", "page_upload", "", "", ""],
+      blobs: ["operation", "page.upload", "owner_opted_out", "api", "server", expect.any(String), "page", "page_upload", "ok", "", ""],
+    }))
+
+    writeDataPoint.mockClear()
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_opted_out", machineId: "m1", isActive: true },
+    })
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
+    const errRes = await app.request(
+      "https://alook.ai/api/community/pages",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_missing" }),
+      },
+      { ...env, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv,
+    )
+    expect(errRes.status).toBe(403)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: ["operation", "page.upload", "owner_opted_out", "api", "server", expect.any(String), "page", "page_upload", "error", "attachment_forward_forbidden", ""],
     }))
   })
 

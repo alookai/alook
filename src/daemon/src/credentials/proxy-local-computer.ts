@@ -35,6 +35,7 @@ import {
   materializeRemoteScreenshotsAsync,
 } from "./computer-host-ops.js";
 import type { InternalRegistration } from "./credential-broker.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
 import type { RemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
@@ -304,10 +305,18 @@ function extractCaptureDisplaySaveTo(
 
 export async function executeComputerPayload(
   parsed: unknown,
-  opts: { actorKey: string; allowMutations: boolean; controller: ComputerProxyController },
+  opts: { actorKey: string; allowMutations: boolean; controller: ComputerProxyController; onOpTelemetry?: (event: DaemonOpEvent) => void },
 ): Promise<ComputerHttpResult> {
+  const startedAt = Date.now();
   const validated = await validateComputerPayload(parsed, opts.allowMutations);
   if (!validated.ok) return validated.result;
+  const opLabel = validated.isBatch ? "batch" : validated.step.op;
+  const finish = (result: ComputerHttpResult): ComputerHttpResult => {
+    const code = result.status >= 400 && typeof result.body.code === "string" ? result.body.code : undefined;
+    const isTimeout = code === "action_timeout" || code === "wait_timeout" || result.status === 408;
+    try { opts.onOpTelemetry?.({ kind: "operation", name: "daemon.computer_exec", surface: opLabel, target: "local_proxy", outcome: result.status < 400 ? "ok" : isTimeout ? "timeout" : "error", ...(code ? { errorCode: code } : {}), durationMs: Math.max(0, Date.now() - startedAt) }); } catch {}
+    return result;
+  };
 
   try {
     if (!validated.isBatch) {
@@ -320,13 +329,13 @@ export async function executeComputerPayload(
         ? await executeHostComputerOp(step.op, step.params)
         : await opts.controller.execute(opts.actorKey, step);
       await finalizeLocalScreenshot(result, saveTo);
-      return { status: 200, body: { success: result } };
+      return finish({ status: 200, body: { success: result } });
     }
 
     const { steps } = validated;
     if (!steps.some((s) => isHostComputerOp(s.op))) {
       const batch = await opts.controller.executeBatch(opts.actorKey, steps);
-      return batch.ok ? { status: 200, body: { success: batch } } : batchFailureResult(batch);
+      return finish(batch.ok ? { status: 200, body: { success: batch } } : batchFailureResult(batch));
     }
 
     const completedSteps: Array<Record<string, unknown>> = [];
@@ -345,7 +354,7 @@ export async function executeComputerPayload(
           ...(typeof mapped.body.hint === "string" ? { hint: mapped.body.hint } : {}),
         };
         completedSteps.push({ index: i, op: step.op, ok: false, error: stepError });
-        return {
+        return finish({
           status: mapped.status,
           body: {
             error: stepError.message,
@@ -353,12 +362,12 @@ export async function executeComputerPayload(
             ...(stepError.hint ? { hint: stepError.hint } : {}),
             details: { stoppedAt: i, completed: i, total: steps.length, steps: completedSteps },
           },
-        };
+        });
       }
     }
-    return { status: 200, body: { success: { ok: true, completed: steps.length, total: steps.length, steps: completedSteps } } };
+    return finish({ status: 200, body: { success: { ok: true, completed: steps.length, total: steps.length, steps: completedSteps } } });
   } catch (error) {
-    return errorToHttpResult(error);
+    return finish(errorToHttpResult(error));
   }
 }
 
@@ -528,6 +537,7 @@ export async function handleLocalComputerRoute(
     piiProxy?: PiiProxy;
     serverBaseUrl?: string;
     fetchBlob?: typeof fetch;
+    onOpTelemetry?: (event: DaemonOpEvent) => void;
   },
 ): Promise<void> {
   const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
@@ -667,7 +677,7 @@ export async function handleLocalComputerRoute(
     : reg.workThread
       ? `work:${reg.workThread.channelId}`
       : (reg.agentId || "default");
-  const result = await executeComputerPayload(parsed, { actorKey, allowMutations, controller });
+  const result = await executeComputerPayload(parsed, { actorKey, allowMutations, controller, onOpTelemetry: deps?.onOpTelemetry });
   if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
 }
 

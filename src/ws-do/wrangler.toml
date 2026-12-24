@@ -36,6 +36,10 @@ binding = "DB"
 database_id = "1593b87c-d8a8-4cdf-b6c0-c80d94442654"
 database_name = "alook-app"
 
+[[analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "alook_analytics"
+
 [[durable_objects.bindings]]
 name = "WS_DO"
 class_name = "WebSocketDurableObject"
@@ -75,6 +79,10 @@ binding = "CF_VERSION_METADATA"
 binding = "DB"
 database_id = "e0740361-1859-494d-8b21-9e0279e549c2"
 database_name = "alook-app-staging"
+
+[[env.staging.analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "alook_analytics_staging"
 
 [[env.staging.durable_objects.bindings]]
 name = "WS_DO"

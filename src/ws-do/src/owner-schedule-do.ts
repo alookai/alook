@@ -10,6 +10,7 @@ import {
 } from "@alook/shared/bot-private-inbox-dispatch"
 import { createInternalBrowserBroadcastRequest } from "./internal-user-broadcast"
 import { settleWithConcurrency } from "./settle-in-batches"
+import { recordWsDoAnalyticsEvent } from "./ws-durable/analytics"
 
 const log = createLogger({ service: "owner-schedule-do" })
 
@@ -233,7 +234,17 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     }
     await settleWithConcurrency([...runsByBot.values()], async (queue) => {
       for (const item of queue) {
-        await this.dispatchPendingRun(item, ownerUserId, doNamesCache, dispatchCache)
+        const outcome = await this.dispatchPendingRun(item, ownerUserId, doNamesCache, dispatchCache)
+        recordWsDoAnalyticsEvent(this.env, {
+          kind: "operation",
+          name: "schedule.alarm_fire",
+          actorId: ownerUserId,
+          surface: "schedule",
+          target: outcome,
+          outcome: outcome === "dispatched" ? "ok" : outcome === "skipped" ? "cancelled" : "error",
+          ...(outcome !== "dispatched" && outcome !== "skipped" ? { errorCode: outcome } : {}),
+          durationMs: Math.max(0, nowMs - item.run.scheduledAtMs),
+        })
       }
     }, 6)
   }

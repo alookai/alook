@@ -8,7 +8,7 @@ import { fireEvent, render } from "@/test/react-dom-harness"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { BillingContent, BillingSheet } from "./billing-sheet"
 import { CapacityUpgradeStrip } from "./plan-upgrade-prompts"
-import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 
 const analytics = vi.hoisted(() => ({ cta: vi.fn() }))
 vi.mock("@/lib/analytics", async (importOriginal) => {
@@ -328,28 +328,51 @@ it("binds a billing CTA to the community owner that handled the click", async ()
 })
 
 it("emits paywall.hit and paywall.upgrade_click for bot limit dialog and respects Privacy opt-out", async () => {
-  resetAnalyticsFoundationForTests()
-  document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+  const analytics = captureAnalyticsBeaconEvents()
+  try {
+    const ui = render(<BillingSheet open onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" onViewPlan={vi.fn()} />)
+    fireEvent.click(ui.getByRole("button", { name: "Upgrade plan" }))
+    expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.target])).toEqual([
+      ["interaction", "paywall.hit", "bot_limit", "limit_dialog"],
+      ["interaction", "paywall.upgrade_click", "bot_limit", "view_plan"],
+    ])
 
-  const ui = render(<BillingSheet open onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" onViewPlan={vi.fn()} />)
-  fireEvent.click(ui.getByRole("button", { name: "Upgrade plan" }))
-  flushAnalyticsEvents()
-  const batch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-  expect(batch.events.map((e) => [e.kind, e.name, e.surface, e.target])).toEqual([
-    ["interaction", "paywall.hit", "bot_limit", "limit_dialog"],
-    ["interaction", "paywall.upgrade_click", "bot_limit", "view_plan"],
-  ])
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    ui.rerender(<BillingSheet open={false} onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" onViewPlan={vi.fn()} />)
+    ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" onViewPlan={vi.fn()} />)
+    fireEvent.click(ui.getByRole("button", { name: "Upgrade plan" }))
+    expect(await analytics.flushAndRead()).toEqual([])
+  } finally {
+    analytics.restore()
+  }
+})
 
-  document.cookie = "alook_analytics_consent=v1.denied; Path=/"
-  ui.rerender(<BillingSheet open={false} onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" onViewPlan={vi.fn()} />)
-  ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" onViewPlan={vi.fn()} />)
-  fireEvent.click(ui.getByRole("button", { name: "Upgrade plan" }))
-  flushAnalyticsEvents()
-  expect(sendBeacon).toHaveBeenCalledTimes(1)
-  document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-  resetAnalyticsFoundationForTests()
+it("emits paywall.upgrade_click for CapacityUpgradeStrip and respects Privacy opt-out", async () => {
+  const analytics = captureAnalyticsBeaconEvents()
+  try {
+    const onUpgrade = vi.fn()
+    const summary = { limit: 3, ownedCount: 3, isFounder: false, plan: { id: "free", displayName: "Free" } }
+    const ui = render(
+      <>
+        <CapacityUpgradeStrip kind="bot" summary={summary} onUpgrade={onUpgrade} testId="bot-strip" />
+        <CapacityUpgradeStrip kind="machine" summary={{ ...summary, limit: 1, ownedCount: 1 }} onUpgrade={onUpgrade} testId="machine-strip" />
+      </>,
+    )
+    const buttons = ui.getAllByRole("button", { name: "Upgrade plan" })
+    fireEvent.click(buttons[0]!)
+    fireEvent.click(buttons[1]!)
+    expect(onUpgrade).toHaveBeenCalledTimes(2)
+    expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.target])).toEqual([
+      ["interaction", "paywall.upgrade_click", "bot_limit", "capacity_strip"],
+      ["interaction", "paywall.upgrade_click", "machine_limit", "capacity_strip"],
+    ])
+
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    fireEvent.click(buttons[0]!)
+    expect(await analytics.flushAndRead()).toEqual([])
+  } finally {
+    analytics.restore()
+  }
 })
 
 it("opens the /contact link via Tauri opener instead of raw target=_blank in native clients", async () => {

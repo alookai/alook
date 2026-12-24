@@ -140,7 +140,14 @@ export function useShellRailController({
     [breakpoint],
   )
   const onThreads = useCallback(() => {
-    viewOwner.get().navigation.push(threadsDestination())
+    const nav = viewOwner.get().navigation, dest = threadsDestination()
+    const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
+    const plan = resolveCommunityModulePlan(dest)
+    const matchId = plan.main.kind === "work-thread" ? plan.main.channelId : undefined
+    if (matchId && matchId !== "new" && (!active || active.split("?")[0] !== dest.split("?")[0])) {
+      startAnalyticsTimer("nav", "channel.switch", { surface: "workbench", matchId })
+    }
+    nav.push(dest)
   }, [threadsDestination, viewOwner])
   const onOpenMachines = useCallback(() => {
     viewOwner.get().navigation.push("/c/me/machines")

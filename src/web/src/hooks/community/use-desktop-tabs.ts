@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
 import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
@@ -191,6 +192,12 @@ export function useDesktopTabs({
     const seq = explicitSeq ?? (queued?.routeKey === tab.routeKey ? queued.seq : undefined)
     prepareRestore(tab, seq)
     const href = seq == null ? tab.lastHref : withSeqParam(tab.lastHref, seq)
+    const target = normalizeTabRouteKey(href)
+    const matchId = target?.entity.type === "server-channel" ? target.entity.channelId
+      : target?.entity.type === "dm" ? target.entity.dmId
+      : target?.entity.type === "work-thread" && target.entity.channelId !== "new" ? target.entity.channelId
+      : undefined
+    if (matchId) startAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab", matchId })
     lastSynced.current = { href, tabId: tab.id }
     onNavigate(href, tab.id === DESKTOP_HOME_ID ? null : { accountId, tabId: tab.id })
   }, [accountId, activeOwner, onNavigate, prepareRestore])

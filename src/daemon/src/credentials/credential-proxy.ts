@@ -129,6 +129,7 @@ export async function startCredentialProxy(
     e2eeKey: localServices?.e2eeKey,
     peerKeyPinStore: localServices?.peerKeyPinStore,
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
+    ...(options.onOpTelemetry ? { onOpTelemetry: options.onOpTelemetry } : {}),
   });
   const wakeIngress = localServices?.wakeIngress;
   const recordLocalWakeError = localServices?.recordLocalWakeError;
@@ -207,6 +208,7 @@ export async function startCredentialProxy(
           piiAlertCooldowns,
           piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
           sendOwnerApprovalCard: options.sendOwnerApprovalCard,
+          onOpTelemetry: options.onOpTelemetry,
           emitProxyRequestObservation,
         });
         return;

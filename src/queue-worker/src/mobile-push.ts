@@ -3,6 +3,7 @@ import {
   MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
   type MobilePushQueueTaskV1,
 } from "@alook/shared"
+import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
 import {
@@ -285,6 +286,23 @@ export async function processMobilePush(
           durationMs: Date.now() - startedAt,
         })
       }
+      const durationMs = Date.now() - startedAt
+      recordWorkerAnalyticsEvent(
+        env.ANALYTICS,
+        {
+          kind: "operation",
+          name: "push.deliver",
+          actorId: task.userId,
+          surface: provider,
+          target: device.platform,
+          outcome: providerResult.outcome === "sent" ? "ok" : "error",
+          ...(providerResult.outcome !== "sent"
+            ? { errorCode: providerResult.outcome.replace(/-/g, "_") }
+            : {}),
+          durationMs,
+        },
+        { clientType: "api", platform: "server" },
+      )
       log.info("mobile_push_device_complete", {
         kind: task.kind,
         messageId: task.messageId,
@@ -292,16 +310,31 @@ export async function processMobilePush(
         deviceId: device.id,
         platform: device.platform,
         outcome: providerResult.outcome,
-        durationMs: Date.now() - startedAt,
+        durationMs,
       })
       return providerResult.outcome
     } catch (error) {
+      const durationMs = Date.now() - startedAt
       const diagnostic = getPushProviderDiagnostic(error, provider, stage)
+      recordWorkerAnalyticsEvent(
+        env.ANALYTICS,
+        {
+          kind: "operation",
+          name: "push.deliver",
+          actorId: task.userId,
+          surface: provider,
+          target: device.platform,
+          outcome: "error",
+          errorCode: diagnostic.stage,
+          durationMs,
+        },
+        { clientType: "api", platform: "server" },
+      )
       log.warn("mobile_push_device_failed", {
         messageId: task.messageId,
         deviceId: device.id,
         ...diagnostic,
-        durationMs: Date.now() - startedAt,
+        durationMs,
       })
       throw error
     }

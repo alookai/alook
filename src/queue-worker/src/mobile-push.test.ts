@@ -819,4 +819,22 @@ describe("desktop-active mobile push deferral and suppression", () => {
       ids: ["u-active-desk", "u-inactive-desk"],
     })
   })
+
+  it("records push.deliver WAE events for APNs sent, invalid-token, and provider error", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const deps = dependencies()
+
+    await processMobilePush({} as never, analyticsEnv, task, deps)
+    deps.sendApns.mockResolvedValueOnce({ outcome: "invalid-token" })
+    await processMobilePush({} as never, analyticsEnv, task, deps)
+    deps.sendApns.mockRejectedValueOnce(new PushProviderError("apns", "provider_send", 503, "down"))
+    await expect(processMobilePush({} as never, analyticsEnv, task, deps)).rejects.toThrow()
+
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[2], c[0].blobs[6], c[0].blobs[7], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["push.deliver", "user-1", "apns", "ios", "ok", ""],
+      ["push.deliver", "user-1", "apns", "ios", "error", "invalid_token"],
+      ["push.deliver", "user-1", "apns", "ios", "error", "provider_send"],
+    ])
+  })
 })

@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedInstance;
 + (void)install;
 + (void)submitEventJson:(NSString *)eventJson;
++ (void)submitAnalyticsJson:(NSString *)eventJson;
 + (void)flushPendingCrashAtPath:(NSString *)filePath;
 
 @end

@@ -16,7 +16,7 @@ import {
   type QuoteChipJumpTarget,
 } from "@/lib/community/messages/message-selection-quote"
 
-import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -715,7 +715,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         original()
         handleOpenGroupDmThread(created.id)
       } catch (error) {
-        cancelAnalyticsTimer("nav", timerToken)
+        failAnalyticsTimer("nav", error, timerToken)
         toastApiError(error, "Failed to create thread", original)
       }
     })()

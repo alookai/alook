@@ -1,5 +1,6 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, DESKTOP_ACTIVE_TTL_MS, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsClientActivityFrame, isUserWsClientKind, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { recordWsAuthAnalytics } from "./analytics"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import {
   type CommunityMachineConnectionState,
@@ -345,6 +346,7 @@ export function acceptUserWebSocket(
     if (ipKey) countByIp.set(ipKey, (countByIp.get(ipKey) ?? 0) + 1)
   }
   if (normalizedIpKey && (countByIp.get(normalizedIpKey) ?? 0) >= MAX_UNAUTHENTICATED_PER_IP) {
+    recordWsAuthAnalytics(context.env, "error", { errorCode: "rate_limited" })
     return new Response("Too many unauthenticated connections", {
       status: 429,
       headers: { "Retry-After": "5" },
@@ -479,11 +481,14 @@ export async function handleWebSocketMessage(
       return
     }
     if (!msg.token) {
+      recordWsAuthAnalytics(context.env, "error", { errorCode: "missing_token" })
       ws.close(1008, "Unauthorized")
       return
     }
+    const authStartedAt = Date.now()
     const identity = await validateToken(context, msg.token)
     if (!identity) {
+      recordWsAuthAnalytics(context.env, "error", { errorCode: "invalid_token", durationMs: Date.now() - authStartedAt })
       context.log.warn("websocket auth failed")
       ws.close(1008, "Unauthorized")
       return
@@ -491,6 +496,7 @@ export async function handleWebSocketMessage(
     const { userId, name, discriminator } = identity
     const targetUserId = state?.type === "user" ? state.targetUserId : undefined
     if (!targetUserId || userId !== targetUserId) {
+      recordWsAuthAnalytics(context.env, "error", { actorId: userId, errorCode: "target_mismatch", durationMs: Date.now() - authStartedAt })
       context.log.warn("user websocket target mismatch", {
         source: "auth",
         targetUserId: targetUserId ?? null,
@@ -502,12 +508,14 @@ export async function handleWebSocketMessage(
     const now = Date.now()
     const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
     if (msg.communityContract !== BUSINESS_SCHEMA_VERSION) {
+      recordWsAuthAnalytics(context.env, "error", { actorId: userId, errorCode: "contract_mismatch", durationMs: Date.now() - authStartedAt })
       ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
       ws.close(1008, "Unsupported community contract")
       return
     }
     const communityContract = BUSINESS_SCHEMA_VERSION
     const clientKind = isUserWsClientKind(msg.clientKind) ? msg.clientKind : undefined
+    recordWsAuthAnalytics(context.env, "ok", { actorId: userId, target: clientKind ?? "web", durationMs: Date.now() - authStartedAt })
     ws.serializeAttachment({
       type: "user",
       userId,

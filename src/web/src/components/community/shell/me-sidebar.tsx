@@ -25,9 +25,13 @@ export function MeSidebar({ pathname, routeCommitted }: { pathname: string; rout
   const routeIsThreads = main.kind === "work-threads" || main.kind === "work-thread"
 
   const enterWorkThread = useCallback((id: string) => {
+    const href = workThreadHref(id)
+    if (id !== "new" && pathname !== href) {
+      startAnalyticsTimer("nav", "channel.switch", { surface: "workbench", matchId: id })
+    }
     communityRuntime.ui.actions.setCurrentChannelId(null)
-    communityRuntime.ui.get().uiHandlers.navigatePath?.(workThreadHref(id))
-  }, [communityRuntime.ui])
+    communityRuntime.ui.get().uiHandlers.navigatePath?.(href)
+  }, [communityRuntime.ui, pathname])
 
   const handleDeletedActiveThread = useCallback((nextChannelId: string | null) => {
     if (nextChannelId) setLastWorkThreadId(nextChannelId)

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
 import {
   armPushActivationLock,
   isDocumentCleanForAutoUpdate,
@@ -70,6 +71,93 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
       expect(isDocumentCleanForAutoUpdate()).toBe(true)
     } finally {
       removeProbe()
+    }
+  })
+
+  it("emits push.activate telemetry for ok, navigate_failed, ack_failed, and aborted outcomes", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    try {
+      const okDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_ok", viewerUserId: "u1" }).mockResolvedValueOnce(null),
+        ack: vi.fn().mockResolvedValue(undefined),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_1",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+      })
+      await okDrain.drain()
+
+      const noAckDrain = createNotificationActivationDrain({
+        surface: "desktop",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_noack", viewerUserId: "u1" }),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_2",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+      })
+      await noAckDrain.drain()
+
+      const navFailDrain = createNotificationActivationDrain({
+        surface: "desktop",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_nav", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_3",
+        queueDismiss: vi.fn(),
+        navigate: () => { throw new Error("router offline") },
+      })
+      await navFailDrain.drain()
+
+      const ackFailDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_ack", viewerUserId: "u1" }),
+        ack: vi.fn().mockRejectedValueOnce(new Error("ipc timeout")),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_4",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+      })
+      await ackFailDrain.drain()
+
+      let abortBeforeNav = false
+      const abortPreNavDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_abort1", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_5",
+        queueDismiss: () => { abortBeforeNav = true },
+        navigate: vi.fn(),
+        shouldAbortAck: () => abortBeforeNav,
+      })
+      await abortPreNavDrain.drain()
+
+      let abortAfterPrewarm = false
+      const abortPrewarmDrain = createNotificationActivationDrain({
+        surface: "desktop",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_abort2", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_6",
+        queueDismiss: vi.fn(),
+        prewarm: () => { abortAfterPrewarm = true },
+        navigate: vi.fn(),
+        shouldAbortAck: () => abortAfterPrewarm,
+      })
+      await abortPrewarmDrain.drain()
+
+      const events = trackSpy.mock.calls.map((c) => c[0])
+      expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode ?? ""])).toEqual([
+        ["operation", "push.activate", "mobile", "ok", ""],
+        ["operation", "push.activate", "desktop", "ok", ""],
+        ["operation", "push.activate", "desktop", "error", "navigate_failed"],
+        ["operation", "push.activate", "mobile", "error", "ack_failed"],
+        ["operation", "push.activate", "mobile", "cancelled", "aborted"],
+        ["operation", "push.activate", "desktop", "cancelled", "aborted"],
+      ])
+    } finally {
+      trackSpy.mockRestore()
     }
   })
 })
