@@ -602,6 +602,8 @@ describe("daemon runner logger", () => {
 
       expect(runnerDiagnosticHarness.shutdown).toHaveBeenCalledOnce();
       expect(events).toEqual(["coordinator-shutdown", "daemon-stop"]);
+      const shutdownLogLines = fs.readFileSync(path.join(dir, "daemon.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { message?: string; fields?: { kind?: string } });
+      expect(shutdownLogLines.find((r) => r.message === "shutting down…")?.fields?.kind).toBe("stop");
     } finally {
       removeNewProcessListeners(listenersBefore);
       vi.clearAllTimers();
@@ -778,6 +780,45 @@ describe("daemon runner logger", () => {
     expect(result.daemonLogExists).toBe(false);
     expect(result.credExists).toBe(false);
     expect(result.cascadeBotExists).toBe(false);
+  });
+
+  it("closes daemonLogSource BEFORE handleAuthRejectedPostStop runs on machine_deleted (Windows daemon.log handle safety)", async () => {
+    resetDiagnosticHarness();
+    const listenersBefore = processListenerSnapshot();
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-logclose-"));
+    const machineId = "cm_logclose_1234";
+    const daemonDir = path.join(baseDir, "daemons", machineId);
+    const credPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    fs.mkdirSync(daemonDir, { recursive: true });
+    fs.writeFileSync(credPath, JSON.stringify({ credential: "cmk_PRIVATE_RUNNER_KEY", machineId }));
+    // Hold daemon.launch.lock so handleAuthRejectedPostStop emits a warn() if log sink were still open.
+    fs.writeFileSync(path.join(daemonDir, "daemon.launch.lock"), JSON.stringify({
+      pid: process.pid, machineId, startedAt: new Date().toISOString(), ownerToken: "busy_lock_tok",
+    }));
+    const daemonHarness = installDaemonHarness(daemonDir);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    let ready!: () => void;
+    const readyPromise = new Promise<void>((resolve) => { ready = resolve; });
+    try {
+      void runPreparedDaemon({
+        ...preparedDaemon(daemonDir),
+        machineId,
+        baseDir,
+        daemonDir,
+        statusFilePath: path.join(daemonDir, "status.json"),
+      }, { foreground: false, releaseOwnership: vi.fn(), onReady: ready });
+      await readyPromise;
+      const onAuthRejected = daemonHarness.state.options?.onAuthRejected as
+        ((info?: { reason?: "machine_deleted" | "auth_401_verified" }) => void) | undefined;
+      onAuthRejected!({ reason: "machine_deleted" });
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+      const logContent = fs.readFileSync(path.join(daemonDir, "daemon.log"), "utf8");
+      // Because daemonLogSource.close() ran BEFORE handleAuthRejectedPostStop, the post-stop degraded warning is NOT written to daemon.log.
+      expect(logContent).not.toContain("auth_rejected post-stop");
+    } finally {
+      removeNewProcessListeners(listenersBefore);
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
   });
 
   it("preserves daemons/<machineId> and credential on plain AUTH_REJECTED (reconnect/revocation)", async () => {

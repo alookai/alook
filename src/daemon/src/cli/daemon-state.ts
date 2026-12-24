@@ -81,6 +81,11 @@ export function isValidExternalPid(pid: unknown): pid is number {
   return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1;
 }
 
+export function resolveWindowsTaskkillExe(env: NodeJS.ProcessEnv = process.env): string {
+  const systemRoot = env.SystemRoot?.trim() || env.WINDIR?.trim() || "C:\\Windows";
+  return path.win32.join(systemRoot, "System32", "taskkill.exe");
+}
+
 export function probeRawPidLiveness(pid: number): ProcessLiveness {
   if (!isValidExternalPid(pid)) return "dead";
   try {
@@ -151,30 +156,75 @@ export function readPidFile(filePath: string): DaemonPidFile | null {
 }
 
 function secureExistingFile(filePath: string): void {
-  if (!fs.existsSync(filePath)) return;
-  const stat = fs.lstatSync(filePath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return;
+    throw err;
+  }
   if (!stat.isFile()) throw new Error("unsafe daemon ownership file type");
-  fs.chmodSync(filePath, 0o600);
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw err;
+  }
+}
+
+function unlinkIfUnchanged(filePath: string, expected: fs.Stats, expectedRawBytes: Buffer): void {
+  try {
+    const cur = fs.lstatSync(filePath);
+    if (!cur.isFile() || cur.dev !== expected.dev || cur.ino !== expected.ino || cur.mtimeMs !== expected.mtimeMs) return;
+    if (fs.readFileSync(filePath).equals(expectedRawBytes)) fs.unlinkSync(filePath);
+  } catch { /* raced or already removed */ }
+}
+
+function withNodeEvictGate(filePath: string, action: () => void): void {
+  const gatePath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.node-evict.lock`);
+  const token = crypto.randomBytes(12).toString("hex");
+  const tryWriteGate = (): boolean => {
+    try {
+      writePrivateJsonExclusive(gatePath, { pid: process.pid, machineId: "evict", startedAt: new Date().toISOString(), ownerToken: token });
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "EEXIST" || code === "EPERM" || code === "EACCES" || code === "EBUSY") return false;
+      throw err;
+    }
+  };
+  let acquired = tryWriteGate();
+  if (!acquired) {
+    try {
+      const st = fs.lstatSync(gatePath);
+      const raw = st.isFile() ? fs.readFileSync(gatePath) : null;
+      const parsed = raw ? parsePidFileContent(raw.toString("utf8")) : null;
+      const age = Date.now() - st.mtimeMs;
+      if (raw && ((parsed && probeRawPidLiveness(parsed.pid) === "dead" && age >= 15_000) || (!parsed && age >= 20_000))) {
+        unlinkIfUnchanged(gatePath, st, raw);
+        acquired = tryWriteGate();
+      }
+    } catch { /* ignore */ }
+  }
+  if (!acquired) return;
+  try { action(); } finally { removeOwnedFile(gatePath, process.pid, token); }
+}
+
+function removeRegularPidFileIf(filePath: string, predicate: (rec: DaemonPidFile) => boolean): void {
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile()) return;
+    const content = parsePidFileContent(fs.readFileSync(filePath, "utf8"));
+    if (content && predicate(content)) fs.unlinkSync(filePath);
+  } catch { /* already removed */ }
 }
 
 export function removeOwnedFile(filePath: string, pid: number, ownerToken: string): void {
-  try {
-    const content = readPidFile(filePath);
-    if (content?.pid === pid && content.ownerToken === ownerToken) {
-      fs.unlinkSync(filePath);
-    }
-  } catch {  }
+  removeRegularPidFileIf(filePath, (c) => c.pid === pid && c.ownerToken === ownerToken);
 }
 
 export function removePidFileIfMatches(filePath: string, expected: DaemonPidFile): void {
-  if (expected.ownerToken) {
-    removeOwnedFile(filePath, expected.pid, expected.ownerToken);
-    return;
-  }
-  try {
-    const current = readPidFile(filePath);
-    if (current?.pid === expected.pid && current.key === expected.key) fs.unlinkSync(filePath);
-  } catch {  }
+  if (expected.ownerToken) removeOwnedFile(filePath, expected.pid, expected.ownerToken);
+  else removeRegularPidFileIf(filePath, (c) => c.pid === expected.pid && c.key === expected.key);
 }
 
 function malformedPidHint(raw: string): number | null {
@@ -184,52 +234,34 @@ function malformedPidHint(raw: string): number | null {
   return isValidExternalPid(pid) ? pid : null;
 }
 
-function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error): void {
-  if (!fs.existsSync(filePath)) return;
-  const valid = readPidFile(filePath);
-  if (valid) {
-    const liveness = probeRawPidLiveness(valid.pid);
-    if (liveness === "alive") throw liveError(valid.pid);
-    if (liveness === "unknown") throw new Error(`cannot verify daemon lock/pidfile ownership (pid ${valid.pid} status unknown)`);
-    removePidFileIfMatches(filePath, valid);
-    return;
-  }
-
-  let raw: string;
+function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error, useEvictGate = false): void {
   let before: fs.Stats;
+  let rawBytes: Buffer;
   try {
-    before = fs.statSync(filePath);
-    if (Date.now() - before.mtimeMs < YOUNG_LOCK_GRACE_MS) {
-      throw new Error("daemon ownership lock was freshly created; refusing eviction");
-    }
-    raw = fs.readFileSync(filePath, "utf8");
-    const afterRead = fs.statSync(filePath);
-    if (
-      afterRead.dev !== before.dev ||
-      afterRead.ino !== before.ino ||
-      afterRead.size !== before.size ||
-      afterRead.mtimeMs !== before.mtimeMs
-    ) return;
+    before = fs.lstatSync(filePath);
+    if (!before.isFile()) throw new Error("unsafe daemon ownership file type");
+    rawBytes = fs.readFileSync(filePath);
+    const afterRead = fs.lstatSync(filePath);
+    if (afterRead.dev !== before.dev || afterRead.ino !== before.ino || afterRead.size !== before.size || afterRead.mtimeMs !== before.mtimeMs) return;
   } catch (error) {
-    if (error instanceof Error && error.message.includes("freshly created")) throw error;
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return;
+    if (error instanceof Error && error.message.includes("unsafe daemon ownership")) throw error;
     return;
   }
-  const pid = malformedPidHint(raw);
+  const raw = rawBytes.toString("utf8");
+  const valid = parsePidFileContent(raw);
+  const pid = valid ? valid.pid : malformedPidHint(raw);
+  if (!valid && Date.now() - before.mtimeMs < YOUNG_LOCK_GRACE_MS) {
+    throw new Error("daemon ownership lock was freshly created; refusing eviction");
+  }
   if (pid) {
     const liveness = probeRawPidLiveness(pid);
     if (liveness === "alive") throw liveError(pid);
     if (liveness === "unknown") throw new Error(`cannot verify daemon lock/pidfile ownership (pid ${pid} status unknown)`);
   }
-  try {
-    const current = fs.statSync(filePath);
-    if (
-      current.dev !== before.dev ||
-      current.ino !== before.ino ||
-      current.size !== before.size ||
-      current.mtimeMs !== before.mtimeMs
-    ) return;
-    fs.unlinkSync(filePath);
-  } catch {  }
+  const doUnlink = () => unlinkIfUnchanged(filePath, before, rawBytes);
+  if (useEvictGate) withNodeEvictGate(filePath, doUnlink);
+  else doUnlink();
 }
 
 function replacementLockPathById(baseDir: string, machineId: string): string {
@@ -383,7 +415,7 @@ export function acquireLaunchLock(
   secureExistingFile(lockPath);
   secureExistingFile(finalPath);
   clearStaleOwnership(finalPath, (pid) => new Error(`daemon '${machineId}' already running (pid ${pid})`));
-  clearStaleOwnership(lockPath, (pid) => new Error(`daemon '${machineId}' start already in progress (pid ${pid})`));
+  clearStaleOwnership(lockPath, (pid) => new Error(`daemon '${machineId}' start already in progress (pid ${pid})`), true);
   writePrivateJsonExclusive(lockPath, { pid: process.pid, machineId, startedAt: new Date().toISOString(), ownerToken });
   return lockPath;
 }

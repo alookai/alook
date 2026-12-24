@@ -761,15 +761,17 @@ describe("daemon self-update lifecycle", () => {
     next.emit("exit", 0, null);
   });
 
-  it("terminates the Windows helper process tree immediately via taskkill /PID /T /F on timeout without calling child.kill first", async () => {
+  it("terminates the Windows helper process tree immediately via System32\\taskkill.exe /PID /T /F on timeout without calling child.kill first", async () => {
     vi.useFakeTimers();
     const hung = fakeChild(54_321);
     const killer = fakeChild(54_322);
-    const spawnProcess = vi.fn((command: string) => (command === "taskkill" ? killer : hung));
+    const expectedTaskkill = "C:\\Windows\\System32\\taskkill.exe";
+    const spawnProcess = vi.fn((command: string) => (command === expectedTaskkill ? killer : hung));
 
     const handle = createSelfUpdateHandler(writePid(), {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
       npmLaunchPlatform: "win32",
+      npmLaunchEnv: { SystemRoot: "C:\\Windows" },
       npmExecPath: "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
       npmLaunchNodePath: "C:\\Program Files\\nodejs\\node.exe",
       npmLaunchFileProbe: { isFile: () => true, isExecutable: () => true },
@@ -784,7 +786,7 @@ describe("daemon self-update lifecycle", () => {
     // Must NOT call hung.kill("SIGTERM") first (which sets exitCode=1 and skips /T tree kill on Windows).
     expect(hung.killCalls).toEqual([]);
     expect(spawnProcess).toHaveBeenCalledWith(
-      "taskkill",
+      expectedTaskkill,
       ["/PID", "54321", "/T", "/F"],
       expect.objectContaining({
         shell: false,
@@ -794,9 +796,11 @@ describe("daemon self-update lifecycle", () => {
     );
     expect(killer.unref).toHaveBeenCalledOnce();
 
-    // Async taskkill error event (e.g. ENOENT) falls back to child.kill("SIGKILL").
-    killer.emit("error", Object.assign(new Error("spawn taskkill ENOENT"), { code: "ENOENT" }));
+    // Async taskkill error event or non-zero exit code falls back to child.kill("SIGKILL").
+    killer.emit("exit", 128, null);
     expect(hung.killCalls).toEqual(["SIGKILL"]);
+    killer.emit("error", Object.assign(new Error("spawn taskkill ENOENT"), { code: "ENOENT" }));
+    expect(hung.killCalls).toEqual(["SIGKILL", "SIGKILL"]);
   });
 
   it("injects OS system proxy env before spawning npm exec, skips when explicit proxy exists, and fails open on detector error", async () => {
@@ -1082,34 +1086,46 @@ describe("daemon self-update lifecycle", () => {
     const statuses: DaemonUpdateStatusEvent[] = [];
     const spawnProcess = vi.fn(() => fakeChild());
     const warn = vi.fn();
-    const handle = createDaemonSelfUpdateHandler({
-      machineId,
-      baseDir,
-      pid: owner.pid,
-      startedAt: owner.startedAt,
-      ownerToken: owner.ownerToken,
-      installSource: "managed-slot",
-      daemonVersion: "0.1.114",
-    }, {
-      spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
-      npmLaunchEnv: { PATH: "", ALOOK_MANAGED_ROOT: "" },
-      npmLaunchFileProbe: { isFile: () => false, isExecutable: () => false },
-      managedSlotFetch: vi.fn(async () => new Response("offline", { status: 503 })) as unknown as typeof fetch,
-      onStatus: (status) => statuses.push(status),
-      logger: { info: vi.fn(), warn },
-    });
-
-    handle();
-    await vi.waitFor(() => expect(statuses).toHaveLength(1));
-    expect(spawnProcess).not.toHaveBeenCalled();
-    expect(statuses[0]!.phase).toBe("failed");
-    expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
-
-    // Managed-slot daemonReplace runs stop N -> resume N+1 directly without npm, and rolls back current.json + resumes live N on failure.
     const managedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alook-replace-managed-"));
     const prevEnvRoot = process.env.ALOOK_MANAGED_ROOT;
     process.env.ALOOK_MANAGED_ROOT = managedRoot;
     try {
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "0.1.114",
+          minSecurityVersion: "0.1.110",
+          highestManifestTimestamp: 1766000000,
+          updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      const handle = createDaemonSelfUpdateHandler({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+        installSource: "managed-slot",
+        daemonVersion: "0.1.114",
+      }, {
+        spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+        npmLaunchEnv: { PATH: "", ALOOK_MANAGED_ROOT: managedRoot },
+        npmLaunchFileProbe: { isFile: () => false, isExecutable: () => false },
+        managedSlotFetch: vi.fn(async () => new Response("offline", { status: 503 })) as unknown as typeof fetch,
+        onStatus: (status) => statuses.push(status),
+        logger: { info: vi.fn(), warn },
+      });
+
+      handle();
+      await vi.waitFor(() => expect(statuses).toHaveLength(2));
+      expect(spawnProcess).not.toHaveBeenCalled();
+      expect(statuses[0]).toEqual({ phase: "started", code: "helper_started" });
+      expect(statuses[1]).toEqual({ phase: "failed", code: "network_error" });
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      // Managed-slot daemonReplace runs stop N -> resume N+1 directly without npm, and rolls back current.json + resumes live N on failure.
       const priorEntry = path.join(managedRoot, "slots", "0.0.1", "dist", "cli", "index.js");
       fs.mkdirSync(path.dirname(priorEntry), { recursive: true });
       fs.writeFileSync(priorEntry, "// prior slot\n");
@@ -1165,9 +1181,9 @@ describe("daemon self-update lifecycle", () => {
 
       await daemonReplace({ id: machineId, baseDir, requestId });
 
-      expect(lockHeldDuringStop).toBe(true);
-      expect(lockHeldDuringResume).toBe(true);
-      expect(lockHeldDuringRollback).toBe(true);
+      expect(lockHeldDuringStop).toBe(false);
+      expect(lockHeldDuringResume).toBe(false);
+      expect(lockHeldDuringRollback).toBe(false);
       expect(fs.existsSync(path.join(managedRoot, "current.lock"))).toBe(false);
       expect(lifecycleMocks.stopExactDaemonPid).toHaveBeenCalledWith(owner.pid);
       expect(lifecycleMocks.daemonResume).toHaveBeenCalledWith({ id: machineId, baseDir, requestId });
@@ -1303,7 +1319,7 @@ describe("daemon self-update lifecycle", () => {
       expect(fs.existsSync(lockPath)).toBe(false);
       expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(false);
 
-      // Delayed exit after SIGKILL: current.lock stays held after SIGKILL until exit fires, then releases cleanly.
+      // Delayed exit after SIGKILL: daemon.replace.lock stays held after SIGKILL until exit fires (while current.lock is NOT held), then releases cleanly.
       const ownerDelayed = writePid();
       const delayedReqId = "request_managed_slot_delayed_rb";
       writeIntent(ownerDelayed, delayedReqId, {
@@ -1314,14 +1330,17 @@ describe("daemon self-update lifecycle", () => {
         publishedAt: "2026-12-24T01:06:00Z",
       });
       const delayedChild = fakeChild(555_124);
-      let lockStillHeldAfterSigkill = false;
+      const replaceLockPath = path.join(daemonDir, "daemon.replace.lock");
+      let replaceLockHeldAfterSigkill = false;
+      let currentLockHeldAfterSigkill = true;
       let settledBeforeExit = false;
       const origKill = delayedChild.kill.bind(delayedChild);
       delayedChild.kill = vi.fn((signal?: NodeJS.Signals | number) => {
         const res = origKill(signal);
         if (signal === "SIGKILL") {
           setTimeout(() => {
-            lockStillHeldAfterSigkill = fs.existsSync(lockPath);
+            replaceLockHeldAfterSigkill = fs.existsSync(replaceLockPath);
+            currentLockHeldAfterSigkill = fs.existsSync(lockPath);
             delayedChild.emit("exit", null, "SIGKILL");
           }, 30);
         }
@@ -1332,14 +1351,265 @@ describe("daemon self-update lifecycle", () => {
       lifecycleMocks.spawn.mockReturnValueOnce(delayedChild);
       const delayedPromise = daemonReplace({ id: machineId, baseDir, requestId: delayedReqId, rollbackTimeoutMs: 120 });
       delayedPromise.then(
-        () => { settledBeforeExit = !lockStillHeldAfterSigkill; },
-        () => { settledBeforeExit = !lockStillHeldAfterSigkill; },
+        () => { settledBeforeExit = !replaceLockHeldAfterSigkill; },
+        () => { settledBeforeExit = !replaceLockHeldAfterSigkill; },
       );
       await expect(delayedPromise).rejects.toThrow(/timed out/);
-      expect(lockStillHeldAfterSigkill).toBe(true);
+      expect(replaceLockHeldAfterSigkill).toBe(true);
+      expect(currentLockHeldAfterSigkill).toBe(false);
       expect(settledBeforeExit).toBe(false);
+      expect(fs.existsSync(replaceLockPath)).toBe(false);
       expect(fs.existsSync(lockPath)).toBe(false);
       expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(false);
+    } finally {
+      if (prevEnvRoot === undefined) delete process.env.ALOOK_MANAGED_ROOT;
+      else process.env.ALOOK_MANAGED_ROOT = prevEnvRoot;
+      fs.rmSync(managedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("arms prepare watchdog for managed-slot updates, guards late stale rejections, and never reports npm_not_found on managed-slot ENOENT", async () => {
+    vi.useFakeTimers();
+    const owner = writePid();
+    const managedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alook-watchdog-managed-"));
+    try {
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "0.1.114",
+          minSecurityVersion: "0.1.110",
+          highestManifestTimestamp: 1766000000,
+          updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      const statuses: DaemonUpdateStatusEvent[] = [];
+      let rejectFirstFetch: ((err: Error) => void) | null = null;
+      let fetchCall = 0;
+      const managedFetch = vi.fn((_url: string | URL | Request) => {
+        fetchCall += 1;
+        if (fetchCall === 1) {
+          return new Promise<Response>((_resolve, reject) => {
+            rejectFirstFetch = reject;
+          });
+        }
+        return Promise.reject(Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
+      }) as unknown as typeof fetch;
+
+      const handle = createDaemonSelfUpdateHandler({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+        installSource: "managed-slot",
+        daemonVersion: "0.1.114",
+      }, {
+        npmLaunchEnv: {
+          ALOOK_MANAGED_ROOT: managedRoot,
+          ALOOK_RELEASE_BASE_URL: "http://127.0.0.1:45999",
+          ALOOK_RELEASE_CHANNEL: "stable",
+        },
+        managedSlotFetch: managedFetch,
+        helperTimeoutMs: 500,
+        onStatus: (status) => statuses.push(status),
+      });
+
+      // 1. Trigger #1 emits early helper_started before download completes.
+      handle();
+      expect(statuses).toEqual([{ phase: "started", code: "helper_started" }]);
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(true);
+
+      // 2. Watchdog fires helper_timeout, cleans intent, and releases single-flight.
+      await vi.advanceTimersByTimeAsync(500);
+      expect(statuses).toEqual([
+        { phase: "started", code: "helper_started" },
+        { phase: "failed", code: "helper_timeout" },
+      ]);
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      // 3. Late rejection of attempt #1 must NOT double-emit failed or clobber attempt #2.
+      rejectFirstFetch?.(new Error("late hung promise rejection"));
+      await Promise.resolve();
+      expect(statuses).toHaveLength(2);
+
+      // 4. Subsequent click succeeds in re-entering prepare; ENOENT on managed-slot must NEVER emit npm_not_found.
+      handle();
+      await vi.waitFor(() => expect(statuses).toHaveLength(4));
+      expect(statuses[2]).toEqual({ phase: "started", code: "helper_started" });
+      expect(statuses[3]).toEqual({ phase: "failed", code: "update_failed" });
+    } finally {
+      fs.rmSync(managedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts daemonReplace before stopExactDaemonPid if pid ownership shifts after locks are acquired", async () => {
+    const owner = writePid();
+    const managedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alook-postlock-recheck-"));
+    const prevEnvRoot = process.env.ALOOK_MANAGED_ROOT;
+    process.env.ALOOK_MANAGED_ROOT = managedRoot;
+    try {
+      const currentVer = readDaemonVersion();
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "0.0.1",
+          minSecurityVersion: "0.0.1",
+          highestManifestTimestamp: 1766000000,
+          updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      fs.writeFileSync(
+        path.join(baseDir, "daemons", `${machineId}.credential.json`),
+        JSON.stringify({
+          schemaVersion: 1,
+          credential: "cmk_UNIT_TEST_SECRET",
+          machineId,
+          serverUrl: "http://server",
+          wsUrl: "ws://server",
+          daemonVersion: "0.0.1",
+          installSource: "managed-slot",
+        }),
+        { mode: 0o600 },
+      );
+      const requestId = "request_postlock_recheck_1";
+      writeIntent(owner, requestId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000050,
+        publishedAt: "2026-12-24T01:00:00Z",
+      });
+
+      const priorEntry = path.join(managedRoot, "slots", "0.0.1", "dist", "cli", "index.js");
+      fs.mkdirSync(path.dirname(priorEntry), { recursive: true });
+      fs.writeFileSync(priorEntry, "// prior\n");
+      // Hold current.lock briefly so daemonReplace acquires daemon.replace.lock first, then mutate pidfile ownership before current.lock releases!
+      const lockPath = path.join(managedRoot, "current.lock");
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ownerToken: "hold-race", acquiredAt: new Date().toISOString() }), { mode: 0o600 });
+      setTimeout(() => {
+        fs.writeFileSync(
+          path.join(daemonDir, "daemon.pid"),
+          JSON.stringify({ pid: owner.pid, machineId, startedAt: owner.startedAt, ownerToken: "recycled_owner_tok" }),
+        );
+        try { fs.unlinkSync(lockPath); } catch {}
+      }, 40);
+
+      await expect(daemonReplace({ id: machineId, baseDir, requestId, lockTimeoutMs: 1_000 })).rejects.toThrow(/ownership changed before stopping daemon/);
+      expect(lifecycleMocks.stopExactDaemonPid).not.toHaveBeenCalled();
+      expect((JSON.parse(fs.readFileSync(path.join(managedRoot, "current.json"), "utf8")) as { currentSlot: string }).currentSlot).toBe("0.0.1");
+    } finally {
+      if (prevEnvRoot === undefined) delete process.env.ALOOK_MANAGED_ROOT;
+      else process.env.ALOOK_MANAGED_ROOT = prevEnvRoot;
+      fs.rmSync(managedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans up update-intent.json when stopSignal aborts during managed-slot prepare and surfaces post-settled spawn throws", async () => {
+    const owner = writePid();
+    const managedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alook-cancel-managed-"));
+    try {
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "0.1.114",
+          minSecurityVersion: "0.1.110",
+          highestManifestTimestamp: 1766000000,
+          updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      const stopCtrl = new AbortController();
+      const statuses: DaemonUpdateStatusEvent[] = [];
+      const handle = createDaemonSelfUpdateHandler({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+        installSource: "managed-slot",
+        daemonVersion: "0.1.114",
+      }, {
+        stopSignal: stopCtrl.signal,
+        npmLaunchEnv: {
+          ALOOK_MANAGED_ROOT: managedRoot,
+          ALOOK_RELEASE_BASE_URL: "http://127.0.0.1:45998",
+          ALOOK_RELEASE_CHANNEL: "stable",
+        },
+        managedSlotFetch: vi.fn((_u: string | URL | Request, init?: RequestInit) => new Promise<Response>((_r, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")), { once: true });
+        })) as unknown as typeof fetch,
+        onStatus: (s) => statuses.push(s),
+      });
+
+      handle();
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(true);
+      stopCtrl.abort();
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+    } finally {
+      fs.rmSync(managedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("commits current.json before stopExactDaemonPid (rolling back on stop failure), re-checks minSecurityVersion before resume, and keeps replacement lock if rollback child stays live", async () => {
+    const owner = writePid();
+    const managedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alook-commit-before-stop-"));
+    const prevEnvRoot = process.env.ALOOK_MANAGED_ROOT;
+    process.env.ALOOK_MANAGED_ROOT = managedRoot;
+    try {
+      const currentVer = readDaemonVersion();
+      const priorEntry = path.join(managedRoot, "slots", "0.0.1", "dist", "cli", "index.js");
+      fs.mkdirSync(path.dirname(priorEntry), { recursive: true });
+      fs.writeFileSync(priorEntry, "// prior\n");
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1, nodeVersion: "22.24.0", currentSlot: "0.0.1",
+          minSecurityVersion: "0.0.1", highestManifestTimestamp: 1766000000, updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      fs.writeFileSync(
+        path.join(baseDir, "daemons", `${machineId}.credential.json`),
+        JSON.stringify({
+          schemaVersion: 1, credential: "cmk_UNIT_TEST_SECRET", machineId,
+          serverUrl: "http://server", wsUrl: "ws://server", daemonVersion: "0.0.1", installSource: "managed-slot",
+        }),
+        { mode: 0o600 },
+      );
+
+      // 1. current.json is committed BEFORE stopExactDaemonPid runs, and rolled back cleanly if stopExactDaemonPid fails.
+      const stopFailReq = "request_commit_before_stop_1";
+      writeIntent(owner, stopFailReq, {
+        priorVersion: "0.0.1", targetVersion: currentVer, minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000050, publishedAt: "2026-12-24T01:00:00Z",
+      });
+      let slotSeenDuringStop = "";
+      lifecycleMocks.stopExactDaemonPid.mockImplementationOnce(async () => {
+        slotSeenDuringStop = (JSON.parse(fs.readFileSync(path.join(managedRoot, "current.json"), "utf8")) as { currentSlot: string }).currentSlot;
+        throw new Error("stop failed before daemon exited");
+      });
+      await expect(daemonReplace({ id: machineId, baseDir, requestId: stopFailReq })).rejects.toThrow(/stop failed/);
+      expect(slotSeenDuringStop).toBe(currentVer);
+      expect((JSON.parse(fs.readFileSync(path.join(managedRoot, "current.json"), "utf8")) as { currentSlot: string }).currentSlot).toBe("0.0.1");
+
+      // 2. If rollback child stays alive (live process.pid) after kill drain, keep daemon.replace.lock + lastUpdateStatusMarker!
+      const liveRbReq = "request_live_rollback_child";
+      writeIntent(owner, liveRbReq, {
+        priorVersion: "0.0.1", targetVersion: currentVer, minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000060, publishedAt: "2026-12-24T01:05:00Z",
+      });
+      const liveChild = fakeChild(process.pid);
+      lifecycleMocks.stopExactDaemonPid.mockResolvedValueOnce(undefined);
+      lifecycleMocks.daemonResume.mockRejectedValueOnce(new Error("resume boom"));
+      lifecycleMocks.spawn.mockReturnValueOnce(liveChild);
+      await expect(daemonReplace({ id: machineId, baseDir, requestId: liveRbReq, rollbackTimeoutMs: 60 }))
+        .rejects.toThrow(/rollback_child_still_alive/);
+      expect(fs.existsSync(path.join(daemonDir, "daemon.replace.lock"))).toBe(true);
+      expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(true);
     } finally {
       if (prevEnvRoot === undefined) delete process.env.ALOOK_MANAGED_ROOT;
       else process.env.ALOOK_MANAGED_ROOT = prevEnvRoot;

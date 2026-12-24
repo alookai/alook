@@ -576,6 +576,54 @@ describe("Windows shim paths with spaces", () => {
       shell: false,
     });
 
+    // Electron wrapper .cmd (like Antigravity agy.cmd) must NOT unwrap to node.exe OR fall through to exeTarget!
+    const agyCmd = "C:\\Users\\dev\\AppData\\Local\\Programs\\Antigravity\\bin\\agy.cmd";
+    const agyExe = "C:\\Users\\dev\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe";
+    const agyCliJs = "C:\\Users\\dev\\AppData\\Local\\Programs\\Antigravity\\resources\\app\\out\\cli.js";
+    const agyShimBody = [
+      "@echo off",
+      "setlocal",
+      "set ELECTRON_RUN_AS_NODE=1",
+      '"%~dp0..\\Antigravity.exe" "%~dp0..\\resources\\app\\out\\cli.js" %*',
+    ].join("\r\n");
+    const agySpec = resolveSpawnSpec(
+      "agy",
+      ["--version"],
+      undefined,
+      {
+        which: (cmd) => (cmd === "agy" ? agyCmd : null),
+        readFileSync: () => agyShimBody,
+        existsSync: (p) => p === agyExe || p === agyCliJs,
+      },
+      "win32",
+    );
+    expect(agySpec).toEqual({
+      command: agyCmd,
+      args: ["--version"],
+      shell: true,
+    });
+
+    // Non-node_modules JS wrapper alongside a non-node .exe must also refuse direct unwrapping (no exeTarget fallthrough).
+    const customCmd = "C:\\Tools\\MyApp\\bin\\tool.cmd";
+    const customExe = "C:\\Tools\\MyApp\\MyApp.exe";
+    const customJs = "C:\\Tools\\MyApp\\app\\cli.js";
+    const customSpec = resolveSpawnSpec(
+      "tool",
+      ["--help"],
+      undefined,
+      {
+        which: (cmd) => (cmd === "tool" ? customCmd : null),
+        readFileSync: () => '@echo off\r\n"%~dp0..\\MyApp.exe" "%~dp0..\\app\\cli.js" %*\r\n',
+        existsSync: (p) => p === customExe || p === customJs,
+      },
+      "win32",
+    );
+    expect(customSpec).toEqual({
+      command: customCmd,
+      args: ["--help"],
+      shell: true,
+    });
+
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--model", "opus&calc.exe"])).toThrow();
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--gemini-dir", "C:\\tmp\\a|whoami"])).toThrow();
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--model", 'opus"'])).toThrow();

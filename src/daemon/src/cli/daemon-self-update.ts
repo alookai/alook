@@ -13,7 +13,7 @@ import {
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "../daemon/system-proxy.js";
 import type { Logger } from "../logger.js";
-import { daemonDirById, isValidExternalPid, pidfilePathById, readPidFile } from "./daemon-state.js";
+import { daemonDirById, isValidExternalPid, pidfilePathById, readPidFile, resolveWindowsTaskkillExe } from "./daemon-state.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
 import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
@@ -513,11 +513,13 @@ function isRetryablePropagationOutput(output: string): boolean {
   return output.includes('"event":"replacement_not_newer"') || NPM_TRANSIENT_RE.test(output);
 }
 
-function classifySpawnOrProcessError(error: unknown): DaemonUpdateStatusCode {
+function classifySpawnOrProcessError(error: unknown, installSource?: DaemonInstallSource): DaemonUpdateStatusCode {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const name = error instanceof Error ? error.name : undefined;
   const message = error instanceof Error ? error.message : String(error);
   if (code === "EACCES" || code === "EPERM" || PERMISSION_ERROR_RE.test(message)) return "permission_denied";
-  if (code === "ENOENT" || NPM_MISSING_RE.test(message)) return "npm_not_found";
+  if (name === "AbortError" || name === "TimeoutError" || code === "ABORT_ERR" || code === "ETIMEDOUT") return "network_error";
+  if (installSource !== "managed-slot" && (code === "ENOENT" || NPM_MISSING_RE.test(message))) return "npm_not_found";
   if (/ownership changed/i.test(message)) return "ownership_mismatch";
   if (NPM_TRANSIENT_RE.test(message) || /\b(?:HTTP [45]\d\d|ENOTFOUND|ECONNREFUSED)\b/i.test(message)) return "network_error";
   return "update_failed";
@@ -541,19 +543,20 @@ function signalHelperProcess(
   platform: NodeJS.Platform,
   signal: "SIGTERM" | "SIGKILL",
   spawnProcess: typeof spawn,
+  env: NodeJS.ProcessEnv = process.env,
 ): void {
   if (platform === "win32") {
     if (isValidExternalPid(child.pid)) {
       try {
-        const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-          env: sanitizeChildEnv(process.env),
+        const killer = spawnProcess(resolveWindowsTaskkillExe(env), ["/PID", String(child.pid), "/T", "/F"], {
+          env: sanitizeChildEnv(env),
           shell: false,
           windowsHide: true,
           stdio: "ignore",
         });
-        killer.once?.("error", () => {
-          try { child.kill("SIGKILL"); } catch {}
-        });
+        const fallbackKill = () => { try { child.kill("SIGKILL"); } catch {} };
+        killer.once?.("error", fallbackKill);
+        killer.once?.("exit", (code) => { if (code && code !== 0) fallbackKill(); });
         killer.unref?.();
         return;
       } catch {}
@@ -580,9 +583,11 @@ export function createDaemonSelfUpdateHandler(
 ): () => void {
   let updateInFlight: ChildProcess | null = null;
   let preparingLaunch = false;
+  let activePrepareId: string | null = null;
+  let activePrepareAbort: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-  let watchdogOwner: ChildProcess | null = null;
+  let watchdogOwner: ChildProcess | string | null = null;
   const helperTimeoutMs = deps.helperTimeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
   const helperKillGraceMs = deps.helperKillGraceMs ?? DEFAULT_HELPER_KILL_GRACE_MS;
 
@@ -606,6 +611,14 @@ export function createDaemonSelfUpdateHandler(
       retryTimer = null;
     }
     clearTimeoutWatchdog();
+    const abortedId = activePrepareId;
+    activePrepareId = null;
+    preparingLaunch = false;
+    if (abortedId) removeIntentIfMatches(context.baseDir, context.machineId, abortedId);
+    if (activePrepareAbort) {
+      activePrepareAbort.abort(deps.stopSignal?.reason);
+      activePrepareAbort = null;
+    }
   };
   deps.stopSignal?.addEventListener("abort", cancelPending, { once: true });
 
@@ -615,12 +628,20 @@ export function createDaemonSelfUpdateHandler(
     npmLaunch: NpmLaunchCommand | null,
     requestId: string,
     detectedProxyEnv?: Record<string, string>,
-    managedLaunch?: { file: string; args: string[]; env: NodeJS.ProcessEnv; envOverrides: Record<string, string | undefined> },
+    managedLaunch?: {
+      file: string;
+      args: string[];
+      env: NodeJS.ProcessEnv;
+      envOverrides: Record<string, string | undefined>;
+      suppressStartedStatus?: boolean;
+      remainingTimeoutMs?: number;
+    },
   ): void => {
     if (deps.stopSignal?.aborted) {
       removeIntentIfMatches(context.baseDir, context.machineId, requestId);
       return;
     }
+    const installSource: DaemonInstallSource = managedLaunch ? "managed-slot" : "npm";
     const rawEnv = envWithNodeDirOnPath(
       deps.npmLaunchEnv ?? process.env,
       deps.npmLaunchNodePath ?? process.execPath,
@@ -640,6 +661,7 @@ export function createDaemonSelfUpdateHandler(
     const spawnFn = deps.spawnProcess ?? spawn;
     const logFd = openUpdateLog(context.baseDir, context.machineId);
     const logStartOffset = fs.fstatSync(logFd).size;
+    const effectiveTimeoutMs = managedLaunch?.remainingTimeoutMs ?? helperTimeoutMs;
     try {
       const child = spawnFn(managedLaunch ? managedLaunch.file : npmLaunch!.file, managedLaunch ? managedLaunch.args : [
         ...npmLaunch!.prefixArgs,
@@ -675,13 +697,13 @@ export function createDaemonSelfUpdateHandler(
         if (updateInFlight === child) updateInFlight = null;
         removeIntentIfMatches(context.baseDir, context.machineId, requestId);
         if (platform === "win32") {
-          signalHelperProcess(child, platform, "SIGKILL", spawnFn);
+          signalHelperProcess(child, platform, "SIGKILL", spawnFn, deps.npmLaunchEnv ?? process.env);
         } else {
-          signalHelperProcess(child, platform, "SIGTERM", spawnFn);
+          signalHelperProcess(child, platform, "SIGTERM", spawnFn, deps.npmLaunchEnv ?? process.env);
           childKillTimer = setTimeout(() => {
             childKillTimer = null;
             if (child.exitCode === null && child.signalCode === null) {
-              signalHelperProcess(child, platform, "SIGKILL", spawnFn);
+              signalHelperProcess(child, platform, "SIGKILL", spawnFn, deps.npmLaunchEnv ?? process.env);
             }
           }, helperKillGraceMs);
           childKillTimer.unref?.();
@@ -696,7 +718,7 @@ export function createDaemonSelfUpdateHandler(
           timeoutMs: helperTimeoutMs,
         });
         emitStatus({ phase: "failed", code: "helper_timeout" });
-      }, helperTimeoutMs);
+      }, effectiveTimeoutMs);
       timeoutTimer.unref?.();
 
       const finish = (
@@ -748,10 +770,12 @@ export function createDaemonSelfUpdateHandler(
         "helper_process_error",
         { error },
         false,
-        { code: classifySpawnOrProcessError(error) },
+        { code: classifySpawnOrProcessError(error, installSource) },
       ));
       child.unref();
-      if (attempt === 0) emitStatus({ phase: "started", code: "helper_started" });
+      if (attempt === 0 && !managedLaunch?.suppressStartedStatus) {
+        emitStatus({ phase: "started", code: "helper_started" });
+      }
       deps.logger?.info("daemon self-update helper launched", { machineId: context.machineId, attempt });
     } finally {
       fs.closeSync(logFd);
@@ -761,11 +785,12 @@ export function createDaemonSelfUpdateHandler(
   const launchAttempt = (attempt: number): void => {
     if (deps.stopSignal?.aborted || hasActiveHelper()) return;
     let requestId = "";
+    let resolvedInstallSource: DaemonInstallSource | undefined;
     const handleLaunchError = (error: unknown): void => {
       if (requestId) removeIntentIfMatches(context.baseDir, context.machineId, requestId);
       appendUpdateLog(context.baseDir, context.machineId, "helper_spawn_failed", { error });
       deps.logger?.warn("daemon self-update helper launch failed", { machineId: context.machineId, error: scrub(error) });
-      emitStatus({ phase: "failed", code: classifySpawnOrProcessError(error) });
+      emitStatus({ phase: "failed", code: classifySpawnOrProcessError(error, resolvedInstallSource) });
     };
     try {
       const current = readDaemonOwnership(readPidFile(pidfilePathById(context.baseDir, context.machineId)));
@@ -773,6 +798,7 @@ export function createDaemonSelfUpdateHandler(
       const platform = deps.npmLaunchPlatform ?? process.platform;
       const baseEnv = deps.npmLaunchEnv ?? process.env;
       const installSource = resolveDaemonInstallSource({ explicit: context.installSource, env: baseEnv });
+      resolvedInstallSource = installSource;
       if (installSource === "managed-slot") {
         const managedRoot = resolveManagedRoot(baseEnv);
         if (!managedRoot) throw new Error("managed runtime root unavailable");
@@ -783,36 +809,67 @@ export function createDaemonSelfUpdateHandler(
         });
         saveIntent();
         preparingLaunch = true;
+        activePrepareId = requestId;
+        const prepareAbort = new AbortController();
+        activePrepareAbort = prepareAbort;
+        let prepareSettled = false;
+        const prepareStartedAt = Date.now();
+        const onStopDuringPrepare = () => prepareAbort.abort(deps.stopSignal?.reason);
+        deps.stopSignal?.addEventListener("abort", onStopDuringPrepare, { once: true });
+        const settlePrepare = (): boolean => {
+          if (prepareSettled || activePrepareId !== requestId) return false;
+          prepareSettled = true;
+          activePrepareId = null;
+          if (activePrepareAbort === prepareAbort) activePrepareAbort = null;
+          preparingLaunch = false;
+          deps.stopSignal?.removeEventListener("abort", onStopDuringPrepare);
+          if (watchdogOwner === requestId) clearTimeoutWatchdog();
+          return true;
+        };
+        clearTimeoutWatchdog();
+        watchdogOwner = requestId;
+        timeoutTimer = setTimeout(() => {
+          timeoutTimer = null;
+          if (deps.stopSignal?.aborted || !settlePrepare()) return;
+          prepareAbort.abort(Object.assign(new Error(`managed slot prepare timed out after ${helperTimeoutMs}ms`), { name: "TimeoutError", code: "ETIMEDOUT" }));
+          removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+          appendUpdateLog(context.baseDir, context.machineId, "helper_timeout", { attempt, timeoutMs: helperTimeoutMs, stage: "prepare" });
+          deps.logger?.warn("daemon self-update prepare timed out", { machineId: context.machineId, attempt, timeoutMs: helperTimeoutMs });
+          emitStatus({ phase: "failed", code: "helper_timeout" });
+        }, helperTimeoutMs);
+        timeoutTimer.unref?.();
+        emitStatus({ phase: "started", code: "helper_started" });
         void prepareManagedSlotUpdate({
-          managedRoot, runningVersion, env: baseEnv, nodePath: deps.npmLaunchNodePath ?? process.execPath,
-          fetchFn: deps.managedSlotFetch, publicKeys: deps.managedSlotPublicKeys, signal: deps.stopSignal, skipHealthCheck: deps.managedSlotSkipHealthCheck,
+          managedRoot, runningVersion, env: baseEnv, platform, nodePath: deps.npmLaunchNodePath ?? process.execPath,
+          fetchFn: deps.managedSlotFetch, publicKeys: deps.managedSlotPublicKeys, signal: prepareAbort.signal,
+          timeoutMs: helperTimeoutMs, detectProxy: deps.detectSystemProxy, skipHealthCheck: deps.managedSlotSkipHealthCheck,
         })
           .then((prepared) => {
-            preparingLaunch = false;
-            if (deps.stopSignal?.aborted) {
-              removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-              return;
-            }
+            if (!settlePrepare()) return;
+            if (deps.stopSignal?.aborted) { removeIntentIfMatches(context.baseDir, context.machineId, requestId); return; }
             if (prepared.status === "not_newer" || !prepared.nextVersion || !prepared.nextEntryPath) {
               removeIntentIfMatches(context.baseDir, context.machineId, requestId);
               appendUpdateLog(context.baseDir, context.machineId, "managed_slot_not_newer", { runningVersion });
               emitStatus({ phase: "failed", code: "not_newer" });
               return;
             }
-            saveIntent({ targetVersion: prepared.nextVersion, minSecurityVersion: prepared.minSecurityVersion, manifestTimestamp: prepared.manifestTimestamp, publishedAt: prepared.publishedAt });
-            spawnPreparedAttempt(0, platform, null, requestId, undefined, {
-              file: deps.npmLaunchNodePath ?? process.execPath,
-              args: ["--use-system-ca", prepared.nextEntryPath, "daemon", "replace", "--id", context.machineId, "--base-dir", context.baseDir, "--request-id", requestId],
-              env: baseEnv,
-              envOverrides: {
-                ALOOK_INSTALL_SOURCE: "managed-slot",
-                ALOOK_MANAGED_ROOT: prepared.managedRoot,
-                ALOOK_DAEMON_SLOT_ID: prepared.nextVersion,
-              },
-            });
+            try {
+              saveIntent({ targetVersion: prepared.nextVersion, minSecurityVersion: prepared.minSecurityVersion, manifestTimestamp: prepared.manifestTimestamp, publishedAt: prepared.publishedAt });
+              spawnPreparedAttempt(0, platform, null, requestId, undefined, {
+                file: deps.npmLaunchNodePath ?? process.execPath,
+                args: ["--use-system-ca", prepared.nextEntryPath, "daemon", "replace", "--id", context.machineId, "--base-dir", context.baseDir, "--request-id", requestId],
+                env: baseEnv,
+                envOverrides: { ALOOK_INSTALL_SOURCE: "managed-slot", ALOOK_MANAGED_ROOT: prepared.managedRoot, ALOOK_DAEMON_SLOT_ID: prepared.nextVersion },
+                suppressStartedStatus: true,
+                remainingTimeoutMs: Math.max(1_000, helperTimeoutMs - (Date.now() - prepareStartedAt)),
+              });
+            } catch (error) {
+              handleLaunchError(error);
+            }
           })
           .catch((error) => {
-            preparingLaunch = false;
+            if (!settlePrepare()) return;
+            if (deps.stopSignal?.aborted) { removeIntentIfMatches(context.baseDir, context.machineId, requestId); return; }
             handleLaunchError(error);
           });
         return;
