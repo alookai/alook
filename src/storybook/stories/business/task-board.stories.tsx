@@ -46,18 +46,12 @@ const MEMBERS: Member[] = DEMO_USERS.map((p) => ({
 }))
 
 const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 3,
-  tier: "charged",
+  total: 2,
+  tier: "warm",
   botGroups: [
     {
       botId: "tb-alli", name: "Alli", avatar: "avatar:beam:Alli", isWorking: true, modelProvider: "agy", modelLabel: "gemini-4-neon",
       tasks: [{ id: "clone-alli-1", purpose: "Audit dark-mode hairline contrast across 390px and 1440px", status: "working", createdAt: ago(12), workingSince: ago(8), backend: "agy", model: "gemini-4-neon" }],
-    },
-  ],
-  workbenchGroups: [
-    {
-      projectKey: "proj-alook", projectName: "alook",
-      threads: [{ channelId: "wt-combo", title: "Split Bot Tasks and Live sessions into rail dock", modelProvider: "claude", modelLabel: "claude-opus-4-6" }],
     },
   ],
 }

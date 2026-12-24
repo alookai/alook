@@ -780,5 +780,5 @@ export const DEMO_ACTIVE_BOT_RUNTIMES: ReadonlyMap<string, OwnedBotRuntimeEntry>
   ["demo-cecilia", { botId: "demo-cecilia", machineId: "demo-machine", online: true, state: "working", clones: [] }],
 ])
 export const DEMO_ACTIVE_OWNED_BOTS = [{ id: "demo-alli", isActive: true }, { id: "demo-cecilia", isActive: true }] as const
-export const DEMO_ACTIVE_SESSIONS_SNAPSHOT = buildActiveSessionsSnapshot({ ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES, workProjects: DEMO_WORK_PROJECTS, workThreads: DEMO_WORK_THREADS })
+export const DEMO_ACTIVE_SESSIONS_SNAPSHOT = buildActiveSessionsSnapshot({ ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botRuntimeById: DEMO_ACTIVE_BOT_RUNTIMES })
 export const DEMO_INBOX_WORK_THREADS: readonly UnreadWorkThread[] = [toUnreadWorkThread(DEMO_WORK_THREADS[0]!, DEMO_WORK_MESSAGES["demo-wt-onboarding"]!.length)]

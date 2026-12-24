@@ -25,7 +25,6 @@ import {
 } from "@/hooks/community/mutations"
 import { getLastChannel, resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
 import { getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
-import { getLastWorkThreadId, resolveWorkThreadsLandingHref } from "@/lib/community/navigation/last-work-thread"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { resolveServerRailOverlayAction } from "./server-rail-actions"
 import type { ShellFrameProps } from "../shell-frame-types"
@@ -34,7 +33,6 @@ import type { CommunityNavigationController } from "../use-community-navigation-
 import type { QueryClient } from "@tanstack/react-query"
 import { useHomeRailAttentionProjection } from "@/lib/community-db/home-rail-projection"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { useWorkbenchRailBadge } from "@/lib/community-db/work-thread-attention"
 
 import { communityServerLandingHref, useCommunityRailHrefs } from "./use-community-rail-hrefs"
 
@@ -74,7 +72,6 @@ export function useShellRailController({
   const serversQuery = useServers()
   const foldersQuery = useFolders()
   const homeAttention = useHomeRailAttentionProjection()
-  const workbenchBadge = useWorkbenchRailBadge()
   const servers = serversQuery.servers
   const folders = foldersQuery.folders
   const hasLiveServers = servers.length > 0 || serversQuery.data !== undefined || !accountId
@@ -113,7 +110,7 @@ export function useShellRailController({
     [projectedActiveServerId, servers],
   )
 
-  const { homeHref, threadsHref, serverHrefs } = useCommunityRailHrefs(servers, breakpoint, subscribeRailHrefs)
+  const { homeHref, serverHrefs } = useCommunityRailHrefs(servers, breakpoint, subscribeRailHrefs)
   const serverDestination = useCallback((id: string) => {
     return communityServerLandingHref(communityDb, id, getLastChannel(id), breakpoint)
   }, [breakpoint, communityDb])
@@ -135,20 +132,6 @@ export function useShellRailController({
   const onHome = useCallback(() => {
     viewOwner.get().navigation.push(homeDestination())
   }, [homeDestination, viewOwner])
-  const threadsDestination = useCallback(
-    () => resolveWorkThreadsLandingHref({ lastThreadId: getLastWorkThreadId(), breakpoint }),
-    [breakpoint],
-  )
-  const onThreads = useCallback(() => {
-    const nav = viewOwner.get().navigation, dest = threadsDestination()
-    const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
-    const plan = resolveCommunityModulePlan(dest)
-    const matchId = plan.main.kind === "work-thread" ? plan.main.channelId : undefined
-    if (matchId && matchId !== "new" && (!active || active.split("?")[0] !== dest.split("?")[0])) {
-      startAnalyticsTimer("nav", "channel.switch", { surface: "workbench", matchId })
-    }
-    nav.push(dest)
-  }, [threadsDestination, viewOwner])
   const onOpenMachines = useCallback(() => {
     viewOwner.get().navigation.push("/c/me/machines")
   }, [viewOwner])
@@ -268,7 +251,6 @@ export function useShellRailController({
       homeHref,
       homeUnread: homeAttention.unread,
       homeUnreadCount: homeAttention.count,
-      threadsHref,
       serverHrefs,
       folders,
       topOrder: foldersQuery.topOrder,
@@ -278,10 +260,7 @@ export function useShellRailController({
       retryingServers,
       onRetryServers,
       view: projectedView,
-      workbenchUnreadCount: workbenchBadge.unreadCount,
-      workbenchNeedsInputCount: workbenchBadge.needsInputCount,
       onHome,
-      onThreads,
       onServerNavigate,
       onCreateServer,
       onLeaveServer: hasLiveServers ? onLeaveServer : undefined,

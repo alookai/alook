@@ -166,7 +166,6 @@ export function RailStatusDockView({
   live = false,
   viewerUserId,
   onOpenBot,
-  onOpenThread,
   onSelectTask,
   initialComboOpen = false,
   initialTasksOpen = false,
@@ -178,7 +177,6 @@ export function RailStatusDockView({
   live?: boolean
   viewerUserId?: string | null
   onOpenBot?: (botId: string) => void
-  onOpenThread?: (channelId: string) => void
   onSelectTask?: (task: BotTask) => void
   initialComboOpen?: boolean
   initialTasksOpen?: boolean
@@ -217,7 +215,6 @@ export function RailStatusDockView({
             onOpen={handleOpenBots}
             initialOpen={initialComboOpen}
             onOpenBot={onOpenBot}
-            onOpenThread={onOpenThread}
           />
         )}
         {showTasksVisible && (
@@ -236,14 +233,14 @@ export function RailStatusDockView({
   )
 }
 
-export function RailStatusDock({ isWorkThreadsRoute = false }: { isWorkThreadsRoute?: boolean }) {
+export function RailStatusDock() {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
   const registry = useOptionalCommunityDbRegistry()
   const currentUserId = useOptionalCurrentUserId()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
   const { showCombo, showTasks } = useRailDockPreference(currentUserId)
-  const snapshot = useActiveSessions({ enabled: enabled && showCombo, isWorkThreadsRoute })
+  const snapshot = useActiveSessions({ enabled: enabled && showCombo })
   const { tasks } = useBotTasks({ enabled: enabled && showTasks })
   const handleSelectTask = useCallback((task: BotTask) => {
     registry?.runtime.ui.actions.setActiveTaskMessageId(task.messageId)

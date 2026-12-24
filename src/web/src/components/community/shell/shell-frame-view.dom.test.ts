@@ -1329,14 +1329,13 @@ describe("ShellFrameView", () => {
     view.unmount()
   })
 
-  it("maps Home to 0, Threads to 1, known servers to index + 2, and unknown servers to -1 without colliding with Threads", () => {
+  it("maps Home to 0, known servers to index + 1, and unknown servers to -1", () => {
     const servers = [{ id: "s1" }, { id: "s2" }]
-    expect(resolveSidebarRailOrderIndex({ kind: "me" }, false, servers)).toBe(0)
-    expect(resolveSidebarRailOrderIndex({ kind: "me" }, true, servers)).toBe(1)
-    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s1" }, false, servers)).toBe(2)
-    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s2" }, false, servers)).toBe(3)
-    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, servers)).toBe(-1)
-    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, undefined)).toBe(-1)
+    expect(resolveSidebarRailOrderIndex({ kind: "me" }, servers)).toBe(0)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s1" }, servers)).toBe(1)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s2" }, servers)).toBe(2)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, servers)).toBe(-1)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, undefined)).toBe(-1)
   })
 
   it("memoizes inboxBar passed to UserBar across unrelated renders and updates when inbox dock props change", () => {

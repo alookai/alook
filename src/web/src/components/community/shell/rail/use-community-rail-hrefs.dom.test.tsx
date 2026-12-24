@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@/test/react-dom-harness"
 import { clearLastChannel, setLastChannel } from "@/lib/community/navigation/last-channel"
 import { setLastMeLocation } from "@/lib/community/navigation/last-me-location"
-import { clearLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRailHrefs } from "./use-community-rail-hrefs"
 
@@ -48,7 +47,6 @@ describe("rail hrefs derived from canonical rows and existing navigation memory"
     ])
     owner.registry = { queryClient: new QueryClient(), accountId: "viewer", scopeId: "viewer", runtime: { lifecycle: createStore({ active: true, generation: 0 }) }, collections: { servers, categories: collection([]), channels } } as unknown as CommunityDbRegistry
     setLastMeLocation("/c/me/machines")
-    setLastWorkThreadId("wt_remembered")
     setLastChannel("s", "remembered")
     setLastChannel("other", "other-remembered")
     const getItem = vi.spyOn(Storage.prototype, "getItem")
@@ -58,15 +56,14 @@ describe("rail hrefs derived from canonical rows and existing navigation memory"
     const channelValues = vi.spyOn(channels, "values")
 
     function Rail() {
-      const { homeHref, threadsHref, serverHrefs } = useCommunityRailHrefs([{ id: "s" }, { id: "other" }], breakpoint)
+      const { homeHref, serverHrefs } = useCommunityRailHrefs([{ id: "s" }, { id: "other" }], breakpoint)
       return createElement("nav", null,
-        Object.entries({ home: homeHref, threads: threadsHref, ...serverHrefs }).map(([id, href]) => createElement("a", { key: id, href }, id)))
+        Object.entries({ home: homeHref, ...serverHrefs }).map(([id, href]) => createElement("a", { key: id, href }, id)))
     }
     const markup = document.createElement("div")
     markup.innerHTML = renderToString(createElement(Rail))
     expect(Object.fromEntries(Array.from(markup.querySelectorAll("a"), (link) => [link.textContent, link.getAttribute("href")]))).toEqual({
       home: breakpoint === "desktop" ? "/c/me/bots" : "/c/me",
-      threads: "/c/me/threads",
       s: "/c/channels/s",
       other: "/c/channels/other",
     })
@@ -89,35 +86,6 @@ describe("rail hrefs derived from canonical rows and existing navigation memory"
       act(() => setLastMeLocation(`/c/me/${leaf}`))
       expect(view.result.current.homeHref).toBe(`/c/me/${leaf}`)
     }
-  })
-
-  it("tracks remembered work thread on desktop and always keeps /c/me/threads on mobile", () => {
-    const view = renderHook(
-      ({ breakpoint }: { breakpoint: "desktop" | "mobile" | "unknown" }) => useCommunityRailHrefs([], breakpoint),
-      { initialProps: { breakpoint: "desktop" } },
-    )
-    expect(view.result.current.threadsHref).toBe("/c/me/threads")
-
-    act(() => setLastWorkThreadId("wt_thread_b"))
-    expect(view.result.current.threadsHref).toBe("/c/me/threads/wt_thread_b")
-
-    view.rerender({ breakpoint: "mobile" })
-    expect(view.result.current.threadsHref).toBe("/c/me/threads")
-
-    view.rerender({ breakpoint: "unknown" })
-    expect(view.result.current.threadsHref).toBe("/c/me/threads")
-
-    view.rerender({ breakpoint: "desktop" })
-    expect(view.result.current.threadsHref).toBe("/c/me/threads/wt_thread_b")
-
-    act(() => {
-      localStorage.setItem(lastWorkThreadKey(), "wt_thread_c")
-      window.dispatchEvent(new StorageEvent("storage", { key: lastWorkThreadKey() }))
-    })
-    expect(view.result.current.threadsHref).toBe("/c/me/threads/wt_thread_c")
-
-    act(() => clearLastWorkThreadId("wt_thread_c"))
-    expect(view.result.current.threadsHref).toBe("/c/me/threads")
   })
 
   it("subscribes to complete canonical channels, filters placeholders/threads, and follows the latest memory", () => {

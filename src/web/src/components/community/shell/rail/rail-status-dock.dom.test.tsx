@@ -34,7 +34,6 @@ const mockActiveSessions = vi.hoisted(() => ({
         tasks: [],
       },
     ],
-    workbenchGroups: [],
   } as ActiveSessionsSnapshot,
   enabledCalls: [] as boolean[],
 }))
@@ -118,7 +117,6 @@ const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
       tasks: [],
     },
   ],
-  workbenchGroups: [],
 }
 
 const BLOCKED_BY_YOU_TASK = makeTask({

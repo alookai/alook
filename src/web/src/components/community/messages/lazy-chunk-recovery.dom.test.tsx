@@ -577,7 +577,6 @@ describe("Community lazy chunk transient rejection recovery", () => {
           total: 1,
           tier: "warm",
           botGroups: [{ botId: "b1", name: "Bot", avatar: "B", isWorking: true, tasks: [] }],
-          workbenchGroups: [],
         }}
       />,
     )

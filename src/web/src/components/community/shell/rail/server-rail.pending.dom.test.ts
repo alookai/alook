@@ -180,22 +180,18 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(container.querySelectorAll("button")).toHaveLength(0)
   })
 
-  it("uses the canonical rail frame for pending home, threads, list, and add geometry", async () => {
+  it("uses the canonical rail frame for pending home, list, and add geometry without a threads skeleton", async () => {
     const { container } = render(createElement(ServerRailPending, { bottomInset: 60 }))
     const nav = container.querySelector("nav")
     expect(nav).not.toBeNull()
     expect(nav?.getAttribute("aria-hidden")).toBe("true")
-    expect(container.querySelectorAll("[data-skeleton]")).toHaveLength(3)
+    expect(container.querySelectorAll("[data-skeleton]")).toHaveLength(2)
     expect(container.querySelectorAll("button")).toHaveLength(0)
     const homePending = container.querySelector('[data-slot="community-home-logo-pending"]')!
-    const threadsPending = container.querySelector('[data-slot="community-threads-rail-pending"]')!
     const separator = container.querySelector('[data-slot="separator"]')!
     expect(homePending).not.toBeNull()
-    expect(threadsPending).not.toBeNull()
-    expect((threadsPending as HTMLElement).style.borderRadius).toBe("12px")
-    expect(threadsPending).not.toHaveClass("rounded-2xl")
-    expect(homePending.compareDocumentPosition(threadsPending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(threadsPending.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(container.querySelector('[data-slot="community-threads-rail-pending"]')).toBeNull()
+    expect(homePending.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(container.querySelector('[data-slot="community-server-rail-viewport"]')).not.toBeNull()
     expect(container.querySelector(`[data-testid="${tid.serverRailScroll}"]`)).not.toBeNull()
     expect(container.querySelectorAll('[data-slot="community-server-rail-add"]'))

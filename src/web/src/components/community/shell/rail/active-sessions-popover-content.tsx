@@ -4,25 +4,22 @@ import {
   useRef,
   useState,
 } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { ChevronRight, Home, X } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { DmSidebarBotTasksFolder } from "@/components/community/channels/dm/dm-sidebar-bot-tasks"
-import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { activeSessionsWorkThreadsQueryOptions, type WorkThreadsCacheData } from "@/hooks/community/use-active-sessions"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { formatSessionModelLabel } from "@/lib/community/bots/model-logo-provider"
-import { dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import { formatActiveSessionsCount, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { tid } from "@/lib/community/testids"
-import { communityKeys } from "@/lib/query-keys"
 import { cn } from "@/lib/utils"
 
 type ActiveSessionsPopoverBodyProps = {
@@ -30,7 +27,6 @@ type ActiveSessionsPopoverBodyProps = {
   showClose?: boolean
   onClose?: () => void
   onOpenBot?: (botId: string) => void
-  onOpenThread?: (channelId: string) => void
 }
 
 const SectionHeading = ({ title }: { title: string }) => (
@@ -57,17 +53,14 @@ function ActiveSessionsLiveList({
   snapshot,
   onClose,
   onOpenBot,
-  onOpenThread,
 }: {
   snapshot: ActiveSessionsSnapshot
   onClose?: () => void
   onOpenBot?: (botId: string) => void
-  onOpenThread?: (channelId: string) => void
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
   const openBot = (botId: string) => { onOpenBot?.(botId); onClose?.() }
-  const openThread = (channelId: string) => { onOpenThread?.(channelId); onClose?.() }
   const hasBots = snapshot.botGroups.length > 0
 
   return (
@@ -192,74 +185,6 @@ function ActiveSessionsLiveList({
               </ul>
             </section>
           )}
-
-          {snapshot.workbenchGroups.length > 0 && (
-            <section aria-label="Workbench" className={cn("flex flex-col", hasBots && "mt-1.5 border-t border-border/50 pt-1.5")}>
-              <SectionHeading title="Workbench" />
-              <ul className="flex flex-col">
-                {snapshot.workbenchGroups.map((project) => {
-                  const key = `proj:${project.projectKey}`
-                  const isCollapsed = collapsed.has(key)
-                  return (
-                    <li key={project.projectKey} data-testid={tid.serverRailActiveSessionsProjectGroup(project.projectKey)} className="flex min-w-0 flex-col pb-0.5">
-                      <button
-                        type="button"
-                        data-slot="active-sessions-project-toggle"
-                        aria-expanded={!isCollapsed}
-                        onClick={() => toggle(key)}
-                        className="flex min-h-7.5 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-0.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-1"
-                      >
-                        <span className="flex min-w-0 flex-1 items-center gap-2">
-                          <ChevronRight data-slot="active-sessions-project-chevron" className={cn("size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-180 ease-continuity motion-reduce:transition-none", !isCollapsed && "rotate-90")} aria-hidden="true" />
-                          <span className="min-w-0 truncate font-semibold text-foreground/90">{project.projectName}</span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          {isCollapsed && (
-                            <span data-slot="active-sessions-project-collapsed-running" className="inline-flex items-center gap-1 font-mono text-xs text-(--status-online) tabular-nums" aria-label={`${project.threads.length} running`}>
-                              <WorkRunningBars size="sm" align="center" />
-                              <span>{project.threads.length}</span>
-                            </span>
-                          )}
-                          <span data-slot="active-sessions-project-count" className="inline-grid w-7 shrink-0 place-items-center font-mono text-xs text-muted-foreground/65 tabular-nums sm:w-6">{project.threads.length}</span>
-                        </span>
-                      </button>
-                      {!isCollapsed && project.threads.map((thread, index) => {
-                        const displayThreadModel = formatSessionModelLabel(thread.modelProvider, thread.modelLabel)
-                        const showThreadMeta = Boolean(thread.modelProvider || displayThreadModel)
-                        return (
-                          <div key={thread.channelId} data-slot="active-sessions-wb-thread-wrap" data-first={index === 0 ? "true" : undefined} data-last={index === project.threads.length - 1 ? "true" : undefined} className="relative pb-0.5 pl-5.5">
-                            <button
-                              type="button"
-                              data-slot="active-sessions-thread-row"
-                              data-testid={tid.serverRailActiveSessionsThreadRow(thread.channelId)}
-                              title={thread.modelLabel ?? undefined}
-                              onClick={() => openThread(thread.channelId)}
-                              className="flex min-h-7.5 w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                            >
-                              <span data-slot="active-sessions-thread-bars" className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
-                                <WorkRunningBars size="sm" align="center" />
-                              </span>
-                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <span title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</span>
-                                {showThreadMeta && (
-                                  <span data-slot="active-sessions-thread-meta" className="flex min-w-0 items-center gap-1 text-xs leading-tight text-muted-foreground/80">
-                                    <InlineModelIcon provider={thread.modelProvider} />
-                                    {displayThreadModel && (
-                                      <span data-slot="active-sessions-thread-model" className="min-w-0 truncate font-mono">{displayThreadModel}</span>
-                                    )}
-                                  </span>
-                                )}
-                              </span>
-                            </button>
-                          </div>
-                        )
-                      })}
-                    </li>
-                  )
-                })}
-              </ul>
-            </section>
-          )}
         </ScrollAreaContent>
       </ScrollAreaViewport>
       <ScrollBar />
@@ -272,7 +197,6 @@ function ActiveSessionsPopoverBodyView({
   showClose = false,
   onClose,
   onOpenBot,
-  onOpenThread,
 }: ActiveSessionsPopoverBodyProps) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -306,7 +230,6 @@ function ActiveSessionsPopoverBodyView({
         snapshot={snapshot}
         onClose={onClose}
         onOpenBot={onOpenBot}
-        onOpenThread={onOpenThread}
       />
     </div>
   )
@@ -317,23 +240,6 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
   const registry = useOptionalCommunityDbRegistry()
   const createOrGetDm = useCreateOrGetDm()
   const openingBotRef = useRef(false)
-  const [openedAt] = useState(() => Date.now())
-  const workThreadsState = queryClient.getQueryState<WorkThreadsCacheData>(communityKeys.workThreads())
-  const cachedThreadIds = workThreadsState?.data
-    ? new Set(workThreadsState.data.threads.map((t) => t.channelId))
-    : null
-  const hasUncachedWorkbenchThread = props.snapshot.workbenchGroups.some((g) =>
-    g.threads.some((t) => !t.modelProvider && !cachedThreadIds?.has(t.channelId)),
-  )
-  const failedRecently =
-    workThreadsState?.status === "error"
-    && openedAt - workThreadsState.errorUpdatedAt < 60_000
-  useQuery({
-    ...activeSessionsWorkThreadsQueryOptions(),
-    enabled: hasUncachedWorkbenchThread && !failedRecently,
-    retry: false,
-    refetchOnReconnect: false,
-  })
   const openBot = (botId: string) => {
     if (props.onOpenBot) { props.onOpenBot(botId); return }
     const nav = registry?.runtime.ui.get().uiHandlers.navigatePath
@@ -347,12 +253,7 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
       .catch((error) => toastApiError(error, "Failed to open bot DM"))
       .finally(() => { openingBotRef.current = false })
   }
-  const openThread = (channelId: string) => {
-    if (props.onOpenThread) { props.onOpenThread(channelId); return }
-    registry?.runtime.ui.actions.setCurrentChannelId(null)
-    registry?.runtime.ui.get().uiHandlers.navigatePath?.(workThreadHref(channelId))
-  }
-  return <ActiveSessionsPopoverBodyView {...props} onOpenBot={openBot} onOpenThread={openThread} />
+  return <ActiveSessionsPopoverBodyView {...props} onOpenBot={openBot} />
 }
 
 export function ActiveSessionsPopoverBody({ live = false, ...props }: ActiveSessionsPopoverBodyProps & { live?: boolean }) {

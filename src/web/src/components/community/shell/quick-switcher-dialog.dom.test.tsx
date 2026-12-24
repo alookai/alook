@@ -508,12 +508,12 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     // Scroll to bottom of the listbox viewport to expand past the initial 6->8 pre-render cap
     const viewport = listbox.closest('[data-slot="scroll-area-viewport"]')!
     fireEvent.scroll(viewport)
-    expect(await screen.findByText("Workbench")).toBeInTheDocument()
-    expect(screen.getByText("Work Threads")).toBeInTheDocument()
+    expect(screen.queryByText("Workbench")).toBeNull()
+    expect(await screen.findByText("My Bots")).toBeInTheDocument()
 
-    // Selecting the Workbench workspace entry navigates to /c/me/threads and closes Spotlight
-    fireEvent.click(screen.getByText("Workbench").closest("button")!)
-    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith("/c/me/threads")
+    // Selecting My Bots navigates to /c/me/bots and closes Spotlight
+    fireEvent.click(screen.getByText("My Bots").closest("button")!)
+    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith("/c/me/bots")
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
   })
 
@@ -606,7 +606,7 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     render(<QuickSwitcherDialog open />)
 
     expect(screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeInTheDocument()
-    expect(screen.getByText("Workbench")).toBeInTheDocument()
+    expect(screen.queryByText("Workbench")).toBeNull()
     expect(screen.getByText("Friends")).toBeInTheDocument()
     expect(screen.queryByText(/Network offline/i)).toBeNull()
   })

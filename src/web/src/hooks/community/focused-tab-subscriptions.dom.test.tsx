@@ -58,7 +58,7 @@ beforeEach(() => {
 
 describe("FocusedTabSubscriptions", () => {
   it("safely renders nothing when QueryClient or CommunityDbRegistry is absent", () => {
-    const view = render(<FocusedTabSubscriptions serverId="srv_1" isThreadsRoute={false} routeCommitted accountId="u_1" />)
+    const view = render(<FocusedTabSubscriptions serverId="srv_1" routeCommitted accountId="u_1" />)
     expect(view.container.innerHTML).toBe("")
     expect(mocks.usePresence).not.toHaveBeenCalled()
     expect(mocks.useDms).not.toHaveBeenCalled()
@@ -73,7 +73,7 @@ describe("FocusedTabSubscriptions", () => {
     const view = render(
       <QueryClientProvider client={client}>
         <CommunityDbProvider registry={registry}>
-          <FocusedTabSubscriptions serverId="srv_1" isThreadsRoute={false} routeCommitted accountId="u_1" />
+          <FocusedTabSubscriptions serverId="srv_1" routeCommitted accountId="u_1" />
         </CommunityDbProvider>
       </QueryClientProvider>,
     )
@@ -92,7 +92,7 @@ describe("FocusedTabSubscriptions", () => {
     view.rerender(
       <QueryClientProvider client={client}>
         <CommunityDbProvider registry={registry}>
-          <FocusedTabSubscriptions serverId="srv_1" isThreadsRoute={false} routeCommitted accountId="u_2" />
+          <FocusedTabSubscriptions serverId="srv_1" routeCommitted accountId="u_2" />
         </CommunityDbProvider>
       </QueryClientProvider>,
     )
@@ -113,13 +113,13 @@ describe("FocusedTabSubscriptions", () => {
     view.unmount()
   })
 
-  it("keeps DM list and friends presence active for focused /c/me tabs and stays dormant on work threads", () => {
+  it("keeps DM list and friends presence active for focused /c/me tabs", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const registry = createCommunityDbRegistry(client, "u_1")
     const view = render(
       <QueryClientProvider client={client}>
         <CommunityDbProvider registry={registry}>
-          <FocusedTabSubscriptions serverId={null} isThreadsRoute={false} routeCommitted accountId="u_1" />
+          <FocusedTabSubscriptions serverId={null} routeCommitted accountId="u_1" />
         </CommunityDbProvider>
       </QueryClientProvider>,
     )
@@ -127,17 +127,6 @@ describe("FocusedTabSubscriptions", () => {
     expect(mocks.useDms).toHaveBeenCalledTimes(1)
     expect(mocks.useFriendsPresence).toHaveBeenCalledWith(true)
     expect(mocks.usePresence).not.toHaveBeenCalled()
-
-    vi.clearAllMocks()
-    view.rerender(
-      <QueryClientProvider client={client}>
-        <CommunityDbProvider registry={registry}>
-          <FocusedTabSubscriptions serverId={null} isThreadsRoute routeCommitted accountId="u_1" />
-        </CommunityDbProvider>
-      </QueryClientProvider>,
-    )
-    expect(mocks.useDms).not.toHaveBeenCalled()
-    expect(mocks.useFriendsPresence).not.toHaveBeenCalled()
     view.unmount()
   })
 })
