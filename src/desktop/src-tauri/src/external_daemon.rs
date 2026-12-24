@@ -34,6 +34,39 @@ impl DaemonRuntimeResolution {
 fn path_env_value(env: &[(String, String)]) -> Option<&str> {
     env.iter().find(|(k, _)| if cfg!(windows) { k.eq_ignore_ascii_case("PATH") } else { k == "PATH" }).map(|(_, v)| v.as_str())
 }
+fn strip_windows_verbatim_prefix_for_platform(path: &Path, is_windows: bool) -> PathBuf {
+    if !is_windows {
+        return path.to_path_buf();
+    }
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    let bytes = raw.as_bytes();
+    if bytes.get(..8).is_some_and(|h| h.eq_ignore_ascii_case(br"\\?\UNC\")) {
+        let rest = &raw[8..];
+        if !rest.is_empty() {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        return path.to_path_buf();
+    }
+    if bytes.get(..4) == Some(br"\\?\")
+        && bytes.get(4).is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(5) == Some(&b':')
+        && matches!(bytes.get(6), None | Some(b'\\') | Some(b'/'))
+    {
+        return PathBuf::from(&raw[4..]);
+    }
+    path.to_path_buf()
+}
+
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    strip_windows_verbatim_prefix_for_platform(path, cfg!(windows))
+}
+
+fn canonicalize_for_launch(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path).map(|p| strip_windows_verbatim_prefix(&p))
+}
+
 fn resolve_canonical_with_nonexistent_tail(path: &Path) -> PathBuf {
     if let Ok(canon) = fs::canonicalize(path) { return canon; }
     let comps: Vec<_> = path.components().collect();
@@ -62,11 +95,8 @@ fn normalize_path_for_prefix_check(path: &Path, is_windows: bool) -> String {
         let s = out.to_string_lossy().into_owned();
         return if s.len() > 1 { s.trim_end_matches('/').to_string() } else { s };
     }
-    let raw = resolved.to_string_lossy();
-    let stripped = raw.strip_prefix(r"\\?\UNC\").or_else(|| raw.strip_prefix(r"\\?\unc\"))
-        .map(|tail| format!("//{tail}"))
-        .unwrap_or_else(|| raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string())
-        .replace('\\', "/");
+    let normalized = strip_windows_verbatim_prefix_for_platform(&resolved, true);
+    let stripped = normalized.to_string_lossy().replace('\\', "/");
     let mut parts = Vec::<&str>::new();
     for seg in stripped.split('/').filter(|s| !s.is_empty() && *s != ".") {
         if seg == ".." { if parts.len() > 1 { parts.pop(); } } else { parts.push(seg); }
@@ -108,7 +138,7 @@ fn has_js_ext(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "js" | "mjs" | "cjs"))
 }
 fn verify_daemon_package_entry(entry: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> Option<PathBuf> {
-    let canon = fs::canonicalize(entry).ok()?;
+    let canon = canonicalize_for_launch(entry).ok()?;
     if !has_js_ext(&canon) || !fs::metadata(&canon).ok()?.is_file() || !is_trusted_absolute_path(&canon, managed_root, env, allow_temp) { return None; }
     let mut cur = canon.parent();
     for _ in 0..4 {
@@ -117,7 +147,7 @@ fn verify_daemon_package_entry(entry: &Path, managed_root: Option<&Path>, env: &
         if fs::symlink_metadata(&pkg_path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file() && m.len() <= 65536) {
             let pkg: serde_json::Value = serde_json::from_str(&fs::read_to_string(&pkg_path).ok()?).ok()?;
             if pkg.get("name").and_then(|v| v.as_str()) != Some("@alook/daemon") { return None; }
-            return (fs::canonicalize(dir.join(pkg.get("bin")?.get("alook-daemon")?.as_str()?)).ok()? == canon).then_some(canon);
+            return (canonicalize_for_launch(&dir.join(pkg.get("bin")?.get("alook-daemon")?.as_str()?)).ok()? == canon).then_some(canon);
         }
         cur = dir.parent();
     }
@@ -185,7 +215,7 @@ fn resolve_external_cli_entry(cand: &Path, managed_root: Option<&Path>, env: &[(
     let name = cand.file_name()?.to_str()?;
     let valid = if cfg!(windows) { name.eq_ignore_ascii_case("alook-daemon.cmd") || name.eq_ignore_ascii_case("alook-daemon") } else { name == "alook-daemon" };
     if !valid || !is_trusted_absolute_path(cand, managed_root, env, allow_temp) { return None; }
-    let canon = fs::canonicalize(cand).ok()?;
+    let canon = canonicalize_for_launch(cand).ok()?;
     if !is_trusted_absolute_path(&canon, managed_root, env, allow_temp) { return None; }
     if has_js_ext(&canon) { verify_daemon_package_entry(&canon, managed_root, env, allow_temp) } else { extract_npm_shim_entry(&canon).and_then(|e| verify_daemon_package_entry(&e, managed_root, env, allow_temp)) }
 }
@@ -197,7 +227,7 @@ fn resolve_external_node_candidates(shim_dir: &Path, managed_root: Option<&Path>
     let mut out = Vec::<PathBuf>::new();
     for d in dirs.into_iter().filter(|d| is_trusted_absolute_path(d, managed_root, env, allow_temp)) {
         if out.len() >= MAX_EXTERNAL_NODE_CANDIDATES { break; }
-        let Ok(c) = fs::canonicalize(d.join(node_name)) else { continue };
+        let Ok(c) = canonicalize_for_launch(&d.join(node_name)) else { continue };
         if is_trusted_absolute_path(&c, managed_root, env, allow_temp) && is_executable_file(&c) && !out.contains(&c) {
             out.push(c);
         }
@@ -286,7 +316,6 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
     fn write_mock_pkg(root: &Path, name: &str, bin_name: &str, entry_rel: &str, script: &str) -> PathBuf {
         let entry = root.join(entry_rel);
         fs::create_dir_all(entry.parent().unwrap()).unwrap();
@@ -491,6 +520,106 @@ mod tests {
                 assert_eq!(v.node_bin, fs::canonicalize(&good_node).unwrap());
             }
             other => panic!("expected Verified via nvm node 22, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes_safely_and_preserves_special_device_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\C:\Users\Alice\index.js"), true),
+            PathBuf::from(r"C:\Users\Alice\index.js")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\c:\Users\Alice\index.js"), true),
+            PathBuf::from(r"c:\Users\Alice\index.js")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\C:"), true),
+            PathBuf::from("C:")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\C:/Users/Alice/index.js"), true),
+            PathBuf::from("C:/Users/Alice/index.js")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\UNC\server\share\node.exe"), true),
+            PathBuf::from(r"\\server\share\node.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\unc\server\share\node.exe"), true),
+            PathBuf::from(r"\\server\share\node.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new("\\\\?\\C:\\Users\\Alice\\\u{4e2d}\u{6587}\\index.js"), true),
+            PathBuf::from("C:\\Users\\Alice\\\u{4e2d}\u{6587}\\index.js")
+        );
+        // Preserve special device paths, empty UNC prefix, normal paths, and POSIX paths untouched.
+        for preserved in [
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\foo",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\foo",
+            r"\\?\UNC\",
+            r"C:\foo\bar.js",
+            "\\\\?\\\u{4e2d}\u{6587}\\foo",
+        ] {
+            assert_eq!(
+                strip_windows_verbatim_prefix_for_platform(Path::new(preserved), true),
+                PathBuf::from(preserved)
+            );
+        }
+        assert_eq!(
+            strip_windows_verbatim_prefix_for_platform(Path::new(r"\\?\C:\Users\Alice\index.js"), false),
+            PathBuf::from(r"\\?\C:\Users\Alice\index.js")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_external_resolution_strips_verbatim_prefix_for_node_and_cli_entry() {
+        let root = make_temp_dir("win-verbatim");
+        let managed = root.join("managed");
+        let npm_dir = root.join("npm");
+        let node_dir = root.join("node");
+        fs::create_dir_all(&npm_dir).unwrap();
+        fs::create_dir_all(&node_dir).unwrap();
+
+        let _entry = write_mock_pkg(
+            &npm_dir.join("node_modules/@alook/daemon"),
+            "@alook/daemon",
+            "alook-daemon",
+            "dist/cli/index.js",
+            "console.log('0.1.118');\n",
+        );
+        let cmd_shim = npm_dir.join("alook-daemon.cmd");
+        fs::write(
+            &cmd_shim,
+            "@ECHO off\r\nnode \"%~dp0\\node_modules\\@alook\\daemon\\dist\\cli\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        let node_exe = node_dir.join("node.exe");
+        fs::write(&node_exe, b"MZ").unwrap();
+
+        let path_val = format!("{};{}", node_dir.display(), npm_dir.display());
+        let env = vec![("PATH".to_string(), path_val)];
+
+        let cli_entry = resolve_external_cli_entry(&cmd_shim, Some(&managed), &env, true)
+            .expect("windows alook-daemon.cmd should resolve to package entry");
+        assert!(cli_entry.is_file());
+        assert!(
+            !cli_entry.to_string_lossy().starts_with(r"\\?\"),
+            "cli_entry must not keep verbatim prefix: {}",
+            cli_entry.display()
+        );
+
+        let nodes = resolve_external_node_candidates(&npm_dir, Some(&managed), &env, true);
+        assert!(!nodes.is_empty(), "expected node.exe candidate");
+        for node_bin in &nodes {
+            assert!(node_bin.is_file());
+            assert!(
+                !node_bin.to_string_lossy().starts_with(r"\\?\"),
+                "node_bin must not keep verbatim prefix: {}",
+                node_bin.display()
+            );
         }
         let _ = fs::remove_dir_all(&root);
     }
