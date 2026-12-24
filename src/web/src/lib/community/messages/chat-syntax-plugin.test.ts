@@ -34,11 +34,9 @@ describe("Alook doc guide ref examples — tokenizer contract", () => {
       ["/.group/<id>#N", { type: "channelRef", value: "/.group/ab12cd34#37" }],
       ["/.group/<id>/#N", { type: "channelRef", value: "/.group/ab12cd34/#37" }],
       ["/.group/<id>/#N#M", { type: "channelRef", value: "/.group/ab12cd34/#37#9" }],
-      ["/.work/<id>", { type: "channelRef", value: "/.work/ab12cd34" }],
-      ["/.work/<id>#N", { type: "channelRef", value: "/.work/ab12cd34#37" }],
     ])
 
-    expect(syntaxes).toHaveLength(13)
+    expect(syntaxes).toHaveLength(11)
     expect([...syntaxes].sort()).toEqual([...expected.keys()].sort())
     for (const syntax of syntaxes) {
       const example = syntax.replaceAll("<server>", "Alook#1234")
