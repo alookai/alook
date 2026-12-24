@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { CHANGELOG_ENTRIES, type ChangelogEntry } from "@/lib/changelog"
+import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
 import {
   LandingReleaseSection,
   buildReleaseHeatmapWindow,
@@ -185,5 +186,19 @@ describe("30-day release heatmap and slide-in section", () => {
         `/changelog#${entry.version}`,
       )
     }
+  })
+
+  it("keeps LANDING_RELEASE_ENTRIES synced with CHANGELOG_ENTRIES 30-day window without highlight prose", () => {
+    const fullWindow = buildReleaseHeatmapWindow(CHANGELOG_ENTRIES, 30)
+    const summaryWindow = buildReleaseHeatmapWindow(LANDING_RELEASE_ENTRIES, 30)
+    expect(summaryWindow).toEqual(fullWindow)
+    expect(LANDING_RELEASE_ENTRIES.slice(0, 5)).toEqual(
+      CHANGELOG_ENTRIES.slice(0, 5).map((entry) => ({
+        version: entry.version,
+        date: entry.date,
+        summary: entry.summary,
+        highlightCount: entry.highlights.length,
+      })),
+    )
   })
 })

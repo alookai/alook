@@ -7,9 +7,23 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import type { ChangelogEntry } from "@/lib/changelog"
+import type { ChangelogSummaryEntry } from "@/lib/changelog-summary"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
 import heatmapStyles from "./landing-release-heatmap.module.css"
+
+type LandingReleaseEntry =
+  | ChangelogSummaryEntry
+  | (Pick<ChangelogEntry, "version" | "date" | "summary" | "highlights"> & {
+      readonly highlightCount?: number
+    })
+
+const getHighlightCount = (entry: LandingReleaseEntry) =>
+  "highlightCount" in entry && typeof entry.highlightCount === "number"
+    ? entry.highlightCount
+    : "highlights" in entry
+      ? entry.highlights.length
+      : 0
 
 const HEATMAP_DAY_MS = 86_400_000
 const HEATMAP_SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
@@ -48,11 +62,11 @@ function leadReleaseTitle(summary: string): string {
 const formatVersionRange = (versions: readonly string[]) =>
   versions.length <= 1 ? (versions[0] ?? "") : `${versions[0]} – ${versions[versions.length - 1]}`
 
-export function buildReleaseHeatmapWindow(entries: readonly ChangelogEntry[], days = 30): ReleaseHeatmapWindow {
+export function buildReleaseHeatmapWindow(entries: readonly LandingReleaseEntry[], days = 30): ReleaseHeatmapWindow {
   if (entries.length === 0 || days <= 0) return { anchorDate: "", rangeLabel: "", totalReleases: 0, activeDays: 0, days: [] }
   const anchorDate = entries[0].date
   const startMs = Date.parse(`${anchorDate}T00:00:00Z`) - (days - 1) * HEATMAP_DAY_MS
-  const byDate = new Map<string, ChangelogEntry[]>()
+  const byDate = new Map<string, LandingReleaseEntry[]>()
   for (const entry of entries) {
     const bucket = byDate.get(entry.date)
     if (bucket) bucket.push(entry)
@@ -82,7 +96,7 @@ function LandingReleaseHeatmap({
   selectedDate,
   onSelectDate,
 }: {
-  entries: readonly ChangelogEntry[]
+  entries: readonly LandingReleaseEntry[]
   days?: number
   selectedDate: string | null
   onSelectDate: (date: string | null, trigger?: HTMLButtonElement | null) => void
@@ -144,9 +158,9 @@ function LandingReleaseHeatmap({
   )
 }
 
-function ReleaseRow({ entry }: { entry: ChangelogEntry }) {
+function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
   const leadTitle = leadReleaseTitle(entry.summary)
-  const extraCount = Math.max(0, entry.highlights.length - 1)
+  const extraCount = Math.max(0, getHighlightCount(entry) - 1)
   return (
     <li>
       <Link
@@ -177,7 +191,7 @@ export function LandingReleaseSection({
   containerClassName,
   isLoggedIn = false,
 }: {
-  entries: readonly ChangelogEntry[]
+  entries: readonly LandingReleaseEntry[]
   containerClassName: string
   isLoggedIn?: boolean
 }) {
@@ -276,7 +290,7 @@ export function LandingReleaseSection({
                   {recentReleases.map((entry, index) => {
                     if (index > 0) return <ReleaseRow key={entry.version} entry={entry} />
                     const leadTitle = leadReleaseTitle(entry.summary)
-                    const extraCount = Math.max(0, entry.highlights.length - 1)
+                    const extraCount = Math.max(0, getHighlightCount(entry) - 1)
                     return (
                       <li key={entry.version} className="py-6">
                         <div className="flex items-baseline gap-4">

@@ -1,4 +1,9 @@
 export const CHANGELOG_RELATIVE_PATH = "src/web/src/lib/changelog.json";
+export const CHANGELOG_SUMMARY_RELATIVE_PATH = "src/web/src/lib/changelog-summary.json";
+
+const HEATMAP_WINDOW_DAYS = 30;
+const HEATMAP_DAY_MS = 86_400_000;
+const MIN_SUMMARY_ENTRIES = 5;
 
 const BUMP_TYPES = new Set(["patch", "minor", "major"]);
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -288,6 +293,28 @@ export function prependChangelogEntry(existingEntries, newEntry) {
 
 export function formatChangelogJson(entries) {
   return JSON.stringify(entries, null, 2) + "\n";
+}
+
+export function buildChangelogSummaryEntries(
+  entries,
+  days = HEATMAP_WINDOW_DAYS,
+  minEntries = MIN_SUMMARY_ENTRIES,
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const anchorMs = Date.parse(`${entries[0].date}T00:00:00Z`);
+  const cutoffMs = Number.isFinite(anchorMs) ? anchorMs - (days - 1) * HEATMAP_DAY_MS : -Infinity;
+  return entries
+    .filter((entry, index) => {
+      if (index < minEntries) return true;
+      const entryMs = Date.parse(`${entry.date}T00:00:00Z`);
+      return Number.isFinite(entryMs) && entryMs >= cutoffMs;
+    })
+    .map((entry) => ({
+      version: entry.version,
+      date: entry.date,
+      summary: entry.summary,
+      highlightCount: Array.isArray(entry.highlights) ? entry.highlights.length : 0,
+    }));
 }
 
 export function planBumpRelease({

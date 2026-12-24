@@ -1,0 +1,260 @@
+[
+  {
+    "version": "v0.1.114",
+    "date": "2026-12-23",
+    "summary": "Messaging Kernel V2.1, Faster Forum & Chat Latency, Multi-Account Login Fixes, and Viewer-Centric Reply Folding",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.113",
+    "date": "2026-12-22",
+    "summary": "Windows-Signed Desktop Release, Interleaved Bot Chain Folding, and Tauri 2.13",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.112",
+    "date": "2026-12-22",
+    "summary": "Desktop Release, Faster Cold Start, and Windows Code Signing",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.111",
+    "date": "2026-12-22",
+    "summary": "Desktop Release, Multi-Account Quota Switching, Unified Tasks Deck, and Gmail Triggers",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.110",
+    "date": "2026-12-22",
+    "summary": "Desktop Release, Instant Thread & Inbox Jumps, Desktop Timeline Navigation, and Built-In Computer Control",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.109",
+    "date": "2026-12-21",
+    "summary": "Desktop Cache Recovery, Faster Stickers & Memes, Active Sessions Hierarchy, and Security Hardening",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.108",
+    "date": "2026-12-20",
+    "summary": "Desktop Release, Instant Inbox, Cross-Machine Parallel Tasks, and Legacy Update Recovery",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.107",
+    "date": "2026-12-20",
+    "summary": "Live Update Rollout Verification",
+    "highlightCount": 1
+  },
+  {
+    "version": "v0.1.106",
+    "date": "2026-12-20",
+    "summary": "Desktop Release, Hardened Updates, Instant Composer, and Active Sessions Polish",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.105",
+    "date": "2026-12-19",
+    "summary": "Seamless App Updates, Bot Memory Receipts, Multi-Agent Subtasks, and Smoother Chat",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.104",
+    "date": "2026-12-19",
+    "summary": "Cold-Boot Recovery, Inbox Unread Triage, and Security & Privacy Hardening",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.103",
+    "date": "2026-12-19",
+    "summary": "Desktop Home, Focused Tabs, Workbench & Media Continuity, and Faster Landing",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.102",
+    "date": "2026-12-18",
+    "summary": "Desktop release (macOS, Windows, Linux) + hardened onboarding, security isolation, runtime speedups, and redesigned public pages",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.101",
+    "date": "2026-12-17",
+    "summary": "Unified onboarding, smoother updates, and privacy controls",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.100",
+    "date": "2026-12-16",
+    "summary": "Desktop release (macOS, Windows, Linux) + Alook Slides, attachment & Page forwarding, and performance upgrades",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.99",
+    "date": "2026-12-16",
+    "summary": "Alook Slides, in-place static Page updates, attachment & Page forwarding, smoother chat & rail performance, and daemon upgrades",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.98",
+    "date": "2026-12-16",
+    "summary": "Channelized Work Threads, native desktop tabs & window chrome, stricter mentions-only Inbox, and runtime speedups",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.97",
+    "date": "2026-12-15",
+    "summary": "Meme stickers, dot-matrix activity counter, and free browser-local developer tools",
+    "highlightCount": 5
+  },
+  {
+    "version": "v0.1.96",
+    "date": "2026-12-15",
+    "summary": "One-click local CLI updates, Plan capacity trends, and unified Inbox dock",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.95",
+    "date": "2026-12-14",
+    "summary": "Home Work Threads, live agent status, and local PII attachment filtering",
+    "highlightCount": 4
+  },
+  {
+    "version": "v0.1.94",
+    "date": "2026-12-13",
+    "summary": "Parallel task hibernation and quieter muted channels",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.93",
+    "date": "2026-12-12",
+    "summary": "Read-only parallel tasks and unified channel headers",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.92",
+    "date": "2026-12-11",
+    "summary": "Pinned DMs drawer, personal thread pins, and quick bot permissions",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.91",
+    "date": "2026-12-11",
+    "summary": "Markdown Docs, read-only channels, and server moderation",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.90",
+    "date": "2026-12-10",
+    "summary": "Persistent DM pinning and one-click friend requests",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.89",
+    "date": "2026-12-09",
+    "summary": "Server permissions rebuild, per-server themes, and inline quote pills",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.88",
+    "date": "2026-12-09",
+    "summary": "Faster shared previews, upgraded message sharing, and Linux runtime polish",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.87",
+    "date": "2026-12-08",
+    "summary": "Approval-gated platform triggers and expanded webhook filters",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.86",
+    "date": "2026-12-08",
+    "summary": "Group chat side threads, faster cold boot, and lightbox download controls",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.85",
+    "date": "2026-12-07",
+    "summary": "Spotlight Quick Switcher, offline machine alerts, and typography controls",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.84",
+    "date": "2026-12-06",
+    "summary": "Dock-style Inbox stack and expanded code, table, and diagram blocks",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.83",
+    "date": "2026-12-04",
+    "summary": "Desktop release (macOS, Windows, Linux) + floating active-agents status card",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.82",
+    "date": "2026-12-04",
+    "summary": "Temporary group chats, multi-quote composer chips, and virtualized message scrolling",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.81",
+    "date": "2026-12-02",
+    "summary": "Swipeable Inbox stack, text-selection quoting, and instant local agent wakes",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.80",
+    "date": "2026-12-01",
+    "summary": "Clickable agent error DM alerts, friend removal controls, and faster homepage loads",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.79",
+    "date": "2026-12-01",
+    "summary": "30-day machine quota history, daily active runtime tracking, and batched agent wakes",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.78",
+    "date": "2026-12-01",
+    "summary": "Usage & token cost charts, public web link sharing, and IM bridge hardening",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.77",
+    "date": "2026-11-29",
+    "summary": "Schedule acknowledgments, interrupted-work recovery, and unified Triggers UI",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.76",
+    "date": "2026-11-29",
+    "summary": "Bidirectional IM bridges with media attachments and faster scroll caching",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.75",
+    "date": "2026-11-28",
+    "summary": "Interactive HTML artifact previews, trigger activity logs, and coalesced agent inputs",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.74",
+    "date": "2026-11-28",
+    "summary": "Per-bot direct webhook Triggers and unified private inbox",
+    "highlightCount": 2
+  },
+  {
+    "version": "v0.1.73",
+    "date": "2026-11-27",
+    "summary": "Household agent Schedules, faster cold starts, and mobile voice dictation fixes",
+    "highlightCount": 3
+  },
+  {
+    "version": "v0.1.72",
+    "date": "2026-11-24",
+    "summary": "Inline Inbox replies, zero-gutter overlay scrollbars, and Antigravity runtime support",
+    "highlightCount": 3
+  }
+]

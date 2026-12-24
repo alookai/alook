@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { workspacePackageRoots } from "./workspace-packages.mjs";
 import {
   CHANGELOG_RELATIVE_PATH,
+  CHANGELOG_SUMMARY_RELATIVE_PATH,
+  buildChangelogSummaryEntries,
   formatBumpUsage,
   formatChangelogJson,
   formatDryRunSummary,
@@ -36,6 +38,7 @@ function collectTargetFiles({ updateMinCli, includeDesktop, includeMobile }) {
     "src/desktop/src-tauri/Cargo.toml",
     "src/desktop/src-tauri/Cargo.lock",
     CHANGELOG_RELATIVE_PATH,
+    CHANGELOG_SUMMARY_RELATIVE_PATH,
   ];
   if (includeDesktop) relFiles.push("src/desktop/.deploy-version");
   if (includeMobile) relFiles.push("src/desktop/.deploy-version-mobile");
@@ -140,9 +143,15 @@ writeFileSync(cargoLockPath, cargoLock);
 files.push(cargoLockPath);
 console.log(`  Cargo.lock: alook-desktop → ${version}`);
 
+const changelogSummaryPath = join(ROOT, CHANGELOG_SUMMARY_RELATIVE_PATH);
 writeFileSync(changelogPath, formatChangelogJson(updatedChangelogEntries));
 files.push(changelogPath);
 console.log(`  ${CHANGELOG_RELATIVE_PATH}: prepended ${changelogEntry.version}`);
+
+const summaryEntries = buildChangelogSummaryEntries(updatedChangelogEntries);
+writeFileSync(changelogSummaryPath, formatChangelogJson(summaryEntries));
+files.push(changelogSummaryPath);
+console.log(`  ${CHANGELOG_SUMMARY_RELATIVE_PATH}: synced ${summaryEntries.length} recent entries`);
 
 if (includeDesktop) {
   const triggerPath = join(ROOT, "src/desktop/.deploy-version");

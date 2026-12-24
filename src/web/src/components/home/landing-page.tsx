@@ -6,7 +6,7 @@ import { DocumentNavigationLink } from "./document-navigation-link"
 
 import Image from "next/image"
 import { useCallback, useRef, useState, type ReactNode } from "react"
-import { CHANGELOG_ENTRIES } from "@/lib/changelog"
+import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { HeroSection } from "./hero-section"
@@ -111,7 +111,7 @@ export function LandingPageShell({
   const valueSections = <LandingValueSections isLoggedIn={isLoggedIn} values={values} />
   const releaseSection = (
     <LandingReleaseSection
-      entries={CHANGELOG_ENTRIES}
+      entries={LANDING_RELEASE_ENTRIES}
       containerClassName={styles.siteContainer}
       isLoggedIn={isLoggedIn}
     />

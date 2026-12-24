@@ -1,17 +1,5 @@
 [
   {
-    "version": "v0.1.115",
-    "date": "2026-12-24",
-    "summary": "Desktop Managed Local Runtime, Interactive Alook Pages, GenUI, and Messaging Kernel Phase 2",
-    "highlights": [
-      "Shipped the v0.1.115 Desktop release (macOS, Windows, Linux) with a built-in managed local daemon runtime featuring external-first resolution, zero-Node automatic bootstrap, signed atomic slot updates, HTTP/HTTPS system proxy support, headless auto-pairing, v0.1.114 desktop compatibility, and Windows external path hardening.",
-      "Added interactive Alook Pages with shared state and bot notifications, native GenUI (--ui) and Inline HTML base styling with cached previews and mobile fullscreen scroll, E2EE ephemeral R2 binary file transfers and large remote screenshots, and 48-hour inactivity auto-archiving for unpinned Workbench threads.",
-      "Completed Messaging Kernel V2.1 Phase 2 (retiring legacy bridge triggers and read-state/sequence tables) and optimized unread cursor scans, task detail D1 queries, conversation entry caching, quick-switcher DOM, and zero-copy streaming.",
-      "Hardened remote tunnel and Gmail authentication, cloud attachment PII/PDF/ZIP scanning, pre-work rate limits, HTML preview storage isolation, Claude synthetic bubble suppression, Windows CLI discovery, and Workbench unread boundary alignment."
-    ],
-    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.115"
-  },
-  {
     "version": "v0.1.114",
     "date": "2026-12-23",
     "summary": "Messaging Kernel V2.1, Faster Forum & Chat Latency, Multi-Account Login Fixes, and Viewer-Centric Reply Folding",

@@ -5,6 +5,8 @@ import { dirname, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   CHANGELOG_RELATIVE_PATH,
+  CHANGELOG_SUMMARY_RELATIVE_PATH,
+  buildChangelogSummaryEntries,
   formatBumpUsage,
   formatChangelogJson,
   formatDryRunSummary,
@@ -381,6 +383,7 @@ describe("bump-version.mjs CLI behavior", () => {
 
       const committedFiles = fixture.git("show", "--name-only", "--format=", "HEAD").trim().split("\n")
       expect(committedFiles).toContain(CHANGELOG_RELATIVE_PATH)
+      expect(committedFiles).toContain(CHANGELOG_SUMMARY_RELATIVE_PATH)
       expect(committedFiles).toContain("src/desktop/.deploy-version")
       expect(committedFiles).toContain("src/desktop/.deploy-version-mobile")
       expect(committedFiles).not.toContain("src/web/wrangler.toml")
@@ -399,6 +402,8 @@ describe("bump-version.mjs CLI behavior", () => {
         releaseUrl: "https://github.com/alookai/alook/releases/tag/v0.1.97",
       })
       expect(fixture.read(CHANGELOG_RELATIVE_PATH).endsWith("\n")).toBe(true)
+      const summaryEntries = JSON.parse(fixture.read(CHANGELOG_SUMMARY_RELATIVE_PATH))
+      expect(summaryEntries).toEqual(buildChangelogSummaryEntries(entries))
     } finally {
       fixture.cleanup()
     }
