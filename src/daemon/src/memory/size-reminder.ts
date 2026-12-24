@@ -1,0 +1,156 @@
+import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
+import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
+
+export const MEMORY_SIZE_REMINDER_THRESHOLD_BYTES = 32 * 1024;
+export const DEFAULT_MEMORY_SIZE_REMINDER_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+export const DEFAULT_MEMORY_SIZE_REMINDER_GROWTH_BYTES = 4 * 1024;
+const MAX_LOG_ERROR_LEN = 160;
+
+export interface MemoryTurnSizeObservation {
+  changed: boolean;
+  sizeBytes: number | null;
+  sessionClosing?: boolean;
+}
+
+export interface MemorySizeTelemetryEvent {
+  surface: "memory";
+  target: "initial" | "cooldown_expired" | "growth";
+  outcome: "ok" | "error";
+  errorCode?: string;
+  durationMs?: number;
+  value: number;
+}
+
+export interface MemorySizeReminderOptions {
+  canDeliver?: (agentId: string) => boolean;
+  deliver: (agentId: string, message: { id: string; text: string }) => boolean | Promise<boolean>;
+  thresholdBytes?: number;
+  cooldownMs?: number;
+  growthBytes?: number;
+  now?: () => number;
+  onTelemetry?: (event: MemorySizeTelemetryEvent) => void;
+  onLog?: (level: "info" | "warn", msg: string, fields?: Record<string, unknown>) => void;
+}
+
+const positiveInt = (value: number | undefined, fallback: number): number =>
+  value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+
+export function formatMemorySizeKiB(bytes: number): string {
+  const safeBytes = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const rounded = Math.round((safeBytes / 1024) * 10) / 10;
+  const display = safeBytes > MEMORY_SIZE_REMINDER_THRESHOLD_BYTES && rounded <= 32 ? 32.1 : rounded;
+  return `${display.toFixed(1)} KiB`;
+}
+
+export function buildMemorySizeReminderPrompt(sizeBytes: number): string {
+  return (
+    `[Memory Size Reminder] Your \`memory.md\` is now ${formatMemorySizeKiB(sizeBytes)} (target <= 32 KiB); `
+    + "read `@alook-memory.md` to deduplicate/trim entries and move multi-step detail into `experiences/` "
+    + "while preserving `## Red Lines` (no need to reply to this reminder)."
+  );
+}
+
+export class MemorySizeReminder {
+  private readonly stateByAgent = new Map<string, { lastRemindedAtMs: number; lastRemindedBytes: number }>();
+  private readonly inFlightByAgent = new Map<string, symbol>();
+  private readonly thresholdBytes: number;
+  private readonly cooldownMs: number;
+  private readonly growthBytes: number;
+  private readonly now: () => number;
+  private deliverySeq = 0;
+  private stopped = false;
+
+  constructor(private readonly options: MemorySizeReminderOptions) {
+    this.thresholdBytes = positiveInt(options.thresholdBytes, MEMORY_SIZE_REMINDER_THRESHOLD_BYTES);
+    this.cooldownMs = positiveInt(options.cooldownMs, DEFAULT_MEMORY_SIZE_REMINDER_COOLDOWN_MS);
+    this.growthBytes = positiveInt(options.growthBytes, DEFAULT_MEMORY_SIZE_REMINDER_GROWTH_BYTES);
+    this.now = options.now ?? Date.now;
+  }
+
+  async observeTurnFinish(agentId: string, observation: MemoryTurnSizeObservation): Promise<void> {
+    if (this.stopped) return;
+    const { changed, sizeBytes, sessionClosing } = observation;
+    if (sizeBytes === null || !Number.isFinite(sizeBytes) || sizeBytes <= this.thresholdBytes) {
+      this.clearAgent(agentId);
+      return;
+    }
+    if (!changed || sessionClosing || this.inFlightByAgent.has(agentId)) return;
+    if (this.options.canDeliver && !this.options.canDeliver(agentId)) return;
+
+    const nowMs = this.now();
+    const prev = this.stateByAgent.get(agentId);
+    let target: MemorySizeTelemetryEvent["target"] = "initial";
+    let elapsedMs = 0;
+    if (prev) {
+      elapsedMs = Math.max(0, nowMs - prev.lastRemindedAtMs);
+      if (nowMs - prev.lastRemindedAtMs < this.cooldownMs) {
+        if (sizeBytes - prev.lastRemindedBytes < this.growthBytes) return;
+        target = "growth";
+      } else {
+        target = "cooldown_expired";
+      }
+    }
+
+    const token = Symbol();
+    this.inFlightByAgent.set(agentId, token);
+    this.deliverySeq += 1;
+    const value = Math.min(Math.max(1, Math.ceil(sizeBytes / 1024)), ANALYTICS_PUBLIC_MAX_VALUE);
+    let delivered = false;
+    let threw = false;
+    let errorDetail: string | undefined;
+    let stillCurrent = false;
+    try {
+      delivered = (await this.options.deliver(agentId, {
+        id: `${agentId}:memory-size:${nowMs}:${this.deliverySeq}`,
+        text: buildMemorySizeReminderPrompt(sizeBytes),
+      })) === true;
+    } catch (error) {
+      threw = true;
+      const raw = error instanceof Error ? error.message : String(error);
+      errorDetail = scrubAuditSecrets(raw).replace(/\s+/g, " ").trim().slice(0, MAX_LOG_ERROR_LEN);
+    } finally {
+      stillCurrent = !this.stopped && this.inFlightByAgent.get(agentId) === token;
+      if (stillCurrent) this.inFlightByAgent.delete(agentId);
+    }
+
+    const duration = elapsedMs > 0 ? { durationMs: elapsedMs } : {};
+    if (delivered) {
+      this.emitTelemetry({ surface: "memory", target, outcome: "ok", ...duration, value });
+      if (stillCurrent) this.stateByAgent.set(agentId, { lastRemindedAtMs: nowMs, lastRemindedBytes: sizeBytes });
+      return;
+    }
+    if (!stillCurrent) return;
+    const errorCode = threw ? "deliver_threw" : "deliver_rejected";
+    this.emitTelemetry({ surface: "memory", target, outcome: "error", errorCode, ...duration, value });
+    this.options.onLog?.("warn", "memory size reminder delivery failed", {
+      agentId,
+      target,
+      errorCode,
+      sizeBytes,
+      ...(errorDetail ? { error: errorDetail } : {}),
+    });
+  }
+
+  cancelPending(agentId: string): void {
+    this.inFlightByAgent.delete(agentId);
+  }
+
+  clearAgent(agentId: string): void {
+    this.stateByAgent.delete(agentId);
+    this.inFlightByAgent.delete(agentId);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.stateByAgent.clear();
+    this.inFlightByAgent.clear();
+  }
+
+  private emitTelemetry(event: MemorySizeTelemetryEvent): void {
+    try {
+      this.options.onTelemetry?.(event);
+    } catch {
+      // Fail-open: telemetry errors never disrupt reminder delivery or turn completion.
+    }
+  }
+}

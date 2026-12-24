@@ -137,6 +137,7 @@ export interface RegisterDaemonWsHandlersDeps {
   getLivenessReminder?: () => Pick<RunningLivenessReminder, "clearAgent"> | null;
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
+  onBotStopped?: (agentId: string) => void;
   onBotRemoved?: (agentId: string) => void;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
@@ -372,6 +373,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (cmd.type === "agent:stop") {
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
       deps.getLivenessReminder?.()?.clearAgent(agentId);
+      deps.onBotStopped?.(agentId);
     } else {
       try {
         resolvePinStore()?.clear(agentId);

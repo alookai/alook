@@ -18,6 +18,7 @@ import type { Logger } from "../logger.js";
 import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import type { BotAuditContext, EmitBotAuditEventFn } from "../daemon/daemon-types.js";
+import type { MemoryTurnSizeObservation } from "./size-reminder.js";
 
 const MEMORY_FILE_NAME = "memory.md";
 const EXPERIENCES_DIR_NAME = "experiences";
@@ -41,6 +42,7 @@ interface ExperienceStatCacheEntry {
 export interface BotMemorySnapshot {
   memoryHash: string | null;
   memoryText: string;
+  memorySize?: number | null;
   experiences: Map<string, string>;
 }
 
@@ -96,12 +98,17 @@ function readRegularFileBounded(
   }
 }
 
-function snapshotMemoryFile(workdir: string): { memoryHash: string | null; memoryText: string } {
+function snapshotMemoryFile(workdir: string): {
+  memoryHash: string | null;
+  memoryText: string;
+  memorySize: number | null;
+} {
   const rawMemory = readRegularFileBounded(path.join(workdir, MEMORY_FILE_NAME), MAX_MEMORY_READ_BYTES);
   const memoryFile = rawMemory && !rawMemory.buf.includes(0) ? rawMemory : null;
   return {
     memoryHash: memoryFile ? sha256(memoryFile.buf) : null,
     memoryText: memoryFile ? memoryFile.buf.toString("utf8") : "",
+    memorySize: memoryFile ? memoryFile.size : null,
   };
 }
 
@@ -479,10 +486,15 @@ export async function buildBotMemoryUpdatePayload(args: {
   });
 }
 
+export interface MemoryTurnFinishContext extends Pick<BotAuditContext, "sessionId" | "launchId"> {
+  sessionClosing?: boolean;
+}
+
 export interface MemoryTurnTracker {
   beginTurn(agentId: string): void;
   checkpointTurn(agentId: string, context?: Pick<BotAuditContext, "sessionId" | "launchId">): Promise<void>;
-  finishTurn(agentId: string, context?: Pick<BotAuditContext, "sessionId" | "launchId">): Promise<void>;
+  finishTurn(agentId: string, context?: MemoryTurnFinishContext): Promise<void>;
+  fenceReminder(agentId: string): void;
   clearAgent(agentId: string): void;
 }
 
@@ -490,10 +502,14 @@ export function createMemoryTurnTracker(deps: {
   workdirFor: (agentId: string) => string;
   pii?: PiiProxy;
   emitBotAuditEvent: EmitBotAuditEventFn;
+  onMemoryObserved?: (agentId: string, observation: MemoryTurnSizeObservation) => void | Promise<void>;
   isStopping?: () => boolean;
   log?: Logger;
 }): MemoryTurnTracker {
   const baselines = new Map<string, BotMemorySnapshot>();
+  const turnMemoryChanged = new Set<string>();
+  const reminderGenerations = new Map<string, number>();
+  const turnReminderStartGen = new Map<string, number>();
   const expCacheByAgent = new Map<string, Map<string, ExperienceStatCacheEntry>>();
   const generations = new Map<string, number>();
   const pendingByAgent = new Map<string, Promise<void>>();
@@ -502,52 +518,88 @@ export function createMemoryTurnTracker(deps: {
   function flush(
     agentId: string,
     clearBaseline: boolean,
-    context?: Pick<BotAuditContext, "sessionId" | "launchId">,
+    context?: MemoryTurnFinishContext,
   ): Promise<void> {
     const prev = pendingByAgent.get(agentId) ?? Promise.resolve();
     const before = baselines.get(agentId);
     if (!before) return prev;
     const gen = generations.get(agentId) ?? 0;
-    let after: BotMemorySnapshot;
+    const startReminderGen = turnReminderStartGen.get(agentId) ?? (reminderGenerations.get(agentId) ?? 0);
+    let after: BotMemorySnapshot | null = null;
+    let observation: MemoryTurnSizeObservation | undefined;
     try {
       const workdir = deps.workdirFor(agentId);
-      const { memoryHash, memoryText } = snapshotMemoryFile(workdir);
-      if (before.memoryHash === memoryHash) {
-        if (clearBaseline) baselines.delete(agentId);
-        return prev;
+      const { memoryHash, memoryText, memorySize } = snapshotMemoryFile(workdir);
+      const hashChanged = before.memoryHash !== memoryHash;
+      const fileChanged = hashChanged || before.memorySize !== memorySize;
+      if (hashChanged || (!clearBaseline && fileChanged)) {
+        after = {
+          memoryHash,
+          memoryText,
+          memorySize,
+          experiences: hashChanged ? snapshotExperiences(workdir, expCacheFor(agentId)) : before.experiences,
+        };
       }
-      after = {
-        memoryHash,
-        memoryText,
-        experiences: snapshotExperiences(workdir, expCacheFor(agentId)),
-      };
+      if (!clearBaseline) {
+        if (!fileChanged) return prev;
+        turnMemoryChanged.add(agentId);
+        baselines.set(agentId, after!);
+        if (!hashChanged) return prev;
+      } else {
+        const changedInTurn = fileChanged || turnMemoryChanged.has(agentId);
+        baselines.delete(agentId);
+        turnMemoryChanged.delete(agentId);
+        turnReminderStartGen.delete(agentId);
+        if (!hashChanged && !deps.onMemoryObserved) return prev;
+        observation = {
+          changed: changedInTurn,
+          sizeBytes: memorySize,
+          sessionClosing: context?.sessionClosing === true,
+        };
+      }
     } catch (err) {
-      if (clearBaseline) baselines.delete(agentId);
+      if (clearBaseline) {
+        baselines.delete(agentId);
+        turnMemoryChanged.delete(agentId);
+        turnReminderStartGen.delete(agentId);
+      }
       deps.log?.debug("memory turn diff snapshot failed", { agentId, err: String(err) });
       return prev;
     }
-    if (clearBaseline) baselines.delete(agentId);
-    else baselines.set(agentId, after);
     const task = prev
       .then(async () => {
         if (deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;
-        const payload = await buildBotMemoryUpdatePayload({
-          botId: agentId,
-          before,
-          after,
-          pii: deps.pii,
-        });
-        if (!payload || deps.isStopping?.() || (generations.get(agentId) ?? 0) !== gen) return;
-        deps.emitBotAuditEvent(
-          agentId,
-          { kind: "memory_updated", payload },
-          {
-            eventId: randomUUID(),
-            occurredAt: new Date().toISOString(),
-            sessionId: context?.sessionId ?? null,
-            launchId: context?.launchId ?? null,
-          },
-        );
+        if (after && before.memoryHash !== after.memoryHash) {
+          const payload = await buildBotMemoryUpdatePayload({
+            botId: agentId,
+            before,
+            after,
+            pii: deps.pii,
+          });
+          if (payload && !deps.isStopping?.() && (generations.get(agentId) ?? 0) === gen) {
+            deps.emitBotAuditEvent(
+              agentId,
+              { kind: "memory_updated", payload },
+              {
+                eventId: randomUUID(),
+                occurredAt: new Date().toISOString(),
+                sessionId: context?.sessionId ?? null,
+                launchId: context?.launchId ?? null,
+              },
+            );
+          }
+        }
+        if (observation && deps.onMemoryObserved && !deps.isStopping?.() && (generations.get(agentId) ?? 0) === gen) {
+          const fenced = (reminderGenerations.get(agentId) ?? 0) !== startReminderGen;
+          try {
+            await deps.onMemoryObserved(agentId, {
+              ...observation,
+              sessionClosing: observation.sessionClosing === true || fenced,
+            });
+          } catch (err) {
+            deps.log?.debug("memory size observation failed", { agentId, err: String(err) });
+          }
+        }
       })
       .catch((err) => {
         deps.log?.debug("memory turn diff emit failed", { agentId, err: String(err) });
@@ -564,6 +616,7 @@ export function createMemoryTurnTracker(deps: {
       if (baselines.has(agentId)) return;
       try {
         const workdir = deps.workdirFor(agentId);
+        turnReminderStartGen.set(agentId, reminderGenerations.get(agentId) ?? 0);
         baselines.set(agentId, { ...snapshotMemoryFile(workdir), experiences: snapshotExperiences(workdir, expCacheFor(agentId)) });
       } catch (err) {
         deps.log?.debug("memory baseline snapshot failed", { agentId, err: String(err) });
@@ -578,8 +631,15 @@ export function createMemoryTurnTracker(deps: {
       return flush(agentId, true, context);
     },
 
+    fenceReminder(agentId) {
+      reminderGenerations.set(agentId, (reminderGenerations.get(agentId) ?? 0) + 1);
+    },
+
     clearAgent(agentId) {
       baselines.delete(agentId);
+      turnMemoryChanged.delete(agentId);
+      turnReminderStartGen.delete(agentId);
+      reminderGenerations.delete(agentId);
       expCacheByAgent.delete(agentId);
       generations.set(agentId, (generations.get(agentId) ?? 0) + 1);
     },

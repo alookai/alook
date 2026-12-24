@@ -207,9 +207,10 @@ describe("liveness reminder outbound send, recovery helper & WS handler wiring",
     expect(rejected).toBe(false);
   });
 
-  it("clears only livenessReminder on agent:stop, clears bot via onBotRemoved on bot:removed, and preserves agent:reset", () => {
+  it("clears livenessReminder and fires onBotStopped on agent:stop, fires onBotRemoved on bot:removed, and preserves agent:reset", () => {
     const commandHandlers: Array<(cmd: unknown) => unknown> = [];
     const livenessClear = vi.fn();
+    const onBotStopped = vi.fn();
     const onBotRemoved = vi.fn();
 
     registerDaemonWsHandlers({
@@ -235,6 +236,7 @@ describe("liveness reminder outbound send, recovery helper & WS handler wiring",
       isStopping: () => false,
       getFollowWatchdog: () => null,
       getLivenessReminder: () => ({ clearAgent: livenessClear }),
+      onBotStopped,
       onBotRemoved,
       invalidateAgentUnreadBoundary: vi.fn(),
       refreshMachineQuotas: vi.fn(),
@@ -242,14 +244,17 @@ describe("liveness reminder outbound send, recovery helper & WS handler wiring",
 
     for (const fn of commandHandlers) fn({ type: "agent:reset", agentId: "bot-1" });
     expect(livenessClear).not.toHaveBeenCalled();
+    expect(onBotStopped).not.toHaveBeenCalled();
     expect(onBotRemoved).not.toHaveBeenCalled();
 
     for (const fn of commandHandlers) fn({ type: "agent:stop", agentId: "bot-1" });
     expect(livenessClear).toHaveBeenCalledExactlyOnceWith("bot-1");
+    expect(onBotStopped).toHaveBeenCalledExactlyOnceWith("bot-1");
     expect(onBotRemoved).not.toHaveBeenCalled();
 
     for (const fn of commandHandlers) fn({ type: "bot:removed", botId: "bot-2" });
     expect(livenessClear).toHaveBeenCalledTimes(1);
+    expect(onBotStopped).toHaveBeenCalledTimes(1);
     expect(onBotRemoved).toHaveBeenCalledExactlyOnceWith("bot-2");
   });
 });
