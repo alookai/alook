@@ -1,4 +1,4 @@
-import { eq, and, asc, desc, exists, getTableColumns, gt, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { aliasedTable, eq, and, asc, desc, exists, getTableColumns, gt, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
@@ -262,10 +262,39 @@ export async function getDMPeer(
   return { otherUserId: other };
 }
 
-export function dmPeerReadableSql(db: Database, userId: string | SQLWrapper, channelId: SQLWrapper) {
+export function dmPeerReadableSql(
+  db: Database,
+  userId: string | SQLWrapper,
+  channelId: SQLWrapper,
+  opts?: { requireOwnBotPairWhen?: SQLWrapper },
+) {
   const peer = alias(communityChannelMember, "message_dm_peer");
-  const hasPeer = db.select({ id: peer.id }).from(peer)
-    .where(and(eq(peer.channelId, channelId), eq(peer.relation, "access"), ne(peer.userId, userId)));
+  const peerUser = alias(user, "message_dm_peer_u");
+  const basePeer = db
+    .select({ id: peer.id })
+    .from(peer)
+    .innerJoin(peerUser, and(eq(peerUser.id, peer.userId), isNull(peerUser.deletedAt)));
+  const hasPeer = opts?.requireOwnBotPairWhen
+    ? (() => {
+        const selfUser = alias(user, "message_dm_self_u");
+        return basePeer
+          .innerJoin(selfUser, and(eq(selfUser.id, userId), isNull(selfUser.deletedAt)))
+          .where(
+            and(
+              eq(peer.channelId, channelId),
+              eq(peer.relation, "access"),
+              ne(peer.userId, userId),
+              sql`(
+                NOT (${opts.requireOwnBotPairWhen})
+                OR (+${selfUser.isBot} = 1 AND ${selfUser.ownerUserId} = ${peerUser.id} AND +${peerUser.isBot} = 0)
+                OR (+${selfUser.isBot} = 0 AND +${peerUser.isBot} = 1 AND ${peerUser.ownerUserId} = ${selfUser.id})
+              )`,
+            ),
+          );
+      })()
+    : basePeer.where(
+        and(eq(peer.channelId, channelId), eq(peer.relation, "access"), ne(peer.userId, userId)),
+      );
   const blocked = db.select({ id: communityFriendship.id }).from(peer)
     .crossJoin(communityFriendship)
     .where(and(
@@ -279,6 +308,200 @@ export function dmPeerReadableSql(db: Database, userId: string | SQLWrapper, cha
       ),
     ));
   return and(exists(hasPeer), notExists(blocked))!;
+}
+
+export function dmOrSidechatPeerReadableSql(
+  db: Database,
+  userId: string | SQLWrapper,
+  channel: { id: SQLWrapper; type: SQLWrapper; parentChannelId: SQLWrapper },
+) {
+  const anchorId = sql<string>`COALESCE(${channel.parentChannelId}, ${channel.id})`;
+  const dmAnchor = aliasedTable(communityChannel, "dm_peer_anchor");
+  const peer = alias(communityChannelMember, "message_dm_peer");
+  const peerUser = alias(user, "message_dm_peer_u");
+  const selfUser = alias(user, "message_dm_self_u");
+  const validDmOrNonDm = db
+    .select({ id: dmAnchor.id })
+    .from(dmAnchor)
+    .leftJoin(
+      peer,
+      and(
+        eq(dmAnchor.type, "dm"),
+        eq(peer.channelId, dmAnchor.id),
+        eq(peer.relation, "access"),
+        ne(peer.userId, userId),
+      ),
+    )
+    .leftJoin(
+      peerUser,
+      and(eq(dmAnchor.type, "dm"), eq(peerUser.id, peer.userId), isNull(peerUser.deletedAt)),
+    )
+    .leftJoin(
+      selfUser,
+      and(eq(dmAnchor.type, "dm"), eq(selfUser.id, userId), isNull(selfUser.deletedAt)),
+    )
+    .where(
+      and(
+        eq(dmAnchor.id, anchorId),
+        sql`(
+          ${dmAnchor.type} <> 'dm'
+          OR (
+            ${peerUser.id} IS NOT NULL
+            AND (
+              ${channel.type} <> 'thread'
+              OR (
+                ${selfUser.id} IS NOT NULL
+                AND (
+                  (+${selfUser.isBot} = 1 AND ${selfUser.ownerUserId} = ${peerUser.id} AND +${peerUser.isBot} = 0)
+                  OR (+${selfUser.isBot} = 0 AND +${peerUser.isBot} = 1 AND ${peerUser.ownerUserId} = ${selfUser.id})
+                )
+              )
+            )
+          )
+        )`,
+      ),
+    );
+  const blocked = db
+    .select({ id: communityFriendship.id })
+    .from(dmAnchor)
+    .innerJoin(
+      peer,
+      and(
+        eq(peer.channelId, dmAnchor.id),
+        eq(peer.relation, "access"),
+        ne(peer.userId, userId),
+      ),
+    )
+    .crossJoin(communityFriendship)
+    .where(
+      and(
+        eq(dmAnchor.id, anchorId),
+        eq(dmAnchor.type, "dm"),
+        eq(communityFriendship.status, "blocked"),
+        or(
+          and(sql`+${communityFriendship.requesterId} = ${userId}`, eq(communityFriendship.addresseeId, peer.userId)),
+          and(sql`+${communityFriendship.addresseeId} = ${userId}`, eq(communityFriendship.requesterId, peer.userId)),
+        ),
+      ),
+    );
+  return or(
+    and(ne(channel.type, "dm"), ne(channel.type, "thread")),
+    and(exists(validDmOrNonDm), notExists(blocked)),
+  )!;
+}
+
+export function buildSidechatThreadStatements(
+  db: Database,
+  params: {
+    threadId: string;
+    ownerBotDmId: string;
+    parentMessageId: string;
+    title: string;
+    ownerId: string;
+    botId: string;
+    createdAt: string;
+  },
+) {
+  return [
+    db.insert(communityChannel).values({
+      id: params.threadId,
+      serverId: null,
+      categoryId: null,
+      name: params.title,
+      type: "thread",
+      topic: "",
+      position: 0,
+      parentChannelId: params.ownerBotDmId,
+      creatorId: params.ownerId,
+      messageCount: 0,
+      archived: 0,
+      parentMessageId: params.parentMessageId,
+      lastMessageAt: null,
+      createdAt: params.createdAt,
+      postingPolicy: "everyone",
+      botDefaultPermission: "write",
+      defaultNotificationLevel: null,
+      lastSeq: 0,
+      lastVisibleSeq: 0,
+    }),
+    db
+      .insert(communityChannelMember)
+      .values([
+        {
+          id: nanoid(),
+          channelId: params.threadId,
+          userId: params.ownerId,
+          relation: "notify",
+          source: PARTICIPANT_SOURCE.SPOKE,
+          addedBy: null,
+          addedAt: params.createdAt,
+        },
+        {
+          id: nanoid(),
+          channelId: params.threadId,
+          userId: params.botId,
+          relation: "notify",
+          source: PARTICIPANT_SOURCE.ADDED,
+          addedBy: null,
+          addedAt: params.createdAt,
+        },
+      ])
+      .onConflictDoNothing(),
+    upsertParticipatingCursorsBuilder(db, params.threadId, [params.ownerId, params.botId]),
+  ];
+}
+
+export async function restoreSidechatParticipants(
+  db: Database,
+  threadId: string,
+  ownerId: string,
+  botId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .insert(communityChannelMember)
+      .values([
+        {
+          id: nanoid(),
+          channelId: threadId,
+          userId: ownerId,
+          relation: "notify",
+          source: PARTICIPANT_SOURCE.SPOKE,
+          addedBy: null,
+          addedAt: now,
+        },
+        {
+          id: nanoid(),
+          channelId: threadId,
+          userId: botId,
+          relation: "notify",
+          source: PARTICIPANT_SOURCE.ADDED,
+          addedBy: null,
+          addedAt: now,
+        },
+      ])
+      .onConflictDoNothing(),
+    upsertParticipatingCursorsBuilder(db, threadId, [ownerId, botId]),
+  ] as any);
+}
+
+export function buildListDmIdsWithActiveSidechatsQuery(
+  db: Database,
+  uniqueDmChannelIds: readonly string[],
+) {
+  const dmIds = jsonTextSet(db, uniqueDmChannelIds).as("sidechat_dm_ids");
+  return db
+    .selectDistinct({ parentChannelId: communityChannel.parentChannelId })
+    .from(dmIds)
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.parentChannelId, dmIds.value),
+        eq(communityChannel.type, "thread"),
+        eq(communityChannel.archived, 0),
+      ),
+    );
 }
 
 export function buildListReadableDmMemberPairsQuery(db: Database, channelId: string) {

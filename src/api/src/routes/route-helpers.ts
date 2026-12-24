@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, formatHandle, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
@@ -438,6 +438,37 @@ export async function resolveApprovalTargetChannel(
         )
       : null
   return { ok: true, targetChannelId: targetChannel.id, isSidechat: true, sidechatRef }
+}
+
+export async function resolveStoredApprovalChannelMeta(
+  db: Database,
+  actor: ApiBotActor,
+  storedChannelId: string,
+  targetResolution: { isSidechat: boolean; sidechatRef: string | null },
+  isNew: boolean,
+): Promise<{ dmRef: string | null; isSidechat: boolean }> {
+  if (targetResolution.isSidechat && targetResolution.sidechatRef) {
+    return { dmRef: targetResolution.sidechatRef, isSidechat: true }
+  }
+  if (!isNew && !targetResolution.isSidechat && storedChannelId) {
+    const storedChannel = await queries.communityChannel.getChannel(db, storedChannelId)
+    if (storedChannel && storedChannel.type === "thread" && storedChannel.parentChannelId) {
+      const storedRef =
+        typeof queries.communityAgentInbox?.resolveUnreadNoticeChannel === "function"
+          ? await queries.communityAgentInbox.resolveUnreadNoticeChannel(
+              db,
+              { channelId: storedChannel.id, channel: storedChannel },
+              actor.userId,
+            )
+          : null
+      if (storedRef) return { dmRef: storedRef, isSidechat: true }
+    }
+  }
+  const owner = await queries.user.getUserPublic(db, actor.ownerUserId)
+  return {
+    dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
+    isSidechat: targetResolution.isSidechat,
+  }
 }
 
 export function buildPrefetchedBundleMessages(

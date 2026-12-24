@@ -11,7 +11,10 @@ import { flattenError } from "zod"
 import { requireCommunityActor } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { pushBotEventToMachine } from "../../services/bot-push"
-import { createBotSidechatOpenerAndThread } from "../../services/create-channels"
+import {
+  createBotSidechatOpenerAndThread,
+  restoreArchivedSidechat,
+} from "../../services/create-channels"
 import { getPrimaryDb } from "../../services/db"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
@@ -96,14 +99,23 @@ export const botsSidechatRoutes = new Hono<AppEnv>().post(
       return c.json({ error: "forbidden" }, 403)
     }
 
-    const [ownerBotDm, owner] = await Promise.all([
-      queries.communityDm.createOrGetDM(db, { userId1: ownerId, userId2: botId }),
+    const [blocked, owner] = await Promise.all([
+      queries.communityFriendship.isBlocked(db, ownerId, botId),
       queries.user.getUserPublic(db, ownerId),
     ])
+    if (blocked) {
+      emitAnalytics("error", "blocked")
+      return c.json({ error: "blocked" }, 403)
+    }
     if (!owner) {
       emitAnalytics("error", "owner_not_found")
       return c.json({ error: "owner not found" }, 404)
     }
+
+    const ownerBotDm = await queries.communityDm.createOrGetDM(db, {
+      userId1: ownerId,
+      userId2: botId,
+    })
 
     const ownerHandle = formatHandle(owner.name, owner.discriminator)
     const botHandle = formatHandle(bot.name, bot.discriminator)
@@ -151,24 +163,34 @@ export const botsSidechatRoutes = new Hono<AppEnv>().post(
       )
     }
 
-    const clientNonce = cloneId ? `sidechat:${botId}:${cloneId}` : undefined
+    const clientNonce = cloneId ? `srv:sidechat:${botId}:${cloneId}` : undefined
+    let effectiveNonce = clientNonce
     if (clientNonce) {
       const existingOpener = await queries.communityMessage.getMessageByAuthorAndNonce(
         db,
         ownerId,
         clientNonce,
       )
-      if (existingOpener && !existingOpener.deletedAt && existingOpener.channelId === ownerBotDm.id) {
-        const existingThread = await queries.communityChannel.getThreadChannelByParentMessage(
-          db,
-          ownerBotDm.id,
-          existingOpener.id,
-        )
-        if (existingThread) {
-          if (existingThread.archived) {
-            await queries.communityChannel.updateChannel(db, existingThread.id, { archived: 0 })
+      if (existingOpener) {
+        if (existingOpener.deletedAt) {
+          effectiveNonce = undefined
+        } else if (existingOpener.channelId === ownerBotDm.id) {
+          const existingThread = await queries.communityChannel.getThreadChannelByParentMessage(
+            db,
+            ownerBotDm.id,
+            existingOpener.id,
+          )
+          if (existingThread) {
+            if (existingThread.archived) {
+              await restoreArchivedSidechat(db, makeFanoutDeps(c, db), {
+                ownerBotDmId: ownerBotDm.id,
+                threadId: existingThread.id,
+                ownerId,
+                botId,
+              })
+            }
+            return attachAndRespond(existingThread, existingOpener.id, existingOpener.seq, 200)
           }
-          return attachAndRespond(existingThread, existingOpener.id, existingOpener.seq, 200)
         }
       }
     }
@@ -183,7 +205,7 @@ export const botsSidechatRoutes = new Hono<AppEnv>().post(
         title,
         cloneId,
         origin,
-        clientNonce,
+        clientNonce: effectiveNonce,
       },
     )
     if (!created.ok) {

@@ -8,6 +8,7 @@ import {
   hydrateServerSetupRequestsForDmMessages,
   submitServerSetupRequest,
 } from "../../src/db/queries/community/server-setup"
+import { createOrGetDM } from "../../src/db/queries/community/dm"
 import { assertMigratedTableConstraints, createMigratedDb } from "../helpers/migrated-db"
 
 let sqlite: Sqlite.Database
@@ -166,5 +167,64 @@ describe("server setup requests on real migrated SQLite", () => {
     const after = await getServerSetupRequest(db, row.id, { ownerId: "owner" })
     expect(after?.status).toBe("pending")
     expect(after?.result).toBeNull()
+  })
+
+  it("validates unverified targetChannelId for active DM sidechats and rejects foreign, archived, or conflicting retries", async () => {
+    const dm = await createOrGetDM(db, { userId1: "owner", userId2: "butler" })
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("sc-setup-active", null, "Setup Sidechat", "thread", dm.id, "owner", 0, "now")
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("sc-setup-archived", null, "Archived", "thread", dm.id, "owner", 1, "now")
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("foreign-setup-ch", null, "Other", "group_dm", null, "owner", 0, "now")
+
+    const created = await submitServerSetupRequest(
+      db,
+      "owner",
+      "butler",
+      { requestId: "sc-setup-1", name: "SideSpace", reason: "From sidechat" },
+      { targetChannelId: "sc-setup-active" },
+    )
+    expect(created.isNew).toBe(true)
+    expect(created.row.channelId).toBe("sc-setup-active")
+
+    const replay = await submitServerSetupRequest(
+      db,
+      "owner",
+      "butler",
+      { requestId: "sc-setup-1", name: "SideSpace", reason: "From sidechat" },
+      { targetChannelId: "sc-setup-active" },
+    )
+    expect(replay.isNew).toBe(false)
+    expect(replay.row.channelId).toBe("sc-setup-active")
+
+    const replayWithoutTarget = await submitServerSetupRequest(db, "owner", "butler", {
+      requestId: "sc-setup-1",
+      name: "SideSpace",
+      reason: "From sidechat",
+    })
+    expect(replayWithoutTarget.isNew).toBe(false)
+    expect(replayWithoutTarget.row.channelId).toBe("sc-setup-active")
+
+    for (const badChannelId of ["sc-setup-archived", "foreign-setup-ch", dm.id, "missing-ch"]) {
+      await expect(
+        submitServerSetupRequest(
+          db,
+          "owner",
+          "butler",
+          { requestId: `bad-${badChannelId}`, name: "BadSpace", reason: "nope" },
+          { targetChannelId: badChannelId },
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_TARGET_CHANNEL", status: 403 })
+    }
   })
 })

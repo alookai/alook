@@ -33,6 +33,7 @@ import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import type { NotificationLevelValue } from "../../../constants/community";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
 import {
+  addUnreadBucketSlots,
   archivedForumOpenerJoinCondition,
   archivedForumOpenerTag,
   batchUnreadCandidatesAndThreads,
@@ -55,7 +56,7 @@ import {
   resolveEffectiveNotificationLevel,
   type NotificationSettingLookup,
 } from "./notification-eligibility";
-import { dmPeerReadableSql } from "./dm";
+import { buildListDmIdsWithActiveSidechatsQuery, dmPeerReadableSql } from "./dm";
 import { listGroupDmChannelIdsForUser } from "./group-dm";
 import { accountReadStateRevisionBuilder, advanceReadStateRevisionWhenBuilder } from "./read-state";
 
@@ -579,10 +580,13 @@ export async function listEligibleUnreadDms(
     includePassive?: boolean;
   },
 ): Promise<EligibleUnreadDmRow[]> {
-  const [dmChannelIds, settings] = await Promise.all([
-    opts?.dmChannelIds ? Promise.resolve(opts.dmChannelIds) : listReadableDmChannelIds(db, userId),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
-  ]);
+  const [dmChannelIds, settings] =
+    opts?.dmChannelIds && opts?.settings
+      ? [opts.dmChannelIds, opts.settings]
+      : await Promise.all([
+          opts?.dmChannelIds ? Promise.resolve(opts.dmChannelIds) : listReadableDmChannelIds(db, userId),
+          opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+        ]);
   if (dmChannelIds.length === 0) return [];
   return runUnreadBuckets(
     db,
@@ -601,12 +605,15 @@ export async function listEligibleUnreadGroupDms(
     includePassive?: boolean;
   },
 ): Promise<EligibleUnreadGroupDmRow[]> {
-  const [groupIds, settings] = await Promise.all([
-    opts?.groupDmChannelIds
-      ? Promise.resolve(opts.groupDmChannelIds)
-      : listGroupDmChannelIdsForUser(db, userId),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
-  ]);
+  const [groupIds, settings] =
+    opts?.groupDmChannelIds && opts?.settings
+      ? [opts.groupDmChannelIds, opts.settings]
+      : await Promise.all([
+          opts?.groupDmChannelIds
+            ? Promise.resolve(opts.groupDmChannelIds)
+            : listGroupDmChannelIdsForUser(db, userId),
+          opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+        ]);
   if (groupIds.length === 0) return [];
   return runUnreadBuckets(
     db,
@@ -614,6 +621,67 @@ export async function listEligibleUnreadGroupDms(
     (ids, mode) => buildHomeUnreadQuery(db, userId, ids, mode),
     mapHomeUnreadRows,
   );
+}
+
+/**
+ * Single-RPC batch for `GET /users/me/dms` Wave 2: unread DM rows, unread
+ * group-DM rows, and owned-bot DM IDs that have at least one active sidechat.
+ */
+export async function listEligibleUnreadHomeAndSidechats(
+  db: Database,
+  userId: string,
+  opts: {
+    settings: NotificationSettingLookup;
+    dmChannelIds: string[];
+    groupDmChannelIds: string[];
+    ownedBotDmIds: string[];
+    includePassive?: boolean;
+  },
+): Promise<{
+  unreadRows: EligibleUnreadDmRow[];
+  unreadGroupRows: EligibleUnreadGroupDmRow[];
+  dmIdsWithSidechats: Set<string>;
+}> {
+  const plan = createBatchPlan();
+  const includePassive = opts.includePassive === true;
+  const readDms =
+    opts.dmChannelIds.length > 0
+      ? addUnreadBucketSlots(
+          plan,
+          partitionHomeChannelsByLevel(opts.dmChannelIds, opts.settings, includePassive),
+          (ids, mode) => buildHomeUnreadQuery(db, userId, ids, mode),
+          mapHomeUnreadRows,
+        )
+      : null;
+  const readGroups =
+    opts.groupDmChannelIds.length > 0
+      ? addUnreadBucketSlots(
+          plan,
+          partitionHomeChannelsByLevel(opts.groupDmChannelIds, opts.settings, includePassive),
+          (ids, mode) => buildHomeUnreadQuery(db, userId, ids, mode),
+          mapHomeUnreadRows,
+        )
+      : null;
+  const uniqueOwnedBotDmIds = [...new Set(opts.ownedBotDmIds.filter(Boolean))];
+  const sidechatsSlot =
+    uniqueOwnedBotDmIds.length > 0
+      ? plan.add(buildListDmIdsWithActiveSidechatsQuery(db, uniqueOwnedBotDmIds))
+      : null;
+  if (plan.size === 0) {
+    return { unreadRows: [], unreadGroupRows: [], dmIdsWithSidechats: new Set() };
+  }
+  const results = await plan.execute(db);
+  const dmIdsWithSidechats = new Set<string>();
+  if (sidechatsSlot !== null) {
+    for (const row of results.get(sidechatsSlot)) {
+      if (row.parentChannelId) dmIdsWithSidechats.add(row.parentChannelId);
+    }
+  }
+  return {
+    unreadRows: readDms ? readDms(results) : [],
+    unreadGroupRows: readGroups ? readGroups(results) : [],
+    dmIdsWithSidechats,
+  };
 }
 
 export function listPendingQuestionMessages(

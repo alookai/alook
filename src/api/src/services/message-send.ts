@@ -6,6 +6,7 @@ import {
   communityChannelResourceFromStorage,
   communityMessageProfileIds,
   createLogger,
+  isDmRef,
   scopeForChannel,
   type ActorVisibilityScope,
   type AgentWakeCommand,
@@ -522,7 +523,10 @@ export async function handleHumanSend(
     message: result.row,
     attentionIds: result.attentionIds,
     dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
-    channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
+    channelRef:
+      target.kind !== "dm" && resolved.value.canonicalRef && !isDmRef(resolved.value.canonicalRef)
+        ? resolved.value.canonicalRef
+        : undefined,
     authorResourceProfile: result.authorResourceProfile,
   })
   const confirmationProfileScope = scopeForChannel(userId, {

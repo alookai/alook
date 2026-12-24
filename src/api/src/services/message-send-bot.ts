@@ -3,6 +3,7 @@ import {
   createLogger,
   formatHandle,
   formatSeq,
+  isDmRef,
   PARTICIPANT_SOURCE,
   WS_EVENTS,
   type CommunityAgentCursor,
@@ -674,7 +675,10 @@ export async function handleBotSend(
     message: result.row,
     attentionIds: result.attentionIds,
     dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
-    channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
+    channelRef:
+      target.kind !== "dm" && resolved.value.canonicalRef && !isDmRef(resolved.value.canonicalRef)
+        ? resolved.value.canonicalRef
+        : undefined,
     authorResourceProfile: result.authorResourceProfile,
   })
   const [message, localWakes, piggybackAck] = await Promise.all([

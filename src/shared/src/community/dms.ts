@@ -11,6 +11,7 @@ export const CommunityDmReadItemSchema = z.object({
   preview: z.string(),
   activityAt: CommunityChannelResourceSchema.shape.createdAt,
   pinnedAt: z.string().nullable().optional(),
+  hasSidechats: z.boolean().optional(),
   unread: z.boolean(),
   lastUnreadSeq: CommunityMessageResourceSchema.shape.seq.optional(),
 }).superRefine((dm, ctx) => {

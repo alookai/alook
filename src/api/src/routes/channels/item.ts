@@ -437,6 +437,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
       if (isForum(parentType)) {
         return c.json({ error: "delete the forum opener message instead" }, 409)
       }
+      if (parentType === "dm") {
+        return c.json({ error: "DM sidechats cannot be deleted; archive the sidechat instead" }, 400)
+      }
     }
     if (!access.canManage) return c.json({ error: "forbidden" }, 403)
 
@@ -646,6 +649,21 @@ export const channelItemRoutes = new Hono<AppEnv>()
     const allowedIncludes = new Set(["parentMessage", "firstMessage", "tags", "participants"])
     if ([...includes].some((value) => !allowedIncludes.has(value))) {
       return c.json({ error: "invalid include" }, 400)
+    }
+
+    if (access.value.surface === "dm" && !access.value.dmIsOwnBotPair && order !== "createdAt") {
+      return writeCommunityContractJson(
+        await readCommunityThreadsResource(
+          db,
+          userId,
+          channel,
+          [],
+          { messages: [], tags: [], participants: [] },
+          { hasMore: false, nextCursor: null },
+          contract,
+        ),
+        contract,
+      )
     }
 
     let threads: Array<

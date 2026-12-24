@@ -549,6 +549,35 @@ export async function createMessageWithThread(
   }
 }
 
+export async function restoreArchivedSidechat(
+  db: ApiDispatchDeps["db"],
+  fanoutDeps: ApiFanoutDeps,
+  params: {
+    ownerBotDmId: string
+    threadId: string
+    ownerId: string
+    botId: string
+  },
+): Promise<void> {
+  await queries.communityChannel.updateChannel(db, params.threadId, { archived: 0 })
+  await queries.communityDm.restoreSidechatParticipants(
+    db,
+    params.threadId,
+    params.ownerId,
+    params.botId,
+  )
+  await fanOutToChannel(
+    fanoutDeps,
+    params.ownerBotDmId,
+    CommunityResourceWsEventSchema.parse({
+      type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
+      parentChannelId: params.ownerBotDmId,
+      channelId: params.threadId,
+      changes: { archived: false },
+    }),
+  )
+}
+
 export async function createBotSidechatOpenerAndThread(
   dispatchDeps: ApiDispatchDeps,
   fanoutDeps: ApiFanoutDeps,
@@ -573,6 +602,9 @@ export async function createBotSidechatOpenerAndThread(
 > {
   const { db } = dispatchDeps
   const { ownerId, botId, ownerBotDmId, title, cloneId, origin, clientNonce } = params
+  const threadId = generateApiId()
+  const createdAt = new Date().toISOString()
+
   const openerResult = await createCommunityMessage(dispatchDeps, {
     authorId: ownerId,
     authorKind: "human",
@@ -586,60 +618,85 @@ export async function createBotSidechatOpenerAndThread(
     source: "web",
     explicitMentionedUserIds: [],
     skipAuthorWatermark: true,
+    deferBroadcast: true,
+    extraStatementsForMessage: (messageId) =>
+      queries.communityDm.buildSidechatThreadStatements(db, {
+        threadId,
+        ownerBotDmId,
+        parentMessageId: messageId,
+        title,
+        ownerId,
+        botId,
+        createdAt,
+      }),
   })
   if (!openerResult.ok) {
     return { ok: false, status: openerResult.status, error: openerResult.error }
   }
 
-  let createdByThisAttempt = false
-  const threadResult = await createWithCollisionPolicy(channelCreation("thread"), {
-    attempt: async () => {
-      const created = await queries.communityChannel.createChannel(db, {
-        serverId: null,
-        parentChannelId: ownerBotDmId,
-        parentMessageId: openerResult.row.id,
-        name: title,
-        type: "thread",
-        creatorId: ownerId,
-        initialParticipants: [
-          { userId: ownerId, source: PARTICIPANT_SOURCE.SPOKE },
-          { userId: botId, source: PARTICIPANT_SOURCE.ADDED },
-        ],
-      })
-      createdByThisAttempt = true
-      return created
-    },
-    refetchWinner: () =>
-      queries.communityChannel.getThreadChannelByParentMessage(
-        db,
+  if (openerResult.deduped) {
+    if (openerResult.row.deletedAt) {
+      return { ok: false, status: 409, error: "sidechat opener was deleted" }
+    }
+    const existingThread = await queries.communityChannel.getThreadChannelByParentMessage(
+      db,
+      ownerBotDmId,
+      openerResult.row.id,
+    )
+    if (!existingThread) {
+      return { ok: false, status: 409, error: "sidechat thread missing for opener" }
+    }
+    if (existingThread.archived) {
+      await restoreArchivedSidechat(db, fanoutDeps, {
         ownerBotDmId,
-        openerResult.row.id,
-      ),
-  })
-  if (!threadResult.ok) {
-    return { ok: false, status: threadResult.status, error: threadResult.error }
+        threadId: existingThread.id,
+        ownerId,
+        botId,
+      })
+    }
+    return {
+      ok: true,
+      thread: existingThread.archived ? { ...existingThread, archived: 0 } : existingThread,
+      openerId: openerResult.row.id,
+      openerSeq: openerResult.row.seq,
+      created: false,
+    }
   }
 
-  const thread = threadResult.value as NonNullable<
-    Awaited<ReturnType<typeof queries.communityChannel.getChannel>>
-  >
-  if (createdByThisAttempt) {
-    const event = CommunityResourceWsEventSchema.parse({
-      type: WS_EVENTS.CHILD_CHANNEL_CREATE,
-      parentChannelId: ownerBotDmId,
-      channel: communityChannelResourceFromStorage(thread),
-      parentMessageId: openerResult.row.id,
-    })
-    await fanOutToChannel(fanoutDeps, ownerBotDmId, event)
-  } else if (thread.archived) {
-    await queries.communityChannel.updateChannel(db, thread.id, { archived: 0 })
+  const thread: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>> = {
+    id: threadId,
+    serverId: null,
+    categoryId: null,
+    name: title,
+    type: "thread",
+    topic: "",
+    position: 0,
+    parentChannelId: ownerBotDmId,
+    creatorId: ownerId,
+    messageCount: 0,
+    archived: 0,
+    parentMessageId: openerResult.row.id,
+    lastMessageAt: null,
+    createdAt,
+    postingPolicy: "everyone",
+    botDefaultPermission: "write",
+    defaultNotificationLevel: null,
   }
+
+  const event = CommunityResourceWsEventSchema.parse({
+    type: WS_EVENTS.CHILD_CHANNEL_CREATE,
+    parentChannelId: ownerBotDmId,
+    channel: communityChannelResourceFromStorage(thread),
+    parentMessageId: openerResult.row.id,
+  })
+  await fanOutToChannel(fanoutDeps, ownerBotDmId, event)
+  await openerResult.broadcast?.()
 
   return {
     ok: true,
     thread,
     openerId: openerResult.row.id,
     openerSeq: openerResult.row.seq,
-    created: createdByThisAttempt,
+    created: true,
   }
 }

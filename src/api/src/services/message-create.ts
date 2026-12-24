@@ -230,7 +230,12 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  const skipMentions = isDmTarget(target) || type === "system"
+  const isDmSideThread =
+    target.kind === "thread"
+    && target.serverId === null
+    && (resolvedParentChannel?.type === "dm"
+      || (resolvedChannelRef !== undefined && isDmRef(resolvedChannelRef)))
+  const skipMentions = isDmTarget(target) || isDmSideThread || type === "system"
   const mentionType: MentionType | undefined =
     explicitMentionedUserIds === undefined
     && !skipMentions
@@ -520,11 +525,7 @@ export async function createCommunityMessage(
       questionAssigneeUserIds = target.otherUserId !== authorId ? [target.otherUserId] : []
     } else if (mentionTargets.size > 0) {
       questionAssigneeUserIds = [...mentionTargets].filter((userId) => userId !== authorId)
-    } else if (
-      target.kind === "thread"
-      && target.serverId === null
-      && (resolvedParentChannel?.type === "dm" || (resolvedChannelRef !== undefined && isDmRef(resolvedChannelRef)))
-    ) {
+    } else if (isDmSideThread && target.kind === "thread") {
       const dmMembers = await withD1Retry(
         () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.parentChannelId),
         { route: "message-handler:dm-sidechat-question-assignee" },

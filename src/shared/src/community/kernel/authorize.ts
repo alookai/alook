@@ -255,7 +255,7 @@ export function buildChannelIdAuthQuery(
         parent: projectChCols(a.parentCh, "k_pa"),
         ...selfCols(a),
         ...srvPermCols(a),
-        dmPeerUserId: col<string | null>(dmPeer.userId, "k_dm_peer_uid"),
+        dmPeerUserId: col<string | null>(peerU.id, "k_dm_peer_uid"),
         dmPeerIsBot: col<boolean | number | null>(peerU.isBot, "k_dm_peer_is_bot"),
         dmPeerOwnerUserId: col<string | null>(peerU.ownerUserId, "k_dm_peer_owner_uid"),
         dmPeerName: col<string | null>(peerU.name, "k_dm_peer_name"),
@@ -283,7 +283,7 @@ export function buildChannelIdAuthQuery(
         ne(dmPeer.userId, accountId),
       ),
     )
-    .leftJoin(peerU, and(isDmOrDmThread, eq(peerU.id, dmPeer.userId)))
+    .leftJoin(peerU, and(isDmOrDmThread, eq(peerU.id, dmPeer.userId), isNull(peerU.deletedAt)))
     .where(whereExpr)
     .limit(1);
 }

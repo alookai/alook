@@ -3,6 +3,7 @@ import type Sqlite from "better-sqlite3"
 import { communityBotCreationRequest } from "../../src/db/bot-creation-schema"
 import type { Database } from "../../src/db"
 import { submitCreationRequest, decideCreationRequest, getCreationRequest, hydrateCreationRequestsForDmMessages } from "../../src/db/queries/community/bot-creation"
+import { createOrGetDM } from "../../src/db/queries/community/dm"
 import { ensureNewSiblingBotFriendships } from "../../src/db/queries/community/friendship"
 import { assertMigratedTableConstraints, createMigratedDb } from "../helpers/migrated-db"
 
@@ -182,5 +183,62 @@ describe("bot creation requests on real migrated SQLite", () => {
     sqlite.exec("UPDATE community_machine SET user_id='owner' WHERE id='m1'")
     await expect(submitCreationRequest(db, "owner", "requester", { requestId: "r1", bots: [{ ...proposal("A"), reasoningEffort: "high" }] })).rejects.toMatchObject({ code: "INVALID_REASONING_EFFORT" })
     expect(sqlite.prepare('SELECT count(*) AS n FROM community_message').get()).toEqual({ n: 0 })
+  })
+  it("validates unverified targetChannelId for active DM sidechats and rejects foreign, archived, or conflicting retries", async () => {
+    const dm = await createOrGetDM(db, { userId1: "owner", userId2: "requester" })
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("sc-active", null, "Sidechat", "thread", dm.id, "owner", 0, "now")
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("sc-archived", null, "Archived", "thread", dm.id, "owner", 1, "now")
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("foreign-ch", null, "Other", "group_dm", null, "owner", 0, "now")
+
+    const created = await submitCreationRequest(
+      db,
+      "owner",
+      "requester",
+      { requestId: "sc-req", bots: [proposal("SideBot")] },
+      { targetChannelId: "sc-active" },
+    )
+    expect(created.isNew).toBe(true)
+    expect(created.row.channelId).toBe("sc-active")
+
+    const replay = await submitCreationRequest(
+      db,
+      "owner",
+      "requester",
+      { requestId: "sc-req", bots: [proposal("SideBot")] },
+      { targetChannelId: "sc-active" },
+    )
+    expect(replay.isNew).toBe(false)
+    expect(replay.row.channelId).toBe("sc-active")
+
+    const replayWithoutTarget = await submitCreationRequest(db, "owner", "requester", {
+      requestId: "sc-req",
+      bots: [proposal("SideBot")],
+    })
+    expect(replayWithoutTarget.isNew).toBe(false)
+    expect(replayWithoutTarget.row.channelId).toBe("sc-active")
+
+    for (const badChannelId of ["sc-archived", "foreign-ch", dm.id, "missing-ch"]) {
+      await expect(
+        submitCreationRequest(
+          db,
+          "owner",
+          "requester",
+          { requestId: `bad-${badChannelId}`, bots: [proposal("BadBot")] },
+          { targetChannelId: badChannelId },
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_TARGET_CHANNEL", status: 403 })
+    }
   })
 })

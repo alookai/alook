@@ -61,6 +61,7 @@ export function attachmentReadableSql(
 ) {
   const channelId = options?.channelId;
   const dmPeer = alias(communityChannelMember, "att_read_dm_peer");
+  const dmPeerU = alias(user, "att_read_dm_peer_u");
   const blockFwd = alias(communityFriendship, "att_read_bfwd");
   const blockRev = alias(communityFriendship, "att_read_brev");
   const channelRead = applyFlatChannelReadableFilter(
@@ -89,16 +90,24 @@ export function attachmentReadableSql(
     .leftJoin(
       dmPeer,
       and(
-        eq(communityChannel.type, "dm"),
-        eq(dmPeer.channelId, communityChannel.id),
+        eq(channelRead.anchorChannel.type, "dm"),
+        eq(dmPeer.channelId, channelRead.anchorChannel.id),
         eq(dmPeer.relation, "access"),
         ne(dmPeer.userId, userId),
       ),
     )
     .leftJoin(
+      dmPeerU,
+      and(
+        eq(channelRead.anchorChannel.type, "dm"),
+        eq(dmPeerU.id, dmPeer.userId),
+        isNull(dmPeerU.deletedAt),
+      ),
+    )
+    .leftJoin(
       blockFwd,
       and(
-        eq(communityChannel.type, "dm"),
+        eq(channelRead.anchorChannel.type, "dm"),
         sql`+${blockFwd.requesterId} = ${userId}`,
         eq(blockFwd.status, "blocked"),
         eq(blockFwd.addresseeId, dmPeer.userId),
@@ -107,7 +116,7 @@ export function attachmentReadableSql(
     .leftJoin(
       blockRev,
       and(
-        eq(communityChannel.type, "dm"),
+        eq(channelRead.anchorChannel.type, "dm"),
         eq(blockRev.requesterId, dmPeer.userId),
         eq(blockRev.status, "blocked"),
         eq(blockRev.addresseeId, userId),
@@ -118,7 +127,19 @@ export function attachmentReadableSql(
       ...(channelId ? [sql`+${communityMessage.channelId} = ${channelId}`] : []),
       ...dmScopeFilter,
       channelRead.where,
-      sql`(${communityChannel.type} <> 'dm' OR (${dmPeer.id} IS NOT NULL AND ${blockFwd.id} IS NULL AND ${blockRev.id} IS NULL))`,
+      sql`(
+        ${channelRead.anchorChannel.type} <> 'dm'
+        OR (
+          ${dmPeerU.id} IS NOT NULL
+          AND ${blockFwd.id} IS NULL
+          AND ${blockRev.id} IS NULL
+          AND (
+            ${communityChannel.type} <> 'thread'
+            OR (+${channelRead.viewerUser.isBot} = 1 AND ${channelRead.viewerUser.ownerUserId} = ${dmPeerU.id} AND +${dmPeerU.isBot} = 0)
+            OR (+${channelRead.viewerUser.isBot} = 0 AND +${dmPeerU.isBot} = 1 AND ${dmPeerU.ownerUserId} = ${channelRead.viewerUser.id})
+          )
+        )
+      )`,
     ));
   const activeActor = db.select({ id: user.id }).from(user)
     .where(and(

@@ -44,7 +44,7 @@ export interface DMAccess {
 }
 
 export type MessageSurfaceAccess =
-  | { surface: "dm"; dm: DMAccess; channel: CommunityChannelRow; canSend?: boolean }
+  | { surface: "dm"; dm: DMAccess; channel: CommunityChannelRow; canSend?: boolean; dmIsOwnBotPair?: boolean }
   | { surface: "group_dm"; channel: CommunityChannelRow; canSend?: boolean }
   | { surface: "work_thread"; channel: CommunityChannelRow; canSend?: boolean }
   | {
@@ -272,6 +272,7 @@ function kernelResultToSurfaceAccess(
       surface: "dm",
       dm: { id: ch.id, lastMessageAt: ch.lastMessageAt, createdAt: ch.createdAt, otherUserId: resolved.dmOtherUserId! },
       channel,
+      ...(resolved.dmIsOwnBotPair !== undefined ? { dmIsOwnBotPair: resolved.dmIsOwnBotPair } : {}),
       ...(opts.includeCanSendOnDm ? { canSend: resolved.dmAreFriends } : {}),
     });
   }

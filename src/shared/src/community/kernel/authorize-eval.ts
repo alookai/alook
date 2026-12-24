@@ -210,6 +210,7 @@ export function evaluateResolvedAuthRow(
     isUnattendedPrivateBot?: boolean;
     dmOtherUserId?: string | null;
     dmPeerIsBot?: boolean;
+    dmIsOwnBotPair?: boolean;
     dmAreFriends?: boolean;
     serverRole?: string | null;
   }): KernelResolveResult => ({
@@ -226,6 +227,7 @@ export function evaluateResolvedAuthRow(
       isUnattendedPrivateBot: fields.isUnattendedPrivateBot ?? false,
       dmOtherUserId: fields.dmOtherUserId ?? null,
       ...(fields.dmPeerIsBot !== undefined ? { dmPeerIsBot: fields.dmPeerIsBot } : {}),
+      ...(fields.dmIsOwnBotPair !== undefined ? { dmIsOwnBotPair: fields.dmIsOwnBotPair } : {}),
       dmBlocked: false,
       dmAreFriends: fields.dmAreFriends ?? false,
       ...(fields.serverRole !== undefined ? { serverRole: fields.serverRole } : {}),
@@ -247,6 +249,7 @@ export function evaluateResolvedAuthRow(
       canManage: false,
       dmOtherUserId: ctx.dmOtherUserId,
       dmPeerIsBot: toBool(row.dmPeerIsBot),
+      dmIsOwnBotPair: isOwnBotPair,
       dmAreFriends: ctx.dmAreFriends,
     });
   }
@@ -275,6 +278,7 @@ export function evaluateResolvedAuthRow(
       canManage: !isBotAccount,
       dmOtherUserId: ctx.dmOtherUserId,
       dmPeerIsBot: toBool(row.dmPeerIsBot),
+      dmIsOwnBotPair: true,
       dmAreFriends: true,
     });
   }

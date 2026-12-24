@@ -598,7 +598,9 @@ export async function buildLocalMachineWakeCommands(
       }
       if (eligible.length === 0) return []
       const resolvedRef =
-        localContext.channelRef
+        (localContext.channelRef && !isDmRef(localContext.channelRef)
+          ? localContext.channelRef
+          : undefined)
         ?? (localContext.channel.type === "group_dm"
           ? formatCanonicalRef({ type: "group_dm", groupId: localContext.channel.id }) ?? undefined
           : undefined)

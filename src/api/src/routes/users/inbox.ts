@@ -411,7 +411,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
             callerKind: "bot",
           })
         }
-        if (!ch.archived) {
+        if (!ch.archived && !auth.resolved.parentChannel?.archived) {
           resolvedChannels.set(ch.id, {
             id: ch.id,
             name: ch.name,
@@ -420,6 +420,14 @@ export const usersInboxRoutes = new Hono<AppEnv>()
             parentChannelId: ch.parentChannelId,
             parentMessageId: ch.parentMessageId,
           })
+          if (auth.resolved.canonicalRef) {
+            prefetchedScopeRefs.set(ch.id, {
+              ref: auth.resolved.canonicalRef,
+              isThread: ch.type === "thread",
+              isDm: ch.type === "dm",
+              isForum: ch.type === "forum",
+            })
+          }
           if (auth.resolved.parentChannel) {
             const p = auth.resolved.parentChannel
             resolvedChannels.set(p.id, {

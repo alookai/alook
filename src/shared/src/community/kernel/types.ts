@@ -73,6 +73,7 @@ export interface KernelResolvedChannel {
   isUnattendedPrivateBot: boolean;
   dmOtherUserId: string | null;
   dmPeerIsBot?: boolean;
+  dmIsOwnBotPair?: boolean;
   dmBlocked: boolean;
   dmAreFriends: boolean;
   serverRole?: string | null;

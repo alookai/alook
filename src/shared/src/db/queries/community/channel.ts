@@ -42,7 +42,7 @@ import {
 import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
-import { dmPeerReadableSql } from "./dm";
+import { dmOrSidechatPeerReadableSql } from "./dm";
 import { channelReadableSql } from "./channel-readable-sql";
 export { channelReadableSql } from "./channel-readable-sql";
 import type { ChannelCategoryMove } from "../../../community/channel-order";
@@ -104,7 +104,7 @@ export function messageChannelReadableSql(
   channel: Parameters<typeof channelReadableSql>[1],
 ) {
   return and(channelReadableSql(userId, channel),
-    or(ne(channel.type, "dm"), dmPeerReadableSql(db, userId, channel.id)))!;
+    dmOrSidechatPeerReadableSql(db, userId, channel))!;
 }
 
 export async function listReadableMessageChannelsForUser(db: Database, userId: string, channelIds: readonly string[]) {

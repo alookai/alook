@@ -26,6 +26,7 @@ import {
   parseJsonBody,
   requireBotActor,
   resolveApprovalTargetChannel,
+  resolveStoredApprovalChannelMeta,
   resolveServerAdminPrimary,
   resolveServerMemberRead,
 } from "../route-helpers"
@@ -67,7 +68,7 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
       parsed.data.targetChannelId,
     )
     if (!targetResolution.ok) return targetResolution.response
-    const { targetChannelId, isSidechat, sidechatRef } = targetResolution
+    const { targetChannelId } = targetResolution
     try {
       const result = await queries.communityServerSetup.submitServerSetupRequest(
         db,
@@ -79,9 +80,13 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = sidechatRef
-        ? null
-        : await queries.user.getUserPublic(db, actor.ownerUserId)
+      const { dmRef, isSidechat } = await resolveStoredApprovalChannelMeta(
+        db,
+        actor,
+        result.row.channelId,
+        targetResolution,
+        result.isNew,
+      )
       const channelCount = result.row.spec.categories.reduce(
         (sum, category) => sum + category.channels.length,
         0,
@@ -95,7 +100,7 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
           channelCount,
           memberCount: result.row.spec.members.length,
           cardMessageId: result.row.messageId,
-          dmRef: sidechatRef ?? (owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null),
+          dmRef,
           hint: isSidechat
             ? "Your owner must approve this request in the sidechat before the server is created."
             : "Your owner must approve this request in DM before the server is created.",

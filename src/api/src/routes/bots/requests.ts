@@ -26,6 +26,7 @@ import {
   parseValidatedJsonBody,
   requireBotActor,
   resolveApprovalTargetChannel,
+  resolveStoredApprovalChannelMeta,
 } from "../route-helpers"
 
 function pickTriggerCredentials(body: {
@@ -108,7 +109,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       parsed.data.targetChannelId,
     )
     if (!targetResolution.ok) return targetResolution.response
-    const { targetChannelId, isSidechat, sidechatRef } = targetResolution
+    const { targetChannelId } = targetResolution
     try {
       const result = await queries.communityBotCreation.submitCreationRequest(
         db,
@@ -120,9 +121,13 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = sidechatRef
-        ? null
-        : await queries.user.getUserPublic(db, actor.ownerUserId)
+      const { dmRef, isSidechat } = await resolveStoredApprovalChannelMeta(
+        db,
+        actor,
+        result.row.channelId,
+        targetResolution,
+        result.isNew,
+      )
       return c.json(
         {
           kind: "bot_creation_request",
@@ -130,7 +135,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           status: result.row.status,
           count: result.row.bots.length,
           cardMessageId: result.row.messageId,
-          dmRef: sidechatRef ?? (owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null),
+          dmRef,
           hint: isSidechat
             ? "Your owner must approve this request in the sidechat before any bots are created."
             : "Your owner must approve this request in DM before any bots are created.",

@@ -373,8 +373,10 @@ export function buildNotificationEligibilityQuery(
       isReadable: sql<boolean>`(${and(
         readablePlan.where,
         or(
-          ne(communityChannel.type, "dm"),
-          dmPeerReadableSql(db, user.id, communityChannel.id),
+          and(ne(communityChannel.type, "dm"), ne(anchorCh.type, "dm")),
+          dmPeerReadableSql(db, user.id, anchorIdExpr, {
+            requireOwnBotPairWhen: eq(communityChannel.type, "thread"),
+          }),
         ),
       )!})`.as("is_readable"),
     })

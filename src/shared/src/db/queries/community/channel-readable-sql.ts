@@ -316,7 +316,7 @@ export function createFlatChannelReadablePlan(
     END
   )`;
 
-  return { apply, where, viewerUser: viewerU, anchorCategory: anchorCat };
+  return { apply, where, viewerUser: viewerU, anchorChannel: anchorCh, anchorCategory: anchorCat };
 }
 
 export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...args: any[]) => any }>(
@@ -334,8 +334,15 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
   query: TQuery;
   where: SQL<boolean>;
   viewerUser: FlatViewerUserRef;
+  anchorChannel: ReturnType<typeof aliasedTable<typeof communityChannel>>;
   anchorCategory: ReturnType<typeof alias<typeof communityCategory, string>>;
 } {
   const plan = createFlatChannelReadablePlan(prefix, userId, opts);
-  return { query: plan.apply(query), where: plan.where, viewerUser: plan.viewerUser, anchorCategory: plan.anchorCategory };
+  return {
+    query: plan.apply(query),
+    where: plan.where,
+    viewerUser: plan.viewerUser,
+    anchorChannel: plan.anchorChannel,
+    anchorCategory: plan.anchorCategory,
+  };
 }

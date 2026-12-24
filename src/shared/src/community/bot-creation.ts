@@ -27,9 +27,9 @@ export const BotCreationProposalSchema = z.strictObject({
 })
 
 export const BotCreationSubmitSchema = z.strictObject({
-  requestId: z.string().min(1).max(128),
+  requestId: z.string().trim().min(1).max(128),
   bots: z.array(BotCreationProposalSchema).min(1).max(BOT_CREATION_MAX_ITEMS),
-  targetChannelId: z.string().min(1).max(128).optional(),
+  targetChannelId: z.string().trim().min(1).max(128).optional(),
 })
 
 export const BotCreationIdentitySchema = CommunityResourceProfileSchema.pick({
