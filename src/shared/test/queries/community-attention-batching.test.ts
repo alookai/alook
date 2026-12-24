@@ -407,4 +407,123 @@ describe("Track 4 batching contracts (real migrated SQLite)", () => {
       sqlite.close()
     }
   })
+
+  it("preserves exact Wave 2-4 batch round-trips across text, forum, dm, and group_dm with decision cards and truncated mentions", async () => {
+    const { sqlite, db, trackedDb, reset, stats } = createTrackedMigratedDb()
+    try {
+      const t0 = "2026-12-20T00:00:00.000Z"
+      const cardEmbeds = JSON.stringify([
+        buildDecisionCardEmbed(
+          DecisionCardInputSchema.parse({
+            summary: "Approve release checklist?",
+            questions: [
+              {
+                id: "q_rel",
+                question: "Proceed?",
+                multiSelect: false,
+                allowOther: false,
+                options: [
+                  { id: "o_yes", label: "Yes" },
+                  { id: "o_no", label: "No" },
+                ],
+              },
+            ],
+          }),
+          [{ userId: "u_viewer", handle: "Viewer#0001" }],
+        ),
+      ])
+
+      sqlite.transaction(() => {
+        const insUser = sqlite.prepare(
+          "INSERT INTO user (id, email, name, discriminator, isBot, createdAt, updatedAt) VALUES (?, ?, ?, ?, 0, ?, ?)",
+        )
+        insUser.run("u_viewer", "viewer@test.local", "Viewer", "0001", t0, t0)
+        insUser.run("u_peer", "peer@test.local", "Peer", "0002", t0, t0)
+        insUser.run("u_third", "third@test.local", "Third", "0003", t0, t0)
+
+        sqlite
+          .prepare("INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES ('s_std', 'StdSrv', '0001', 'u_viewer', ?)")
+          .run(t0)
+        sqlite
+          .prepare("INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('sm_std_v', 's_std', 'u_viewer', 'owner', ?)")
+          .run(t0)
+        sqlite
+          .prepare("INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('sm_std_p', 's_std', 'u_peer', 'member', ?)")
+          .run(t0)
+
+        const insCh = sqlite.prepare(
+          "INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, parent_message_id, creator_id, archived, created_at, last_message_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+        )
+        const insMem = sqlite.prepare(
+          "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES (?, ?, ?, 'access', 'added', ?)",
+        )
+        const insMsg = sqlite.prepare(
+          "INSERT INTO community_message (id, author_id, content, type, embeds, channel_id, seq, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        const insMention = sqlite.prepare(
+          "INSERT INTO community_mention (id, message_id, user_id, kind, read, channel_id, message_seq, created_at) VALUES (?, ?, 'u_viewer', 'mention', 0, ?, ?, ?)",
+        )
+
+        // Muted text channel with newer mentions forces Wave 3 mention rescoping.
+        insCh.run("ch_std_muted", "s_std", "noisy", "text", 0, null, null, "u_viewer", t0, "2026-12-20T03:00:00.000Z")
+        sqlite
+          .prepare("INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES ('ns_std_muted', 'u_viewer', NULL, 'ch_std_muted', 'nothing')")
+          .run()
+        for (let i = 1; i <= 3; i++) {
+          const ts = `2026-12-20T03:00:0${i}.000Z`
+          insMsg.run(`m_std_muted_${i}`, "u_peer", `muted ${i}`, "default", null, "ch_std_muted", i, ts)
+          insMention.run(`mnt_std_muted_${i}`, `m_std_muted_${i}`, "ch_std_muted", i, ts)
+        }
+
+        // Standard text channel with mention.
+        insCh.run("ch_std_text", "s_std", "general", "text", 1, null, null, "u_viewer", t0, "2026-12-20T01:00:00.000Z")
+        insMsg.run("m_std_text", "u_peer", "Check text", "default", null, "ch_std_text", 1, "2026-12-20T01:00:00.000Z")
+        insMention.run("mnt_std_text", "m_std_text", "ch_std_text", 1, "2026-12-20T01:00:00.000Z")
+
+        // Forum channel with unread opener thread.
+        insCh.run("ch_std_forum", "s_std", "rfcs", "forum", 2, null, null, "u_viewer", t0, "2026-12-20T01:05:00.000Z")
+        insMsg.run("m_std_forum", "u_peer", "Proposal", "default", null, "ch_std_forum", 1, "2026-12-20T01:05:00.000Z")
+        insCh.run("th_std_forum", "s_std", "Proposal", "thread", 0, "ch_std_forum", "m_std_forum", "u_peer", t0, "2026-12-20T01:05:00.000Z")
+
+        // Direct message channel with unread message.
+        insCh.run("dm_std_1", null, null, "dm", 0, null, null, "u_viewer", t0, "2026-12-20T01:10:00.000Z")
+        insMem.run("cm_dm_v", "dm_std_1", "u_viewer", t0)
+        insMem.run("cm_dm_p", "dm_std_1", "u_peer", t0)
+        insMsg.run("m_std_dm", "u_peer", "Direct hello", "default", null, "dm_std_1", 1, "2026-12-20T01:10:00.000Z")
+
+        // Group DM channel with assigned decision card question.
+        insCh.run("gdm_std_1", null, "Core Group", "group_dm", 0, null, null, "u_viewer", t0, "2026-12-20T01:15:00.000Z")
+        insMem.run("cm_gdm_std_v", "gdm_std_1", "u_viewer", t0)
+        insMem.run("cm_gdm_std_p", "gdm_std_1", "u_peer", t0)
+        insMem.run("cm_gdm_std_t", "gdm_std_1", "u_third", t0)
+        insMsg.run("m_std_gdm_q", "u_peer", "Approve release checklist?", DECISION_CARD_MESSAGE_TYPE, cardEmbeds, "gdm_std_1", 1, "2026-12-20T01:15:00.000Z")
+        sqlite
+          .prepare("INSERT INTO community_question_todo (user_id, message_id, channel_id, created_at) VALUES ('u_viewer', 'm_std_gdm_q', 'gdm_std_1', '2026-12-20T01:15:00.000Z')")
+          .run()
+      })()
+      syncSeededKernelState(sqlite)
+
+      reset()
+      const res = await getAccountAttentionProjectionWithChannels(trackedDb, "u_viewer", 2)
+      const measured = stats()
+
+      expect(measured.totalRoundTrips).toBe(3)
+      expect(measured.batchCalls).toBe(3)
+      expect(measured.standaloneQueries).toBe(0)
+      const itemIds = res.projection.items.map((item) => item.id)
+      expect(itemIds).toContain("mention:mnt_std_text")
+      expect(itemIds).toContain("forum_post:th_std_forum")
+      expect(itemIds).toContain("question:m_std_gdm_q")
+      expect(itemIds.some((id) => id.startsWith("mention:mnt_std_muted_"))).toBe(false)
+      expect(res.projection.included.dms.map((d) => d.id)).toContain("dm_std_1")
+      expect(res.projection.included.groupDms).toEqual([
+        expect.objectContaining({ id: "gdm_std_1", name: "Core Group", memberCount: 3 }),
+      ])
+
+      const fallbackRes = await getAccountAttentionProjectionWithChannels(db, "u_viewer", 2)
+      expect(fallbackRes.projection).toEqual(res.projection)
+    } finally {
+      sqlite.close()
+    }
+  })
 })

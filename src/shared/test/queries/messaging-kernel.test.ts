@@ -41,6 +41,10 @@ import {
   markManyKernelCursorsBuilder,
   resolveAndAuthorize,
 } from "../../src/community/kernel";
+import {
+  evaluateResolvedAuthRow,
+  type RawAuthChannelRow,
+} from "../../src/community/kernel/authorize-eval";
 
 describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
   let sqlite: Sqlite.Database | undefined;
@@ -1315,6 +1319,202 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       if (botCreatorAuth.ok) {
         expect(botCreatorAuth.resolved.canManage).toBe(false);
       }
+    });
+  });
+
+  describe("fail-closed unknown channel.type handling", () => {
+    function makeRawChannelRow(overrides: Partial<NonNullable<RawAuthChannelRow["ch"]>> = {}): NonNullable<RawAuthChannelRow["ch"]> {
+      return {
+        id: "ch_retired",
+        serverId: null,
+        categoryId: null,
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: "u_owner",
+        name: "retired",
+        type: "retired_surface",
+        topic: null,
+        position: 0,
+        createdAt: "2026-12-20T00:00:00.000Z",
+        archived: 0,
+        lastSeq: 0,
+        lastVisibleSeq: 0,
+        lastMessageAt: null,
+        messageCount: 0,
+        postingPolicy: "everyone",
+        botDefaultPermission: "write",
+        defaultNotificationLevel: null,
+        ...overrides,
+      };
+    }
+
+    it("fails closed with not_found on unknown channel.type in evaluateResolvedAuthRow and resolveAndAuthorize", async () => {
+      const { db } = await seedKernelFixture();
+
+      // Even if server/access fields are populated, unknown channel.type must never coerce to "text".
+      const directEval = evaluateResolvedAuthRow(
+        {
+          ch: makeRawChannelRow(),
+          selfUserId: "u_owner",
+          selfIsBot: false,
+          selfOwnerUserId: null,
+          selfDeletedAt: null,
+          selfBotActive: null,
+          selfAccessId: "acc_1",
+          serverMemberId: "sm_owner",
+          serverMemberRole: "owner",
+        },
+        "u_owner",
+        { includeCommunicationChecks: true },
+      );
+      expect(directEval).toEqual({
+        ok: false,
+        status: 404,
+        code: "not_found",
+        error: "not found",
+      });
+
+      await db.insert(communityChannel).values({
+        id: "ch_retired_db",
+        serverId: null,
+        name: "retired-db",
+        type: "retired_surface",
+        creatorId: "u_owner",
+        createdAt: "2026-12-20T00:00:00.000Z",
+      }).run();
+      await db.insert(communityChannelMember).values([
+        { channelId: "ch_retired_db", userId: "u_owner", relation: "access", source: "added" },
+        { channelId: "ch_retired_db", userId: "b_owner", relation: "access", source: "added" },
+      ]).run();
+
+      for (const accountId of ["u_owner", "b_owner"]) {
+        const resolved = await resolveAndAuthorize(db, {
+          kind: "channel_id",
+          channelId: "ch_retired_db",
+          accountId,
+        });
+        expect(resolved).toEqual({
+          ok: false,
+          status: 404,
+          code: "not_found",
+          error: "not found",
+        });
+      }
+    });
+
+    it("fails closed with not_found when a side thread parent has an unknown channel.type", async () => {
+      const { db } = await seedKernelFixture();
+
+      const parentRow = makeRawChannelRow({ id: "ch_parent_retired", type: "retired_surface" });
+      const threadRow = makeRawChannelRow({
+        id: "th_retired_parent",
+        parentChannelId: "ch_parent_retired",
+        name: "child-thread",
+        type: "thread",
+      });
+      const directEval = evaluateResolvedAuthRow(
+        {
+          ch: threadRow,
+          parent: parentRow,
+          selfUserId: "u_owner",
+          selfIsBot: false,
+          selfOwnerUserId: null,
+          selfDeletedAt: null,
+          selfBotActive: null,
+          selfAccessId: "acc_thread",
+        },
+        "u_owner",
+        { includeCommunicationChecks: true },
+      );
+      expect(directEval).toEqual({
+        ok: false,
+        status: 404,
+        code: "not_found",
+        error: "not found",
+      });
+
+      await db.insert(communityChannel).values([
+        {
+          id: "ch_parent_retired_db",
+          serverId: null,
+          name: "retired-parent",
+          type: "retired_surface",
+          creatorId: "u_owner",
+          createdAt: "2026-12-20T00:00:00.000Z",
+        },
+        {
+          id: "th_retired_parent_db",
+          serverId: null,
+          parentChannelId: "ch_parent_retired_db",
+          name: "child-thread",
+          type: "thread",
+          creatorId: "u_owner",
+          createdAt: "2026-12-20T00:00:00.000Z",
+        },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { channelId: "ch_parent_retired_db", userId: "u_owner", relation: "access", source: "added" },
+        { channelId: "th_retired_parent_db", userId: "u_owner", relation: "participant", source: "added" },
+      ]).run();
+
+      const resolved = await resolveAndAuthorize(db, {
+        kind: "channel_id",
+        channelId: "th_retired_parent_db",
+        accountId: "u_owner",
+      });
+      expect(resolved).toEqual({
+        ok: false,
+        status: 404,
+        code: "not_found",
+        error: "not found",
+      });
+    });
+
+    it("fails closed in appendMessage for unknown DB channel.type and explicit invalid cmd.channelType", async () => {
+      const { db } = await seedKernelFixture();
+      const raw = sqlite!;
+
+      await db.insert(communityChannel).values({
+        id: "ch_append_retired",
+        serverId: null,
+        name: "retired-append",
+        type: "retired_surface",
+        creatorId: "u_owner",
+        createdAt: "2026-12-20T00:00:00.000Z",
+      }).run();
+
+      await expect(
+        appendMessage(db, {
+          channelId: "ch_append_retired",
+          authorId: "u_owner",
+          authorKind: "human",
+          content: "should not persist",
+        }),
+      ).rejects.toThrow("channel not found: ch_append_retired");
+
+      expect(
+        raw.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id = 'ch_append_retired'").get(),
+      ).toEqual({ count: 0 });
+      expect(
+        raw.prepare("SELECT last_seq FROM community_channel WHERE id = 'ch_append_retired'").get(),
+      ).toEqual({ last_seq: 0 });
+
+      await expect(
+        appendMessage(db, {
+          channelId: "ch_pub",
+          channelType: "retired_surface" as never,
+          authorId: "u_owner",
+          authorKind: "human",
+          content: "explicit invalid type",
+        }),
+      ).rejects.toThrow("channel not found: ch_pub");
+
+      expect(
+        raw.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id = 'ch_pub'").get(),
+      ).toEqual({ count: 0 });
+      expect(
+        raw.prepare("SELECT last_seq FROM community_channel WHERE id = 'ch_pub'").get(),
+      ).toEqual({ last_seq: 0 });
     });
   });
 });

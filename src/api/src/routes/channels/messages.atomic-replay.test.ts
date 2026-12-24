@@ -489,4 +489,70 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
       ).toEqual({ count: 1 })
     },
   )
+
+  it("deduplicates human-to-owned-bot 1:1 DM sends across sequential and concurrent body.nonce retries and rejects cross-channel reuse with 409", async () => {
+    actorKind = "human"
+    targetKind = "dm"
+    dmOtherUserId = "peer"
+    fixture.sqlite.exec(`
+      UPDATE community_channel SET type='dm', server_id=NULL WHERE id='channel';
+    `)
+
+    const firstNonce = "onboard-butler-wake:bot-1"
+    nonceReads = 2
+
+    const firstRes = await postMessage({ content: "Hello assistant", nonce: firstNonce, attachments: [] }, "channel")
+    expect(firstRes.status).toBe(201)
+    const firstBody = (await firstRes.json()) as { message: { id: string; seq: number }; deduped?: boolean }
+    expect(firstBody.message.id).toBeTruthy()
+    expect(firstBody.message.seq).toBe(1)
+    expect(firstBody.deduped).toBeFalsy()
+    expect(
+      fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id='channel'").get(),
+    ).toEqual({ count: 1 })
+    expect(dispatchCommittedMessage).toHaveBeenCalledTimes(1)
+
+    // Sequential retry with exact same body.nonce returns 200 + deduped: true + identical message.id.
+    const seqRetryRes = await postMessage({ content: "Hello assistant", nonce: firstNonce, attachments: [] }, "channel")
+    expect(seqRetryRes.status).toBe(200)
+    const seqRetryBody = (await seqRetryRes.json()) as { message: { id: string; seq: number }; deduped?: boolean }
+    expect(seqRetryBody.deduped).toBe(true)
+    expect(seqRetryBody.message.id).toBe(firstBody.message.id)
+    expect(seqRetryBody.message.seq).toBe(1)
+    expect(
+      fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id='channel'").get(),
+    ).toEqual({ count: 1 })
+    expect(dispatchCommittedMessage).toHaveBeenCalledTimes(1)
+
+    // Concurrent retries racing past precheck with a fresh body.nonce still persist strictly one row.
+    const concurrentNonce = "onboard-butler-wake:bot-2"
+    nonceReads = 0
+    bothPrechecks = new Promise<void>((resolve) => {
+      releaseReads = resolve
+    })
+    const concurrentResponses = await Promise.all([
+      postMessage({ content: "Concurrent hello", nonce: concurrentNonce, attachments: [] }, "channel"),
+      postMessage({ content: "Concurrent hello", nonce: concurrentNonce, attachments: [] }, "channel"),
+    ])
+    const concurrentBodies = (await Promise.all(
+      concurrentResponses.map((r) => r.json()),
+    )) as Array<{ message: { id: string; seq: number }; deduped?: boolean }>
+    expect(concurrentResponses.map((r) => r.status)).toEqual([201, 201])
+    expect(concurrentBodies[0]!.message.id).toBe(concurrentBodies[1]!.message.id)
+    expect(concurrentBodies[0]!.message.seq).toBe(2)
+    expect(concurrentBodies.filter((b) => b.deduped)).toHaveLength(1)
+    expect(
+      fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id='channel'").get(),
+    ).toEqual({ count: 2 })
+    expect(dispatchCommittedMessage).toHaveBeenCalledTimes(2)
+
+    // Reusing the DM nonce on a different channel returns 409 and inserts zero rows there.
+    nonceReads = 2
+    const crossChannelRes = await postMessage({ content: "Wrong channel", nonce: firstNonce, attachments: [] }, "channel-b")
+    expect(crossChannelRes.status).toBe(409)
+    expect(await crossChannelRes.json()).toEqual(expectedContractConflict)
+    expect(
+      fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id='channel-b'").get(),
+    ).toEqual({ count: 0 })
+  })
 })
