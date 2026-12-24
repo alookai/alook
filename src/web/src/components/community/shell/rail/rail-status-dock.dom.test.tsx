@@ -184,26 +184,53 @@ afterEach(() => {
 })
 
 describe("TasksRailGlyph & TasksRailTriggerView", () => {
-  it("renders all 3 bespoke glyph states with correct priority, aria-labels, and hides on empty or done-only lists", () => {
-    const g1 = render(<TasksRailGlyph state="blocked-by-you" />)
-    expect(g1.container.querySelector('[data-glyph-halo="blocked-by-you"]')).not.toBeNull()
-    expect(g1.container.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--tb-dot-bg)")
-    g1.unmount()
+  it("renders all 4 5x5 LED matrix glyph states with persistent 25-cell morphing, priority, aria-labels, and hides on empty or done-only lists", () => {
+    const view = render(<TasksRailGlyph state="running" />)
+    const svg = view.container.querySelector<SVGSVGElement>('[data-slot="rail-tasks-glyph"]')!
+    const initialCells = [...svg.querySelectorAll<SVGGElement>('[data-glyph-cell]')]
+    expect(initialCells).toHaveLength(25)
+    expect(svg.querySelectorAll('[data-glyph-ghost="true"]')).toHaveLength(25)
+    expect(svg.getAttribute("data-tasks-state")).toBe("running")
+    expect(svg.getAttribute("data-transition-seq")).toBeNull()
+    expect(svg.querySelector('[data-glyph-morph="true"]')).toBeNull()
+    expect(svg.querySelectorAll('[data-glyph-halo="running"]')).toHaveLength(15)
+    expect(svg.querySelectorAll('[data-glyph-wave="true"]')).toHaveLength(15)
+    expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--status-online)")
+    expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "false")
 
-    const g2 = render(<TasksRailGlyph state="blocked" />)
-    expect(g2.container.querySelector('[data-glyph-halo]')).toBeNull()
-    expect(g2.container.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--tb-dot-bg)")
-    g2.unmount()
+    // Transition running -> blocked-by-you: same <svg> & 25 persistent cells, bold 3-column 12-dot ! + radiant backlight + morph layer
+    view.rerender(<TasksRailGlyph state="blocked-by-you" />)
+    expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
+    expect([...svg.querySelectorAll('[data-glyph-cell]')]).toEqual(initialCells)
+    expect(svg.getAttribute("data-tasks-state")).toBe("blocked-by-you")
+    expect(svg.getAttribute("data-transition-seq")).toBe("1")
+    expect(svg.querySelector('[data-glyph-morph="true"]')).not.toBeNull()
+    expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(12)
+    expect(svg.querySelectorAll('[data-glyph-halo="blocked-by-you"]')).toHaveLength(12)
+    expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "true")
+    expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--tb-urgent-fill, var(--tb-dot-bg))")
 
-    const g3 = render(<TasksRailGlyph state="running" />)
-    expect(g3.container.querySelector('[data-glyph-halo="running"]')).not.toBeNull()
-    expect(g3.container.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--status-online)")
-    g3.unmount()
+    // Transition blocked-by-you -> blocked: same 25 cells morph into 16-dot amber hourglass without urgent backlight
+    view.rerender(<TasksRailGlyph state="blocked" />)
+    expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
+    expect([...svg.querySelectorAll('[data-glyph-cell]')]).toEqual(initialCells)
+    expect(svg.getAttribute("data-tasks-state")).toBe("blocked")
+    expect(svg.getAttribute("data-transition-seq")).toBe("2")
+    expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(16)
+    expect(svg.querySelectorAll('[data-glyph-halo="blocked-by-you"]')).toHaveLength(0)
+    expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "false")
+    expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--tb-amber)")
 
-    const g4 = render(<TasksRailGlyph state="hold" />)
-    expect(g4.container.querySelector('[data-glyph-halo]')).toBeNull()
-    expect(g4.container.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "currentColor")
-    g4.unmount()
+    // Transition blocked -> hold: same 25 cells morph into 10-dot muted || pause bars
+    view.rerender(<TasksRailGlyph state="hold" />)
+    expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
+    expect([...svg.querySelectorAll('[data-glyph-cell]')]).toEqual(initialCells)
+    expect(svg.getAttribute("data-tasks-state")).toBe("hold")
+    expect(svg.getAttribute("data-transition-seq")).toBe("3")
+    expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(10)
+    expect(svg.querySelectorAll('[data-glyph-halo="off"]')).toHaveLength(25)
+    expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "currentColor")
+    view.unmount()
 
     const holdTask = makeTask({ id: "t-hold", messageId: "m-hold", status: "hold" })
 

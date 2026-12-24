@@ -824,15 +824,19 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const liveView = render(
       <ActiveSessionsRailCounterView snapshot={LIVE_SNAPSHOT} initialOpen />,
     )
-    const liveHeader = await waitFor(() => {
+    const livePopover = await waitFor(() => {
       const el = liveView.getByTestId("community-server-rail-active-sessions-popover")
-        .querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')
-      expect(el).toBeTruthy()
-      return el!
+      expect(el.querySelector('[data-slot="active-sessions-live-header"]')).toBeTruthy()
+      return el
     })
+    const liveHeader = livePopover.querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')!
+    expect(liveHeader.className).toContain("border-dashed")
     expect(liveHeader.querySelector('[class*="status-online"]')).toBeNull()
     expect(liveHeader.querySelector(".rounded-full")).toBeNull()
-    expect(liveHeader.textContent).toContain("Live")
+    expect(liveHeader.textContent?.trim()).toBe("Live")
+    expect(liveHeader.querySelector('[data-slot="active-sessions-live-heading"]')?.className).toContain("font-brand")
+    expect(livePopover.querySelector('[data-slot="active-sessions-section-heading"]')).toBeNull()
+    expect(livePopover.className).toContain("w-80")
     expect(liveView.queryByTestId("bot-tasks-overview")).toBeNull()
     liveView.unmount()
 
@@ -840,10 +844,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       <TasksRailTriggerView tasks={MULTI_BOT_TASKS} viewerUserId="owner_1" initialOpen onSelectTask={onSelect} />,
     )
     await waitFor(() => expect(tasksView.getByTestId("bot-tasks-overview")).toBeTruthy())
+    const tasksPopover = tasksView.getByTestId("community-server-rail-tasks-popover")
+    expect(tasksPopover.className).toContain("w-80")
     const tasksHeader = tasksView.getByTestId("bot-tasks-overview").querySelector('[data-slot="bot-tasks-overview-header"]') as HTMLElement
-    const tasksTitleGroup = tasksHeader.querySelector('[data-slot="bot-tasks-overview-heading"]')?.parentElement as HTMLElement
-    expect(tasksTitleGroup.className).toContain("items-baseline")
-    expect(tasksTitleGroup.className).toContain("gap-2")
+    expect(tasksHeader.className).toContain("border-dashed")
+    expect(tasksHeader.textContent?.trim()).toBe("Tasks")
+    expect(tasksHeader.querySelector('[data-slot="bot-tasks-overview-heading"]')?.className).toContain("font-brand")
     expect(tasksView.getByTestId("community-server-rail-tasks").getAttribute("data-tasks-state")).toBe("blocked")
     tasksView.unmount()
 
