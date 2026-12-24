@@ -1435,8 +1435,7 @@ describe("current socket frame version admission", () => {
     })
     ws.send.mockClear()
 
-    // Ready resend (e.g. after turn completion or 5m quota refresh) with bot idle + preserveExistingClones: true
-    // MUST preserve idle sidechat clones and emit 0 spurious clears.
+    // Ready resend on the same socket (preserveExistingClones: true) preserves idle sidechat clones.
     await expect(postJson({
       op: "replace_machine",
       machineId: "m_1",
@@ -1446,7 +1445,30 @@ describe("current socket frame version admission", () => {
     })).resolves.toEqual({ sent: 0, changed: false })
     expect(ws.send).not.toHaveBeenCalled()
 
-    // Going offline and reconnecting clears stale clones until daemon resyncs fresh activities.
+    // Overlapping socket reconnect (rapid restart WITHOUT offline_machine): initial ready on new socket
+    // sends preserveExistingClones: false -> MUST clear dead process's ghost clones immediately.
+    await expect(postJson({
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [
+        { botId: "bot_sc", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+      ],
+    })).resolves.toEqual({ sent: 1, changed: true })
+    expect(readSentFrames(ws)).toEqual([{
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "bot_sc", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }])
+
+    // Re-populate clone, then go offline and reconnect -> clears stale clones even if preserveExistingClones were true.
+    await postJson({
+      op: "upsert_bot",
+      botId: "bot_sc",
+      machineId: "m_1",
+      online: true,
+      state: "idle",
+      clones: [sidechatClone],
+    })
     await postJson({ op: "offline_machine", machineId: "m_1" })
     ws.send.mockClear()
     await expect(postJson({

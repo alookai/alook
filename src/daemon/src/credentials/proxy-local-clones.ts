@@ -414,6 +414,7 @@ export async function dispatchLocalInboxPull(params: {
   const { req, res, reg, clonesService, pullSendAlignmentGuard, parsed } = params;
   const sender = reg.clone ? { isMain: false, cloneHandle: reg.clone.cloneHandle } : { isMain: true };
   let ack = parsed?.ack;
+  let ackPulled = false;
   let max = parsed?.max;
   let maxInvalid = parsed?.maxInvalid === true;
 
@@ -421,6 +422,7 @@ export async function dispatchLocalInboxPull(params: {
     const bodyObj = await readStrictJsonObject(req, res);
     if (!bodyObj) return true;
     ack = typeof bodyObj.ack === "string" ? bodyObj.ack : undefined;
+    ackPulled = bodyObj.ackPulled === true;
     if (bodyObj.max !== undefined) {
       const m = parsePosInt(bodyObj.max as number);
       if (m === null) maxInvalid = true;
@@ -469,7 +471,8 @@ export async function dispatchLocalInboxPull(params: {
     }
   }
 
-  if (parsed === undefined && ack) {
+  const canWrite = reg.policy.capabilities.has("chat:write");
+  if (parsed === undefined && (ack || ackPulled)) {
     const writeDecision = authorizeCapability(reg.policy, "chat:write");
     if (!writeDecision.allowed) {
       writeJson(res, writeDecision.status, formatPolicyDenialBody(writeDecision));
@@ -509,8 +512,9 @@ export async function dispatchLocalInboxPull(params: {
       ack: effectiveAck,
       max,
       ...(threadSeq !== undefined ? { threadSeq } : {}),
+      ...(canWrite ? {} : { readOnly: true }),
     });
-    if (pulled.messages.length > 0) {
+    if (canWrite && pulled.messages.length > 0) {
       pullSendAlignmentGuard.recordInboxPull(actorKey, { messages: pulled.messages as never });
     }
     writeJson(res, 200, {

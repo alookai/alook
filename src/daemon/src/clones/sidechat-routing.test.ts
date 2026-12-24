@@ -671,6 +671,8 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     });
     const sessions: Array<ReturnType<typeof createFakeCloneSession>> = [];
     let holdNextSteer: (() => void) | null = null;
+    let holdNextNonSteerReject: ((err: Error) => void) | null = null;
+    let armNextNonSteerHold = false;
     const runtime = new LocalCloneRuntime({
       stateDir: path.join(tmpDir, "clones-state"),
       broker,
@@ -699,6 +701,12 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
                 };
               });
             }
+            if (!input.steer && armNextNonSteerHold) {
+              armNextNonSteerHold = false;
+              await new Promise<void>((_res, rej) => {
+                holdNextNonSteerReject = rej;
+              });
+            }
           },
         });
         sessions.push(fake);
@@ -720,61 +728,205 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       origin: "owner",
     });
 
-    // 1. Pre-start async turn_failed restores pendingCloudWake and retries automatically
+    // 1. Pre-start async turn_failed restores pendingCloudWake and retries automatically;
+    //    P1 #2: after retry pops seq #1, admittedSeqs is re-advanced so duplicate seq #1 is suppressed!
     expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 1 })).toBe(true);
     await vi.waitFor(() => expect(sessions).toHaveLength(1));
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
     sessions[0]!.emit({ type: "turn_failed", reason: "transient upstream 503" });
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2));
     expect(sessions[0]!.sent[1]!.text).toContain("latest #1");
-
-    // 2. Active turn + accepted steer cloudWake -> async steer_returned restores & re-delivers on turn_completed
     sessions[0]!.emit({ type: "session_started", externalSessionId: "ext_sid_1" });
     sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    // Duplicate seq #1 after rollback+retry MUST be suppressed (0 extra sends)!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 1 })).toBe(true);
+    expect(sessions[0]!.sent).toHaveLength(2);
+
+    // 2. Active turn + accepted steer cloudWake -> async steer_returned restores & re-delivers on turn_completed;
+    //    P2 #2: next turn's turn_started clears prior turn's committedSteerReverts so an old accepted steer is never replayed!
     expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 2 })).toBe(true);
     await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(3));
-    expect(sessions[0]!.sent[2]!.steer).toBe(true);
+    sessions[0]!.emit({ type: "turn_started" });
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 3 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(4));
+    expect(sessions[0]!.sent[3]!.steer).toBe(true);
     sessions[0]!.emit({ type: "steer_returned" });
     sessions[0]!.emit({ type: "turn_completed" });
-    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(4));
-    expect(sessions[0]!.sent[3]!.text).toContain("latest #2");
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(5));
+    expect(sessions[0]!.sent[4]!.text).toContain("latest #3");
+    sessions[0]!.emit({ type: "turn_started" });
+    // Accept a second steer (#3b) that never returns, then complete turn & run next turn -> turn_started clears old revert!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 4 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(6));
+    expect(sessions[0]!.sent[5]!.steer).toBe(true);
+    // Let the steer send() promise settle so its revert closure is committed before turn_completed
+    await new Promise((r) => setTimeout(r, 10));
+    sessions[0]!.emit({ type: "turn_completed" });
+    // Next turn starts (#4b -> seq #5) -> clears prior turn's committedSteerReverts!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 5 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(7));
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    // Spurious steer_returned after the next turn MUST NOT replay seq #4!
+    sessions[0]!.emit({ type: "steer_returned" });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(sessions[0]!.sent).toHaveLength(7);
 
     // 3. In-flight steer whose flushGen is bumped by turn_failed restores pendingCloudWake
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 6 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(8));
     sessions[0]!.emit({ type: "turn_started" });
     holdNextSteer = () => {};
-    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 3 })).toBe(true);
-    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(5));
-    // Bump flushGen mid-steer via turn_failed, then release the steer send promise
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 7 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(9));
     sessions[0]!.emit({ type: "turn_failed", reason: "mid-turn error" });
     const releaseSteer = holdNextSteer!;
     holdNextSteer = null;
     releaseSteer();
-    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(6));
-    expect(sessions[0]!.sent[5]!.text).toContain("latest #3");
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(10));
+    expect(sessions[0]!.sent[9]!.text).toContain("latest #7");
     sessions[0]!.emit({ type: "turn_started" });
-    sessions[0]!.emit({ type: "turn_completed" });
 
-    // 4. Stale-resume session_closed restores pendingCloudWake and delivers on fresh fallback session
-    await runtime.hibernateAgentClones("bot_1");
-    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 4 })).toBe(true);
+    // 4. P1 #3b: hibernateAgentClones colliding with an in-flight steer rolls back pendingSteerCloudWake + watermark!
+    holdNextSteer = () => {};
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 8 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(11));
+    const hibP = runtime.hibernateAgentClones("bot_1");
+    const releaseHibSteer = holdNextSteer!;
+    holdNextSteer = null;
+    releaseHibSteer();
+    await hibP;
+    // Re-waking with seq #8 (or triggering flush) MUST NOT be lost or stuck behind watermark!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 8 })).toBe(true);
     await vi.waitFor(() => expect(sessions).toHaveLength(2));
     await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    expect(sessions[1]!.sent[0]!.text).toContain("latest #8");
+
+    // 5. Stale-resume session_closed restores pendingCloudWake and delivers on fresh fallback session
     sessions[1]!.emit({ type: "session_closed", reason: "stale session", code: "resume_failed" });
     await vi.waitFor(() => expect(sessions).toHaveLength(3));
     await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
-    expect(sessions[2]!.sent[0]!.text).toContain("latest #4");
+    expect(sessions[2]!.sent[0]!.text).toContain("latest #8");
+    sessions[2]!.emit({ type: "session_started", externalSessionId: "ext_sid_2" });
+    sessions[2]!.emit({ type: "turn_started" });
+    sessions[2]!.emit({ type: "turn_completed" });
 
-    // 5. P2 #2: Sidechat inactivity expiry soft-deletes (keeping clone recoverable for 72h) instead of hard-deleting
-    const expiredRt = new LocalCloneRuntime({
-      stateDir: path.join(tmpDir, "clones-state"),
+    // 5b. P1 #3a: stale non-steer send() rejection after turn_failed already started flush #2
+    //     MUST NOT clobber flush #2's pendingCloudWake!
+    armNextNonSteerHold = true;
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 9 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(2));
+    // Flush #1 is still pending in send(); emit turn_failed -> bumps flushGen, rolls back seq #9, schedules flush #2!
+    sessions[2]!.emit({ type: "turn_failed", reason: "early disconnect" });
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(3));
+    expect(sessions[2]!.sent[2]!.text).toContain("latest #9");
+    // Now flush #1's stale send() rejects! Must NOT clobber flush #2's pendingCloudWake (seq #9).
+    const rejectStaleFlush1 = holdNextNonSteerReject!;
+    holdNextNonSteerReject = null;
+    rejectStaleFlush1(new Error("late transport error from flush #1"));
+    await new Promise((r) => setTimeout(r, 10));
+    // Prove flush #2 STILL owns seq #9: if flush #2 now hits turn_failed, seq #9 is rolled back & retried!
+    sessions[2]!.emit({ type: "turn_failed", reason: "flush #2 retry" });
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(4));
+    expect(sessions[2]!.sent[3]!.text).toContain("latest #9");
+    sessions[2]!.emit({ type: "turn_started" });
+    sessions[2]!.emit({ type: "turn_completed" });
+
+    // 6. P1 #5 + P2 #1 + P2 #5:
+    //    - handleCloneIdle when expired soft-deletes Sidechat clone (NOT hard-deletes)
+    //    - hibernated expiry clears SidechatCoordinator watermark
+    //    - attachSidechat recovers cleanly by falling back to main backend if override backend became unhealthy!
+    const overrideStateDir = path.join(tmpDir, "clones-override-state");
+    let overrideBackendHealthy = true;
+    const makeRuntimes = () => [
+      { id: "claude", status: overrideBackendHealthy ? ("healthy" as const) : ("unhealthy" as const), lastError: "uninstalled" },
+      { id: "codex-cli", status: "healthy" as const },
+    ];
+    const machineReader = {
+      listRuntimes: makeRuntimes,
+      getRuntime: (id: string) => makeRuntimes().find((r) => r.id === id),
+    };
+    const expSessions: Array<ReturnType<typeof createFakeCloneSession>> = [];
+    const expRt = new LocalCloneRuntime({
+      stateDir: overrideStateDir,
       broker,
+      machineService: machineReader,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      inactivityDeleteMs: 1,
+      inactivityDeleteMs: 120,
       resolveMainAgent: () => ({
         handle: "Maia#6751",
         name: "Maia",
         ownerHandle: "gus#1813",
+        backendId: "codex-cli",
+        runnerKey: "rk_c5",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => {
+        const fake = createFakeCloneSession();
+        expSessions.push(fake);
+        return fake.session;
+      },
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => { await expRt.closeAll(); });
+
+    const sidechatIdle = await expRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_idle_exp",
+      channelRef: "/.dm/gus#1813/#202",
+      title: "Idle expiry test",
+      origin: "owner",
+    });
+    expect(expRt.wakeCloneForOwnerDm("bot_1", "ch_idle_exp", { channel: "/.dm/gus#1813/#202", latestSeq: 10 })).toBe(true);
+    await vi.waitFor(() => expect(expSessions).toHaveLength(1));
+    expSessions[0]!.emit({ type: "turn_started" });
+    // Let inactivity window elapse while busy, then complete turn -> handleCloneIdle MUST soft-delete (NOT hard-delete)!
+    await new Promise((r) => setTimeout(r, 150));
+    expSessions[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(expRt.listActiveClones("bot_1")).toEqual([]));
+    expect(expRt.listDeletedClones("bot_1").some((c) => c.handle === sidechatIdle.handle)).toBe(true);
+
+    // Hibernated sidechat expiry (expireInactiveAgentClones !entry branch) soft-deletes AND clears watermark (P2 #1)!
+    const hibSidechat = await expRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_hib_exp",
+      channelRef: "/.dm/gus#1813/#204",
+      title: "Hibernated expiry test",
+      origin: "owner",
+    });
+    expect(expRt.wakeCloneForOwnerDm("bot_1", "ch_hib_exp", { channel: "/.dm/gus#1813/#204", latestSeq: 7 })).toBe(true);
+    await expRt.hibernateAgentClones("bot_1");
+    await new Promise((r) => setTimeout(r, 150));
+    expect(expRt.listActiveClones("bot_1")).toEqual([]);
+    expect(expRt.listDeletedClones("bot_1").some((c) => c.handle === hibSidechat.handle)).toBe(true);
+    // Re-attaching after hibernated expiry admits seq <= 7 cleanly because watermark was cleared!
+    await expRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_hib_exp",
+      channelRef: "/.dm/gus#1813/#204",
+      origin: "owner",
+    });
+    const sessionsBeforeReAdmit = expSessions.length;
+    expect(expRt.wakeCloneForOwnerDm("bot_1", "ch_hib_exp", { channel: "/.dm/gus#1813/#204", latestSeq: 7 })).toBe(true);
+    await vi.waitFor(() => expect(expSessions.length).toBeGreaterThan(sessionsBeforeReAdmit));
+
+    // Override backend becomes unhealthy after soft-delete -> attachSidechat falls back to spawning on main backend!
+    const overrideRt = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones-override-fb-state"),
+      broker,
+      machineService: machineReader,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        backendId: "codex-cli",
         runnerKey: "rk_c5",
         capabilities: [...MAIN_BOT_CAPABILITIES],
         online: true,
@@ -783,10 +935,26 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       openSession: async () => createFakeCloneSession().session,
       deliverToMain: () => true,
     });
-    cleanups.push(async () => { await expiredRt.closeAll(); });
-    // Touch clone activity into the past and trigger expiry sweep via listActiveClones
-    await new Promise((r) => setTimeout(r, 15));
-    expect(expiredRt.listActiveClones("bot_1")).toEqual([]);
-    expect(expiredRt.listDeletedClones("bot_1").some((c) => c.handle === attached.handle)).toBe(true);
+    cleanups.push(async () => { await overrideRt.closeAll(); });
+    const customOverride = await overrideRt.createClone("bot_1", "Override sidechat", { backend: "claude" });
+    await overrideRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_override_fb",
+      channelRef: "/.dm/gus#1813/#203",
+      cloneId: computeOpaqueCloneId("bot_1", customOverride.handle),
+      origin: "bot",
+    });
+    await overrideRt.deleteClone("bot_1", customOverride.handle);
+    overrideBackendHealthy = false;
+    const recoveredOrFallback = await overrideRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_override_fb",
+      channelRef: "/.dm/gus#1813/#203",
+      title: "Override fallback",
+      origin: "owner",
+    });
+    expect(recoveredOrFallback.created).toBe(true);
+    expect(recoveredOrFallback.handle).not.toBe(customOverride.handle);
+    expect(overrideRt.resolveCloneByOwnerDmChannelId("bot_1", "ch_override_fb")?.handle).toBe(recoveredOrFallback.handle);
   });
 });

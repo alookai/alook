@@ -15,7 +15,7 @@ import {
 } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
-import { authorizeCapability, formatPolicyDenialBody } from "./bot-policy.js";
+import { authorizeCapability, formatPolicyDenialBody, type BotPolicy } from "./bot-policy.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
@@ -81,7 +81,7 @@ export interface LocalOnlyRouteContext {
   ) => void;
   observeOutboundSendResponse?: (
     res: http.ServerResponse,
-    reg: { agentId: string; clone?: unknown },
+    reg: { agentId: string; policy: BotPolicy },
     matched: MatchedProxyRoute,
   ) => void;
 }
@@ -155,7 +155,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  if (!localVerdict.reg.clone && matched.auditOperation) {
+  if (localVerdict.reg.policy.writeScope.kind === "all" && matched.auditOperation) {
     emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
   }
   observeOutboundSendResponse?.(res, localVerdict.reg, matched);

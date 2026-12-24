@@ -799,10 +799,23 @@ describe("WebSocketDurableObject", () => {
         op: "replace_machine",
         machineId: "cm_1",
         bots: [
-          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: true, preserveOnlineState: false },
-          { botId: "bot-running", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
+          { botId: "bot-running", online: true, state: "working", preserveExistingClones: false, preserveOnlineState: true },
         ],
       }])
+
+      // Subsequent steady-state ready on the SAME authenticated socket (controlHeartbeat === true)
+      // MUST emit preserveExistingClones: true so idle sidechat clones are preserved.
+      await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [], daemonVersion: "0.1.63" }))
+      const allBodies = await readStubFetchBodies("/owned-bot-runtime")
+      expect(allBodies.at(-1)).toEqual({
+        op: "replace_machine",
+        machineId: "cm_1",
+        bots: [
+          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: true, preserveOnlineState: false },
+          { botId: "bot-running", online: true, state: "idle", preserveExistingClones: true, preserveOnlineState: false },
+        ],
+      })
     })
 
     it("aborts replace_machine without overwriting offline_machine when machine disconnects while listBotsForMachine is in flight", async () => {
@@ -954,7 +967,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       try {
-        const { durable, ws } = createConnectedMachineDO()
+        const { durable, ws } = createConnectedMachineDO({}, { controlHeartbeat: true })
         mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
           machine: { daemonVersion: "0.1.78", lastSeenAt: "2026-12-19T00:00:00.000Z" },
           priorDaemonVersion: "0.1.78",

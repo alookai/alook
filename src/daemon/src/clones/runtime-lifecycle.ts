@@ -58,6 +58,7 @@ export interface CloneLifecycleHost {
   wakeMainBot: (agentId: string, mainHandle: string) => void;
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
+  clearCloneWake?: (agentId: string, handle: string, channelId?: string) => void;
   softDeleteClone: (agentId: string, handleRaw: string) => Promise<unknown>;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
   purgeExpiredDeletedClones?: (now: number, agentId: string) => string[];
@@ -231,6 +232,7 @@ export async function launchCloneSession(
       stuckTurnTimer: null,
       pendingCommit: null,
       pendingCloudWake: null,
+      pendingSteerCloudWake: null,
     };
     host.entries.set(key, entry);
     if (host.inFlightStarts.get(key) === inFlight) host.inFlightStarts.delete(key);
@@ -314,9 +316,10 @@ export function teardownCloneEntry(
   entry.flushGen += 1;
   entry.pendingCommit = null;
   if (isHibernate) {
-    rollbackPendingCloudWake(host.eventHost, entry);
+    rollbackPendingCloudWake(host.eventHost, entry, { includeSteer: true });
   } else {
     entry.pendingCloudWake = null;
+    entry.pendingSteerCloudWake = null;
   }
   clearEntryTimers(entry);
   if (host.entries.get(key) === entry) host.entries.delete(key);
@@ -434,6 +437,7 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
       if (entry) {
         void host.softDeleteClone(agentId, clone.handle).catch(() => {});
       } else {
+        host.clearCloneWake?.(agentId, clone.handle, clone.ownerDmChannelId);
         host.store.softDeleteClone(agentId, clone.handle, now);
         host.broker.revokeClone(agentId, clone.handle);
       }

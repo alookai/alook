@@ -270,7 +270,11 @@ export class CredentialBroker {
         continue;
       }
       const nextPolicy = bindOwnerDmScope(reg.policy, cleanId, cleanRef, reg.parentPolicy ?? MAIN_BOT_POLICY);
-      if (singleBoundCloudChannelId(nextPolicy) !== cleanId) {
+      if (
+        singleBoundCloudChannelId(nextPolicy) !== cleanId
+        || nextPolicy.writeScope.kind !== "allowlist"
+        || !nextPolicy.writeScope.cloudChannelRefs.has(cleanRef)
+      ) {
         continue;
       }
       reg.policy = nextPolicy;

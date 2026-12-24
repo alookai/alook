@@ -46,6 +46,7 @@ export interface ActiveCloneEntry {
   stuckTurnTimer: ReturnType<typeof setTimeout> | null;
   pendingCommit: (() => void) | null;
   pendingCloudWake: PendingCloudWakeNotice | null;
+  pendingSteerCloudWake: PendingCloudWakeNotice | null;
 }
 
 export interface CloneEventHost {
@@ -140,10 +141,19 @@ function commitPendingDelivery(entry: ActiveCloneEntry): void {
   commit?.();
 }
 
-export function rollbackPendingCloudWake(host: CloneEventHost, entry: ActiveCloneEntry): void {
+export function rollbackPendingCloudWake(
+  host: CloneEventHost,
+  entry: ActiveCloneEntry,
+  options?: { includeSteer?: boolean },
+): void {
   const pending = entry.pendingCloudWake;
   entry.pendingCloudWake = null;
   if (pending) host.restorePendingCloudWake?.(entry.agentId, entry.handle, pending);
+  if (options?.includeSteer) {
+    const pendingSteer = entry.pendingSteerCloudWake;
+    entry.pendingSteerCloudWake = null;
+    if (pendingSteer) host.restorePendingCloudWake?.(entry.agentId, entry.handle, pendingSteer);
+  }
 }
 
 export function handleCloneSessionEvent(
@@ -217,6 +227,7 @@ export function handleCloneSessionEvent(
       if (!entry.busy) return;
       entry.turnStartedForCurrentSend = true;
       entry.consecutiveSendFailures = 0;
+      entry.committedSteerReverts.length = 0;
       // Defer delivery commit on resumed sessions until handshake (`session_started` / `turn_completed`)
       // so a pre-handshake stale `--resume` crash never drops the waking unread message.
       if (entry.resumedFromSessionId === null || entry.sessionEstablished) {
@@ -372,13 +383,18 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     let steerRefused = false;
     entry.steeringInFlight = true;
     entry.steerReturnedWhileInFlight = false;
+    entry.pendingSteerCloudWake = cloudWake;
     entry.dirty = pulled.hasMore;
+    const clearPendingSteer = () => {
+      if (entry.pendingSteerCloudWake === cloudWake) entry.pendingSteerCloudWake = null;
+    };
     const localText = pulled.messages.length > 0
       ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
       : null;
     const text = combinePrompts(localText, cloudWake);
     try {
       const outcome = await entry.session.send({ text, steer: true });
+      clearPendingSteer();
       if (entry.stopping || entry.flushGen !== gen) {
         if (!entry.stopping && cloudWake) {
           host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
@@ -403,6 +419,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       }
       if (entry.busy) armEntryStuckTurnTimer(host, entry);
     } catch (err) {
+      clearPendingSteer();
       if (entry.stopping || entry.flushGen !== gen) {
         if (!entry.stopping && cloudWake) {
           host.restorePendingCloudWake?.(entry.agentId, entry.handle, cloudWake);
@@ -459,10 +476,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     await entry.session.send({ text });
     if (entry.stopping || entry.flushGen !== gen) return;
   } catch (err) {
-    if (entry.stopping || entry.flushGen !== gen) {
-      if (!entry.stopping) rollbackPendingCloudWake(host, entry);
-      return;
-    }
+    if (entry.stopping || entry.flushGen !== gen) return;
     rollbackPendingCloudWake(host, entry);
     if (!entry.sessionEstablished && entry.backendId) {
       const code = (err as { code?: unknown } | undefined)?.code;

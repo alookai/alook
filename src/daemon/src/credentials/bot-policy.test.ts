@@ -389,7 +389,13 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     });
 
     const followApplyMutation = vi.fn();
+    const onProxyRequest = vi.fn();
+    const onInboxPullResponse = vi.fn();
+    const onOutboundMessageSent = vi.fn();
     const proxy: RunningProxy = await startCredentialProxy(broker, {
+      onProxyRequest,
+      onInboxPullResponse,
+      onOutboundMessageSent,
       localServices: {
         ...(opts.disableClones ? {} : { clones }),
         ...(opts.disablePii ? {} : { pii: piiProxy }),
@@ -414,7 +420,20 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       origin: "owner",
     });
 
-    return { proxy, broker, clones, ackBeacons, mainVch, unboundClone, boundClone, upstreamHits, followApplyMutation };
+    return {
+      proxy,
+      broker,
+      clones,
+      ackBeacons,
+      mainVch,
+      unboundClone,
+      boundClone,
+      upstreamHits,
+      followApplyMutation,
+      onProxyRequest,
+      onInboxPullResponse,
+      onOutboundMessageSent,
+    };
   }
 
   it("enforces all 5 bypass defenses (negative 403 + positive 200) and preserves PII filtering on clones", async () => {
@@ -852,11 +871,43 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
         body: JSON.stringify(body),
       });
 
-    // B1: chat:read-only voucher cannot set ackPulled:true or pass --ack on inbox/pull
+    // B1: chat:read-only voucher cannot set ackPulled:true or pass --ack on inbox/pull,
+    // AND {} MUST NOT mutate main bot's /.local/clones cursors or prune main bot's local beacons!
+    const liveLocalReadOnly = await h.clones.createClone("bot_1", "Read-only local cursor check");
+    h.clones.sendMessage("bot_1", { isMain: false, cloneHandle: liveLocalReadOnly.handle }, {
+      threadSeq: null,
+      text: "@Maia#6751 unread for main",
+    });
+    expect(h.clones.hasUnreadForMain("bot_1")).toBe(true);
+
     const readOnlyVch = h.broker.mint("bot_1", "ro_1", ["chat:read"], "rk_main");
     expect((await post(readOnlyVch.voucher, "/api/community/users/me/inbox/pull", { ackPulled: true })).status).toBe(403);
     expect((await post(readOnlyVch.voucher, "/api/community/users/me/inbox/pull", { ack: "m111" })).status).toBe(403);
-    expect((await post(readOnlyVch.voucher, "/api/community/users/me/inbox/pull", {})).status).toBe(200);
+    const roMainPull = await post(readOnlyVch.voucher, "/api/community/users/me/inbox/pull", {});
+    expect(roMainPull.status).toBe(200);
+    // Main bot's local unread cursor was NOT mutated by chat:read-only voucher!
+    expect(h.clones.hasUnreadForMain("bot_1")).toBe(true);
+
+    // P1 #4: Unbound chat:read-only clone voucher rejects { ackPulled: true } (403) and {} does NOT mutate local cursor!
+    h.clones.pullInbox("bot_1", { isMain: true }, {});
+    h.clones.sendMessage("bot_1", { isMain: true }, {
+      threadSeq: null,
+      text: `@${liveLocalReadOnly.handle} unread for clone`,
+    });
+    expect(h.clones.hasUnreadForClone("bot_1", liveLocalReadOnly.handle)).toBe(true);
+    const readOnlyUnboundClone = h.broker.mintClone("bot_1", liveLocalReadOnly.handle, "rk_main", {
+      allowedCapabilities: ["chat:read"],
+    });
+    expect((await post(readOnlyUnboundClone.voucher, "/api/community/users/me/inbox/pull", { ackPulled: true })).status).toBe(403);
+    const roClonePull = await post(readOnlyUnboundClone.voucher, "/api/community/users/me/inbox/pull", {});
+    expect(roClonePull.status).toBe(200);
+    expect((await roClonePull.json()) as { ackApplied: unknown[] }).toMatchObject({ ackApplied: [] });
+    expect(h.clones.hasUnreadForClone("bot_1", liveLocalReadOnly.handle)).toBe(true);
+
+    // P2 #4: Non-clone allowlist voucher does NOT fire main-bot observational hooks (onProxyRequest, onInboxPullResponse, onOutboundMessageSent)
+    h.onProxyRequest.mockClear();
+    h.onInboxPullResponse.mockClear();
+    h.onOutboundMessageSent.mockClear();
 
     // B1: non-clone scoped voucher gets isolated actor key (cannot consume main bot's beacon m111)
     // and expandBeaconAck filters cursors outside writeScope!
@@ -868,6 +919,13 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       { channel: "/demo#1234/general", channelId: "ch_general_99", seq: 9 },
       { channel: BOUND_REF, channelId: BOUND_ID, seq: 4 },
     ]);
+    // P2 #4: non-clone allowlist voucher does NOT trigger main-bot observation hooks
+    expect((await post(scopedVch.voucher, "/api/community/channels/resolve/messages", {
+      channel: BOUND_REF,
+      content: { text: "scoped send" },
+    })).status).toBe(200);
+    expect(h.onOutboundMessageSent).not.toHaveBeenCalled();
+
     h.upstreamHits.length = 0;
     const scopedPull = await post(scopedVch.voucher, "/api/community/users/me/inbox/pull", { ack: "s333" });
     expect(scopedPull.status).toBe(200);
@@ -878,6 +936,8 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     });
     // Main bot beacon m111 untouched; localClones:false voucher did NOT append /.local/clones
     expect(h.ackBeacons.resolveCumulativeCursors("bot_1", "m111")).not.toBeNull();
+    expect(h.onProxyRequest).not.toHaveBeenCalled();
+    expect(h.onInboxPullResponse).not.toHaveBeenCalled();
 
     // B3: localClones:false bound voucher rejects local /.local/clones ack with 403 scope_denied (no hang!)
     const deniedLocalAck = await post(scopedVch.voucher, "/api/community/users/me/inbox/pull", { ack: "/.local/clones" });
@@ -919,5 +979,13 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     expect(h.broker.updateCloneOwnerDm("bot_1", "Maia#6751#2002", BOUND_ID, "/demo#1234/general")).toBe(0);
     expect(h.broker.updateCloneOwnerDm("bot_1", "Maia#6751#2002", "ch_other_999", "/.dm/gus#1813/#99")).toBe(0);
     expect(h.broker.updateCloneOwnerDm("bot_1", "Maia#6751#2002", BOUND_ID, "/.dm/gus_renamed#1813/#42", "gus_renamed#1813")).toBe(1);
+    // P2 #3: updateCloneOwnerDm refuses ref outside parentPolicy's narrowed cloudChannelRefs
+    const narrowedParentClone = h.broker.mintClone("bot_1", "Maia#6751#6006", "rk_main", {
+      parentPolicy: ownerDmClonePolicy(MAIN_BOT_POLICY, BOUND_ID, BOUND_REF),
+      ownerDmChannelId: BOUND_ID,
+      ownerDmRef: BOUND_REF,
+    });
+    expect(h.broker.updateCloneOwnerDm("bot_1", "Maia#6751#6006", BOUND_ID, "/.dm/gus_renamed#1813/#42")).toBe(0);
+    expect(narrowedParentClone.clone?.ownerDmRef).toBe(BOUND_REF);
   });
 });

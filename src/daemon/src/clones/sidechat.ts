@@ -103,7 +103,13 @@ export class SidechatCoordinator {
   takePendingCloudWake(agentId: string, handle: string): PendingCloudWakeNotice | null {
     const key = cloneWakeKey(agentId, handle);
     const notice = this.pendingCloudWakes.get(key) ?? null;
-    if (notice) this.pendingCloudWakes.delete(key);
+    if (notice) {
+      this.pendingCloudWakes.delete(key);
+      const chanKey = channelQueueKey(agentId, notice.channelId);
+      if (notice.latestSeq > (this.admittedSeqs.get(chanKey) ?? 0)) {
+        this.admittedSeqs.set(chanKey, notice.latestSeq);
+      }
+    }
     return notice;
   }
 
