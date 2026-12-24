@@ -554,7 +554,7 @@ test("local history submission and passive remote append use distinct owners", a
       await expect.poll(() => proxy.frames.filter(frame => communityFrameEvents(frame).some(event =>
         event.type === "community:message.create" && event.channelId === channelId && event.message?.id === result.message.id,
       )).length).toBe(1)
-      await expectMessageCreateIdentity(proxy.frames, channelId, result.message, nonce)
+      await expectMessageCreateIdentity(proxy.frames, channelId, result.message, author === "alice" ? nonce : null)
       if (distance <= CONVERSATION_TAIL_SPACE_PX) {
         await expect(alice.page.getByTestId(tid.message(result.message.id))).toBeVisible()
         await waitForStableTail(scroller, `${author}-${distance}-received`)
