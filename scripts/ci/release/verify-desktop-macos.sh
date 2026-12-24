@@ -80,6 +80,31 @@ assert_app() {
   architectures=$(lipo -archs "$app_path/Contents/MacOS/$executable")
   [[ "$architectures" == "$binary_arch" ]] || { echo "$label has unexpected architecture: $architectures" >&2; return 1; }
 
+  local app_icon_name app_icon_file app_icon_path app_assets_car
+  app_icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app_path/Contents/Info.plist")
+  [[ "$app_icon_name" == "Alook" ]] || {
+    echo "$label must set CFBundleIconName=Alook, got: $app_icon_name" >&2
+    return 1
+  }
+  app_icon_file=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app_path/Contents/Info.plist")
+  [[ -n "$app_icon_file" ]] || { echo "$label must set CFBundleIconFile" >&2; return 1; }
+  if [[ "$app_icon_file" == *.icns ]]; then
+    app_icon_path="$app_path/Contents/Resources/$app_icon_file"
+  else
+    app_icon_path="$app_path/Contents/Resources/${app_icon_file}.icns"
+  fi
+  [[ -f "$app_icon_path" && ! -L "$app_icon_path" && -s "$app_icon_path" ]] || {
+    echo "$label is missing regular non-empty icon resource: $app_icon_path" >&2
+    return 1
+  }
+  app_assets_car="$app_path/Contents/Resources/Assets.car"
+  [[ -f "$app_assets_car" && ! -L "$app_assets_car" && -s "$app_assets_car" ]] || {
+    echo "$label is missing regular non-empty Contents/Resources/Assets.car" >&2
+    return 1
+  }
+  node "$repository_root/scripts/ci/release/compile-macos-icon.mjs" \
+    --verify-assets-car "$app_assets_car" --app-icon Alook
+
   local helper_app="$app_path/Contents/Helpers/Alook Computer Use.app"
   [[ -d "$helper_app" ]] || { echo "$label is missing Helpers/Alook Computer Use.app" >&2; return 1; }
   codesign --verify --deep --strict --verbose=2 "$helper_app"
@@ -115,6 +140,19 @@ assert_app() {
     echo "$label computer helper is missing regular non-empty Contents/Resources/$helper_icon" >&2
     return 1
   }
+  local helper_icon_name helper_assets_car
+  helper_icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$helper_app/Contents/Info.plist")
+  [[ "$helper_icon_name" == "AlookComputerUse" ]] || {
+    echo "$label computer helper must set CFBundleIconName=AlookComputerUse, got: $helper_icon_name" >&2
+    return 1
+  }
+  helper_assets_car="$helper_app/Contents/Resources/Assets.car"
+  [[ -f "$helper_assets_car" && ! -L "$helper_assets_car" && -s "$helper_assets_car" ]] || {
+    echo "$label computer helper is missing regular non-empty Contents/Resources/Assets.car" >&2
+    return 1
+  }
+  node "$repository_root/scripts/ci/release/compile-macos-icon.mjs" \
+    --verify-assets-car "$helper_assets_car" --app-icon AlookComputerUse
   helper_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$helper_app/Contents/Info.plist")
   [[ -x "$helper_app/Contents/MacOS/$helper_exec" ]]
   helper_archs=$(lipo -archs "$helper_app/Contents/MacOS/$helper_exec")

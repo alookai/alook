@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+
+  <defs>
+    <linearGradient id="glassMain" x1="250" y1="250" x2="750" y2="750" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.84"/>
+      <stop offset="100%" stop-color="#FFF2E6" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="glassTopFacet" x1="260" y1="260" x2="730" y2="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="glassSideShadow" x1="260" y1="260" x2="480" y2="750" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.10"/>
+    </linearGradient>
+  </defs>
+  <!-- Main pillowy rounded origami pointer -->
+  <path d="M 326 266
+           L 732 414
+           C 786 434 784 510 728 526
+           L 578 568
+           C 560 573 546 587 541 605
+           L 499 755
+           C 483 811 407 813 387 759
+           L 239 353
+           C 217 293 266 244 326 266 Z"
+        fill="url(#glassMain)"/>
+  <!-- Subtle upper-right origami ridge highlight -->
+  <path d="M 326 266
+           L 732 414
+           C 786 434 784 510 728 526
+           L 578 568
+           C 562 572 548 584 542 599
+           L 272 284
+           C 288 263 308 259 326 266 Z"
+        fill="url(#glassTopFacet)"/>
+  <!-- Subtle lower-left facet depth -->
+  <path d="M 272 284
+           L 542 599
+           L 499 755
+           C 483 811 407 813 387 759
+           L 239 353
+           C 229 325 245 294 272 284 Z"
+        fill="url(#glassSideShadow)"/>
+
+</svg>

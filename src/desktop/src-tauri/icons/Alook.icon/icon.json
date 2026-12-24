@@ -1,0 +1,79 @@
+{
+  "fill": {
+    "solid": "srgb:0.99608,0.26275,0.39608,1.00000"
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.12000,0.11000,0.13000,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Expression",
+      "layers": [
+        {
+          "name": "eyes-mouth",
+          "image-name": "orange-face.svg"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.0
+      }
+    },
+    {
+      "name": "Mascot",
+      "layers": [
+        {
+          "name": "orange-body",
+          "image-name": "orange-body.svg",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": true
+    },
+    {
+      "name": "Backdrop",
+      "layers": [
+        {
+          "name": "backdrop-light",
+          "image-name": "backdrop-light.svg",
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "name": "backdrop-dark",
+          "image-name": "backdrop-dark.svg",
+          "hidden": true,
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS",
+      "iOS"
+    ]
+  }
+}

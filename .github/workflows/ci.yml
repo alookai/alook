@@ -1478,6 +1478,24 @@ jobs:
       - name: Run macOS Rust tests
         working-directory: src/desktop/src-tauri
         run: cargo test --locked
+      - name: Verify macOS Liquid Glass icons
+        shell: bash
+        run: |
+          set -euo pipefail
+          icons_dir="$RUNNER_TEMP/alook-macos-icons-ci"
+          trap 'rm -rf "$icons_dir"' EXIT
+          rm -rf "$icons_dir"
+          node scripts/ci/release/compile-macos-icon.mjs \
+            --input src/desktop/src-tauri/icons/Alook.icon \
+            --app-icon Alook \
+            --out-dir "$icons_dir/alook" \
+            --icns-name icon.icns \
+            --verify-icns src/desktop/src-tauri/icons/icon.icns
+          node scripts/ci/release/compile-macos-icon.mjs \
+            --input src/desktop/src-tauri/icons/AlookComputerUse.icon \
+            --app-icon AlookComputerUse \
+            --out-dir "$icons_dir/helper" \
+            --icns-name icon.icns
       - name: Build desktop binary for WKWebView smoke
         working-directory: src/desktop/src-tauri
         run: cargo build --locked --bin alook-desktop

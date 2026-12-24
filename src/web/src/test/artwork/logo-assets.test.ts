@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { JSDOM } from "jsdom"
 import sharp from "sharp"
@@ -20,7 +20,7 @@ const repoRoot = resolve(import.meta.dirname, "../../../../..")
 
 const androidLegacyIconSizes = {
   mdpi: 48,
-  hdpi: 49,
+  hdpi: 72,
   xhdpi: 96,
   xxhdpi: 144,
   xxxhdpi: 192,
@@ -207,6 +207,16 @@ describe("logo asset generator", () => {
       height: 48,
       bounds: [2, 2, 46, 46],
     })
+    expect(await alphaBounds(resolve(repoRoot, "src/desktop/src-tauri/gen/android/app/src/main/res/mipmap-hdpi/ic_launcher.png"))).toMatchObject({
+      width: 72,
+      height: 72,
+      bounds: [6, 6, 66, 66],
+    })
+    expect(await alphaBounds(resolve(repoRoot, "src/desktop/src-tauri/gen/android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png"))).toMatchObject({
+      width: 72,
+      height: 72,
+      bounds: [3, 3, 69, 69],
+    })
   })
 
   it("aligns native mobile splash artwork with the mobile unknown/neutral frame", async () => {
@@ -350,5 +360,23 @@ describe("logo asset generator", () => {
     expect(icns.subarray(0, 4).toString("ascii")).toBe("icns")
     expect(icns.readUInt32BE(4)).toBe(icns.length)
     expect(canonicalizeIcns(icns)).toEqual(icns)
+
+    for (const bundleName of ["Alook.icon", "AlookComputerUse.icon"]) {
+      const bundleDir = resolve(repoRoot, "src/desktop/src-tauri/icons", bundleName)
+      const manifest = JSON.parse(await readFile(resolve(bundleDir, "icon.json"), "utf8")) as {
+        groups?: Array<{ layers?: Array<{ "image-name"?: string }> }>
+      }
+      const referenced = new Set<string>()
+      for (const group of manifest.groups ?? []) {
+        for (const layer of group.layers ?? []) {
+          if (typeof layer["image-name"] === "string" && layer["image-name"].length > 0) {
+            referenced.add(layer["image-name"])
+          }
+        }
+      }
+      expect(referenced.size).toBeGreaterThan(0)
+      const onDisk = (await readdir(resolve(bundleDir, "Assets"))).sort()
+      expect(onDisk).toEqual([...referenced].sort())
+    }
   })
 })

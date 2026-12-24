@@ -569,8 +569,13 @@ describe("macOS live Swift helper integration", () => {
     writeFileSync(iconFixturePath, iconBytes);
     const emptyIconPath = join(bundleDir, "empty.icns");
     writeFileSync(emptyIconPath, Buffer.alloc(0));
+    const assetsCarFixturePath = join(bundleDir, "fixture.car");
+    const assetsCarBytes = Buffer.from("BOMStore-fixture", "utf8");
+    writeFileSync(assetsCarFixturePath, assetsCarBytes);
+    const emptyAssetsCarPath = join(bundleDir, "empty.car");
+    writeFileSync(emptyAssetsCarPath, Buffer.alloc(0));
 
-    // Rejects invalid --icon usage before compilation.
+    // Rejects invalid --icon, --assets-car, and --icon-name usage before compilation.
     for (const badArgs of [
       ["--icon", iconFixturePath],
       ["--app-bundle", appPath, "--icon"],
@@ -578,6 +583,15 @@ describe("macOS live Swift helper integration", () => {
       ["--app-bundle", appPath, "--icon", "--bundle-id", "com.example.x"],
       ["--app-bundle", appPath, "--icon", emptyIconPath],
       ["--app-bundle", appPath, "--icon", join(bundleDir, "missing.icns")],
+      ["--assets-car", assetsCarFixturePath, "--icon-name", "TestHelperIcon"],
+      ["--app-bundle", appPath, "--assets-car", assetsCarFixturePath],
+      ["--app-bundle", appPath, "--icon-name", "TestHelperIcon"],
+      ["--app-bundle", appPath, "--assets-car", "", "--icon-name", "TestHelperIcon"],
+      ["--app-bundle", appPath, "--assets-car", assetsCarFixturePath, "--icon-name", ""],
+      ["--app-bundle", appPath, "--assets-car", "--bundle-id", "--icon-name", "TestHelperIcon"],
+      ["--app-bundle", appPath, "--assets-car", assetsCarFixturePath, "--icon-name", "--bundle-id"],
+      ["--app-bundle", appPath, "--assets-car", emptyAssetsCarPath, "--icon-name", "TestHelperIcon"],
+      ["--app-bundle", appPath, "--assets-car", join(bundleDir, "missing.car"), "--icon-name", "TestHelperIcon"],
     ]) {
       expect(() =>
         execFileSync(process.execPath, [buildScript, ...badArgs], { stdio: "pipe", timeout: 10_000 }),
@@ -593,6 +607,8 @@ describe("macOS live Swift helper integration", () => {
         "--bundle-name", "Test Computer Use",
         "--bundle-version", "0.1.0",
         "--icon", iconFixturePath,
+        "--assets-car", assetsCarFixturePath,
+        "--icon-name", "TestHelperIcon",
       ],
       { stdio: "pipe", timeout: 90_000 },
     );
@@ -602,11 +618,16 @@ describe("macOS live Swift helper integration", () => {
     expect(plist).toContain("<key>LSUIElement</key>");
     expect(plist).toContain("<key>CFBundleIconFile</key>");
     expect(plist).toContain("<string>icon.icns</string>");
+    expect(plist).toContain("<key>CFBundleIconName</key>");
+    expect(plist).toContain("<string>TestHelperIcon</string>");
     const bundledIconPath = join(appPath, "Contents", "Resources", "icon.icns");
     expect(existsSync(bundledIconPath)).toBe(true);
     expect(readFileSync(bundledIconPath)).toEqual(iconBytes);
+    const bundledAssetsCarPath = join(appPath, "Contents", "Resources", "Assets.car");
+    expect(existsSync(bundledAssetsCarPath)).toBe(true);
+    expect(readFileSync(bundledAssetsCarPath)).toEqual(assetsCarBytes);
 
-    // Rebuilding the same bundle without --icon removes stale icon.icns and omits CFBundleIconFile.
+    // Rebuilding the same bundle without --icon/--assets-car removes stale resources and omits both plist keys.
     execFileSync(
       process.execPath,
       [
@@ -620,7 +641,9 @@ describe("macOS live Swift helper integration", () => {
     );
     const plistWithoutIcon = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
     expect(plistWithoutIcon).not.toContain("CFBundleIconFile");
+    expect(plistWithoutIcon).not.toContain("CFBundleIconName");
     expect(existsSync(bundledIconPath)).toBe(false);
+    expect(existsSync(bundledAssetsCarPath)).toBe(false);
 
     const provider = createMacosComputerProvider({
       helperPaths: { macos: appPath },

@@ -11,6 +11,9 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { createRequire } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { canonicalizeIcns, compileMacosIcon } from "./ci/release/compile-macos-icon.mjs"
+
+export { canonicalizeIcns }
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const requireFromRoot = createRequire(pathToFileURL(resolve(repoRoot, "package.json")))
@@ -96,20 +99,41 @@ export function fullBleedSvg(svg) {
   return svg.replace('<g clip-path="url(#alook-logo-clip)">', "<g>")
 }
 
-export function canonicalizeIcns(bytes) {
-  const input = Buffer.from(bytes)
-  if (input.subarray(0, 4).toString("ascii") !== "icns") throw new Error("invalid ICNS header")
-  const chunks = []
-  for (let offset = 8; offset < input.length;) {
-    const length = input.readUInt32BE(offset + 4)
-    chunks.push(input.subarray(offset, offset + length))
-    offset += length
+export async function downsampleHalf(buffer) {
+  const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  if (info.width % 2 !== 0 || info.height % 2 !== 0) {
+    throw new Error(`downsampleHalf requires even dimensions, got ${info.width}x${info.height}`)
   }
-  chunks.sort((left, right) => left.subarray(0, 4).compare(right.subarray(0, 4)))
-  const output = Buffer.concat([Buffer.alloc(8), ...chunks])
-  output.write("icns", 0, "ascii")
-  output.writeUInt32BE(output.length, 4)
-  return output
+  const outWidth = info.width / 2
+  const outHeight = info.height / 2
+  const out = Buffer.alloc(outWidth * outHeight * 4)
+  for (let y = 0; y < outHeight; y += 1) {
+    for (let x = 0; x < outWidth; x += 1) {
+      let sumR = 0
+      let sumG = 0
+      let sumB = 0
+      let sumA = 0
+      for (let dy = 0; dy < 2; dy += 1) {
+        for (let dx = 0; dx < 2; dx += 1) {
+          const srcIdx = ((y * 2 + dy) * info.width + (x * 2 + dx)) * 4
+          const a = data[srcIdx + 3]
+          sumA += a
+          sumR += data[srcIdx] * a
+          sumG += data[srcIdx + 1] * a
+          sumB += data[srcIdx + 2] * a
+        }
+      }
+      const dstIdx = (y * outWidth + x) * 4
+      const avgA = Math.round(sumA / 4)
+      out[dstIdx + 3] = avgA
+      if (sumA > 0) {
+        out[dstIdx] = Math.min(255, Math.round(sumR / sumA))
+        out[dstIdx + 1] = Math.min(255, Math.round(sumG / sumA))
+        out[dstIdx + 2] = Math.min(255, Math.round(sumB / sumA))
+      }
+    }
+  }
+  return sharp(out, { raw: { width: outWidth, height: outHeight, channels: 4 } }).png().toBuffer()
 }
 
 async function digest(path) {
@@ -180,8 +204,20 @@ export async function generateLogoAssets() {
   for (const file of desktopRasterAssets) {
     const source = join(roundedOutput, file)
     const destination = resolve(repoRoot, "src/desktop/src-tauri/icons", file)
-    if (file === "icon.icns") await writeFile(destination, canonicalizeIcns(await readFile(source)))
-    else await copy(source, `src/desktop/src-tauri/icons/${file}`)
+    if (file === "icon.icns") {
+      if (process.platform === "darwin") {
+        const iconOut = join(scratch, "macos-alook-icon")
+        const { icnsPath } = compileMacosIcon({
+          input: resolve(repoRoot, "src/desktop/src-tauri/icons/Alook.icon"),
+          appIcon: "Alook",
+          outDir: iconOut,
+          icnsName: "icon.icns",
+        })
+        await copyFile(icnsPath, destination)
+      }
+    } else {
+      await copy(source, `src/desktop/src-tauri/icons/${file}`)
+    }
   }
 
   for (const file of iosRasterAssets) {
@@ -202,7 +238,20 @@ export async function generateLogoAssets() {
     const sourceDir = join(fullBleedOutput, "android", `mipmap-${density}`)
     const destinationDir = `src/desktop/src-tauri/gen/android/app/src/main/res/mipmap-${density}`
     for (const file of ["ic_launcher.png", "ic_launcher_round.png"]) {
-      await copy(join(sourceDir, file), `${destinationDir}/${file}`)
+      const srcFile = join(sourceDir, file)
+      const destFile = resolve(repoRoot, destinationDir, file)
+      if (density === "hdpi") {
+        const meta = await sharp(srcFile).metadata()
+        if (meta.width === 72 && meta.height === 72) {
+          await copy(srcFile, `${destinationDir}/${file}`)
+        } else {
+          const xxhdpiSrc = join(fullBleedOutput, "android", "mipmap-xxhdpi", file)
+          await writeFile(destFile, await downsampleHalf(await readFile(xxhdpiSrc)))
+        }
+        await assertDimensions(destFile, 72)
+      } else {
+        await copy(srcFile, `${destinationDir}/${file}`)
+      }
     }
     const { canvas, artwork } = androidAdaptiveForegroundSizes[density]
     await writeFile(
