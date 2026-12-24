@@ -30,6 +30,7 @@ import { useCommunityWsStore, type CommunityWsConnectionStatus } from "@/stores/
 import {
   beginWorkTurnTelemetry,
   clearWorkLiveTurn,
+  finishWorkTurnTelemetry,
   flushBufferedWorkLiveTurn,
   getWorkLiveTurn,
   hydrateWorkLiveTurn,
@@ -676,9 +677,13 @@ export function useStopWorkThread(currentUserId?: string | null) {
       { surface: "workbench" },
     ),
     onSuccess: (res, channelId) => {
+      const live = getWorkLiveTurn(channelId)
+      const prevTurnId = live?.turnId
+        ?? queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads.find((t) => t.channelId === channelId)?.activeTurnId
+        ?? null
       if (res.thread) patchThreadCache(queryClient, res.thread)
       if (res.stopped !== false && res.thread && !isWorkThreadActiveStatus(res.thread.status)) {
-        const live = getWorkLiveTurn(channelId)
+        if (prevTurnId) finishWorkTurnTelemetry(prevTurnId, "interrupted", "cloud_ws")
         if (
           live?.turnId
           && !live.localPendingSync

@@ -528,8 +528,20 @@ describe("useDesktopTabs", () => {
       startSpy.mockClear()
       act(() => { result.current.selectTab(draftTab.id) })
       expect(startSpy).not.toHaveBeenCalled()
+
+      // Keyboard shortcuts (Ctrl/Cmd+1..9 and Ctrl+Tab) route through navigateToTab and arm channel.switch
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true }))
+      })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "dm-a" })
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true, bubbles: true, cancelable: true }))
+      })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "wt-1" })
     } finally {
       startSpy.mockRestore()
+      analytics.resetAnalyticsFoundationForTests()
     }
   })
 })

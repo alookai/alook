@@ -302,7 +302,7 @@ export function finishAnalyticsTimer(
 
 export function clearAnalyticsAccountState(): void { lastDauAccountId = null; clearPendingTimers() }
 
-function classifyOperationError(
+export function classifyOperationError(
   error: unknown,
   resolver?: (error: unknown) => string | undefined,
 ): { outcome: Exclude<AnalyticsEventOutcome, "ok">; errorCode: string } {

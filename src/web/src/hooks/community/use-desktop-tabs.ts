@@ -192,6 +192,12 @@ export function useDesktopTabs({
     const seq = explicitSeq ?? (queued?.routeKey === tab.routeKey ? queued.seq : undefined)
     prepareRestore(tab, seq)
     const href = seq == null ? tab.lastHref : withSeqParam(tab.lastHref, seq)
+    const target = normalizeTabRouteKey(href)
+    const matchId = target?.entity.type === "server-channel" ? target.entity.channelId
+      : target?.entity.type === "dm" ? target.entity.dmId
+      : target?.entity.type === "work-thread" && target.entity.channelId !== "new" ? target.entity.channelId
+      : undefined
+    if (matchId) startAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab", matchId })
     lastSynced.current = { href, tabId: tab.id }
     onNavigate(href, tab.id === DESKTOP_HOME_ID ? null : { accountId, tabId: tab.id })
   }, [accountId, activeOwner, onNavigate, prepareRestore])
@@ -216,20 +222,8 @@ export function useDesktopTabs({
     if (liveOwner.current !== activeOwner || activeOwner.store.state.activeTabId === tabId) return
     captureOutgoingAnchor()
     const transition = activeOwner.dispatch({ type: "activate-tab", tabId, now: Date.now() })
-    if (transition.activatedTab) {
-      const target = normalizeTabRouteKey(
-        transition.activatedTab.lastHref,
-        undefined,
-        resolveHintsForRoute(transition.activatedTab.lastHref, registry),
-      )
-      const matchId = target?.entity.type === "server-channel" ? target.entity.channelId
-        : target?.entity.type === "dm" ? target.entity.dmId
-        : target?.entity.type === "work-thread" && target.entity.channelId !== "new" ? target.entity.channelId
-        : undefined
-      if (matchId) startAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab", matchId })
-      navigateToTab(transition.activatedTab)
-    }
-  }, [activeOwner, captureOutgoingAnchor, navigateToTab, registry])
+    if (transition.activatedTab) navigateToTab(transition.activatedTab)
+  }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
   const selectHome = useCallback(() => selectTab(DESKTOP_HOME_ID), [selectTab])
 

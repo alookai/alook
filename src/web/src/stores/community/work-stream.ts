@@ -825,7 +825,6 @@ export function restoreFailedLocalWorkTurns(
 
 export function clearWorkLiveTurn(channelId: string, turnId?: string): void {
   if (turnId) {
-    workTurnTelemetry.delete(turnId)
     markWorkTurnFinalized(turnId)
     removePendingTerminalTurn(channelId, turnId)
   } else {
@@ -839,7 +838,6 @@ export function clearWorkLiveTurn(channelId: string, turnId?: string): void {
     if (!existing) return current
     if (turnId && existing.turnId !== turnId) return current
     clearBufferedPatches(channelId)
-    workTurnTelemetry.delete(existing.turnId)
     markWorkTurnFinalized(existing.turnId)
     const next = new Map(current)
     next.delete(channelId)

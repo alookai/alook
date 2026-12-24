@@ -1978,23 +1978,9 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
   })
 
   it("emits work.steer, work.stop, and work.turn TTFT/complete across cloud_ws and local_bridge", async () => {
-    const analytics = await import("@/lib/analytics-foundation")
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
     const workEvents = await import("@/lib/community/ws/work-events")
-    analytics.resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
-
-    const readEvents = async () => {
-      analytics.flushAnalyticsEvents()
-      const events: Array<Record<string, unknown>> = []
-      for (const call of sendBeacon.mock.calls) {
-        if (call[0] !== "/api/analytics/events") continue
-        const body = call[1] as Blob
-        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-      }
-      sendBeacon.mockClear()
-      return events
-    }
+    const analytics = captureAnalyticsBeaconEvents()
 
     const thread = makeThread({ channelId: "ch_tel_wt", status: "idle", activeTurnId: null, machineId: null })
     const h = createWorkThreadsHarness([thread])
@@ -2078,7 +2064,7 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
         )
       })
 
-      const events = await readEvents()
+      const events = await analytics.flushAndRead()
       expect(events.map((e) => [e.name, e.surface, e.target, e.outcome, e.errorCode])).toEqual([
         ["message.send", "workbench", "", "ok", ""],
         ["work.turn", "cloud_ws", "ttft", "ok", ""],
@@ -2093,7 +2079,176 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
     } finally {
       unmountSend()
       unmountStop()
-      analytics.resetAnalyticsFoundationForTests()
+      analytics.restore()
+    }
+  })
+
+  it("preserves work.turn complete telemetry across stop, idle-before-persisted, and fast local_bridge pre-resolve stream delta", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const workEvents = await import("@/lib/community/ws/work-events")
+    const { runWorkMessagePersistedHooks } = await import("@/lib/community/work/work-lifecycle-hooks")
+    const analytics = captureAnalyticsBeaconEvents()
+
+    const thread = makeThread({ channelId: "ch_tel_r2", status: "idle", activeTurnId: null, machineId: null })
+    const h = createWorkThreadsHarness([thread])
+    const { result: sendHook, unmount: unmountSend } = renderHook(
+      () => useSendWorkTurn("u_owner"),
+      { wrapper: ({ children }) => withQueryClient(h.queryClient, children) },
+    )
+    const { result: stopHook, unmount: unmountStop } = renderHook(
+      () => useStopWorkThread("u_owner"),
+      { wrapper: ({ children }) => withQueryClient(h.queryClient, children) },
+    )
+    try {
+      // (a) Active Cloud WS turn -> useStopWorkThread -> onMessagePersisted(interrupted) emits work.turn complete once
+      mocks.apiFetch.mockResolvedValueOnce({
+        mode: "send",
+        turnId: "turn_stop_1",
+        thread: makeThread({ channelId: "ch_tel_r2", status: "running", activeTurnId: "turn_stop_1", machineId: null }),
+      })
+      await act(async () => {
+        await sendHook.current.mutateAsync({ channelId: "ch_tel_r2", content: "Long run", mode: "send" })
+      })
+      act(() => {
+        workEvents.handleWorkStream(
+          { type: "community:work.stream", channelId: "ch_tel_r2", turnId: "turn_stop_1", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "partial" } },
+          { queryClient: h.queryClient },
+        )
+      })
+      mocks.apiFetch.mockResolvedValueOnce({
+        stopped: true,
+        thread: makeThread({ channelId: "ch_tel_r2", status: "idle", activeTurnId: null, machineId: null, updatedAt: "2026-12-12T08:03:00.000Z" }),
+      })
+      await act(async () => {
+        await stopHook.current.mutateAsync("ch_tel_r2")
+      })
+      act(() => {
+        runWorkMessagePersistedHooks(h.queryClient, {
+          channelId: "ch_tel_r2",
+          clientNonce: "work-turn:turn_stop_1",
+          embeds: [{ kind: "work_turn", turnId: "turn_stop_1", status: "interrupted" }],
+        })
+      })
+
+      // (a2) Active Cloud WS turn stopped before any stream (thread.activeTurnId fallback, no persisted message)
+      mocks.apiFetch.mockResolvedValueOnce({
+        mode: "send",
+        turnId: "turn_stop_empty",
+        thread: makeThread({ channelId: "ch_tel_r2", status: "running", activeTurnId: "turn_stop_empty", machineId: null, updatedAt: "2026-12-12T08:04:00.000Z" }),
+      })
+      await act(async () => {
+        await sendHook.current.mutateAsync({ channelId: "ch_tel_r2", content: "Stop immediately", mode: "send" })
+      })
+      mocks.apiFetch.mockResolvedValueOnce({
+        stopped: true,
+        thread: makeThread({ channelId: "ch_tel_r2", status: "idle", activeTurnId: null, machineId: null, updatedAt: "2026-12-12T08:05:00.000Z" }),
+      })
+      await act(async () => {
+        await stopHook.current.mutateAsync("ch_tel_r2")
+      })
+
+      // (b) handleWorkThreadUpdated(status: "idle") arrives BEFORE onMessagePersisted(completed) -> still emits work.turn complete ok
+      mocks.apiFetch.mockResolvedValueOnce({
+        mode: "send",
+        turnId: "turn_idle_first",
+        thread: makeThread({ channelId: "ch_tel_r2", status: "running", activeTurnId: "turn_idle_first", machineId: null, updatedAt: "2026-12-12T08:06:00.000Z" }),
+      })
+      await act(async () => {
+        await sendHook.current.mutateAsync({ channelId: "ch_tel_r2", content: "Finish out of order", mode: "send" })
+      })
+      act(() => {
+        workEvents.handleWorkStream(
+          { type: "community:work.stream", channelId: "ch_tel_r2", turnId: "turn_idle_first", streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "done" } },
+          { queryClient: h.queryClient },
+        )
+        handleWorkThreadUpdated(
+          {
+            type: "community:work_thread.updated",
+            channelId: "ch_tel_r2",
+            thread: makeThread({ channelId: "ch_tel_r2", status: "idle", activeTurnId: null, machineId: null, updatedAt: "2026-12-12T08:07:00.000Z" }),
+          },
+          { queryClient: h.queryClient },
+        )
+        clearWorkLiveTurn("ch_tel_r2", "turn_idle_first")
+        runWorkMessagePersistedHooks(h.queryClient, {
+          channelId: "ch_tel_r2",
+          clientNonce: "work-turn:turn_idle_first",
+          embeds: [{ kind: "work_turn", turnId: "turn_idle_first", status: "completed" }],
+        })
+      })
+
+      // (c) Fast local_bridge stream delta arriving BEFORE localWorkSend resolves still records TTFT
+      mocks.tauri = true
+      mocks.desktop = true
+      resetDesktopLocalBridgeForTest()
+      mocks.tauriInvoke.mockResolvedValueOnce({
+        available: true,
+        protocolVersion: 1,
+        machineId: "m_1",
+        ownerUserId: "u_owner",
+      })
+      await refreshLocalBridgeStatus()
+      const localThread = makeThread({ channelId: "ch_tel_loc_race", status: "idle", activeTurnId: null, machineId: "m_1" })
+      const hLoc = createWorkThreadsHarness([localThread])
+      let resolveLocalSend!: (value: { ok: boolean; status: number; body: unknown }) => void
+      let capturedTurnId = ""
+      mocks.tauriInvoke.mockImplementation((cmd: string, args?: { path?: string; body?: { turnId?: string } }) => {
+        if (cmd === "daemon_local_bridge_work_command" && args?.path === "/v1/work/send") {
+          capturedTurnId = String(args.body?.turnId ?? "")
+          return new Promise((resolve) => { resolveLocalSend = resolve })
+        }
+        return Promise.resolve({ ok: true, status: 200, body: { ok: true } })
+      })
+      mocks.apiFetch.mockImplementation(() => new Promise(() => {}))
+      const { result: locSendHook, unmount: unmountLocSend } = renderHook(
+        () => useSendWorkTurn("u_owner"),
+        { wrapper: ({ children }) => withQueryClient(hLoc.queryClient, children) },
+      )
+      try {
+        let pendingSend!: Promise<unknown>
+        act(() => {
+          pendingSend = locSendHook.current.mutateAsync({ channelId: "ch_tel_loc_race", content: "Fast delta", mode: "send" })
+        })
+        await waitFor(() => expect(capturedTurnId).toMatch(WORK_TURN_ID_REGEX))
+        act(() => {
+          handleLocalWorkFrame(
+            { type: "work:stream", channelId: "ch_tel_loc_race", turnId: capturedTurnId, streamSeq: 0, patch: { op: "text_delta", blockIndex: 0, text: "first!" } },
+            { queryClient: hLoc.queryClient },
+          )
+        })
+        await act(async () => {
+          resolveLocalSend({ ok: true, status: 200, body: { ok: true } })
+          await pendingSend
+        })
+        act(() => {
+          handleLocalWorkFrame(
+            { type: "work:turn_done", channelId: "ch_tel_loc_race", turnId: capturedTurnId, status: "completed", blocks: [{ kind: "text", text: "first!" }], finalText: "first!" },
+            { queryClient: hLoc.queryClient },
+          )
+        })
+      } finally {
+        unmountLocSend()
+        resetDesktopLocalBridgeForTest()
+        mocks.tauri = false
+        mocks.desktop = false
+      }
+
+      const workTurns = (await analytics.flushAndRead())
+        .filter((e) => e.name === "work.turn")
+        .map((e) => [e.surface, e.target, e.outcome, e.errorCode])
+      expect(workTurns).toEqual([
+        ["cloud_ws", "ttft", "ok", ""],
+        ["cloud_ws", "complete", "cancelled", "interrupted"],
+        ["cloud_ws", "complete", "cancelled", "interrupted"],
+        ["cloud_ws", "ttft", "ok", ""],
+        ["cloud_ws", "complete", "ok", ""],
+        ["local_bridge", "ttft", "ok", ""],
+        ["local_bridge", "complete", "ok", ""],
+      ])
+    } finally {
+      unmountSend()
+      unmountStop()
+      analytics.restore()
     }
   })
 })

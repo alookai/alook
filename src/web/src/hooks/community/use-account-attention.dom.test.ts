@@ -415,11 +415,8 @@ describe("closed-Inbox account attention message hydration", () => {
   })
 
   it("measures attention.sync (surface: inbox) for ok, error, and AbortError", async () => {
-    const analytics = await import("@/lib/analytics-foundation")
-    analytics.resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
-
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
     const owner = await createCommunityQueryOwner()
     apiFetchMock
       .mockResolvedValueOnce(snapshot())
@@ -430,13 +427,7 @@ describe("closed-Inbox account attention message hydration", () => {
       await expect(reconcileAccountAttention(owner.registry)).rejects.toThrow("down")
       await expect(reconcileAccountAttention(owner.registry)).rejects.toMatchObject({ name: "AbortError" })
 
-      analytics.flushAnalyticsEvents()
-      const events: Array<Record<string, unknown>> = []
-      for (const call of sendBeacon.mock.calls) {
-        const body = call[1] as Blob
-        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-      }
-      expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "attention.sync", "inbox", "ok", ""],
         ["operation", "attention.sync", "inbox", "error", "http_503"],
         ["operation", "attention.sync", "inbox", "cancelled", "aborted"],
@@ -445,7 +436,7 @@ describe("closed-Inbox account attention message hydration", () => {
       await owner.client.cancelQueries()
       await owner.registry.cleanup()
       owner.client.clear()
-      analytics.resetAnalyticsFoundationForTests()
+      analytics.restore()
     }
   })
 })

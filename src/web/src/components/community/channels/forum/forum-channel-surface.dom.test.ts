@@ -367,11 +367,9 @@ describe("ForumChannelSurface ownership", () => {
     expect(onOpenPost).not.toHaveBeenCalled()
   })
 
-  it("emits thread.open error and cancelled telemetry via failAnalyticsTimer when forum creation rejects", async () => {
-    const analytics = await import("@/lib/analytics-foundation")
-    analytics.resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+  it("emits thread.open error and cancelled telemetry via failAnalyticsTimer when forum creation or post-create assertActive rejects", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
     try {
       const props = surfaceProps()
       act(() => { render(React.createElement(ForumChannelSurface, props)) })
@@ -385,18 +383,22 @@ describe("ForumChannelSurface ownership", () => {
       mocks.createForumThread.mockRejectedValueOnce(abortErr)
       await expect(forumProps.onCreatePost?.({ nonce: "n_abort", name: "Abort", content: "Body" })).rejects.toBe(abortErr)
 
-      analytics.flushAnalyticsEvents()
-      const events: Array<Record<string, unknown>> = []
-      for (const call of sendBeacon.mock.calls) {
-        const body = call[1] as Blob
-        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-      }
+      // Post-create assertActive AbortError also fails the nav timer instead of leaking it
+      let calls = 0
+      const postAbort = Object.assign(() => {
+        if (++calls > 1) throw new DOMException("retired", "AbortError")
+      }, { signal: new AbortController().signal })
+      mocks.createForumThread.mockResolvedValueOnce({ threadId: "post_retired" })
+      await expect(forumProps.onCreatePost?.({ nonce: "n_retired", name: "Retired", content: "Body", assertActive: postAbort })).rejects.toMatchObject({ name: "AbortError" })
+
+      const events = await analytics.flushAndRead()
       expect(events.map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["thread.open", "create", "error", "http_500"],
         ["thread.open", "create", "cancelled", "aborted"],
+        ["thread.open", "create", "cancelled", "aborted"],
       ])
     } finally {
-      analytics.resetAnalyticsFoundationForTests()
+      analytics.restore()
     }
   })
 })

@@ -33,11 +33,9 @@ it("lets the native shell observer retry quiet failures and stops its HTTP after
 })
 
 it("measures attention.sync (surface: read_state) on read-state fetch ok and error", async () => {
-  const analytics = await import("@/lib/analytics-foundation")
+  const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
   const { reconcileAccountReadState } = await import("./read-state-reconciliation")
-  analytics.resetAnalyticsFoundationForTests()
-  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+  const analytics = captureAnalyticsBeaconEvents()
   const owner = await createCommunityQueryOwner("viewer-tel")
   apiFetch
     .mockResolvedValueOnce({ revision: 2, readStates: [] })
@@ -45,13 +43,7 @@ it("measures attention.sync (surface: read_state) on read-state fetch ok and err
   try {
     await reconcileAccountReadState(owner.client, { reconcileAttention: false })
     await expect(reconcileAccountReadState(owner.client, { reconcileAttention: false })).rejects.toThrow("boom")
-    analytics.flushAnalyticsEvents()
-    const events: Array<Record<string, unknown>> = []
-    for (const call of sendBeacon.mock.calls) {
-      const body = call[1] as Blob
-      events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-    }
-    expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+    expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
       ["operation", "attention.sync", "read_state", "ok", ""],
       ["operation", "attention.sync", "read_state", "error", "http_500"],
     ])
@@ -59,6 +51,6 @@ it("measures attention.sync (surface: read_state) on read-state fetch ok and err
     await owner.client.cancelQueries()
     await owner.registry.cleanup()
     owner.client.clear()
-    analytics.resetAnalyticsFoundationForTests()
+    analytics.restore()
   }
 })

@@ -332,5 +332,6 @@ it("arms channel.switch (surface: workbench) when selecting a different concrete
     view.unmount()
   } finally {
     startSpy.mockRestore()
+    analytics.resetAnalyticsFoundationForTests()
   }
 })

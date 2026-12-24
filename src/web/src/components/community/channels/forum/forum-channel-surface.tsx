@@ -115,18 +115,23 @@ export function ForumChannelSurface({
   const createForumThread = useCallback(async (post: NewForumThread) => {
     post.assertActive?.()
     const timerToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
-    const data = await createForumThreadMut.mutateAsync({
-      nonce: post.nonce,
-      assertActive: post.assertActive,
-      channelId,
-      name: post.name,
-      content: post.content,
-      attachments: post.attachments,
-      mentionType: post.mentionType,
-    }).catch((error) => { failAnalyticsTimer("nav", error, timerToken); throw error })
-    post.assertActive?.()
-    post.onCreated?.()
-    onOpenPost(data.threadId)
+    try {
+      const data = await createForumThreadMut.mutateAsync({
+        nonce: post.nonce,
+        assertActive: post.assertActive,
+        channelId,
+        name: post.name,
+        content: post.content,
+        attachments: post.attachments,
+        mentionType: post.mentionType,
+      })
+      post.assertActive?.()
+      post.onCreated?.()
+      onOpenPost(data.threadId)
+    } catch (error) {
+      failAnalyticsTimer("nav", error, timerToken)
+      throw error
+    }
   }, [channelId, createForumThreadMut, onOpenPost])
   const canManage = canManageServer(viewerRole)
   const Body = embedded ? "div" : "main"

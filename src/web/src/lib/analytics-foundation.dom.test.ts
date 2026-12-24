@@ -562,6 +562,10 @@ describe("analytics-foundation client SDK", () => {
     expect(failAnalyticsTimer("nav", new Error("stale failure"), staleToken)).toBe(false)
     expect(failAnalyticsTimer("nav", Object.assign(new Error("limited"), { code: "RATE_LIMITED" }), newerToken)).toBe(true)
 
+    const throwingToken = startAnalyticsTimer("nav", "thread.open", { surface: "create" })
+    const throwingError = { get name() { throw new Error("boom") } }
+    expect(failAnalyticsTimer("nav", throwingError, throwingToken)).toBe(false)
+
     flushAnalyticsEvents()
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
     expect(payload.events.map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([

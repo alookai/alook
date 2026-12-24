@@ -395,6 +395,7 @@ describe("createMessageActions", () => {
       expect(failSpy).toHaveBeenCalledWith("nav", abortErr, expect.any(Number))
     } finally {
       failSpy.mockRestore()
+      analytics.resetAnalyticsFoundationForTests()
     }
   })
 })

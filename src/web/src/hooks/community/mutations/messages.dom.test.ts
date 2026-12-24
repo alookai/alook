@@ -2102,23 +2102,8 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
 
 describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel)", () => {
   it("measures decision_card.respond, attachment.upload, and message.send with surface inbox and honors Privacy opt-out", async () => {
-    const analytics = await import("@/lib/analytics-foundation")
-    analytics.resetAnalyticsFoundationForTests()
-    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
-
-    const readEvents = async () => {
-      analytics.flushAnalyticsEvents()
-      const events: Array<Record<string, unknown>> = []
-      for (const call of sendBeacon.mock.calls) {
-        const body = call[1] as Blob
-        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-      }
-      sendBeacon.mockClear()
-      return events
-    }
-
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
     const mod = await loadMod()
     try {
       // 1. Inbox DecisionCard ok + feature.use
@@ -2132,7 +2117,7 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       await act(async () => {
         await submitCard.mutateAsync({ channelId: "ch_dc", messageId: "m_q_1", content: "Yes", nonce: "n_dc_1" })
       })
-      expect((await readEvents()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.target, e.outcome])).toEqual([
+      expect((await analytics.flushAndRead()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.target, e.outcome])).toEqual([
         ["operation", "decision_card.respond", "inbox", "", "ok"],
         ["feature", "feature.use", "inbox", "decision_card", ""],
       ])
@@ -2144,7 +2129,7 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
           submitCard.mutateAsync({ channelId: "ch_dc", messageId: "m_q_2", content: "No", nonce: "n_dc_2" }),
         ).rejects.toThrow("fail")
       })
-      expect((await readEvents()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect((await analytics.flushAndRead()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "decision_card.respond", "inbox", "error", "http_503"],
       ])
 
@@ -2158,7 +2143,7 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       await act(async () => {
         await submitCard.mutateAsync({ channelId: "ch_dc", messageId: "m_q_3", content: "OptOut", nonce: "n_dc_3" })
       })
-      expect((await readEvents()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+      expect((await analytics.flushAndRead()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
         ["operation", "decision_card.respond", "inbox", "ok"],
       ])
       document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
@@ -2179,10 +2164,10 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
           channelId: "ch_rep",
           content: "Hi",
           nonce: "n_rep_1",
-          attachments: [{ file: new File(["test"], "a.txt", { type: "text/plain" }) }],
+          attachments: [{ file: new File(["test"], "a.txt", { type: "text/plain" }), displayMode: "sticker" }],
         })
       })
-      expect((await readEvents()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+      expect((await analytics.flushAndRead()).filter((e) => e.name !== "attention.sync").map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
         ["operation", "attachment.upload", "inbox", "ok"],
         ["operation", "message.send", "inbox", "ok"],
       ])
@@ -2205,13 +2190,12 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
           replyHook.mutateAsync({ channelId: "ch_rep", content: "Fail send", nonce: "n_rep_3" }),
         ).rejects.toThrow("server err")
       })
-      expect((await readEvents()).filter((e) => e.name !== "attention.sync").map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect((await analytics.flushAndRead()).filter((e) => e.name !== "attention.sync").map((e) => [e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["attachment.upload", "inbox", "cancelled", "aborted"],
         ["message.send", "inbox", "error", "http_500"],
       ])
     } finally {
-      document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-      analytics.resetAnalyticsFoundationForTests()
+      analytics.restore()
     }
   })
 })

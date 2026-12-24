@@ -498,11 +498,8 @@ describe("billing queries and redirects", () => {
   })
 
   it("measures billing.portal for manage and change_plan surfaces including errors", async () => {
-    const analytics = await import("@/lib/analytics-foundation")
-    analytics.resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
-
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
     const view = setup()
     await waitFor(() => expect(view.result.current.data).toEqual(free))
     const originalWindow = window
@@ -519,19 +516,13 @@ describe("billing queries and redirects", () => {
       )
       await act(async () => { await view.result.current.portal() })
 
-      analytics.flushAnalyticsEvents()
-      const events: Array<Record<string, unknown>> = []
-      for (const call of sendBeacon.mock.calls) {
-        const body = call[1] as Blob
-        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-      }
-      expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "billing.portal", "change_plan", "error", "http_502"],
         ["operation", "billing.portal", "manage", "ok", ""],
       ])
     } finally {
       vi.stubGlobal("window", originalWindow)
-      analytics.resetAnalyticsFoundationForTests()
+      analytics.restore()
       view.unmount()
     }
   })

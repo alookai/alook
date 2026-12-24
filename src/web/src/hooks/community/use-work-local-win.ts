@@ -47,6 +47,7 @@ import {
   type WorkThreadsListData,
 } from "@/lib/community/ws/work-events"
 import {
+  beginWorkTurnTelemetry,
   clearWorkLiveTurn,
   getWorkLiveTurn,
   getWorkPendingTerminalTurns,
@@ -554,6 +555,7 @@ export async function sendWorkTurnLocalFirst(
         ? formatHandle(viewerProfile.name, viewerProfile.discriminator)
         : undefined)
 
+    beginWorkTurnTelemetry(turnId, "local_bridge")
     const localRes = await localWorkSend({
       machineId,
       channelId,

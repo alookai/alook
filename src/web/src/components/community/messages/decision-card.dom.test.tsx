@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { DecisionCardInputSchema, buildDecisionCardEmbed, type DecisionCardEmbed } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
-import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 import { DecisionCard } from "./decision-card"
 import { Message } from "./message"
 
@@ -605,23 +605,8 @@ describe("DecisionCard", () => {
     view.unmount()
   })
 
-  it("emits decision_card.respond and feature.use for channel cards, classifies errors/aborts, honors opt-out, and skips embedded cards", async () => {
-    resetAnalyticsFoundationForTests()
-    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
-
-    const readEvents = async () => {
-      flushAnalyticsEvents()
-      const events: Array<Record<string, unknown>> = []
-      for (const call of sendBeacon.mock.calls) {
-        const body = call[1] as Blob
-        events.push(...(JSON.parse(await body.text()) as { events: Array<Record<string, unknown>> }).events)
-      }
-      sendBeacon.mockClear()
-      return events
-    }
-
+  it("emits decision_card.respond and feature.use for channel cards, skips false ok when queued, flags reply_mismatch, honors opt-out, and skips embedded cards", async () => {
+    const analytics = captureAnalyticsBeaconEvents()
     const singleCard = buildDecisionCardEmbed(
       DecisionCardInputSchema.parse({
         summary: "Approve?",
@@ -632,8 +617,9 @@ describe("DecisionCard", () => {
 
     try {
       const onSubmit = vi
-        .fn<(messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>>()
+        .fn<(messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null; queued?: boolean }>>()
         .mockResolvedValueOnce({ replyToId: "m_dc_1" })
+        .mockResolvedValueOnce({ replyToId: "m_dc_1", queued: true })
         .mockResolvedValueOnce({ replyToId: null })
         .mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }))
         .mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
@@ -644,52 +630,63 @@ describe("DecisionCard", () => {
       )
       fireEvent.click(view.getByTestId(tid.decisionCardOption("q1", "yes")))
 
-      // 1. Success -> decision_card.respond (ok) + feature.use (channel)
+      // 1. Direct confirmed submit -> decision_card.respond (ok) + feature.use (channel)
       await act(async () => { fireEvent.click(view.getByTestId(tid.decisionCardSubmit)) })
-      expect((await readEvents()).map((e) => [e.kind, e.name, e.surface, e.target, e.outcome])).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.target, e.outcome])).toEqual([
         ["operation", "decision_card.respond", "channel", "", "ok"],
         ["feature", "feature.use", "channel", "decision_card", ""],
       ])
 
-      // 2. Mismatched replyToId -> operation ok, NO feature.use
+      // 2. Optimistic queued submit (queued: true) -> feature.use only, NO false 0ms decision_card.respond ok
       await act(async () => { fireEvent.click(view.getByTestId(tid.decisionCardSubmit)) })
-      expect((await readEvents()).map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
-        ["operation", "decision_card.respond", "channel", "ok"],
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.target, e.outcome])).toEqual([
+        ["feature", "feature.use", "channel", "decision_card", ""],
       ])
 
-      // 3. Real error -> operation error + sanitized http_500
+      // 3. Mismatched replyToId -> operation error (reply_mismatch), NO feature.use
       await act(async () => { fireEvent.click(view.getByTestId(tid.decisionCardSubmit)) })
-      expect((await readEvents()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "decision_card.respond", "channel", "error", "reply_mismatch"],
+      ])
+
+      // 4. Real error -> operation error + sanitized http_500
+      await act(async () => { fireEvent.click(view.getByTestId(tid.decisionCardSubmit)) })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "decision_card.respond", "channel", "error", "http_500"],
       ])
 
-      // 4. AbortError -> operation cancelled + aborted
+      // 5. AbortError -> operation cancelled + aborted
       await act(async () => { fireEvent.click(view.getByTestId(tid.decisionCardSubmit)) })
-      expect((await readEvents()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "decision_card.respond", "channel", "cancelled", "aborted"],
       ])
 
-      // 5. Privacy opt-out -> operation exempt, feature.use dropped
+      // 6. Privacy opt-out -> operation exempt, feature.use dropped
       document.cookie = "alook_analytics_consent=v1.denied; Path=/"
       await act(async () => { fireEvent.click(view.getByTestId(tid.decisionCardSubmit)) })
-      expect((await readEvents()).map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
         ["operation", "decision_card.respond", "channel", "ok"],
       ])
       view.unmount()
 
-      // 6. Embedded (Inbox) card delegates telemetry to useSubmitInboxDecisionCard (no double emit)
+      // 7. Embedded (Inbox) card delegates telemetry to useSubmitInboxDecisionCard (no double emit)
       document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-      const embeddedSubmit = vi.fn().mockResolvedValue({ replyToId: "m_dc_2" })
+      const embeddedSubmit = vi
+        .fn<(messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>>()
+        .mockResolvedValueOnce({ replyToId: "m_dc_2" })
+        .mockResolvedValueOnce({ replyToId: null })
+        .mockRejectedValueOnce(new Error("inbox err"))
       const embeddedView = render(
         <DecisionCard embedded card={singleCard} messageId="m_dc_2" authorId="bot_1" viewerUserId="u_gus" onSubmit={embeddedSubmit} />,
       )
       fireEvent.click(embeddedView.getByTestId(tid.decisionCardOption("q1", "yes")))
       await act(async () => { fireEvent.click(embeddedView.getByTestId(tid.decisionCardSubmit)) })
-      expect(await readEvents()).toEqual([])
+      await act(async () => { fireEvent.click(embeddedView.getByTestId(tid.decisionCardSubmit)) })
+      await act(async () => { fireEvent.click(embeddedView.getByTestId(tid.decisionCardSubmit)) })
+      expect(await analytics.flushAndRead()).toEqual([])
       embeddedView.unmount()
     } finally {
-      document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
-      resetAnalyticsFoundationForTests()
+      analytics.restore()
     }
   })
 })
