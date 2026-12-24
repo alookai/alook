@@ -65,7 +65,7 @@ function validateNotificationTargetRef(target: string): string {
   const trimmed = target.trim();
   if (!trimmed.startsWith("/")) {
     throw new CliError(
-      "setting notification: --target must be /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, /.group/<id>, or /.work/<id>",
+      "setting notification: --target must be /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, or /.group/<id>",
     );
   }
   const rest = trimmed.slice(1);
@@ -151,8 +151,8 @@ export function registerSettingCommands(program: Command, stdin: CliInputStream)
     )
     .action(jsonAction(cmdSettingProfile));
 
-  silentCommand(setting, "notification", "inspect or update your notification level for a server, channel, thread, DM, group chat, or Workbench thread")
-    .option("--target <ref>", "target ref: /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, /.group/<id>, or /.work/<id>")
+  silentCommand(setting, "notification", "inspect or update your notification level for a server, channel, thread, DM, or group chat")
+    .option("--target <ref>", "target ref: /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, or /.group/<id>")
     .option("--level <level>", "new level: all | mentions | nothing | default (omit to inspect current setting)")
     .addHelpText(
       "after",

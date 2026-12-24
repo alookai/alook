@@ -3025,45 +3025,6 @@ describe("message send --external-ref", () => {
     });
   });
 
-  it("supports /.work/<id> refs in channel history, message send (--reply), and message property set (mark + follow)", async () => {
-    const read = vi.fn(async () => ({
-      items: [makeMsg("#3", "/.work/wt_cli_1", "@Maia#6751 help", { sender: "@gus#1813", time: "2026-01-01T00:00:00Z" })],
-      hasMore: false,
-      latestSeq: 3,
-    }));
-    const send = vi.fn(async () => makeSent({
-      seq: "#4",
-      channel: "/.work/wt_cli_1",
-      sender: "@Maia#6751",
-      text: "On it",
-      time: "2026-01-01T00:00:01Z",
-    }));
-    const messagePropertySet = vi.fn(async () => ({ property: { type: "mark" as const, value: true, follow: true } }));
-
-    const histRes = await runCliWithCode(["channel", "history", "--channel", "/.work/wt_cli_1", "--limit", "10"], { read, send, messagePropertySet });
-    expect(histRes.code).toBe(0);
-    expect(read).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.work/wt_cli_1", limit: 10 }));
-    expect(histRes.env).toMatchObject({
-      success: { items: [expect.objectContaining({ msg_ref: "/.work/wt_cli_1#3", sender: "@gus#1813" })], latestSeq: 3 },
-    });
-
-    const sendRes = await runStdinWithCode(["message", "send", "--target", "/.work/wt_cli_1", "--reply", "/.work/wt_cli_1#3", "--stdin"], "On it");
-    expect(sendRes.code).toBe(0);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.work/wt_cli_1", content: { text: "On it" }, replyToSeq: 3 }));
-    expect(sendRes.env).toEqual({ success: { sent: "/.work/wt_cli_1#4" } });
-
-    const markRes = await runCliWithCode([
-      "message", "property", "set", "--target", "/.work/wt_cli_1#3",
-      "--json", JSON.stringify({ type: "mark", value: true, follow: true }),
-    ]);
-    expect(markRes.code).toBe(0);
-    expect(messagePropertySet).toHaveBeenCalledWith({
-      channel: "/.work/wt_cli_1",
-      seq: 3,
-      property: { type: "mark", value: true, follow: true },
-    });
-  });
-
   it("surfaces ackBeacon on read-only inbox pull and supports --ack <channel-or-msg-ref>", async () => {
     const inboxPull = vi.fn(async () => ({
       messages: [makeMsg("#12", "/Alook#5620/general", "ping", { sender: "@alice#0001", time: "2026-01-01T00:00:00Z" })],

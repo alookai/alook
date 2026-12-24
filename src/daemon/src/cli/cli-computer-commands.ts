@@ -134,7 +134,7 @@ export async function dispatchComputerPayload(
   if (target.isRemote) {
     throw new CliError(
       "computer exec --machine <cm_id> requires the running bot's local daemon proxy",
-      "Run from a daemon-managed bot/clone/workbench session, or omit --machine to run on this machine.",
+      "Run from a daemon-managed bot or clone session, or omit --machine to run on this machine.",
     );
   }
 

@@ -1,6 +1,6 @@
 import { BUILTIN_BACKEND_IDS } from "@alook/agent-driver";
 import { BOT_MODEL_NAME_MAX_LENGTH, requiresExplicitModel, visibleRuntimes } from "@alook/shared";
-import { WORK_MODEL_REGEX } from "@alook/shared/community-work-threads";
+import { MODEL_NAME_REGEX } from "@alook/shared/runtime-config";
 import type { HostReadyRuntime } from "../server/contract.js";
 import { LocalClonesError, type LocalCloneOverride } from "./store.js";
 
@@ -93,7 +93,7 @@ export function validateCloneOverride(
     if (!trimmed) {
       throw new LocalClonesError(400, "invalid_model", "--model must be a non-empty model ID");
     }
-    if (trimmed.length > BOT_MODEL_NAME_MAX_LENGTH || !WORK_MODEL_REGEX.test(trimmed)) {
+    if (trimmed.length > BOT_MODEL_NAME_MAX_LENGTH || !MODEL_NAME_REGEX.test(trimmed)) {
       throw new LocalClonesError(
         400,
         "invalid_model",

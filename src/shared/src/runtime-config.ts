@@ -101,3 +101,33 @@ export function makeRuntimeConfig(
     instruction: input.instruction,
   };
 }
+
+export const MODEL_NAME_REGEX = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
+export const WORK_MODEL_REGEX = MODEL_NAME_REGEX;
+
+const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
+  "version",
+  "runtime",
+  "model",
+  "mode",
+  "reasoningEffort",
+  "runtimeConfigRevision",
+  "agentName",
+  "agentHandle",
+]);
+
+export function stripUntrustedRuntimeConfigOverrides(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.every((key) => ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key))) {
+    return value;
+  }
+  const sanitized: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key)) {
+      sanitized[key] = record[key];
+    }
+  }
+  return sanitized;
+}
