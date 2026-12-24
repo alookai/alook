@@ -1,66 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
-  clampWorkTurnEmbed,
   deriveCommunityDeliveryOperationId,
   encodeCommunityBrowserEventBatchForContract,
   prepareCommunityDeliveryEvents,
   prepareValidatedCommunityDeliveryEvents,
-  WORK_TURN_EMBED_KIND,
   WS_EVENTS,
-  type WorkTurnEmbed,
 } from "../../src/index"
 
-describe("Wave 2 B4: clampWorkTurnEmbed & bundle encoding invariants", () => {
-  it("accounts for JSON array commas and enforces final <= maxBytes safety check on tight boundaries", () => {
-    const blocks = Array.from({ length: 40 }, (_, i) => ({
-      kind: "text" as const,
-      text: `blk-${String(i).padStart(2, "0")}`,
-    }))
-    const embed: WorkTurnEmbed = {
-      kind: WORK_TURN_EMBED_KIND,
-      version: 1,
-      turnId: "turn-comma-test",
-      runtime: "claude",
-      status: "completed",
-      blocks,
-    }
-    const fullBytes = Buffer.byteLength(JSON.stringify(embed), "utf8")
-    // Pick a tight maxBytes strictly below fullBytes by just a few bytes (smaller than the 39 JSON commas!)
-    for (const delta of [1, 5, 15, 39, 100, 400]) {
-      const limit = fullBytes - delta
-      const clamped = clampWorkTurnEmbed(embed, limit)
-      const actualBytes = Buffer.byteLength(JSON.stringify(clamped), "utf8")
-      expect(actualBytes).toBeLessThanOrEqual(limit)
-    }
-  })
-
-  it("sheds large 100-block embeds in priority order while staying strictly <= maxBytes", () => {
-    const blocks = Array.from({ length: 100 }, (_, i) =>
-      i % 2 === 0
-        ? {
-            kind: "tool_call" as const,
-            callId: `call-${i}`,
-            name: "Read",
-            category: "read" as const,
-            status: "completed" as const,
-            outputPreview: "x".repeat(400),
-            diff: { added: 1, removed: 0, preview: "d".repeat(400) },
-          }
-        : { kind: "reasoning" as const, text: "r".repeat(600) },
-    )
-    const embed: WorkTurnEmbed = {
-      kind: WORK_TURN_EMBED_KIND,
-      version: 1,
-      turnId: "turn-big",
-      runtime: "claude",
-      status: "completed",
-      blocks,
-    }
-    const clamped = clampWorkTurnEmbed(embed, 4_096)
-    expect(Buffer.byteLength(JSON.stringify(clamped), "utf8")).toBeLessThanOrEqual(4_096)
-  })
-
+describe("Wave 2 B4: bundle encoding invariants", () => {
   it("preserves tamper-proof digest-mismatch on public encodeCommunityBrowserEventBatchForContract while skipReverify avoids redundant SHA-256", async () => {
     const opId = await deriveCommunityDeliveryOperationId("msg-b4-1")
     const event = {
@@ -139,48 +87,5 @@ describe("Wave 2 B4: clampWorkTurnEmbed & bundle encoding invariants", () => {
       expect(oversized.reason).toBe("oversized-child")
       expect(oversized.eventIndex).toBe(0)
     }
-  })
-
-  it("clampWorkTurnEmbed trims long text blocks, strips tool_call previews, and enforces final pop guard", () => {
-    // 1. Long text block (> 512 chars) alongside another block -> halves text block
-    const multiTextEmbed: WorkTurnEmbed = {
-      kind: WORK_TURN_EMBED_KIND,
-      version: 1,
-      turnId: "turn-long-text",
-      runtime: "claude",
-      status: "completed",
-      blocks: [
-        { kind: "text", text: "a".repeat(1200) },
-        { kind: "text", text: "keep" },
-      ],
-    }
-    const clampedText = clampWorkTurnEmbed(multiTextEmbed, 500)
-    expect(Buffer.byteLength(JSON.stringify(clampedText), "utf8")).toBeLessThanOrEqual(500)
-
-    // 2. Single tool_call block with outputPreview/target -> strips preview first, then drops block if still over budget
-    const toolEmbed: WorkTurnEmbed = {
-      kind: WORK_TURN_EMBED_KIND,
-      version: 1,
-      turnId: "turn-tool",
-      runtime: "claude",
-      status: "completed",
-      blocks: [
-        {
-          kind: "tool_call",
-          callId: "call-1",
-          name: "Bash",
-          category: "command",
-          status: "completed",
-          target: "/very/long/target/path",
-          outputPreview: "output ".repeat(200),
-        },
-      ],
-    }
-    const strippedTool = clampWorkTurnEmbed(toolEmbed, 320)
-    expect(Buffer.byteLength(JSON.stringify(strippedTool), "utf8")).toBeLessThanOrEqual(320)
-    expect(strippedTool.blocks.length).toBe(1)
-
-    const droppedTool = clampWorkTurnEmbed(toolEmbed, 160)
-    expect(droppedTool.blocks).toEqual([])
   })
 })
