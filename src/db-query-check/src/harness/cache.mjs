@@ -188,7 +188,8 @@ export function isStrictPassingReport(report) {
     && report.summary.unattributedStatements === 0
     && report.summary.sourcePlanFailures === 0
     && report.summary.hazards === 0
-    && (report.summary.correlatedExistsRatchetViolations ?? 0) === 0,
+    && (report.summary.correlatedExistsRatchetViolations ?? 0) === 0
+    && (report.summary.loopAwaitDbViolations ?? 0) === 0,
   )
 }
 

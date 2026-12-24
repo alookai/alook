@@ -81,6 +81,8 @@ export interface ApiMessageContextOptions {
   })[]
   prefetchedContext?: ApiPrefetchedMessageContext
   replyTarget?: { replyIds: readonly string[]; channelIds: readonly string[] }
+  includeReplyMedia?: boolean
+  includeReplyAuthorProfiles?: boolean
   authorProfileIds?: readonly string[]
   serverId?: string | null
   channelType?: string | null
@@ -329,7 +331,7 @@ export async function mapPostedMessageForApi(
   channelId: string,
   row: ApiMessagePayloadRow,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
-  options?: { hasAttachments?: boolean },
+  options?: { hasAttachments?: boolean; profileScope?: ActorVisibilityScope },
 ) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
   if (options?.hasAttachments === false && canMapPostedMessageWithoutHydration(row)) {
@@ -347,6 +349,13 @@ export async function mapPostedMessageForApi(
   return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, {
     rootReactions: false,
     ...(options?.hasAttachments === false ? { skipRootAttachments: true } : {}),
+    ...(row.replyToId ? { includeReplyMedia: true, includeReplyAuthorProfiles: Boolean(options?.profileScope) } : {}),
+    ...(options?.profileScope
+      ? {
+          profileScope: options.profileScope,
+          serverId: options.profileScope.kind === "server" ? options.profileScope.serverId : null,
+        }
+      : {}),
   })
 }
 
@@ -369,6 +378,7 @@ export async function loadApiMessageContext(
   let replyRows: ApiMessageReplyRow[]
   let prefetchedProfiles: CommunityResourceProfile[] | undefined
 
+  let includesReplyMedia = options.prefetchedContext?.includesReplyMedia === true
   if (options.prefetchedContext) {
     attachments = options.prefetchedContext.attachments
     rootReactionsByMessage = options.prefetchedContext.reactionsByMessage
@@ -381,6 +391,8 @@ export async function loadApiMessageContext(
       includeReactions: includeRootReactions,
       replyMessageIds: options.replyTarget.replyIds,
       replyChannelIds: options.replyTarget.channelIds,
+      includeReplyMedia: options.includeReplyMedia,
+      includeReplyAuthorProfiles: options.includeReplyAuthorProfiles,
       authorProfileIds: options.authorProfileIds,
       serverId: options.serverId,
       channelType: options.channelType,
@@ -389,7 +401,8 @@ export async function loadApiMessageContext(
     attachments = batched.attachments
     rootReactionsByMessage = batched.reactionsByMessage
     replyRows = batched.replyRows
-    if (options.authorProfileIds?.length) prefetchedProfiles = batched.initialProfiles
+    includesReplyMedia = options.includeReplyMedia === true
+    if (batched.initialProfiles.length > 0) prefetchedProfiles = batched.initialProfiles
   } else if (canBatch) {
     const [batched, fetchedReplies] = await Promise.all([
       includeRootAttachments || includeRootReactions || Boolean(options.authorProfileIds?.length)
@@ -439,7 +452,7 @@ export async function loadApiMessageContext(
     .filter((row) => row.type === DECISION_CARD_MESSAGE_TYPE)
     .map((row) => row.id)
   const relatedMediaPromise =
-    relatedIds.length === 0 || options.prefetchedContext?.includesReplyMedia === true
+    relatedIds.length === 0 || includesReplyMedia
       ? Promise.resolve({
           attachments: [] as MessageAttachmentRow[],
           reactionsByMessage: {} as Record<string, ApiReactionSummary[] | undefined>,

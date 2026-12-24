@@ -12,6 +12,7 @@ import {
 } from "./attention-passive-scaling"
 import { runHotPathBudgets } from "./hot-path-budgets"
 import {
+  assertConstantQueryScaling,
   assertHotPathBudgets,
   formatHotPathBudgetTable,
   type HotPathPresetName,
@@ -63,8 +64,16 @@ describe("db-query-check hot-path budgets", () => {
       console.log("\n" + formatHotPathBudgetTable(report) + "\n")
     }
     assertHotPathBudgets(report)
-    expect(report.budgets).toHaveLength(17)
+    expect(report.budgets).toHaveLength(21)
     expect(report.budgets.some((budget) => budget.id === "attention.passive_unread_scaling" && budget.pass)).toBe(true)
+    for (const id of [
+      "work_thread.list_and_archive",
+      "bot_task.done_participants",
+      "message.read_pagination",
+      "message.send_and_cursor_clear",
+    ]) {
+      expect(report.budgets.some((budget) => budget.id === id && budget.pass)).toBe(true)
+    }
     expect(report.failures).toEqual([])
   }, 60_000)
 
@@ -78,6 +87,17 @@ describe("db-query-check hot-path budgets", () => {
         failures: ["[hb.online_renew] expected 1 SQL for online renew, got 2"],
       }),
     ).toThrow(/hb\.online_renew/)
+  })
+
+  it("positive control: assertConstantQueryScaling rejects linear N+1 SQL scaling and accepts O(1) SQL count", () => {
+    const okFailures: string[] = []
+    assertConstantQueryScaling("batched_op", { n: 2, sqlCount: 3 }, { n: 20, sqlCount: 3 }, okFailures)
+    expect(okFailures).toEqual([])
+
+    const nPlusOneFailures: string[] = []
+    assertConstantQueryScaling("n_plus_one_loop", { n: 2, sqlCount: 2 }, { n: 20, sqlCount: 20 }, nPlusOneFailures)
+    expect(nPlusOneFailures).toHaveLength(1)
+    expect(nPlusOneFailures[0]).toMatch(/n_plus_one_loop SQL count scaled with N \(N=2: 2 SQL -> N=20: 20 SQL/)
   })
 
   it("positive control: rejects PR #2005 R1 muted GROUP BY + COUNT(*) O(N) unread row-read & VM-step amplification", () => {

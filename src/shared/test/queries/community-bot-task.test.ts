@@ -131,7 +131,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(overview.activeMarks.some((r) => r.messageId === "m_priv")).toBe(false)
     expect(overview.recentDoneEvents.some((r) => r.messageId === "m_priv")).toBe(false)
 
-    // P1-1 EQP: activeDoneParticipants drives from json_each -> idx_bot_task_event_message_created (0 full scan / 0 TEMP B-TREE)
+    // P1-1 EQP: activeDoneParticipants drives from json_each -> idx_bot_task_event_done_message_created (0 full scan / 0 TEMP B-TREE)
     const eqp = sqlite.prepare(`
       EXPLAIN QUERY PLAN
       SELECT community_bot_task_event.bot_id, community_bot_task_event.message_id, community_bot_task_event.note, community_bot_task_event.created_at
@@ -140,7 +140,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       WHERE community_bot_task_event.message_id = CAST(active_msg.value AS TEXT)
         AND community_bot_task_event.kind = 'done'
     `).all() as Array<{ detail: string }>
-    expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_done_message_created"))).toBe(true)
     expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
     expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
@@ -274,7 +274,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       ORDER BY created_at DESC, id DESC
       LIMIT 50
     `).all() as Array<{ detail: string }>
-    expect(doneEventsEqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(doneEventsEqp.some((r) => r.detail.includes("idx_bot_task_event_done_message_created"))).toBe(true)
     expect(doneEventsEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(doneEventsEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
@@ -858,9 +858,9 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       return sqlite.prepare(`EXPLAIN QUERY PLAN ${entry!.sql}`).all(...entry!.params) as Array<{ detail: string }>
     }
 
-    // P1-1: ownerDoneRead (dbt_od_anchor) drives from idx_bot_task_event_message_created with 0 TEMP B-TREE
+    // P1-1: ownerDoneRead (dbt_od_anchor) drives from idx_bot_task_event_done_message_created with 0 TEMP B-TREE
     const ownerDonePlan = explainFor("dbt_od_anchor")
-    expect(ownerDonePlan.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(ownerDonePlan.some((r) => r.detail.includes("idx_bot_task_event_done_message_created"))).toBe(true)
     expect(ownerDonePlan.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
     expect(ownerDonePlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 

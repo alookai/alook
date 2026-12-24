@@ -178,13 +178,19 @@ export async function issuePageViewer(
   },
 ) {
   const findPage = async (targetDb: Database) => {
-    const linked = await queries.communityPage.getReadablePage(targetDb, pageId, userId, sourceMessageId)
-    if (linked) return { page: linked, linked }
-    if (!sourceMessageId) {
-      const owned = await queries.communityPage.getOwnedPage(targetDb, pageId, userId)
-      if (owned) return { page: owned, linked: null }
+    if (sourceMessageId) {
+      const linked = await queries.communityPage.getReadablePage(targetDb, pageId, userId, sourceMessageId)
+      return linked ? { page: linked, linked } : null
     }
-    return null
+    const { linked, owned } =
+      typeof targetDb.batch === "function" && typeof queries.communityPage.getReadableAndOwnedPage === "function"
+        ? await queries.communityPage.getReadableAndOwnedPage(targetDb, pageId, userId)
+        : await Promise.all([
+            queries.communityPage.getReadablePage(targetDb, pageId, userId),
+            queries.communityPage.getOwnedPage(targetDb, pageId, userId),
+          ]).then(([l, o]) => ({ linked: l, owned: o }))
+    if (linked) return { page: linked, linked }
+    return owned ? { page: owned, linked: null } : null
   }
   let activeDb = db
   let found = await findPage(db)
@@ -194,17 +200,22 @@ export async function issuePageViewer(
   }
   if (!found) return null
   const { page, linked } = found
-  const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
-    artifactId: page.artifactId,
-    subject: userId,
-    nodeEnv: options?.nodeEnv,
-  })
+  const isInteractivePage = page.type === "page"
+  const [direct, { access, creatorBot }] = await Promise.all([
+    mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
+      artifactId: page.artifactId,
+      subject: userId,
+      nodeEnv: options?.nodeEnv,
+    }),
+    (async () => {
+      const resolvedAccess = await resolvePageDelegation(activeDb, page, linked, { kind: "human", userId })
+      const resolvedBot = isInteractivePage ? await resolvePageCreatorBot(activeDb, resolvedAccess, userId) : null
+      return { access: resolvedAccess, creatorBot: resolvedBot }
+    })(),
+  ])
   if (!direct.ok) {
     return direct.status === 404 ? null : { unavailable: true as const }
   }
-  const isInteractivePage = page.type === "page"
-  const access = await resolvePageDelegation(activeDb, page, linked, { kind: "human", userId })
-  const creatorBot = isInteractivePage ? await resolvePageCreatorBot(activeDb, access, userId) : null
   const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
   return {
     embedUrl: direct.directUrl,

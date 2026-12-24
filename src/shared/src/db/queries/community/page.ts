@@ -1,5 +1,6 @@
 import { aliasedTable, and, asc, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import { communityMessagePage, communityPage, communityPageState } from "../../page-schema";
 import { communityChannel, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
@@ -135,15 +136,15 @@ type ReadablePageChannelRow = {
 function readablePageQuery(db: Database, key: "id" | "artifactId", value: string, readerId: string, sourceMessageId?: string) {
   return db.select({
     ...getTableColumns(communityPage),
-    messageId: communityMessage.id,
-    sourceBotId: communityMessage.authorId,
-    sourceAuthorId: communityMessage.authorId,
-    sourceAuthorIsBot: pageAuthor.isBot,
-    sourceAuthorOwnerUserId: pageAuthor.ownerUserId,
-    sourceMessageEmbeds: communityMessage.embeds,
-    channelId: communityMessage.channelId,
-    channelType: communityChannel.type,
-    channelServerId: communityChannel.serverId,
+    messageId: sql<string>`${communityMessage.id}`.as("rp_message_id"),
+    sourceBotId: sql<string>`${communityMessage.authorId}`.as("rp_source_bot_id"),
+    sourceAuthorId: sql<string>`${communityMessage.authorId}`.as("rp_source_author_id"),
+    sourceAuthorIsBot: sql<boolean | null>`${pageAuthor.isBot}`.as("rp_author_is_bot"),
+    sourceAuthorOwnerUserId: sql<string | null>`${pageAuthor.ownerUserId}`.as("rp_author_owner_id"),
+    sourceMessageEmbeds: sql<string | null>`${communityMessage.embeds}`.as("rp_embeds"),
+    channelId: sql<string>`${communityMessage.channelId}`.as("rp_channel_id"),
+    channelType: sql<string>`${communityChannel.type}`.as("rp_channel_type"),
+    channelServerId: sql<string | null>`${communityChannel.serverId}`.as("rp_channel_server_id"),
   })
     .from(user)
     .innerJoin(communityPage, eq(communityPage[key], value))
@@ -192,6 +193,15 @@ function getOwnedPageQuery(db: Database, id: string, ownerUserId: string) {
 export async function getOwnedPage(db: Database, id: string, ownerUserId: string) {
   const [row] = await getOwnedPageQuery(db, id, ownerUserId);
   return row ?? null;
+}
+
+export async function getReadableAndOwnedPage(db: Database, id: string, userId: string) {
+  const [readableRows, ownedRows] = await runBatch(db, [
+    readablePageQuery(db, "id", id, userId),
+    getOwnedPageQuery(db, id, userId),
+  ]);
+  const linked = readableRows.length === 1 ? (readableRows[0] as ReadablePageRow) : null;
+  return { linked, owned: ownedRows[0] ?? null };
 }
 
 export async function updateOwnedStaticPage(db: Database, data: {

@@ -178,16 +178,15 @@ function addBaseMessageEnrichmentSlots(
     serverId?: string | null;
   },
 ) {
-  const mediaIds = input.includeReplyMedia
-    ? dedupNonEmptyIds([...input.uniqueMessageIds, ...input.uniqueReplyIds])
-    : input.uniqueMessageIds;
-  const attSlot = plan.addIf(
-    input.includeAttachments !== false && mediaIds.length > 0,
-    () => buildMessageAttachmentsQuery(db, mediaIds),
-    [],
-  );
-  const reactionSlots = input.includeReactions !== false
-    ? addReactionSummarySlots(plan, db, mediaIds, input.viewerId)
+  const mediaIdsFor = (includeRoot: boolean | undefined) =>
+    includeRoot !== false
+      ? (input.includeReplyMedia ? dedupNonEmptyIds([...input.uniqueMessageIds, ...input.uniqueReplyIds]) : input.uniqueMessageIds)
+      : (input.includeReplyMedia ? input.uniqueReplyIds : []);
+  const attachmentIds = mediaIdsFor(input.includeAttachments);
+  const reactionIds = mediaIdsFor(input.includeReactions);
+  const attSlot = plan.addIf(attachmentIds.length > 0, () => buildMessageAttachmentsQuery(db, attachmentIds), []);
+  const reactionSlots = reactionIds.length > 0
+    ? addReactionSummarySlots(plan, db, reactionIds, input.viewerId)
     : { read: (): Record<string, SummarizedReaction[]> => ({}) };
   const replySlot = plan.addIf(
     input.uniqueReplyIds.length > 0 && input.replyChannelIds.length > 0,
@@ -309,6 +308,8 @@ export async function batchLoadMessageContext(
     includeReactions: boolean;
     replyMessageIds?: readonly string[];
     replyChannelIds?: readonly string[];
+    includeReplyMedia?: boolean;
+    includeReplyAuthorProfiles?: boolean;
     authorProfileIds?: readonly string[];
     serverId?: string | null;
     channelType?: string | null;
@@ -329,6 +330,9 @@ export async function batchLoadMessageContext(
     includeReactions: input.includeReactions,
     uniqueReplyIds: dedupNonEmptyIds(input.replyMessageIds),
     replyChannelIds: dedupNonEmptyIds(input.replyChannelIds),
+    includeReplyMedia: input.includeReplyMedia,
+    includeReplyAuthorProfiles: input.includeReplyAuthorProfiles,
+    serverId: input.serverId,
   });
   const profileSlot = plan.addIf(
     uniqueProfileIds.length > 0,
@@ -337,15 +341,20 @@ export async function batchLoadMessageContext(
   );
 
   const res = await plan.execute(db);
-  const rawProfiles = res.get(profileSlot);
-  const initialProfiles = rawProfiles.length === 0
+  const baseData = base.read(res);
+  const rawProfilesById = new Map<string, JoinedResourceProfileRow>();
+  for (const row of [...res.get(profileSlot), ...baseData.replyAuthorProfileRows]) {
+    if (!rawProfilesById.has(row.id)) rawProfilesById.set(row.id, row);
+  }
+  const combinedProfiles = [...rawProfilesById.values()];
+  const initialProfiles = combinedProfiles.length === 0
     ? []
     : await resolveAndParseResourceProfiles(
         db,
-        rawProfiles,
+        combinedProfiles,
         input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
       );
-  return { ...base.read(res), initialProfiles };
+  return { ...baseData, initialProfiles };
 }
 
 /**

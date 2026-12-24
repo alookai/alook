@@ -151,6 +151,8 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
   const isHazard = query => query.scans.length || query.unscopedSearches?.length || unratchetedCorrelatedSet.has(query) || query.error
   const hazards = allAnalyzed.filter(isHazard)
   const correlatedExistsRatchetViolations = correlatedExistsRatchet.violations
+  const loopAwaitDb = options.loopAwaitDb ?? { actualBySite: {}, ratchetedSites: {}, violations: [] }
+  const loopAwaitDbViolations = loopAwaitDb.violations ?? []
   const unattributedStatements = observations.filter(query => query.attribution === 'unknown').length
   const uncovered = inventory.sites.filter(site => !covered.has(site.key) && !planned.has(site.key))
   const automaticCoveredSites = inventory.sites.length - uncovered.length
@@ -168,8 +170,8 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
     testExitCode,
     captureFiles: files.length,
     filesScanned: inventory.filesScanned,
-    summary: { automaticCoveredSites, automaticCoveragePercent, sourcePlannedSites: planned.size, sourcePlanFailures: sourcePlanFailures.length, querySites: inventory.sites.length, observedSites: covered.size, uncoveredSites: uncovered.length, boundStatements: observations.length, unattributedStatements, testInjectedStatements: testStatements.length, foreignKeys: foreignKeys.length, schemaOnlyFkRisks: foreignKeys.filter(query => query.scans.length || query.unscopedSearches?.length || query.error).length, hazards: hazards.length, correlatedExistsRatchetedSites: Object.keys(correlatedExistsRatchet.ratchetedSites).length, correlatedExistsRatchetViolations: correlatedExistsRatchetViolations.length },
-    outcome: testExitCode || !files.length || !observations.length || hazards.length || correlatedExistsRatchetViolations.length || compilationOnlyFailures.length ? 'failed' : uncovered.length || unattributedStatements || sourcePlanFailures.length ? 'observed-queries-passed-with-coverage-gaps' : 'passed',
+    summary: { automaticCoveredSites, automaticCoveragePercent, sourcePlannedSites: planned.size, sourcePlanFailures: sourcePlanFailures.length, querySites: inventory.sites.length, observedSites: covered.size, uncoveredSites: uncovered.length, boundStatements: observations.length, unattributedStatements, testInjectedStatements: testStatements.length, foreignKeys: foreignKeys.length, schemaOnlyFkRisks: foreignKeys.filter(query => query.scans.length || query.unscopedSearches?.length || query.error).length, hazards: hazards.length, correlatedExistsRatchetedSites: Object.keys(correlatedExistsRatchet.ratchetedSites).length, correlatedExistsRatchetViolations: correlatedExistsRatchetViolations.length, loopAwaitDbRatchetedSites: Object.keys(loopAwaitDb.ratchetedSites ?? {}).length, loopAwaitDbViolations: loopAwaitDbViolations.length },
+    outcome: testExitCode || !files.length || !observations.length || hazards.length || correlatedExistsRatchetViolations.length || loopAwaitDbViolations.length || compilationOnlyFailures.length ? 'failed' : uncovered.length || unattributedStatements || sourcePlanFailures.length ? 'observed-queries-passed-with-coverage-gaps' : 'passed',
     limitations: ['Runtime observations and fixed source plans are separate evidence. Unverified statements and branches are not proof of safety.', 'Test-only source instrumentation ties normal native prepares to the original query construction site; only an actual site identity counts as observed; stack lines are diagnostic, and unmatched/deferred paths remain uncovered.', 'Test injections require an exact typed test construction and matching literal or actual ORM-compiled SQL. Dynamic test adapter SQL is not proof of test origin. Test injections never cover product sites; unverified scans/compilation failures still fail the gate without claiming a proved product defect.', 'Node-native SQLite tests are captured; mocked-only and remote Worker DB execution remains uncovered.', 'Local SQLite plans do not prove production D1 latency or row counts.', 'Schema-only FK probes include retired tables and are reported separately; only actual observed parent operations determine whether a scan is reachable.', 'Potential scans are rejected conservatively. A recognized constant guard proves no business row access when the path reaches Halt without reading or writing a row.'],
     inventory: inventory.sites.map(site => ({ ...site, observed: covered.has(site.key), sourcePlanned: planned.has(site.key) })),
     uncovered,
@@ -182,6 +184,7 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
       ratchetedSites: correlatedExistsRatchet.ratchetedSites,
       violations: correlatedExistsRatchetViolations,
     },
+    loopAwaitDbRatchet: loopAwaitDb,
     queryShapes,
     testStatements,
     foreignKeys: foreignKeys.map(query => ({ ...query, status: 'schema-only-potential; actual parent writes checked in observations' })),
@@ -198,6 +201,9 @@ export function markdownReport(report) {
   }
   if (report.correlatedExistsRatchet?.violations?.length) {
     sections.push('## Correlated-EXISTS ratchet violations', ...report.correlatedExistsRatchet.violations.map(line => `- ${line}`))
+  }
+  if (report.loopAwaitDbRatchet?.violations?.length) {
+    sections.push('## Loop-await-DB ratchet violations', ...report.loopAwaitDbRatchet.violations.map(line => `- ${line}`))
   }
   sections.push('## Schema-only FK potential scans (not observed operations)', ...report.foreignKeys.filter(query => query.scans.length || query.unscopedSearches?.length || query.error).map(query => `- ${query.source}: ${JSON.stringify(query.scans)} ${query.error ?? ''}`))
   sections.push('## Unattributed observed statements', ...report.observations.filter(query => query.attribution === 'unknown').map(query => `- ${query.source.file}:${query.source.line}: ${query.sql}`))

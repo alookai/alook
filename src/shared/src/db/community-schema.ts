@@ -550,6 +550,8 @@ export const communityMention = sqliteTable(
   ]
 );
 
+export const UNREAD_MENTION_SQL = sql`${communityMention.read} = 0`;
+
 // 17. community_user_profile
 // NOTE: userId is the PRIMARY KEY, not a separate id
 export const communityUserProfile = sqliteTable("community_user_profile", {
@@ -736,8 +738,13 @@ export const communityBotTaskEvent = sqliteTable(
     index("idx_bot_task_event_message_created").on(t.messageId, desc(t.createdAt), desc(t.id)),
     index("idx_bot_task_event_bot_message_created").on(t.botId, t.messageId, desc(t.createdAt), desc(t.id)),
     index("idx_bot_task_event_channel_id").on(t.channelId),
+    index("idx_bot_task_event_done_message_created")
+      .on(t.messageId, desc(t.createdAt), desc(t.id))
+      .where(sql`${t.kind} = 'done'`),
   ]
 );
+
+export const DONE_BOT_TASK_EVENT_SQL = sql`${communityBotTaskEvent.kind} = 'done'`;
 
 // Post tags belong to the opener message, not its channel or thread.
 export const communityMessageTag = sqliteTable(

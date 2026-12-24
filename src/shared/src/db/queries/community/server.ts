@@ -7,6 +7,7 @@ import {
   communityChannelMember,
   communityServerMember,
   communityMention,
+  UNREAD_MENTION_SQL,
   communityMessage,
 } from "../../community-schema";
 import { user } from "../../schema";
@@ -339,7 +340,7 @@ export async function updateServerIconIfCurrent(
 function unreadRailMentionWhere(userId: string) {
   return and(
     eq(communityMention.userId, userId),
-    eq(communityMention.read, 0),
+    UNREAD_MENTION_SQL,
     eq(communityMention.kind, MENTION_KIND.MENTION),
     isNull(communityMessage.deletedAt),
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,

@@ -9,6 +9,7 @@ import {
 import { isMessagePageConflict } from "../../src/db/queries/community/message";
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
 import { resolveDocAccess, resolvePageCreatorBot, resolvePageInteractiveAccess } from "../../src/community/doc-storage";
+import { issuePageViewer } from "../../src/community/page-viewer";
 import { dispatchBotPrivateInboxEvent } from "../../src/community/bot-private-inbox-dispatch";
 import { enqueuePrivateInboxEvent } from "../../src/db/queries/community/bot-private-inbox";
 import {
@@ -17,6 +18,7 @@ import {
   getOwnedPage,
   getPageByPublicShareToken,
   getPageState,
+  getReadableAndOwnedPage,
   getReadablePage,
   getReadableResource,
   listByMessageIds,
@@ -321,6 +323,32 @@ describe("Page ownership, bindings, and public share", () => {
       id: "doc-1", title: "Renamed Spec", publicShareToken: null,
     });
     expect(await updatePageTitle(store.db, "html-1", "Ignored")).toBeNull();
+    const multiLinked = await getReadableAndOwnedPage(store.db, "doc-1", "reader");
+    expect(multiLinked.linked).toBeNull();
+    expect(multiLinked.owned).toBeNull();
+    const ownerOnly = await getReadableAndOwnedPage(store.db, "html-1", "owner");
+    expect(ownerOnly.linked).toBeNull();
+    expect(ownerOnly.owned?.id).toBe("html-1");
+    await pageBindingStatement(store.db, binding("html-1", "public-message"));
+    const singleLinked = await getReadableAndOwnedPage(store.db, "html-1", "reader");
+    expect(singleLinked.linked?.id).toBe("html-1");
+    expect(singleLinked.linked?.channelId).toBe("public");
+    expect(singleLinked.owned).toBeNull();
+    const viewerRes = await issuePageViewer(
+      store.db,
+      "html-1",
+      "owner",
+      "https://alook.page",
+      1_780_000_000_000,
+      undefined,
+      {
+        serviceKey: "page-host-service-key-32-bytes-ok",
+        pageHost: {
+          fetch: async () => Response.json({ directUrl: "https://alook.page/direct/t1", contentOrigin: "https://alook.page" }),
+        },
+      },
+    );
+    expect(viewerRes).toMatchObject({ directUrl: "https://alook.page/direct/t1", canManageShare: true, canWrite: true });
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 

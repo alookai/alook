@@ -26,6 +26,7 @@ import {
   communityChannel,
   communityChannelMember,
   communityMention,
+  UNREAD_MENTION_SQL,
   communityMessage,
   communityServerMember,
 } from "../../db/community-schema";
@@ -178,7 +179,7 @@ export async function advanceCursor(
           and(
             eq(communityMention.userId, accountId),
             eq(communityMention.channelId, channelId),
-            sql`${communityMention.read} = 0`,
+            UNREAD_MENTION_SQL,
             lte(communityMention.messageSeq, targetSeq),
           ),
         ),
@@ -272,7 +273,7 @@ export async function advanceCursor(
           targetMsgExists,
           eq(communityMention.userId, accountId),
           eq(communityMention.channelId, channelId),
-          eq(communityMention.read, 0),
+          UNREAD_MENTION_SQL,
           lte(communityMention.messageSeq, targetSeq),
         ),
       )
@@ -552,7 +553,7 @@ export function buildAuthorCursorStatements(
           and(
             eq(communityMention.userId, cmd.authorId),
             eq(communityMention.channelId, cmd.channelId),
-            eq(communityMention.read, 0),
+            UNREAD_MENTION_SQL,
             lte(communityMention.messageSeq, ctx.seqExpr),
           ),
         ),

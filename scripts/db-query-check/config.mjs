@@ -115,6 +115,16 @@ export const alookConfig = defineDbQueryCheckConfig({
   ratchets: {
     correlatedExistsPath: 'scripts/db-query-check/correlated-exists-ratchet.json',
     correlatedExistsLabel: 'correlated-exists-ratchet.json',
+    loopAwaitDbPath: 'scripts/db-query-check/loop-await-db-ratchet.json',
+    loopAwaitDbLabel: 'loop-await-db-ratchet.json',
+    loopAwaitDbRoots: [
+      'src/shared/src/db/queries',
+      'src/shared/src/community',
+      'src/api/src',
+      'src/ws-do/src',
+      'src/queue-worker/src',
+      'src/email-worker/src',
+    ],
   },
   analyzer: {
     tenantRootTables: ['user'],

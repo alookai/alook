@@ -494,3 +494,60 @@ test('historical regression (2026-12-23 v0.1.114): detects OR-collapsed single-c
   assert.deepEqual(goodMention.unscopedSearches, [])
   assert.equal(goodMention.plan.some(row => row.detail.includes('idx_mention_user_channel_unread_seq')), true)
 })
+
+test('historical regression (2026-12-24 v0.1.114): detects bound-param partial-index misses on community_mention and community_bot_task_event, passes literal fixes', t => {
+  const db = openAlookDb(t)
+
+  const preFixCursorMentionClear = `
+    UPDATE community_mention SET read = ?
+    WHERE EXISTS (
+      SELECT 1 FROM community_message
+      WHERE community_message.channel_id = ? AND community_message.seq = ? AND community_message.id = ?
+    )
+      AND community_mention.user_id = ?
+      AND community_mention.channel_id = ?
+      AND community_mention.read = ?
+      AND community_mention.message_seq <= ?
+    RETURNING id
+  `
+  const badCursorMention = analyzeQuery(db, preFixCursorMentionClear, [1, 'ch1', 100, 'm100', 'u1', 'ch1', 0, 100])
+  assert.equal(badCursorMention.error, undefined)
+  assert.equal(
+    badCursorMention.unscopedSearches.some(r => r.table === 'community_mention' && /idx_mention_user_channel_unread_seq/.test(r.reason)),
+    true,
+  )
+
+  const fixedCursorMentionClear = preFixCursorMentionClear.replace(
+    'AND community_mention.read = ?',
+    'AND community_mention.read = 0',
+  )
+  const goodCursorMention = analyzeQuery(db, fixedCursorMentionClear, [1, 'ch1', 100, 'm100', 'u1', 'ch1', 100])
+  assert.equal(goodCursorMention.error, undefined)
+  assert.deepEqual(goodCursorMention.scans, [])
+  assert.deepEqual(goodCursorMention.unscopedSearches, [])
+  assert.equal(goodCursorMention.plan.some(row => row.detail.includes('idx_mention_user_channel_unread_seq')), true)
+
+  const preFixBotTaskDone = `
+    SELECT community_bot_task_event.bot_id, community_bot_task_event.message_id, community_bot_task_event.note, community_bot_task_event.created_at
+    FROM json_each(?) AS active_msg
+    CROSS JOIN community_bot_task_event
+    WHERE community_bot_task_event.message_id = CAST(active_msg.value AS TEXT)
+      AND community_bot_task_event.kind = ?
+  `
+  const badBotTaskDone = analyzeQuery(db, preFixBotTaskDone, ['["m1"]', 'done'])
+  assert.equal(badBotTaskDone.error, undefined)
+  assert.equal(
+    badBotTaskDone.unscopedSearches.some(r => r.table === 'community_bot_task_event' && /idx_bot_task_event_done_message_created/.test(r.reason)),
+    true,
+  )
+
+  const fixedBotTaskDone = preFixBotTaskDone.replace(
+    'AND community_bot_task_event.kind = ?',
+    "AND community_bot_task_event.kind = 'done'",
+  )
+  const goodBotTaskDone = analyzeQuery(db, fixedBotTaskDone, ['["m1"]'])
+  assert.equal(goodBotTaskDone.error, undefined)
+  assert.deepEqual(goodBotTaskDone.scans, [])
+  assert.deepEqual(goodBotTaskDone.unscopedSearches, [])
+  assert.equal(goodBotTaskDone.plan.some(row => row.detail.includes('idx_bot_task_event_done_message_created')), true)
+})

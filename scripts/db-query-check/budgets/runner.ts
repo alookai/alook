@@ -86,6 +86,44 @@ export function assertHotPathBudgets(report: HotPathBudgetReport): void {
   }
 }
 
+export function assertConstantQueryScaling(
+  label: string,
+  small: { n: number; sqlCount: number },
+  large: { n: number; sqlCount: number },
+  failures: string[],
+  maxDelta = 0,
+): void {
+  if (large.sqlCount - small.sqlCount > maxDelta) {
+    failures.push(
+      `${label} SQL count scaled with N (N=${small.n}: ${small.sqlCount} SQL -> N=${large.n}: ${large.sqlCount} SQL, allowed delta <= ${maxDelta})`,
+    )
+  }
+}
+
+export async function captureSql<T>(
+  captured: CapturedSql[],
+  setCapturing: (on: boolean) => void,
+  fn: () => Promise<T>,
+): Promise<{ result: T; queries: CapturedSql[]; sqlCount: number }> {
+  captured.length = 0
+  setCapturing(true)
+  try {
+    const result = await fn()
+    const queries = [...captured]
+    return { result, queries, sqlCount: queries.length }
+  } finally {
+    setCapturing(false)
+  }
+}
+
+export async function benchLoop(iterations: number, fn: () => Promise<unknown>): Promise<number> {
+  const t0 = performance.now()
+  for (let i = 0; i < iterations; i++) {
+    await fn()
+  }
+  return performance.now() - t0
+}
+
 export function formatHotPathBudgetTable(report: HotPathBudgetReport): string {
   const lines = [
     `DB Hot-Path Budgets & Benchmark (preset=${report.preset}, channels=${report.totalChannels.toLocaleString()}, seed=${report.seedMs}ms)`,

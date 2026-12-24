@@ -19,6 +19,7 @@ import {
   communityChannel,
   communityChannelMember,
   communityMention,
+  UNREAD_MENTION_SQL,
   communityMessage,
   communityMessageTag,
   communityServer,
@@ -115,7 +116,7 @@ export function agentMentionUnreadConditions(
   return [
     inArray(communityChannel.id, jsonTextSet(db, ids)),
     eq(communityMention.userId, botUserId),
-    eq(communityMention.read, 0),
+    UNREAD_MENTION_SQL,
     eq(communityMention.channelId, communityChannel.id),
     gt(communityMention.messageSeq, effectiveCursorWatermarkSql()),
     eq(communityMessage.id, communityMention.messageId),

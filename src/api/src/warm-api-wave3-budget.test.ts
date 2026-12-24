@@ -1712,6 +1712,31 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(budgeted.counters.d1Batches).toBe(2)
       expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
 
+      // 1a) POST /messages replying to a hidden bot collapses reply media + reply author profile into 1 post-write batch wave while preserving Hide My Bots
+      const replyProfilesSpy = vi.spyOn(queries.communityUserProfile, "getResourceProfiles")
+      budgeted.reset()
+      try {
+        const replySendRes = await callApi("/api/community/channels/ch-gen/messages", {
+          method: "POST",
+          headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+          body: JSON.stringify({ content: "Reply to hidden bot", replyToId: "msg-w2-hidden-bot", nonce: "nonce-w2-reply-collapse" }),
+        })
+        expect(replySendRes.status).toBe(201)
+        const replySendBody = (await replySendRes.json()) as {
+          message: { id: string; replyToId: string | null }
+          relatedMessages: Array<{ id: string }>
+          profiles: Array<{ id: string; kind: string }>
+        }
+        expect(replySendBody.message.replyToId).toBe("msg-w2-hidden-bot")
+        expect(replySendBody.relatedMessages.map((m) => m.id)).toEqual(["msg-w2-hidden-bot"])
+        expect(replySendBody.profiles.find((p) => p.id === "b-scale-1")?.kind).toBe("human")
+        expect(replyProfilesSpy).not.toHaveBeenCalled()
+        expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(8)
+        sqlite.prepare(`DELETE FROM community_message WHERE id = ?`).run(replySendBody.message.id)
+      } finally {
+        replyProfilesSpy.mockRestore()
+      }
+
       // 1b) Visible server bot (hide_my_bots = 0) appearing ONLY as a reply target MUST remain kind === "bot" (P1-1)
       sqlite.prepare(
         `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
