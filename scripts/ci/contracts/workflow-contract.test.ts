@@ -3206,6 +3206,7 @@ describe("Release upgrade gate contract", () => {
       jobs: Record<string, {
         environment?: string
         if?: string
+        needs?: string | string[]
         permissions?: Record<string, string>
         "timeout-minutes"?: number
         steps?: Array<{ name?: string; run?: string; env?: Record<string, string>; if?: string }>
@@ -3213,6 +3214,7 @@ describe("Release upgrade gate contract", () => {
     }
     const npmJob = parsedPublishDaemon.jobs.publish
     const managedJob = parsedPublishDaemon.jobs["publish-managed-release"]
+    const syncJob = parsedPublishDaemon.jobs["sync-release-host"]
     expect(npmJob.environment).toBeUndefined()
     expect(npmJob.permissions?.contents).toBe("read")
     expect(npmJob.permissions?.["id-token"]).toBe("write")
@@ -3222,6 +3224,17 @@ describe("Release upgrade gate contract", () => {
     expect(managedJob.permissions?.checks).toBe("read")
     expect(managedJob.permissions?.["id-token"]).toBeUndefined()
     expect(managedJob["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+
+    expect(syncJob).toBeDefined()
+    expect(syncJob.environment).toBeUndefined()
+    expect(syncJob.needs).toEqual(["check", "publish-managed-release"])
+    expect(syncJob.if).toContain("github.ref == 'refs/heads/main'")
+    expect(syncJob.if).toContain("needs.check.result == 'success'")
+    expect(syncJob.permissions).toEqual({ contents: "read", "id-token": "write" })
+    expect(syncJob["timeout-minutes"]).toBeLessThanOrEqual(10)
+    const syncSteps = syncJob.steps ?? []
+    expect(syncSteps.some((step) => step.run?.includes("sync-daemon-release-host.mjs"))).toBe(true)
+    expect(syncSteps.some((step) => step.env?.DAEMON_MINISIGN_PRIVATE_KEY !== undefined)).toBe(false)
 
     const managedSteps = managedJob.steps ?? []
     const managedGateIdx = managedSteps.findIndex((step) => step.run?.includes(gateCmd))

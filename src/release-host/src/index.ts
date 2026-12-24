@@ -1,4 +1,5 @@
-import { resolveChannelAssetKey } from "./channels"
+import { resolveChannelAssetKey, syncChannelRelease } from "./channels"
+import { verifyReleaseHostGitHubOidcToken } from "./github-oidc"
 import {
   RELEASE_HOST_MAX_BYTES,
   resolveReleaseHostRoute,
@@ -9,6 +10,7 @@ import {
   cancelResponseBodySafely,
   createFixedLengthWritableStream,
   fetchAllowlistedAsset,
+  parseStrictContentLength,
   readBoundedResponseBytes,
   type ReleaseHostFetchFn,
 } from "./upstream"
@@ -24,79 +26,170 @@ export interface ReleaseHostRuntimeDeps {
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const CHANNEL_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
-const STALE_FALLBACK_CACHE_CONTROL = "public, max-age=30"
+const BEARER_TOKEN_RE = /^Bearer\s+(\S+)$/i
 
 function baseSecurityHeaders(contentType: string, cacheControl: string): Headers {
   const headers = new Headers()
   headers.set("Content-Type", contentType)
   headers.set("Cache-Control", cacheControl)
   headers.set("X-Content-Type-Options", "nosniff")
+  headers.set("Referrer-Policy", "no-referrer")
   return headers
 }
 
 function errorResponse(status: number, message: string, extraHeaders?: Record<string, string>): Response {
   const headers = baseSecurityHeaders("text/plain; charset=utf-8", "no-store")
   if (extraHeaders) {
-    for (const [key, value] of Object.entries(extraHeaders)) {
-      headers.set(key, value)
+    for (const [name, value] of Object.entries(extraHeaders)) {
+      headers.set(name, value)
     }
   }
   return new Response(message, { status, headers })
 }
 
-function normalizeEtagValue(raw: string): string {
-  const trimmed = raw.trim()
-  return trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed
-}
-
-function matchesIfNoneMatch(ifNoneMatchHeader: string | null, etag: string): boolean {
-  if (!ifNoneMatchHeader) {
-    return false
-  }
-  const normalizedTarget = normalizeEtagValue(etag)
-  for (const candidate of ifNoneMatchHeader.split(",")) {
-    const trimmed = candidate.trim()
-    if (trimmed === "*" || normalizeEtagValue(trimmed) === normalizedTarget) {
-      return true
+function jsonResponse(
+  status: number,
+  body: Record<string, unknown>,
+  extraHeaders?: Record<string, string>,
+): Response {
+  const headers = baseSecurityHeaders("application/json; charset=utf-8", "no-store")
+  if (extraHeaders) {
+    for (const [name, value] of Object.entries(extraHeaders)) {
+      headers.set(name, value)
     }
   }
-  return false
+  return new Response(JSON.stringify(body), { status, headers })
 }
 
-function formatContentRange(object: R2Object): { contentRange: string; contentLength: number } | null {
-  const range = object.range
-  if (!range) {
+function extractBearerToken(request: Request): string | null {
+  const header = request.headers.get("authorization")
+  if (!header) {
     return null
   }
-  if ("offset" in range && typeof range.offset === "number") {
-    const start = range.offset
-    const length = range.length ?? Math.max(0, object.size - start)
-    if (length <= 0 || start >= object.size) {
-      return null
-    }
-    const end = Math.min(object.size - 1, start + length - 1)
-    return {
-      contentRange: `bytes ${start}-${end}/${object.size}`,
-      contentLength: end - start + 1,
-    }
+  const match = BEARER_TOKEN_RE.exec(header.trim())
+  return match ? match[1] : null
+}
+
+function isJsonContentType(request: Request): boolean {
+  const raw = request.headers.get("content-type")
+  if (!raw) {
+    return false
   }
-  if ("suffix" in range && typeof range.suffix === "number") {
-    const length = Math.min(object.size, range.suffix)
-    if (length <= 0) {
-      return null
-    }
-    const start = object.size - length
-    const end = object.size - 1
-    return {
-      contentRange: `bytes ${start}-${end}/${object.size}`,
-      contentLength: length,
-    }
+  const mediaType = raw.split(";", 1)[0]?.trim().toLowerCase()
+  return mediaType === "application/json"
+}
+
+async function readBoundedSyncJsonBody(
+  request: Request,
+): Promise<
+  | { readonly ok: true; readonly payload: unknown }
+  | { readonly ok: false; readonly status: 400 | 413; readonly error: string }
+> {
+  const contentLength = parseStrictContentLength(request.headers)
+  if (contentLength === "invalid") {
+    return { ok: false, status: 400, error: "Invalid Content-Length header" }
   }
-  return null
+  if (contentLength !== null && contentLength > RELEASE_HOST_MAX_BYTES.syncBody) {
+    if (request.body) {
+      void request.body.cancel().catch(() => undefined)
+    }
+    return { ok: false, status: 413, error: "Sync payload exceeds maximum size" }
+  }
+  if (!request.body) {
+    return { ok: false, status: 400, error: "Sync payload is required" }
+  }
+
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) {
+        break
+      }
+      if (!value || value.byteLength === 0) {
+        continue
+      }
+      totalBytes += value.byteLength
+      if (totalBytes > RELEASE_HOST_MAX_BYTES.syncBody) {
+        await reader.cancel().catch(() => undefined)
+        return { ok: false, status: 413, error: "Sync payload exceeds maximum size" }
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return { ok: false, status: 400, error: "Failed to read sync payload" }
+  } finally {
+    reader.releaseLock()
+  }
+
+  if (totalBytes === 0) {
+    return { ok: false, status: 400, error: "Sync payload is required" }
+  }
+
+  const combined = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(combined)
+    return { ok: true, payload: JSON.parse(text) as unknown }
+  } catch {
+    return { ok: false, status: 400, error: "Invalid JSON payload" }
+  }
 }
 
 function hasR2Body(object: R2Object | R2ObjectBody): object is R2ObjectBody {
-  return "body" in object && object.body !== undefined
+  return "body" in object && object.body !== null && object.body !== undefined
+}
+
+function normalizeEtag(etag: string): string {
+  return etag.trim().replace(/^W\//, "")
+}
+
+function matchesIfNoneMatch(ifNoneMatch: string | null, currentEtag: string): boolean {
+  if (!ifNoneMatch) {
+    return false
+  }
+  const trimmed = ifNoneMatch.trim()
+  if (trimmed === "*") {
+    return true
+  }
+  const normalizedTarget = normalizeEtag(currentEtag)
+  return trimmed
+    .split(",")
+    .map((candidate) => normalizeEtag(candidate))
+    .includes(normalizedTarget)
+}
+
+function formatContentRange(object: R2ObjectBody): { contentRange: string; contentLength: number } | null {
+  const range = object.range
+  if (!range || object.size <= 0) {
+    return null
+  }
+  let offset: number
+  let length: number
+  if ("suffix" in range && typeof range.suffix === "number") {
+    length = Math.min(range.suffix, object.size)
+    offset = object.size - length
+  } else if ("offset" in range) {
+    offset = range.offset ?? 0
+    length = range.length ?? Math.max(0, object.size - offset)
+  } else {
+    return null
+  }
+  if (length <= 0 || offset < 0 || offset >= object.size) {
+    return null
+  }
+  const end = Math.min(object.size - 1, offset + length - 1)
+  return {
+    contentRange: `bytes ${offset}-${end}/${object.size}`,
+    contentLength: end - offset + 1,
+  }
 }
 
 async function serveR2Object(options: {
@@ -105,14 +198,11 @@ async function serveR2Object(options: {
   readonly key: string
   readonly contentType: string
   readonly cacheControl: string
-  readonly staleFallback?: boolean
 }): Promise<Response | null> {
-  const { request, bucket, key, contentType, cacheControl, staleFallback } = options
-  const isHead = request.method === "HEAD"
+  const { request, bucket, key, contentType, cacheControl } = options
   const ifNoneMatch = request.headers.get("if-none-match")
-  const hasRange = !isHead && request.headers.has("range")
 
-  if (isHead) {
+  if (request.method === "HEAD") {
     const head = await bucket.head(key)
     if (!head) {
       return null
@@ -120,16 +210,14 @@ async function serveR2Object(options: {
     const headers = baseSecurityHeaders(contentType, cacheControl)
     headers.set("ETag", head.httpEtag)
     headers.set("Accept-Ranges", "bytes")
-    headers.set("Content-Length", String(head.size))
-    if (staleFallback) {
-      headers.set("X-Release-Host-Fallback", "stale-r2")
-    }
     if (matchesIfNoneMatch(ifNoneMatch, head.httpEtag)) {
       return new Response(null, { status: 304, headers })
     }
+    headers.set("Content-Length", String(head.size))
     return new Response(null, { status: 200, headers })
   }
 
+  const hasRange = request.headers.has("range")
   const getOptions: R2GetOptions = {}
   if (hasRange) {
     getOptions.range = request.headers
@@ -146,9 +234,6 @@ async function serveR2Object(options: {
   const headers = baseSecurityHeaders(contentType, cacheControl)
   headers.set("ETag", object.httpEtag)
   headers.set("Accept-Ranges", "bytes")
-  if (staleFallback) {
-    headers.set("X-Release-Host-Fallback", "stale-r2")
-  }
 
   if (!hasR2Body(object) || matchesIfNoneMatch(ifNoneMatch, object.httpEtag)) {
     if (hasR2Body(object)) {
@@ -170,32 +255,83 @@ async function serveR2Object(options: {
   return new Response(object.body, { status: 200, headers })
 }
 
+async function handleSyncRequest(options: {
+  readonly request: Request
+  readonly env: ReleaseHostEnv
+  readonly fetchFn: ReleaseHostFetchFn
+  readonly nowMs: number
+}): Promise<Response> {
+  const token = extractBearerToken(options.request)
+  if (!token) {
+    return jsonResponse(
+      401,
+      { error: "Missing or invalid Authorization header" },
+      { "WWW-Authenticate": "Bearer" },
+    )
+  }
+
+  const auth = await verifyReleaseHostGitHubOidcToken(token, {
+    fetchFn: options.fetchFn,
+    nowMs: options.nowMs,
+  })
+  if (!auth.ok) {
+    return jsonResponse(
+      auth.status,
+      { error: auth.error },
+      auth.status === 401 ? { "WWW-Authenticate": "Bearer" } : undefined,
+    )
+  }
+
+  if (!isJsonContentType(options.request)) {
+    if (options.request.body) {
+      void options.request.body.cancel().catch(() => undefined)
+    }
+    return jsonResponse(415, { error: "Content-Type must be application/json" })
+  }
+
+  const body = await readBoundedSyncJsonBody(options.request)
+  if (!body.ok) {
+    return jsonResponse(body.status, { error: body.error })
+  }
+
+  const sync = await syncChannelRelease({
+    bucket: options.env.RELEASES_BUCKET,
+    payload: body.payload,
+    fetchFn: options.fetchFn,
+    nowMs: options.nowMs,
+  })
+  if (!sync.ok) {
+    return jsonResponse(sync.status, { error: sync.message })
+  }
+
+  return jsonResponse(200, {
+    ok: true,
+    channel: sync.channel,
+    tag: sync.tag,
+    manifestKey: sync.manifestKey,
+    sigKey: sync.sigKey,
+    syncedAtMs: sync.syncedAtMs,
+  })
+}
+
 async function handleChannelRequest(options: {
   readonly request: Request
   readonly env: ReleaseHostEnv
   readonly route: ReleaseHostChannelRoute
-  readonly fetchFn: ReleaseHostFetchFn
-  readonly nowMs: number
 }): Promise<Response> {
   const resolution = await resolveChannelAssetKey({
     bucket: options.env.RELEASES_BUCKET,
     route: options.route,
-    fetchFn: options.fetchFn,
-    nowMs: options.nowMs,
   })
   if (!resolution.ok) {
     return errorResponse(resolution.status, resolution.message)
   }
-  const cacheControl = resolution.staleFallback
-    ? STALE_FALLBACK_CACHE_CONTROL
-    : CHANNEL_CACHE_CONTROL
   const response = await serveR2Object({
     request: options.request,
     bucket: options.env.RELEASES_BUCKET,
     key: resolution.r2Key,
     contentType: options.route.contentType,
-    cacheControl,
-    staleFallback: resolution.staleFallback,
+    cacheControl: CHANNEL_CACHE_CONTROL,
   })
   if (!response) {
     return errorResponse(503, "Release manifest temporarily unavailable")
@@ -298,11 +434,21 @@ export async function handleReleaseHostRequest(
   ctx: Pick<ExecutionContext, "waitUntil">,
   deps: ReleaseHostRuntimeDeps = {},
 ): Promise<Response> {
+  const route = resolveReleaseHostRoute(request.url)
+  const fetchFn = deps.fetchFn ?? globalThis.fetch.bind(globalThis)
+  const nowMs = (deps.now ?? Date.now)()
+
+  if (route.kind === "sync") {
+    if (request.method !== "POST") {
+      return errorResponse(405, "Method Not Allowed", { Allow: "POST" })
+    }
+    return handleSyncRequest({ request, env, fetchFn, nowMs })
+  }
+
   if (request.method !== "GET" && request.method !== "HEAD") {
     return errorResponse(405, "Method Not Allowed", { Allow: "GET, HEAD" })
   }
 
-  const route = resolveReleaseHostRoute(request.url)
   if (route.kind === "rejected") {
     return errorResponse(route.status, route.message)
   }
@@ -312,11 +458,8 @@ export async function handleReleaseHostRequest(
     return new Response(request.method === "HEAD" ? null : "ok", { status: 200, headers })
   }
 
-  const fetchFn = deps.fetchFn ?? globalThis.fetch.bind(globalThis)
-  const nowMs = (deps.now ?? Date.now)()
-
   if (route.kind === "channel") {
-    return handleChannelRequest({ request, env, route, fetchFn, nowMs })
+    return handleChannelRequest({ request, env, route })
   }
 
   return handleImmutableRequest({ request, env, ctx, route, fetchFn })
