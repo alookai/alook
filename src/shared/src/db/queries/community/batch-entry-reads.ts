@@ -3,7 +3,6 @@ import {
   accountChannelCursor,
   communityChannelPin,
   communityMessage,
-  communityMessageAttachment,
   communityMessageTag,
   communityPin,
 } from "../../community-schema";
@@ -44,10 +43,6 @@ import {
   parseResourceProfileRows,
   resolveAndParseResourceProfiles,
 } from "./user-profile";
-import {
-  isOwnerUnreadCandidateMessage,
-  isVisibleWorkThreadMessage,
-} from "./work-thread-attention";
 
 export type EntryCoreMode =
   | { kind: "tail"; limit: number; tag?: string }
@@ -381,7 +376,7 @@ export async function batchEnrichEntryMessages(
     profileScope?: ActorVisibilityScope;
     prefetchedLatestSeq?: number;
     openerReplyTo?: { parentChannelId: string; replyToId: string };
-    newBoundary?: { afterSeq: number; isWorkThread: boolean };
+    newBoundary?: { afterSeq: number };
   },
 ): Promise<{
   attachments: BatchedAttachmentRow[];
@@ -413,28 +408,6 @@ export async function batchEnrichEntryMessages(
       seq: communityMessage.seq,
       authorId: communityMessage.authorId,
     };
-    if (input.newBoundary!.isWorkThread) {
-      return db
-        .select(msgPosCols)
-        .from(communityMessage)
-        .leftJoin(
-          communityMessageAttachment,
-          and(
-            eq(communityMessageAttachment.messageId, communityMessage.id),
-            eq(communityMessageAttachment.position, 0),
-          ),
-        )
-        .where(
-          and(
-            eq(communityMessage.channelId, input.channelId),
-            gt(communityMessage.seq, input.newBoundary!.afterSeq),
-            isOwnerUnreadCandidateMessage(input.viewerId),
-            isVisibleWorkThreadMessage(),
-          ),
-        )
-        .orderBy(asc(communityMessage.seq))
-        .limit(1);
-    }
     return db
       .select(msgPosCols)
       .from(communityMessage)

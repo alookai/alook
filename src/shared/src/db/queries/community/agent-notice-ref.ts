@@ -15,7 +15,6 @@ import {
   type ChannelRef,
   type ReplyRef,
 } from "../../../community/cli-contract";
-import { formatWorkAgentIdentity } from "../../../community/work-threads";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
 import { getMessagesByIdsInChannels } from "./message";
@@ -75,9 +74,6 @@ function formatNonDmJoinedNoticeChannel(row: JoinedNoticeChannelRow): ChannelRef
   const storedType = (row.type ?? "text") as StoredChannelType;
   if (storedType === "group_dm") {
     return formatCanonicalRef({ type: "group_dm", groupId: row.id });
-  }
-  if (storedType === "work_thread") {
-    return formatCanonicalRef({ type: "work_thread", workThreadId: row.id });
   }
   if (row.parentChannelId && row.parentMessageId) {
     if (!row.parentId || row.rootSeq === null) return null;
@@ -174,7 +170,6 @@ async function resolveHintedNoticeChannel(
 ): Promise<ChannelRef | null> {
   const storedType = (ch.type ?? "text") as StoredChannelType;
   if (storedType === "group_dm") return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
-  if (storedType === "work_thread") return formatCanonicalRef({ type: "work_thread", workThreadId: ch.id });
   if (storedType === "dm") {
     return botUserId ? formatDmPeerRef(await queryDmAccessMembers(db, [ch.id]), botUserId) : null;
   }
@@ -291,17 +286,8 @@ export async function resolveUnreadNoticeChannelsBatch(
 
 export function formatAgentSender(
   author: { name: string; discriminator: string } | undefined,
-  embeds?: readonly unknown[],
+  _embeds?: readonly unknown[],
 ): string {
-  if (embeds) {
-    for (const entry of embeds) {
-      if (typeof entry !== "object" || entry === null) continue;
-      const record = entry as Record<string, unknown>;
-      if (record.kind === "work_turn") {
-        return formatWorkAgentIdentity(typeof record.runtime === "string" ? record.runtime : null);
-      }
-    }
-  }
   return author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
 }
 

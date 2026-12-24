@@ -55,10 +55,6 @@ import {
   type AccountReadStateSnapshot,
 } from "./read-state";
 import { getServersByIds } from "./server";
-import {
-  buildAttentionWorkThreadsQuery,
-  mapAttentionWorkThreadRows,
-} from "./work-thread-attention";
 
 export const DEFAULT_ATTENTION_ITEM_LIMIT = 100;
 export const MAX_ATTENTION_ITEM_LIMIT = 200;
@@ -104,7 +100,6 @@ export async function getAccountAttentionProjectionWithChannels(
 
   const w2 = createBatchPlan();
   const readDiscovery = addAccountDiscoverySlots(w2, db, userId, { includeFriendships: true });
-  const wtSlot = w2.add(buildAttentionWorkThreadsQuery(db, userId));
   const mentionSlot = w2.add(buildUnreadMentionsBatchQuery(db, userId, limit + 1));
   const questionSlot = w2.add(
     listPendingQuestionMessages(db, userId, [], [], {
@@ -354,8 +349,6 @@ export async function getAccountAttentionProjectionWithChannels(
     };
   }
 
-  const { workThreads: includedWorkThreads, channels: workThreadChannels } =
-    mapAttentionWorkThreadRows(r2.get(wtSlot));
   const allAssignedQuestions = rawPendingQuestionRows.filter((row) =>
     isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.channelId)),
   );
@@ -412,22 +405,6 @@ export async function getAccountAttentionProjectionWithChannels(
         attentionCount: r.attentionCount,
       });
     }
-  }
-  for (const wt of includedWorkThreads) {
-    const hasUnread = wt.unreadCount > 0;
-    scopesById.set(wt.channelId, {
-      scopeId: wt.channelId,
-      channelId: wt.channelId,
-      kind: "work_thread",
-      serverId: null,
-      parentChannelId: null,
-      ordinaryUnread: hasUnread,
-      ...(hasUnread ? { passiveUnread: true, unreadCount: wt.unreadCount } : {}),
-      ...(wt.status === "waiting_input" ? { needsInput: true } : {}),
-      lastUnreadSeq: wt.lastUnreadSeq,
-      lastAttentionSeq: null,
-      attentionCount: 0,
-    });
   }
   const preliminaryScopes = [...scopesById.values()];
 
@@ -574,7 +551,6 @@ export async function getAccountAttentionProjectionWithChannels(
     return s ? [{ id: s.id, name: s.name, discriminator: s.discriminator }] : [];
   });
 
-  const workThreadOwnerById = new Map(includedWorkThreads.map((wt) => [wt.channelId, wt]));
   const childOpenerById = new Map(childThreadOpeners.map((o) => [o.childChannelId, o]));
   const forumOpenerById = new Map(displayedForumOpeners.map((o) => [o.childChannelId, o]));
   const includedChannels = channelOwners.flatMap((ch) => {
@@ -666,7 +642,6 @@ export async function getAccountAttentionProjectionWithChannels(
     );
   };
   const scopes = preliminaryScopes.filter((scope) => {
-    if (scope.kind === "work_thread") return workThreadOwnerById.has(scope.channelId);
     if (!scope.serverId && !scope.parentChannelId) {
       return dmOwnerById.has(scope.channelId) || groupDmOwnerById.has(scope.channelId);
     }
@@ -842,7 +817,6 @@ export async function getAccountAttentionProjectionWithChannels(
       [
         ...channelOwners,
         ...groupDmSummaries.map((s) => s.channel as CommunityChannelRow),
-        ...workThreadChannels,
       ].map((ch) => [ch.id, ch]),
     ).values(),
   ];
@@ -859,7 +833,6 @@ export async function getAccountAttentionProjectionWithChannels(
         channels: includedChannels,
         dms: includedDms,
         ...(includedGroupDms.length > 0 ? { groupDms: includedGroupDms } : {}),
-        ...(includedWorkThreads.length > 0 ? { workThreads: includedWorkThreads } : {}),
         profiles: [...includedProfiles.values()],
         messages: [...includedMessages.values()],
       },

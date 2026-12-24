@@ -246,9 +246,9 @@ describe("resolveNotificationEligibilityForUsers", () => {
       expect(gdmRes.get("member")?.isReadable).toBe(true);
       expect(gdmRes.get("admin")?.isReadable).toBe(false);
 
-      // Work thread: owner readable with default 'mentions'; inactive owner bot unreadable.
+      // Legacy work_thread row: owner readable, inactive owner bot & non-member unreadable.
       const wtRes = await resolveNotificationEligibilityForUsers(db, ["owner", "bot_inactive", "member"], "m_wt");
-      expect(wtRes.get("owner")).toMatchObject({ isReadable: true, currentLevel: "mentions" });
+      expect(wtRes.get("owner")).toMatchObject({ isReadable: true });
       expect(wtRes.get("bot_inactive")).toMatchObject({ isReadable: false });
       expect(wtRes.get("member")).toMatchObject({ isReadable: false });
     } finally {

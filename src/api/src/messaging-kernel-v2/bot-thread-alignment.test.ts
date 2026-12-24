@@ -690,39 +690,5 @@ describe("Bot thread & channel alignment invariants", () => {
     expect(dmSend.status).toBe(200)
     await expect(dmSend.json()).resolves.toMatchObject({ state: "sent" })
     expect(getCursor("bot-rw", h.ids.dmAliceBotId)?.read_seq).toBe(2)
-
-    // 4. work_thread NO_REPLY turn from work_agent excluded even when notification level is 'all'.
-    h.sqlite
-      .prepare(
-        `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
-         VALUES ('cm-wt-bot', ?, 'bot-rw', 'access', 'added', '2025-01-01T00:00:00.000Z', 0)`,
-      )
-      .run(h.ids.workThreadId)
-    h.sqlite
-      .prepare(
-        `INSERT OR REPLACE INTO community_notification_setting (id, user_id, server_id, channel_id, level)
-         VALUES ('ns-wt-bot', 'bot-rw', NULL, ?, 'all')`,
-      )
-      .run(h.ids.workThreadId)
-    await queries.communityMessage.createMessage(h.db, {
-      authorId: "alice",
-      authorKind: "human",
-      authorRole: "work_agent",
-      channelId: h.ids.workThreadId,
-      content: "NO_REPLY",
-    })
-    expect(
-      await queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(
-        h.db,
-        "bot-rw",
-        h.ids.workThreadId,
-        0,
-      ),
-    ).toBe(false)
-    const wtUnread = await queries.communityAgentInbox.listUnreadMessagesForAgent(h.db, "bot-rw", {
-      max: 20,
-      visibleChannelIds: [h.ids.workThreadId],
-    })
-    expect(wtUnread).toHaveLength(0)
   })
 })

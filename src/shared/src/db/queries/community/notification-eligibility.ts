@@ -162,8 +162,7 @@ export function resolveEffectiveNotificationLevel(
 ): NotificationLevelValue {
   const directChannelDefault = isChannelDefaultNotificationLevel(channel.defaultNotificationLevel)
     ? channel.defaultNotificationLevel
-    : (lookup.channelDefaultByChannelId?.get(channel.id)
-      ?? (channel.type === "work_thread" ? "mentions" : undefined));
+    : lookup.channelDefaultByChannelId?.get(channel.id);
   const parentChannelDefault = channel.parentChannelId
     ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
     : undefined;
@@ -214,20 +213,15 @@ export function mentionNotificationEligibleSql(
 
 export function effectiveChannelDefaultSql(
   defaultNotificationLevel: SQLWrapper,
-  channelType?: SQLWrapper,
+  _channelType?: SQLWrapper,
 ) {
-  return channelType
-    ? sql<NotificationLevelValue>`coalesce(${defaultNotificationLevel}, case when ${channelType} = 'work_thread' then 'mentions' end)`
-    : defaultNotificationLevel;
+  return defaultNotificationLevel;
 }
 
 export function channelDefaultLevelSql(channelId: SQLWrapper) {
   return sql<NotificationLevelValue>`case
     when ${channelId} is not null then (
-      select coalesce(
-        notif_ch.default_notification_level,
-        case when notif_ch.type = 'work_thread' then 'mentions' end
-      )
+      select notif_ch.default_notification_level
       from ${communityChannel} as notif_ch
       where notif_ch.id = ${channelId}
       limit 1

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
@@ -8,8 +8,6 @@ import {
   communityMessage,
   communityServerMember,
 } from "../../community-schema";
-import { communityBotBinding } from "../../community-machine-schema";
-import { workThreadMeta } from "../../work-threads-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, runBatch, runBatchDynamic } from "../../batch";
@@ -93,17 +91,10 @@ export function formatChannelListSnippet(
 }
 
 function isOwnReplyMessage(
-  msg: { authorId: string; authorRole: string },
+  msg: { authorId: string },
   userId: string,
-  channelType: string,
-  channelCreatorId: string | null,
 ): boolean {
-  if (msg.authorId !== userId) return false;
-  return !(
-    channelType === "work_thread"
-    && channelCreatorId === userId
-    && msg.authorRole === "work_agent"
-  );
+  return msg.authorId === userId;
 }
 
 /**
@@ -223,7 +214,7 @@ export async function enrichChannelListMetadata(
 
     const mentionSeq = latestMentionSeqByChannel.get(channelId);
     if (mentionSeq !== undefined) {
-      const own = isOwnReplyMessage(latest, userId, channelType, cursor?.creatorId ?? null);
+      const own = isOwnReplyMessage(latest, userId);
       if (!own && latest.seq === mentionSeq) confirmedUnreplied.set(channelId, mentionSeq);
       else if (!own && latest.seq > mentionSeq) mentionReplySpecs.push({ c: channelId, m: mentionSeq, hi: latest.seq });
     }
@@ -233,14 +224,7 @@ export async function enrichChannelListMetadata(
   let unreadIdx = -1;
   let mentionReplyIdx = -1;
   const liveMsgCond = and(isNull(communityMessage.deletedAt), sql`COALESCE(${communityMessage.type}, 'default') != 'system'`);
-  const unreadSenderCond = or(
-    ne(communityMessage.authorId, userId),
-    and(
-      eq(communityChannel.type, "work_thread"),
-      eq(communityChannel.creatorId, userId),
-      eq(communityMessage.authorRole, "work_agent"),
-    ),
-  );
+  const unreadSenderCond = ne(communityMessage.authorId, userId);
 
   if (unreadSpecs.length > 0) {
     unreadIdx = wave2.length;
@@ -289,11 +273,6 @@ export async function enrichChannelListMetadata(
             AND rm.deleted_at IS NULL
             AND COALESCE(rm.type, 'default') != 'system'
             AND rm.author_id = ${userId}
-            AND NOT (
-              ${communityChannel.type} = 'work_thread'
-              AND ${communityChannel.creatorId} = ${userId}
-              AND rm.author_role = 'work_agent'
-            )
           ORDER BY rm.seq DESC LIMIT 1
         )`.as("reply_seq"),
       })
@@ -376,66 +355,9 @@ export async function batchDiscoverGlobalRecentChannels(
   const plan = createBatchPlan();
   const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
   const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));
-  const homeSlot = plan.add(buildAccountHomeChannelsWithCursorQuery(db, userId, { includeWorkThreads: true }));
+  const homeSlot = plan.add(buildAccountHomeChannelsWithCursorQuery(db, userId));
   const blockedSlot = plan.add(buildAccountBlockedPeerIdsQuery(db, userId));
   const partThreadSlot = plan.add(buildParticipatingActiveThreadsQuery(db, userId));
-  const actorSlot = plan.add(
-    db
-      .select({
-        isBot: user.isBot,
-        deletedAt: user.deletedAt,
-        ownerUserId: user.ownerUserId,
-        botActive: communityBotBinding.isActive,
-      })
-      .from(user)
-      .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
-      .where(eq(user.id, userId))
-      .limit(1),
-  );
-  const ownerWtSlot = plan.add(
-    db
-      .select({
-        channelId: communityChannel.id,
-        title: communityChannel.name,
-        updatedAt: workThreadMeta.updatedAt,
-      })
-      .from(workThreadMeta)
-      .innerJoin(
-        communityChannel,
-        and(
-          eq(communityChannel.id, workThreadMeta.channelId),
-          eq(communityChannel.type, "work_thread"),
-          eq(communityChannel.creatorId, userId),
-        ),
-      )
-      .where(and(eq(workThreadMeta.ownerUserId, userId), isNull(workThreadMeta.archivedAt)))
-      .orderBy(desc(workThreadMeta.updatedAt)),
-  );
-  const botWtSlot = plan.add(
-    db
-      .select({
-        channelId: communityChannel.id,
-        title: communityChannel.name,
-        creatorId: communityChannel.creatorId,
-        updatedAt: workThreadMeta.updatedAt,
-      })
-      .from(communityChannelMember)
-      .innerJoin(
-        communityChannel,
-        and(
-          eq(communityChannel.id, communityChannelMember.channelId),
-          eq(communityChannel.type, "work_thread"),
-        ),
-      )
-      .innerJoin(workThreadMeta, eq(workThreadMeta.channelId, communityChannel.id))
-      .where(
-        and(
-          eq(communityChannelMember.userId, userId),
-          eq(communityChannelMember.relation, "access"),
-          isNull(workThreadMeta.archivedAt),
-        ),
-      ),
-  );
   const mentionSlot = plan.add(buildUnreadMentionsBatchQuery(db, userId, limit + 1));
 
   const res = await plan.execute(db);
@@ -451,38 +373,10 @@ export async function batchDiscoverGlobalRecentChannels(
   const participatingThreads: ParticipatingActiveThreadRow[] = res
     .get(partThreadSlot)
     .flatMap((r) => (r.parentChannelId !== null ? [{ ...r, parentChannelId: r.parentChannelId }] : []));
-  const actor = res.get(actorSlot)[0];
-  const allowedCreatorId =
-    !actor || actor.deletedAt !== null
-      ? null
-      : actor.isBot
-        ? actor.botActive && actor.ownerUserId
-          ? actor.ownerUserId
-          : null
-        : userId;
-  const workThreads =
-    !allowedCreatorId
-      ? []
-      : allowedCreatorId === userId
-        ? res.get(ownerWtSlot).map((r) => ({
-            channelId: r.channelId,
-            title: r.title ?? "",
-            updatedAt: r.updatedAt,
-          }))
-        : res
-            .get(botWtSlot)
-            .filter((r) => r.creatorId === allowedCreatorId)
-            .map((r) => ({
-              channelId: r.channelId,
-              title: r.title ?? "",
-              updatedAt: r.updatedAt,
-            }))
-            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const visibleAnchorIds = [
     ...discovery.visibleTopLevelChannels.filter((ch) => !ch.archived).map((ch) => ch.id),
     ...discovery.groupDmChannelIds,
     ...discovery.dmChannelIds,
-    ...workThreads.map((wt) => wt.channelId),
   ];
   const visibleAnchorSet = new Set(visibleAnchorIds);
   const rawMentions = res.get(mentionSlot);
@@ -501,7 +395,6 @@ export async function batchDiscoverGlobalRecentChannels(
   return {
     discovery,
     participatingThreads,
-    workThreads,
     unreadMentionChannelIds,
   };
 }

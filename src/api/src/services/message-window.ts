@@ -285,7 +285,7 @@ async function enrichMessages(
                 ...baseBatchInput,
                 ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
                 ...(entryOptions?.newBoundary
-                  ? { newBoundary: { afterSeq: entryOptions.newBoundary.afterSeq, isWorkThread: false } }
+                  ? { newBoundary: { afterSeq: entryOptions.newBoundary.afterSeq } }
                   : {}),
               })
             : queries.communityBatchReads.batchEnrichChannelMessages(db, baseBatchInput),
