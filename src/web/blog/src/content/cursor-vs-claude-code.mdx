@@ -3,10 +3,10 @@ export const metadata = {
   "title": "Cursor vs Claude Code: Which Fits Your Workflow? (Now Grok Build)",
   "seoTitle": "Cursor vs Claude Code: Which Fits Your Workflow? (Now Grok Build)",
   "date": "2026-11-02",
-  "dateModified": "2026-12-14",
+  "dateModified": "2026-12-24",
   "author": "Alook Team",
   "excerpt": "Compare Cursor (now Grok Build) vs Claude Code across editing workflow, models, pricing, CLI tools, and running both together in one repo.",
-  "readingTime": "11 min read",
+  "readingTime": "12 min read",
   "image": "/blog/cursor-vs-claude-code/hero.webp"
 };
 
@@ -28,7 +28,7 @@ export const jsonLd = [
         "name": "Is Cursor now Grok Build?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes, Cursor became the Grok Build desktop app on November 30. The classic IDE, your agent sessions, and third-party models keep working next to a rewritten non-VS-Code Agents Window built for parallel agents and multiplayer Projects. Terminal work moved to the unified grok TUI, with legacy cursor-agent still switchable. Workspace mentions in Slack, GitHub, Linear, and Jira switched from @Cursor to @Build, and command-line and API automations calling the agent command keep working."
+          "text": "Yes, Cursor became the Grok Build desktop app on November 30. The classic IDE, your agent sessions, and third-party models keep working next to a rewritten non-VS-Code Agents Window built for parallel agents and multiplayer Projects. Terminal work moved to the unified grok TUI. Workspace mentions in Slack, GitHub, Linear, and Jira switched from @Cursor to @Build, and command-line and API automations calling the agent command keep working."
         }
       },
       {
@@ -46,6 +46,22 @@ export const jsonLd = [
           "@type": "Answer",
           "text": "Neither tool holds a built-in code quality lead when both run the same frontier Claude model. In the same-model benchmarks above, both passed 186 of 186 checks on Sonnet 5.5 and fixed 20 of 27 bugs on Opus 4.7. Switching Cursor to Composer 2.5 or Auto dropped the score to 181, and each tool missed different edge cases, so verify the checks that matter either way."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Cursor or Claude Code better?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Neither wins for every developer. Cursor (now Grok Build) fits best when you edit code by hand and want Tab completions, inline diffs, and extra model providers on Premium and above. Claude Code fits best when you prefer delegating multi-file tasks, reviewing finished diffs, and sticking solely to Claude models. If your week mixes both styles, you can run them together starting at $28/month with Cursor Plus and Claude Pro."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I use Claude Code inside Cursor?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Anthropic's Claude Code extension runs inside Cursor, and you can also run the Claude Code CLI in Cursor's integrated terminal. Both bill your Claude plan, while picking a Claude model from Cursor's own model menu bills your Cursor account."
+        }
       }
     ]
   }
@@ -53,11 +69,24 @@ export const jsonLd = [
 
 [![Cursor and Claude Code official product logos with Workflow, Models, and Using Both.](/blog/cursor-vs-claude-code/hero.webp)](/blog/cursor-vs-claude-code/hero.webp)
 
-You're weighing two very different ways to code with an agent. One keeps you inside an AI-native editor where you polish diffs by hand. The other sends a terminal agent across your repo so you review finished patches. Maybe you've already paid for one and aren't sure a second subscription is worth it.
+Cursor was [renamed Grok Build](https://grok.com/news/cursor-is-now-grok-build) on November 30, 2026, and the desktop IDE continues inside the new app. We keep the Cursor name below because it's what most engineers still search for.
 
-Cursor was [renamed Grok Build](https://grok.com/news/cursor-is-now-grok-build) on November 30, 2026, with the desktop IDE continuing inside the new app. We're keeping the Cursor name below because it's what most engineers still call it. If you are weighing wider migration options beyond a 1v1 with Claude Code, see our [6 best Grok Build alternatives](/blog/grok-build-alternatives) guide.
+Short answer: go with Cursor (now Grok Build) if you prefer editing code directly with Tab completions, inline diffs, and multi-model switching (Grok and Composer on Plus, with Claude and GPT available on Premium and above). Go with Claude Code if you'd rather hand off tasks in a terminal or VS Code, review finished patches, and stick strictly to Claude models. You don't have to pick only one, since the Claude Code extension runs right inside Cursor.
 
-Claude Code installs inside Cursor too, so this isn't an all-or-nothing choice. Start with Cursor for an editor with Tab completions and an inline agent. Pick Claude Code when you're happy in VS Code or a terminal and only want Claude's agent loop. On mixed days, a Cursor user can send a stubborn bug to Claude Code in the same window, and a Claude Code user opens Cursor for heavy UI edits.
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:whitespace-nowrap [&_td]:whitespace-normal" role="region" aria-label="Cursor and Claude Code quick verdict">
+
+| | Cursor (now Grok Build) | Claude Code |
+|---|---|---|
+| Default way of working | Editor-first: you drive, the agent assists | Agent-first: you delegate, then review |
+| Where it runs | Desktop IDE with the Agents Window, plus the grok terminal UI | Terminal, VS Code or Cursor extension, desktop and web apps |
+| Tab completions | Yes | No |
+| Models | Grok and Composer, plus third-party models on Premium and above | Claude models only |
+| Lowest paid plan | Plus, $8/month (Grok and Composer only) | Pro, $20/month (includes Claude Code) |
+| Best for | Hands-on editing, UI work, switching models | Delegated multi-file tasks, terminal and CI work |
+
+</div>
+
+Prices checked on December 24, 2026. Third-party models in Grok Build are billed separately on Premium and above.
 
 <span id="cursor-vs-claude-code-key-differences-and-strengths" className="block scroll-mt-24" />
 
@@ -87,6 +116,10 @@ That gap isn't as wide as "IDE vs terminal" makes it sound. Both tools plan work
 | Model selection | First-party Grok/Composer models plus third-party providers | Claude models only |
 
 </div>
+
+### Code Review and Cloud Agents
+
+Both tools handle pull request review. Grok Build includes Bugbot for PR checks starting on Premium. On Claude Code, you can run `/code-review` (or its `/review` alias) inside a local session on any plan. Automatic GitHub PR reviews through managed Code Review require Team or Enterprise, and you can also wire Claude Code into GitHub Actions. When you want work running in the background, Grok Build adds Cloud Agents on Premium and above, while Claude Code runs sessions on the web.
 
 <span id="why-claude-in-cursor-is-not-the-same-as-claude-code" className="block scroll-mt-24" />
 
@@ -123,9 +156,9 @@ Claude Code runs Claude models only. That's a narrower menu, and it's enough whe
 
 </div>
 
-New Cursor subscribers sign up through The X Subscription, launched on October 12, 2026. Its weekly pool covers Grok models and Composer 2.5 across the Grok apps and Cursor Agent. A long Grok chat draws down the same allowance as your coding session. Third-party models like Claude aren't in that pool at all. Premium and above charge them at API list price from prepaid credit. Subscribers still on legacy $20 Pro or legacy Teams seats keep their older two-pool monthly billing unless they opt to switch.
+New Cursor subscribers join through The X Subscription (launched October 12, 2026). One weekly pool covers Grok models and Composer 2.5 across the Grok apps and Cursor Agent, while third-party models draw from prepaid credit at API list price on Premium and above. Existing customers on legacy $20 Pro or legacy Teams seats keep their older two-pool monthly billing unless they choose to switch.
 
-Claude's billing stays simpler. One allowance covers Claude chat and Claude Code with zero third-party surcharge. Max adds $100 in monthly Claude API credits, Ultra adds $200, and Team includes up to $500 in pooled monthly credits. Current tier limits are documented in the [Grok Build pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing) and on the [Claude pricing page](https://claude.com/pricing).
+Claude keeps billing simpler: one shared allowance covers both Claude chat and Claude Code with no third-party surcharge. Full tier limits live in the [Grok Build pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing) and on the [Claude pricing page](https://claude.com/pricing).
 
 ## When Should You Choose Cursor (Grok Build)?
 
@@ -169,11 +202,13 @@ In an unfamiliar repo, switch the Claude Code extension from its default auto mo
 
 You don't get Cursor Tab completions here, and you can't swap in non-Claude models. Teams that want multi-provider switching in a terminal have a closer match in [OpenCode vs Claude Code](/blog/opencode-vs-claude-code). If you're weighing Anthropic's CLI against OpenAI's instead, our [Claude Code vs Codex comparison](/blog/claude-code-vs-codex) breaks down models, permissions, and five-hour limits.
 
+When part of your work is reports and files rather than code, [Claude Cowork vs Claude Code](/blog/claude-cowork-vs-claude-code) shows which tool fits.
+
 <span id="cursor-cli-vs-claude-code" className="block scroll-mt-24" />
 
 ## Cursor CLI vs Claude Code (Grok Build TUI)
 
-Cursor has a terminal agent too. The unified [Grok Build Terminal UI](https://docs.grok.com/build/overview) runs as `grok` interactively or as `grok -p "Your prompt"` for scripts and CI, matching Claude Code's interactive and noninteractive modes. Teams relying on older setups can still roll back to the legacy Cursor CLI separately.
+Cursor has a terminal agent too. The unified [Grok Build Terminal UI](https://docs.grok.com/build/overview) runs as `grok` interactively or as `grok -p "Your prompt"` for scripts and CI, matching Claude Code's interactive and noninteractive modes. Command-line and API automations that call the `agent` command keep working.
 
 It's real work to swap a CLI wired into CI. A PR review job depends on stdout parsing and CI credentials. You'll also need to recheck permission failure paths before trusting automated comments again.
 
@@ -253,7 +288,7 @@ Visual diff reviews are easier inside the extension. Shell-heavy debugging feels
 
 Keeping one `AGENTS.md` at your repo root stops your tools from drifting apart. Cursor loads `AGENTS.md` automatically. Claude Code reads it by default from `v2.1.277+`, or `v2.1.281+` on Bedrock and no-telemetry builds. There's one catch: fallback only triggers when no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` sits in that folder or above it.
 
-Watch that `CLAUDE.local.md` rule. Even one uncommitted personal `CLAUDE.local.md` blocks default `AGENTS.md` fallback. If your repo keeps both files, run `/config` in Claude Code and set **Project instructions** to `claude-md-and-agents-md`. On `v2.1.285+`, you can store the same setting in `~/.claude/settings.json` under `cc-plugin-agents-md@builtin`. Keep the `@AGENTS.md` import for older builds. Run `/memory` or `/context all` to check which instruction files loaded, and consult Claude Code's [memory documentation](https://code.claude.com/docs/en/memory) for full setup details. To convert existing `.cursorrules`, `.cursor/rules/*.mdc`, and `CLAUDE.md` files into a validated 3-file `@AGENTS.md` single-source bundle offline, use our [agent rules converter](/tools/agent-rules-converter).
+Watch that `CLAUDE.local.md` rule. Even one uncommitted personal `CLAUDE.local.md` blocks default `AGENTS.md` fallback. If your repo keeps both files, run `/config` in Claude Code and set **Project instructions** to `claude-md-and-agents-md`. On `v2.1.285+`, you can store the same setting in `~/.claude/settings.json` under `cc-plugin-agents-md@builtin`. Keep the `@AGENTS.md` import for older builds. Run `/memory` or `/context all` to check which instruction files loaded, and consult Claude Code's [memory documentation](https://code.claude.com/docs/en/memory) for full setup details. To convert existing `.cursorrules`, `.cursor/rules/*.mdc`, and `CLAUDE.md` files into a validated 3-file `@AGENTS.md` single-source bundle offline, use our [agent rules converter](/tools/agent-rules-converter). For ready-to-adapt stability rules to put inside `AGENTS.md`, see [how we cut vibe coding technical debt](/blog/vibe-coding-technical-debt).
 
 <span id="give-each-tool-a-defined-task" className="block scroll-mt-24" />
 
@@ -296,7 +331,7 @@ Each bot stays on its owner's online computer and keeps its own repo permissions
 
 Pick the surface where you spend your day. Cursor, now Grok Build, is the move for Tab completions and multi-model switching inside one IDE. Budget $30 Premium plus API credit if Claude needs to run in Cursor Agent.
 
-Stick with Claude Code when you're staying in VS Code or a terminal on Claude models, keeping one subscription with auto memory and hooks built in. Pairing both only works when every handoff carries the diff and the risk you want checked.
+Stick with Claude Code when you're staying in VS Code or a terminal on Claude models, keeping one subscription with auto memory and hooks built in. Pairing both only works when every handoff carries the diff and the risk you want checked. If you're evaluating Grok Build against a wider field beyond Claude Code, see our [6 best Grok Build alternatives](/blog/grok-build-alternatives).
 
 ## Cursor vs Claude Code FAQ
 
@@ -306,7 +341,7 @@ Claude Code replaces Cursor for multi-file agent work, not for editor features l
 
 ### Is Cursor now Grok Build?
 
-Yes, Cursor became the Grok Build desktop app on November 30. The classic IDE, your agent sessions, and third-party models keep working next to a rewritten non-VS-Code Agents Window built for parallel agents and multiplayer Projects. Terminal work moved to the unified grok TUI, with legacy cursor-agent still switchable. Workspace mentions in Slack, GitHub, Linear, and Jira switched from @Cursor to @Build, and command-line and API automations calling the agent command keep working.
+Yes, Cursor became the Grok Build desktop app on November 30. The classic IDE, your agent sessions, and third-party models keep working next to a rewritten non-VS-Code Agents Window built for parallel agents and multiplayer Projects. Terminal work moved to the unified grok TUI. Workspace mentions in Slack, GitHub, Linear, and Jira switched from @Cursor to @Build, and command-line and API automations calling the agent command keep working.
 
 ### Is Cursor still worth paying for if you already have Claude Code?
 
@@ -315,3 +350,11 @@ Cursor is still worth pairing with Claude Code when you want Tab autocomplete or
 ### Does Cursor or Claude Code write better code?
 
 Neither tool holds a built-in code quality lead when both run the same frontier Claude model. In the same-model benchmarks above, both passed 186 of 186 checks on Sonnet 5.5 and fixed 20 of 27 bugs on Opus 4.7. Switching Cursor to Composer 2.5 or Auto dropped the score to 181, and each tool missed different edge cases, so verify the checks that matter either way.
+
+### Is Cursor or Claude Code better?
+
+Neither wins for every developer. Cursor (now Grok Build) fits best when you edit code by hand and want Tab completions, inline diffs, and extra model providers on Premium and above. Claude Code fits best when you prefer delegating multi-file tasks, reviewing finished diffs, and sticking solely to Claude models. If your week mixes both styles, you can run them together starting at $28/month with Cursor Plus and Claude Pro.
+
+### Can I use Claude Code inside Cursor?
+
+Yes. Anthropic's Claude Code extension runs inside Cursor, and you can also run the Claude Code CLI in Cursor's integrated terminal. Both bill your Claude plan, while picking a Claude model from Cursor's own model menu bills your Cursor account.
