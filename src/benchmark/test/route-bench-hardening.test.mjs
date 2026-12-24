@@ -17,7 +17,7 @@ import { buildRouteBenchAccounts } from '../src/route-bench/auth.mjs'
 import { buildRouteBenchSeedChunks } from '../src/route-bench/seeder.mjs'
 import { buildScaleTopology } from '../src/route-bench/topology.mjs'
 import { parseServerTimingHeader } from '../src/route-bench/server-timing.mjs'
-import { prepareRouteSwitchTarget } from '../src/route-bench/route-targets.mjs'
+import { prepareRouteSwitchTarget, waitConversationInteractive } from '../src/route-bench/route-targets.mjs'
 import { seedRichPreviewMessagesViaApi } from '../src/telemetry/rich-preview-seed.mjs'
 
 test('evaluateVisualCommitReady enforces pathChanged, revealed/read-position-ready, non-busy, no skeleton, and visible rows', () => {
@@ -33,6 +33,7 @@ test('evaluateVisualCommitReady enforces pathChanged, revealed/read-position-rea
   const buildConversationSurface = ({
     ariaBusy = 'false',
     hasSkeleton = false,
+    hasMessageMediaSkeleton = false,
     phase = 'revealed',
     readReady = 'true',
     rowVisible = true,
@@ -51,6 +52,12 @@ test('evaluateVisualCommitReady enforces pathChanged, revealed/read-position-rea
     )
     const children = [scroller]
     if (hasSkeleton) children.push({ matches: ['[data-slot="skeleton"], [data-message-list-skeleton]'] })
+    if (hasMessageMediaSkeleton) {
+      children.push({
+        matches: ['[data-slot="skeleton"], [data-message-list-skeleton]'],
+        closest: (sel) => (sel === '[data-msg-id]' ? row : null),
+      })
+    }
     return makeEl({ attrs: { 'data-channel-id': 'ch-target', 'aria-busy': ariaBusy }, children })
   }
 
@@ -67,8 +74,12 @@ test('evaluateVisualCommitReady enforces pathChanged, revealed/read-position-rea
 
   // Case 1: Path has NOT changed -> FALSE even with ready surface
   assert.equal(runCheck(buildConversationSurface(), '/c/channels/srv/ch-anchor'), false)
-  // Case 2: Skeleton present -> FALSE
+  // Case 2: List-level skeleton present -> FALSE
   assert.equal(runCheck(buildConversationSurface({ hasSkeleton: true })), false)
+  // Case 2b: In-message lazy-image skeleton inside [data-msg-id] -> TRUE (does not block readiness)
+  assert.equal(runCheck(buildConversationSurface({ hasMessageMediaSkeleton: true })), true)
+  // Case 2c: Both list-level skeleton and in-message skeleton -> FALSE
+  assert.equal(runCheck(buildConversationSurface({ hasSkeleton: true, hasMessageMediaSkeleton: true })), false)
   // Case 3: aria-busy="true" -> FALSE
   assert.equal(runCheck(buildConversationSurface({ ariaBusy: 'true' })), false)
   // Case 4: Initial position phase still positioning (opacity-0 / pre-reveal) -> FALSE
@@ -79,6 +90,57 @@ test('evaluateVisualCommitReady enforces pathChanged, revealed/read-position-rea
   assert.equal(runCheck(buildConversationSurface({ rowVisible: false })), false)
   // Case 7: Path changed + revealed + read-ready + non-busy + no skeleton + visible row -> TRUE
   assert.equal(runCheck(buildConversationSurface()), true)
+})
+
+test('waitConversationInteractive ignores lazy-image skeletons inside [data-msg-id] while blocking list-level skeletons', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html><html><body>
+      <div id="app">
+        <div data-slot="community-conversation-surface" data-channel-id="ch-rich" aria-busy="false">
+          <div data-testid="community-message-scroller" style="height: 240px; overflow-y: auto">
+            <div data-slot="skeleton" id="list-skeleton">loading list...</div>
+            <div data-message-list-content data-initial-position-phase="revealed" data-read-position-ready="true">
+              <div data-msg-id="m-overscan" style="height: 40px">
+                <div data-slot="skeleton" id="msg-image-skeleton">pending lazy image</div>
+              </div>
+              <div data-msg-id="m-visible" style="height: 40px">visible tail message</div>
+            </div>
+          </div>
+          <div data-testid="community-composer-input"><div contenteditable="true"></div></div>
+        </div>
+      </div>
+    </body></html>`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  let browser = null
+  try {
+    const executablePath = await resolveChromiumExecutablePath()
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) })
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    await page.goto(`http://127.0.0.1:${port}/c/channels/srv/ch-rich`)
+
+    // List-level skeleton outside [data-msg-id] must keep readiness blocked.
+    await assert.rejects(
+      waitConversationInteractive(page, { channelId: 'ch-rich', pathFragment: '/ch-rich', timeoutMs: 250 }),
+    )
+
+    // Removing the list-level skeleton while leaving the [data-msg-id] lazy-image skeleton must resolve cleanly.
+    await page.evaluate(() => document.getElementById('list-skeleton')?.remove())
+    const paintTs = await waitConversationInteractive(page, {
+      channelId: 'ch-rich',
+      pathFragment: '/ch-rich',
+      timeoutMs: 2000,
+    })
+    assert.equal(typeof paintTs, 'number')
+    assert.ok(await page.locator('#msg-image-skeleton').count() === 1)
+  } finally {
+    if (browser) await browser.close().catch(() => {})
+    server.closeAllConnections?.()
+    await new Promise(resolve => server.close(resolve))
+  }
 })
 
 test('installRouteBenchObserver does not stamp firstPaintTs on skeleton or positioning phase until revealed content commits', async () => {
