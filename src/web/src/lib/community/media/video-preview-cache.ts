@@ -3,6 +3,7 @@ import { promisifyRequest } from "idb-keyval"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { cacheTransaction } from "@/lib/query-cache-store"
 import { isVideoPreviewCacheKey } from "@/lib/persisted-account-store"
+import { warmScopedPreviewCache } from "./attachment-channel-preview-cache"
 import {
   attachmentChannelIdFromUrl,
   capturePersistedPreviewOwner,
@@ -11,7 +12,6 @@ import {
   pruneIdbPrefixCache,
   readCurrentPreviewOwner,
   samePersistedPreviewOwner,
-  warmScopedPreviewCache,
   type PersistedPreviewOwner,
 } from "./preview-cache-utils"
 export { isVideoPreviewCacheKey }

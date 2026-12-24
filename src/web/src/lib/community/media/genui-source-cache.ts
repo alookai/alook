@@ -1,9 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
 import { isGenUiSourceCacheKey } from "@/lib/persisted-account-store"
+import { createAttachmentChannelPreviewCache } from "./attachment-channel-preview-cache"
 import {
   capturePersistedPreviewOwner,
-  createAttachmentChannelPreviewCache,
   isValidStoredPreviewBase,
   previewRecordSizeBytes,
   type PersistedPreviewOwner,

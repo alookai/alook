@@ -1,8 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { isHtmlPreviewHeightCacheKey } from "@/lib/persisted-account-store"
+import { createAttachmentChannelPreviewCache } from "./attachment-channel-preview-cache"
 import {
   capturePersistedPreviewOwner,
-  createAttachmentChannelPreviewCache,
   isValidStoredPreviewBase,
   previewRecordSizeBytes,
   type PersistedPreviewOwner,
