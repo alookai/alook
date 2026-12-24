@@ -139,14 +139,30 @@ export function isValidAnalyticsSlug(value: string): boolean {
   return SLUG_RE.test(value) && !PURE_NUMERIC_RE.test(value) && !IPV4_LIKE_RE.test(value)
 }
 
+function isAsciiAlnum(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 48 && code <= 57)
+}
+
 export function sanitizeAnalyticsSlug(raw: string | null | undefined, fallback = ""): string {
   if (typeof raw !== "string") return fallback
-  const cleaned = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_.-]+/g, "_")
-    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
-    .slice(0, 48)
+  const lower = raw.trim().toLowerCase()
+  let mapped = ""
+  let inInvalidRun = false
+  for (let i = 0; i < lower.length; i += 1) {
+    const code = lower.charCodeAt(i)
+    if (isAsciiAlnum(code) || code === 95 || code === 46 || code === 45) {
+      mapped += lower[i]!
+      inInvalidRun = false
+    } else if (!inInvalidRun) {
+      mapped += "_"
+      inInvalidRun = true
+    }
+  }
+  let start = 0
+  while (start < mapped.length && !isAsciiAlnum(mapped.charCodeAt(start))) start += 1
+  let end = mapped.length
+  while (end > start && !isAsciiAlnum(mapped.charCodeAt(end - 1))) end -= 1
+  const cleaned = mapped.slice(start, Math.min(end, start + 48))
   return cleaned && isValidAnalyticsSlug(cleaned) ? cleaned : fallback
 }
 
