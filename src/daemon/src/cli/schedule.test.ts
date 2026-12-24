@@ -46,11 +46,11 @@ const sampleEvent: ScheduleEvent = {
 };
 
 describe("schedule CLI & proxy route policy", () => {
-  it("whitelists schedule routes with read/send capabilities and audit ops", () => {
-    expect(resolveProxyCapability("GET", "/api/community/schedule/events")).toBe("read");
-    expect(resolveProxyCapability("POST", "/api/community/schedule/events")).toBe("send");
-    expect(resolveProxyCapability("PATCH", "/api/community/schedule/events/sch_1")).toBe("send");
-    expect(resolveProxyCapability("DELETE", "/api/community/schedule/events/sch_1")).toBe("send");
+  it("whitelists schedule routes with chat:read/schedule:write capabilities and audit ops", () => {
+    expect(resolveProxyCapability("GET", "/api/community/schedule/events")).toBe("chat:read");
+    expect(resolveProxyCapability("POST", "/api/community/schedule/events")).toBe("schedule:write");
+    expect(resolveProxyCapability("PATCH", "/api/community/schedule/events/sch_1")).toBe("schedule:write");
+    expect(resolveProxyCapability("DELETE", "/api/community/schedule/events/sch_1")).toBe("schedule:write");
     expect(resolveProxyAuditOperation("/api/community/schedule/events", "GET")).toBe("scheduleList");
     expect(resolveProxyAuditOperation("/api/community/schedule/events", "POST")).toBe("scheduleCreate");
     expect(resolveProxyAuditOperation("/api/community/schedule/events/sch_1", "GET")).toBe("scheduleGet");
@@ -223,7 +223,7 @@ describe("schedule CLI & proxy route policy", () => {
     const port = (upstream.address() as { port: number }).port;
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}` });
     const proxy = await startCredentialProxy(broker);
-    const reg = broker.mint("bot_1", "launch_1", ["read", "send"], "cmk_real_secret");
+    const reg = broker.mint("bot_1", "launch_1", ["chat:read", "schedule:write"], "cmk_real_secret");
 
     try {
       const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });

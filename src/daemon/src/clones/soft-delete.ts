@@ -60,6 +60,9 @@ function toPersistedRecord(c: LocalCloneRecord, sideThreads: number[]): Persiste
     ...(c.backendId ? { backendId: c.backendId } : {}),
     ...(c.override ? { override: { ...c.override } } : {}),
     ...(sideThreads.length > 0 ? { threads: sideThreads } : {}),
+    ...(c.ownerDmChannelId ? { ownerDmChannelId: c.ownerDmChannelId } : {}),
+    ...(c.ownerDmRef ? { ownerDmRef: c.ownerDmRef } : {}),
+    ...(c.origin ? { origin: c.origin } : {}),
   };
 }
 
@@ -109,6 +112,9 @@ export function hydratePersistedClones(
       ...(p.externalSessionId ? { externalSessionId: p.externalSessionId } : {}),
       ...(p.backendId ? { backendId: p.backendId } : {}),
       ...(p.override ? { override: { ...p.override } } : {}),
+      ...(p.ownerDmChannelId ? { ownerDmChannelId: p.ownerDmChannelId } : {}),
+      ...(p.ownerDmRef ? { ownerDmRef: p.ownerDmRef } : {}),
+      ...(p.origin ? { origin: p.origin } : {}),
     };
     state.usedHandles.add(lower);
     if (p.deletedAt !== undefined) {
@@ -235,6 +241,9 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
     ...(deleted.externalSessionId ? { externalSessionId: deleted.externalSessionId } : {}),
     ...(deleted.backendId ? { backendId: deleted.backendId } : {}),
     ...(deleted.override ? { override: { ...deleted.override } } : {}),
+    ...(deleted.ownerDmChannelId ? { ownerDmChannelId: deleted.ownerDmChannelId } : {}),
+    ...(deleted.ownerDmRef ? { ownerDmRef: deleted.ownerDmRef } : {}),
+    ...(deleted.origin ? { origin: deleted.origin } : {}),
   };
   state.clones.set(lower, restored);
   state.usedHandles.add(lower);

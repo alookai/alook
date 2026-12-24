@@ -24,8 +24,8 @@ describe("CredentialBroker private voucher directory hardening", () => {
     const voucherDir = path.join(root, "vouchers");
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir });
 
-    const reg1 = broker.mint("bot_1", "default", ["read"], "rk_1");
-    const reg2 = broker.mint("bot_1", "default", ["read"], "rk_1");
+    const reg1 = broker.mint("bot_1", "default", ["chat:read"], "rk_1");
+    const reg2 = broker.mint("bot_1", "default", ["chat:read"], "rk_1");
     expect(reg1.voucherFile).not.toBe(reg2.voucherFile);
     expect(path.basename(reg1.voucherFile)).toMatch(/^default-[0-9a-f]{12}\.token$/);
     expect(fs.readFileSync(reg1.voucherFile, "utf8")).toBe(reg1.voucher);
@@ -44,7 +44,7 @@ describe("CredentialBroker private voucher directory hardening", () => {
     fs.symlinkSync(realTarget, symlinkDir, "dir");
 
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: symlinkDir });
-    expect(() => broker.mint("bot_1", "default", ["read"], "rk_1")).toThrow(/refusing non-directory voucher path/i);
+    expect(() => broker.mint("bot_1", "default", ["chat:read"], "rk_1")).toThrow(/refusing non-directory voucher path/i);
   });
 
   it("refuses a group/world-writable voucher directory on POSIX", () => {
@@ -55,7 +55,7 @@ describe("CredentialBroker private voucher directory hardening", () => {
     fs.chmodSync(sharedDir, 0o777);
 
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: sharedDir });
-    expect(() => broker.mint("bot_1", "default", ["read"], "rk_1")).toThrow(/group\/world-writable/i);
+    expect(() => broker.mint("bot_1", "default", ["chat:read"], "rk_1")).toThrow(/group\/world-writable/i);
   });
 
   it("defaults voucherDir outside os.tmpdir()", () => {
@@ -71,8 +71,8 @@ describe("CredentialBroker private voucher directory hardening", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir });
 
     for (const bad of ["", ".", "..", "..."]) {
-      expect(() => broker.mint(bad, "launch_1", ["read"], "rk_1"), `agentId=${bad}`).toThrow(/invalid identifier segment/i);
-      expect(() => broker.mint("bot_1", bad, ["read"], "rk_1"), `launchId=${bad}`).toThrow(/invalid identifier segment/i);
+      expect(() => broker.mint(bad, "launch_1", ["chat:read"], "rk_1"), `agentId=${bad}`).toThrow(/invalid identifier segment/i);
+      expect(() => broker.mint("bot_1", bad, ["chat:read"], "rk_1"), `launchId=${bad}`).toThrow(/invalid identifier segment/i);
       expect(() => broker.mintClone("bot_1", bad, "rk_1"), `cloneHandle=${bad}`).toThrow(/invalid identifier segment/i);
     }
   });

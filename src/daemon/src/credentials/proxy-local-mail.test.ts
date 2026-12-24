@@ -72,9 +72,9 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
   });
 
   it("locks route-policy clone isolation across all mail routes and draft/send auditOperation (P1-4)", () => {
-    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.accounts)?.spec.cloneReadAllowed).toBeUndefined();
-    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.messages)?.spec.cloneReadAllowed).toBeUndefined();
-    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_1"))?.spec.cloneReadAllowed).toBeUndefined();
+    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.accounts)?.requiredCapability).toBe("external:comms");
+    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.messages)?.requiredCapability).toBe("external:comms");
+    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_1"))?.requiredCapability).toBe("external:comms");
     expect(resolveProxyAuditOperation(LOCAL_MAIL_PROXY_ROUTES.drafts, "POST")).toBe("send");
     expect(resolveProxyAuditOperation(LOCAL_MAIL_PROXY_ROUTES.send, "POST")).toBe("send");
   });
@@ -127,7 +127,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
 
     // Fail-closed check when piiProxy is omitted (P0-2)
     const noPiiBroker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(tmpDir, "vouchers-nopii") });
-    const noPiiReg = noPiiBroker.mint("bot_1", "launch_nopii", ["read", "send"], "runner_key_1");
+    const noPiiReg = noPiiBroker.mint("bot_1", "launch_nopii", ["chat:read", "external:comms"], "runner_key_1");
     const noPiiProxy = await startCredentialProxy(noPiiBroker, { localServices: { imConnectorManager: manager } });
     try {
       const failClosed = await fetch(`${noPiiProxy.url}${LOCAL_MAIL_PROXY_ROUTES.drafts}`, {
@@ -166,8 +166,8 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
     const approvalCards: SendOwnerApprovalCardInput[] = [];
     const auditEvents: Array<{ method: string; pathname: string; operation: string | null }> = [];
     const broker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(tmpDir, "vouchers") });
-    const reg = broker.mint("bot_1", "launch_1", ["read", "send"], "runner_key_1");
-    const cloneReg = broker.mintClone("bot_1", "clone_1", "runner_key_1", ["read"]);
+    const reg = broker.mint("bot_1", "launch_1", ["chat:read", "external:comms"], "runner_key_1");
+    const cloneReg = broker.mintClone("bot_1", "clone_1", "runner_key_1", ["chat:read"]);
     const proxy = await startCredentialProxy(broker, {
       localServices: { imConnectorManager: manager, pii: piiProxy, selfUploads },
       emailRateLimit: { maxRequests: 10, windowMs: 60_000 },
@@ -188,12 +188,12 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       });
 
     try {
-      // Read-only clone receives 403 clone_read_only on /__alook/local/mail/accounts (P1-4)
+      // Local clone receives 403 capability_denied on /__alook/local/mail/accounts (P1-4)
       const cloneRes = await fetch(`${proxy.url}${LOCAL_MAIL_PROXY_ROUTES.accounts}`, {
         headers: { authorization: `Bearer ${cloneReg.voucher}` },
       });
       expect(cloneRes.status).toBe(403);
-      expect(await cloneRes.json()).toMatchObject({ code: "clone_read_only" });
+      expect(await cloneRes.json()).toMatchObject({ code: "capability_denied" });
 
       // Stale accessPolicy="anyone" does NOT leak unallowlisted messages when readScope="allowed_senders" (P1-2)
       imapMessages.set(3, {
@@ -509,7 +509,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
 
         // 5) Unreachable upstream approval card delivery (network catch + rollback -> 502) and unexpected IMAP error (502)
         const deadBroker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(tmpDir, "vouchers-dead") });
-        const deadReg = deadBroker.mint("bot_1", "launch_dead", ["read", "send"], "runner_key_1");
+        const deadReg = deadBroker.mint("bot_1", "launch_dead", ["chat:read", "external:comms"], "runner_key_1");
         const deadCardProxy = await startCredentialProxy(deadBroker, {
           localServices: {
             pii: piiProxy,
@@ -589,7 +589,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       disableEmailBackgroundLoop: true,
     });
     const broker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(realDir, "vouchers") });
-    const reg = broker.mint("bot_real", "launch-real", ["send", "read", "attach"], "crk_real_1");
+    const reg = broker.mint("bot_real", "launch-real", ["chat:write", "chat:read", "external:comms"], "crk_real_1");
     const proxy = await startCredentialProxy(broker, {
       localServices: { pii: piiStore, imConnectorManager: manager, selfUploads },
       emailRateLimit: { maxRequests: 30, windowMs: 60_000 },

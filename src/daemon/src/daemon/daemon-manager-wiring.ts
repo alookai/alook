@@ -345,6 +345,7 @@ export function createDaemonRouter(args: {
   machineService: import("./local-machine-service.js").LocalMachineService;
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
+  localClones?: LocalCloneRuntime;
   ensureAgentWorkdir?: (agentId: string) => void;
   ensureRuntimeHealthy?: (runtimeId: string) => Promise<boolean>;
   e2eePubKey?: string;
@@ -375,6 +376,23 @@ export function createDaemonRouter(args: {
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
+    ...(args.localClones
+      ? {
+          routeWakeToClone: async (cmd) => {
+            const channelId = cmd.unreadNotice.channelId;
+            if (!channelId) return false;
+            if (!args.localClones!.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId)) {
+              return false;
+            }
+            await args.botSync.ensureBotEnrolled(cmd.agentId);
+            args.ensureAgentWorkdir?.(cmd.agentId);
+            return args.localClones!.wakeCloneForOwnerDm(cmd.agentId, channelId, {
+              channel: cmd.unreadNotice.channel,
+              latestSeq: cmd.unreadNotice.latestSeq,
+            });
+          },
+        }
+      : {}),
     onBeforeAgent: async (agentId) => {
       await args.botSync.ensureBotEnrolled(agentId);
       args.ensureAgentWorkdir?.(agentId);

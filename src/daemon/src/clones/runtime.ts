@@ -10,7 +10,14 @@ import {
   selectActiveCloneBackendId,
   selectActiveCloneModel,
 } from "./clone-snapshots.js";
-import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
+import type { CloneOrigin, CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
+import {
+  attachCloneSidechatInHost,
+  bindCloneOwnerDmInHost,
+  type PendingCloudWakeNotice,
+  type SidechatAttachInput,
+  type SidechatAttachResult,
+} from "./sidechat.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
@@ -32,6 +39,7 @@ import {
   armCloneGcTimer,
   expireInactiveAgentClones,
   launchCloneSession,
+  removeCloneInHost,
   teardownCloneEntry,
   type CloneLifecycleHost,
   type InFlightCloneStart,
@@ -75,6 +83,8 @@ export {
   type CloneTokenUsageEvent,
   type CloneMachineRuntimeReader,
   type CreateCloneOptions,
+  type SidechatAttachInput,
+  type SidechatAttachResult,
 };
 
 export interface ActiveCloneInfo {
@@ -84,6 +94,9 @@ export interface ActiveCloneInfo {
   backend: string | null;
   model: string | null;
   createdAt: string;
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+  origin?: CloneOrigin;
 }
 
 export interface OpenCloneSessionInput {
@@ -160,6 +173,7 @@ export class LocalCloneRuntime {
   private readonly gcTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private softDeleteGcTimer: ReturnType<typeof setInterval> | null = null;
   private readonly clearEpochs = new Map<string, number>();
+  private readonly pendingCloudWakes = new Map<string, PendingCloudWakeNotice>();
   private readonly mainWakeInFlight = new Set<string>();
   private readonly mainWakeDirty = new Map<string, string>();
   private readonly sendRetryBaseMs: number;
@@ -218,6 +232,17 @@ export class LocalCloneRuntime {
         this.terminateCloneWithNotice(agentId, handle, reasonText),
       postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
+      takePendingCloudWake: (agentId, handle) => {
+        const k = entryKey(agentId, handle);
+        const notice = this.pendingCloudWakes.get(k) ?? null;
+        if (notice) this.pendingCloudWakes.delete(k);
+        return notice;
+      },
+      restorePendingCloudWake: (agentId, handle, notice) => {
+        const k = entryKey(agentId, handle);
+        const existing = this.pendingCloudWakes.get(k);
+        if (!existing || notice.latestSeq >= existing.latestSeq) this.pendingCloudWakes.set(k, notice);
+      },
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
@@ -252,6 +277,9 @@ export class LocalCloneRuntime {
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       wakeClone: (agentId, cloneHandle) => this.wakeClone(agentId, cloneHandle),
       hardDeleteClone: (agentId, handleRaw) => this.hardDeleteClone(agentId, handleRaw),
+      purgeExpiredDeletedClones: (now, agentId) => this.purgeExpiredDeletedClones(now, agentId),
+      cleanupPurgedAgentClones: (agentId, handles, hasRemaining) =>
+        this.cleanupPurgedAgentClones(agentId, handles, hasRemaining),
     };
     if ((opts.softDeleteGcIntervalMs ?? 0) > 0) this.startSoftDeleteGcTimer(opts.softDeleteGcIntervalMs);
   }
@@ -338,6 +366,65 @@ export class LocalCloneRuntime {
       this.store.listClones(agentId),
       (handle) => this.entries.get(entryKey(agentId, handle)),
     );
+  }
+
+  resolveCloneByOwnerDmChannelId(agentId: string, channelId: string): LocalCloneRecord | null {
+    return this.store.resolveCloneByOwnerDmChannelId(agentId, channelId);
+  }
+
+  resolveCloneById(agentId: string, cloneId: string): LocalCloneRecord | null {
+    return this.store.resolveCloneById(agentId, cloneId);
+  }
+
+  bindOwnerDm(
+    agentId: string,
+    handle: string,
+    binding: { channelId: string; channelRef: string },
+  ): LocalCloneRecord | null {
+    return bindCloneOwnerDmInHost(
+      { store: this.store, broker: this.opts.broker, onClonesChanged: this.opts.onClonesChanged },
+      agentId,
+      handle,
+      binding,
+    );
+  }
+
+  attachSidechat(input: SidechatAttachInput): Promise<SidechatAttachResult> {
+    return attachCloneSidechatInHost(
+      {
+        store: this.store,
+        broker: this.opts.broker,
+        isClosing: () => this.closing,
+        resolveMainHandle: (agentId) => this.opts.resolveMainAgent(agentId)?.handle ?? null,
+        purgeAndExpire: (agentId) => {
+          this.purgeExpiredDeletedClones(Date.now(), agentId);
+          this.expireInactiveClones(agentId);
+        },
+        armGcTimer: (agentId, handle) => this.armGcTimer(agentId, handle),
+        onClonesChanged: this.opts.onClonesChanged,
+        postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
+          this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
+      },
+      input,
+    );
+  }
+
+  wakeCloneForOwnerDm(
+    agentId: string,
+    channelId: string,
+    notice: { channel: string; latestSeq: number },
+  ): boolean {
+    if (this.closing) return false;
+    const clone = this.store.resolveCloneByOwnerDmChannelId(agentId, channelId);
+    if (!clone) return false;
+    const k = entryKey(agentId, clone.handle);
+    const prev = this.pendingCloudWakes.get(k);
+    if (!prev || notice.latestSeq >= prev.latestSeq) {
+      this.pendingCloudWakes.set(k, { channelId, channel: notice.channel, latestSeq: notice.latestSeq });
+    }
+    this.store.touchCloneActivity(agentId, clone.handle);
+    this.wakeClone(agentId, clone.handle);
+    return true;
   }
 
   activeBackendId(agentId: string): BuiltinBackendId | null {
@@ -482,7 +569,7 @@ export class LocalCloneRuntime {
     const override = validateCloneOverride(options, main.backendId, this.opts.machineService);
     this.purgeExpiredDeletedClones(Date.now(), agentId);
     this.expireInactiveClones(agentId);
-    const record = this.store.createClone(agentId, main.handle, purpose, override);
+    const record = this.store.createClone(agentId, main.handle, purpose, override, { origin: "bot" });
     await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
     this.opts.onClonesChanged?.(agentId);
     return {
@@ -508,6 +595,9 @@ export class LocalCloneRuntime {
         status: entry && !entry.stopping && entry.busy ? "working" : "idle",
         ...this.describeCloneRuntime(record, main, entry),
         createdAt: record.createdAt,
+        ...(record.ownerDmChannelId ? { ownerDmChannelId: record.ownerDmChannelId } : {}),
+        ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
+        ...(record.origin ? { origin: record.origin } : {}),
       };
     });
   }
@@ -518,74 +608,8 @@ export class LocalCloneRuntime {
     mode: "soft_delete" | "hard_delete",
   ): Promise<{ handle: string; deletedAtMs: number }> {
     const clean = normalizeHandle(handleRaw);
-    if (!clean) throw new LocalClonesError(400, "invalid_handle", "clone handle is required");
-    const now = Date.now();
-    const isSoft = mode === "soft_delete";
-    if (isSoft) this.purgeExpiredDeletedClones(now, agentId);
-    const key = entryKey(agentId, clean);
-    this.clearGcTimer(key);
-    const releaseHandle = this.store.reserveHandle(agentId, clean);
-    try {
-      // Synchronously claim removal in the store BEFORE any `await` so concurrent
-      // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
-      const existing = isSoft
-        ? this.store.softDeleteClone(agentId, clean, now, (evicted) => this.cleanupPurgedAgentClones(agentId, evicted, true))
-        : this.store.deleteClone(agentId, clean);
-      this.clearGcTimer(key);
-      const inFlight = this.inFlightStarts.get(key);
-      const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
-      if (inFlight) {
-        inFlight.cancelled = true;
-        inFlight.rewakeAfterCancel = false;
-      }
-      const entry = this.entries.get(key);
-      const wasReportedWorking = Boolean(entry?.workingReported);
-      const stop = (e: ActiveCloneEntry) => (isSoft ? this.softStopEntry(e) : this.stopEntry(e));
-      const entryStop = entry ? stop(entry) : null;
-      const pendingHibernation = this.inFlightHibernations.get(key);
-
-      if (!existing && !entry && !cancelledInFlight) {
-        if (isSoft && this.store.getDeletedClone(agentId, clean)) {
-          throw new LocalClonesError(
-            404,
-            "clone_not_found",
-            `local clone ${clean} is already soft-deleted (use \`alook clone recover\` to restore)`,
-          );
-        }
-        throw new LocalClonesError(404, "clone_not_found", `local clone ${clean} not found`);
-      }
-
-      if (inFlight) await inFlight.done.catch(() => {});
-      if (entryStop) await entryStop.catch(() => {});
-      const hibernationToAwait = pendingHibernation ?? this.inFlightHibernations.get(key);
-      if (hibernationToAwait) await hibernationToAwait.catch(() => {});
-      const resolvedHandle = existing?.handle ?? entry?.handle ?? clean;
-      const lateEntry = this.entries.get(key);
-      if (lateEntry && !this.store.getClone(agentId, resolvedHandle)) {
-        await stop(lateEntry).catch(() => {});
-      }
-      const stillPersisted = isSoft
-        ? Boolean(this.store.getClone(agentId, resolvedHandle))
-        : this.store.hasAnyPersistedClone(agentId, resolvedHandle);
-      if (!stillPersisted && !this.entries.has(key) && !this.inFlightStarts.has(key)) {
-        this.opts.broker.revokeClone(agentId, resolvedHandle);
-        if (resolvedHandle.toLowerCase() !== clean.toLowerCase()) {
-          this.opts.broker.revokeClone(agentId, clean);
-        }
-        if (!isSoft) {
-          cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
-          if (this.store.listPreservedCloneHandles(agentId).length === 0) {
-            try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
-          }
-        }
-      }
-      if (!wasReportedWorking) {
-        this.opts.onClonesChanged?.(agentId);
-      }
-      return { handle: resolvedHandle, deletedAtMs: existing?.deletedAt ?? now };
-    } finally {
-      releaseHandle();
-    }
+    if (clean) this.pendingCloudWakes.delete(entryKey(agentId, clean));
+    return removeCloneInHost(this.lifecycleHost, agentId, handleRaw, mode);
   }
 
   async deleteClone(agentId: string, handleRaw: string): Promise<{ deleted: true; handle: string; softDeleted: true; expiresAt: string }> {
@@ -797,6 +821,10 @@ export class LocalCloneRuntime {
     return this.store.hasUnreadForMain(agentId, main.handle);
   }
 
+  hasUnreadForClone(agentId: string, cloneHandle: string): boolean {
+    return this.store.hasUnreadForClone(agentId, cloneHandle);
+  }
+
   pullInbox(
     agentId: string,
     sender: { isMain: boolean; cloneHandle?: string },
@@ -895,10 +923,6 @@ export class LocalCloneRuntime {
 
   private stopEntry(entry: ActiveCloneEntry): Promise<void> {
     return teardownCloneEntry(this.lifecycleHost, entry, { mode: "hard_delete" });
-  }
-
-  private softStopEntry(entry: ActiveCloneEntry): Promise<void> {
-    return teardownCloneEntry(this.lifecycleHost, entry, { mode: "soft_delete" });
   }
 
   private hibernateEntry(entry: ActiveCloneEntry): Promise<void> {

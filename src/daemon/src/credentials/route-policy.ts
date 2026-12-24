@@ -1,4 +1,5 @@
 import { isEmailReplyRef } from "@alook/shared/email-trigger-contract";
+import type { BotCapability, ScopeTargetKind } from "./bot-policy.js";
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
@@ -77,15 +78,18 @@ export interface ProxyRouteSpec {
    * When set, raw request URL must match exactly (rejects query strings).
    * `mismatchStatus` controls whether a query-string mismatch returns 404 or 405.
    */
-  exactUrl?: { path: string; allowedQueryKeys?: readonly string[]; queryMismatchStatus: 404 | 405; methodMismatchStatus: 405 };
-  capability?: string | ((method: string) => string | undefined);
+  exactUrl?: {
+    path: string;
+    allowedQueryKeys?: readonly string[];
+    queryMismatchStatus: 404 | 405;
+    methodMismatchStatus: 405;
+  };
+  requiredCapability?: BotCapability | ((method: string) => BotCapability | undefined);
+  /** Defaults to `"none"` when omitted. */
+  scopeTargetKind?: ScopeTargetKind | ((method: string) => ScopeTargetKind);
   auditOperation?: string | null | ((method: string) => string | null);
   propertyAuditQuery?: boolean;
   locality: RouteLocality;
-  /** When true, local clones may invoke `GET` on this route. Default false (fail-closed). */
-  cloneReadAllowed?: true;
-  /** When true (or matching HTTP method), scoped Work Thread vouchers may invoke this route. Default false (fail-closed). */
-  workThreadAllowed?: true | readonly string[];
   requestTransform?: RequestTransform | ((method: string) => RequestTransform | undefined);
   responseTransform?: readonly ResponseTransform[];
   responseObserver?: ResponseObserver;
@@ -94,7 +98,8 @@ export interface ProxyRouteSpec {
 export interface MatchedProxyRoute {
   spec: ProxyRouteSpec;
   params: Record<string, string>;
-  capability: string | undefined;
+  requiredCapability: BotCapability | undefined;
+  scopeTargetKind: ScopeTargetKind;
   auditOperation: string | null;
   requestTransform?: RequestTransform;
   propertyMetadata?: { propertyType: "emoji" | "tag" | "mark" };
@@ -127,7 +132,7 @@ function localMailRoute(
     id,
     methods: [method],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}${suffix}$`),
-    capability: method === "GET" ? "read" : "send",
+    requiredCapability: "external:comms",
     auditOperation: extra?.auditOperation ?? null,
     ...(extra?.params ? { params: extra.params } : {}),
     locality: { kind: "local_only", handler: "mailLocal" },
@@ -141,7 +146,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_MEMORY_COMMIT_PATH)}$`),
     exactUrl: { path: LOCAL_MEMORY_COMMIT_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 },
-    capability: "send",
+    requiredCapability: "memory:write",
     auditOperation: null,
     locality: { kind: "local_only", handler: "memoryCommit" },
   },
@@ -149,7 +154,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "local.pii",
     methods: ["GET", "POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_PII_PATH)}$`),
-    capability: (method) => (method === "GET" ? "read" : "send"),
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "local_only", handler: "piiLocal" },
   },
@@ -158,7 +163,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_COMPUTER_PATH)}$`),
     exactUrl: { path: LOCAL_COMPUTER_PATH, allowedQueryKeys: ["machine"], queryMismatchStatus: 405, methodMismatchStatus: 405 },
-    capability: "read",
+    requiredCapability: "computer:exec",
     auditOperation: null,
     locality: { kind: "local_only", handler: "computerLocal" },
   },
@@ -166,7 +171,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "local.clones.messages",
     methods: ["GET", "POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/messages$`),
-    capability: "read",
+    requiredCapability: (method) => (method === "POST" ? "chat:write" : "chat:read"),
+    scopeTargetKind: (method) => (method === "POST" ? "local_clones_body" : "none"),
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesChat" },
   },
@@ -174,7 +180,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "local.clones.members",
     methods: ["GET"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/members$`),
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesChat" },
   },
@@ -182,16 +188,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "local.clones.list",
     methods: ["GET"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}$`),
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
   {
     id: "local.clones.create",
     methods: ["POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}$`),
-    capability: "send",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
@@ -199,7 +204,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "local.clones.deleted",
     methods: ["GET"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/deleted$`),
-    capability: "read",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
@@ -208,7 +213,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/([^/]+)/recover$`),
     params: (match) => ({ handle: decodeSegment(match[1]!) }),
-    capability: "send",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
@@ -217,7 +222,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["DELETE"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}/([^/]+)$`),
     params: (match) => ({ handle: decodeSegment(match[1]!) }),
-    capability: "send",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
@@ -265,10 +270,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "machines.list",
     methods: ["GET"],
     pattern: /^\/api\/community\/machines$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -276,10 +279,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["GET"],
     pattern: /^\/api\/community\/machines\/([^/]+)$/,
     params: (match) => ({ id: decodeSegment(match[1]!) }),
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -291,10 +292,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["GET"],
     pattern: /^\/api\/community\/machines\/([^/]+)\/models$/,
     params: (match) => ({ id: decodeSegment(match[1]!) }),
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -306,9 +305,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["POST"],
     pattern: /^\/api\/community\/machines\/([^/]+)\/discover-models$/,
     params: (match) => ({ id: decodeSegment(match[1]!) }),
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    workThreadAllowed: true,
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -320,7 +318,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "machines.denied",
     methods: "*",
     pattern: /^\/api\/community\/machines(?:\/|$)/,
-    capability: "read",
     auditOperation: null,
     locality: {
       kind: "denied",
@@ -330,12 +327,12 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     },
   },
 
-  // ── External IM send (`local_first` for `ext_wx_*`, `cloud_only` otherwise)
+  // ── External IM send (`local_first` for `ext_wx_*` / email, `cloud_only` otherwise)
   {
     id: "messages.externalSend",
     methods: ["POST"],
     pattern: /^\/api\/community\/messages\/external-send$/,
-    capability: "send",
+    requiredCapability: "external:comms",
     auditOperation: "send",
     requestTransform: "piiExternalSend",
     locality: {
@@ -354,9 +351,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "channels.messages.seq",
     methods: ["GET"],
     pattern: /^\/api\/community\/channels\/([^/]+)\/messages\/seq\/[^/]+$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: "resolve",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -364,9 +360,9 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["POST"],
     pattern: /^\/api\/community\/channels\/([^/]+)\/messages\/?$/,
     params: (match) => ({ channelId: decodeSegment(match[1]!) }),
-    capability: "send",
+    requiredCapability: "chat:write",
+    scopeTargetKind: "send_body_and_path",
     auditOperation: "send",
-    workThreadAllowed: true,
     requestTransform: "piiSend",
     responseTransform: ["ingestLocalWakes"],
     locality: { kind: "cloud_only" },
@@ -375,9 +371,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "channels.messages.read",
     methods: ["GET"],
     pattern: /^\/api\/community\/channels\/([^/]+)\/messages\/?$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: "read",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -385,10 +380,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["GET", "POST"],
     pattern: /^\/api\/community\/channels\/([^/]+)\/attachments\/([^/]+)\/?$/,
     params: (match) => ({ channelId: decodeSegment(match[1]!), attachmentId: decodeSegment(match[2]!) }),
-    capability: "attach",
+    requiredCapability: "chat:read",
     auditOperation: "attachmentDownload",
-    cloneReadAllowed: true,
-    workThreadAllowed: ["GET"],
     locality: { kind: "cloud_only" },
   },
   {
@@ -396,9 +389,9 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     methods: ["POST"],
     pattern: /^\/api\/community\/channels\/([^/]+)\/attachments\/?$/,
     params: (match) => ({ channelId: decodeSegment(match[1]!) }),
-    capability: "attach",
+    requiredCapability: "chat:write",
+    scopeTargetKind: "upload_target_or_unscoped",
     auditOperation: "attachmentUpload",
-    workThreadAllowed: true,
     requestTransform: "piiAttachmentUpload",
     responseObserver: "selfUploadCache",
     locality: { kind: "cloud_only" },
@@ -407,16 +400,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "channels.members",
     methods: ["GET", "DELETE"],
     pattern: /^\/api\/community\/channels\/[^/]+\/members(?:\/self)?$/,
-    capability: "server",
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "bot:self_admin"),
     auditOperation: (method) => (method === "GET" ? "channelMember" : null),
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "channels.participants.self",
     methods: ["DELETE"],
     pattern: /^\/api\/community\/channels\/[^/]+\/participants\/self$/,
-    capability: "server",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -424,9 +416,9 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "channels.rename",
     methods: ["PATCH"],
     pattern: /^\/api\/community\/channels\/resolve$/,
-    capability: "send",
+    requiredCapability: "chat:write",
+    scopeTargetKind: "query_ref",
     auditOperation: null,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
     requestTransform: "piiJsonStrings",
   },
@@ -435,8 +427,10 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   {
     id: "messages.properties",
     methods: ["GET", "PUT", "DELETE"],
-    pattern: /^\/api\/community\/messages\/[^/]+\/properties$/,
-    capability: (method) => (method === "GET" ? "read" : "send"),
+    pattern: /^\/api\/community\/messages\/([^/]+)\/properties$/,
+    params: (match) => ({ messageId: decodeSegment(match[1]!) }),
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "chat:write"),
+    scopeTargetKind: (method) => (method === "GET" ? "none" : "body_channel_ref"),
     auditOperation: (method) => (
       method === "GET" ? "messagePropertyList"
         : method === "PUT" ? "messagePropertySet"
@@ -446,28 +440,24 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     propertyAuditQuery: true,
     requestTransform: (method) => (method === "PUT" ? "piiJsonStrings" : undefined),
     responseTransform: ["syncChannelFollow"],
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "messages.resolve",
     methods: ["GET"],
     pattern: /^\/api\/community\/messages\/[^/]+$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: "resolve",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
 
-  // ── Users (inbox, marks, profile, avatar) ──────────────────────────────
+  // ── Users (inbox, marks, profile, avatar, notifications) ───────────────
   {
     id: "users.inbox.pull",
     methods: ["POST"],
     pattern: /^\/api\/community\/users\/me\/inbox\/pull$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: "inboxPull",
-    workThreadAllowed: true,
     responseObserver: "inboxPull",
     locality: { kind: "cloud_only" },
   },
@@ -475,9 +465,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "users.inbox.ack",
     methods: ["POST"],
     pattern: /^\/api\/community\/users\/me\/inbox\/ack$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    workThreadAllowed: true,
     responseObserver: "inboxAck",
     locality: { kind: "cloud_only" },
   },
@@ -485,35 +474,32 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "users.inbox.snapshot",
     methods: ["GET", "POST"],
     pattern: /^\/api\/community\/users\/me\/inbox\/snapshot$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: "inboxSnapshot",
-    workThreadAllowed: ["GET"],
     locality: { kind: "cloud_only" },
   },
   {
     id: "users.marks",
     methods: ["GET"],
     pattern: /^\/api\/community\/users\/me\/marks$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: "markList",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "users.profile",
     methods: ["GET", "PATCH"],
     pattern: /^\/api\/community\/users\/me\/profile$/,
-    capability: "profile",
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "bot:self_admin"),
     auditOperation: (method) => (method === "PATCH" ? "profileBioUpdate" : null),
     requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "users.avatar",
     methods: ["POST"],
     pattern: /^\/api\/community\/users\/me\/avatar$/,
-    capability: "profile",
+    requiredCapability: "bot:self_admin",
     auditOperation: "profileAvatarUpdate",
     requestTransform: "piiAttachmentUpload",
     locality: { kind: "cloud_only" },
@@ -522,7 +508,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "users.notifications.list",
     methods: ["GET"],
     pattern: /^\/api\/community\/users\/me\/notifications$/,
-    capability: "read",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -530,7 +516,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "users.notifications.channel",
     methods: ["PUT", "DELETE"],
     pattern: /^\/api\/community\/users\/me\/notifications\/channel\/resolve$/,
-    capability: "profile",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -538,7 +524,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "users.notifications.server",
     methods: ["PUT", "DELETE"],
     pattern: /^\/api\/community\/users\/me\/notifications\/server\/resolve$/,
-    capability: "profile",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -548,34 +534,31 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "servers.channels.all",
     methods: ["GET"],
     pattern: /^\/api\/community\/servers\/channels$/,
-    capability: "server",
+    requiredCapability: "chat:read",
     auditOperation: "listChannels",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "servers.channels.one",
     methods: ["GET"],
     pattern: /^\/api\/community\/servers\/[^/]+\/channels$/,
-    capability: "server",
+    requiredCapability: "chat:read",
     auditOperation: "listChannels",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "servers.members",
     methods: ["GET"],
     pattern: /^\/api\/community\/servers\/[^/]+\/members$/,
-    capability: "server",
+    requiredCapability: "chat:read",
     auditOperation: "listMembers",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "servers.leave",
     methods: ["POST"],
     pattern: /^\/api\/community\/servers\/[^/]+\/leave$/,
-    capability: "server",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -583,16 +566,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "servers.list",
     methods: ["GET", "POST"],
     pattern: /^\/api\/community\/servers$/,
-    capability: "server",
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "bot:self_admin"),
     auditOperation: null,
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "invites.join",
     methods: ["POST"],
     pattern: /^\/api\/community\/invites\/[^/]+\/join$/,
-    capability: "server",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -602,16 +584,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "friends.list",
     methods: ["GET"],
     pattern: /^\/api\/community\/friends\/(accepted|pending)$/,
-    capability: "friend",
+    requiredCapability: "chat:read",
     auditOperation: "listFriends",
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "friends.blocked",
     methods: ["GET"],
     pattern: /^\/api\/community\/friends\/blocked$/,
-    capability: "friend",
+    requiredCapability: "bot:self_admin",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -619,7 +600,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "friends.request",
     methods: ["POST"],
     pattern: /^\/api\/community\/friends\/request$/,
-    capability: "friend",
+    requiredCapability: "bot:self_admin",
     auditOperation: "friendRequest",
     locality: { kind: "cloud_only" },
   },
@@ -627,7 +608,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "friends.remove",
     methods: ["DELETE"],
     pattern: /^\/api\/community\/friends\/[^/]+$/,
-    capability: "friend",
+    requiredCapability: "bot:self_admin",
     auditOperation: "friendRemove",
     locality: { kind: "cloud_only" },
   },
@@ -637,19 +618,16 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "bots.list",
     methods: ["GET"],
     pattern: /^\/api\/community\/bots$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "bots.creationRequests",
     methods: ["POST"],
     pattern: /^\/api\/community\/bots\/creation-requests$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
@@ -657,9 +635,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "servers.setupRequests",
     methods: ["POST"],
     pattern: /^\/api\/community\/servers\/setup-requests$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
@@ -667,7 +644,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "bots.me.webhooks.list",
     methods: ["GET"],
     pattern: /^\/api\/community\/bots\/me\/webhooks$/,
-    capability: "read",
+    requiredCapability: "bot:self_admin",
     auditOperation: "triggerList",
     locality: { kind: "cloud_only" },
   },
@@ -675,7 +652,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "bots.me.webhooks.deliveries",
     methods: ["GET"],
     pattern: /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/deliveries$/,
-    capability: "read",
+    requiredCapability: "bot:self_admin",
     auditOperation: "triggerDeliveries",
     locality: { kind: "cloud_only" },
   },
@@ -683,7 +660,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "bots.me.webhooks.test",
     methods: ["POST"],
     pattern: /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/test$/,
-    capability: "send",
+    requiredCapability: "bot:self_admin",
     auditOperation: "triggerTest",
     locality: { kind: "cloud_only" },
   },
@@ -691,7 +668,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "bots.me.webhooks.imQr",
     methods: ["GET"],
     pattern: /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/im-qr$/,
-    capability: "read",
+    requiredCapability: "bot:self_admin",
     auditOperation: "triggerQrStatus",
     locality: { kind: "cloud_only" },
   },
@@ -699,7 +676,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "bots.triggerRequests",
     methods: ["POST"],
     pattern: /^\/api\/community\/bots\/trigger-requests$/,
-    capability: "send",
+    requiredCapability: "bot:self_admin",
     auditOperation: "triggerRequest",
     requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
@@ -708,9 +685,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "platform.feedback",
     methods: ["POST"],
     pattern: /^\/api\/community\/platform\/feedback$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
@@ -718,17 +694,19 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "schedule.events.collection",
     methods: ["GET", "POST"],
     pattern: /^\/api\/community\/schedule\/events$/,
-    capability: (method) => (method === "GET" ? "read" : "send"),
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "schedule:write"),
+    scopeTargetKind: (method) => (method === "POST" ? "body_source_msg_ref" : "none"),
     auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
     requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "schedule.events.item",
     methods: ["GET", "PATCH", "DELETE"],
-    pattern: /^\/api\/community\/schedule\/events\/[^/]+$/,
-    capability: (method) => (method === "GET" ? "read" : "send"),
+    pattern: /^\/api\/community\/schedule\/events\/([^/]+)$/,
+    params: (match) => ({ eventId: decodeSegment(match[1]!) }),
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "schedule:write"),
+    scopeTargetKind: (method) => (method === "GET" ? "none" : "schedule_item_guard"),
     auditOperation: (method) => (
       method === "GET" ? "scheduleGet"
         : method === "PATCH" ? "scheduleUpdate"
@@ -736,25 +714,22 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : null
     ),
     requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "pages.doc.read",
     methods: ["GET"],
     pattern: /^\/api\/community\/pages\/[^/]+\/doc$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "pages.doc.write",
     methods: ["PUT"],
     pattern: /^\/api\/community\/pages\/[^/]+\/doc$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
     requestTransform: "piiDocWrite",
   },
@@ -762,19 +737,16 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.state.read",
     methods: ["GET"],
     pattern: /^\/api\/community\/pages\/[^/]+\/state$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "pages.state.write",
     methods: ["PUT"],
     pattern: /^\/api\/community\/pages\/[^/]+\/state$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
@@ -782,9 +754,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.cover",
     methods: ["PUT"],
     pattern: /^\/api\/community\/pages\/[^/]+\/cover$/,
-    capability: "attach",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     requestTransform: "piiAttachmentUpload",
     locality: { kind: "cloud_only" },
   },
@@ -792,7 +763,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.assets.upload",
     methods: ["POST"],
     pattern: /^\/api\/community\/pages\/[^/]+\/assets$/,
-    capability: "attach",
+    requiredCapability: "artifact:write",
     auditOperation: null,
     requestTransform: "piiAttachmentUpload",
     locality: { kind: "cloud_only" },
@@ -801,7 +772,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.assets.read",
     methods: ["GET"],
     pattern: /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/,
-    capability: "read",
+    requiredCapability: "chat:read",
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
@@ -809,7 +780,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.operations",
     methods: ["POST"],
     pattern: /^\/api\/community\/pages\/[^/]+\/operations$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
     requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
@@ -818,9 +789,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.update",
     methods: ["PUT"],
     pattern: /^\/api\/community\/pages\/[^/]+$/,
-    capability: "attach",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     requestTransform: "piiPageUpload",
     locality: { kind: "cloud_only" },
   },
@@ -828,20 +798,17 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "pages.delete",
     methods: ["DELETE"],
     pattern: /^\/api\/community\/pages\/[^/]+$/,
-    capability: "send",
+    requiredCapability: "artifact:write",
     auditOperation: null,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
     id: "pages.collection",
     methods: ["GET", "POST"],
     pattern: /^\/api\/community\/pages$/,
-    capability: (method) => (method === "GET" ? "read" : "attach"),
+    requiredCapability: (method) => (method === "GET" ? "chat:read" : "artifact:write"),
     auditOperation: null,
     requestTransform: (method) => (method === "POST" ? "piiPageUpload" : undefined),
-    cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
 
@@ -863,8 +830,17 @@ function stripQuery(pathname: string): string {
   return pathname.split("?")[0] ?? pathname;
 }
 
-function resolveCapabilityField(spec: ProxyRouteSpec, method: string): string | undefined {
-  return typeof spec.capability === "function" ? spec.capability(method) : spec.capability;
+function resolveCapabilityField(spec: ProxyRouteSpec, method: string): BotCapability | undefined {
+  return typeof spec.requiredCapability === "function"
+    ? spec.requiredCapability(method)
+    : spec.requiredCapability;
+}
+
+function resolveScopeTargetKind(spec: ProxyRouteSpec, method: string): ScopeTargetKind {
+  if (spec.scopeTargetKind === undefined) return "none";
+  return typeof spec.scopeTargetKind === "function"
+    ? spec.scopeTargetKind(method)
+    : spec.scopeTargetKind;
 }
 
 function resolveAuditField(spec: ProxyRouteSpec, method: string): string | null {
@@ -901,7 +877,8 @@ export function matchProxyRoute(
         return {
           spec,
           params: {},
-          capability: resolveCapabilityField(spec, method),
+          requiredCapability: resolveCapabilityField(spec, method),
+          scopeTargetKind: resolveScopeTargetKind(spec, method),
           auditOperation: null,
           queryMismatchStatus: spec.exactUrl.queryMismatchStatus,
         };
@@ -910,7 +887,8 @@ export function matchProxyRoute(
         return {
           spec,
           params: {},
-          capability: resolveCapabilityField(spec, method),
+          requiredCapability: resolveCapabilityField(spec, method),
+          scopeTargetKind: resolveScopeTargetKind(spec, method),
           auditOperation: null,
           methodMismatchStatus: spec.exactUrl.methodMismatchStatus,
         };
@@ -926,7 +904,8 @@ export function matchProxyRoute(
     return {
       spec,
       params: spec.params ? spec.params(match) : {},
-      capability: resolveCapabilityField(spec, method),
+      requiredCapability: resolveCapabilityField(spec, method),
+      scopeTargetKind: resolveScopeTargetKind(spec, method),
       auditOperation: resolveAuditField(spec, method),
       ...(requestTransform ? { requestTransform } : {}),
       ...(propertyMetadata ? { propertyMetadata } : {}),
@@ -935,11 +914,11 @@ export function matchProxyRoute(
   return null;
 }
 
-export function resolveProxyCapability(method: string, pathname: string): string | undefined {
+export function resolveProxyCapability(method: string, pathname: string): BotCapability | undefined {
   const matched = matchProxyRoute(method, pathname, pathname);
   if (!matched || matched.methodMismatchStatus || matched.queryMismatchStatus) return undefined;
-  if (matched.spec.locality.kind === "denied" && matched.spec.capability === undefined) return undefined;
-  return matched.capability;
+  if (matched.spec.locality.kind === "denied" && matched.spec.requiredCapability === undefined) return undefined;
+  return matched.requiredCapability;
 }
 
 export function resolveProxyAuditOperation(pathname: string, method?: string): string | null {
@@ -952,8 +931,14 @@ export function resolveProxyRoute(pathname: string, method?: string, requestUrl 
   const matched = matchProxyRoute(method ?? "GET", pathname, requestUrl);
   return {
     matched,
-    capability: matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus ? matched.capability : undefined,
-    auditOperation: matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus ? matched.auditOperation : null,
+    capability:
+      matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus
+        ? matched.requiredCapability
+        : undefined,
+    auditOperation:
+      matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus
+        ? matched.auditOperation
+        : null,
     propertyMetadata: matched?.propertyMetadata,
   };
 }

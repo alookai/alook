@@ -145,7 +145,7 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
 
     // New v2 -> Old v1 returns 426 E2EE_UPGRADE_REQUIRED on RPC
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
-    const reg = broker.mint("bot_1", "l1", ["read", "send"], "crk_1");
+    const reg = broker.mint("bot_1", "l1", ["chat:read", "computer:exec"], "crk_1");
     const checked = broker.check(`Bearer ${reg.voucher}`);
     if (!checked.ok) throw new Error("expected valid voucher");
     const client = createRemoteTunnelClient({
@@ -288,8 +288,8 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
     const controllerB = createLazyComputerDriverController();
     let activeKeyB = kB;
 
-    const reg1 = broker.mint("bot_1", "l1", ["read", "send"], "crk_1");
-    const reg2 = broker.mint("bot_2", "l2", ["read", "send"], "crk_2");
+    const reg1 = broker.mint("bot_1", "l1", ["chat:read", "computer:exec"], "crk_1");
+    const reg2 = broker.mint("bot_2", "l2", ["chat:read", "computer:exec"], "crk_2");
     const c1 = broker.check(`Bearer ${reg1.voucher}`);
     const c2 = broker.check(`Bearer ${reg2.voucher}`);
     if (!c1.ok || !c2.ok) throw new Error("expected valid vouchers");

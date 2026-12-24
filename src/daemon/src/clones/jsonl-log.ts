@@ -552,6 +552,8 @@ export interface PersistedCloneOverride {
   model?: string;
 }
 
+export type PersistedCloneOrigin = "bot" | "owner";
+
 export interface PersistedCloneRecord {
   handle: string;
   purpose: string;
@@ -563,6 +565,9 @@ export interface PersistedCloneRecord {
   backendId?: string;
   override?: PersistedCloneOverride;
   threads?: number[];
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+  origin?: PersistedCloneOrigin;
 }
 
 export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
@@ -623,6 +628,14 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         }
         threads = [...seen].sort((a, b) => a - b);
       }
+      const ownerDmChannelId = typeof rec.ownerDmChannelId === "string" && rec.ownerDmChannelId.trim().length > 0
+        ? rec.ownerDmChannelId.trim()
+        : undefined;
+      const ownerDmRef = typeof rec.ownerDmRef === "string" && rec.ownerDmRef.trim().length > 0
+        ? rec.ownerDmRef.trim().toLowerCase()
+        : undefined;
+      const origin: PersistedCloneOrigin | undefined =
+        rec.origin === "bot" || rec.origin === "owner" ? rec.origin : undefined;
       out.push({
         handle,
         purpose,
@@ -634,6 +647,9 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         ...(backendId ? { backendId } : {}),
         ...(override ? { override } : {}),
         ...(threads !== undefined ? { threads } : {}),
+        ...(ownerDmChannelId ? { ownerDmChannelId } : {}),
+        ...(ownerDmRef ? { ownerDmRef } : {}),
+        ...(origin ? { origin } : {}),
       });
     }
     return out;

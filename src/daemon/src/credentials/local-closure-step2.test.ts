@@ -122,7 +122,7 @@ describe("Step 2.2: Bot-to-Bot credentialProxy localWakes hook", () => {
     });
     cleanups.push(() => proxy.close());
 
-    const reg = broker.mint("bot_sender", "launch_sender", ["send", "read"], REAL_KEY);
+    const reg = broker.mint("bot_sender", "launch_sender", ["chat:write", "chat:read"], REAL_KEY);
     const res = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {
@@ -159,7 +159,7 @@ describe("Step 2.2: Bot-to-Bot credentialProxy localWakes hook", () => {
     const proxy: RunningProxy = await startCredentialProxy(broker);
     cleanups.push(() => proxy.close());
 
-    const reg = broker.mint("bot_sender", "launch_sender", ["send"], REAL_KEY);
+    const reg = broker.mint("bot_sender", "launch_sender", ["chat:write"], REAL_KEY);
     const res = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {

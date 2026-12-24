@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { projectMachineBackends, projectModelOptions, type RuntimeReasoningCatalog } from "@alook/shared";
-import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
+import { CredentialBroker, MAIN_BOT_CAPABILITIES, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
 import { PROXY_ROUTE_TABLE, resolveProxyAuditOperation } from "./route-policy.js";
 import { pipeJsonResponse } from "./json-response-pipeline.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
@@ -60,7 +60,7 @@ describe("Step 1.1: Declarative PROXY_ROUTE_TABLE fail-closed invariants", () =>
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
     const proxy: RunningProxy = await startCredentialProxy(broker);
     cleanups.push(() => proxy.close());
-    const reg = broker.mint("bot-1", "launch-1", ["read", "send", "attach", "server", "friend", "profile"], REAL_KEY);
+    const reg = broker.mint("bot-1", "launch-1", MAIN_BOT_CAPABILITIES, REAL_KEY);
     const headers = { authorization: `Bearer ${reg.voucher}` };
 
     for (const unlistedPath of [
@@ -145,7 +145,7 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       },
     });
     cleanups.push(() => proxy.close());
-    const reg = broker.mint("bot-a", "launch-a", ["send", "read"], REAL_KEY);
+    const reg = broker.mint("bot-a", "launch-a", ["chat:write", "chat:read"], REAL_KEY);
 
     const blockedResponse = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
@@ -298,7 +298,7 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
       },
     });
     cleanups.push(() => proxy.close());
-    const reg = broker.mint("bot-1", "launch-1", ["read"], REAL_KEY);
+    const reg = broker.mint("bot-1", "launch-1", ["chat:read"], REAL_KEY);
     const headers = { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
 
     // 1. GET /machines/:selfId -> byte-identical projectMachineBackends, 0 cloud calls
@@ -453,7 +453,7 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
       },
     });
     cleanups.push(() => noIdProxy.close());
-    const regNoId = broker.mint("bot-1", "l1", ["read"], REAL_KEY);
+    const regNoId = broker.mint("bot-1", "l1", ["chat:read"], REAL_KEY);
     const cloudFallback = await fetch(`${noIdProxy.url}/api/community/machines/mach_any`, {
       headers: { authorization: `Bearer ${regNoId.voucher}` },
     });
@@ -489,7 +489,7 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
       localServices: { machineId: "mach_shared", machine: sharedMachine },
     });
     cleanups.push(() => sharedProxy.close());
-    const regShared = broker.mint("bot-2", "l2", ["read"], REAL_KEY);
+    const regShared = broker.mint("bot-2", "l2", ["chat:read"], REAL_KEY);
 
     const httpReq = fetch(`${sharedProxy.url}/api/community/machines/mach_shared/discover-models?wait=1`, {
       method: "POST",
@@ -579,8 +579,8 @@ describe("Step 1.4: LocalSelfUploadCache + ext_wx_* zero-download + ACL isolatio
     });
     cleanups.push(() => proxy.close());
 
-    const botA = broker.mint("bot-a", "la", ["attach", "send", "read"], REAL_KEY);
-    const botB = broker.mint("bot-b", "lb", ["attach", "send", "read"], REAL_KEY);
+    const botA = broker.mint("bot-a", "la", ["chat:write", "chat:read", "external:comms"], REAL_KEY);
+    const botB = broker.mint("bot-b", "lb", ["chat:write", "chat:read", "external:comms"], REAL_KEY);
 
     // 1. Bot A uploads an attachment via canonical multipart POST
     const form = new FormData();

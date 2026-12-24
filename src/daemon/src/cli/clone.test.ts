@@ -152,6 +152,7 @@ describe("alook clone CLI commands (black-box)", () => {
             createdAt: "2026-12-19T00:00:00.000Z",
           },
         ],
+        total: 1,
       },
     });
 

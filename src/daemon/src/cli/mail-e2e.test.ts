@@ -237,8 +237,8 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
       });
 
       const broker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(tmpDir, "vouchers") });
-      const reg = broker.mint("bot_e2e", "launch_e2e", ["read", "send", "attach"], "runner_key_e2e");
-      const cloneReg = broker.mintClone("bot_e2e", "clone_e2e", "runner_key_e2e", ["read"]);
+      const reg = broker.mint("bot_e2e", "launch_e2e", ["chat:read", "chat:write", "external:comms"], "runner_key_e2e");
+      const cloneReg = broker.mintClone("bot_e2e", "clone_e2e", "runner_key_e2e", ["chat:read"]);
       const proxy = await startCredentialProxy(broker, {
         localServices: { imConnectorManager: manager, pii: piiProxy, selfUploads },
         sendOwnerApprovalCard: async (card) => {

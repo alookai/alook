@@ -130,7 +130,7 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     });
 
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const reg = broker.mint("bot_1", "launch_1", ["chat:write", "external:comms"], "crk_bot_1");
     const proxy = await startCredentialProxy(broker, {
       pii: makePiiProxy("SECRET_TOKEN_42"),
       localServices: {
@@ -181,7 +181,7 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     });
     const localExternalSend = vi.fn();
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const reg = broker.mint("bot_1", "launch_1", ["chat:write", "external:comms"], "crk_bot_1");
     const proxy = await startCredentialProxy(broker, {
       pii: makePiiProxy("UNUSED", true),
       localServices: {
@@ -242,7 +242,7 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
       response: { state: "sent" as const, externalRef: input.externalRef, platform: "wechat", messageId: "wx_ok" },
     }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const reg = broker.mint("bot_1", "launch_1", ["chat:write", "external:comms"], "crk_bot_1");
     // Explicitly NO pii proxy configured (zero PII filters).
     const proxy = await startCredentialProxy(broker, {
       localServices: {
@@ -308,7 +308,7 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     }));
     const selfUploads = new LocalSelfUploadCache();
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}` });
-    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const reg = broker.mint("bot_1", "launch_1", ["chat:write", "external:comms"], "crk_bot_1");
     const proxy = await startCredentialProxy(broker, {
       pii: store,
       localServices: { selfUploads, im: { sendExternalReply: localExternalSend } } as never,
@@ -411,7 +411,7 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
 
     const selfUploads = new LocalSelfUploadCache();
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}` });
-    const reg = broker.mint("bot_cloud_1", "launch_c1", ["send", "attach"], "crk_bot_cloud_1");
+    const reg = broker.mint("bot_cloud_1", "launch_c1", ["chat:write", "external:comms", "artifact:write"], "crk_bot_cloud_1");
     const proxy = await startCredentialProxy(broker, {
       pii: store,
       localServices: { selfUploads } as never,
@@ -563,7 +563,7 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     if (!addr || typeof addr === "string") throw new Error("missing address");
 
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}`, voucherDir: join(dir, "vouchers") });
-    const reg = broker.mint("bot_att_1", "launch-1", ["send", "read", "attach"], "crk_att_1");
+    const reg = broker.mint("bot_att_1", "launch-1", ["chat:write", "chat:read", "artifact:write"], "crk_att_1");
     const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
     const proxy = await startCredentialProxy(broker, {
       localServices: { pii: store },

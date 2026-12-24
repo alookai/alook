@@ -11,6 +11,7 @@ import {
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
+import { authorizeProxyRequest } from "./bot-policy.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import { normalizeContentEncoding, readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
@@ -178,7 +179,9 @@ export async function checkLocalRefBodyBarrier(params: {
       if (obj && typeof obj === "object" && !Array.isArray(obj)) {
         const blocked =
           (isProp && typeof obj.channel === "string" && isLocalRef(obj.channel))
-          || (isSched && typeof obj.sourceMessageRef === "string" && isLocalRef(obj.sourceMessageRef))
+          || (isSched
+            && ((typeof obj.sourceMessageRef === "string" && isLocalRef(obj.sourceMessageRef))
+              || (typeof obj.messageRef === "string" && isLocalRef(obj.messageRef))))
           || (isAck
             && Array.isArray(obj.cursors)
             && obj.cursors.some(
@@ -226,9 +229,11 @@ export async function handleClonesManageRoute(params: {
   if (isCreate && !body) return;
   try {
     switch (matched.spec.id) {
-      case "local.clones.list":
-        writeJson(res, 200, { clones: clonesService.listActiveClones(reg.agentId) });
+      case "local.clones.list": {
+        const clones = clonesService.listActiveClones(reg.agentId);
+        writeJson(res, 200, { clones, total: clones.length });
         return;
+      }
       case "local.clones.deleted":
         writeJson(res, 200, { clones: clonesService.listDeletedClones(reg.agentId) });
         return;
@@ -288,6 +293,13 @@ export async function handleClonesChatRoute(params: {
   if (matched.spec.id === "local.clones.messages" && method === "POST") {
     const body = await readStrictJsonObject(req, res, LOCAL_CLONES_CHAT_HTTP_MAX_BYTES);
     if (!body) return;
+    const scopeDecision = authorizeProxyRequest(reg.policy, matched, {
+      bodyChannelRef: typeof body.channel === "string" ? body.channel : undefined,
+    });
+    if (!scopeDecision.allowed) {
+      writeJson(res, scopeDecision.status, { error: scopeDecision.error, code: scopeDecision.code });
+      return;
+    }
     const target = parseLocalClonesThread(typeof body.channel === "string" ? body.channel : "");
     if (!target.ok) {
       writeJson(res, target.status, {
@@ -438,7 +450,8 @@ export async function dispatchLocalInboxPull(params: {
   let threadSeq: number | undefined;
   let effectiveAck = ack;
 
-  if (!reg.clone) {
+  const routeLocalAckOnly = !reg.clone || Boolean(reg.clone.ownerDmChannelId);
+  if (routeLocalAckOnly) {
     if (!ack) return false;
     const hasOwnLocalBeacon = Boolean(clonesService?.hasLocalBeacon(reg.agentId, sender, ack));
     if (!hasOwnLocalBeacon) {

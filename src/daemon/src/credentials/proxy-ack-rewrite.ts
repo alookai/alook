@@ -12,6 +12,7 @@ import {
 } from "../pii/proxy.js";
 import type { Cursor } from "../server/contract.js";
 import type { InternalRegistration } from "./credential-broker.js";
+import { localAlignmentActorKey } from "./proxy-local-clones.js";
 import {
   normalizeChannelKey,
   type InboxAckBeaconStore,
@@ -95,9 +96,11 @@ export async function prepareRequestBodyAndAckState(params: {
   let pullMax: number | undefined;
   let pullMaxInvalid = false;
   const sentAckChannelIdByRef = new Map<string, string | null>();
+  const actorKey = localAlignmentActorKey(reg);
   const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
-    if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read")) return;
-    const resolved = ackBeacons.resolveCumulativeCursors(reg.agentId, rawAck);
+    const canRead = reg.policy?.capabilities.has("chat:read") ?? reg.capabilities.has("chat:read");
+    if (typeof rawAck !== "string" || !ackBeacons || !canRead) return;
+    const resolved = ackBeacons.resolveCumulativeCursors(actorKey, rawAck);
     if (!resolved) return;
     const cappedCursors = capUpstreamAckCursors(
       resolved.cursors,

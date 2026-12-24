@@ -7,6 +7,7 @@ import type { DaemonFollowedChannelEntry } from "@alook/shared";
 import { makeRuntimeConfig } from "@alook/shared";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
+import { MAIN_BOT_CAPABILITIES } from "../credentials/bot-policy.js";
 import { createDaemon, type CreateDaemonOptions } from "../daemon/create-daemon.js";
 import { AgentProcessManager, type DaemonAgentSession, type SessionFactory } from "../manager/index.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
@@ -233,7 +234,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
       serverWsUrl: `ws://127.0.0.1:${port}/ws`,
       workingDirectoryBase: path.join(tmpDir, "workdirs"),
       fsmTraceDir: path.join(tmpDir, "state"),
-      capabilities: ["read", "send", "attach", "server", "friend", "profile"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       runtimeReport: [
         { id: "codex", version: "1.0", status: "healthy" },
         { id: "claude", version: "1.0", status: "healthy" },
@@ -724,7 +725,7 @@ async function setupManualCloneDaemon(options?: {
     ...(options?.cloneSoftDeleteGcIntervalMs !== undefined ? { cloneSoftDeleteGcIntervalMs: options.cloneSoftDeleteGcIntervalMs } : {}),
     ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
     ...(options?.providerQuotaReader ? { providerQuotaReader: options.providerQuotaReader } : {}),
-    capabilities: ["read", "send", "attach", "server", "friend", "profile"],
+    capabilities: [...MAIN_BOT_CAPABILITIES],
     runtimeReport: options?.runtimeReport ?? [
       { id: runtime, version: "1.0", status: "healthy" },
       ...(runtime === "claude" ? [] : [{ id: "claude", version: "1.0", status: "healthy" as const }]),
@@ -1391,7 +1392,7 @@ describe("createDaemon — merge local clones working status and token usage int
       const preMinted = ctx.credentialProxy?.preMintedVoucher;
       const voucherFile = preMinted
         ? preMinted.voucherFile
-        : broker.mint(ctx.agentId, ctx.launchId ?? `l-${seq}`, ["read", "send"], "rk_parent").voucherFile;
+        : broker.mint(ctx.agentId, ctx.launchId ?? `l-${seq}`, MAIN_BOT_CAPABILITIES, "rk_parent").voucherFile;
       const s = new ManualDaemonSession(
         `idle-${++seq}`,
         ctx.workingDirectory,
@@ -1416,7 +1417,7 @@ describe("createDaemon — merge local clones working status and token usage int
     const daemonLocalClones = createDaemonLocalCloneRuntime({
       stateRootDir: tmpDir,
       broker,
-      capabilities: ["read", "send"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       agentCliPath: undefined,
       workdirFor: () => mainDir,
       daemonSessionFactory: sessionFactory,
@@ -1642,7 +1643,7 @@ describe("createDaemon — merge local clones working status and token usage int
       if (preMinted?.clone) {
         return new ControlledDaemonSession(`clone-${++cloneIdx}`, ctx.workingDirectory, ctx.standingPrompt, preMinted.voucherFile, true) as unknown as DaemonAgentSession;
       }
-      const voucherFile = broker.mint(ctx.agentId, ctx.launchId ?? "l-p", ["read", "send"], "rk-p").voucherFile;
+      const voucherFile = broker.mint(ctx.agentId, ctx.launchId ?? "l-p", MAIN_BOT_CAPABILITIES, "rk-p").voucherFile;
       const s = new ControlledDaemonSession(failParentOpen ? "parent-fail" : `parent-${parentSessions.length + 1}`, ctx.workingDirectory, ctx.standingPrompt, voucherFile, false);
       if (failParentOpen) {
         s.start = async () => ({
@@ -1665,7 +1666,7 @@ describe("createDaemon — merge local clones working status and token usage int
         workingDirectory: path.join(tmpDir, "workdirs", agentId),
         standingPrompt: "parent prompt",
         prompt: "",
-        credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk-p", capabilities: ["read", "send"] },
+        credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk-p", capabilities: [...MAIN_BOT_CAPABILITIES] },
         config: { runtimeConfig: cfg },
       }),
       logger: noopLog,
@@ -1677,7 +1678,7 @@ describe("createDaemon — merge local clones working status and token usage int
     const { runtime } = createDaemonLocalCloneRuntime({
       stateRootDir: path.join(tmpDir, "state"),
       broker,
-      capabilities: ["read", "send"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       workdirFor: (id) => path.join(tmpDir, "workdirs", id),
       daemonSessionFactory: sessionFactory,
       getBot: () => ({ id: "bot-cold", name: "HelperBot", discriminator: "0001", runtime: "codex-cli", modelName: "gpt-5" }),

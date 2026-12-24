@@ -31,6 +31,7 @@ export interface HandleInboxPullOrAckResponseParams {
   upstreamRes: http.IncomingMessage;
   res: http.ServerResponse;
   agentId: string;
+  alignmentActorKey?: string;
   isInboxPull: boolean;
   isInboxAck: boolean;
   requestAckPulled: boolean;
@@ -64,6 +65,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     upstreamRes,
     res,
     agentId,
+    alignmentActorKey,
     isInboxPull,
     isInboxAck,
     requestAckPulled,
@@ -80,6 +82,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     appendLocalInboxPull,
   } = params;
 
+  const guardActorKey = alignmentActorKey ?? agentId;
   const chunks: Buffer[] = [];
   upstreamRes.on("data", (chunk: Buffer) => chunks.push(chunk));
   upstreamRes.on("end", () => {
@@ -108,7 +111,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
             hasMore?: unknown;
           };
           const ackCursors = parseValidChannelIdCursors(pullObj.ackCursors);
-          pullSendAlignmentGuard.recordInboxPull(agentId, {
+          pullSendAlignmentGuard.recordInboxPull(guardActorKey, {
             messages: pullObj.messages,
             ackCursors,
           });
@@ -144,7 +147,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
             const localPull = appendLocalInboxPull(pullObj.messages.length);
             if (localPull && (localPull.messages.length > 0 || localPull.hasMore)) {
               if (localPull.messages.length > 0) {
-                pullSendAlignmentGuard.recordInboxPull(agentId, { messages: localPull.messages });
+                pullSendAlignmentGuard.recordInboxPull(guardActorKey, { messages: localPull.messages });
               }
               const pullRecord = parsedJson as Record<string, unknown>;
               const merged: Record<string, unknown> = {

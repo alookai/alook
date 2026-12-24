@@ -115,6 +115,12 @@ export interface AgentRouterOpts {
    */
   scheduleReadyResend?: (fn: () => void) => void;
 
+  /**
+   * Optional wake interceptor for Owner Sidechat channels bound to a local
+   * clone. Returning `true` consumes the wake for that clone without waking
+   * the main bot.
+   */
+  routeWakeToClone?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean | Promise<boolean>;
   logger?: Logger;
 }
 
@@ -413,6 +419,22 @@ export class AgentRouter {
           latestSeq: cmd.unreadNotice.latestSeq,
         });
         try {
+          if (cmd.unreadNotice.channelId && this.opts.routeWakeToClone) {
+            const routedToClone = await this.opts.routeWakeToClone(cmd);
+            if (routedToClone) {
+              await this.opts.channel.reportWakeAck?.({
+                agentId: cmd.agentId,
+                launchId: cmd.launchId,
+                status: "ok",
+              });
+              this.log.info("agent:wake routed to bound clone", {
+                agentId: cmd.agentId,
+                channelId: cmd.unreadNotice.channelId,
+                latestSeq: cmd.unreadNotice.latestSeq,
+              });
+              return;
+            }
+          }
           const wakeEpoch = this.opts.channel.modelSeenGeneration?.(cmd.agentId);
           await this.pendingAgentEvents.get(cmd.agentId);
           const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
@@ -636,6 +658,7 @@ export class AgentRouter {
       case "bot:added":
       case "bot:updated":
       case "bot:removed":
+      case "sidechat.attach":
         break;
     }
   }

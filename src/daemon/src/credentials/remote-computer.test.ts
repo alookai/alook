@@ -235,8 +235,8 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     cleanups.push(() => new Promise<void>((resolve) => relayServer.close(() => resolve())));
 
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${relayPort}`, voucherDir: path.join(dirA, "vouchers") });
-    const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
-    const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
+    const mainBot = broker.mint("bot_1", "l1", ["chat:read", "chat:write", "computer:exec", "bot:self_admin"], "crk_bot1");
+    const roBot = broker.mint("bot_ro", "l2", ["chat:read"], "crk_botro");
     const clone = broker.mintClone("bot_1", "Elwira#8700#1234", "crk_bot1");
 
     let driverAFactoryCalls = 0;
@@ -562,7 +562,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
 
     // Proxy mixed batch stop-on-error + invalid --machine + remote self-bot & unsupported payload guards
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "v") });
-    const bot = broker.mint("bot_1", "l1", ["read", "send"], "crk_1");
+    const bot = broker.mint("bot_1", "l1", ["chat:read", "computer:exec"], "crk_1");
     const proxy = await startCredentialProxy(broker, {
       computerDriverFactory: () => createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
     });
@@ -902,8 +902,8 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     cleanups.push(() => new Promise<void>((resolve) => relayServer.close(() => resolve())));
 
     const broker = new CredentialBroker({ upstreamBaseUrl: serverBaseUrl, voucherDir: path.join(dirA, "vouchers") });
-    const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
-    const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
+    const mainBot = broker.mint("bot_1", "l1", ["chat:read", "chat:write", "computer:exec", "bot:self_admin"], "crk_bot1");
+    const roBot = broker.mint("bot_ro", "l2", ["chat:read"], "crk_botro");
 
     const localShotPathA = path.join(dirA, "local-screen.png");
     fs.writeFileSync(localShotPathA, bigShotBytes);

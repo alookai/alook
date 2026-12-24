@@ -10,7 +10,7 @@ import {
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
-import { LocalClonesError, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
+import { LocalClonesError, normalizeHandle, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
 import {
   cleanupCloneWorkspace,
   cloneAgentWorkspaceDir,
@@ -58,6 +58,8 @@ export interface CloneLifecycleHost {
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
+  purgeExpiredDeletedClones?: (now: number, agentId: string) => string[];
+  cleanupPurgedAgentClones?: (agentId: string, handles: readonly string[], hasRemainingClones: boolean) => void;
 }
 
 export async function launchCloneSession(
@@ -108,6 +110,7 @@ export async function launchCloneSession(
       cloneHandle: record.handle,
       parentHandle: main.handle,
       purpose: record.purpose,
+      ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
       hostConfig: {
         ...main.hostConfig,
         agentHandle: `@${record.handle}`,
@@ -129,7 +132,12 @@ export async function launchCloneSession(
         agentId,
         record.handle,
         main.runnerKey ?? "",
-        main.capabilities,
+        {
+          ...(main.capabilities ? { allowedCapabilities: main.capabilities } : {}),
+          ...(record.ownerDmChannelId ? { ownerDmChannelId: record.ownerDmChannelId } : {}),
+          ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
+          ...(record.origin ? { origin: record.origin } : {}),
+        },
       );
       ephemeralWorkDir = prepareCloneWorkspace(
         host.workspaceRootDir,
@@ -424,5 +432,83 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
       try { fs.rmdirSync(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId)); } catch { /* ignore */ }
     }
     host.onClonesChanged?.(agentId);
+  }
+}
+
+export async function removeCloneInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  handleRaw: string,
+  mode: "soft_delete" | "hard_delete",
+): Promise<{ handle: string; deletedAtMs: number }> {
+  const clean = normalizeHandle(handleRaw);
+  if (!clean) throw new LocalClonesError(400, "invalid_handle", "clone handle is required");
+  const now = Date.now();
+  const isSoft = mode === "soft_delete";
+  if (isSoft) host.purgeExpiredDeletedClones?.(now, agentId);
+  const key = host.entryKey(agentId, clean);
+  host.clearGcTimer(key);
+  const releaseHandle = host.store.reserveHandle(agentId, clean);
+  try {
+    // Synchronously claim removal in the store BEFORE any `await` so concurrent
+    // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
+    const existing = isSoft
+      ? host.store.softDeleteClone(agentId, clean, now, (evicted) => host.cleanupPurgedAgentClones?.(agentId, evicted, true))
+      : host.store.deleteClone(agentId, clean);
+    host.clearGcTimer(key);
+    const inFlight = host.inFlightStarts.get(key);
+    const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
+    if (inFlight) {
+      inFlight.cancelled = true;
+      inFlight.rewakeAfterCancel = false;
+    }
+    const entry = host.entries.get(key);
+    const wasReportedWorking = Boolean(entry?.workingReported);
+    const stop = (e: ActiveCloneEntry) =>
+      teardownCloneEntry(host, e, { mode: isSoft ? "soft_delete" : "hard_delete" });
+    const entryStop = entry ? stop(entry) : null;
+    const pendingHibernation = host.inFlightHibernations.get(key);
+
+    if (!existing && !entry && !cancelledInFlight) {
+      if (isSoft && host.store.getDeletedClone(agentId, clean)) {
+        throw new LocalClonesError(
+          404,
+          "clone_not_found",
+          `local clone ${clean} is already soft-deleted (use \`alook clone recover\` to restore)`,
+        );
+      }
+      throw new LocalClonesError(404, "clone_not_found", `local clone ${clean} not found`);
+    }
+
+    if (inFlight) await inFlight.done.catch(() => {});
+    if (entryStop) await entryStop.catch(() => {});
+    const hibernationToAwait = pendingHibernation ?? host.inFlightHibernations.get(key);
+    if (hibernationToAwait) await hibernationToAwait.catch(() => {});
+    const resolvedHandle = existing?.handle ?? entry?.handle ?? clean;
+    const lateEntry = host.entries.get(key);
+    if (lateEntry && !host.store.getClone(agentId, resolvedHandle)) {
+      await stop(lateEntry).catch(() => {});
+    }
+    const stillPersisted = isSoft
+      ? Boolean(host.store.getClone(agentId, resolvedHandle))
+      : host.store.hasAnyPersistedClone(agentId, resolvedHandle);
+    if (!stillPersisted && !host.entries.has(key) && !host.inFlightStarts.has(key)) {
+      host.broker.revokeClone(agentId, resolvedHandle);
+      if (resolvedHandle.toLowerCase() !== clean.toLowerCase()) {
+        host.broker.revokeClone(agentId, clean);
+      }
+      if (!isSoft) {
+        cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, resolvedHandle));
+        if (host.store.listPreservedCloneHandles(agentId).length === 0) {
+          try { fs.rmdirSync(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId)); } catch { /* ignore */ }
+        }
+      }
+    }
+    if (!wasReportedWorking) {
+      host.onClonesChanged?.(agentId);
+    }
+    return { handle: resolvedHandle, deletedAtMs: existing?.deletedAt ?? now };
+  } finally {
+    releaseHandle();
   }
 }

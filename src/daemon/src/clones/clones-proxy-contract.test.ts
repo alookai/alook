@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
-import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../credentials/credential-proxy.js";
+import { CredentialBroker, MAIN_BOT_CAPABILITIES, startCredentialProxy, type RunningProxy } from "../credentials/credential-proxy.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
@@ -67,7 +67,7 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
     voucherDir,
   });
 
-  const mainVch = broker.mint("bot-1", "main-launch", ["read", "send", "attach", "server", "friend", "profile"], "rk_main");
+  const mainVch = broker.mint("bot-1", "main-launch", MAIN_BOT_CAPABILITIES, "rk_main");
   const mainWakes: string[] = [];
   let capturedCloneVoucherFile = "";
   let capturedCloneVoucher = "";
@@ -81,7 +81,7 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
       handle: "Elwira#8700",
       name: "Elwira",
       runnerKey: "rk_main",
-      capabilities: ["read", "send", "attach", "server", "friend", "profile"],
+      capabilities: [...MAIN_BOT_CAPABILITIES],
       online: true,
       workingDirectory: mainWorkdir,
     }),
@@ -169,28 +169,43 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       expect(allowedGet.status, `GET ${allowedPath}`).toBe(200);
     }
 
-    // P1-13 & fail-closed: local.pii, webhooks, commit, clone create, and cloud mutations are all 403 clone_read_only
-    const blocked: Array<[string, string, string?]> = [
-      ["GET", "/__alook/local/pii"],
-      ["POST", "/__alook/local/commit", JSON.stringify({ log: "x", reset: false })],
-      ["POST", "/__alook/local/clones", JSON.stringify({ purpose: "nested" })],
-      ["DELETE", `/__alook/local/clones/${encodeURIComponent(created.handle)}`],
-      ["POST", `/__alook/local/clones/${encodeURIComponent(created.handle)}/recover`],
-      ["GET", "/__alook/local/clones/deleted"],
-      ["GET", "/api/community/bots/me/webhooks"],
-      ["GET", "/api/community/bots/me/webhooks/wh1/deliveries"],
-      ["GET", "/api/community/bots/me/webhooks/wh1/im-qr"],
-      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/demo#1234/general", content: { text: "nope" } })],
-      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/demo#1234/general/#1")}`, JSON.stringify({ name: "nope" })],
-      ["PUT", "/api/community/messages/m1/properties", JSON.stringify({})],
-      ["PATCH", "/api/community/users/me/profile", JSON.stringify({ bio: "nope" })],
-      ["POST", "/api/community/schedule/events", JSON.stringify({})],
+    // Allowed user-resource writes on Pages/Docs/approval cards pass for local clones
+    for (const [method, urlPath, body] of [
       ["POST", "/api/community/pages", JSON.stringify({ archiveAttachmentId: "att_1" })],
       ["PUT", "/api/community/pages/pg_1", JSON.stringify({ archiveAttachmentId: "att_2" })],
-      ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "nope", ifMatch: "e1" })],
+      ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "ok", ifMatch: "e1" })],
       ["DELETE", "/api/community/pages/pg_1"],
+    ] as Array<[string, string, string?]>) {
+      const r = await fetch(`${h.proxy.url}${urlPath}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${cloneVch.voucher}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body } : {}),
+      });
+      expect(r.status, `${method} ${urlPath}`).toBe(200);
+    }
+
+    // Fail-closed: bot:self_admin / memory:write / external:comms are 403 capability_denied,
+    // while out-of-scope channel/schedule writes for an unbound clone are 403 scope_denied.
+    const blocked: Array<[string, string, "capability_denied" | "scope_denied", string?]> = [
+      ["GET", "/__alook/local/pii", "capability_denied"],
+      ["POST", "/__alook/local/commit", "capability_denied", JSON.stringify({ log: "x", reset: false })],
+      ["POST", "/__alook/local/clones", "capability_denied", JSON.stringify({ purpose: "nested" })],
+      ["DELETE", `/__alook/local/clones/${encodeURIComponent(created.handle)}`, "capability_denied"],
+      ["POST", `/__alook/local/clones/${encodeURIComponent(created.handle)}/recover`, "capability_denied"],
+      ["GET", "/__alook/local/clones/deleted", "capability_denied"],
+      ["GET", "/api/community/bots/me/webhooks", "capability_denied"],
+      ["GET", "/api/community/bots/me/webhooks/wh1/deliveries", "capability_denied"],
+      ["GET", "/api/community/bots/me/webhooks/wh1/im-qr", "capability_denied"],
+      ["PATCH", "/api/community/users/me/profile", "capability_denied", JSON.stringify({ bio: "nope" })],
+      ["POST", "/api/community/channels/resolve/messages", "scope_denied", JSON.stringify({ channel: "/demo#1234/general", content: { text: "nope" } })],
+      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/demo#1234/general/#1")}`, "scope_denied", JSON.stringify({ name: "nope" })],
+      ["PUT", "/api/community/messages/resolve/properties", "scope_denied", JSON.stringify({ channel: "/demo#1234/general", seq: 1, property: { type: "emoji", value: "👍" } })],
+      ["POST", "/api/community/schedule/events", "scope_denied", JSON.stringify({ title: "nope", sourceMessageRef: "/demo#1234/general#1" })],
     ];
-    for (const [method, urlPath, body] of blocked) {
+    for (const [method, urlPath, expectedCode, body] of blocked) {
       const r = await fetch(`${h.proxy.url}${urlPath}`, {
         method,
         headers: {
@@ -201,8 +216,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       });
       expect(r.status, `${method} ${urlPath}`).toBe(403);
       const j = (await r.json()) as { code: string; error: string };
-      expect(j.code).toBe("clone_read_only");
-      expect(j.error).toContain("Alook cloud writes");
+      expect(j.code, `${method} ${urlPath}`).toBe(expectedCode);
     }
 
     // Revoking clone deletes its isolated voucher directory too
@@ -466,7 +480,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
 
   it("exposes soft-delete, list-deleted, and recover to owning parent bot while isolating cross-bot access", async () => {
     const h = await startHarness();
-    const otherVch = h.broker.mint("bot-2", "other-launch", ["read", "send"], "rk_other").voucher;
+    const otherVch = h.broker.mint("bot-2", "other-launch", MAIN_BOT_CAPABILITIES, "rk_other").voucher;
     const req = (method: string, p: string, vch: string, body?: unknown) =>
       fetch(`${h.proxy.url}${p}`, {
         method,
@@ -512,7 +526,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
     const port = (upstream.address() as { port: number }).port;
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}`, voucherDir: path.join(tmpDir, "v") });
-    const mainVch = broker.mint("bot-1", "l1", ["read", "send"], "rk_1");
+    const mainVch = broker.mint("bot-1", "l1", MAIN_BOT_CAPABILITIES, "rk_1");
     const machine = new LocalMachineService({
       machineId: "m_self_1",
       runtimeReport: [
@@ -540,7 +554,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         handle: "Elwira#8700",
         name: "Elwira",
         runnerKey: "rk_1",
-        capabilities: ["read", "send"],
+        capabilities: [...MAIN_BOT_CAPABILITIES],
         online: true,
         backendId: "claude",
         model: "claude-opus-4-6",
@@ -629,7 +643,8 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     });
     expect(cloneListRes.status).toBe(200);
     expect(await cloneListRes.json()).toEqual({
-      clones: [expect.objectContaining({ handle: created.handle, purpose: "Review diff", status: "idle", backend: "codex-cli", model: "gpt-5.4" })],
+      clones: [expect.objectContaining({ handle: created.handle, purpose: "Review diff", status: "idle", backend: "codex-cli", model: "gpt-5.4", origin: "bot" })],
+      total: 1,
     });
 
     // Self-machine sentinel resolves locally (<5ms, 0 upstream calls)

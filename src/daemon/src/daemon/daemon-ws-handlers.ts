@@ -163,6 +163,30 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
+    if (command.type === "sidechat.attach") {
+      const localClones = deps.getLocalClones?.();
+      if (!localClones) return;
+      void (async () => {
+        try {
+          await botSync.ensureBotEnrolled(command.botId);
+          await localClones.runtime.attachSidechat({
+            botId: command.botId,
+            channelId: command.channelId,
+            channelRef: command.channelRef,
+            title: command.title,
+            ...(command.cloneId !== undefined ? { cloneId: command.cloneId } : {}),
+            origin: command.origin,
+          });
+        } catch (err) {
+          log.warn("sidechat.attach failed", {
+            botId: command.botId,
+            channelId: command.channelId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })();
+      return;
+    }
     if (command.type === "local_clones:teardown_remote") {
       botSync.revokeRemoteBot?.(command.agentId);
       try {

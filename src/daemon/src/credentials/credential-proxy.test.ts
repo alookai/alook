@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import {
   CredentialBroker,
   DEFAULT_CAPABILITY_RESOLVER,
+  MAIN_BOT_CAPABILITIES,
   startCredentialProxy,
   type Capability,
   type CredentialBrokerConfig,
@@ -242,7 +243,7 @@ async function createTestProxy(options: {
   const reg = broker.mint(
     options.agentId ?? "agent-1",
     options.launchId ?? "l",
-    options.capabilities ?? ["read", "send"],
+    options.capabilities ?? [...MAIN_BOT_CAPABILITIES],
     options.runnerKey ?? REAL_KEY,
   );
   return {
@@ -255,13 +256,13 @@ async function createTestProxy(options: {
 }
 
 describe("DEFAULT_CAPABILITY_RESOLVER", () => {
-  it("maps only the exact self-profile route shapes to `profile`", () => {
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/users/me/profile")).toBe("profile");
-    expect(DEFAULT_CAPABILITY_RESOLVER("PATCH", "/api/community/users/me/profile")).toBe("profile");
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/users/me/avatar")).toBe("profile");
+  it("maps self-profile reads to chat:read and profile/avatar mutations to bot:self_admin", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/users/me/profile")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("PATCH", "/api/community/users/me/profile")).toBe("bot:self_admin");
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/users/me/avatar")).toBe("bot:self_admin");
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/users/me/profile")).toBeUndefined();
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/users/me/avatar")).toBeUndefined();
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/users/me/inbox/pull")).toBe("read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/users/me/inbox/pull")).toBe("chat:read");
   });
 
   it("denies legacy bot reaction doors PUT/DELETE messages/{id}/reactions (RedTeam P1-3)", () => {
@@ -269,76 +270,51 @@ describe("DEFAULT_CAPABILITY_RESOLVER", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/m1/reactions/%F0%9F%91%8D")).toBeUndefined();
   });
 
-  it("maps property reads to read and property mutations to send", () => {
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/resolve/properties?ref=x&seq=1")).toBe("read");
-    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/properties")).toBe("send");
-    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/resolve/properties")).toBe("send");
+  it("maps property reads to chat:read and property mutations to chat:write", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/resolve/properties?ref=x&seq=1")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/properties")).toBe("chat:write");
+    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/resolve/properties")).toBe("chat:write");
   });
 
   it("keeps only the aggregate mark list as a standalone bot resource", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/marks")).toBeUndefined();
     expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/resolve/marks")).toBeUndefined();
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/users/me/marks")).toBe("read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/users/me/marks")).toBe("chat:read");
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/m1/marks")).toBeUndefined();
   });
 
-  it("maps the friends bucket sub-resource endpoints (listFriends fold) to `friend`", () => {
-    // The bot's listFriends fans out to these; friends/blocked is bot-403 at the
-    // route so a bot never reaches it, but the cap mapping is uniform.
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/accepted")).toBe("friend");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/pending")).toBe("friend");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/blocked")).toBe("friend");
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/friends/request")).toBe("friend");
-    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/friends/resolve")).toBe("friend");
+  it("maps friend list reads to chat:read and friend admin/mutations to bot:self_admin", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/accepted")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/pending")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/blocked")).toBe("bot:self_admin");
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/friends/request")).toBe("bot:self_admin");
+    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/friends/resolve")).toBe("bot:self_admin");
   });
 
-  // ── Canonical id-in-path message door (route/disc retarget). The SHAPE is
-  //    matched by method, BEFORE the legacy `/channel → server` substring rule,
-  //    which would otherwise grab `/channels/{id}/…` first and mis-scope a bot
-  //    send/read to the `server` capability. ──
-  it("maps the canonical messages door by METHOD: POST→send, GET→read", () => {
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/messages")).toBe("send");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages")).toBe("read");
-    // real channelId in the path (human/web shape) resolves the same way.
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/abc123/messages")).toBe("send");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/abc123/messages")).toBe("read");
-    // with a query string (read's ?ref=&before=…).
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages?ref=%2Fs%2Fg&before=5")).toBe("read");
+  it("maps the canonical messages door by METHOD: POST→chat:write, GET→chat:read", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/messages")).toBe("chat:write");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/abc123/messages")).toBe("chat:write");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/abc123/messages")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages?ref=%2Fs%2Fg&before=5")).toBe("chat:read");
   });
 
-  it("does NOT let the canonical `/channels/…` path fall through to the `server` capability (the miscap this rewrite fixes)", () => {
-    // Pre-rewrite this path contains `channel`, which the legacy rule maps to
-    // `server`; the shape rule must intercept POST/GET first.
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/messages")).not.toBe("server");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages")).not.toBe("server");
+  it("maps channel attachment uploads to chat:write and downloads to chat:read", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/attachments")).toBe("chat:write");
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/c1/attachments?target=%2Fs%2Fg")).toBe("chat:write");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/attachments/att_1")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/c1/attachments/att_1")).toBe("chat:read");
   });
 
-  it("maps the canonical attachments door (attachments fold) to `attach`, NOT `server` — no new rule needed", () => {
-    // The upload/download verbs folded onto channels/{id}/attachments. The
-    // existing `.includes("/attachment")` rule fires FIRST (before the shape
-    // rules and before the legacy `/channel → server` fallback), so the nested
-    // path keeps the `attach` capability with no resolver change (Aigneis #554).
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/attachments")).toBe("attach");
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/c1/attachments?target=%2Fs%2Fg")).toBe("attach");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/attachments/att_1")).toBe("attach");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/c1/attachments/att_1")).toBe("attach");
-    // The `/channels/` substring must NOT drag it to the `server` fallback.
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/c1/attachments/att_1")).not.toBe("server");
-    // …and must NOT be mistaken for the messages door (send/read).
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/channels/resolve/attachments")).not.toBe("send");
-  });
-
-  it("maps seq GET→read and rejects legacy reactions PUT/DELETE", () => {
+  it("maps seq GET→chat:read and rejects legacy reactions PUT/DELETE", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/resolve/reactions/%F0%9F%91%8D")).toBeUndefined();
     expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/messages/m1/reactions/%F0%9F%91%8D")).toBeUndefined();
-    // the seq→id lookup is a read.
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages/seq/42")).toBe("read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/channels/resolve/messages/seq/42")).toBe("chat:read");
   });
 
-  it("maps the single-message hydrate door GET messages/{id} to `read` (folds `resolve`)", () => {
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/resolve?ref=%2Fs%2Fg&seq=42")).toBe("read");
-    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/m1")).toBe("read");
-    // legacy reactions sub-path is denied, not shadowed as read.
+  it("maps the single-message hydrate door GET messages/{id} to chat:read", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/resolve?ref=%2Fs%2Fg&seq=42")).toBe("chat:read");
+    expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/messages/m1")).toBe("chat:read");
     expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/m1/reactions/x")).toBeUndefined();
   });
 
@@ -356,21 +332,15 @@ describe("CredentialBroker", () => {
     expect(() => new CredentialBroker({ upstreamBaseUrl: "" })).toThrow();
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
     // @ts-expect-error runnerKey is required
-    expect(() => broker.mint("a", "l", ["send"])).toThrow();
-    expect(() => broker.mint("a", "l", ["send"], "")).toThrow();
+    expect(() => broker.mint("a", "l", ["chat:write"])).toThrow();
+    expect(() => broker.mint("a", "l", ["chat:write"], "")).toThrow();
   });
 
   it("mints a vch_ voucher to a 0600 file and tracks it", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x", voucherPrefix: "vch_" });
-    const reg = broker.mint("agent-1", "launch-1", ["send"], REAL_KEY);
+    const reg = broker.mint("agent-1", "launch-1", ["chat:write"], REAL_KEY);
     expect(reg.voucher.startsWith("vch_")).toBe(true);
     expect(fs.readFileSync(reg.voucherFile, "utf8")).toBe(reg.voucher);
-    // POSIX owner-only permission bits don't map onto Windows' ACL model —
-    // `fs.chmodSync(file, 0o600)` there just clears the read-only attribute,
-    // so the resulting mode is whatever Windows reports for "not read-only"
-    // (typically 0o666), not a literal 0o600. Only assert the exact bits on
-    // POSIX platforms; on Windows just confirm the file isn't world-writable
-    // in the "read-only flag cleared" sense doesn't apply, so skip to size.
     if (process.platform !== "win32") {
       const mode = fs.statSync(reg.voucherFile).mode & 0o777;
       expect(mode).toBe(0o600);
@@ -380,14 +350,14 @@ describe("CredentialBroker", () => {
 
   it("never writes the runner key to the voucher file", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
-    const reg = broker.mint("a", "l", ["send"], REAL_KEY);
+    const reg = broker.mint("a", "l", ["chat:write"], REAL_KEY);
     expect(fs.readFileSync(reg.voucherFile, "utf8")).not.toContain(REAL_KEY);
   });
 
   it("revoke removes the voucher + file; revokeAgent clears all of an agent's", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
-    const r1 = broker.mint("a", "l1", ["send"], REAL_KEY);
-    const r2 = broker.mint("a", "l2", ["send"], REAL_KEY);
+    const r1 = broker.mint("a", "l1", ["chat:write"], REAL_KEY);
+    const r2 = broker.mint("a", "l2", ["chat:write"], REAL_KEY);
     expect(broker.revoke(r1.voucher)).toBe(true);
     expect(fs.existsSync(r1.voucherFile)).toBe(false);
     expect(broker.revoke("vch_nope")).toBe(false);
@@ -398,17 +368,17 @@ describe("CredentialBroker", () => {
 
   it("updateRunnerKey refreshes active vouchers for that agent only and rejects empty keys", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
-    const a1 = broker.mint("agent-a", "l1", ["send"], "rk_old_a");
-    const a2 = broker.mint("agent-a", "l2", ["read"], "rk_old_a");
-    const b1 = broker.mint("agent-b", "l1", ["send"], "rk_old_b");
+    const a1 = broker.mint("agent-a", "l1", ["chat:write"], "rk_old_a");
+    const a2 = broker.mint("agent-a", "l2", ["chat:read"], "rk_old_a");
+    const b1 = broker.mint("agent-b", "l1", ["chat:write"], "rk_old_b");
 
     expect(() => broker.updateRunnerKey("agent-a", "")).toThrow(/runnerKey is required/);
     expect(broker.updateRunnerKey("agent-a", "rk_new_a")).toBe(2);
     expect(broker.updateRunnerKey("agent-missing", "rk_new_missing")).toBe(0);
 
-    const checkA1 = broker.check(`Bearer ${a1.voucher}`, "send");
-    const checkA2 = broker.check(`Bearer ${a2.voucher}`, "read");
-    const checkB1 = broker.check(`Bearer ${b1.voucher}`, "send");
+    const checkA1 = broker.check(`Bearer ${a1.voucher}`, "chat:write");
+    const checkA2 = broker.check(`Bearer ${a2.voucher}`, "chat:read");
+    const checkB1 = broker.check(`Bearer ${b1.voucher}`, "chat:write");
     expect(checkA1.ok && checkA1.reg.runnerKey).toBe("rk_new_a");
     expect(checkA2.ok && checkA2.reg.runnerKey).toBe("rk_new_a");
     expect(checkB1.ok && checkB1.reg.runnerKey).toBe("rk_old_b");
@@ -416,12 +386,12 @@ describe("CredentialBroker", () => {
 
   it("check: missing/invalid voucher and capability scoping", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
-    const reg = broker.mint("a", "l", ["send"], REAL_KEY);
+    const reg = broker.mint("a", "l", ["chat:write"], REAL_KEY);
     expect(broker.check(undefined).ok).toBe(false);
     expect(broker.check("Bearer vch_nope").ok).toBe(false);
     expect(broker.check(`Bearer ${reg.voucher}`).ok).toBe(true);
-    expect(broker.check(`Bearer ${reg.voucher}`, "send").ok).toBe(true);
-    const denied = broker.check(`Bearer ${reg.voucher}`, "tasks");
+    expect(broker.check(`Bearer ${reg.voucher}`, "chat:write").ok).toBe(true);
+    const denied = broker.check(`Bearer ${reg.voucher}`, "memory:write");
     expect(denied.ok).toBe(false);
     if (!denied.ok) expect(denied.status).toBe(403);
   });
@@ -434,7 +404,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const { upstream, broker, proxy, reg } = await createTestProxy({
       agentId: "requester",
       launchId: "model-wait",
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
     });
     const timeout = vi.spyOn(http.ClientRequest.prototype, "setTimeout");
     try {
@@ -468,7 +438,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
       proxyOptions: { upstreamTimeoutMs: 1234 },
       agentId: "requester",
       launchId: "model-override",
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
     });
     const timeout = vi.spyOn(http.ClientRequest.prototype, "setTimeout");
     try {
@@ -533,7 +503,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
         },
       },
     });
-    const readOnly = broker.mint("bot-readonly", "launch", ["read"], REAL_KEY);
+    const readOnly = broker.mint("bot-readonly", "launch", ["chat:read"], REAL_KEY);
 
     const allowed: Array<[string, string, string]> = [
       ["GET", "/api/community/schedule/events?creatorHandle=%40Elwira%238700", "scheduleList"],
@@ -570,7 +540,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   it("rejects removed /__alook/local/message-reminder route with 404 and never forwards", async () => {
     const onProxyRequest = vi.fn();
     const { upstream, proxy, reg } = await createTestProxy({
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
       proxyOptions: { onProxyRequest },
     });
 
@@ -587,7 +557,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const { upstream, proxy, reg } = await createTestProxy({
       brokerConfig: { voucherPrefix: "vch_" },
       launchId: "launch-1",
-      capabilities: ["send", "read"],
+      capabilities: ["chat:write", "chat:read"],
     });
 
     const r = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
@@ -597,13 +567,13 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     expect(seen.authorization).not.toContain("vch_");
     expect(seen.agentId).toBe("agent-1");
     expect(seen.client).toBe("cli");
-    expect(seen.capabilities).toContain("send");
+    expect(seen.capabilities).toContain("chat:write");
   });
 
   it("swaps each voucher for ITS OWN per-agent runner key (not one global key)", async () => {
     const { upstream, broker, proxy } = await createTestProxy();
-    const a = broker.mint("agent-a", "l", ["send"], "sk_agent_AAA");
-    const b = broker.mint("agent-b", "l", ["send"], "sk_agent_BBB");
+    const a = broker.mint("agent-a", "l", ["chat:write"], "sk_agent_AAA");
+    const b = broker.mint("agent-b", "l", ["chat:write"], "sk_agent_BBB");
 
     await proxyRequest(proxy.url, a.voucher, "/api/community/channels/ch_1/messages");
     expect(upstream.seen.at(-1)!.authorization).toBe("Bearer sk_agent_AAA");
@@ -624,7 +594,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   });
 
   it("enforces capability scoping (403 on a cap the voucher lacks)", async () => {
-    const { upstream, proxy, reg } = await createTestProxy({ agentId: "a", capabilities: ["read"] }); // no "send"
+    const { upstream, proxy, reg } = await createTestProxy({ agentId: "a", capabilities: ["chat:read"] }); // no "chat:write"
 
     // The canonical send door (POST channels/{id}/messages) requires `send`.
     const r = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages");
@@ -635,7 +605,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   it("passes canonical REST paths through and rejects deleted flat inputs", async () => {
     const sightings: Array<{ agentId: string; method: string; pathname: string }> = [];
     const { upstream, proxy, reg } = await createTestProxy({
-      capabilities: ["send", "read", "server", "attach"],
+      capabilities: ["chat:write", "chat:read", "bot:self_admin"],
       proxyOptions: {
         onProxyRequest: (agentId, method, pathname) => sightings.push({ agentId, method, pathname }),
       },
@@ -663,7 +633,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   });
 
   it("fails closed (404 not_found) on unmatched non-/api paths without forwarding Bearer runnerKey (RedTeam #12)", async () => {
-    const { upstream, proxy, reg } = await createTestProxy({ capabilities: ["send", "read"] });
+    const { upstream, proxy, reg } = await createTestProxy({ capabilities: ["chat:write", "chat:read"] });
 
     for (const unmatchedPath of ["/send", "/admin/secret", "/internal/debug"]) {
       const r = await proxyRequest(proxy.url, reg.voucher, unmatchedPath);
@@ -674,7 +644,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   });
 
   it("a revoked voucher stops working", async () => {
-    const { broker, proxy, reg } = await createTestProxy({ agentId: "a", capabilities: ["send"] });
+    const { broker, proxy, reg } = await createTestProxy({ agentId: "a", capabilities: ["chat:write"] });
     broker.revoke(reg.voucher);
 
     const r = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
@@ -684,7 +654,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   it("fires onProxyRequest ONCE on verdict.ok, with (agentId, method, pathname), before upstream is dispatched", async () => {
     const sightings: Array<{ agentId: string; method: string; pathname: string; operation?: string | null }> = [];
     const { proxy, reg } = await createTestProxy({
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
       proxyOptions: {
         onProxyRequest: (agentId, method, pathname, _metadata, operation) => sightings.push({ agentId, method, pathname, operation }),
       },
@@ -730,7 +700,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   });
 
   it("preserves framing for unchanged JSON bodies without inventing a length for bodyless DELETE", async () => {
-    const { upstream, proxy, reg } = await createTestProxy({ capabilities: ["send"] });
+    const { upstream, proxy, reg } = await createTestProxy({ capabilities: ["chat:write"] });
     const body = JSON.stringify({ channel: "/s/c", seq: 42 });
 
     await proxyRequest(proxy.url, reg.voucher, "/api/community/messages/resolve/properties", { method: "DELETE", body });
@@ -779,27 +749,27 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
 
     // Capability denied → 403 (still not fired). Use the canonical send door
     // (POST channels/{id}/messages → send) since the flat /api/send is deleted.
-    const scoped = broker.mint("agent-1", "l", ["read"], REAL_KEY);
+    const scoped = broker.mint("agent-1", "l", ["chat:read"], REAL_KEY);
     expect((await proxyRequest(proxy.url, scoped.voucher, "/api/community/channels/resolve/messages")).status).toBe(403);
 
     expect(sightings).toEqual([]);
   });
 
-  it("the default capability resolver maps /attachmentUpload and /attachmentDownload to `attach`", async () => {
-    const { broker, proxy, reg: scoped } = await createTestProxy({ capabilities: ["send", "read"] }); // no "attach"
-    const withAttach = broker.mint("agent-2", "l2", ["attach"], REAL_KEY);
+  it("the default capability resolver maps attachment uploads to chat:write and downloads to chat:read", async () => {
+    const { broker, proxy, reg: readOnly } = await createTestProxy({ capabilities: ["chat:read"] });
+    const writeOnly = broker.mint("agent-2", "l2", ["chat:write"], REAL_KEY);
 
-    expect((await proxyRequest(proxy.url, scoped.voucher, "/api/community/channels/resolve/attachments?target=/x/y")).status).toBe(403);
-    expect((await proxyRequest(proxy.url, scoped.voucher, "/api/community/channels/resolve/attachments/att_1")).status).toBe(403);
+    expect((await proxyRequest(proxy.url, readOnly.voucher, "/api/community/channels/resolve/attachments?target=/x/y")).status).toBe(403);
+    expect((await proxyRequest(proxy.url, writeOnly.voucher, "/api/community/channels/resolve/attachments/att_1")).status).toBe(403);
 
-    expect((await proxyRequest(proxy.url, withAttach.voucher, "/api/community/channels/resolve/attachments?target=/x/y")).status).toBe(200);
-    expect((await proxyRequest(proxy.url, withAttach.voucher, "/api/community/channels/resolve/attachments/att_1")).status).toBe(200);
+    expect((await proxyRequest(proxy.url, writeOnly.voucher, "/api/community/channels/resolve/attachments?target=/x/y")).status).toBe(200);
+    expect((await proxyRequest(proxy.url, readOnly.voucher, "/api/community/channels/resolve/attachments/att_1")).status).toBe(200);
   });
 
-  it("attach-only voucher cannot send messages (capability isolation)", async () => {
-    const { proxy, reg } = await createTestProxy({ capabilities: ["attach"] });
+  it("artifact:write-only voucher cannot send messages (capability isolation)", async () => {
+    const { proxy, reg } = await createTestProxy({ capabilities: ["artifact:write"] });
 
-    // Canonical send door requires `send`; an attach-only voucher is denied.
+    // Canonical send door requires `chat:write`; an artifact:write-only voucher is denied.
     const r = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages");
     expect(r.status).toBe(403);
   });
@@ -807,7 +777,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   it("onInboxPullResponse is NOT triggered by canonical attachment download (tightened guard)", async () => {
     let called = 0;
     const { proxy, reg } = await createTestProxy({
-      capabilities: ["attach", "read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse: () => { called++; } },
     });
 
@@ -832,7 +802,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     // this guard.
     const seen: string[] = [];
     const { proxy, reg } = await createTestProxy({
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse: (agentId) => seen.push(agentId) },
     });
 
@@ -847,7 +817,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
   it("surfaces the buffered inboxPull response AND fires onInboxPullResponse", async () => {
     const seen: Array<{ agentId: string; count: number }> = [];
     const { proxy, reg } = await createTestProxy({
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse: (agentId, messages) => seen.push({ agentId, count: messages.length }) },
     });
 
@@ -866,7 +836,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullObservationError = vi.fn();
     const { upstream, proxy, reg } = await createTestProxy({
       upstream: { body },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse, onInboxPullObservationError },
     });
 
@@ -885,7 +855,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullResponse = vi.fn();
     const { upstream, proxy, reg } = await createTestProxy({
       upstream: { body: JSON.stringify({ messages: [{ seq: "#1" }] }) },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse },
     });
 
@@ -913,7 +883,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullObservationError = vi.fn();
     const { proxy, reg } = await createTestProxy({
       upstream: { body },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse, onInboxPullObservationError },
     });
 
@@ -968,7 +938,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullObservationError = vi.fn();
     const { proxy, reg } = await createTestProxy({
       upstream: { body, headers },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse, onInboxPullObservationError },
     });
     const response = await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull");
@@ -992,7 +962,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullObservationError = vi.fn();
     const { proxy, reg } = await createTestProxy({
       upstream: { status: 503, body },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse, onInboxPullObservationError },
     });
 
@@ -1008,7 +978,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullObservationError = vi.fn();
     const { proxy, reg } = await createTestProxy({
       upstream: { body },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: {
         onInboxPullResponse: () => { throw new Error("private observer exception"); },
         onInboxPullObservationError,
@@ -1032,7 +1002,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const onInboxPullObservationError = vi.fn();
     const { proxy, reg } = await createTestProxy({
       upstream: { body },
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: {
         onInboxPullStart: () => { throw new Error("private setup exception"); },
         onInboxPullResponse,
@@ -1059,7 +1029,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     let generation = 0;
     const { proxy, reg } = await createTestProxy({
       server,
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: {
         onInboxPullStart: () => ++generation,
         onInboxPullResponse: (_agentId, _messages, token) => seen.push(token as number),
@@ -1079,7 +1049,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
 
   it("keeps a real inbox pull fail-open when onInboxPullStart throws synchronously", async () => {
     const { upstream, proxy, reg } = await createTestProxy({
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: {
         onInboxPullStart: () => { throw new Error("observation unavailable"); },
         onInboxPullResponse: vi.fn(),
@@ -1120,7 +1090,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server: await startHungUpstream(),
       proxyOptions: { upstreamTimeoutMs: 100 },
       agentId: "a",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
 
     const start = Date.now();
@@ -1137,7 +1107,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server: hung,
       proxyOptions: { upstreamTimeoutMs: 100 },
       agentId: "a",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
 
     await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
@@ -1153,7 +1123,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const { proxy, reg } = await createTestProxy({
       server: hung,
       agentId: "a",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
 
     const controller = new AbortController();
@@ -1180,7 +1150,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server: stalling,
       proxyOptions: { upstreamTimeoutMs: 100 },
       agentId: "a",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
 
     const start = Date.now();
@@ -1207,7 +1177,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       // the idle timer, should be what rescues this connection.
       proxyOptions: { upstreamTimeoutMs: 5000 },
       agentId: "a",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
 
     const start = Date.now();
@@ -1221,7 +1191,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     // A tight timeout that a real (fast) upstream should never come close to.
     const { proxy, reg } = await createTestProxy({
       proxyOptions: { upstreamTimeoutMs: 2000 },
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
 
     const r = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
@@ -1231,7 +1201,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
   it("forwards canonical /api/community/pages routes through the real credential proxy HTTP door", async () => {
     const { upstream, proxy, reg } = await createTestProxy({
       agentId: "agent-pages",
-      capabilities: ["attach", "read", "send"],
+      capabilities: ["artifact:write", "chat:read", "chat:write"],
     });
 
     const send = (reqPath: string, opts?: Parameters<typeof proxyRequest>[3]) =>
@@ -1283,10 +1253,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         body: JSON.stringify({ state: "sent", externalRef: "ext_tg_123", platform: "telegram", messageId: "55" }),
       },
       agentId: "agent-im",
-      capabilities: ["send"],
+      capabilities: ["external:comms"],
       proxyOptions: { onLocalExternalSend, pii },
     });
-    const readOnly = broker.mint("agent-ro", "l", ["read"], REAL_KEY);
+    const readOnly = broker.mint("agent-ro", "l", ["chat:read"], REAL_KEY);
     const sendExternal = (voucher: string, body: Record<string, unknown>) =>
       proxyRequest(proxy.url, voucher, "/api/community/messages/external-send", { body });
 
@@ -1426,7 +1396,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const { proxy, reg } = await createTestProxy({
       server,
       agentId: "agent-ka",
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { upstreamKeepAliveTimeoutMs: 60_000 },
     });
 
@@ -1450,7 +1420,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const { proxy, reg, closeProxy } = await createTestProxy({
       server,
       agentId: "agent-ka-timeout",
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { upstreamKeepAliveTimeoutMs: 120 },
     });
 
@@ -1492,7 +1462,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const { proxy, reg, closeProxy } = await createTestProxy({
       upstream: { body },
       agentId: "agent-pull-order",
-      capabilities: ["read"],
+      capabilities: ["chat:read"],
       proxyOptions: { onInboxPullResponse },
     });
 
@@ -1715,7 +1685,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       launchId: "la",
       proxyOptions: { pullSendAlignment: { parallelWindowMs: 300, now: () => now } },
     });
-    const botB = broker.mint("bot-b", "lb", ["read", "send"], REAL_KEY);
+    const botB = broker.mint("bot-b", "lb", ["chat:read", "chat:write"], REAL_KEY);
 
     // 1. Start in-flight inbox pull for Bot A; concurrently Bot B sends to the EXACT same channel.
     const botAPullPromise = proxyRequest(proxy.url, botA.voucher, "/api/community/users/me/inbox/pull", {
@@ -1957,7 +1927,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server,
       agentId: "bot-send-only",
       launchId: "l1",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
       proxyOptions: { ackBeacons },
     });
 
@@ -2058,10 +2028,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server,
       agentId: "bot-bom",
       launchId: "l1",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
       proxyOptions: { ackBeacons: new InboxAckBeaconStore() },
     });
-    const readOnly = broker.mint("bot-bom-r", "l1", ["read"], REAL_KEY);
+    const readOnly = broker.mint("bot-bom-r", "l1", ["chat:read"], REAL_KEY);
 
     // 1. UTF-8 BOM prepended to JSON MUST be decoded and raw ackCursors stripped (never smuggled!).
     const bomPayload = Buffer.concat([
@@ -2137,7 +2107,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server,
       agentId: "bot-smuggle",
       launchId: "l1",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
     });
     const smuggleBody = {
       channel: "/Alook#5620/general",
@@ -2156,7 +2126,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect((await rawPost("/%3f/..%2fapi/community/users/me/inbox/pull")).status).toBe(400);
 
     // Wildcard-route %2f / %5c traversal bypass attempts MUST be rejected with 400 before route match!
-    const attachOnly = broker.mint("bot-attach", "l2", ["attach"], REAL_KEY);
+    const attachOnly = broker.mint("bot-attach", "l2", ["chat:write"], REAL_KEY);
     expect(
       (await rawPost("/api/community/channels/resolve/attachments/..%2fmessages", attachOnly.voucher)).status,
     ).toBe(400);
@@ -2203,10 +2173,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       server,
       agentId: "bot-pii",
       launchId: "l0",
-      capabilities: ["send"],
+      capabilities: ["chat:write"],
       proxyOptions: { ackBeacons, pii: piiProxy },
     });
-    const fullReg = broker.mint("bot-pii", "l1", ["read", "send"], REAL_KEY);
+    const fullReg = broker.mint("bot-pii", "l1", ["chat:read", "chat:write"], REAL_KEY);
 
     // 1. piiProxy + send-only voucher strips caller ack & ackCursors and NEVER expands beacon without "read"!
     const sendOnlyRes = await proxyRequest(proxy.url, sendOnly.voucher, "/api/community/channels/resolve/messages", {
@@ -2729,13 +2699,13 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         voucherDir: dir,
       });
       expect(broker.upstreamBaseUrl).toBe("https://example.test");
-      const reg = broker.mint("bot", "launch", ["read"], REAL_KEY);
-      expect(broker.check(`bearer   ${reg.voucher}  `, "read").ok).toBe(true);
-      expect(broker.check(`BEARER\t${reg.voucher}`, "read").ok).toBe(true);
-      expect(broker.check("Bearer", "read")).toMatchObject({ ok: false, code: "missing_voucher" });
-      expect(broker.check(`Bearer${reg.voucher}`, "read")).toMatchObject({ ok: false, code: "missing_voucher" });
-      expect(broker.check(`Bearer ${reg.voucher}\nforged`, "read")).toMatchObject({ ok: false, code: "missing_voucher" });
-      expect(broker.check(`Bearer ${" ".repeat(10_000)}`, "read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      const reg = broker.mint("bot", "launch", ["chat:read"], REAL_KEY);
+      expect(broker.check(`bearer   ${reg.voucher}  `, "chat:read").ok).toBe(true);
+      expect(broker.check(`BEARER\t${reg.voucher}`, "chat:read").ok).toBe(true);
+      expect(broker.check("Bearer", "chat:read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      expect(broker.check(`Bearer${reg.voucher}`, "chat:read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      expect(broker.check(`Bearer ${reg.voucher}\nforged`, "chat:read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      expect(broker.check(`Bearer ${" ".repeat(10_000)}`, "chat:read")).toMatchObject({ ok: false, code: "missing_voucher" });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -2761,7 +2731,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-outbound-sent-"));
     registerCleanup(async () => fs.rmSync(dir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: dir });
-    const mainReg = broker.mint("bot_1", "launch_1", ["read", "send"], REAL_KEY);
+    const mainReg = broker.mint("bot_1", "launch_1", MAIN_BOT_CAPABILITIES, REAL_KEY);
 
     const hasPii = (text: string) => (text.includes("BLOCK_PII") ? [{ id: "pii_1", name: "secret" }] : []);
     const pii = {

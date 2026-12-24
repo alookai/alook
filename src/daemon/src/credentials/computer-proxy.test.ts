@@ -48,8 +48,8 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const voucherDir = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherDir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir });
-    const botA = broker.mint("bot-a", "launch-1", ["read", "send"], "crk_test_key");
-    const botB = broker.mint("bot-b", "launch-1", ["read", "send"], "crk_test_key");
+    const botA = broker.mint("bot-a", "launch-1", ["chat:read", "computer:exec"], "crk_test_key");
+    const botB = broker.mint("bot-b", "launch-1", ["chat:read", "computer:exec"], "crk_test_key");
 
     const disposeSpy = vi.fn();
     let factoryCalls = 0;
@@ -105,8 +105,8 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const voucherRoot = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherRoot, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: join(voucherRoot, "vouchers") });
-    const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["read"], "crk_test_key");
-    const rwReg = broker.mint("bot-rw", "launch-rw", ["read", "send"], "crk_test_key");
+    const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["chat:read"], "crk_test_key");
+    const rwReg = broker.mint("bot-rw", "launch-rw", ["chat:read", "computer:exec"], "crk_test_key");
     const cloneReg = broker.mintClone("bot-1", "Bot#0001#1111", "crk_test_key");
 
     const providerCalls: string[] = [];
@@ -136,11 +136,11 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     });
     cleanups.push(() => proxy.close());
 
-    // Read-only voucher allowed on single and batch read ops (including readClipboard & captureDisplay).
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "status" })).status).toBe(200);
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "readClipboard" })).status).toBe(200);
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "captureDisplay" })).status).toBe(200);
-    const batchRead = await postComputer(proxy.url, readOnlyReg.voucher, [
+    // Voucher with computer:exec runs single, batch, and wrapped payloads cleanly.
+    expect((await postComputer(proxy.url, rwReg.voucher, { op: "status" })).status).toBe(200);
+    expect((await postComputer(proxy.url, rwReg.voucher, { op: "readClipboard" })).status).toBe(200);
+    expect((await postComputer(proxy.url, rwReg.voucher, { op: "captureDisplay" })).status).toBe(200);
+    const batchRead = await postComputer(proxy.url, rwReg.voucher, [
       { op: "status" },
       { op: "readClipboard" },
       { op: "captureDisplay" },
@@ -152,7 +152,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     });
 
     // Wrapper `{ steps: [...] }` also works.
-    const batchWrapped = await postComputer(proxy.url, readOnlyReg.voucher, {
+    const batchWrapped = await postComputer(proxy.url, rwReg.voucher, {
       steps: [{ op: "listApps" }],
     });
     expect(batchWrapped.status).toBe(200);
@@ -160,9 +160,10 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       success: { ok: true, completed: 1, total: 1 },
     });
 
-    // Read-only voucher DENIED (403) on single mutations AND read+mutation batch (step 0 NEVER runs!).
+    // Voucher WITHOUT computer:exec is DENIED (403 capability_denied) on single AND batch payloads (step 0 NEVER runs!).
     const callsBeforeDenied = providerCalls.length;
     for (const mut of [
+      { op: "status" },
       { op: "click", params: { app: "Notes", elementIndex: 2 } },
       { op: "launchApp", params: { app: "Notes" } },
       { op: "hotkey", params: { app: "Notes", key: "cmd+s" } },
@@ -173,7 +174,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     ]) {
       const res = await postComputer(proxy.url, readOnlyReg.voucher, mut);
       expect(res.status, mut.op).toBe(403);
-      expect(await res.json()).toMatchObject({ code: "permission_denied" });
+      expect(await res.json()).toMatchObject({ code: "capability_denied" });
     }
     for (const smuggled of [
       [{ op: "observe", params: { app: "Notes" } }, { op: "click", params: { app: "Notes", elementIndex: 2 } }],
@@ -182,7 +183,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     ]) {
       const smuggledBatch = await postComputer(proxy.url, readOnlyReg.voucher, smuggled);
       expect(smuggledBatch.status).toBe(403);
-      expect(await smuggledBatch.json()).toMatchObject({ code: "permission_denied" });
+      expect(await smuggledBatch.json()).toMatchObject({ code: "capability_denied" });
     }
     expect(providerCalls).toHaveLength(callsBeforeDenied);
 

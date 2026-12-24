@@ -2,10 +2,33 @@ import * as http from "http";
 import * as https from "https";
 import { URL } from "url";
 import {
+  BOT_CAPABILITIES,
+  CLONE_DENY,
+  MAIN_BOT_CAPABILITIES,
+  MAIN_BOT_POLICY,
+  attenuatePolicy,
+  authorizeCapability,
+  authorizeProxyRequest,
+  bindOwnerDmScope,
+  isBotCapability,
+  localOnlyClonePolicy,
+  ownerDmClonePolicy,
+  policyFromCapabilities,
+  type BotCapability,
+  type BotPolicy,
+  type PolicyDecision,
+  type PolicyNarrowing,
+  type ProxyAuthorizationTarget,
+  type ScopeTargetKind,
+  type WriteScope,
+} from "./bot-policy.js";
+import {
   CredentialBroker,
   type Capability,
+  type CloneOrigin,
   type CloneVoucherIdentity,
   type CredentialBrokerConfig,
+  type MintCloneOptions,
   type ProxyHeaderNames,
   type VoucherCheck,
   type VoucherRegistration,
@@ -18,7 +41,14 @@ import {
   checkLocalRefBodyBarrier,
   dispatchLocalInboxPull,
   hasLocalRefInQuery,
+  localAlignmentActorKey,
 } from "./proxy-local-clones.js";
+import {
+  checkPostBodyScopePolicy,
+  checkPreBodyScopePolicy,
+  injectBoundInboxPullChannelId,
+  maybeInjectBoundApprovalTargetChannelId,
+} from "./proxy-scope-guard.js";
 import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   createUpstreamFetch,
@@ -51,10 +81,25 @@ import { DEFAULT_UPSTREAM_TIMEOUT_MS, matchProxyRoute, type MatchedProxyRoute } 
 
 export type { ChannelFollowMutation as LocalChannelFollowMutationInput } from "../daemon/channel-follow-watchdog.js";
 export {
+  BOT_CAPABILITIES,
+  CLONE_DENY,
   CredentialBroker,
   DEFAULT_CAPABILITY_RESOLVER,
+  MAIN_BOT_CAPABILITIES,
+  MAIN_BOT_POLICY,
+  attenuatePolicy,
+  authorizeCapability,
+  authorizeProxyRequest,
+  bindOwnerDmScope,
+  isBotCapability,
+  localOnlyClonePolicy,
+  ownerDmClonePolicy,
+  policyFromCapabilities,
+  type BotCapability,
+  type BotPolicy,
   type Capability,
   type CapabilityResolver,
+  type CloneOrigin,
   type CloneVoucherIdentity,
   type CredentialBrokerConfig,
   type CredentialProxyOptions,
@@ -62,12 +107,18 @@ export {
   type InboxPullObservationFailure,
   type InboxPullObservationFailureReason,
   type LocalExternalSendAttachment,
+  type MintCloneOptions,
+  type PolicyDecision,
+  type PolicyNarrowing,
+  type ProxyAuthorizationTarget,
   type ProxyHeaderNames,
   type RunningProxy,
+  type ScopeTargetKind,
   type UpstreamFetchInit,
   type UpstreamFetchResponse,
   type VoucherCheck,
   type VoucherRegistration,
+  type WriteScope,
 };
 
 const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
@@ -219,7 +270,7 @@ export async function startCredentialProxy(
         return;
       }
 
-      // ── 2. Voucher & capability validation ───────────────────────────────
+      // ── 2. Voucher, denied routes, and unified capability validation ──────
       const rawAuth = broker.check(req.headers["authorization"]);
       if (!rawAuth.ok) {
         writeJson(res, rawAuth.status, { error: rawAuth.error, code: rawAuth.code });
@@ -227,43 +278,6 @@ export async function startCredentialProxy(
         return;
       }
       const reg = rawAuth.reg;
-
-      // ── 2b. Local clone inbox pull + fail-closed cloud read-only gate ────
-      if (reg.clone) {
-        if (matched?.spec.id === "users.inbox.pull" && clonesService) {
-          const requiredCap = resolveCap ? resolveCap(method, pathname) : matched.capability;
-          if (requiredCap && !reg.capabilities.has(requiredCap)) {
-            writeJson(res, 403, { error: `capability '${requiredCap}' not granted to this voucher`, code: "capability_denied" });
-            req.resume();
-            return;
-          }
-          await dispatchLocalInboxPull({
-            req,
-            res,
-            reg,
-            clonesService,
-            pullSendAlignmentGuard,
-          });
-          return;
-        }
-        if (!(matched?.spec.cloneReadAllowed === true && method === "GET")) {
-          writeJson(res, 403, {
-            error: "local clone cannot perform Alook cloud writes or main-bot management actions",
-            code: "clone_read_only",
-          });
-          req.resume();
-          return;
-        }
-      }
-      const requiredCap = resolveCap ? resolveCap(method, pathname) : matched?.capability;
-      if (requiredCap && !reg.capabilities.has(requiredCap)) {
-        writeJson(res, 403, {
-          error: `capability '${requiredCap}' not granted to this voucher`,
-          code: "capability_denied",
-        });
-        req.resume();
-        return;
-      }
 
       // ── 3. Declarative denied routes (`403` / `404` / `410`) ─────────────
       if (matched.spec.locality.kind === "denied") {
@@ -275,10 +289,38 @@ export async function startCredentialProxy(
         return;
       }
 
+      const requiredCap = resolveCap ? resolveCap(method, pathname) : matched.requiredCapability;
+      const capDecision = authorizeCapability(reg.policy, requiredCap);
+      if (!capDecision.allowed) {
+        writeJson(res, capDecision.status, {
+          error: capDecision.error,
+          code: capDecision.code,
+        });
+        req.resume();
+        return;
+      }
+
+      // Unbound clone inbox pull resolves strictly locally in `/.local/clones` (identity routing, not permission).
+      if (reg.clone && !reg.clone.ownerDmChannelId && matched.spec.id === "users.inbox.pull" && clonesService) {
+        await dispatchLocalInboxPull({
+          req,
+          res,
+          reg,
+          clonesService,
+          pullSendAlignmentGuard,
+        });
+        return;
+      }
+
       // ── 3b. Fail-closed `/.local/*` query ref barrier (never forward to cloud) ─
       if (hasLocalRefInQuery(requestUrl)) {
         writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
         req.resume();
+        return;
+      }
+
+      // ── 3c. Pre-body writeScope enforcement (query_ref / upload_target_or_unscoped) ─
+      if (!checkPreBodyScopePolicy({ req, res, reg, matched, requestUrl })) {
         return;
       }
 
@@ -312,9 +354,8 @@ export async function startCredentialProxy(
         onPiiError: reportPiiError,
       });
       if (prepared.handled) return;
-      let { filteredBody } = prepared;
+      let { filteredBody, filteredContentType } = prepared;
       const {
-        filteredContentType,
         filteredSendChannel,
         sentAttachmentIds,
         extFiltered,
@@ -342,8 +383,36 @@ export async function startCredentialProxy(
       if (bodyBarrier.handled) return;
       if (!filteredBody && bodyBarrier.bufferedBody) filteredBody = bodyBarrier.bufferedBody;
 
-      // Main-bot `inbox pull --ack <localBeacon>` is resolved locally.
-      if (!reg.clone && matched.spec.id === "users.inbox.pull" && rawPullAck) {
+      // ── 4b. Post-body writeScope enforcement (send_body_and_path / body_channel_ref / schedule) ─
+      const postScopeOk = await checkPostBodyScopePolicy({
+        res,
+        reg,
+        matched,
+        requestUrl,
+        filteredBody,
+        filteredSendChannel,
+        broker,
+        fetchUpstream,
+        timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+      });
+      if (!postScopeOk || res.destroyed) return;
+
+      // ── 4c. Bound clone approval-card `targetChannelId` injection ────────
+      const approvalInjected = await maybeInjectBoundApprovalTargetChannelId({
+        req,
+        res,
+        reg,
+        matched,
+        filteredBody,
+      });
+      if (approvalInjected.handled) return;
+      if (approvalInjected.filteredBody !== filteredBody) {
+        filteredBody = approvalInjected.filteredBody;
+        filteredContentType = "application/json";
+      }
+
+      // Main-bot and bound-clone `inbox pull --ack <localBeacon>` resolve locally.
+      if (matched.spec.id === "users.inbox.pull" && rawPullAck) {
         const handled = await dispatchLocalInboxPull({
           req,
           res,
@@ -358,6 +427,12 @@ export async function startCredentialProxy(
           },
         });
         if (handled) return;
+      }
+
+      // Bound clone cloud `inbox pull` is strictly scoped to its `ownerDmChannelId`.
+      if (reg.clone?.ownerDmChannelId && matched.spec.id === "users.inbox.pull") {
+        filteredBody = injectBoundInboxPullChannelId(filteredBody, reg.clone.ownerDmChannelId);
+        filteredContentType = "application/json";
       }
 
       // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*`) ─
@@ -483,9 +558,10 @@ export async function startCredentialProxy(
       if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       if (matched.spec.id === "channels.messages.send") {
-        await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
+        const alignmentActorKey = localAlignmentActorKey(reg);
+        await pullSendAlignmentGuard.waitForInFlightPulls(alignmentActorKey);
         if (res.destroyed) return;
-        const alignment = pullSendAlignmentGuard.checkSend(reg.agentId, {
+        const alignment = pullSendAlignmentGuard.checkSend(alignmentActorKey, {
           channel: sendTarget?.channel,
           channelId: sendTarget?.channelId,
         });
@@ -543,21 +619,27 @@ export async function startCredentialProxy(
         wakeIngress,
         recordLocalWakeError,
         pullSendAlignmentGuard,
-        onPull,
-        onPullSettled,
+        onPull: reg.clone ? undefined : onPull,
+        onPullSettled: reg.clone ? undefined : onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
-        ...(isInboxPull && !reg.clone && clonesService
+        ...(isInboxPull && clonesService && (!reg.clone || Boolean(reg.clone.ownerDmChannelId))
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {
                   const remaining = pullMax !== undefined ? Math.max(0, pullMax - cloudCount) : undefined;
+                  const sender = reg.clone
+                    ? { isMain: false, cloneHandle: reg.clone.cloneHandle }
+                    : { isMain: true };
                   if (remaining === 0) {
-                    return clonesService.hasUnreadForMain(reg.agentId)
+                    const hasMoreLocal = reg.clone
+                      ? clonesService.hasUnreadForClone(reg.agentId, reg.clone.cloneHandle)
+                      : clonesService.hasUnreadForMain(reg.agentId);
+                    return hasMoreLocal
                       ? { messages: [], hasMore: true, ackApplied: [] }
                       : null;
                   }
-                  const pulled = clonesService.pullInbox(reg.agentId, { isMain: true }, { max: remaining });
+                  const pulled = clonesService.pullInbox(reg.agentId, sender, { max: remaining });
                   return pulled.messages.length > 0
                     ? { messages: pulled.messages, hasMore: pulled.hasMore, ackApplied: pulled.ackApplied }
                     : null;

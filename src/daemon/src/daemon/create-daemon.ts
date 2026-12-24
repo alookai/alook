@@ -625,6 +625,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onAuthRejected: opts.onAuthRejected,
     onTelemetry: telemetry.recordWsControlTelemetry,
+    shouldBypassWakeCoordinator: (cmd) =>
+      Boolean(
+        cmd.unreadNotice.channelId
+        && localClonesRef?.runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId),
+      ),
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     logger: log.child("ws"),
@@ -710,6 +715,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     machineService: localServices.machine,
     telemetry,
     botSync,
+    localClones: localClones.runtime,
     ensureAgentWorkdir: (agentId) => ensureAgentWorkdir(workingDirectoryBase, agentId),
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     e2eePubKey: e2eeKey.pubKeyB64Url,
