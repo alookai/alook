@@ -699,8 +699,7 @@
       "prefixes": [
         "src/api/src/",
         "src/ws-do/src/",
-        "src/shared/src/community/actor-egress.ts",
-        "src/shared/src/db/queries/community/user-profile.ts"
+        "src/shared/src/"
       ]
     },
     {
@@ -748,7 +747,7 @@
         "src/api/",
         "src/web/src/lib/community/",
         "src/web/src/components/community/",
-        "src/daemon/src/cli/",
+        "src/daemon/src/",
         "src/queue-worker/",
         "src/web/eslint.config.mjs"
       ]
@@ -778,11 +777,9 @@
     {
       "file": "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
       "prefixes": [
-        "src/web/src/components/",
-        "src/web/src/app/",
+        "src/web/src/",
         "src/web/blog/src/",
-        "src/storybook/",
-        "src/web/src/lib/community/testids.ts"
+        "src/storybook/"
       ]
     },
     {
@@ -815,6 +812,13 @@
       "file": "scripts/ci/contracts/daemon-security-contract.test.ts",
       "prefixes": [
         "src/daemon/src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts",
+      "prefixes": [
+        "src/shared/package.json",
+        "tests/integration/daemon/vitest.config.mts"
       ]
     },
     {
@@ -978,12 +982,9 @@
     {
       "file": "scripts/ci/contracts/rate-limit-policy-contract.test.ts",
       "prefixes": [
-        "src/shared/src/lib/rate-limits.ts",
-        "src/shared/src/community/rate-limit.ts",
         "src/api/src/",
-        "src/ws-do/src/rate-limit-do.ts",
-        "src/ws-do/src/rate-limit-sharding.ts",
-        "src/ws-do/src/routes/rate-limit.ts"
+        "src/shared/src/",
+        "src/ws-do/src/"
       ]
     },
     {
