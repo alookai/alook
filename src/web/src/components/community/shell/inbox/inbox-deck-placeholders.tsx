@@ -1,37 +1,9 @@
 "use client"
 
-import type { ComponentProps, ReactNode } from "react"
+import type { ReactNode } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
-import { SkeletonGroup } from "@/components/ui/skeleton-group"
-import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
-import { InboxWorkPendingInputSkeleton } from "./inbox-work-pending-input-skeleton"
-
-const workThreadCardLazy = createPreloadableLazy(
-  () => import("./inbox-work-thread-card").then((mod) => mod.InboxWorkThreadCard),
-  undefined, { label: "work thread" },
-)
-const WorkThreadCard = workThreadCardLazy.Component
-
-export function preloadInboxWorkThreadCard(): void {
-  void workThreadCardLazy.preload().catch(() => undefined)
-}
-
-function WorkThreadFrame({ children }: { children?: ReactNode }) {
-  return (
-    <article
-      data-slot="inbox-deck-card"
-      data-work-thread="true"
-      className={cn(
-        "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
-        styles.deckCard,
-      )}
-    >
-      {children}
-    </article>
-  )
-}
 
 function InboxCardHeaderSkeleton({
   titleClassName,
@@ -91,50 +63,6 @@ const DEFAULT_HEADER_TRAILING = (
     <Skeleton className="size-8 rounded-full" />
   </div>
 )
-
-export function InboxWorkThreadCardSkeleton({
-  needsInput = false,
-  showComposer = true,
-}: {
-  needsInput?: boolean
-  showComposer?: boolean
-}) {
-  return (
-    <SkeletonGroup
-      role="status"
-      aria-label={needsInput ? "Loading Workbench prompt" : "Loading Workbench thread"}
-      data-slot="inbox-work-thread-card-skeleton"
-      className="flex min-h-0 flex-1 flex-col"
-    >
-      <InboxCardHeaderSkeleton
-        titleClassName="w-36 max-w-[65%]"
-        subtitleClassName="w-20"
-        trailing={needsInput ? <Skeleton className="h-6 w-20 shrink-0 rounded-full" /> : DEFAULT_HEADER_TRAILING}
-      />
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 pt-2 pb-6">
-        {needsInput ? <InboxWorkPendingInputSkeleton /> : <InboxCardMessageRowsSkeleton />}
-      </div>
-      {showComposer && (
-        <div className="shrink-0 px-3 pt-1 pb-3">
-          <Skeleton className="h-12 w-full rounded-(--community-composer-top-radius) opacity-75" />
-        </div>
-      )}
-    </SkeletonGroup>
-  )
-}
-
-export function LazyInboxWorkThreadCard(props: ComponentProps<typeof WorkThreadCard>) {
-  return <WorkThreadCard {...props} loadControl={{
-    active: props.isActive && !props.isPreviewOnly,
-    inactive: <WorkThreadFrame />,
-    fallback: (
-      <WorkThreadFrame>
-        <InboxWorkThreadCardSkeleton needsInput={props.workThread.needsInput} />
-      </WorkThreadFrame>
-    ),
-    wrapStatus: status => <WorkThreadFrame>{status}</WorkThreadFrame>,
-  }} />
-}
 
 export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean }) {
   return (

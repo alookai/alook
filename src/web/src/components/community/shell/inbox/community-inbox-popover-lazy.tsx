@@ -4,7 +4,7 @@ import type { ComponentProps } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
-import { InboxUnreadsSkeleton, preloadInboxWorkThreadCard } from "./inbox-deck-placeholders"
+import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 
 const inboxPopoverLazy = createPreloadableLazy(
   () => import("./community-inbox-popover").then((mod) => mod.InboxPopover),
@@ -36,5 +36,4 @@ export function LazyInboxPopover(props: ComponentProps<typeof inboxPopoverLazy.C
 
 export function preloadInboxPopover(): void {
   void inboxPopoverLazy.preload().catch(() => undefined)
-  preloadInboxWorkThreadCard()
 }

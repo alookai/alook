@@ -62,7 +62,7 @@ function optionButtonVariant(option: WorkPendingInputOption): "default" | "destr
   return "outline"
 }
 
-export const WorkPendingInputBody = memo(function WorkPendingInputBody({
+const WorkPendingInputBody = memo(function WorkPendingInputBody({
   pendingInput,
   surface = "card",
   submitting = false,

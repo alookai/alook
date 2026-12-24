@@ -904,12 +904,6 @@ export function useWorkLiveTurnOptimisticPending(channelId: string | null): bool
   })
 }
 
-export function useWorkRespondedInputIds(channelId: string | null): readonly string[] {
-  return useSelector(workRespondedInputStore, (state) =>
-    channelId ? state.get(channelId) ?? EMPTY_RESPONDED_INPUT_IDS : EMPTY_RESPONDED_INPUT_IDS,
-  )
-}
-
 export function useWorkLiveTurnSessionPhase(channelId: string | null): WorkLiveTurnPhase | undefined {
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.sessionPhase : undefined))
 }

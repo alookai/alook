@@ -6982,11 +6982,7 @@
       "candidates": [
         "InboxCardHeaderSkeleton",
         "InboxCardMessageRowsSkeleton",
-        "InboxUnreadsSkeleton",
-        "InboxWorkThreadCardSkeleton",
-        "LazyInboxWorkThreadCard",
-        "WorkThreadCard",
-        "WorkThreadFrame"
+        "InboxUnreadsSkeleton"
       ],
       "kind": "composition",
       "examples": [
@@ -7134,41 +7130,6 @@
       "kind": "environment",
       "examples": [],
       "reason": "Authenticated Inbox preview requires the original account-qualified read-state snapshot, channel-access lifecycle and canonical message/profile collections. Isolated workbench stories mount the empty Inbox with local inputs and do not mount this connected preview; its loading, message, pagination, retry and access branches require real application QA."
-    },
-    {
-      "source": "src/web/src/components/community/shell/inbox/inbox-work-pending-input-skeleton.tsx",
-      "application": "Web",
-      "candidates": [
-        "InboxWorkPendingInputSkeleton"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-shell-details--workbench-unreads-desktop",
-          "region": "Loading skeleton for Workbench Needs input prompt card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/shell/inbox/inbox-work-thread-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "InboxWorkPendingInputBody",
-        "InboxWorkThreadCard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-shell-details--workbench-unreads-desktop",
-          "region": "Workbench Needs input and completed unread cards inside Inbox Unreads deck"
-        },
-        {
-          "story": "web-business-shell-details--workbench-unreads-mobile",
-          "region": "Mobile Workbench Needs input and completed unread cards inside Inbox Unreads deck"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/shell/me-root-route.tsx",

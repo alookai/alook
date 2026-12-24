@@ -78,26 +78,20 @@ describe("community-inbox-popover-lazy", () => {
     }
   })
 
-  it("preloads inbox-work-thread-card alongside InboxPopover and renders aligned InboxWorkThreadCardSkeleton without bare Loading text", async () => {
-    const workCardPreloadSpy = vi.fn()
+  it("renders InboxUnreadsSkeleton without bare Loading text and preloads InboxPopover cleanly", async () => {
+    const loaderSpy = vi.fn()
     vi.resetModules()
-    vi.doMock("./community-inbox-popover", () => ({
-      InboxPopover: () => <div data-testid="mock-inbox-popover" />,
-    }))
-    vi.doMock("./inbox-deck-placeholders", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("./inbox-deck-placeholders")>()
-      return {
-        ...actual,
-        preloadInboxWorkThreadCard: workCardPreloadSpy,
-      }
+    vi.doMock("./community-inbox-popover", () => {
+      loaderSpy()
+      return { InboxPopover: () => <div data-testid="mock-inbox-popover" /> }
     })
     const { preloadInboxPopover } = await import("./community-inbox-popover-lazy")
     preloadInboxPopover()
-    expect(workCardPreloadSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(loaderSpy).toHaveBeenCalledTimes(1))
 
-    const { InboxWorkThreadCardSkeleton } = await import("./inbox-deck-placeholders")
-    const view = render(<InboxWorkThreadCardSkeleton needsInput={false} />)
-    expect(view.container.querySelector('[data-slot="inbox-work-thread-card-skeleton"]')).not.toBeNull()
+    const { InboxUnreadsSkeleton } = await import("./inbox-deck-placeholders")
+    const view = render(<InboxUnreadsSkeleton />)
+    expect(view.container.querySelector('[role="status"]')).not.toBeNull()
     expect(view.container.textContent).not.toContain("Loading")
     view.unmount()
   })
