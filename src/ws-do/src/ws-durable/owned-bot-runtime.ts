@@ -4,7 +4,6 @@ import {
   WS_EVENTS,
   encodeCommunityBrowserEvent,
   isValidCommunityUserTarget,
-  type ActiveWorkThreadSnapshot,
   type BotCloneSummary,
   type CommunityBotRuntimeUpdate,
   type OwnedBotRuntimeEntry,
@@ -377,23 +376,12 @@ export async function sendOwnedBotRuntimeSnapshot(
   const snapshotAt = new Date(nowMs).toISOString()
 
   try {
-    const listRunningWorkThreads = queries.communityWorkThread?.listRunningWorkThreadsForOwner
-    const [runtimeState, runningWorkThreads] = await Promise.all([
-      context.ownedBotRuntime
-        ? ensureHydrated(context).catch((err) => {
-            context.log.warn("owned_bot_runtime_snapshot_hydrate_failed", { userId, err: String(err) })
-            return null
-          })
-        : Promise.resolve(null),
-      listRunningWorkThreads
-        ? withD1Retry(() => listRunningWorkThreads(createPrimaryDb(context.env.DB), userId), {
-            route: "ws-do:bot-runtime-snapshot-work-threads",
-          }).catch((err) => {
-            context.log.warn("owned_bot_runtime_snapshot_work_threads_failed", { userId, err: String(err) })
-            return undefined
-          })
-        : Promise.resolve(undefined),
-    ])
+    const runtimeState = context.ownedBotRuntime
+      ? await ensureHydrated(context).catch((err) => {
+          context.log.warn("owned_bot_runtime_snapshot_hydrate_failed", { userId, err: String(err) })
+          return null
+        })
+      : null
     if (socketState.seq !== mySeq) return
     if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
     const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
@@ -402,17 +390,14 @@ export async function sendOwnedBotRuntimeSnapshot(
     const bots: OwnedBotRuntimeEntry[] = runtimeState
       ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
       : []
-    const workThreadsField = runningWorkThreads !== undefined
-      ? { runningWorkThreads: [...runningWorkThreads] as ActiveWorkThreadSnapshot[] }
-      : {}
-    const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, ...workThreadsField, snapshotAt })
+    const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, snapshotAt })
     if (encoded.ok) {
       try { ws.send(encoded.body) } catch { return }
       await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
       return
     }
     if (encoded.reason === "oversized" && bots.length > 0) {
-      const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], ...workThreadsField, snapshotAt })
+      const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], snapshotAt })
       if (emptySnap.ok) {
         try { ws.send(emptySnap.body) } catch { return }
         for (const entry of bots) {

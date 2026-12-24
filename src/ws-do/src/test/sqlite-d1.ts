@@ -2,7 +2,6 @@ import type { SQLInputValue } from "node:sqlite"
 import { createRequire } from "node:module"
 import * as machineTables from "../../../shared/src/db/community-machine-schema"
 import * as communityTables from "../../../shared/src/db/community-schema"
-import * as workThreadTables from "../../../shared/src/db/work-threads-schema"
 import { session, user } from "../../../shared/src/db/schema"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
@@ -27,7 +26,7 @@ export function createCountingSqliteD1(openDbs: Array<InstanceType<typeof Databa
   const allTables = [
     user,
     session,
-    ...Object.values({ ...communityTables, ...machineTables, ...workThreadTables }).filter((value) => is(value, SQLiteTable)),
+    ...Object.values({ ...communityTables, ...machineTables }).filter((value) => is(value, SQLiteTable)),
   ]
   for (const table of allTables) {
     const config = getTableConfig(table)

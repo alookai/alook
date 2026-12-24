@@ -3,7 +3,6 @@ import {
   DAILY_QUOTA_HISTORY_WINDOW_DAYS,
   type DailyUsageSnapshot,
   type ProviderQuotaSnapshot,
-  type WorkThreadDailyUsageSnapshot,
 } from "@alook/shared";
 
 const USAGE_UPSERT_SQL = `
@@ -39,32 +38,6 @@ const USAGE_UPSERT_SQL = `
        ELSE MAX(community_bot_daily_token_usage.active_ms, excluded.active_ms)
      END) IS NOT community_bot_daily_token_usage.active_ms
      OR community_bot_daily_token_usage.breakdowns IS NOT excluded.breakdowns`;
-
-const WORK_THREAD_USAGE_UPSERT_SQL = `
-  INSERT INTO work_thread_daily_token_usage (
-    machine_id, owner_user_id, day,
-    input_tokens, output_tokens, cache_tokens,
-    active_ms,
-    breakdowns,
-    updated_at
-  )
-  SELECT id, user_id, ?, ?, ?, ?, ?, ?, ?
-  FROM community_machine
-  WHERE id = ? AND user_id = ?
-  ON CONFLICT(machine_id, day) DO UPDATE SET
-    owner_user_id = excluded.owner_user_id,
-    input_tokens = excluded.input_tokens,
-    output_tokens = excluded.output_tokens,
-    cache_tokens = excluded.cache_tokens,
-    active_ms = COALESCE(excluded.active_ms, work_thread_daily_token_usage.active_ms),
-    breakdowns = excluded.breakdowns,
-    updated_at = excluded.updated_at
-  WHERE work_thread_daily_token_usage.owner_user_id IS NOT excluded.owner_user_id
-     OR work_thread_daily_token_usage.input_tokens IS NOT excluded.input_tokens
-     OR work_thread_daily_token_usage.output_tokens IS NOT excluded.output_tokens
-     OR work_thread_daily_token_usage.cache_tokens IS NOT excluded.cache_tokens
-     OR COALESCE(excluded.active_ms, work_thread_daily_token_usage.active_ms) IS NOT work_thread_daily_token_usage.active_ms
-     OR work_thread_daily_token_usage.breakdowns IS NOT excluded.breakdowns`;
 
 const QUOTA_REPLACE_SQL = `
   INSERT INTO community_machine_backend_quota (
@@ -158,43 +131,6 @@ export function prepareUsagePrune(
         WHERE user_id = ? AND machine_id = ?
       )
   `).bind(botId, oldestDay, botId, machineId);
-}
-
-export function prepareWorkThreadUsageUpsert(
-  db: D1Database,
-  identity: { machineId: string; userId: string },
-  snapshot: WorkThreadDailyUsageSnapshot,
-  nowIso: string,
-): D1PreparedStatement {
-  const breakdowns = snapshot.breakdowns && snapshot.breakdowns.length > 0
-    ? JSON.stringify(snapshot.breakdowns)
-    : null;
-  return db.prepare(WORK_THREAD_USAGE_UPSERT_SQL).bind(
-    snapshot.day,
-    snapshot.metrics.input,
-    snapshot.metrics.output,
-    snapshot.metrics.cache,
-    snapshot.metrics.activeMs ?? null,
-    breakdowns,
-    nowIso,
-    identity.machineId,
-    identity.userId,
-  );
-}
-
-export function prepareWorkThreadUsagePrune(
-  db: D1Database,
-  identity: { machineId: string; userId: string },
-  oldestDay: string,
-): D1PreparedStatement {
-  return db.prepare(`
-    DELETE FROM work_thread_daily_token_usage
-    WHERE owner_user_id = ? AND day < ?
-      AND EXISTS (
-        SELECT 1 FROM community_machine
-        WHERE id = ? AND user_id = ?
-      )
-  `).bind(identity.userId, oldestDay, identity.machineId, identity.userId);
 }
 
 export function prepareMachineTimeZoneUpdate(

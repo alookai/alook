@@ -478,7 +478,6 @@ describe("WebSocketDurableObject", () => {
       expect(readSentFrames(ws)).toContainEqual({
         type: "community:bot.runtime_snapshot",
         bots: [],
-        runningWorkThreads: [],
         snapshotAt: expect.any(String),
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       })

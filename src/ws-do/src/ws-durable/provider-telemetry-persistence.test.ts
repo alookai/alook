@@ -7,8 +7,6 @@ import {
   prepareUsagePrune,
   prepareMachineTimeZoneUpdate,
   prepareUsageUpsert,
-  prepareWorkThreadUsagePrune,
-  prepareWorkThreadUsageUpsert,
 } from "./provider-telemetry-persistence.js";
 
 function d1Adapter(sqlite: DatabaseSync): D1Database {
@@ -86,21 +84,6 @@ describe("provider telemetry persistence SQL", () => {
         id TEXT PRIMARY KEY NOT NULL,
         user_id TEXT NOT NULL,
         time_zone TEXT
-      );
-      CREATE TABLE work_thread_daily_token_usage (
-        machine_id TEXT NOT NULL,
-        owner_user_id TEXT NOT NULL,
-        day TEXT NOT NULL,
-        input_tokens INTEGER,
-        output_tokens INTEGER,
-        cache_tokens INTEGER,
-        active_ms INTEGER,
-        breakdowns TEXT CHECK (
-          breakdowns IS NULL
-          OR (json_valid(breakdowns) AND json_type(breakdowns) = 'array' AND json_array_length(breakdowns) BETWEEN 1 AND 32)
-        ),
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (machine_id, day)
       );
       CREATE TABLE community_machine_backend_quota (
         machine_id TEXT NOT NULL,
@@ -440,86 +423,5 @@ describe("provider telemetry persistence SQL", () => {
     });
     expect(afterBackward[28]?.limits[0]?.usedPercent).toBe(77);
     expect(afterBackward[29]).toEqual(afterSameDay[29]);
-  });
-
-  it("upserts and prunes work_thread_daily_token_usage strictly from authenticated machine ownership without touching bot rows", () => {
-    sqlite.prepare("INSERT INTO community_machine (id, user_id) VALUES (?, ?)").run("machine_2", "owner_2");
-
-    // Foreign owner / machine mismatch writes 0 rows
-    expect(run(prepareWorkThreadUsageUpsert(
-      db,
-      { machineId: "machine_1", userId: "owner_2" },
-      { day: "2026-12-13", metrics: { input: 100, output: 40, cache: 10, activeMs: 5_000 } },
-      "2026-12-13T10:00:00.000Z",
-    )).changes).toBe(0);
-    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM work_thread_daily_token_usage").get()).toEqual({ count: 0 });
-
-    const breakdowns = [
-      { backendId: "claude", model: "claude-sonnet-4-6", metrics: { input: 100, output: 40, cache: 10, activeMs: 5_000 } },
-    ];
-    expect(run(prepareWorkThreadUsageUpsert(
-      db,
-      { machineId: "machine_1", userId: "owner_1" },
-      { day: "2026-12-13", metrics: { input: 100, output: 40, cache: 10, activeMs: 5_000 }, breakdowns },
-      "2026-12-13T10:00:00.000Z",
-    )).changes).toBe(1);
-
-    // Identical replay is a no-op (changes === 0)
-    expect(run(prepareWorkThreadUsageUpsert(
-      db,
-      { machineId: "machine_1", userId: "owner_1" },
-      { day: "2026-12-13", metrics: { input: 100, output: 40, cache: 10, activeMs: 5_000 }, breakdowns },
-      "2026-12-13T10:05:00.000Z",
-    )).changes).toBe(0);
-
-    // Omitting activeMs on update preserves existing active_ms via COALESCE
-    expect(run(prepareWorkThreadUsageUpsert(
-      db,
-      { machineId: "machine_1", userId: "owner_1" },
-      { day: "2026-12-13", metrics: { input: 200, output: 80, cache: 20 } },
-      "2026-12-13T10:10:00.000Z",
-    )).changes).toBe(1);
-    expect(sqlite.prepare(
-      "SELECT owner_user_id, input_tokens, output_tokens, cache_tokens, active_ms FROM work_thread_daily_token_usage WHERE machine_id = ? AND day = ?",
-    ).get("machine_1", "2026-12-13")).toEqual({
-      owner_user_id: "owner_1",
-      input_tokens: 200,
-      output_tokens: 80,
-      cache_tokens: 20,
-      active_ms: 5_000,
-    });
-
-    // Bot daily token usage table remains completely untouched
-    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM community_bot_daily_token_usage").get()).toEqual({ count: 0 });
-
-    // Seed an expired row for machine_1, a deleted machine owned by owner_1, and machine_2 (owner_2)
-    run(prepareWorkThreadUsageUpsert(
-      db,
-      { machineId: "machine_1", userId: "owner_1" },
-      { day: "2026-11-01", metrics: { input: 10, output: 5, cache: 0 } },
-      "2026-11-01T10:00:00.000Z",
-    ));
-    sqlite.prepare(
-      "INSERT INTO work_thread_daily_token_usage (machine_id, owner_user_id, day, input_tokens, output_tokens, cache_tokens, active_ms, breakdowns, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run("deleted_machine_1", "owner_1", "2026-10-20", 50, 10, 0, null, null, "2026-10-20T10:00:00.000Z");
-    sqlite.prepare(
-      "INSERT INTO work_thread_daily_token_usage (machine_id, owner_user_id, day, input_tokens, output_tokens, cache_tokens, active_ms, breakdowns, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run("deleted_machine_1", "owner_1", "2026-12-10", 70, 20, 0, null, null, "2026-12-10T10:00:00.000Z");
-    run(prepareWorkThreadUsageUpsert(
-      db,
-      { machineId: "machine_2", userId: "owner_2" },
-      { day: "2026-11-01", metrics: { input: 10, output: 5, cache: 0 } },
-      "2026-11-01T10:00:00.000Z",
-    ));
-
-    // Wrong owner cannot prune owner_1's rows
-    expect(run(prepareWorkThreadUsagePrune(db, { machineId: "machine_1", userId: "owner_2" }, "2026-11-12")).changes).toBe(0);
-    // Authenticated owner prunes expired rows for BOTH active machine_1 AND deleted_machine_1, keeping unexpired + owner_2 rows
-    expect(run(prepareWorkThreadUsagePrune(db, { machineId: "machine_1", userId: "owner_1" }, "2026-11-12")).changes).toBe(2);
-    expect(sqlite.prepare("SELECT machine_id, day FROM work_thread_daily_token_usage ORDER BY machine_id, day").all()).toEqual([
-      { machine_id: "deleted_machine_1", day: "2026-12-10" },
-      { machine_id: "machine_1", day: "2026-12-13" },
-      { machine_id: "machine_2", day: "2026-11-01" },
-    ]);
   });
 });
