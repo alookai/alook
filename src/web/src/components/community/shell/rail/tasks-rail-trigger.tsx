@@ -10,7 +10,7 @@ import {
   isTaskBlockedByViewer,
   type BotTask,
 } from "@/lib/community/models/bot-task"
-import { tid } from "@/lib/community/testids"
+import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { RailMeterPopover } from "./active-sessions-rail-counter"
@@ -162,13 +162,13 @@ export function TasksRailTriggerView({
       closeSignal={closeSignal}
       onOpen={onOpen}
       onPreload={preload}
-      popoverTestId={tid.serverRailTasksPopover}
+      popoverTestId={RAIL_DOCK_TID.tasksPopover}
       popoverSlot="community-server-rail-tasks-popover"
       desktopWidthClass="w-86"
       renderTrigger={({ open, pinned, isMobile }) => (
         <button
           type="button"
-          data-testid={tid.serverRailTasks}
+          data-testid={RAIL_DOCK_TID.tasks}
           data-slot="community-server-rail-tasks"
           data-tasks-state={state}
           data-open={open ? "true" : undefined}

@@ -12,6 +12,7 @@ import {
   type ActiveSessionsSnapshot,
 } from "@/lib/community/rail/active-sessions-model"
 import {
+  RAIL_DOCK_TID,
   setRailDockPreference,
   syncRailDockPreferenceFromStorage,
 } from "@/lib/community/rail/rail-dock-preference"
@@ -205,7 +206,7 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     const byYou = render(
       <TasksRailTriggerView tasks={[RUNNING_TASK, BLOCKED_OTHER_TASK, BLOCKED_BY_YOU_TASK]} viewerUserId="viewer-1" />,
     )
-    const byYouBtn = byYou.getByTestId(tid.serverRailTasks)
+    const byYouBtn = byYou.getByTestId(RAIL_DOCK_TID.tasks)
     expect(byYouBtn).toHaveAttribute("data-tasks-state", "blocked-by-you")
     expect(byYouBtn).toHaveAttribute("aria-label", "3 open tasks, waiting on you")
     byYou.unmount()
@@ -214,25 +215,25 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     const blockedOther = render(
       <TasksRailTriggerView tasks={[BLOCKED_OTHER_TASK]} viewerUserId="viewer-1" />,
     )
-    const otherBtn = blockedOther.getByTestId(tid.serverRailTasks)
+    const otherBtn = blockedOther.getByTestId(RAIL_DOCK_TID.tasks)
     expect(otherBtn).toHaveAttribute("data-tasks-state", "blocked")
     expect(otherBtn).toHaveAttribute("aria-label", "1 open task, blocked")
     blockedOther.unmount()
 
     // Running only
     const running = render(<TasksRailTriggerView tasks={[RUNNING_TASK]} viewerUserId="viewer-1" />)
-    const runBtn = running.getByTestId(tid.serverRailTasks)
+    const runBtn = running.getByTestId(RAIL_DOCK_TID.tasks)
     expect(runBtn).toHaveAttribute("data-tasks-state", "running")
     expect(runBtn).toHaveAttribute("aria-label", "1 open task")
     running.unmount()
 
     // Empty & done-only render nothing
     const empty = render(<TasksRailTriggerView tasks={[]} />)
-    expect(empty.queryByTestId(tid.serverRailTasks)).toBeNull()
+    expect(empty.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
     empty.unmount()
 
     const doneOnly = render(<TasksRailTriggerView tasks={[DONE_TASK]} />)
-    expect(doneOnly.queryByTestId(tid.serverRailTasks)).toBeNull()
+    expect(doneOnly.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
     doneOnly.unmount()
   })
 
@@ -251,7 +252,7 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     await waitFor(() => expect(view.getByTestId("overview-task-row-t-you")).toBeTruthy())
     fireEvent.click(view.getByTestId("overview-task-row-t-you"))
     expect(onSelectTask).toHaveBeenCalledWith(BLOCKED_BY_YOU_TASK)
-    await waitFor(() => expect(view.queryByTestId(tid.serverRailTasksPopover)).toBeNull())
+    await waitFor(() => expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull())
 
     // Suppressed state prevents hover/click opening while lower-rail context menu is active
     view.rerender(
@@ -264,11 +265,11 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
         />
       </TooltipProvider>,
     )
-    const trigger = view.getByTestId(tid.serverRailTasks)
+    const trigger = view.getByTestId(RAIL_DOCK_TID.tasks)
     fireEvent.focus(trigger)
     fireEvent.pointerEnter(trigger.parentElement!, { pointerType: "mouse" })
     fireEvent.click(trigger)
-    expect(view.queryByTestId(tid.serverRailTasksPopover)).toBeNull()
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
   })
 })
 
@@ -277,9 +278,9 @@ describe("RailStatusDock & RailLowerMenu", () => {
     const both = render(
       <RailStatusDockView snapshot={LIVE_SNAPSHOT} tasks={[BLOCKED_BY_YOU_TASK]} showCombo showTasks viewerUserId="viewer-1" />,
     )
-    expect(both.getByTestId(tid.serverRailStatusDock)).toBeTruthy()
+    expect(both.getByTestId(RAIL_DOCK_TID.statusDock)).toBeTruthy()
     expect(both.getByTestId(tid.serverRailActiveSessions)).toBeTruthy()
-    expect(both.getByTestId(tid.serverRailTasks)).toBeTruthy()
+    expect(both.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy()
     expect(both.container.querySelector('[data-slot="community-rail-status-dock-divider"]')).not.toBeNull()
     expect(both.container.querySelector('[data-slot="community-rail-status-dock-pod"]')).toBeNull()
 
@@ -288,20 +289,20 @@ describe("RailStatusDock & RailLowerMenu", () => {
       <RailStatusDockView snapshot={LIVE_SNAPSHOT} tasks={[BLOCKED_BY_YOU_TASK]} showCombo={false} showTasks viewerUserId="viewer-1" />,
     )
     expect(both.queryByTestId(tid.serverRailActiveSessions)).toBeNull()
-    expect(both.getByTestId(tid.serverRailTasks)).toBeTruthy()
+    expect(both.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy()
 
     // Bots only
     both.rerender(
       <RailStatusDockView snapshot={LIVE_SNAPSHOT} tasks={[BLOCKED_BY_YOU_TASK]} showCombo showTasks={false} viewerUserId="viewer-1" />,
     )
     expect(both.getByTestId(tid.serverRailActiveSessions)).toBeTruthy()
-    expect(both.queryByTestId(tid.serverRailTasks)).toBeNull()
+    expect(both.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
 
     // Neither -> renders null so footer stays :empty
     both.rerender(
       <RailStatusDockView snapshot={LIVE_SNAPSHOT} tasks={[BLOCKED_BY_YOU_TASK]} showCombo={false} showTasks={false} viewerUserId="viewer-1" />,
     )
-    expect(both.queryByTestId(tid.serverRailStatusDock)).toBeNull()
+    expect(both.queryByTestId(RAIL_DOCK_TID.statusDock)).toBeNull()
   })
 
   it("wires live RailStatusDock + RailLowerMenu inside ServerRail lower section, emits WAE telemetry, respects opt-out, and recovers when both are OFF", async () => {
@@ -326,23 +327,22 @@ describe("RailStatusDock & RailLowerMenu", () => {
       const view = render(element)
 
       // Server icon stays strictly outside the lower-section menu trigger
-      const lowerSection = view.getByTestId(tid.serverRailLowerSection)
+      const lowerSection = view.getByTestId(RAIL_DOCK_TID.lowerSection)
       const serverIcon = view.getByTestId(tid.serverIcon("srv-1"))
       expect(lowerSection.contains(serverIcon)).toBe(false)
-      expect(lowerSection.contains(view.getByTestId(tid.serverRailStatusDock))).toBe(true)
+      expect(lowerSection.contains(view.getByTestId(RAIL_DOCK_TID.statusDock))).toBe(true)
       // P0 flex contract: lower section grows without shrinking so overflowing servers never crush the dock to 0px
       expect(lowerSection.className).toContain("grow")
       expect(lowerSection.className).toContain("shrink-0")
       expect(lowerSection.className).not.toContain("flex-1")
       expect(lowerSection.className).not.toContain("min-h-0")
-      // P2-4 mobile 44px / desktop 24px empty lower recovery strip
+      // P2-4 44px empty lower recovery strip above UserBar (inline minHeight avoids extra Tailwind CSS)
       const recoveryContainer = lowerSection.querySelector<HTMLElement>(":scope > div")!
-      expect(recoveryContainer.className).toContain("min-h-[calc(var(--community-rail-bottom-inset,0px)+2.75rem)]")
-      expect(recoveryContainer.className).toContain("sm:min-h-[calc(var(--community-rail-bottom-inset,0px)+1.5rem)]")
+      expect(recoveryContainer.style.minHeight).toBe("calc(var(--community-rail-bottom-inset, 0px) + 2.75rem)")
 
       // Open lower-rail context menu via right-click
       fireEvent.contextMenu(lowerSection)
-      const menu = await waitFor(() => view.getByTestId(tid.serverRailDockMenu))
+      const menu = await waitFor(() => view.getByTestId(RAIL_DOCK_TID.dockMenu))
       expect(menu.textContent).toContain("Bottom-left bar")
       expect(menu.textContent).toContain("Tasks")
       expect(menu.textContent).toContain("Bots")
@@ -354,17 +354,17 @@ describe("RailStatusDock & RailLowerMenu", () => {
       expect(items[1]).toHaveAttribute("aria-checked", "true")
 
       // While menu is open, clicking trigger is suppressed (no tap-popover misfire)
-      fireEvent.click(view.getByTestId(tid.serverRailTasks))
-      expect(view.queryByTestId(tid.serverRailTasksPopover)).toBeNull()
+      fireEvent.click(view.getByTestId(RAIL_DOCK_TID.tasks))
+      expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
 
       // Toggle Tasks OFF -> hides Tasks and queues WAE feature.use event
       fireEvent.click(items[0]!)
-      expect(view.queryByTestId(tid.serverRailTasks)).toBeNull()
+      expect(view.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
       expect(view.getByTestId(tid.serverRailActiveSessions)).toBeTruthy()
 
       // Toggle Bots OFF -> both OFF, footer becomes :empty
       fireEvent.click(items[1]!)
-      expect(view.queryByTestId(tid.serverRailStatusDock)).toBeNull()
+      expect(view.queryByTestId(RAIL_DOCK_TID.statusDock)).toBeNull()
       const footer = view.container.querySelector<HTMLElement>('[data-slot="community-server-rail-footer"]')!
       expect(footer.childElementCount).toBe(0)
 
@@ -382,11 +382,11 @@ describe("RailStatusDock & RailLowerMenu", () => {
 
       // Close context menu while both are OFF, then genuinely reopen on the empty lower rail
       fireEvent.keyDown(menu, { key: "Escape" })
-      await waitFor(() => expect(view.queryByTestId(tid.serverRailDockMenu)).toBeNull())
-      expect(view.queryByTestId(tid.serverRailStatusDock)).toBeNull()
+      await waitFor(() => expect(view.queryByTestId(RAIL_DOCK_TID.dockMenu)).toBeNull())
+      expect(view.queryByTestId(RAIL_DOCK_TID.statusDock)).toBeNull()
 
       fireEvent.contextMenu(lowerSection)
-      const reopenedMenu = await waitFor(() => view.getByTestId(tid.serverRailDockMenu))
+      const reopenedMenu = await waitFor(() => view.getByTestId(RAIL_DOCK_TID.dockMenu))
       const reopenedItems = [...reopenedMenu.querySelectorAll<HTMLElement>('[data-slot="context-menu-checkbox-item"]')]
       expect(reopenedItems[0]).toHaveAttribute("aria-checked", "false")
       expect(reopenedItems[1]).toHaveAttribute("aria-checked", "false")
@@ -395,7 +395,7 @@ describe("RailStatusDock & RailLowerMenu", () => {
       sendBeacon.mockClear()
       fireEvent.click(reopenedItems[0]!)
       fireEvent.click(reopenedItems[1]!)
-      expect(view.getByTestId(tid.serverRailTasks)).toBeTruthy()
+      expect(view.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy()
       expect(view.getByTestId(tid.serverRailActiveSessions)).toBeTruthy()
       flushAnalyticsEvents()
       expect(sendBeacon).toHaveBeenCalledTimes(1)
@@ -417,8 +417,8 @@ describe("RailStatusDock & RailLowerMenu", () => {
 
       // Clicking a task row inside the live RailStatusDock updates registry activeTaskMessageId
       fireEvent.keyDown(reopenedMenu, { key: "Escape" })
-      await waitFor(() => expect(view.queryByTestId(tid.serverRailDockMenu)).toBeNull())
-      fireEvent.click(view.getByTestId(tid.serverRailTasks))
+      await waitFor(() => expect(view.queryByTestId(RAIL_DOCK_TID.dockMenu)).toBeNull())
+      fireEvent.click(view.getByTestId(RAIL_DOCK_TID.tasks))
       await waitFor(() => expect(view.getByTestId("overview-task-row-t-you")).toBeTruthy())
       fireEvent.click(view.getByTestId("overview-task-row-t-you"))
       expect(registry.runtime.ui.get().activeTaskMessageId).toBe("m-you")
@@ -442,8 +442,8 @@ describe("RailStatusDock & RailLowerMenu", () => {
     expect(mockActiveSessions.enabledCalls.at(-1)).toBe(false)
     expect(mockBotTasks.enabledCalls.at(-1)).toBe(true)
 
-    fireEvent.contextMenu(view.getByTestId(tid.serverRailLowerSection))
-    await waitFor(() => expect(view.getByTestId(tid.serverRailDockMenu)).toBeTruthy())
+    fireEvent.contextMenu(view.getByTestId(RAIL_DOCK_TID.lowerSection))
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.dockMenu)).toBeTruthy())
   })
 
   it("enforces mutual exclusion between pinned Bots and Tasks popovers and unpins open popovers when context menu opens", async () => {
@@ -460,8 +460,8 @@ describe("RailStatusDock & RailLowerMenu", () => {
     )
     const view = render(element)
     const botsBtn = view.getByTestId(tid.serverRailActiveSessions)
-    const tasksBtn = view.getByTestId(tid.serverRailTasks)
-    const lowerSection = view.getByTestId(tid.serverRailLowerSection)
+    const tasksBtn = view.getByTestId(RAIL_DOCK_TID.tasks)
+    const lowerSection = view.getByTestId(RAIL_DOCK_TID.lowerSection)
 
     // Pin Bots -> click Tasks -> Bots immediately closes & unpins, Tasks opens
     fireEvent.click(botsBtn)
@@ -469,34 +469,46 @@ describe("RailStatusDock & RailLowerMenu", () => {
     expect(botsBtn).toHaveAttribute("data-pinned", "true")
 
     fireEvent.click(tasksBtn)
-    await waitFor(() => expect(view.getByTestId(tid.serverRailTasksPopover)).toBeTruthy())
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
     expect(view.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
     expect(tasksBtn).toHaveAttribute("data-pinned", "true")
 
     // Pin Tasks -> click Bots -> Tasks immediately closes & unpins, Bots opens
     fireEvent.click(botsBtn)
     await waitFor(() => expect(view.getByTestId(tid.serverRailActiveSessionsPopover)).toBeTruthy())
-    expect(view.queryByTestId(tid.serverRailTasksPopover)).toBeNull()
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+    expect(botsBtn).toHaveAttribute("data-pinned", "true")
+
+    // Hover Tasks while Bots is pinned -> Bots immediately closes & unpins, Tasks hover-opens
+    fireEvent.pointerEnter(tasksBtn.parentElement!, { pointerType: "mouse" })
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
+    expect(view.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    expect(botsBtn).not.toHaveAttribute("data-pinned")
+
+    // Re-pin Bots before testing ContextMenu dismissal
+    fireEvent.click(botsBtn)
+    await waitFor(() => expect(view.getByTestId(tid.serverRailActiveSessionsPopover)).toBeTruthy())
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
     expect(botsBtn).toHaveAttribute("data-pinned", "true")
 
     // Open lower-rail ContextMenu while Bots is pinned -> closes & unpins Bots -> closing menu keeps Bots closed
     fireEvent.contextMenu(lowerSection)
-    const menu = await waitFor(() => view.getByTestId(tid.serverRailDockMenu))
+    const menu = await waitFor(() => view.getByTestId(RAIL_DOCK_TID.dockMenu))
     expect(view.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
     fireEvent.keyDown(menu, { key: "Escape" })
-    await waitFor(() => expect(view.queryByTestId(tid.serverRailDockMenu)).toBeNull())
+    await waitFor(() => expect(view.queryByTestId(RAIL_DOCK_TID.dockMenu)).toBeNull())
     expect(view.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
     expect(botsBtn).not.toHaveAttribute("data-pinned")
 
     // Same for pinned Tasks -> open ContextMenu -> close menu -> Tasks stays closed
     fireEvent.click(tasksBtn)
-    await waitFor(() => expect(view.getByTestId(tid.serverRailTasksPopover)).toBeTruthy())
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
     fireEvent.contextMenu(lowerSection)
-    const menu2 = await waitFor(() => view.getByTestId(tid.serverRailDockMenu))
-    expect(view.queryByTestId(tid.serverRailTasksPopover)).toBeNull()
+    const menu2 = await waitFor(() => view.getByTestId(RAIL_DOCK_TID.dockMenu))
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
     fireEvent.keyDown(menu2, { key: "Escape" })
-    await waitFor(() => expect(view.queryByTestId(tid.serverRailDockMenu)).toBeNull())
-    expect(view.queryByTestId(tid.serverRailTasksPopover)).toBeNull()
+    await waitFor(() => expect(view.queryByTestId(RAIL_DOCK_TID.dockMenu)).toBeNull())
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
     expect(tasksBtn).not.toHaveAttribute("data-pinned")
   })
 
@@ -519,20 +531,20 @@ describe("RailStatusDock & RailLowerMenu", () => {
     const view = render(element)
 
     // Both are hidden and footer remains :empty
-    expect(view.queryByTestId(tid.serverRailStatusDock)).toBeNull()
+    expect(view.queryByTestId(RAIL_DOCK_TID.statusDock)).toBeNull()
     const footer = view.container.querySelector<HTMLElement>('[data-slot="community-server-rail-footer"]')!
     expect(footer.childElementCount).toBe(0)
 
     // Keyboard-focusable sr-only trigger is reachable and opens the lower-rail menu
-    const kbBtn = view.getByTestId(tid.serverRailLowerCustomize)
+    const kbBtn = view.getByTestId(RAIL_DOCK_TID.lowerCustomize)
     expect(kbBtn).toHaveAttribute("aria-label", "Customize bottom-left bar")
     expect(kbBtn).toHaveAttribute("aria-haspopup", "menu")
     fireEvent.click(kbBtn)
 
-    const menu = await waitFor(() => view.getByTestId(tid.serverRailDockMenu))
+    const menu = await waitFor(() => view.getByTestId(RAIL_DOCK_TID.dockMenu))
     const items = [...menu.querySelectorAll<HTMLElement>('[data-slot="context-menu-checkbox-item"]')]
     expect(items[0]).toHaveAttribute("aria-checked", "false")
     fireEvent.click(items[0]!)
-    expect(view.getByTestId(tid.serverRailTasks)).toBeTruthy()
+    expect(view.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy()
   })
 })

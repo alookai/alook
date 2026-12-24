@@ -24,7 +24,7 @@ import {
   type BotTask,
   type BotTaskOverviewGroupKey,
 } from "@/lib/community/models/bot-task"
-import { tid } from "@/lib/community/testids"
+import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
 import { cn } from "@/lib/utils"
 import { BotAvatarStack, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
@@ -288,7 +288,7 @@ export function BotTasksOverview({
             variant="ghost"
             size="icon-sm"
             data-slot="bot-tasks-overview-close"
-            data-testid={tid.serverRailTasksClose}
+            data-testid={RAIL_DOCK_TID.tasksClose}
             aria-label="Close tasks"
             tooltip="Close"
             className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"

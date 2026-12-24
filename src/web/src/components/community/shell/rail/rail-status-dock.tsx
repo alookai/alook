@@ -22,7 +22,7 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { countOpenBotTasks, type BotTask } from "@/lib/community/models/bot-task"
 import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
-import { tid } from "@/lib/community/testids"
+import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 import { ActiveSessionsRailCounterView } from "./active-sessions-rail-counter"
 import { TasksRailTriggerView } from "./tasks-rail-trigger"
@@ -70,7 +70,7 @@ export function RailLowerMenuView({
       >
         <ContextMenuTrigger
           data-slot="community-server-rail-lower-section"
-          data-testid={tid.serverRailLowerSection}
+          data-testid={RAIL_DOCK_TID.lowerSection}
           className="relative z-1 flex w-full grow shrink-0 flex-col items-center [-webkit-touch-callout:none]"
         >
           <IconButton
@@ -79,19 +79,21 @@ export function RailLowerMenuView({
             tooltip="Customize bottom-left bar"
             tooltipSide="right"
             data-slot="community-server-rail-lower-customize"
-            data-testid={tid.serverRailLowerCustomize}
+            data-testid={RAIL_DOCK_TID.lowerCustomize}
             aria-haspopup="menu"
             aria-expanded={menuState.menuOpen}
             onClick={dispatchContextMenuAtTarget}
-            className="sr-only focus-visible:not-sr-only focus-visible:z-20 focus-visible:my-1 focus-visible:grid focus-visible:size-11 focus-visible:place-items-center focus-visible:rounded-lg focus-visible:bg-sidebar-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:focus-visible:size-9"
+            className="sr-only rounded-lg bg-sidebar-accent text-foreground focus-visible:not-sr-only focus-visible:relative focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
-            <MoreHorizontal className="size-4" aria-hidden="true" />
+            <span className="grid size-11 place-items-center sm:size-9">
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </span>
           </IconButton>
           {children}
         </ContextMenuTrigger>
 
         <ContextMenuContent
-          data-testid={tid.serverRailDockMenu}
+          data-testid={RAIL_DOCK_TID.dockMenu}
           side={isMobile ? "top" : "right"}
           align={isMobile ? "start" : "end"}
           sideOffset={8}
@@ -194,7 +196,7 @@ export function RailStatusDockView({
   return (
     <div
       data-slot="community-rail-status-dock"
-      data-testid={tid.serverRailStatusDock}
+      data-testid={RAIL_DOCK_TID.statusDock}
       className="flex w-full flex-col items-center [&:first-child>[data-slot=community-rail-status-dock-divider]]:hidden"
     >
       <Separator

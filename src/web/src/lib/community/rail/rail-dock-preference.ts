@@ -3,6 +3,16 @@ import { registerAccountStorageResetListener } from "@/lib/account-storage-reset
 const RAIL_DOCK_PREFERENCE_STORAGE_PREFIX = "community:railDock:"
 export const RAIL_DOCK_PREFERENCE_CHANGE_EVENT = "alook:rail-dock-preference-change"
 
+export const RAIL_DOCK_TID = {
+  lowerSection: "community-server-rail-lower-section",
+  lowerCustomize: "community-server-rail-lower-customize",
+  statusDock: "community-server-rail-status-dock",
+  dockMenu: "community-server-rail-dock-menu",
+  tasks: "community-server-rail-tasks",
+  tasksPopover: "community-server-rail-tasks-popover",
+  tasksClose: "community-server-rail-tasks-close",
+} as const
+
 const DEFAULT_ACCOUNT_SCOPE = "default"
 
 export type RailDockPreference = {

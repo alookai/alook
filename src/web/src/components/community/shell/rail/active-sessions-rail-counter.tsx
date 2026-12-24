@@ -294,7 +294,7 @@ export function RailMeterPopover({
         data-testid={popoverTestId}
         data-slot={popoverSlot}
         data-pinned={pinned && !isMobile ? "true" : undefined}
-        onPointerEnter={handlePointerEnter}
+        onPointerEnter={(e) => { if (!popoverSuppressed) handlePointerEnter(e) }}
         onPointerLeave={handlePointerLeave}
         className={isMobile
           ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(var(--app-safe-width,100vw)-1rem)] max-w-96 flex-col overflow-hidden p-0"
