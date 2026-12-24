@@ -6,6 +6,10 @@ const state = vi.hoisted(() => ({
   stall: false,
   malformed: false,
   holdFirst: false,
+  noReady: false,
+  exitBeforeReady: false,
+  handledError: null as { error: string; pluginId: string } | null,
+  unhandledError: null as { error: string; pluginId: string } | null,
   releaseHeld: null as (() => void) | null,
   workers: [] as Array<{ terminate: () => Promise<number> }>,
   messages: [] as Array<{ taskId: number; text?: string; texts?: string[]; stopOnTrigger?: boolean; plugins: Array<{ id: string; code: string }> }>,
@@ -17,7 +21,11 @@ vi.mock("node:worker_threads", async () => {
       super();
       if (state.fail) throw new Error("PRIVATE_WORKER_FAILURE");
       state.workers.push(this);
-      queueMicrotask(() => this.emit("message", { ready: true }));
+      if (state.exitBeforeReady) {
+        queueMicrotask(() => this.emit("exit", 1));
+      } else if (!state.noReady) {
+        queueMicrotask(() => this.emit("message", { ready: true }));
+      }
     }
     ref() { return this; }
     unref() { return this; }
@@ -25,6 +33,14 @@ vi.mock("node:worker_threads", async () => {
     postMessage(message: { taskId: number; text?: string; texts?: string[]; stopOnTrigger?: boolean; plugins: Array<{ id: string; code: string }> }) {
       state.messages.push(message);
       const reply = () => {
+        if (state.handledError) {
+          this.emit("message", { taskId: message.taskId, ...state.handledError, handled: true });
+          return;
+        }
+        if (state.unhandledError) {
+          this.emit("message", { taskId: message.taskId, ...state.unhandledError });
+          return;
+        }
         if (state.malformed) {
           this.emit("message", { taskId: message.taskId });
           return;
@@ -62,7 +78,19 @@ import { PII_DEFAULTS } from "./defaults.js";
 import { compilePiiSource, PiiRunner } from "./evaluator.js";
 const runners: PiiRunner[] = [];
 const plugins = [{ id: "fixture", code: "fixture" }];
-beforeEach(() => { state.fail = false; state.stall = false; state.malformed = false; state.holdFirst = false; state.releaseHeld = null; state.workers.splice(0); state.messages.splice(0); });
+beforeEach(() => {
+  state.fail = false;
+  state.stall = false;
+  state.malformed = false;
+  state.holdFirst = false;
+  state.noReady = false;
+  state.exitBeforeReady = false;
+  state.handledError = null;
+  state.unhandledError = null;
+  state.releaseHeld = null;
+  state.workers.splice(0);
+  state.messages.splice(0);
+});
 afterEach(async () => { await Promise.all(runners.splice(0).map(runner => runner.close())); vi.useRealTimers(); });
 
 it("rejects oversized and invalid source before execution", () => {
@@ -78,13 +106,18 @@ it("fails safely when a worker cannot start and permits a subsequent retry", asy
   expect(await runner.evaluate(plugins, "recovered")).toBe(false);
 });
 
-it("terminates an unresponsive worker at the parent deadline and recovers the next evaluation", async () => {
+it("terminates an unresponsive worker at the 2s parent deadline (not 250ms) and recovers the next evaluation", async () => {
   vi.useFakeTimers();
   state.stall = true;
   const runner = new PiiRunner(); runners.push(runner);
+  let settled = false;
   const pending = runner.evaluate(plugins, "PRIVATE_SAMPLE");
+  pending.then(() => { settled = true; }, () => { settled = true; });
   const rejected = expect(pending).rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT", pluginId: "fixture" });
   await vi.advanceTimersByTimeAsync(251);
+  expect(settled).toBe(false);
+  expect(state.workers[0]!.terminate).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_750);
   await rejected;
   expect(state.workers[0]!.terminate).toHaveBeenCalledOnce();
   state.stall = false;
@@ -92,6 +125,55 @@ it("terminates an unresponsive worker at the parent deadline and recovers the ne
   await vi.advanceTimersByTimeAsync(0);
   expect(await recovered).toBe(true);
   expect(state.workers).toHaveLength(2);
+});
+
+it("maps cold-boot timeout and pre-ready exit to PII_UNAVAILABLE and keeps warm worker on handled errors", async () => {
+  vi.useFakeTimers();
+  const runner = new PiiRunner({ bootTimeoutMs: 500 }); runners.push(runner);
+  state.noReady = true;
+  const bootPending = runner.evaluate(plugins, "hello");
+  const bootRejected = expect(bootPending).rejects.toMatchObject({ code: "PII_UNAVAILABLE", hint: expect.stringContaining("startup") });
+  await vi.advanceTimersByTimeAsync(501);
+  await bootRejected;
+  expect(state.workers[0]!.terminate).toHaveBeenCalledOnce();
+
+  state.noReady = false;
+  state.exitBeforeReady = true;
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE", hint: expect.stringContaining("before ready") });
+
+  state.exitBeforeReady = false;
+  state.handledError = { error: "PII_PLUGIN_TIMEOUT", pluginId: "fixture" };
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT", pluginId: "fixture" });
+  const warmWorker = state.workers.at(-1)!;
+  expect(warmWorker.terminate).not.toHaveBeenCalled();
+
+  state.handledError = null;
+  expect(await runner.evaluate(plugins, "CUSTOM_TAG")).toBe(true);
+  expect(state.workers.at(-1)).toBe(warmWorker);
+
+  // Unhandled (non-coded WASM/OOM) worker error MUST terminate the worker and respawn cleanly
+  state.unhandledError = { error: "PII_PLUGIN_FAILED", pluginId: "fixture" };
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_PLUGIN_FAILED", pluginId: "fixture" });
+  expect(warmWorker.terminate).toHaveBeenCalledOnce();
+
+  state.unhandledError = null;
+  expect(await runner.evaluate(plugins, "CUSTOM_TAG")).toBe(true);
+  expect(state.workers.at(-1)).not.toBe(warmWorker);
+});
+
+it("slices low-priority sandbox batches so high-priority chat preempts between slices", async () => {
+  const runner = new PiiRunner({ maxLowPriorityBatchSlice: 2 }); runners.push(runner);
+  state.holdFirst = true;
+  const lowBatch = runner.evaluateBatchWithResult(plugins, ["low-1", "low-2", "low-3", "low-4"], { priority: "low" });
+  await vi.waitFor(() => expect(state.releaseHeld).not.toBeNull());
+  const highChat = runner.evaluateWithResult(plugins, "high-chat");
+  state.releaseHeld?.();
+  await Promise.all([lowBatch, highChat]);
+  expect(state.messages.map((m) => m.texts ?? [m.text])).toEqual([
+    ["low-1", "low-2"],
+    ["high-chat"],
+    ["low-3", "low-4"],
+  ]);
 });
 
 it("rejects a malformed worker reply instead of returning an unverified output", async () => {

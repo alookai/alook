@@ -252,6 +252,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
     getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
     onTelemetry: telemetry.recordPiiTelemetry,
+    log: log.child("pii"),
   });
   const imConnectorManager = createDaemonImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
@@ -420,7 +421,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getBot: botSync.getBot,
     getEnrolledKey: botSync.getEnrolledKey,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
-    piiProxy: localPiiStore,
     getManager: () => managerRef,
     onCloneActivityChange: (clone, working) => {
       selfSleepScheduler?.observeCloneActivity(clone.cloneKey, working);

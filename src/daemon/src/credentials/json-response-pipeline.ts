@@ -173,31 +173,6 @@ export function createSyncChannelFollowTransform(args: {
   };
 }
 
-export function createAnnotatePiiTransform(
-  triggeredFilters: readonly { id: string; name: string }[],
-): JsonResponseTransform {
-  return (ctx) => {
-    if (triggeredFilters.length === 0) return;
-    const isDocWrite = ctx.body.type === "docs" && typeof ctx.body.etag === "string";
-    const isAttachmentUpload = typeof ctx.body.id === "string" && typeof ctx.body.filename === "string";
-    if (!isDocWrite && !isAttachmentUpload) {
-      if (ctx.body.state !== "sent") return;
-      const message = ctx.body.message;
-      const isCommunitySend = Boolean(
-        message
-        && typeof message === "object"
-        && !Array.isArray(message)
-        && typeof (message as { channel?: unknown }).channel === "string"
-        && typeof (message as { seq?: unknown }).seq === "string",
-      );
-      const isExternalSend = typeof ctx.body.externalRef === "string";
-      if (!isCommunitySend && !isExternalSend) return;
-    }
-    ctx.body = { ...ctx.body, pii: { triggeredFilters: [...triggeredFilters] } };
-    ctx.bodyModified = true;
-  };
-}
-
 export function createIngestLocalWakesTransform(args: {
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressResult>;
   recordLocalWakeError?: () => void;

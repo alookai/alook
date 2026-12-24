@@ -15,10 +15,12 @@ export function registerPiiCommands(program: Command, output: (value: { success:
       ...(input ? { body: JSON.stringify(input) } : {}),
       signal: AbortSignal.timeout(5_000),
     });
-    const body: unknown = await response.json();
+    const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      const code = body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string" ? (body as { code: string }).code : "PII_UNAVAILABLE";
-      throw Object.assign(new Error(code), { code });
+      const rec = body && typeof body === "object" ? body as { code?: unknown; hint?: unknown } : null;
+      const code = typeof rec?.code === "string" && rec.code ? rec.code : "PII_UNAVAILABLE";
+      const hint = typeof rec?.hint === "string" && rec.hint ? rec.hint : undefined;
+      throw Object.assign(new Error(code), { code, ...(hint ? { hint } : {}) });
     }
     const { PiiSnapshotSchema } = await import("@alook/shared");
     output({ success: PiiSnapshotSchema.parse(body) });

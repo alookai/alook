@@ -6,8 +6,6 @@ import * as path from "node:path";
 import type { ComputerOperationSchema, ComputerSchemaDocument } from "@alook/computer-driver";
 import { sanitizeChildEnv } from "@alook/shared";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
-import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "../pii/attachment-filter.js";
-import { checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
 import {
   atomicWriteBinaryFile,
@@ -58,7 +56,6 @@ const INLINE_SCREENSHOT_MAX_BYTES = 320 * 1024;
 const INLINE_SCREENSHOT_TOTAL_BUDGET = 350 * 1024;
 const REMOTE_SCREENSHOT_MAX_AGE_MS = 60 * 60_000;
 const REMOTE_SCREENSHOT_MAX_FILES = 64;
-const PII_LARGE_TEXT_THRESHOLD_CHARS = 16_384;
 
 export const HOST_COMPUTER_OP_SCHEMAS: readonly HostComputerOperationSchema[] = [
   {
@@ -528,24 +525,6 @@ export function collectComputerPiiTexts(value: unknown, out: string[] = [], dept
     }
   }
   return out;
-}
-
-export async function checkComputerPii(
-  piiProxy: PiiProxy,
-  subjectId: string,
-  texts: readonly string[],
-): Promise<void> {
-  if (texts.length === 0) return;
-  const small: string[] = [];
-  const large: string[] = [];
-  for (const text of texts) {
-    if (text.length > PII_LARGE_TEXT_THRESHOLD_CHARS) large.push(text);
-    else small.push(text);
-  }
-  if (small.length > 0) await checkTextsForPii(piiProxy, subjectId, small);
-  for (const text of large) {
-    await scanTextForPii(piiProxy, subjectId, text, Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS);
-  }
 }
 
 function visitScreenshotObjects(value: unknown, visit: (shot: Record<string, unknown>) => void, depth = 0): void {

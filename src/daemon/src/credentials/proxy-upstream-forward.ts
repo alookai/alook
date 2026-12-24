@@ -13,7 +13,6 @@ import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import {
-  createAnnotatePiiTransform,
   createIngestLocalWakesTransform,
   createSyncChannelFollowTransform,
   pipeJsonResponse,
@@ -54,7 +53,6 @@ export interface ForwardProxyRequestParams {
   inboxPullObservationToken: unknown;
   filteredBody: Buffer | undefined;
   filteredContentType?: string | undefined;
-  piiTriggeredFilters: { id: string; name: string }[];
   requestHasAckCursors: boolean;
   requestAckPulled: boolean;
   sentAckChannelIdByRef: Map<string, string | null>;
@@ -107,7 +105,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     inboxPullObservationToken,
     filteredBody,
     filteredContentType,
-    piiTriggeredFilters,
     requestHasAckCursors,
     requestAckPulled,
     sentAckChannelIdByRef,
@@ -140,10 +137,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   // ── 7. Response transforms & self-upload cache capture setup ─────────────
   const observer = matched?.spec.responseObserver;
   const declaredResponseTransforms = matched?.spec.responseTransform ?? [];
-  const wantsPiiAnnotation = Boolean(
-    declaredResponseTransforms.includes("annotatePii")
-    && piiTriggeredFilters.length > 0,
-  );
   const consumeAckState = createAckStateConsumer({
     agentId: reg.agentId,
     ackBeacons,
@@ -165,9 +158,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       if (ctx.body.state !== "sent") return;
       consumeAckState(ctx.body.ackApplied, ctx.body.ackFailed, false);
     });
-  }
-  if (wantsPiiAnnotation) {
-    responseTransforms.push(createAnnotatePiiTransform(piiTriggeredFilters));
   }
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));

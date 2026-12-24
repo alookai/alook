@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiiStore } from "./store.js";
@@ -128,7 +128,7 @@ describe("PII pipeline", () => {
       source: 'export default (text: string) => { if(text==="loop"){while(true){}} if(text==="number")return 1 as unknown as boolean; if(text==="private-error-text")throw new Error(text); return false; };',
     });
     const before = readFileSync(fileFor(path), "utf8");
-    for (const [text, code] of [["number", "PII_INVALID_RESULT"], ["loop", "PII_PLUGIN_FAILED"], ["private-error-text", "PII_PLUGIN_FAILED"]] as const) {
+    for (const [text, code] of [["number", "PII_INVALID_RESULT"], ["loop", "PII_PLUGIN_TIMEOUT"], ["private-error-text", "PII_PLUGIN_FAILED"]] as const) {
       const result = await store.manage("a", { action: "preview", text, expectedRevision: snapshot.revision });
       expect(result).toMatchObject({ status: "error", code });
       expect(result).not.toHaveProperty("output");
@@ -454,7 +454,7 @@ export default (text: string) => {
   });
 
   it("bounds waiting jobs and queue time when slow plugins contend", async () => {
-    const runner = new PiiRunner();
+    const runner = new PiiRunner({ queueTimeoutMs: 1_500 });
     const plugins = [{ id: "slow", code: compilePiiSource("export default () => { while(true) {} };") }];
     const started = Date.now();
     try {
@@ -682,5 +682,128 @@ describe("work_threads local-machine custom PII inheritance", () => {
     activeIds = [];
     expect(scoped.policyRevision("work_threads")).not.toBe(revWithBot);
     expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(false);
+  });
+
+  it("isolates corrupt inherited bot configs with warn log and fails closed on disk before getActiveBotIds is ready", async () => {
+    const { store, path } = create();
+    await store.local("bot_good", {
+      action: "add",
+      name: "GoodRule",
+      description: "Blocks GOOD_SECRET",
+      source: 'export default (text: string): boolean => text.includes("GOOD_SECRET");',
+    });
+    await store.local("bot_stale", {
+      action: "add",
+      name: "StaleRule",
+      description: "Blocks STALE_SECRET",
+      source: 'export default (text: string): boolean => text.includes("STALE_SECRET");',
+    });
+    store.list("bot_corrupt");
+    writeFileSync(fileFor(path, "bot_corrupt"), "{not-valid-json");
+
+    let activeIds: string[] | undefined;
+    const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+    const scoped = new PiiStore(path, {
+      getActiveBotIds: () => activeIds,
+      log: { warn: (message, fields) => warnings.push({ message, fields }) },
+    });
+    stores.push(scoped);
+
+    // Before botSync is ready (undefined), work_threads fails closed by scanning on-disk bots while isolating corrupt ones
+    const unreadyRev = scoped.policyRevision("work_threads");
+    expect(await scoped.filter("work_threads", "GOOD_SECRET")).toBe(true);
+    expect(await scoped.filter("work_threads", "STALE_SECRET")).toBe(true);
+    expect(warnings).toContainEqual({
+      message: "pii_inherited_bot_config_unavailable",
+      fields: { botId: "bot_corrupt", code: "PII_CONFIG_UNAVAILABLE" },
+    });
+
+    // Once active bots are ready, policyRevision flips and narrows strictly to active bots (still isolating corrupt dirs)
+    activeIds = ["bot_good", "bot_corrupt"];
+    expect(scoped.policyRevision("work_threads")).not.toBe(unreadyRev);
+    expect(await scoped.filter("work_threads", "GOOD_SECRET")).toBe(true);
+    expect(await scoped.filter("work_threads", "STALE_SECRET")).toBe(false);
+  });
+
+  it("leaves no empty pii directory on failed save (incl. 0o000 EACCES), isolates sandbox cache & interrupt flag, and supports excludePluginIds", async () => {
+    const { store, path } = create();
+    // Simulate failed initial save via read-only (0o500) and inaccessible (0o000) bot dirs on POSIX
+    if (process.platform !== "win32") {
+      const botDir = join(path, "failed-init-bot");
+      mkdirSync(botDir, { recursive: true, mode: 0o700 });
+      chmodSync(botDir, 0o500);
+      try {
+        expect(() => store.list("failed-init-bot")).toThrow("PII_CONFIG_UNAVAILABLE");
+        expect(existsSync(join(botDir, "pii"))).toBe(false);
+        expect(readdirSync(botDir)).toEqual([]);
+      } finally {
+        chmodSync(botDir, 0o700);
+      }
+      expect(store.list("failed-init-bot").revision).toBe(0);
+
+      // 0o000 dir: finally rmSync EACCES must NOT clobber PiiError("PII_CONFIG_UNAVAILABLE")
+      const lockedDir = join(path, "locked-init-bot");
+      mkdirSync(lockedDir, { recursive: true, mode: 0o700 });
+      chmodSync(lockedDir, 0o000);
+      try {
+        let caught: unknown;
+        try { store.list("locked-init-bot"); } catch (err) { caught = err; }
+        expect(caught).toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
+      } finally {
+        chmodSync(lockedDir, 0o700);
+      }
+    }
+
+    // excludePluginIds skips targeted builtin on native path and custom plugin on QuickJS path
+    await store.local("excl-bot", {
+      action: "add",
+      name: "CustomMarker",
+      description: "Blocks CUSTOM_X",
+      source: 'export default (t: string) => t.includes("CUSTOM_X");',
+    });
+    const customId = store.list("excl-bot").plugins.at(-1)!.id;
+    expect((await store.filterWithResult("excl-bot", "alice@example.com", { excludePluginIds: new Set(["builtin.emails"]) })).triggeredFilters).toEqual([]);
+    expect((await store.filterWithResult("excl-bot", "alice@example.com sk-1234567890abcdefghijklmno", { excludePluginIds: new Set(["builtin.emails"]) })).triggeredFilters.map((f) => f.id)).toEqual(["builtin.secrets"]);
+    expect((await store.filterBatchWithResult("excl-bot", ["alice@example.com", "CUSTOM_X"], { excludePluginIds: new Set(["builtin.emails", customId]) })).triggeredFilters).toEqual([]);
+
+    // Cross-plugin sandbox cache key isolates identical stateful /g code under different plugin IDs
+    const runner = new PiiRunner();
+    try {
+      const statefulCode = compilePiiSource('const re = /FOO/g; export default (t: string) => re.test(t);');
+      const r1 = await runner.evaluateWithResult([
+        { id: "plugin-a", code: statefulCode },
+        { id: "plugin-b", code: statefulCode },
+      ], "FOO");
+      expect(r1.triggers).toEqual([
+        { pluginId: "plugin-a", triggered: true },
+        { pluginId: "plugin-b", triggered: true },
+      ]);
+      // Throwing string containing "interrupted" MUST map to PII_PLUGIN_FAILED (not PII_PLUGIN_TIMEOUT)
+      const spoofedInterrupt = compilePiiSource('export default () => { throw "stream interrupted"; };');
+      await expect(runner.evaluate([{ id: "spoof-int", code: spoofedInterrupt }], "x")).rejects.toMatchObject({
+        code: "PII_PLUGIN_FAILED",
+        pluginId: "spoof-int",
+      });
+      // Real QuickJS infinite loop maps to PII_PLUGIN_TIMEOUT and keeps worker warm for next call
+      const loopCode = compilePiiSource("export default () => { while (true) {} };");
+      await expect(runner.evaluate([{ id: "loop-real", code: loopCode }], "x")).rejects.toMatchObject({
+        code: "PII_PLUGIN_TIMEOUT",
+        pluginId: "loop-real",
+      });
+      const okCode = compilePiiSource('export default (t: string) => t === "hit";');
+      expect(await runner.evaluate([{ id: "after-loop", code: okCode }], "hit")).toBe(true);
+      // Unexpected non-coded worker exception (e.g. WASM/host TypeError) terminates worker and recovers cleanly
+      const workerBefore = (runner as unknown as { worker?: unknown }).worker;
+      expect(workerBefore).toBeDefined();
+      await expect(runner.evaluate([{ id: "host-err", code: okCode }], null as unknown as string)).rejects.toMatchObject({
+        code: "PII_PLUGIN_FAILED",
+        pluginId: "host-err",
+      });
+      expect((runner as unknown as { worker?: unknown }).worker).toBeUndefined();
+      expect(await runner.evaluate([{ id: "after-host-err", code: okCode }], "hit")).toBe(true);
+      expect((runner as unknown as { worker?: unknown }).worker).not.toBe(workerBefore);
+    } finally {
+      await runner.close();
+    }
   });
 });

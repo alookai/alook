@@ -15,7 +15,9 @@ import {
   type TestCertPair,
 } from "../im/email/__tests__/mock-gmail-tls.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
+import { PiiError } from "../pii/evaluator.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { PiiStore } from "../pii/store.js";
 import { CredentialBroker } from "./credential-broker.js";
 import { startCredentialProxy } from "./credential-proxy.js";
 import { EmailOutboundRateLimiter, executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "./proxy-local-mail.js";
@@ -567,6 +569,133 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
     } finally {
       manager.stopAll();
       await proxy.close();
+    }
+  });
+
+  it("works end-to-end with an unmocked real PiiStore (default builtin.emails enabled): allows recipient emails, blocks body/subject/attachment emails and recipient secrets, avoids ext_gm_* double-scan, and surfaces specific error code on approval", async () => {
+    const realDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-mail-real-pii-"));
+    const piiStore = new PiiStore(path.join(realDir, "pii-state"));
+    const selfUploads = new LocalSelfUploadCache();
+    selfUploads.set("bot_real", "att_clean", { filename: "summary.txt", contentType: "text/plain", bytes: Buffer.from("Quarterly summary clean.") });
+    selfUploads.set("bot_real", "att_email", { filename: "contacts.txt", contentType: "text/plain", bytes: Buffer.from("secret-contact@example.org") });
+    const manager = new ImConnectorManager({
+      stateRootDir: path.join(realDir, "im-state"),
+      onStatus: () => undefined,
+      onEmailConnectResult: () => undefined,
+      onDeliverImEvent: async () => undefined,
+      onReportDelivery: async () => undefined,
+      gmailImapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+      gmailSmtpTestTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
+      disableEmailBackgroundLoop: true,
+    });
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(realDir, "vouchers") });
+    const reg = broker.mint("bot_real", "launch-real", ["send", "read", "attach"], "crk_real_1");
+    const proxy = await startCredentialProxy(broker, {
+      localServices: { pii: piiStore, imConnectorManager: manager, selfUploads },
+      emailRateLimit: { maxRequests: 30, windowMs: 60_000 },
+      sendOwnerApprovalCard: async () => ({ approvalRef: "/.dm/gus#1813#500" }),
+    });
+    const call = (method: string, route: string, body?: unknown) =>
+      fetch(`${proxy.url}${route}`, {
+        method,
+        headers: { authorization: `Bearer ${reg.voucher}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    try {
+      manager.syncTriggers([{
+        triggerId: "bwh_gm_real",
+        botId: "bot_real",
+        provider: "gmail",
+        name: "Real PII Gmail",
+        enabled: true,
+        accessPolicy: "anyone",
+        allowedSenders: ["boss@example.test"],
+        instruction: "",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "auto_send",
+        readScope: "allowed_senders",
+      }]);
+      await manager.handleCommand({
+        type: "email:connect",
+        requestId: "req_conn_real",
+        botId: "bot_real",
+        triggerId: "bwh_gm_real",
+        provider: "gmail",
+        accountEmail: "bot@example.test",
+        appPassword: "abcd efgh ijkl mnop",
+      });
+      const connector = manager.resolveGmailConnector("bot_real")!;
+      const listed = await connector.listMessages({ limit: 5 });
+      const replyRef = listed.messages.find((m) => m.subject === "Status")!.mailRef;
+
+      // 1. Default builtin.emails enabled: mail send & mail draft to recipient email addresses MUST SUCCEED
+      const sendOk = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["recipient@example.test"],
+        cc: ["cc-peer@example.test"],
+        subject: "Status update",
+        text: "Everything is on track.",
+        attachmentIds: ["att_clean"],
+      });
+      expect(sendOk.status).toBe(200);
+
+      const draftOk = await call("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, {
+        to: ["recipient@example.test"],
+        subject: "Draft update",
+        text: "Clean draft body.",
+      });
+      expect(draftOk.status).toBe(200);
+
+      // 2. ext_gm_* reply succeeds and scans body text ONCE (no duplicate filterPiiExternalSendRequest scan)
+      const batchSpy = vi.spyOn(piiStore, "filterBatchWithResult");
+      const singleSpy = vi.spyOn(piiStore, "filterWithResult");
+      const extReplyOk = await call("POST", "/api/community/messages/external-send", {
+        externalRef: replyRef,
+        text: "Clean external email reply.",
+      });
+      expect(extReplyOk.status).toBe(200);
+      const bodyScans = [
+        ...batchSpy.mock.calls.flatMap((c) => c[1]),
+        ...singleSpy.mock.calls.map((c) => c[1]),
+      ].filter((text) => text === "Clean external email reply.");
+      expect(bodyScans).toHaveLength(1);
+      batchSpy.mockRestore();
+      singleSpy.mockRestore();
+
+      // 3. Email/secret in body, subject, or attachment is STILL blocked 422 PII_BLOCKED
+      for (const [label, body] of [
+        ["email-in-body", { to: ["recipient@example.test"], subject: "Hello", text: "Ping leaked@example.org" }],
+        ["email-in-subject", { to: ["recipient@example.test"], subject: "Fwd: leaked@example.org", text: "Clean body" }],
+        ["email-in-attachment", { to: ["recipient@example.test"], subject: "Files", text: "See attached", attachmentIds: ["att_email"] }],
+        ["secret-in-recipient", { to: ["sk-1234567890abcdefghijklmno@example.test"], subject: "Hi", text: "Clean body" }],
+      ] as const) {
+        const res = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, body);
+        expect(res.status, label).toBe(422);
+        expect(await res.json(), label).toMatchObject({ code: "PII_BLOCKED" });
+      }
+
+      // 4. executeEmailApproveSendCommand preserves specific non-block PII code in error text
+      await manager.handleCommand({
+        type: "im:config_sync", botId: "bot_real", triggerId: "bwh_gm_real", provider: "gmail", action: "upsert", outboundPolicy: "approval_required",
+      });
+      const pendingRes = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["recipient@example.test"], subject: "Needs approval", text: "Clean body",
+      });
+      expect(pendingRes.status).toBe(200);
+      const pending = (await pendingRes.json()) as { approvalId: string; digest: string };
+      vi.spyOn(piiStore, "filterBatchWithResult").mockRejectedValueOnce(new PiiError("PII_CONFIG_UNAVAILABLE"));
+      const approveRes = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send", requestId: "req-real-1", botId: "bot_real", approvalId: pending.approvalId, decision: "approve", digest: pending.digest,
+      });
+      expect(approveRes).toMatchObject({
+        ok: false,
+        code: "pii_blocked",
+        error: expect.stringContaining("PII_CONFIG_UNAVAILABLE"),
+      });
+    } finally {
+      manager.stopAll();
+      await proxy.close();
+      await piiStore.close();
+      fs.rmSync(realDir, { recursive: true, force: true });
     }
   });
 });

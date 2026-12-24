@@ -6,7 +6,9 @@ import {
   filterPiiExternalSendRequest,
   filterPiiJsonStringsRequest,
   filterPiiRequest,
+  logPiiFailure,
   writePiiError,
+  type PiiLogSink,
   type PiiProxy,
 } from "../pii/proxy.js";
 import type { Cursor } from "../server/contract.js";
@@ -36,7 +38,6 @@ export type PreparedRequestBodyResult =
     filteredContentType: string | undefined;
     filteredSendChannel: string | undefined;
     sentAttachmentIds: string[];
-    piiTriggeredFilters: { id: string; name: string }[];
     extFiltered: ExternalSendFilterResult | undefined;
     requestHasAckCursors: boolean;
     requestAckPulled: boolean;
@@ -60,19 +61,14 @@ export async function prepareRequestBodyAndAckState(params: {
   matched: MatchedProxyRoute | null;
   piiProxy: PiiProxy | undefined;
   ackBeacons: InboxAckBeaconStore | undefined;
+  log?: PiiLogSink;
   onPiiError?: (error: unknown) => void;
 }): Promise<PreparedRequestBodyResult> {
-  const { req, res, reg, matched, piiProxy, ackBeacons, onPiiError } = params;
-  const failPii = (error: unknown): { handled: true } => {
-    writePiiError(res, error);
-    onPiiError?.(error);
-    return { handled: true };
-  };
+  const { req, res, reg, matched, piiProxy, ackBeacons, log, onPiiError } = params;
   let filteredBody: Buffer | undefined;
   let filteredContentType: string | undefined;
   let filteredSendChannel: string | undefined;
   let sentAttachmentIds: string[] = [];
-  let piiTriggeredFilters: { id: string; name: string }[] = [];
   let extFiltered: ExternalSendFilterResult | undefined;
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
@@ -80,6 +76,12 @@ export async function prepareRequestBodyAndAckState(params: {
   const isPageArchiveWrite = isWorkThreadPageArchiveWrite(matched?.spec.id, req.method);
   const isWorkThreadPageArchive = Boolean(reg.workThread && isPageArchiveWrite);
   const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+  const failPii = (error: unknown): { handled: true } => {
+    logPiiFailure(error, { botId: piiSubjectId, route: matched?.spec.id ?? "proxy.request", log });
+    writePiiError(res, error);
+    onPiiError?.(error);
+    return { handled: true };
+  };
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
       ? rawAttachments
@@ -118,7 +120,6 @@ export async function prepareRequestBodyAndAckState(params: {
     try {
       extFiltered = await filterPiiExternalSendRequest(req, piiSubjectId, piiProxy);
       filteredBody = extFiltered.body;
-      piiTriggeredFilters = extFiltered.triggeredFilters;
     } catch (error) {
       return failPii(error);
     }
@@ -128,7 +129,6 @@ export async function prepareRequestBodyAndAckState(params: {
       const filtered = await filterPiiRequest(req, piiSubjectId, piiProxy);
       filteredSendChannel = filtered.channel;
       sentAttachmentIds = extractAttachmentIds(filtered.bodyObj.attachments);
-      piiTriggeredFilters = filtered.triggeredFilters;
       if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
       filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
     } catch (error) {
@@ -139,7 +139,6 @@ export async function prepareRequestBodyAndAckState(params: {
     try {
       const filtered = await filterPiiDocUpdateRequest(req, piiSubjectId, piiProxy);
       filteredBody = filtered.body;
-      piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
       return failPii(error);
     }
@@ -149,7 +148,6 @@ export async function prepareRequestBodyAndAckState(params: {
       const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
       filteredBody = filtered.body;
       filteredContentType = filtered.contentType;
-      piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
       return failPii(error);
     }
@@ -166,11 +164,9 @@ export async function prepareRequestBodyAndAckState(params: {
         const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
         filteredBody = filtered.body;
         filteredContentType = filtered.contentType;
-        piiTriggeredFilters = filtered.triggeredFilters;
       } else {
         const filtered = await filterPiiJsonStringsRequest(req, piiSubjectId, piiProxy);
         filteredBody = filtered.body;
-        piiTriggeredFilters = filtered.triggeredFilters;
         if (
           isPageArchiveWrite
           && typeof filtered.bodyObj.archiveAttachmentId === "string"
@@ -266,7 +262,6 @@ export async function prepareRequestBodyAndAckState(params: {
     filteredContentType,
     filteredSendChannel,
     sentAttachmentIds,
-    piiTriggeredFilters,
     extFiltered,
     requestHasAckCursors,
     requestAckPulled,

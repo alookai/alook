@@ -42,24 +42,28 @@ const { newQuickJSWASMModuleFromVariant } = require(workerData.corePath);
 const releaseSyncVariant = require(workerData.variantPath);
 const MAX_CACHED_SANDBOXES = 32;
 const MAX_CALLS_PER_SANDBOX = 500;
+const INIT_TIMEOUT_MS = 500;
+const CALL_TIMEOUT_MS = 250;
+const sandboxKey = (plugin) => plugin.id + "\0" + plugin.code;
 newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant).then(engine => {
   const sandboxes = new Map();
-  const disposeSandbox = (code) => {
-    const entry = sandboxes.get(code);
+  const disposeSandbox = (key) => {
+    const entry = sandboxes.get(key);
     if (!entry) return;
-    sandboxes.delete(code);
+    sandboxes.delete(key);
     try { entry.fn.dispose(); } catch {}
     try { entry.context.dispose(); } catch {}
     try { entry.runtime.dispose(); } catch {}
   };
   const getOrCreateSandbox = (plugin) => {
-    const existing = sandboxes.get(plugin.code);
+    const key = sandboxKey(plugin);
+    const existing = sandboxes.get(key);
     if (existing) {
       if (existing.calls >= MAX_CALLS_PER_SANDBOX) {
-        disposeSandbox(plugin.code);
+        disposeSandbox(key);
       } else {
-        sandboxes.delete(plugin.code);
-        sandboxes.set(plugin.code, existing);
+        sandboxes.delete(key);
+        sandboxes.set(key, existing);
         return existing;
       }
     }
@@ -71,8 +75,14 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
     const runtime = engine.newRuntime();
     runtime.setMemoryLimit(8 * 1024 * 1024);
     runtime.setMaxStackSize(256 * 1024);
-    const entry = { runtime, context: null, fn: null, deadline: Date.now() + 100, calls: 0 };
-    runtime.setInterruptHandler(() => Date.now() > entry.deadline);
+    const entry = { runtime, context: null, fn: null, deadline: Infinity, interrupted: false, calls: 0 };
+    runtime.setInterruptHandler(() => {
+      if (Date.now() > entry.deadline) {
+        entry.interrupted = true;
+        return true;
+      }
+      return false;
+    });
     const context = runtime.newContext();
     entry.context = context;
     let compiled;
@@ -98,27 +108,32 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
         'else if(!strict&&value&&typeof value==="object"&&!Array.isArray(value)&&typeof value.then!=="function"&&typeof value.text==="string"&&typeof value.triggered==="boolean"){triggered=value.triggered||value.text!==input;}' +
         'else{return -1;}' +
         'return (triggered?1:0)|(dirty?2:0);};})()';
+      entry.interrupted = false;
+      entry.deadline = Date.now() + INIT_TIMEOUT_MS;
       compiled = context.evalCode(program);
+      entry.deadline = Infinity;
       if (compiled.error) {
+        const interrupted = entry.interrupted;
         compiled.error.dispose();
-        throw 0;
+        throw { code: interrupted ? "PII_PLUGIN_TIMEOUT" : "PII_PLUGIN_FAILED" };
       }
       if (context.typeof(compiled.value) !== "function") {
         compiled.value.dispose();
-        throw 0;
+        throw { code: "PII_PLUGIN_FAILED" };
       }
       entry.fn = compiled.value;
-      sandboxes.set(plugin.code, entry);
+      sandboxes.set(key, entry);
       return entry;
-    } catch {
+    } catch (err) {
       try { context.dispose(); } catch {}
       try { runtime.dispose(); } catch {}
-      throw 0;
+      throw err;
     }
   };
   const runOne = (plugins, input, send, strictBoolean, activeState) => {
     const triggers = [];
     for (const plugin of plugins) {
+      const key = sandboxKey(plugin);
       const now = Date.now();
       if (!activeState || activeState.id !== plugin.id || now - activeState.sentAt >= 50) {
         send({ active: plugin.id });
@@ -130,9 +145,16 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       let entry;
       let arg;
       let result;
+      const disposeArg = () => {
+        if (!arg) return;
+        const handle = arg;
+        arg = null;
+        try { handle.dispose(); } catch {}
+      };
       try {
         entry = getOrCreateSandbox(plugin);
-        entry.deadline = Date.now() + 100;
+        entry.interrupted = false;
+        entry.deadline = Date.now() + CALL_TIMEOUT_MS;
         entry.calls++;
         arg = entry.context.newString(input);
         result = entry.context.callFunction(
@@ -141,41 +163,52 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
           arg,
           strictBoolean ? entry.context.true : entry.context.false,
         );
+        entry.deadline = Infinity;
         if (result.error) {
+          const interrupted = entry.interrupted;
           result.error.dispose();
           result = null;
-          disposeSandbox(plugin.code);
-          send({ error: "PII_PLUGIN_FAILED", pluginId: plugin.id });
+          disposeArg();
+          disposeSandbox(key);
+          send({ error: interrupted ? "PII_PLUGIN_TIMEOUT" : "PII_PLUGIN_FAILED", pluginId: plugin.id, handled: true });
           return null;
         }
         if (entry.context.typeof(result.value) !== "number") {
           result.value.dispose();
           result = null;
-          disposeSandbox(plugin.code);
-          send({ error: "PII_INVALID_RESULT", pluginId: plugin.id });
+          disposeArg();
+          disposeSandbox(key);
+          send({ error: "PII_INVALID_RESULT", pluginId: plugin.id, handled: true });
           return null;
         }
         const code = entry.context.getNumber(result.value);
         result.value.dispose();
         result = null;
+        disposeArg();
         if (code < 0 || code > 3) {
-          disposeSandbox(plugin.code);
-          send({ error: "PII_INVALID_RESULT", pluginId: plugin.id });
+          disposeSandbox(key);
+          send({ error: "PII_INVALID_RESULT", pluginId: plugin.id, handled: true });
           return null;
         }
-        if ((code & 2) !== 0) disposeSandbox(plugin.code);
+        if ((code & 2) !== 0) disposeSandbox(key);
         triggers.push({ pluginId: plugin.id, triggered: (code & 1) === 1 });
-      } catch {
+      } catch (err) {
         if (result) {
           try { (result.error || result.value).dispose(); } catch {}
+          result = null;
         }
-        disposeSandbox(plugin.code);
-        send({ error: "PII_PLUGIN_FAILED", pluginId: plugin.id });
+        disposeArg();
+        disposeSandbox(key);
+        const hasCode = Boolean(err && typeof err === "object" && typeof err.code === "string");
+        send({
+          error: hasCode ? err.code : "PII_PLUGIN_FAILED",
+          pluginId: plugin.id,
+          ...(hasCode ? { handled: true } : {}),
+        });
         return null;
       } finally {
-        if (arg) {
-          try { arg.dispose(); } catch {}
-        }
+        if (entry) entry.deadline = Infinity;
+        disposeArg();
       }
     }
     return { triggers };
@@ -234,8 +267,25 @@ function runNativeSegment(plugins: readonly NativePlugin[], input: string): PiiE
   return { triggers };
 }
 
-export type PiiBatchOptions = { stopOnTrigger?: boolean; priority?: "high" | "low"; strictBoolean?: boolean };
+export type PiiBatchOptions = {
+  stopOnTrigger?: boolean;
+  priority?: "high" | "low";
+  strictBoolean?: boolean;
+  excludePluginIds?: ReadonlySet<string>;
+};
 export type PiiEvaluation = { triggers: { pluginId: string; triggered: boolean }[] };
+
+export interface PiiRunnerOptions {
+  watchdogMs?: number;
+  bootTimeoutMs?: number;
+  queueTimeoutMs?: number;
+  maxLowPriorityBatchSlice?: number;
+}
+
+const DEFAULT_WATCHDOG_MS = 2_000;
+const DEFAULT_BOOT_TIMEOUT_MS = 10_000;
+const DEFAULT_QUEUE_TIMEOUT_MS = 10_000;
+const DEFAULT_LOW_PRIORITY_BATCH_SLICE = 4;
 
 function runNativeBatch(plugins: readonly NativePlugin[], texts: readonly string[], stopOnTrigger: boolean): PiiEvaluation[] {
   const results: PiiEvaluation[] = [];
@@ -254,9 +304,20 @@ export class PiiRunner {
   private pending = 0;
   private sequence = 0;
   private running = false;
+  private readonly watchdogMs: number;
+  private readonly bootTimeoutMs: number;
+  private readonly queueTimeoutMs: number;
+  private readonly maxLowPriorityBatchSlice: number;
   private readonly highQueue: Array<() => Promise<void>> = [];
   private readonly lowQueue: Array<() => Promise<void>> = [];
   private idleResolvers: Array<() => void> = [];
+
+  constructor(options?: PiiRunnerOptions) {
+    this.watchdogMs = options?.watchdogMs ?? DEFAULT_WATCHDOG_MS;
+    this.bootTimeoutMs = options?.bootTimeoutMs ?? DEFAULT_BOOT_TIMEOUT_MS;
+    this.queueTimeoutMs = options?.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS;
+    this.maxLowPriorityBatchSlice = Math.max(1, options?.maxLowPriorityBatchSlice ?? DEFAULT_LOW_PRIORITY_BATCH_SLICE);
+  }
 
   evaluate(plugins: readonly CompiledPlugin[], text: string): Promise<boolean> {
     return this.evaluateWithResult(plugins, text).then((result) => result.triggers.some((t) => t.triggered));
@@ -284,17 +345,47 @@ export class PiiRunner {
     }
     const stopOnTrigger = Boolean(options?.stopOnTrigger);
     const strictBoolean = Boolean(options?.strictBoolean);
+    const priority = options?.priority ?? "high";
     const segments = partitionPlugins(plugins);
     const only = segments.length === 1 ? segments[0] : undefined;
     if (only?.kind === "native") {
       try { return Promise.resolve(runNativeBatch(only.plugins, texts, stopOnTrigger)); }
       catch (err) { return Promise.reject(err); }
     }
-    return this.enqueue(() => this.executeBatchSegments(segments, texts, stopOnTrigger, strictBoolean), options?.priority ?? "high");
+    if (priority === "low" && texts.length > this.maxLowPriorityBatchSlice) {
+      return this.evaluateSlicedLowPriorityBatch(segments, texts, stopOnTrigger, strictBoolean);
+    }
+    return this.enqueue(() => this.executeBatchSegments(segments, texts, stopOnTrigger, strictBoolean), priority);
+  }
+
+  private async evaluateSlicedLowPriorityBatch(
+    segments: readonly ExecutionSegment[],
+    texts: readonly string[],
+    stopOnTrigger: boolean,
+    strictBoolean: boolean,
+  ): Promise<PiiEvaluation[]> {
+    const results: PiiEvaluation[] = [];
+    for (let i = 0; i < texts.length; i += this.maxLowPriorityBatchSlice) {
+      const slice = texts.slice(i, i + this.maxLowPriorityBatchSlice);
+      const sliceResults = await this.enqueue(
+        () => this.executeBatchSegments(segments, slice, stopOnTrigger, strictBoolean),
+        "low",
+      );
+      results.push(...sliceResults);
+      if (stopOnTrigger && sliceResults.some((item) => item.triggers.some((t) => t.triggered))) {
+        break;
+      }
+    }
+    return results;
   }
 
   private enqueue<T>(task: () => Promise<T>, priority: "high" | "low"): Promise<T> {
-    if (this.closed || this.pending >= 32) return Promise.reject(new PiiError("PII_UNAVAILABLE"));
+    if (this.closed) return Promise.reject(new PiiError("PII_UNAVAILABLE"));
+    if (this.pending >= 32) {
+      return Promise.reject(new PiiError("PII_UNAVAILABLE", undefined, {
+        hint: "Local privacy filter queue is saturated; retry in a moment.",
+      }));
+    }
     this.pending++;
     return new Promise((resolve, reject) => {
       let waiting = true;
@@ -302,8 +393,10 @@ export class PiiRunner {
         if (!waiting) return;
         waiting = false;
         this.pending--;
-        reject(new PiiError("PII_UNAVAILABLE"));
-      }, 3_000);
+        reject(new PiiError("PII_UNAVAILABLE", undefined, {
+          hint: "Timed out waiting for local privacy filter queue; retry in a moment.",
+        }));
+      }, this.queueTimeoutMs);
       const run = async () => {
         if (!waiting) return;
         waiting = false;
@@ -337,7 +430,7 @@ export class PiiRunner {
 
   async close(): Promise<void> {
     this.closed = true;
-    await this.worker?.terminate();
+    await this.worker?.terminate().catch(() => {});
     if (this.running) await new Promise<void>((resolve) => this.idleResolvers.push(resolve));
   }
 
@@ -492,7 +585,7 @@ export class PiiRunner {
       let finished = false;
       let active: string | undefined;
       let deadline: ReturnType<typeof setTimeout>;
-      const finish = (error?: PiiError, output?: T) => {
+      const finish = (error?: PiiError, output?: T, keepWorker = false) => {
         if (finished) return;
         finished = true;
         clearTimeout(deadline);
@@ -500,34 +593,55 @@ export class PiiRunner {
         current.off("error", onError);
         current.off("exit", onError);
         if (error) {
+          if (keepWorker) {
+            current.unref();
+            reject(error);
+            return;
+          }
           if (this.worker === current) { this.worker = undefined; this.ready = false; }
-          void current.terminate().then(() => reject(error));
+          void current.terminate().catch(() => {}).finally(() => reject(error));
         } else {
           current.unref();
           resolve(output!);
         }
       };
-      const arm = (milliseconds: number) => {
+      const arm = (milliseconds: number, code = "PII_PLUGIN_TIMEOUT", hint?: string) => {
         clearTimeout(deadline);
-        deadline = setTimeout(() => finish(new PiiError("PII_PLUGIN_TIMEOUT", active)), milliseconds);
+        deadline = setTimeout(() => {
+          const pluginId = code === "PII_UNAVAILABLE" ? undefined : active;
+          finish(new PiiError(code, pluginId, hint ? { hint } : undefined));
+        }, milliseconds);
       };
-      const start = () => { arm(250); current.postMessage(buildRequest(taskId)); };
-      const onError = () => finish(new PiiError("PII_PLUGIN_FAILED", active));
+      const start = () => { arm(this.watchdogMs); current.postMessage(buildRequest(taskId)); };
+      const onError = () => {
+        if (!this.ready) {
+          finish(new PiiError("PII_UNAVAILABLE", undefined, {
+            hint: "Local privacy filter sandbox exited before ready; retry in a moment.",
+          }));
+          return;
+        }
+        finish(new PiiError("PII_PLUGIN_FAILED", active));
+      };
       const onMessage = (message: {
         taskId?: number;
         ready?: boolean;
         active?: string;
         error?: string;
         pluginId?: string;
+        handled?: boolean;
         triggers?: PiiEvaluation["triggers"];
         results?: PiiEvaluation[];
       }) => {
         if (message.ready) { this.ready = true; start(); }
-        else if (!this.ready && message.error === "PII_UNAVAILABLE") finish(new PiiError("PII_UNAVAILABLE"));
-        else if (message.taskId !== taskId) return;
-        else if (message.active !== undefined) { active = message.active; arm(250); }
-        else if (message.error !== undefined) finish(new PiiError(message.error, message.pluginId));
-        else {
+        else if (!this.ready && message.error === "PII_UNAVAILABLE") {
+          finish(new PiiError("PII_UNAVAILABLE", undefined, {
+            hint: "Local privacy filter sandbox failed to initialize; retry in a moment.",
+          }));
+        } else if (message.taskId !== taskId) return;
+        else if (message.active !== undefined) { active = message.active; arm(this.watchdogMs); }
+        else if (message.error !== undefined) {
+          finish(new PiiError(message.error, message.pluginId), undefined, Boolean(message.handled));
+        } else {
           const output = extractResult(message);
           if (output !== undefined) finish(undefined, output);
           else onError();
@@ -537,7 +651,13 @@ export class PiiRunner {
       current.on("error", onError);
       current.on("exit", onError);
       if (this.ready) start();
-      else arm(3_000);
+      else {
+        arm(
+          this.bootTimeoutMs,
+          "PII_UNAVAILABLE",
+          "Local privacy filter sandbox timed out during startup; retry in a moment.",
+        );
+      }
     });
   }
 }

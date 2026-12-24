@@ -643,7 +643,7 @@ describe("credential proxy attachment PII filtering", () => {
       headers: { "content-type": "multipart/form-data; boundary=b", "content-length": String(budgetRaw.byteLength) },
     }) as unknown as IncomingMessage;
     await expect(filterPiiAttachmentUploadRequest(budgetReq, "bot-a", slowPii, { scanTimeoutMs: 10 }))
-      .rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT", hint: expect.stringContaining("8s time budget") });
+      .rejects.toMatchObject({ code: "PII_SCAN_TIMEOUT", hint: expect.stringContaining("8s time budget") });
 
     // Real 3-custom boolean QuickJS filters: 1 MiB text + 10 MiB PNG pass fast, and 5 MiB window-1 trigger early-stops fast
     for (const [name, tok] of [["C1", "CUSTOM_ALPHA_9"], ["C2", "CUSTOM_BETA_9"], ["C3", "CUSTOM_GAMMA_9"]] as const) {

@@ -8,8 +8,12 @@ import {
   PiiLocalRequestSchema,
   type DecisionCardInput,
 } from "@alook/shared";
-import { stripTrailingSlashes } from "../credentials/credential-broker.js";
-import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "./attachment-filter.js";
+import {
+  stripTrailingSlashes,
+  type CredentialBroker,
+  type InternalRegistration,
+} from "../credentials/credential-broker.js";
+import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, readBoundedRequestBody, scanTextForPii } from "./attachment-filter.js";
 import type { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
 import { LOCAL_PII_PATH } from "./constants.js";
@@ -18,49 +22,82 @@ export { LOCAL_PII_PATH };
 export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local">
   & Partial<Pick<PiiStore, "filterBatchWithResult" | "hasEnabledFilters" | "hasConfiguredPipeline" | "policyRevision">>;
 
-const RUNTIME_BROKEN_FILTER_CODES = new Set(["PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT"]);
+export interface PiiLogSink {
+  warn(message: string, fields?: Record<string, unknown>): void;
+}
+
+export function createBotPiiErrorReporter(params: {
+  broker?: CredentialBroker;
+  reg?: InternalRegistration;
+  resolveOwnerHandle?: (agentId: string) => string | undefined;
+  cooldowns?: Map<string, number>;
+  cooldownMs?: number;
+  log?: PiiLogSink;
+}): (error: unknown) => void {
+  const { broker, reg, resolveOwnerHandle, cooldowns, cooldownMs, log } = params;
+  if (!broker || !reg || reg.workThread || !cooldowns) return () => {};
+  const extraHeaders = {
+    [broker.headerNames.agentId]: reg.agentId,
+    [broker.headerNames.client]: broker.clientLabel,
+    [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+  };
+  return (error: unknown) => {
+    notifyOwnerOnBrokenPiiFilter({
+      botId: reg.agentId,
+      upstreamBaseUrl: broker.upstreamBaseUrl,
+      upstreamToken: reg.runnerKey,
+      extraHeaders,
+      ownerHandle: resolveOwnerHandle?.(reg.agentId),
+      error,
+      cooldowns,
+      ...(cooldownMs !== undefined ? { cooldownMs } : {}),
+      log,
+    });
+  };
+}
+
+interface PiiFailureContext {
+  botId: string;
+  route: string;
+  log?: PiiLogSink;
+  onPiiError?: (error: unknown) => void;
+}
+
+const RUNTIME_BROKEN_FILTER_CODES = new Set([
+  "PII_PLUGIN_FAILED",
+  "PII_PLUGIN_TIMEOUT",
+  "PII_INVALID_RESULT",
+  "PII_CONFIG_UNAVAILABLE",
+  "PII_INVALID_SOURCE",
+]);
 const DEFAULT_OWNER_ALERT_COOLDOWN_MS = 5 * 60_000;
 const MAX_OWNER_ALERT_COOLDOWN_ENTRIES = 256;
 const OWNER_ALERT_IN_FLIGHT = new WeakMap<Map<string, number>, Set<string>>();
+const JSON_IDLE_READ_TIMEOUT_MS = 10_000;
+const PII_SEND_MAX_BODY_BYTES = 256 * 1024;
+const PII_LARGE_TEXT_THRESHOLD_CHARS = 16_384;
+const PII_SMALL_TEXT_BATCH_SIZE = 32;
 
-async function readJson(request: IncomingMessage, maxBytes = 64 * 1024): Promise<Record<string, unknown>> {
+async function readJson(
+  request: IncomingMessage,
+  maxBytes = 64 * 1024,
+  idleTimeoutMs = JSON_IDLE_READ_TIMEOUT_MS,
+): Promise<Record<string, unknown>> {
   if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")
     || (request.headers["content-encoding"] && request.headers["content-encoding"] !== "identity")) {
+    request.on("error", () => {});
     request.resume();
     throw new PiiError("PII_INVALID_REQUEST");
   }
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  return new Promise((resolve, reject) => {
-    let finished = false;
-    const fail = () => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      request.resume();
-      reject(new PiiError("PII_INVALID_REQUEST"));
-    };
-    const timer = setTimeout(fail, 3_000);
-    request.on("data", (chunk: Buffer) => {
-      bytes += chunk.byteLength;
-      if (bytes > maxBytes) fail();
-      else if (!finished) chunks.push(chunk);
-    });
-    request.on("error", fail);
-    request.on("aborted", fail);
-    request.on("end", () => {
-      if (finished) return;
-      clearTimeout(timer);
-      try {
-        let buf = Buffer.concat(chunks);
-        if (buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) buf = buf.subarray(3);
-        const value: unknown = JSON.parse(buf.toString("utf8"));
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw 0;
-        finished = true;
-        resolve(value as Record<string, unknown>);
-      } catch { fail(); }
-    });
-  });
+  let buf = await readBoundedRequestBody(request, maxBytes, idleTimeoutMs);
+  try {
+    if (buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) buf = buf.subarray(3);
+    const value: unknown = JSON.parse(buf.toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw 0;
+    return value as Record<string, unknown>;
+  } catch {
+    throw new PiiError("PII_INVALID_REQUEST");
+  }
 }
 
 export function createPiiBlockedError(triggeredFilters: readonly { id: string; name: string }[]): PiiError {
@@ -73,6 +110,7 @@ export function createPiiBlockedError(triggeredFilters: readonly { id: string; n
 }
 
 export function writePiiError(response: ServerResponse, error: unknown): void {
+  if (response.destroyed || response.writableEnded || response.headersSent) return;
   const safe = error instanceof PiiError ? error : new PiiError("PII_UNAVAILABLE");
   response.writeHead(422, { "content-type": "application/json" });
   response.end(JSON.stringify({
@@ -82,6 +120,23 @@ export function writePiiError(response: ServerResponse, error: unknown): void {
     ...(safe.hint ? { hint: safe.hint } : {}),
     ...(safe.triggeredFilters?.length ? { triggeredFilters: safe.triggeredFilters } : {}),
   }));
+}
+
+export function logPiiFailure(error: unknown, ctx: Pick<PiiFailureContext, "botId" | "route" | "log">): void {
+  const safe = error instanceof PiiError ? error : new PiiError("PII_UNAVAILABLE");
+  ctx.log?.warn("pii_request_rejected", {
+    botId: ctx.botId,
+    route: ctx.route,
+    code: safe.code,
+    ...(safe.pluginId ? { pluginId: safe.pluginId } : {}),
+    ...(safe.triggeredFilters?.length ? { filterIds: safe.triggeredFilters.map((f) => f.id) } : {}),
+  });
+}
+
+export function handlePiiFailure(response: ServerResponse, error: unknown, ctx: PiiFailureContext): void {
+  logPiiFailure(error, ctx);
+  writePiiError(response, error);
+  ctx.onPiiError?.(error);
 }
 
 function sanitizeAlertLabel(value: string): string {
@@ -97,11 +152,30 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
   error: unknown;
   cooldowns: Map<string, number>;
   cooldownMs?: number;
+  log?: PiiLogSink;
 }): void {
-  const { botId, upstreamBaseUrl, upstreamToken, extraHeaders, ownerHandle, error, cooldowns, cooldownMs = DEFAULT_OWNER_ALERT_COOLDOWN_MS } = params;
+  const {
+    botId,
+    upstreamBaseUrl,
+    upstreamToken,
+    extraHeaders,
+    ownerHandle,
+    error,
+    cooldowns,
+    cooldownMs = DEFAULT_OWNER_ALERT_COOLDOWN_MS,
+    log,
+  } = params;
   if (!(error instanceof PiiError) || !RUNTIME_BROKEN_FILTER_CODES.has(error.code)) return;
   const peer = ownerHandle?.trim().replace(/^@/, "");
-  if (!peer || !upstreamToken) return;
+  if (!peer || !upstreamToken) {
+    log?.warn("pii_owner_alert_skipped", {
+      botId,
+      code: error.code,
+      ...(error.pluginId ? { pluginId: error.pluginId } : {}),
+      reason: !peer ? "missing_owner_handle" : "missing_token",
+    });
+    return;
+  }
   const key = `${botId}\0${error.pluginId ?? "unknown"}\0${error.code}`;
   const prev = cooldowns.get(key);
   if (prev !== undefined && Date.now() - prev < cooldownMs) return;
@@ -122,12 +196,21 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
       : safeId
         ? `Privacy filter ${safeId}`
         : "A privacy filter";
-  const reason = error.code === "PII_PLUGIN_TIMEOUT"
-    ? "timed out"
-    : error.code === "PII_INVALID_RESULT"
-      ? "did not return a boolean (true/false)"
-      : "threw an error";
-  const text = `${subject} ${reason}, which blocks this bot from sending messages or uploads. You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.`;
+  const alertSuffix = "which blocks this bot from sending messages or uploads. "
+    + "You can disable, delete, or rewrite it in Home -> Privacy -> Privacy filters.";
+  const text = error.code === "PII_CONFIG_UNAVAILABLE"
+    ? "Local privacy filter configuration is missing or unreadable, "
+      + "which blocks this bot from sending messages or uploads. "
+      + "Inspect or restore it in Home -> Privacy -> Privacy filters."
+    : error.code === "PII_INVALID_SOURCE"
+      ? `${subject} has invalid TypeScript source, ${alertSuffix}`
+      : `${subject} ${
+          error.code === "PII_PLUGIN_TIMEOUT"
+            ? "timed out"
+            : error.code === "PII_INVALID_RESULT"
+              ? "did not return a boolean (true/false)"
+              : "threw an error"
+        }, ${alertSuffix}`;
 
   void fetch(`${stripTrailingSlashes(upstreamBaseUrl)}/api/community/channels/resolve/messages`, {
     method: "POST",
@@ -139,46 +222,106 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
     body: JSON.stringify({ channel: `/.dm/${peer}`, content: { text }, skipAlignment: true }),
     signal: AbortSignal.timeout(5_000),
   }).then(async (res) => {
-    if (!res.ok) return;
+    if (!res.ok) {
+      log?.warn("pii_owner_alert_failed", {
+        botId,
+        code: error.code,
+        ...(error.pluginId ? { pluginId: error.pluginId } : {}),
+        status: res.status,
+      });
+      return;
+    }
     const payload = await res.json().catch(() => null) as { state?: unknown } | null;
-    if (payload?.state !== "sent") return;
+    if (payload?.state !== "sent") {
+      log?.warn("pii_owner_alert_failed", {
+        botId,
+        code: error.code,
+        ...(error.pluginId ? { pluginId: error.pluginId } : {}),
+        reason: "unexpected_state",
+      });
+      return;
+    }
     if (cooldowns.size >= MAX_OWNER_ALERT_COOLDOWN_ENTRIES && !cooldowns.has(key)) {
       const oldest = cooldowns.keys().next().value;
       if (oldest !== undefined) cooldowns.delete(oldest);
     }
     cooldowns.set(key, Date.now());
-  }).catch(() => {}).finally(() => {
+  }).catch((err: unknown) => {
+    log?.warn("pii_owner_alert_failed", {
+      botId,
+      code: error.code,
+      ...(error.pluginId ? { pluginId: error.pluginId } : {}),
+      reason: err instanceof Error ? err.name : "network_error",
+    });
+  }).finally(() => {
     inFlight.delete(key);
   });
 }
 
-export async function handleLocalPii(request: IncomingMessage, response: ServerResponse, botId: string, pii?: PiiProxy): Promise<void> {
+export async function handleLocalPii(
+  request: IncomingMessage,
+  response: ServerResponse,
+  botId: string,
+  pii?: PiiProxy,
+  log?: PiiLogSink,
+): Promise<void> {
   try {
     if (!pii) throw new PiiError("PII_UNAVAILABLE");
     const input = request.method === "GET" ? { action: "list" } : await readJson(request);
     const parsed = PiiLocalRequestSchema.safeParse(input);
     if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
     const snapshot = await pii.local(botId, parsed.data);
+    if (response.destroyed || response.writableEnded || response.headersSent) return;
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(snapshot));
-  } catch (error) { writePiiError(response, error); }
+  } catch (error) {
+    logPiiFailure(error, { botId, route: LOCAL_PII_PATH, log });
+    writePiiError(response, error);
+  }
 }
 
-export async function checkTextsForPii(pii: PiiProxy, botId: string, texts: readonly string[]): Promise<void> {
+export async function checkTextsForPii(
+  pii: PiiProxy,
+  botId: string,
+  texts: readonly string[],
+  options?: { excludePluginIds?: ReadonlySet<string>; scanTimeoutMs?: number },
+): Promise<void> {
   if (texts.length === 0) return;
-  let triggeredFilters: { id: string; name: string }[];
-  if (pii.filterBatchWithResult) {
-    triggeredFilters = (await pii.filterBatchWithResult(botId, texts)).triggeredFilters;
-  } else {
-    const triggeredById = new Map<string, { id: string; name: string }>();
-    for (const value of texts) {
-      for (const filter of (await pii.filterWithResult(botId, value)).triggeredFilters) {
-        if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
+  const excludePluginIds = options?.excludePluginIds?.size ? options.excludePluginIds : undefined;
+  const small: string[] = [];
+  const large: string[] = [];
+  for (const value of texts) {
+    if (value.length === 0) continue;
+    if (value.length > PII_LARGE_TEXT_THRESHOLD_CHARS) large.push(value);
+    else small.push(value);
+  }
+  if (small.length > 0) {
+    if (pii.filterBatchWithResult) {
+      for (let i = 0; i < small.length; i += PII_SMALL_TEXT_BATCH_SIZE) {
+        const chunk = small.slice(i, i + PII_SMALL_TEXT_BATCH_SIZE);
+        const { triggeredFilters } = await pii.filterBatchWithResult(botId, chunk, {
+          stopOnTrigger: true,
+          ...(excludePluginIds ? { excludePluginIds } : {}),
+        });
+        if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
+      }
+    } else {
+      for (const value of small) {
+        const { triggeredFilters } = await pii.filterWithResult(
+          botId,
+          value,
+          excludePluginIds ? { excludePluginIds } : undefined,
+        );
+        if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
       }
     }
-    triggeredFilters = [...triggeredById.values()];
   }
-  if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
+  if (large.length > 0) {
+    const deadlineMs = Date.now() + (options?.scanTimeoutMs ?? PII_ATTACHMENT_SCAN_TIMEOUT_MS);
+    for (const value of large) {
+      await scanTextForPii(pii, botId, value, deadlineMs, excludePluginIds);
+    }
+  }
 }
 
 async function filterQuestionPii(questionCard: DecisionCardInput, botId: string, pii: PiiProxy): Promise<void> {
@@ -201,10 +344,9 @@ export async function filterPiiRequest(
 ): Promise<{
   bodyObj: Record<string, unknown>;
   rawAck?: unknown;
-  triggeredFilters: { id: string; name: string }[];
   channel?: string;
 }> {
-  const body = await readJson(request);
+  const body = await readJson(request, PII_SEND_MAX_BODY_BYTES);
   const rawAck = body.ack;
   delete body.ack;
   delete body.ackCursors;
@@ -222,7 +364,7 @@ export async function filterPiiRequest(
     if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
     body.content = parsed.data.content;
   }
-  return { bodyObj: body, rawAck, triggeredFilters: [], ...(channel ? { channel } : {}) };
+  return { bodyObj: body, rawAck, ...(channel ? { channel } : {}) };
 }
 
 export async function filterPiiExternalSendRequest(
@@ -234,19 +376,16 @@ export async function filterPiiExternalSendRequest(
   externalRef: string;
   text: string;
   attachments: string[];
-  triggeredFilters: { id: string; name: string }[];
 }> {
   const raw = await readJson(request, 128 * 1024);
   const parsed = ExternalSendRequestSchema.safeParse(raw);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
   const attachments = parsed.data.attachments ?? [];
+  const isEmail = isEmailReplyRef(parsed.data.externalRef);
   if (!pii) {
-    if (isEmailReplyRef(parsed.data.externalRef)) throw new PiiError("PII_UNAVAILABLE");
-  } else if (parsed.data.text.length > 16_384) {
-    await scanTextForPii(pii, botId, parsed.data.text, Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS);
-  } else if (parsed.data.text.length > 0) {
-    const { triggeredFilters } = await pii.filterWithResult(botId, parsed.data.text);
-    if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
+    if (isEmail) throw new PiiError("PII_UNAVAILABLE");
+  } else if (!isEmail && parsed.data.text.length > 0) {
+    await checkTextsForPii(pii, botId, [parsed.data.text]);
   }
   const payload = {
     externalRef: parsed.data.externalRef,
@@ -258,7 +397,6 @@ export async function filterPiiExternalSendRequest(
     externalRef: payload.externalRef,
     text: payload.text,
     attachments,
-    triggeredFilters: [],
   };
 }
 
@@ -266,7 +404,7 @@ export async function filterPiiDocUpdateRequest(
   request: IncomingMessage,
   botId: string,
   pii: PiiProxy,
-): Promise<{ body: Buffer; triggeredFilters: { id: string; name: string }[] }> {
+): Promise<{ body: Buffer }> {
   const raw = await readJson(request, ALOOK_DOC_MAX_BYTES + 64 * 1024);
   const parsed = AlookDocUpdateSchema.safeParse(raw);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
@@ -281,7 +419,7 @@ export async function filterPiiDocUpdateRequest(
     ...(themeCss !== undefined ? { themeCss } : {}),
     ifMatch,
   };
-  return { body: Buffer.from(JSON.stringify(payload)), triggeredFilters: [] };
+  return { body: Buffer.from(JSON.stringify(payload)) };
 }
 
 function collectJsonStrings(value: unknown, out: string[], depth = 0): void {
@@ -307,10 +445,10 @@ export async function filterPiiJsonStringsRequest(
   botId: string,
   pii: PiiProxy,
   maxBytes = ALOOK_DOC_MAX_BYTES + 64 * 1024,
-): Promise<{ body: Buffer; bodyObj: Record<string, unknown>; triggeredFilters: { id: string; name: string }[] }> {
+): Promise<{ body: Buffer; bodyObj: Record<string, unknown> }> {
   const rawObj = await readJson(request, maxBytes);
   const strings: string[] = [];
   collectJsonStrings(rawObj, strings);
   await checkTextsForPii(pii, botId, strings);
-  return { body: Buffer.from(JSON.stringify(rawObj), "utf8"), bodyObj: rawObj, triggeredFilters: [] };
+  return { body: Buffer.from(JSON.stringify(rawObj), "utf8"), bodyObj: rawObj };
 }

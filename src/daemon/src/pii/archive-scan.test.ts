@@ -1214,4 +1214,60 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       filterPiiAttachmentUploadRequest(makeMultipartRequest("guide.md", tsProse, "text/markdown"), botId, store),
     ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
   });
+
+  it("tightens GZIP magic to RFC 1952 for raw PDF pixels while failing closed on all corrupt/polyglot nested GZIP vectors", async () => {
+    const store = createStore();
+    const botId = "bot-pdf-gzip-fp";
+
+    const makePdfWithFlateStream = (rawPayload: Buffer): Buffer => {
+      const deflated = deflateSync(rawPayload);
+      return Buffer.concat([
+        Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length ${deflated.length} >>\nstream\n`, "latin1"),
+        deflated,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]);
+    };
+
+    // 1. Raw RGB image pixels starting with 0x1f 0x8b (non-0x08 CM) must NOT match RFC-1952 GZIP magic
+    for (const [label, pixels] of [
+      ["rgb-cm-00", Buffer.from([0x1f, 0x8b, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])],
+      ["rgb-cm-99", Buffer.from([0x1f, 0x8b, 0x99, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])],
+    ] as const) {
+      await expect(
+        filterPiiAttachmentUploadRequest(
+          makeMultipartRequest(`${label}.pdf`, makePdfWithFlateStream(pixels), "application/pdf"),
+          botId,
+          store,
+        ),
+      ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    }
+
+    // 2. Real GZIP payload containing PII nested inside a PDF FlateDecode stream is decompressed and blocked
+    const realGzipPii = gzipSync(Buffer.from("Contact alice@example.com inside nested gzip", "utf8"));
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("real-gz.pdf", makePdfWithFlateStream(realGzipPii), "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // 3. All 5 corrupt/trailing/truncated/polyglot nested GZIP vectors MUST fail closed with PII_ARCHIVE_UNSCANNABLE
+    const gzWithTrailingByte = Buffer.concat([realGzipPii, Buffer.from("X")]);
+    const gzBadCrc = Buffer.from(realGzipPii);
+    gzBadCrc[gzBadCrc.length - 8] = (gzBadCrc[gzBadCrc.length - 8]! ^ 0xff) & 0xff;
+    const gzTruncated = realGzipPii.subarray(0, realGzipPii.length - 1);
+    const cleanZip = Buffer.from(createPageZip([{ path: "ok.txt", data: new TextEncoder().encode("clean") }]));
+
+    const failClosedVectors: readonly (readonly [string, Buffer, string])[] = [
+      ["pdf-stream-gz+X.pdf", makePdfWithFlateStream(gzWithTrailingByte), "application/pdf"],
+      ["pdf-stream-gz-badCrc.pdf", makePdfWithFlateStream(gzBadCrc), "application/pdf"],
+      ["pdf-stream-gz-trunc.pdf", makePdfWithFlateStream(gzTruncated), "application/pdf"],
+      ["zip-slack-gz+X.zip", Buffer.concat([cleanZip, gzWithTrailingByte]), "application/zip"],
+      ["tgz-nested-gz+X.tgz", gzipSync(gzWithTrailingByte), "application/gzip"],
+    ];
+    for (const [filename, payload, contentType] of failClosedVectors) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(filename, payload, contentType), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+  });
 });

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CredentialBroker, startCredentialProxy, type LocalExternalSendAttachment } from "./credential-proxy.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
+import { createDaemonLocalServices } from "../daemon/daemon-unread-wiring.js";
 import { PiiError } from "../pii/evaluator.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import { PiiStore } from "../pii/store.js";
@@ -501,5 +502,93 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
       await expect(r.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
     }
     expect(attFetches.length).toBe(fetchesBeforeFastPath);
+  });
+
+  it("preserves transient 502/503 referenced attachment fetch failures as retryable 5xx, allows 0-byte attachments, and wires localPiiStore directly in createDaemonLocalServices", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-pii-transient-att-"));
+    cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const store = new PiiStore(join(dir, "state"));
+    cleanups.push(() => store.close());
+
+    // Verify createDaemonLocalServices passes localPiiStore directly (preserving policyRevision & hasConfiguredPipeline)
+    const services = createDaemonLocalServices({
+      localMachineService: {} as never,
+      localPiiStore: store,
+      imConnectorManager: {} as never,
+      localFollowService: {} as never,
+      localSelfUploadCache: new LocalSelfUploadCache(),
+      inboxAckBeacons: {} as never,
+      timeline: {} as never,
+      workdirFor: () => dir,
+      log: { child: () => ({ warn: vi.fn() }), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      hasBot: () => true,
+      getManager: () => null,
+      getRouter: () => null,
+      getChannel: () => null,
+      emitBotAuditEvent: vi.fn(),
+    });
+    expect(services.pii).toBe(store);
+    expect(typeof services.pii?.policyRevision).toBe("function");
+    expect(typeof services.pii?.hasConfiguredPipeline).toBe("function");
+
+    const upstream = http.createServer((req, res) => {
+      const rawUrl = req.url ?? "";
+      if (req.method === "GET" && rawUrl.startsWith("/api/community/channels/resolve/attachments/")) {
+        const id = rawUrl.split("/").pop()?.split("?")[0] ?? "";
+        if (id === "att_503") {
+          res.writeHead(503, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "temporary upstream outage" }));
+          return;
+        }
+        if (id === "att_empty") {
+          res.writeHead(200, {
+            "content-type": "text/plain",
+            "x-alook-filename": "empty.txt",
+            "content-length": "0",
+          });
+          res.end();
+          return;
+        }
+      }
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", message: { seq: "#1", channel: "/team#1234/general" } }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+    const addr = upstream.address();
+    if (!addr || typeof addr === "string") throw new Error("missing address");
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}`, voucherDir: join(dir, "vouchers") });
+    const reg = broker.mint("bot_att_1", "launch-1", ["send", "read", "attach"], "crk_att_1");
+    const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+    const proxy = await startCredentialProxy(broker, {
+      localServices: { pii: store },
+      log: { warn: (message, fields) => warnings.push({ message, fields }) },
+    });
+    cleanups.push(() => proxy.close());
+
+    // 1. Transient 503 upstream attachment fetch stays HTTP 503 (retryable, NOT 422 PII_UNAVAILABLE)
+    const transientRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/team#1234/general", content: { text: "hi" }, attachments: ["att_503"] }),
+    });
+    expect(transientRes.status).toBe(503);
+    expect(warnings).toContainEqual({
+      message: "pii_referenced_attachment_fetch_failed",
+      fields: { botId: "bot_att_1", route: "channels.messages.send.attachments", status: 503 },
+    });
+
+    // 2. Legitimate 0-byte referenced attachment passes cleanly
+    const emptyRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/team#1234/general", content: { text: "empty file" }, attachments: ["att_empty"] }),
+    });
+    expect(emptyRes.status).toBe(200);
   });
 });

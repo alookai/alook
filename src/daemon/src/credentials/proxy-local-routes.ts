@@ -6,10 +6,11 @@ import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
 import {
+  createBotPiiErrorReporter,
   handleLocalPii,
-  notifyOwnerOnBrokenPiiFilter,
-  writePiiError,
+  handlePiiFailure,
   type filterPiiExternalSendRequest,
+  type PiiLogSink,
   type PiiProxy,
 } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
@@ -70,6 +71,7 @@ export interface LocalOnlyRouteContext {
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
+  log?: PiiLogSink;
   emitProxyRequestObservation?: (
     agentId: string,
     method: string,
@@ -102,6 +104,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     piiErrorAlertCooldownMs,
     sendOwnerApprovalCard,
     onOpTelemetry,
+    log,
     emitProxyRequestObservation,
   } = ctx;
   if (matched.queryMismatchStatus) {
@@ -175,7 +178,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
       await handleLocalMemoryCommit(req, res, localVerdict.reg, memoryCommit, memoryCommitResetError);
       return;
     case "piiLocal":
-      await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy);
+      await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy, log);
       return;
     case "clonesManage":
       await handleClonesManageRoute({
@@ -208,6 +211,15 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         piiProxy,
         serverBaseUrl: broker.upstreamBaseUrl,
         onOpTelemetry,
+        log,
+        onPiiError: createBotPiiErrorReporter({
+          broker,
+          reg: localVerdict.reg,
+          resolveOwnerHandle,
+          cooldowns: piiAlertCooldowns,
+          cooldownMs: piiErrorAlertCooldownMs,
+          log,
+        }),
       });
       return;
     case "mailLocal":
@@ -227,6 +239,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         piiAlertCooldowns,
         piiErrorAlertCooldownMs,
         sendOwnerApprovalCard,
+        log,
       });
       return;
     default:
@@ -270,8 +283,8 @@ export interface LocalFirstRouteContext {
   piiAlertCooldowns?: Map<string, number>;
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
+  log?: PiiLogSink;
   extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
-  piiTriggeredFilters: { id: string; name: string }[];
   emitProxyRequestObservation: (
     agentId: string,
     method: string,
@@ -305,8 +318,8 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
     piiAlertCooldowns,
     piiErrorAlertCooldownMs,
     sendOwnerApprovalCard,
+    log,
     extFiltered,
-    piiTriggeredFilters,
     emitProxyRequestObservation,
   } = ctx;
 
@@ -343,6 +356,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
             piiAlertCooldowns,
             piiErrorAlertCooldownMs,
             sendOwnerApprovalCard,
+            log,
           },
           {
             externalRef: extFiltered.externalRef,
@@ -354,10 +368,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
           writeOutboundFailure(res, mailResult);
           return true;
         }
-        writeJson(res, 200, {
-          ...mailResult.response,
-          ...(piiTriggeredFilters.length > 0 ? { pii: { triggeredFilters: piiTriggeredFilters } } : {}),
-        });
+        writeJson(res, 200, mailResult.response);
         return true;
       }
       if (!localExternalSend) {
@@ -380,24 +391,26 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         });
         if (!resolved.ok) {
           if (resolved.kind === "pii") {
-            writePiiError(res, resolved.error);
-            if (!reg.workThread && piiAlertCooldowns) {
-              notifyOwnerOnBrokenPiiFilter({
-                botId: reg.agentId,
-                upstreamBaseUrl: broker.upstreamBaseUrl,
-                upstreamToken: reg.runnerKey,
-                extraHeaders: {
-                  [broker.headerNames.agentId]: reg.agentId,
-                  [broker.headerNames.client]: broker.clientLabel,
-                  [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
-                },
-                ownerHandle: resolveOwnerHandle?.(reg.agentId),
-                error: resolved.error,
+            handlePiiFailure(res, resolved.error, {
+              botId: reg.agentId,
+              route: "messages.externalSend.attachments",
+              log,
+              onPiiError: createBotPiiErrorReporter({
+                broker,
+                reg,
+                resolveOwnerHandle,
                 cooldowns: piiAlertCooldowns,
                 cooldownMs: piiErrorAlertCooldownMs,
-              });
-            }
+                log,
+              }),
+            });
           } else {
+            log?.warn("pii_referenced_attachment_fetch_failed", {
+              botId: reg.agentId,
+              route: "messages.externalSend.attachments",
+              status: resolved.status,
+              ...(resolved.code ? { code: resolved.code } : {}),
+            });
             writeJson(res, resolved.status, {
               error: resolved.error,
               ...(resolved.code ? { code: resolved.code } : {}),
@@ -417,10 +430,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
           writeJson(res, localResult.status, { error: localResult.error });
           return true;
         }
-        writeJson(res, 200, {
-          ...localResult.response,
-          ...(piiTriggeredFilters.length > 0 ? { pii: { triggeredFilters: piiTriggeredFilters } } : {}),
-        });
+        writeJson(res, 200, localResult.response);
       } catch (err) {
         writeJson(res, 502, {
           error: err instanceof Error ? err.message : "Local external send failed",

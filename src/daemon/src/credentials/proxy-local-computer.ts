@@ -14,7 +14,7 @@ import {
 } from "../clones/e2ee-trust.js";
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { PiiError } from "../pii/evaluator.js";
-import { writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { checkTextsForPii, logPiiFailure, writePiiError, type PiiLogSink, type PiiProxy } from "../pii/proxy.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
@@ -25,7 +25,6 @@ import {
   type MachineTunnelResFrame,
 } from "../server/contract.js";
 import {
-  checkComputerPii,
   collectComputerPiiTexts,
   executeHostComputerOp,
   finalizeLocalScreenshot,
@@ -67,7 +66,7 @@ function resolveRemoteTunnelPiiSubjects(piiProxy: PiiProxy, agentId: string, isW
 async function checkRemoteTunnelPiiTexts(piiProxy: PiiProxy, subjectIds: readonly string[], texts: readonly string[]): Promise<void> {
   if (texts.length === 0) return;
   for (const subjectId of subjectIds) {
-    await checkComputerPii(piiProxy, subjectId, texts);
+    await checkTextsForPii(piiProxy, subjectId, texts);
   }
 }
 
@@ -434,6 +433,8 @@ async function handleRemoteBinaryTransfer(params: {
   piiProxy?: PiiProxy;
   serverBaseUrl?: string;
   fetchBlob?: typeof fetch;
+  log?: PiiLogSink;
+  onPiiError?: (error: unknown) => void;
 }): Promise<ComputerHttpResult> {
   const { mode, remoteMachineId, stepParams, reg, remoteTunnel, piiProxy, fetchBlob } = params;
   const op = mode === "pull" ? "readFile" : "writeFile";
@@ -489,6 +490,14 @@ async function handleRemoteBinaryTransfer(params: {
   try {
     src = await readBinaryFileForTransfer(stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, piiProxy ? { proxy: piiProxy, subjectId: reg.workThread ? WORK_THREADS_PII_ID : reg.agentId } : undefined);
   } catch (err) {
+    if (err instanceof PiiError) {
+      logPiiFailure(err, {
+        botId: reg.workThread ? WORK_THREADS_PII_ID : reg.agentId,
+        route: "local.computer.file_push",
+        log: params.log,
+      });
+      params.onPiiError?.(err);
+    }
     return errorToHttpResult(err);
   }
   let uploaded: { transferId: string; uploadToken: string } | undefined;
@@ -538,6 +547,8 @@ export async function handleLocalComputerRoute(
     serverBaseUrl?: string;
     fetchBlob?: typeof fetch;
     onOpTelemetry?: (event: DaemonOpEvent) => void;
+    log?: PiiLogSink;
+    onPiiError?: (error: unknown) => void;
   },
 ): Promise<void> {
   const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
@@ -576,10 +587,13 @@ export async function handleLocalComputerRoute(
     if (deps?.piiProxy) {
       const piiTexts = collectComputerPiiTexts(validated.steps.map((s) => s.params));
       if (piiTexts.length > 0) {
+        const subjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
         try {
-          await checkComputerPii(deps.piiProxy, reg.workThread ? WORK_THREADS_PII_ID : reg.agentId, piiTexts);
+          await checkTextsForPii(deps.piiProxy, subjectId, piiTexts);
         } catch (err) {
+          logPiiFailure(err, { botId: subjectId, route: "local.computer", log: deps.log });
           writePiiError(res, err);
+          deps.onPiiError?.(err);
           return;
         }
       }
@@ -596,6 +610,8 @@ export async function handleLocalComputerRoute(
         piiProxy: deps.piiProxy,
         serverBaseUrl: deps.serverBaseUrl,
         fetchBlob: deps.fetchBlob,
+        log: deps.log,
+        onPiiError: deps.onPiiError,
       });
       if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
       return;

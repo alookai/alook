@@ -611,24 +611,36 @@ function yieldToEventLoop(): Promise<void> {
 
 function assertScanBudget(deadlineMs: number): void {
   if (Date.now() > deadlineMs) {
-    throw new PiiError("PII_PLUGIN_TIMEOUT", undefined, {
+    throw new PiiError("PII_SCAN_TIMEOUT", undefined, {
       message: "Attachment PII scan timed out.",
       hint: "Local PII scan exceeded the 8s time budget (likely due to a slow custom filter on a large text upload). Simplify custom regexes or split the file.",
     });
   }
 }
 
-async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly string[], deadlineMs: number): Promise<void> {
+async function scanSegmentBatch(
+  pii: PiiProxy,
+  botId: string,
+  segments: readonly string[],
+  deadlineMs: number,
+  excludePluginIds?: ReadonlySet<string>,
+): Promise<void> {
   if (segments.length === 0) return;
   assertScanBudget(deadlineMs);
   let triggeredFilters: { id: string; name: string }[];
   if (pii.filterBatchWithResult) {
-    triggeredFilters = (await pii.filterBatchWithResult(botId, segments, { stopOnTrigger: true, priority: "low" })).triggeredFilters;
+    triggeredFilters = (await pii.filterBatchWithResult(botId, segments, {
+      stopOnTrigger: true,
+      priority: "low",
+      ...(excludePluginIds?.size ? { excludePluginIds } : {}),
+    })).triggeredFilters;
   } else {
     const triggeredById = new Map<string, { id: string; name: string }>();
+    const filterOpts = excludePluginIds?.size ? { excludePluginIds } : undefined;
     for (const segment of segments) {
       assertScanBudget(deadlineMs);
-      for (const filter of (await pii.filterWithResult(botId, segment)).triggeredFilters) {
+      const { triggeredFilters: segmentHits } = await pii.filterWithResult(botId, segment, filterOpts);
+      for (const filter of segmentHits) {
         if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
       }
       if (triggeredById.size > 0) break;
@@ -638,18 +650,24 @@ async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly
   if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
 }
 
-export async function scanTextForPii(pii: PiiProxy, botId: string, text: string, deadlineMs: number): Promise<void> {
+export async function scanTextForPii(
+  pii: PiiProxy,
+  botId: string,
+  text: string,
+  deadlineMs: number,
+  excludePluginIds?: ReadonlySet<string>,
+): Promise<void> {
   if (text.length === 0) return;
   if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
   if (text.length <= PII_SCAN_WINDOW_CHARS) {
-    await scanSegmentBatch(pii, botId, [text], deadlineMs);
+    await scanSegmentBatch(pii, botId, [text], deadlineMs, excludePluginIds);
     return;
   }
 
   const pemProbes = collectLargePemProbes(text);
   for (let i = 0; i < pemProbes.length; i += PII_SCAN_BATCH_SIZE) {
     if (i > 0) await yieldToEventLoop();
-    await scanSegmentBatch(pii, botId, pemProbes.slice(i, i + PII_SCAN_BATCH_SIZE), deadlineMs);
+    await scanSegmentBatch(pii, botId, pemProbes.slice(i, i + PII_SCAN_BATCH_SIZE), deadlineMs, excludePluginIds);
   }
 
   const step = PII_SCAN_WINDOW_CHARS - PII_SCAN_OVERLAP_CHARS;
@@ -661,7 +679,7 @@ export async function scanTextForPii(pii: PiiProxy, botId: string, text: string,
     batch.push(text.slice(start, end));
     if (batch.length >= PII_SCAN_BATCH_SIZE || rawEnd === text.length) {
       if (batchesCompleted > 0) await yieldToEventLoop();
-      await scanSegmentBatch(pii, botId, batch, deadlineMs);
+      await scanSegmentBatch(pii, botId, batch, deadlineMs, excludePluginIds);
       batch.length = 0;
       batchesCompleted += 1;
     }
@@ -739,7 +757,7 @@ function drainStreamQuietly(request: IncomingMessage): void {
   request.resume();
 }
 
-function readBoundedRequestBody(
+export function readBoundedRequestBody(
   request: IncomingMessage,
   maxBytes: number,
   idleTimeoutMs: number,
