@@ -15,12 +15,16 @@ import { pathToFileURL } from "node:url"
 
 import { readUpdaterPublicKey, verifyMinisignFile } from "./verify-minisign.mjs"
 
-export const REQUIRED_TARGETS = ["macos-aarch64", "macos-x86_64", "linux-x86_64", "windows-x86_64"]
+export const REQUIRED_TARGETS = ["macos-aarch64", "macos-x86_64", "linux-x86_64", "linux-aarch64", "windows-x86_64"]
 export const REQUIRED_PLATFORM_KEYS = [
   "darwin-aarch64",
   "darwin-aarch64-app",
   "darwin-x86_64",
   "darwin-x86_64-app",
+  "linux-aarch64",
+  "linux-aarch64-appimage",
+  "linux-aarch64-deb",
+  "linux-aarch64-rpm",
   "linux-x86_64",
   "linux-x86_64-appimage",
   "linux-x86_64-deb",
@@ -31,7 +35,7 @@ export const REQUIRED_PLATFORM_KEYS = [
 ]
 
 const DESKTOP_RELEASE_SUFFIXES = [".dmg", ".app.tar.gz", ".deb", ".rpm", ".AppImage", ".msi", "-setup.exe"]
-const DESKTOP_ARCHITECTURE_PATTERN = /(?:^|[._-])(?:aarch64|amd64|x64|x86_64)(?:[._-]|$)/i
+const DESKTOP_ARCHITECTURE_PATTERN = /(?:^|[._-])(?:aarch64|arm64|amd64|x64|x86_64)(?:[._-]|$)/i
 
 function asset(source, name, roles, updaterPlatformKeys = []) {
   return { source, name, roles, updaterPlatformKeys }
@@ -68,6 +72,14 @@ export function targetSpec(target, version) {
       signature(`bundle/rpm/Alook-${version}-1.x86_64.rpm.sig`, `Alook-${version}-1.x86_64.rpm`),
       asset(`bundle/appimage/Alook_${version}_amd64.AppImage`, `Alook_${version}_amd64.AppImage`, ["installer", "updater"], ["linux-x86_64", "linux-x86_64-appimage"]),
       signature(`bundle/appimage/Alook_${version}_amd64.AppImage.sig`, `Alook_${version}_amd64.AppImage`),
+    ],
+    "linux-aarch64": [
+      asset(`bundle/deb/Alook_${version}_arm64.deb`, `Alook_${version}_arm64.deb`, ["installer", "updater"], ["linux-aarch64-deb"]),
+      signature(`bundle/deb/Alook_${version}_arm64.deb.sig`, `Alook_${version}_arm64.deb`),
+      asset(`bundle/rpm/Alook-${version}-1.aarch64.rpm`, `Alook-${version}-1.aarch64.rpm`, ["installer", "updater"], ["linux-aarch64-rpm"]),
+      signature(`bundle/rpm/Alook-${version}-1.aarch64.rpm.sig`, `Alook-${version}-1.aarch64.rpm`),
+      asset(`bundle/appimage/Alook_${version}_aarch64.AppImage`, `Alook_${version}_aarch64.AppImage`, ["installer", "updater"], ["linux-aarch64", "linux-aarch64-appimage"]),
+      signature(`bundle/appimage/Alook_${version}_aarch64.AppImage.sig`, `Alook_${version}_aarch64.AppImage`),
     ],
     "windows-x86_64": [
       asset(`bundle/msi/Alook_${version}_x64_en-US.msi`, `Alook_${version}_x64_en-US.msi`, ["installer", "updater"], ["windows-x86_64", "windows-x86_64-msi"]),
@@ -208,7 +220,7 @@ export async function aggregateStages({ stageRoot, outputDirectory, version, rep
   const expectedDirectories = REQUIRED_TARGETS.map((target) => `desktop-release-${target}`).toSorted()
   const actualDirectories = rootEntries.map((entry) => entry.name).toSorted()
   if (rootEntries.some((entry) => !entry.isDirectory() || entry.isSymbolicLink()) || JSON.stringify(actualDirectories) !== JSON.stringify(expectedDirectories)) {
-    throw new Error("Downloaded release stages do not match the four required targets")
+    throw new Error(`Downloaded release stages do not match the ${REQUIRED_TARGETS.length} required targets`)
   }
 
   const publicKey = readUpdaterPublicKey(configPath)

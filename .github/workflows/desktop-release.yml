@@ -27,6 +27,9 @@ jobs:
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             stage-target: linux-x86_64
+          - platform: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            stage-target: linux-aarch64
 
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
@@ -58,7 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2 rpm file build-essential
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -179,6 +182,7 @@ jobs:
         if: runner.os == 'Linux'
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -231,15 +235,33 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         env:
+          STAGE_TARGET: ${{ matrix.stage-target }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           node scripts/ci/release/desktop-release-artifacts.mjs validate \
-            --target linux-x86_64 --version "$VERSION" --stage "$DESKTOP_STAGE"
-          for asset in \
-            "Alook_${VERSION}_amd64.deb" \
-            "Alook-${VERSION}-1.x86_64.rpm" \
-            "Alook_${VERSION}_amd64.AppImage"; do
+            --target "$STAGE_TARGET" --version "$VERSION" --stage "$DESKTOP_STAGE"
+          case "$STAGE_TARGET" in
+            linux-x86_64)
+              LINUX_ASSETS=(
+                "Alook_${VERSION}_amd64.deb"
+                "Alook-${VERSION}-1.x86_64.rpm"
+                "Alook_${VERSION}_amd64.AppImage"
+              )
+              ;;
+            linux-aarch64)
+              LINUX_ASSETS=(
+                "Alook_${VERSION}_arm64.deb"
+                "Alook-${VERSION}-1.aarch64.rpm"
+                "Alook_${VERSION}_aarch64.AppImage"
+              )
+              ;;
+            *)
+              echo "::error::Unsupported Linux stage target: $STAGE_TARGET"
+              exit 1
+              ;;
+          esac
+          for asset in "${LINUX_ASSETS[@]}"; do
             node scripts/ci/release/verify-minisign.mjs \
               --file "$DESKTOP_STAGE/files/$asset" \
               --signature "$DESKTOP_STAGE/files/$asset.sig" \
@@ -567,7 +589,9 @@ jobs:
           Authenticode signed (MEMODB PTE. LTD.) with SHA-256 and an RFC 3161 timestamp. Embedded application executables and exact-byte updater signatures are verified before publication.
 
           ### Linux
-          [.deb](${base}/Alook_${VERSION}_amd64.deb) | [.rpm](${base}/Alook-${VERSION}-1.x86_64.rpm) | [.AppImage](${base}/Alook_${VERSION}_amd64.AppImage)
+          **x64**: [.deb](${base}/Alook_${VERSION}_amd64.deb) | [.rpm](${base}/Alook-${VERSION}-1.x86_64.rpm) | [.AppImage](${base}/Alook_${VERSION}_amd64.AppImage)
+
+          **ARM64**: [.deb](${base}/Alook_${VERSION}_arm64.deb) | [.rpm](${base}/Alook-${VERSION}-1.aarch64.rpm) | [.AppImage](${base}/Alook_${VERSION}_aarch64.AppImage)
           EOF
           gh release edit "$TAG" --notes-file "$notes"
 

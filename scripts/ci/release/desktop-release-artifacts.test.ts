@@ -486,7 +486,7 @@ describe("desktop release artifact staging", () => {
     }
   })
 
-  it("aggregates all eleven updater keys deterministically", async () => {
+  it("aggregates all fifteen updater keys deterministically", async () => {
     const fixture = await createAllStages()
     const firstOutput = join(fixture.directory, "output-a")
     const first = await aggregateStages({
@@ -572,7 +572,7 @@ describe("desktop release artifact staging", () => {
         pubDate: "2026-09-29T00:00:00.000Z",
         configPath: missing.configPath,
       }),
-    ).rejects.toThrow("four required targets")
+    ).rejects.toThrow("5 required targets")
   })
 
   it("rejects a wrong minisign signature before producing publish bytes", async () => {
@@ -615,6 +615,9 @@ describe("desktop release artifact staging", () => {
     expect(() => assertPublishableRelease({ releaseJsonPath, expectedTag: "v1.2.4" })).toThrow("Release tag mismatch")
 
     writeRelease("v1.2.3", [`Alook_${version}_x64-setup.exe`, `Alook_${version}_x64-setup.exe.sig`])
+    expect(() => assertPublishableRelease({ releaseJsonPath, expectedTag: "v1.2.3" })).toThrow("must start empty")
+
+    writeRelease("v1.2.3", [`Alook_${version}_arm64.deb`])
     expect(() => assertPublishableRelease({ releaseJsonPath, expectedTag: "v1.2.3" })).toThrow("must start empty")
   })
 

@@ -31,8 +31,8 @@ export function selectDownloadInstallers(input: unknown): DownloadInstaller[] {
   return DOWNLOAD_TARGETS.flatMap(target => {
     for (const { release, text } of releases) {
       if (target.platform !== "android" && !release.assets.some(asset => asset.name === "latest.json" && releaseAssetUrl(asset, release.tag_name))) continue
-      const asset = release.assets.find(asset => target.id === "linux-rpm"
-        ? asset.name.startsWith(`Alook-${text}-`) && /^\d+\.x86_64\.rpm$/.test(asset.name.slice(`Alook-${text}-`.length))
+      const asset = release.assets.find(asset => target.id === "linux-rpm" || target.id === "linux-arm64-rpm"
+        ? asset.name.startsWith(`Alook-${text}-`) && new RegExp(`^\\d+\\.${target.id === "linux-arm64-rpm" ? "aarch64" : "x86_64"}\\.rpm$`).test(asset.name.slice(`Alook-${text}-`.length))
         : asset.name === `Alook_${text}${target.suffix}`)
       const url = asset && releaseAssetUrl(asset, release.tag_name)
       if (url && asset && typeof asset.size === "number") return [{ id: target.id, version: text, url, bytes: asset.size }]

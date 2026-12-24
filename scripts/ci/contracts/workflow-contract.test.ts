@@ -1983,12 +1983,19 @@ describe("Desktop updater release", () => {
     expect(binaryUpload).toBeLessThan(metadataUpload)
   })
 
-  it("builds exact self-contained updater assets and one deterministic eleven-key latest.json", () => {
+  it("builds exact self-contained updater assets and one deterministic fifteen-key latest.json", () => {
     expect(desktopConfig.bundle?.createUpdaterArtifacts).toBe(true)
     expect(desktopConfig.plugins?.updater?.endpoints).toEqual([
       "https://alook.ai/api/desktop/update/{{target}}/{{arch}}/{{current_version}}?bundle_type={{bundle_type}}",
     ])
     expect(desktopReleaseWorkflow).toContain("TAURI_SIGNING_PRIVATE_KEY:")
+    expect(desktopReleaseWorkflow).toContain("ubuntu-22.04-arm")
+    expect(desktopReleaseWorkflow).toContain("aarch64-unknown-linux-gnu")
+    expect(desktopReleaseWorkflow).toContain("stage-target: linux-aarch64")
+    expect(desktopReleaseWorkflow).toContain('APPIMAGE_EXTRACT_AND_RUN: "1"')
+    expect(desktopReleaseWorkflow).toContain("Alook_${VERSION}_arm64.deb")
+    expect(desktopReleaseWorkflow).toContain("Alook-${VERSION}-1.aarch64.rpm")
+    expect(desktopReleaseWorkflow).toContain("Alook_${VERSION}_aarch64.AppImage")
     expect(desktopReleaseWorkflow).not.toContain("v1Compatible")
     expect(desktopReleaseArtifacts).not.toContain(".nsis.zip")
     expect(desktopReleaseArtifacts).not.toContain(".msi.zip")
@@ -1997,6 +2004,10 @@ describe("Desktop updater release", () => {
       "darwin-aarch64-app",
       "darwin-x86_64",
       "darwin-x86_64-app",
+      "linux-aarch64",
+      "linux-aarch64-appimage",
+      "linux-aarch64-deb",
+      "linux-aarch64-rpm",
       "linux-x86_64",
       "linux-x86_64-appimage",
       "linux-x86_64-deb",
@@ -2011,6 +2022,9 @@ describe("Desktop updater release", () => {
     expect(releaseManifestLib).toContain('"linux-x86_64-appimage"')
     expect(releaseManifestLib).toContain('"linux-x86_64-deb"')
     expect(releaseManifestLib).toContain('"linux-x86_64-rpm"')
+    expect(releaseManifestLib).toContain('"linux-aarch64-appimage"')
+    expect(releaseManifestLib).toContain('"linux-aarch64-deb"')
+    expect(releaseManifestLib).toContain('"linux-aarch64-rpm"')
     expect(releaseManifestLib).toContain('"windows-x86_64-msi"')
     expect(releaseManifestLib).toContain('"windows-x86_64-nsis"')
     expect(desktopUpdateRoute).toContain("isDesktopUpdaterPlatformKey")
@@ -2024,10 +2038,12 @@ describe("Desktop updater release", () => {
     expect(linuxTargets).toEqual(["deb", "rpm", "appimage"])
     expect(linuxTargets).not.toContain("pacman")
     expect(linuxTargets).not.toContain("all")
-    const linuxSpecSources = targetSpec("linux-x86_64", "0.1.110")
-      .filter((entry) => !entry.roles.includes("signature"))
-      .map((entry) => entry.source.split("/")[1])
-    expect(linuxSpecSources).toEqual(linuxTargets)
+    for (const target of ["linux-x86_64", "linux-aarch64"]) {
+      const linuxSpecSources = targetSpec(target, "0.1.110")
+        .filter((entry) => !entry.roles.includes("signature"))
+        .map((entry) => entry.source.split("/")[1])
+      expect(linuxSpecSources, target).toEqual(linuxTargets)
+    }
   })
 
   it("uses an inline unsigned-build overlay without mutating tracked configuration", () => {

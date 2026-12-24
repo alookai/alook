@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
+import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, LINUX_ARM64_TARGET_IDS, type DownloadEnvironment } from "@/lib/download-platforms"
 import * as analytics from "@/lib/analytics"
 import { DownloadCurrentPlatform } from "./download-current-platform"
 import { DownloadPageClient } from "./download-page-client"
@@ -15,10 +15,25 @@ afterEach(() => { hints(undefined); Reflect.deleteProperty(navigator, "maxTouchP
 it.each([
   ["windows", "x64", "Windows", "windows-exe"],
   ["linux", "x64", "Linux", "linux-appimage"],
+  ["linux", "arm64", "Linux", "linux-arm64-appimage"],
   ["android", "unknown", "Android", "android-apk"],
-] as const)("directly links the real %s installer on the first screen", (platform, architecture, label, id) => {
+] as const)("directly links the real %s (%s) installer on the first screen", (platform, architecture, label, id) => {
   render(<DownloadCurrentPlatform installers={installers} initialEnvironment={{ platform, architecture }} />)
   expect(screen.getByRole("link", { name: `Download for ${label}` })).toHaveAttribute("href", installers.find(item => item.id === id)!.url)
+})
+
+it("shows Linux x64 and ARM64 chip choices when Linux architecture is unknown, and avoids dead buttons pre-ARM64", () => {
+  const view = render(<DownloadCurrentPlatform installers={installers} initialEnvironment={{ platform: "linux", architecture: "unknown" }} />)
+  expect(screen.getByRole("link", { name: "Linux · x64" })).toHaveAttribute("href", installers.find(item => item.id === "linux-appimage")!.url)
+  expect(screen.getByRole("link", { name: "Linux · ARM64" })).toHaveAttribute("href", installers.find(item => item.id === "linux-arm64-appimage")!.url)
+
+  const preArm64 = installers.filter(item => !LINUX_ARM64_TARGET_IDS.has(item.id))
+  view.rerender(<DownloadCurrentPlatform installers={preArm64} initialEnvironment={{ platform: "linux", architecture: "unknown" }} />)
+  expect(screen.getAllByRole("link")).toHaveLength(1)
+  expect(screen.getByRole("link", { name: "Linux · x64" })).toHaveAttribute("href", preArm64.find(item => item.id === "linux-appimage")!.url)
+
+  view.rerender(<DownloadCurrentPlatform installers={preArm64} initialEnvironment={{ platform: "linux", architecture: "arm64" }} />)
+  expect(screen.getByRole("link", { name: "Choose your platform" })).toHaveAttribute("href", "#desktop")
 })
 
 it("keeps two direct Mac chip choices when Client Hints is unavailable or denied", async () => {
@@ -93,6 +108,7 @@ it("keeps explicit unknown initialEnvironment deterministic even when navigator.
 it.each([
   ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "Download for Windows", "windows-exe"],
   ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", "Download for Linux", "linux-appimage"],
+  ["Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36", "Download for Linux", "linux-arm64-appimage"],
 ] as const)("detects %s from navigator.userAgent when initialEnvironment and Client Hints are absent", async (ua, label, id) => {
   const originalUa = navigator.userAgent
   Object.defineProperty(navigator, "userAgent", {
