@@ -93,7 +93,7 @@ export function TaskWaitingOn({
 }: TaskWaitingOnProps) {
   const label = formatTaskBlockerLabel(blockers)
   if (!label || !blockers || blockers.length === 0) return null
-  const tooltip = formatTaskBlockerTooltip(blockers)
+  const tooltip = formatTaskBlockerTooltip(blockers, prefix)
   return (
     <span
       data-slot={dataSlot}

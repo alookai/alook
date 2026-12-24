@@ -50,7 +50,7 @@ export type BotTask = {
   participants: readonly BotTaskParticipant[]
 }
 
-export type TaskOverviewGroupBy = "status" | "bot"
+export type BotTaskOverviewGroupKey = "blocked_by_you" | "blocked" | "running"
 export type TaskDetailMsg = Msg & { channelId?: string }
 
 export type BotTasksResponse = {
@@ -70,8 +70,6 @@ export type BotTaskDetailResponse = {
   nextBeforeCursor?: string | null
 }
 
-const OPEN_STATUS_ORDER: readonly ("blocked" | "running")[] = ["blocked", "running"]
-const STATUS_RANK: Record<BotTaskStatus, number> = { blocked: 0, running: 1, done: 2 }
 const EVENT_LABELS: Record<BotTaskEventKind, string> = {
   marked: "started working",
   blocked: "is blocked",
@@ -91,44 +89,39 @@ export function countOpenBotTasks(tasks: readonly BotTask[] | undefined): number
   return count
 }
 
-export function groupTasksByStatus(tasks: readonly BotTask[]) {
-  const buckets = new Map<"blocked" | "running", BotTask[]>(OPEN_STATUS_ORDER.map((s) => [s, []]))
-  for (const t of tasks) if (t.status !== "done") buckets.get(t.status)?.push(t)
-  return OPEN_STATUS_ORDER.map((status) => ({
-    status,
-    tasks: (buckets.get(status) ?? []).sort((a, b) => ts(b.updatedAt) - ts(a.updatedAt)),
-  }))
+export function isTaskBlockedByViewer(
+  task: Pick<BotTask, "status" | "blockedBy">,
+  viewerUserId?: string | null,
+): boolean {
+  return Boolean(
+    viewerUserId
+    && task.status === "blocked"
+    && task.blockedBy?.some((b) => b.id === viewerUserId),
+  )
 }
 
-export function groupTasksByBot(tasks: readonly BotTask[]) {
-  const map = new Map<string, { botId: string; botName: string; botAvatar?: string; activeTasks: BotTask[]; blockedCount: number }>()
+export function groupTasksByPriority(
+  tasks: readonly BotTask[],
+  viewerUserId?: string | null,
+): Array<{ key: BotTaskOverviewGroupKey; tasks: BotTask[] }> {
+  const blockedByYou: BotTask[] = []
+  const blocked: BotTask[] = []
+  const running: BotTask[] = []
   for (const task of tasks) {
     if (task.status === "done") continue
-    for (const p of task.participants) {
-      if (p.status === "done") continue
-      const g = map.get(p.botId) ?? { botId: p.botId, botName: p.botName, botAvatar: p.botAvatar, activeTasks: [], blockedCount: 0 }
-      map.set(p.botId, g)
-      const scoped: BotTask = {
-        ...task,
-        status: p.status,
-        latestNote: p.latestNote ?? task.latestNote,
-        blockedBy:
-          p.status === "blocked"
-            ? (p.blockedBy ?? (task.participants.length === 1 ? task.blockedBy : undefined))
-            : undefined,
-        updatedAt: p.updatedAt,
-        participants: [p],
-      }
-      g.activeTasks.push(scoped)
-      if (p.status === "blocked") g.blockedCount += 1
+    if (task.status === "blocked") {
+      if (isTaskBlockedByViewer(task, viewerUserId)) blockedByYou.push(task)
+      else blocked.push(task)
+    } else {
+      running.push(task)
     }
   }
-  return [...map.values()]
-    .map((g) => ({
-      ...g,
-      activeTasks: g.activeTasks.sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || ts(b.updatedAt) - ts(a.updatedAt)),
-    }))
-    .sort((a, b) => b.blockedCount - a.blockedCount || b.activeTasks.length - a.activeTasks.length || a.botName.localeCompare(b.botName))
+  const byUpdatedDesc = (a: BotTask, b: BotTask) => ts(b.updatedAt) - ts(a.updatedAt)
+  return [
+    { key: "blocked_by_you", tasks: blockedByYou.sort(byUpdatedDesc) },
+    { key: "blocked", tasks: blocked.sort(byUpdatedDesc) },
+    { key: "running", tasks: running.sort(byUpdatedDesc) },
+  ]
 }
 
 const MENTION_DISCRIMINATOR_RE = /(^|[\s([{"'“‘])@([^\s@#]+)#\d{4}(?=\b|[\s,.:;!?)\]}"'”’]|$)/gu
@@ -203,9 +196,11 @@ export function formatTaskBlockerLabel(blockers: readonly Pick<BotTaskBlocker, "
 
 export function formatTaskBlockerTooltip(
   blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined,
+  prefix = "Waiting on",
 ): string | undefined {
   if (!blockers || blockers.length === 0) return undefined
-  return `Waiting on ${blockers.map((b) => b.name).join(", ")}`
+  const label = prefix ? `${prefix[0]!.toUpperCase()}${prefix.slice(1)}` : "Waiting on"
+  return `${label} ${blockers.map((b) => b.name).join(", ")}`
 }
 
 export function formatTaskLocationLabel(

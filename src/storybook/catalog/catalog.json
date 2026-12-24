@@ -14803,6 +14803,24 @@
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
+      "id": "web-business-task-board--desktop-tasks-card-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Tasks Card Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--desktop-tasks-card-dark",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Tasks Card Dark",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--mobile-tasks-card-light",
+      "title": "Web/Business/Task board",
+      "name": "Mobile Tasks Card Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
       "id": "web-business-task-board--mobile-task-sheet-dark",
       "title": "Web/Business/Task board",
       "name": "Mobile Task Sheet Dark",
