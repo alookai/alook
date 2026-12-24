@@ -15,21 +15,21 @@ const DEFAULT_BASE_DELAY_MS = 100
 const defaultLogger: Logger = createLogger({ service: "d1-resilience" })
 
 const RETRYABLE_SIGNATURES = [
-  // workerd / D1 transient runtime errors.
+  // workerd / D1 transient runtime errors (matched lowercased).
   "internal error; reference",
-  "SQLITE_BUSY",
+  "sqlite_busy",
   "database is locked",
-  "SQLITE_INTERRUPT",
+  "sqlite_interrupt",
   // CF RPC / fetch transient shapes. `fetch failed` covers Node's
-  // fetch-rejection wrapper, `ETIMEDOUT` / `ECONNRESET` / `EAI_AGAIN`
+  // fetch-rejection wrapper, `etimedout` / `econnreset` / `eai_again`
   // catch DNS + socket transients seen from daemon-plane routes.
-  "Network connection lost",
+  "network connection lost",
   "connection reset",
   "fetch failed",
-  "ETIMEDOUT",
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "EAI_AGAIN",
+  "etimedout",
+  "econnreset",
+  "econnrefused",
+  "eai_again",
   // `timeout after` catches Node's / undici's phrase; leading space on the
   // others avoids matching column names like `timeout_at` inside a
   // SQLITE_CONSTRAINT message.
@@ -43,6 +43,8 @@ const OVERLOAD_SIGNATURES = [
   "d1 db is overloaded",
   "too many resources consumed",
 ] as const
+
+const MAX_CAUSE_HOPS = 4
 
 /**
  * Peel a DrizzleQueryError chain to its underlying cause. If Drizzle ever
@@ -63,25 +65,37 @@ function peelDrizzle(err: unknown): { peeled: unknown; bareWrapper: boolean } {
   return { peeled: cur, bareWrapper: false }
 }
 
-export function isRetryableD1Error(err: unknown): boolean {
+function collectPeeledErrorMessages(err: unknown): { messages: string[]; bareWrapper: boolean } {
   const { peeled, bareWrapper } = peelDrizzle(err)
+  if (bareWrapper) return { messages: [], bareWrapper: true }
+  const messages: string[] = []
+  const seen = new Set<unknown>()
+  let cur: unknown = peeled
+  for (let hop = 0; hop <= MAX_CAUSE_HOPS && cur instanceof Error && !seen.has(cur); hop++) {
+    seen.add(cur)
+    if (!(cur instanceof DrizzleQueryError) && typeof cur.message === "string") {
+      messages.push(cur.message.toLowerCase())
+    }
+    cur = cur.cause
+  }
+  return { messages, bareWrapper: false }
+}
+
+function hasOverloadSignature(messages: readonly string[]): boolean {
+  return messages.some((msg) => OVERLOAD_SIGNATURES.some((sig) => msg.includes(sig)))
+}
+
+export function isRetryableD1Error(err: unknown): boolean {
+  const { messages, bareWrapper } = collectPeeledErrorMessages(err)
   // A DrizzleQueryError with no `.cause` is a database error whose transient
   // shape we can't inspect — retry conservatively rather than fail-fast.
   if (bareWrapper) return true
-  if (!(peeled instanceof Error)) return false
-  const msg = peeled.message
-  if (typeof msg !== "string") return false
-  for (const sig of RETRYABLE_SIGNATURES) {
-    if (msg.includes(sig)) return true
-  }
-  return false
+  if (hasOverloadSignature(messages)) return false
+  return messages.some((msg) => RETRYABLE_SIGNATURES.some((sig) => msg.includes(sig)))
 }
 
 export function isD1OverloadError(err: unknown): boolean {
-  const { peeled, bareWrapper } = peelDrizzle(err)
-  if (bareWrapper || !(peeled instanceof Error) || typeof peeled.message !== "string") return false
-  const msg = peeled.message.toLowerCase()
-  return OVERLOAD_SIGNATURES.some((sig) => msg.includes(sig))
+  return hasOverloadSignature(collectPeeledErrorMessages(err).messages)
 }
 
 export function isTransientD1Error(err: unknown): boolean {

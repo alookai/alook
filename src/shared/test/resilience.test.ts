@@ -231,6 +231,47 @@ describe("classifier — isRetryableD1Error", () => {
     const fn = vi.fn().mockRejectedValue(prodOverload)
     await expect(withD1Retry(fn, { attempts: 3, baseDelayMs: 10 })).rejects.toBe(prodOverload)
     expect(fn).toHaveBeenCalledTimes(1)
+
+    // Compound D1 message containing BOTH overload and retryable signature must still fail-fast
+    const compoundOverload = new DrizzleQueryError(
+      "SELECT 1",
+      [],
+      new Error("D1_ERROR: D1 DB is overloaded; internal error; reference = abc"),
+    )
+    expect(isD1OverloadError(compoundOverload)).toBe(true)
+    expect(isRetryableD1Error(compoundOverload)).toBe(false)
+    expect(isTransientD1Error(compoundOverload)).toBe(true)
+    const compoundFn = vi.fn().mockRejectedValue(compoundOverload)
+    await expect(withD1Retry(compoundFn, { attempts: 3, baseDelayMs: 10 })).rejects.toBe(compoundOverload)
+    expect(compoundFn).toHaveBeenCalledTimes(1)
+
+    // Ordinary Error.cause chain (including wrapped DrizzleQueryError) & cycle safety
+    const wrappedOverload = new Error("session lookup failed", { cause: prodOverload })
+    expect(isD1OverloadError(wrappedOverload)).toBe(true)
+    expect(isRetryableD1Error(wrappedOverload)).toBe(false)
+    expect(isTransientD1Error(wrappedOverload)).toBe(true)
+
+    const wrappedRetryable = new Error("outer wrapper", {
+      cause: new Error("middle", { cause: new Error("Network connection lost") }),
+    })
+    expect(isRetryableD1Error(wrappedRetryable)).toBe(true)
+    expect(isD1OverloadError(wrappedRetryable)).toBe(false)
+
+    // Never match query SQL text inside DrizzleQueryError.message when wrapped in Error.cause
+    const queryTextOnly = new Error("wrapper", {
+      cause: new DrizzleQueryError(
+        "SELECT * FROM d1_db_is_overloaded WHERE note = 'D1 DB is overloaded'",
+        [],
+        new Error("SQLITE_CONSTRAINT_UNIQUE: duplicate"),
+      ),
+    })
+    expect(isD1OverloadError(queryTextOnly)).toBe(false)
+    expect(isRetryableD1Error(queryTextOnly)).toBe(false)
+
+    const cyclic = new Error("cyclic failure")
+    cyclic.cause = cyclic
+    expect(isD1OverloadError(cyclic)).toBe(false)
+    expect(isRetryableD1Error(cyclic)).toBe(false)
   })
 })
 
