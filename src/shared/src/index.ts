@@ -191,6 +191,7 @@ export {
   CommunityServerOnboardRequestSchema,
   CommunityAgentSendRequestSchema,
   CommunityAgentInboxPullRequestSchema,
+  BotSidechatCreateRequestSchema,
   CommunityAgentAckRequestSchema,
   type CommunityAgentCursor,
   CommunityAgentNapRequestSchema,
@@ -213,6 +214,7 @@ export {
 } from "./schemas";
 
 export type {
+  BotSidechatCreateRequest,
   CommunityDaemonActivateResponse,
   CommunityDaemonEnrollAgentResponse,
   SessionErrorFrame,
@@ -239,6 +241,7 @@ export type {
   UnreadNotice,
   AgentWakeCommand,
   AgentInterruptRequest,
+  SidechatAttachCommand,
   HostCommand,
   HostReadyRuntime,
   HostReady,
@@ -265,6 +268,7 @@ export {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   AgentWakeCommandSchema,
   AgentInterruptRequestSchema,
+  SidechatAttachCommandSchema,
   DM_SERVER,
   GROUP_SERVER,
   WORK_SERVER,

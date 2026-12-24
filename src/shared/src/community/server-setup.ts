@@ -54,6 +54,7 @@ export const ServerSetupProposalSchema = z.strictObject({
 
 export const ServerSetupSubmitSchema = ServerSetupProposalSchema.extend({
   requestId: z.string().trim().min(1).max(128),
+  targetChannelId: z.string().min(1).max(128).optional(),
 })
 
 export const ServerSetupMemberPreviewSchema = z.strictObject({

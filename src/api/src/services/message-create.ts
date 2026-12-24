@@ -1,4 +1,4 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isDmRef, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { ATTACHMENT_REUPLOAD_HINT } from "./attachment-upload"
@@ -708,7 +708,7 @@ export async function createCommunityMessage(
       ? { channelIsPrivate: resolvedChannelIsPrivate }
       : {}),
     ...(resolvedParentChannel !== undefined ? { parentChannel: resolvedParentChannel } : {}),
-    ...(target.kind !== "dm" && resolvedChannelRef ? { channelRef: resolvedChannelRef } : {}),
+    ...(target.kind !== "dm" && resolvedChannelRef && !isDmRef(resolvedChannelRef) ? { channelRef: resolvedChannelRef } : {}),
     attentionIds: committedAttentionIds,
     ...(!hasAttachments ? { attachments: [] } : {}),
     ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),

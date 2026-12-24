@@ -708,4 +708,37 @@ describe("on-demand model discovery dispatch", () => {
       deletedBotIds: ["bot_a", "bot_b"],
     }))
   })
+
+  it("validates and forwards sidechat.attach frames on /push and rejects malformed payloads with 400", async () => {
+    const { durable, getWebSockets } = createDO()
+    const socket = createMockWebSocket()
+    socket.serializeAttachment({ type: "community-machine", authenticated: true, machineId: "machine", userId: "owner" })
+    getWebSockets.mockReturnValue([socket])
+
+    const valid = {
+      type: "sidechat.attach",
+      botId: "bot_1",
+      channelId: "ch_sc_1",
+      channelRef: "/.dm/Alice#0001/#2",
+      title: "Sidechat Topic",
+      cloneId: "c_0123456789abcdef",
+      origin: "bot",
+    }
+    const okRes = await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(valid),
+    }))
+    expect(okRes.status).toBe(200)
+    expect(await okRes.json()).toEqual({ sent: 1 })
+    expect(JSON.parse(socket.send.mock.calls[0]![0] as string)).toEqual(valid)
+
+    const badRes = await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...valid, cloneHandle: "leaked#1234" }),
+    }))
+    expect(badRes.status).toBe(400)
+    expect(socket.send).toHaveBeenCalledTimes(1)
+  })
 })

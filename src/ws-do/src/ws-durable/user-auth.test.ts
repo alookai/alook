@@ -1335,9 +1335,12 @@ describe("current socket frame version admission", () => {
     const withBackend = [{ ...snapshot[0]!, backend: "claude" }]
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend })).resolves.toEqual({ sent: 1, changed: true })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withBackend })).resolves.toEqual({ sent: 0, changed: false })
+    const withSidechat = [{ ...withBackend[0]!, dmChannelId: "ch_sc_1", dmChannelRef: "/.dm/owner#0001/#2", origin: "owner" as const }]
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withSidechat })).resolves.toEqual({ sent: 1, changed: true })
+    await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: withSidechat })).resolves.toEqual({ sent: 0, changed: false })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 1, changed: true })
     await expect(postJson({ op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] })).resolves.toEqual({ sent: 0, changed: false })
-    expect(ws.send).toHaveBeenCalledTimes(3)
+    expect(ws.send).toHaveBeenCalledTimes(4)
   })
 
   it("preserveOnlineState on replace_machine keeps online idle bots idle and working bots working while still clearing stale working bots and handling cold reconnect", async () => {

@@ -205,7 +205,7 @@ export async function listChildThreadsForCli(
   const resolved = await resolveMessageTarget(db, userId, { ref: parentRef }, callerKind, "read")
   if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error }
   const parent = resolved.value.access.channel
-  if (!parent || parent.parentChannelId || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm")) {
+  if (!parent || parent.parentChannelId || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm" && parent.type !== "dm")) {
     return { ok: false, status: 400, error: "channel does not support child threads" }
   }
 
@@ -234,12 +234,18 @@ export async function listChildThreadsForCli(
   if (bounded.length === 0) return { ok: true, channels: [] }
 
   const openerIds = bounded.map((c) => c.parentMessageId).filter((id): id is string => Boolean(id))
-  const [openerSeqByMsgId, serverRow] = await Promise.all([
+  const dmOtherUserId =
+    resolved.value.access.surface === "dm" ? resolved.value.access.dm.otherUserId : null
+  const [openerSeqByMsgId, serverRow, dmPeer] = await Promise.all([
     retry(() => queries.communityChannelList.listMessageSeqsByIds(db, openerIds)),
     parent.serverId ? retry(() => queries.communityServer.getServer(db, parent.serverId!)) : Promise.resolve(null),
+    parent.type === "dm" && dmOtherUserId
+      ? retry(() => queries.user.getUserPublic(db, dmOtherUserId))
+      : Promise.resolve(null),
   ])
-  const visibility: "public" | "private" = parent.type === "group_dm" || Boolean(parentCategory && (parentCategory.private ?? 0) === 1) ? "private" : "public"
+  const visibility: "public" | "private" = parent.type === "group_dm" || parent.type === "dm" || Boolean(parentCategory && (parentCategory.private ?? 0) === 1) ? "private" : "public"
   const serverHandle = serverRow ? formatHandle(serverRow.name, serverRow.discriminator) : undefined
+  const dmPeerHandle = dmPeer ? formatHandle(dmPeer.name, dmPeer.discriminator) : undefined
 
   const entries: EnrichableItem[] = []
   for (const child of bounded) {
@@ -247,9 +253,13 @@ export async function listChildThreadsForCli(
     if (rootSeq === undefined) continue
     const ref = parent.type === "group_dm"
       ? formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq })
-      : serverHandle && parent.name
-        ? formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name, rootSeq })
-        : null
+      : parent.type === "dm"
+        ? dmPeerHandle
+          ? formatCanonicalRef({ type: "thread", peerSegment: dmPeerHandle, rootSeq })
+          : null
+        : serverHandle && parent.name
+          ? formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name, rootSeq })
+          : null
     if (ref) entries.push({ id: child.id, serverId: child.serverId, item: { ref, name: child.name?.trim() || `#${rootSeq}`, type: "thread", visibility } })
   }
   await applyChannelListEnrichment(db, userId, entries)

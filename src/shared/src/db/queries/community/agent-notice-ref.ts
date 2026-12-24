@@ -152,15 +152,33 @@ function queryDmAccessMembers(db: Database, channelIds: readonly string[]) {
     );
 }
 
+export async function queryDmPeerHandlesByChannel(
+  db: Database,
+  channelIds: readonly string[],
+  viewerId: string,
+): Promise<Map<string, string>> {
+  const peerByDm = new Map<string, string>();
+  if (channelIds.length === 0) return peerByDm;
+  for (const row of await queryDmAccessMembers(db, channelIds)) {
+    if (row.userId !== viewerId && !peerByDm.has(row.channelId)) {
+      peerByDm.set(row.channelId, formatHandle(row.name, row.discriminator));
+    }
+  }
+  return peerByDm;
+}
+
 function formatDmPeerRef(
   members: ReadonlyArray<{ userId?: string; name: string; discriminator: string }> | undefined,
   botUserId?: string,
+  rootSeq?: number,
 ): ChannelRef | null {
   if (!botUserId) return null;
   const peer = members?.find((m) => m.userId !== botUserId);
-  return peer && peer.name && peer.discriminator
-    ? formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) })
-    : null;
+  if (!peer || !peer.name || !peer.discriminator) return null;
+  const peerSegment = formatHandle(peer.name, peer.discriminator);
+  return rootSeq !== undefined
+    ? formatCanonicalRef({ type: "thread", peerSegment, rootSeq })
+    : formatCanonicalRef({ type: "dm", peerSegment });
 }
 
 async function resolveHintedNoticeChannel(
@@ -191,7 +209,12 @@ async function resolveHintedNoticeChannel(
       .leftJoin(srv, eq(srv.id, communityChannel.serverId))
       .where(eq(communityChannel.id, ch.parentChannelId))
       .limit(1);
-    return row ? formatNonDmJoinedNoticeChannel({ ...ch, ...row }) : null;
+    if (!row) return null;
+    if (row.parentType === "dm") {
+      if (!botUserId || row.rootSeq === null) return null;
+      return formatDmPeerRef(await queryDmAccessMembers(db, [ch.parentChannelId]), botUserId, row.rootSeq);
+    }
+    return formatNonDmJoinedNoticeChannel({ ...ch, ...row });
   }
   if (!ch.serverId) return null;
   const [srv] = await db
@@ -248,9 +271,16 @@ export async function resolveUnreadNoticeChannelsBatch(
 
   const nonDmRefByChannel = new Map<string, ChannelRef | null>();
   const dmChannelIdSet = new Set<string>();
+  const dmThreadByChannel = new Map<string, { parentId: string; rootSeq: number }>();
   for (const row of rows) {
     if ((row.type ?? "text") === "dm") {
       dmChannelIdSet.add(row.id);
+    } else if (row.parentChannelId && row.parentMessageId && row.parentType === "dm") {
+      if (row.parentId && row.rootSeq !== null) {
+        dmThreadByChannel.set(row.id, { parentId: row.parentId, rootSeq: row.rootSeq });
+      } else {
+        nonDmRefByChannel.set(row.id, null);
+      }
     } else {
       nonDmRefByChannel.set(row.id, formatNonDmJoinedNoticeChannel(row));
     }
@@ -258,9 +288,12 @@ export async function resolveUnreadNoticeChannelsBatch(
 
   const dmIdsToQuery = [
     ...new Set(
-      [...uniqueRequests.values()]
-        .filter((req) => req.botUserId && dmChannelIdSet.has(req.channelId))
-        .map((req) => req.channelId),
+      [...uniqueRequests.values()].flatMap((req) => {
+        if (!req.botUserId) return [];
+        if (dmChannelIdSet.has(req.channelId)) return [req.channelId];
+        const dmThread = dmThreadByChannel.get(req.channelId);
+        return dmThread ? [dmThread.parentId] : [];
+      }),
     ),
   ];
   const dmMembersByChannel = new Map<string, Array<{ userId: string; name: string; discriminator: string }>>();
@@ -273,11 +306,14 @@ export async function resolveUnreadNoticeChannelsBatch(
   }
 
   for (const [key, req] of uniqueRequests) {
+    const dmThread = dmThreadByChannel.get(req.channelId);
     result.set(
       key,
       dmChannelIdSet.has(req.channelId)
         ? formatDmPeerRef(dmMembersByChannel.get(req.channelId), req.botUserId)
-        : (nonDmRefByChannel.get(req.channelId) ?? null),
+        : dmThread
+          ? formatDmPeerRef(dmMembersByChannel.get(dmThread.parentId), req.botUserId, dmThread.rootSeq)
+          : (nonDmRefByChannel.get(req.channelId) ?? null),
     );
   }
 

@@ -527,7 +527,9 @@ export async function hydrateBrowserMessage(
   messageEvent: MessageDeliveryBatch["messageEvent"]
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
-  const canHaveApprovalCards = channel.type === "dm"
+  const canHaveApprovalCards =
+    channel.type === "dm"
+    || (channel.type === "thread" && !channel.serverId && Boolean(channel.parentChannelId))
   const creationRequestPromise =
     canHaveApprovalCards && message.type === "bot_creation_request"
       ? queries.communityBotCreation

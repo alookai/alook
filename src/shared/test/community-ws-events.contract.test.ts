@@ -344,8 +344,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Removing retired zero-producer events (community:work.stream, community:work_thread.updated) after all
 // WS-DO/API emitters were retired in N3 is similarly rolling-safe without bumping v26.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 26,
-  fingerprint: "ee9245cc0e7a090142b312e67c673d48d3aa907ef24c66715c9b57a2259e22b2",
+  version: 27,
+  fingerprint: "005203430053683a9062506a49474a56c7dd319a2fe85a5614ca3fb29d372c36",
 } as const
 
 function assertCommunityWsContractLock(

@@ -429,16 +429,24 @@ export function foldAccountDiscovery(
     ...visibleTopLevelChannels.map((c) => c.id),
     ...groupDmChannelIds,
   ]);
+  const dmIdSet = new Set(dmChannelIds);
   const candidateServerThreads: ParticipatingCandidateThread[] = [];
   const candidateGroupDmThreads: ParticipatingCandidateThread[] = [];
+  const candidateDmThreads: ParticipatingCandidateThread[] = [];
   const parentMessageSeqByThreadId = new Map<string, number>();
   for (const th of threadRows) {
-    if (!th.parentChannelId || !visibleParentIdSet.has(th.parentChannelId)) continue;
+    if (!th.parentChannelId) continue;
+    const isDmThread = dmIdSet.has(th.parentChannelId);
+    if (!isDmThread && !visibleParentIdSet.has(th.parentChannelId)) continue;
     channelById.set(th.id, th);
     if (typeof th.parentMessageSeq === "number" && th.parentMessageSeq > 0) {
       parentMessageSeqByThreadId.set(th.id, th.parentMessageSeq);
     }
-    (th.serverId !== null ? candidateServerThreads : candidateGroupDmThreads).push(th);
+    if (isDmThread) {
+      candidateDmThreads.push(th);
+    } else {
+      (th.serverId !== null ? candidateServerThreads : candidateGroupDmThreads).push(th);
+    }
   }
 
   const notificationSettings: NotificationSettingLookup = {
@@ -463,6 +471,7 @@ export function foldAccountDiscovery(
     candidateWorkThreadIds,
     candidateServerThreads,
     candidateGroupDmThreads,
+    candidateDmThreads,
     parentMessageSeqByThreadId,
     channelById,
     serverSummaryById,

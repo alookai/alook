@@ -30,6 +30,7 @@ import {
   REMOTE_TUNNEL_TIMEOUT_MS,
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
+  SidechatAttachCommandSchema,
   WS_EVENTS,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
@@ -231,6 +232,14 @@ export async function handleMachineControlFetch(
     const body = await request.text()
     try {
       const parsed = JSON.parse(body) as { type?: unknown; agentId?: unknown; botId?: unknown }
+      if (parsed?.type === "sidechat.attach") {
+        const validated = SidechatAttachCommandSchema.safeParse(parsed)
+        if (!validated.success) {
+          return Response.json({ error: "invalid sidechat.attach payload", sent: 0 }, { status: 400 })
+        }
+        const sent = forwardToCommunityMachine(context, JSON.stringify(validated.data)).sent
+        return Response.json({ sent })
+      }
       if (parsed?.type === "bot:removed" || parsed?.type === "bot:updated") {
         const targetId = typeof parsed.agentId === "string" && parsed.agentId.length > 0
           ? parsed.agentId

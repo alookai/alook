@@ -127,7 +127,11 @@ export const channelItemRoutes = new Hono<AppEnv>()
       }
       if (
         !isSideThread
-        || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type))
+        || (
+          access.value.anchor.type !== "text"
+          && !isGroupDm(access.value.anchor.type)
+          && access.value.anchor.type !== "dm"
+        )
       ) {
         return c.json({ error: "only side threads can be renamed" }, 400)
       }
@@ -618,12 +622,6 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: access.error }, access.status)
     const channel = access.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
-    if (channel.type === "dm") {
-      return writeCommunityContractJson(
-        await readCommunityThreadsResource(db, userId, channel, [], undefined, undefined, contract),
-        contract,
-      )
-    }
 
     const archivedParam = params.get("archived")
     const archived =

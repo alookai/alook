@@ -501,7 +501,7 @@ export function buildThreadOpenersByChildIdsQuery(
         isNull(parentChannel.parentChannelId),
         or(
           and(isNotNull(parentChannel.serverId), isNotNull(communityServerMember.id)),
-          and(isNull(parentChannel.serverId), sql`${parentChannel.type} = 'group_dm'`),
+          and(isNull(parentChannel.serverId), sql`${parentChannel.type} IN ('group_dm', 'dm')`),
         ),
       ),
     );

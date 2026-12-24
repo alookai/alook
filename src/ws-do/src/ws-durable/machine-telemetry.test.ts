@@ -1770,4 +1770,47 @@ describe("WebSocketDurableObject", () => {
       expect(mockD1Batch).not.toHaveBeenCalled()
     })
   })
+
+  it("projects dmChannelId, dmChannelRef, and origin on BotCloneSummary without leaking raw clone handles and bypasses dedup when sidechat binding changes", async () => {
+    const { durable, ws } = createConnectedMachineDO({}, { userId: "u_owner" })
+    mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+    mockGetProfile.mockResolvedValue(IDLE_PROFILE)
+    mockStubFetch.mockClear()
+
+    const baseClone = {
+      handle: "Cecilia#7971#8888",
+      purpose: "Sidechat task",
+      status: "working" as const,
+      createdAt: "2026-12-25T00:00:00.000Z",
+    }
+    await sendActivity(durable, ws, { state: "idle", clones: [baseClone] })
+    await flushAsyncWork()
+    mockStubFetch.mockClear()
+
+    // Adding dmChannelId / dmChannelRef / origin MUST bypass telemetry dedup cache and forward immediately
+    await sendActivity(durable, ws, {
+      state: "idle",
+      clones: [{
+        ...baseClone,
+        dmChannelId: "ch_sc_9",
+        dmChannelRef: "/.dm/gus#1813/#9",
+        origin: "owner" as const,
+      }],
+    })
+    await flushAsyncWork()
+
+    const runtimeCalls = await readStubFetchCalls("/owned-bot-runtime")
+    expect(runtimeCalls).toHaveLength(1)
+    const mutation = runtimeCalls[0]!.body as { clones?: Array<Record<string, unknown>> }
+    expect(mutation.clones).toHaveLength(1)
+    expect(mutation.clones![0]).toMatchObject({
+      purpose: "Sidechat task",
+      status: "working",
+      dmChannelId: "ch_sc_9",
+      dmChannelRef: "/.dm/gus#1813/#9",
+      origin: "owner",
+    })
+    expect(String(mutation.clones![0]!.id)).toMatch(/^c_[0-9a-f]{16}$/)
+    expect(mutation.clones![0]!.handle).toBeUndefined()
+  })
 })

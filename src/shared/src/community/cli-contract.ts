@@ -1,5 +1,7 @@
 import type { BotAuditEvent, HostBotAuditEventWireFrame, SessionErrorFrame } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
+import { SidechatAttachCommandSchema, type SidechatAttachCommand } from "../contracts/sidechat-contract";
+export { SidechatAttachCommandSchema, type SidechatAttachCommand };
 import { RemoteClonesHostCommandSchema, type RemoteClonesHostCommand } from "../contracts/remote-clones-contract";
 export * from "../contracts/remote-clones-contract";
 export * from "../contracts/machine-update-contract";
@@ -941,7 +943,7 @@ export type HostCommand =
   // when a running bot's config changes.
   | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
-  | DiagnosticCollectCommand | RemoteClonesHostCommand | MachineAccountsManageCommand;
+  | SidechatAttachCommand | DiagnosticCollectCommand | RemoteClonesHostCommand | MachineAccountsManageCommand;
 
 /**
  * Runtime descriptor carried by every `ready` frame. `status` defaults to
@@ -1481,11 +1483,9 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       return formatRef({ server: scope.serverHandle, channel: scope.name, ...seqPart });
     }
     case "by-root-seq": {
-      // Thread: `/server/<parent-channel>/#<rootSeq>` or `/.group/<groupId>/#<rootSeq>` (with optional `#<seq>`).
       if (scope.rootSeq === undefined) return null;
-      if (scope.groupId !== undefined) {
-        return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq, ...seqPart });
-      }
+      if (scope.groupId !== undefined) return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq, ...seqPart });
+      if (scope.peerSegment !== undefined) return formatRef({ server: DM_SERVER, channel: scope.peerSegment, threadRootSeq: scope.rootSeq, ...seqPart });
       if (scope.serverHandle === undefined || scope.parentName === undefined) return null;
       return formatRef({ server: scope.serverHandle, channel: scope.parentName, threadRootSeq: scope.rootSeq, ...seqPart });
     }
@@ -1615,7 +1615,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bot:added"), ...botProfileFields }),
   z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
   z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
-  DiagnosticCollectCommandSchema,
+  SidechatAttachCommandSchema, DiagnosticCollectCommandSchema,
   ...RemoteClonesHostCommandSchema.options,
 ]);
 

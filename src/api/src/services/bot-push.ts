@@ -6,6 +6,7 @@ import {
   type HostCommand,
   type LocalClonesTeardownRemoteCommand,
   type RuntimeConfig,
+  type SidechatAttachCommand,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
@@ -17,6 +18,7 @@ export type ApiBotEventFrame =
   | BotUpdatedFrame
   | BotRemovedFrame
   | LocalClonesTeardownRemoteCommand
+  | SidechatAttachCommand
   | Extract<HostCommand, { type: "agent:event" }>
 
 export type ApiMachineUpdatePushResult =

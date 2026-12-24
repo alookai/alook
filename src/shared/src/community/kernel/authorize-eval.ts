@@ -147,8 +147,10 @@ export function evaluateResolvedAuthRow(
     return { ok: false, status: 404, code: "not_found", error: "not found" };
   }
   const type: StoredChannelType = ch.type;
-  const isGroupDmSideThread = !ch.serverId && type === "thread" && ch.parentChannelId !== null;
-  const caps = getChannelCaps(type, Boolean(row.anchorCategoryPrivate) || isGroupDmSideThread);
+  const isDirectSideThread = !ch.serverId && type === "thread" && ch.parentChannelId !== null;
+  const isDmSideThread = isDirectSideThread && parent?.type === "dm";
+  const isGroupDmSideThread = isDirectSideThread && !isDmSideThread;
+  const caps = getChannelCaps(type, Boolean(row.anchorCategoryPrivate) || isDirectSideThread);
   const rawOvr = row.permNoneId
     ? "perm_none"
     : row.permReadId
@@ -196,7 +198,7 @@ export function evaluateResolvedAuthRow(
     resolvedParentHead = toHead(
       parent,
       parent.type,
-      Boolean(row.anchorCategoryPrivate) || parent.type === "group_dm",
+      Boolean(row.anchorCategoryPrivate) || parent.type === "group_dm" || parent.type === "dm",
       srvDef,
     );
   }
@@ -261,6 +263,20 @@ export function evaluateResolvedAuthRow(
       return { ok: false, status: 404, code: "not_found", error: "not found" };
     }
     return okResolved({ canWrite: true, canManage: isOwner });
+  }
+
+  if (isDmSideThread) {
+    if (!ctx.parentExists || !ctx.hasAnchorAccess || !ctx.dmOtherUserId || !isOwnBotPair) {
+      return { ok: false, status: 404, code: "not_found", error: "not found" };
+    }
+    if (ctx.dmBlocked) return { ok: false, status: 403, code: "blocked", error: "blocked" };
+    return okResolved({
+      canWrite: true,
+      canManage: !isBotAccount,
+      dmOtherUserId: ctx.dmOtherUserId,
+      dmPeerIsBot: toBool(row.dmPeerIsBot),
+      dmAreFriends: true,
+    });
   }
 
   if (type === "group_dm" || isGroupDmSideThread) {

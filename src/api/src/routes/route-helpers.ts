@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
@@ -296,7 +296,7 @@ export async function resolveChannelRenameTarget(
       ),
     ]
   }
-  if (parsed.server === DM_SERVER || parsed.threadRootSeq === undefined) {
+  if (parsed.threadRootSeq === undefined) {
     return [null, Response.json({ error: "only side threads can be renamed" }, { status: 400 })]
   }
   const resolved = await resolveTargetForMember(db, actor.userId, ref, {
@@ -394,6 +394,50 @@ function parseOptionalJsonEmbeds(raw: unknown): unknown {
   } catch {
     return undefined
   }
+}
+
+export async function resolveApprovalTargetChannel(
+  db: Database,
+  actor: ApiBotActor,
+  requestedTargetChannelId: string | undefined,
+): Promise<
+  | { ok: true; targetChannelId: string | undefined; isSidechat: boolean; sidechatRef: string | null }
+  | { ok: false; response: Response }
+> {
+  if (!requestedTargetChannelId) {
+    return { ok: true, targetChannelId: undefined, isSidechat: false, sidechatRef: null }
+  }
+  const [ownerDm, targetChannel] = await Promise.all([
+    queries.communityDm.getDMBetween(db, actor.ownerUserId, actor.userId),
+    queries.communityChannel.getChannel(db, requestedTargetChannelId),
+  ])
+  if (
+    !ownerDm
+    || !targetChannel
+    || targetChannel.type !== "thread"
+    || targetChannel.parentChannelId !== ownerDm.id
+    || targetChannel.archived
+  ) {
+    return {
+      ok: false,
+      response: Response.json(
+        {
+          error: "targetChannelId must be an active sidechat thread of the owner DM",
+          code: "INVALID_TARGET_CHANNEL",
+        },
+        { status: 403 },
+      ),
+    }
+  }
+  const sidechatRef =
+    typeof queries.communityAgentInbox?.resolveUnreadNoticeChannel === "function"
+      ? await queries.communityAgentInbox.resolveUnreadNoticeChannel(
+          db,
+          { channelId: targetChannel.id, channel: targetChannel },
+          actor.userId,
+        )
+      : null
+  return { ok: true, targetChannelId: targetChannel.id, isSidechat: true, sidechatRef }
 }
 
 export function buildPrefetchedBundleMessages(

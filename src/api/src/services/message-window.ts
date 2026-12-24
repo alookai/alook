@@ -167,7 +167,8 @@ async function enrichMessages(
   hasBatchedNewBoundaryTarget?: boolean
 }> {
   const isDm = scope.isDm === true
-  const hydrateApprovalCards = isDm
+  const isDirectSideThread = scope.channelType === "thread" && !scope.serverId
+  const hydrateApprovalCards = isDm || isDirectSideThread
   const messageIds = items.map((m) => m.id)
   const approvalMessageIds = isDm
     ? items.filter((message) => Boolean(message.friendshipId)).map((message) => message.id)

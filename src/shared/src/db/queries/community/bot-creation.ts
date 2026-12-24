@@ -2,13 +2,13 @@ import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { communityBotCreationRequest as requests } from "../../bot-creation-schema"
-import { communityMessage } from "../../community-schema"
+import { communityChannel, communityMessage } from "../../community-schema"
 import { communityMachine } from "../../community-machine-schema"
 import { user } from "../../schema"
 import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community/bot-creation"
 import { buildBotCreationStatements, getMachineForOwner, isBotEntitlementLimitError } from "./bot"
 import { getBotCapacitySummary } from "../product-plan"
-import { createOrGetDM } from "./dm"
+import { createOrGetDM, getDMBetween } from "./dm"
 import { createMessage } from "./message"
 import { computeDiscriminator } from "../../../lib/discriminator"
 import { withUniqueDiscriminator } from "../user"
@@ -72,23 +72,56 @@ export async function submitCreationRequest(
   ownerId: string,
   requesterId: string,
   input: BotCreationSubmit,
+  options?: { targetChannelId?: string },
 ) {
   const existing = await getCreationRequest(db, input.requestId, { requesterId })
-  if (existing) return { row: existing, isNew: false }
+  if (existing) {
+    if (options?.targetChannelId && existing.channelId !== options.targetChannelId) {
+      throw new BotCreationError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+    }
+    return { row: existing, isNew: false }
+  }
   await assertRequester(db, ownerId, requesterId)
   await assertCapacity(db, ownerId, input.bots.length)
   const configured = await validateBotConfigurations(db, ownerId, input.bots)
   const bots: BotCreationItem[] = input.bots.map((bot, index) => ({ ...bot, itemId: nanoid(), description: bot.description ?? "", model: bot.model ?? null,
     reasoningEffort: configured[index]!.reasoningEffort, machineName: configured[index]!.machine.displayName,
     createdBot: null }))
-  const targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
+  let targetChannelId: string
+  if (options?.targetChannelId) {
+    const [chRows, ownerDm] = await Promise.all([
+      db.select({ id: communityChannel.id, type: communityChannel.type, parentChannelId: communityChannel.parentChannelId, archived: communityChannel.archived })
+        .from(communityChannel)
+        .where(eq(communityChannel.id, options.targetChannelId))
+        .limit(1),
+      requesterId !== ownerId ? getDMBetween(db, ownerId, requesterId) : Promise.resolve(null),
+    ])
+    const candidate = chRows[0]
+    const isOwnerDmSidechat = Boolean(
+      ownerDm
+      && candidate?.type === "thread"
+      && candidate.parentChannelId === ownerDm.id
+      && !candidate.archived,
+    )
+    if (!isOwnerDmSidechat) {
+      throw new BotCreationError("INVALID_TARGET_CHANNEL", "Target channel is not an active sidechat thread", 403)
+    }
+    targetChannelId = candidate!.id
+  } else {
+    targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
+  }
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: targetChannelId, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
   try {
     await createMessage(db, { id: messageId, authorId: requesterId, authorKind: "bot", channelId: targetChannelId, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, skipAuthorWatermark: requesterId === ownerId, extraStatements: [db.insert(requests).values(row)] })
   } catch (error) {
     const winner = await getCreationRequest(db, input.requestId, { requesterId })
-    if (winner) return { row: winner, isNew: false }
+    if (winner) {
+      if (options?.targetChannelId && winner.channelId !== options.targetChannelId) {
+        throw new BotCreationError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+      }
+      return { row: winner, isNew: false }
+    }
     throw error
   }
   return { row: (await getCreationRequest(db, input.requestId, { requesterId }))!, isNew: true }

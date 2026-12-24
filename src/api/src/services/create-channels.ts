@@ -548,3 +548,98 @@ export async function createMessageWithThread(
     ...(created.deduped ? { deduped: true } : {}),
   }
 }
+
+export async function createBotSidechatOpenerAndThread(
+  dispatchDeps: ApiDispatchDeps,
+  fanoutDeps: ApiFanoutDeps,
+  params: {
+    ownerId: string
+    botId: string
+    ownerBotDmId: string
+    title: string
+    cloneId?: string
+    origin: "owner" | "bot"
+    clientNonce?: string
+  },
+): Promise<
+  | {
+      ok: true
+      thread: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+      openerId: string
+      openerSeq: number
+      created: boolean
+    }
+  | { ok: false; status: 400 | 403 | 404 | 409 | 429; error: string }
+> {
+  const { db } = dispatchDeps
+  const { ownerId, botId, ownerBotDmId, title, cloneId, origin, clientNonce } = params
+  const openerResult = await createCommunityMessage(dispatchDeps, {
+    authorId: ownerId,
+    authorKind: "human",
+    target: { kind: "dm", channelId: ownerBotDmId, otherUserId: botId },
+    type: "system",
+    body: { content: `Started sidechat: ${title}` },
+    embeds: JSON.stringify([
+      { kind: "sidechat_created", title, ...(cloneId ? { cloneId } : {}), origin },
+    ]),
+    ...(clientNonce ? { clientNonce } : {}),
+    source: "web",
+    explicitMentionedUserIds: [],
+    skipAuthorWatermark: true,
+  })
+  if (!openerResult.ok) {
+    return { ok: false, status: openerResult.status, error: openerResult.error }
+  }
+
+  let createdByThisAttempt = false
+  const threadResult = await createWithCollisionPolicy(channelCreation("thread"), {
+    attempt: async () => {
+      const created = await queries.communityChannel.createChannel(db, {
+        serverId: null,
+        parentChannelId: ownerBotDmId,
+        parentMessageId: openerResult.row.id,
+        name: title,
+        type: "thread",
+        creatorId: ownerId,
+        initialParticipants: [
+          { userId: ownerId, source: PARTICIPANT_SOURCE.SPOKE },
+          { userId: botId, source: PARTICIPANT_SOURCE.ADDED },
+        ],
+      })
+      createdByThisAttempt = true
+      return created
+    },
+    refetchWinner: () =>
+      queries.communityChannel.getThreadChannelByParentMessage(
+        db,
+        ownerBotDmId,
+        openerResult.row.id,
+      ),
+  })
+  if (!threadResult.ok) {
+    return { ok: false, status: threadResult.status, error: threadResult.error }
+  }
+
+  const thread = threadResult.value as NonNullable<
+    Awaited<ReturnType<typeof queries.communityChannel.getChannel>>
+  >
+  if (createdByThisAttempt) {
+    const event = CommunityResourceWsEventSchema.parse({
+      type: WS_EVENTS.CHILD_CHANNEL_CREATE,
+      parentChannelId: ownerBotDmId,
+      channel: communityChannelResourceFromStorage(thread),
+      parentMessageId: openerResult.row.id,
+    })
+    await fanOutToChannel(fanoutDeps, ownerBotDmId, event)
+  } else if (thread.archived) {
+    await queries.communityChannel.updateChannel(db, thread.id, { archived: 0 })
+  }
+
+  return {
+    ok: true,
+    thread,
+    openerId: openerResult.row.id,
+    openerSeq: openerResult.row.seq,
+    created: createdByThisAttempt,
+  }
+}

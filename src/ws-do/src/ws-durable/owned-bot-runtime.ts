@@ -48,7 +48,10 @@ function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBot
     if (a.id !== b.id || a.purpose !== b.purpose || a.status !== b.status
       || a.createdAt !== b.createdAt || (a.workingSince ?? null) !== (b.workingSince ?? null)
       || (a.backend ?? null) !== (b.backend ?? null)
-      || (a.model ?? null) !== (b.model ?? null)) return false
+      || (a.model ?? null) !== (b.model ?? null)
+      || (a.dmChannelId ?? null) !== (b.dmChannelId ?? null)
+      || (a.dmChannelRef ?? null) !== (b.dmChannelRef ?? null)
+      || (a.origin ?? null) !== (b.origin ?? null)) return false
   }
   return true
 }
