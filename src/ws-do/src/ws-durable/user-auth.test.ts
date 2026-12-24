@@ -27,7 +27,6 @@ import {
   mockGetValidSessionByIdForUser,
   mockGetValidSessionWithIdentity,
   mockListReadableChannelsForUser,
-  mockListRunningWorkThreadsForOwner,
   mockHasOwnerBotTasks,
   mockLogWarn,
   mockStubFetch,
@@ -1241,7 +1240,7 @@ describe("current socket frame version admission", () => {
     },
   )
 
-  it("sends one atomic BOT_RUNTIME_SNAPSHOT (bots + runningWorkThreads) on auth & bot.runtime_resync and replaces per-machine state atomically", async () => {
+  it("sends one atomic BOT_RUNTIME_SNAPSHOT on auth & bot.runtime_resync and replaces per-machine state atomically", async () => {
     const { durable, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])
     const cloneA = {
@@ -1252,14 +1251,6 @@ describe("current socket frame version admission", () => {
       workingSince: "2026-12-13T10:01:00.000Z",
       model: "gpt-5.4",
     }
-    const thread1 = {
-      channelId: "wt_1",
-      title: "Fix WS sync",
-      projectId: "proj_1",
-      projectName: "alook",
-      updatedAt: "2026-12-18T01:00:00.000Z",
-      lastMessageAt: "2026-12-18T01:00:00.000Z",
-    }
 
     // Seed two bots on m_1, one on m_2; legacy omitted-clones upsert preserves bot_1 clones
     expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneA] })).status).toBe(200)
@@ -1267,7 +1258,6 @@ describe("current socket frame version admission", () => {
     expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] })).status).toBe(200)
     expect((await postOwnedBotRuntime(durable, { op: "upsert_bot", botId: "bot_1", machineId: "m_1", online: true, state: "working" })).status).toBe(200)
 
-    mockListRunningWorkThreadsForOwner.mockResolvedValue([thread1])
     mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
     const ws1 = createUnauthSocket("u_owner")
     getWebSockets.mockReturnValue([ws1])
@@ -1281,7 +1271,6 @@ describe("current socket frame version admission", () => {
         { botId: "bot_ghost", machineId: "m_1", online: true, state: "working", clones: [cloneA] },
         { botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] },
       ],
-      runningWorkThreads: [thread1],
       snapshotAt: expect.any(String),
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
@@ -1306,7 +1295,6 @@ describe("current socket frame version admission", () => {
     }])
 
     ws1.send.mockClear()
-    mockListRunningWorkThreadsForOwner.mockResolvedValue([])
     mockHasOwnerBotTasks.mockResolvedValueOnce(true)
     await sendWsJson(durable, ws1, { type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION })
     await flushAsyncWork()
@@ -1316,7 +1304,6 @@ describe("current socket frame version admission", () => {
         { botId: "bot_2", machineId: "m_2", online: true, state: "idle", clones: [] },
         { botId: "bot_1", machineId: "m_1", online: false, state: "offline", clones: [] },
       ],
-      runningWorkThreads: [],
       snapshotAt: expect.any(String),
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }, {
@@ -1561,38 +1548,37 @@ describe("current socket frame version admission", () => {
 
     // 4. Per-socket resync throttle/coalescing + monotonic seq drop + auth.ok exempt from cooldown
     ownerWs.send.mockClear()
-    let resolveSlowResync!: (rows: unknown[]) => void
-    mockListRunningWorkThreadsForOwner.mockReturnValueOnce(new Promise((r) => { resolveSlowResync = r }))
+    mockHasOwnerBotTasks.mockClear()
+    let resolveSlowTasks!: (hasTasks: boolean) => void
+    mockHasOwnerBotTasks.mockReturnValueOnce(new Promise((r) => { resolveSlowTasks = r }))
     const resyncFrame = { type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION }
+    const firstResync = sendWsJson(durable, ownerWs, resyncFrame)
+    await Promise.resolve()
+    // Burst while in-flight is coalesced (still only 1 task lookup)
     await sendWsJson(durable, ownerWs, resyncFrame)
-    // Burst while in-flight is coalesced (still only 1 D1 query)
-    await sendWsJson(durable, ownerWs, resyncFrame)
-    expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(1)
+    expect(mockHasOwnerBotTasks).toHaveBeenCalledTimes(1)
 
     // Newer auth.ok on same socket (e.g. re-auth handshake) is exempt from cooldown and supersedes slow resync via monotonic seq
     ownerWs.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
     mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
-    mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
+    mockHasOwnerBotTasks.mockResolvedValueOnce(false)
     await sendAuth(durable, ownerWs)
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
-    const snapsAfterAuth = readSentFrames<{ type?: string; runningWorkThreads?: unknown[] }>(ownerWs)
-      .filter((f) => f.type === "community:bot.runtime_snapshot")
-    expect(snapsAfterAuth).toHaveLength(1)
-    expect(snapsAfterAuth[0]!.runningWorkThreads).toEqual([])
+    expect(mockHasOwnerBotTasks).toHaveBeenCalledTimes(2)
 
-    // Slow older resync finishes AFTER auth -> dropped by monotonic seq guard (never overwrites!)
-    resolveSlowResync([{ channelId: "wt_stale", title: "Stale", projectId: null, projectName: null, updatedAt: "2026-12-18T00:00:00.000Z", lastMessageAt: null }])
+    // Slow older resync finishes AFTER auth -> its late bot_task.update hint is dropped by monotonic seq guard
+    resolveSlowTasks(true)
+    await firstResync
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
-    const snapsAfterLate = readSentFrames(ownerWs).filter((f) => f.type === "community:bot.runtime_snapshot")
-    expect(snapsAfterLate).toHaveLength(1)
+    expect(readSentFrames(ownerWs).filter((f) => f.type === "community:bot_task.update")).toEqual([])
 
     // Within cooldown, resync is throttled; after cooldown elapses, resync executes again
     await sendWsJson(durable, ownerWs, resyncFrame)
-    expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(2)
+    expect(mockHasOwnerBotTasks).toHaveBeenCalledTimes(2)
     vi.advanceTimersByTime(BOT_RUNTIME_RESYNC_COOLDOWN_MS + 1)
-    mockListRunningWorkThreadsForOwner.mockResolvedValueOnce([])
+    mockHasOwnerBotTasks.mockResolvedValueOnce(false)
     await sendWsJson(durable, ownerWs, resyncFrame)
-    expect(mockListRunningWorkThreadsForOwner).toHaveBeenCalledTimes(3)
+    expect(mockHasOwnerBotTasks).toHaveBeenCalledTimes(3)
   })
 
   it("refreshes user session on /owned-bot-runtime, closes revoked sockets, and skips BOT_RUNTIME_UPDATE on revoked/unverified sockets (RedTeam P2-2)", async () => {

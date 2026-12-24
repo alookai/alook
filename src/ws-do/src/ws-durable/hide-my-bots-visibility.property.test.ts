@@ -34,7 +34,7 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
           serverId: idArb.map((s) => `srv_${s}`),
           channelId: idArb.map((s) => `ch_${s}`),
           hideMyBots: fc.constantFrom(true, false, null, undefined),
-          channelType: fc.constantFrom("text", "forum", "dm", "group_dm", "work_thread"),
+          channelType: fc.constantFrom("text", "forum", "dm", "group_dm"),
           botName: fc.stringMatching(/^[A-Za-z][A-Za-z0-9]{1,14}$/),
           disc: fc.integer({ min: 0, max: 9999 }).map((n) => String(n).padStart(4, "0")),
           secretBio: nonEmptyTextArb.map((s) => `SECRET_BOT_BIO_${s}`),
