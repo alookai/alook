@@ -43,6 +43,7 @@ export const FORBIDDEN_PUBLIC_JS_SUBSTRINGS: readonly string[] = [
   "pdf.worker",
   "emoji-mart",
   "mermaid",
+  "monaco",
   "katex",
   "tiptap",
   "ProseMirror",
@@ -112,11 +113,25 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 //   /sign-in (dynamic client-reference manifest): CSS 274.8 KiB raw / 44.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
 //   /security (prerendered HTML when present): CSS 394.8 KiB raw / 66.5 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
 //   /tools (prerendered HTML): JS 16ch 1,353.1 KiB raw / 418.4 KiB gz | CSS 5f 476.4 KiB raw / 77.4 KiB gz
+const AGENTS_ROUTE_BUDGET = {
+  kind: "html" as const,
+  maxJsChunkCount: 18,
+  maxJsRawBytes: 1200 * 1024,
+  maxJsGzipBytes: 390 * 1024,
+  maxCssFileCount: 6,
+  maxCssRawBytes: 420 * 1024,
+  maxCssGzipBytes: 74 * 1024,
+  forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+  forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
+}
+
 export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   kind: "html" | "client-manifest"
   relPaths: readonly string[]
   optional?: boolean
 })[] = [
+  { route: "/agents", relPaths: ["server/app/agents.html"], ...AGENTS_ROUTE_BUDGET },
+  { route: "/agents/claude-code", relPaths: ["server/app/agents/claude-code.html"], ...AGENTS_ROUTE_BUDGET },
   {
     route: "/download",
     kind: "html",

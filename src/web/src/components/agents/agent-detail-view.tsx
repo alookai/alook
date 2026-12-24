@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowRight, ArrowUpRight } from "@/components/icons/lucide"
+import { ArrowRight, ArrowUpRight } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Cassette, Mac } from "@/components/brand/retro-objects"
 import { DocumentNavigationLink } from "@/components/home/document-navigation-link"

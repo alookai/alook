@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import Link from "next/link"
-import { ChevronRight } from "@/components/icons/lucide"
+import { ChevronRight } from "lucide-react"
 import { LandingFooter } from "@/components/home/landing-footer"
 import landing from "@/components/home/landing-page.module.css"
 import { PublicSiteHeader } from "@/components/home/public-site-header"

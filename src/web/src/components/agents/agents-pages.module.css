@@ -25,6 +25,45 @@
   box-shadow: 0 0 0 1px rgb(140 160 200 / 18%), 0 24px 48px -28px rgb(0 0 0 / 70%);
 }
 
+.previewStage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1120 / 660;
+  overflow: hidden;
+  pointer-events: none;
+  contain: layout paint;
+  isolation: isolate;
+}
+
+.previewCanvas {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1120px;
+  height: 660px;
+  transform: scale(var(--stage-scale, 1));
+  transform-origin: top left;
+}
+
+.onlineBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: rgb(16 185 129 / 15%);
+  color: #10b981;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.mentionPill {
+  border-radius: 4px;
+  padding: 0 4px;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+}
+
 .logoBox {
   width: 42px;
   height: 42px;
