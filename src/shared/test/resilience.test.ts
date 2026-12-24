@@ -88,9 +88,10 @@ describe("withD1Retry", () => {
     }))
   })
 
-  it("strips multiline Drizzle params and preserves peeled D1 root cause in d1_retry_exhausted and logger string fields", async () => {
+  it("strips multiline Drizzle params (including spoofed stack frames) and preserves peeled D1 root cause", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const secretParam = "secret-session-token-xyz\n{\"nested\":\"private-user-payload\"}"
+    const secretParam =
+      "secret-session-token-xyz\n    at spoofed (evil.js:1:1)\nsecret-after-fake-frame\n{\"nested\":\"private-user-payload\"}"
     const d1Err = new DrizzleQueryError(
       'select "session"."id" from "session" where "session"."token" = ? limit ?',
       [secretParam, 1],
@@ -110,10 +111,18 @@ describe("withD1Retry", () => {
     expect(logged.err.message).toBe(
       'Failed query: select "session"."id" from "session" where "session"."token" = ? limit ?',
     )
+    expect(logged.err.stack).toContain("resilience.test.ts")
     const serialized = JSON.stringify(logged)
-    expect(serialized).not.toContain("params:")
-    expect(serialized).not.toContain("secret-session-token-xyz")
-    expect(serialized).not.toContain("private-user-payload")
+    for (const leaked of [
+      "params:",
+      "secret-session-token-xyz",
+      "spoofed",
+      "evil.js",
+      "secret-after-fake-frame",
+      "private-user-payload",
+    ]) {
+      expect(serialized).not.toContain(leaked)
+    }
 
     const strLog = createLogger({ service: "test-str" })
     strLog.warn("raw_string_error", {
@@ -121,16 +130,17 @@ describe("withD1Retry", () => {
       asString: String(d1Err),
       stack: d1Err.stack,
     })
-    const strLogged = warnSpy.mock.calls[1]?.[0] as {
-      err: string
-      asString: string
-      stack: string
+    const strSerialized = JSON.stringify(warnSpy.mock.calls[1]?.[0])
+    for (const leaked of [
+      "params:",
+      "secret-session-token-xyz",
+      "spoofed",
+      "evil.js",
+      "secret-after-fake-frame",
+      "private-user-payload",
+    ]) {
+      expect(strSerialized).not.toContain(leaked)
     }
-    const strSerialized = JSON.stringify(strLogged)
-    expect(strSerialized).not.toContain("params:")
-    expect(strSerialized).not.toContain("secret-session-token-xyz")
-    expect(strSerialized).not.toContain("private-user-payload")
-    expect(strLogged.stack).toContain("at ")
   })
 })
 

@@ -14,20 +14,13 @@ export interface LoggerOptions {
   pretty?: boolean
 }
 
-const DRIZZLE_PARAMS_MESSAGE_RE = /\r?\nparams:[\s\S]*$/
-const DRIZZLE_PARAMS_STACK_RE =
-  /\r?\nparams:[\s\S]*?(?=\r?\n[ \t]+at\s+(?:async\s+)?(?:[^\n]+\([^)\n]*(?::\d+:\d+|<anonymous>|native)[^)\n]*\)|[^\s\n]+:\d+:\d+)|$)/g
+const DRIZZLE_PARAMS_RE = /\r?\nparams:[\s\S]*$/
 
-export function stripDrizzleErrorParams(
-  text: string,
-  preserveStackFrames = false,
-): string {
+export function stripDrizzleErrorParams(text: string): string {
   if (!text.includes("Failed query:") || !text.includes("params:")) {
     return text
   }
-  return preserveStackFrames
-    ? text.replace(DRIZZLE_PARAMS_STACK_RE, "")
-    : text.replace(DRIZZLE_PARAMS_MESSAGE_RE, "")
+  return text.replace(DRIZZLE_PARAMS_RE, "")
 }
 
 export function extractErrorCauseMessage(err: unknown): string | undefined {
@@ -64,7 +57,7 @@ function serializeLoggedError(err: Error): {
     if (message !== rawMessage && stack.includes(rawMessage)) {
       stack = stack.replace(rawMessage, message)
     }
-    stack = stripDrizzleErrorParams(stack, true)
+    stack = stripDrizzleErrorParams(stack)
   }
   const cause = extractErrorCauseMessage(err)
   return {
@@ -139,7 +132,7 @@ export class Logger {
       if (v instanceof Error) {
         entry[k] = serializeLoggedError(v)
       } else if (typeof v === "string") {
-        entry[k] = stripDrizzleErrorParams(v, true)
+        entry[k] = stripDrizzleErrorParams(v)
       }
     }
 
