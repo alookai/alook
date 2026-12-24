@@ -6592,8 +6592,7 @@
         "MessageRoute",
         "PrivacyRoute",
         "ScheduleRoute",
-        "ServerSettingsRoute",
-        "WorkThreadsRoute"
+        "ServerSettingsRoute"
       ],
       "kind": "composition",
       "examples": [

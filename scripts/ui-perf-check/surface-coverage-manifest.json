@@ -86,13 +86,16 @@
       "mobile_viewport"
     ],
     "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
-      "work_threads"
+      "home_module_routes"
     ],
     "route-module:community-root-redirect": [
       "channel_message_list"
     ],
     "route-module:dm-detail": [
       "dm_switch"
+    ],
+    "route-module:legacy-work-redirect": [
+      "home_module_routes"
     ],
     "route-module:me-bots": [
       "home_module_routes"
@@ -113,10 +116,10 @@
       "home_module_routes"
     ],
     "route-module:me-thread-detail": [
-      "work_threads"
+      "home_module_routes"
     ],
     "route-module:me-threads": [
-      "work_threads"
+      "home_module_routes"
     ],
     "route-module:server-detail": [
       "channel_message_list",

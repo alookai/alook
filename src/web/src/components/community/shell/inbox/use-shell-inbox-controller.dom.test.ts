@@ -1423,7 +1423,7 @@ describe("useShellInboxController", () => {
         })
       })
       expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
-      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(true)
+      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(false)
       other.unmount()
     } finally {
       resetAnalyticsFoundationForTests()

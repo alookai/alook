@@ -34,8 +34,10 @@ describe("community route", () => {
     ["/c/me/bots", "me-bots", "detail", "me", "bots"],
     ["/c/me/privacy", "me-privacy", "detail", "me", "privacy"],
     ["/c/me/schedule", "me-schedule", "detail", "me", "schedule"],
-    ["/c/me/threads", "me-threads", "list", "me", "work-threads"],
-    ["/c/me/threads/wt_1", "me-thread-detail", "detail", "me", "work-thread"],
+    ["/c/me/threads", "legacy-work-redirect", "neutral", "me", "legacy-work-redirect"],
+    ["/c/me/threads/wt_1", "legacy-work-redirect", "neutral", "me", "legacy-work-redirect"],
+    ["/c/work", "legacy-work-redirect", "neutral", "me", "legacy-work-redirect"],
+    ["/c/work/wt_2", "legacy-work-redirect", "neutral", "me", "legacy-work-redirect"],
     ["/c/me/dm_1", "dm-detail", "detail", "me", "dm"],
     ["/c/channels/s1", "server-root", "list", "server", "server-landing"],
     ["/c/channels/s1/c1", "server-detail", "detail", "server", "server-conversation"],
@@ -89,6 +91,10 @@ describe("community route", () => {
     expect(resolveCommunityModulePlan("/c").canonicalHref).toBeUndefined()
     expect(resolveCommunityModulePlan("/c/channels/s1/settings").canonicalHref)
       .toBe("/c/channels/s1")
+    expect(resolveCommunityModulePlan("/c/me/threads").canonicalHref).toBe("/c/me/bots")
+    expect(resolveCommunityModulePlan("/c/me/threads/wt_1").canonicalHref).toBe("/c/me/bots")
+    expect(resolveCommunityModulePlan("/c/work").canonicalHref).toBe("/c/me/bots")
+    expect(resolveCommunityModulePlan("/c/work/wt_1").canonicalHref).toBe("/c/me/bots")
     expect(resolveCommunityModulePlan("/c/me/machines").canonicalHref).toBeUndefined()
   })
 
@@ -97,8 +103,10 @@ describe("community route", () => {
     ["/c/me/friends", "detail", "/c/me"],
     ["/c/me/machines", "detail", "/c/me"],
     ["/c/me/schedule", "detail", "/c/me"],
-    ["/c/me/threads", "list", null],
-    ["/c/me/threads/wt_1", "detail", "/c/me/threads"],
+    ["/c/me/threads", "detail", null],
+    ["/c/me/threads/wt_1", "detail", null],
+    ["/c/work", "detail", null],
+    ["/c/work/wt_1", "detail", null],
     ["/c/me/dm_1", "detail", "/c/me"],
     ["/c/channels/server_1", "list", null],
     ["/c/channels/server_1/channel_1", "detail", "/c/channels/server_1"],
@@ -243,26 +251,21 @@ describe("community route", () => {
     }).main).toEqual({ kind: "dm-route", href: "/c/me/dm2", dmId: "dm2" })
   })
 
-  it("projects the ServerRail target view immediately when switching between Home, Threads, and Servers", () => {
+  it("keeps the Home ServerRail view across Home and legacy work redirects", () => {
     expect(resolveCommunityCheckpointPlan({
       committedFrame: { ...normalizeCommunityHref("/c/me/friends"), revision: 2 },
       targetHref: "/c/me/threads", pending: true, targetReady: true,
-    }).rail).toEqual({ kind: "target", view: "threads" })
-
-    expect(resolveCommunityCheckpointPlan({
-      committedFrame: { ...normalizeCommunityHref("/c/me/threads/wt_1"), revision: 2 },
-      targetHref: "/c/me/friends", pending: true, targetReady: true,
-    }).rail).toEqual({ kind: "target", view: "dm" })
+    }).rail).toEqual({ kind: "keep" })
 
     expect(resolveCommunityCheckpointPlan({
       committedFrame: { ...normalizeCommunityHref("/c/channels/s1/c1"), revision: 2 },
       targetHref: "/c/me/threads", pending: true, targetReady: false,
-    }).rail).toEqual({ kind: "target", view: "threads" })
+    }).rail).toEqual({ kind: "target", view: "dm" })
 
     expect(resolveCommunityCheckpointPlan({
-      committedFrame: { ...normalizeCommunityHref("/c/me/threads/wt_1"), revision: 2 },
-      targetHref: "/c/me/threads/wt_2", pending: true, targetReady: true,
-    }).rail).toEqual({ kind: "keep" })
+      committedFrame: { ...normalizeCommunityHref("/c/channels/s1/c1"), revision: 2 },
+      targetHref: "/c/work/wt_1", pending: true, targetReady: false,
+    }).rail).toEqual({ kind: "target", view: "dm" })
   })
 
   it("keeps a public invite outside the authenticated target consumers", () => {

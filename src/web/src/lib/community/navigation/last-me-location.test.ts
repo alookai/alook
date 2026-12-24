@@ -48,6 +48,7 @@ describe("last-me-location", () => {
     "/c/me/",
     "/c/me",
     "/c/me/threads",
+    "/c/me/work",
     "/c/me/%E0%A4%A",
   ])("rejects %s", (pathname) => {
     expect(isRememberableMeLocation(pathname)).toBe(false)
@@ -69,12 +70,17 @@ describe("last-me-location", () => {
     expect(pickMeLandingLocation(null)).toBe("/c/me/bots")
     expect(pickMeLandingLocation("dm_1/messages")).toBe("/c/me/bots")
     expect(pickMeLandingLocation("threads")).toBe("/c/me/bots")
+    expect(pickMeLandingLocation("work")).toBe("/c/me/bots")
     expect(pickMeLandingLocation("friends")).toBe("/c/me/friends")
     expect(pickMeLandingLocation("dm_1")).toBe("/c/me/dm_1")
   })
 
-  it("clears stale threads memory from localStorage on read", () => {
+  it("clears stale threads and work memory from localStorage on read", () => {
     storage[lastMeLocationKey()] = "threads"
+    expect(getLastMeLeaf()).toBeNull()
+    expect(storage[lastMeLocationKey()]).toBeUndefined()
+
+    storage[lastMeLocationKey()] = "work"
     expect(getLastMeLeaf()).toBeNull()
     expect(storage[lastMeLocationKey()]).toBeUndefined()
   })

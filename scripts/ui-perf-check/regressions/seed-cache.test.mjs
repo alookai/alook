@@ -28,8 +28,6 @@ function createTempFixture() {
   writeFileSync(join(root, 'src/web/node_modules/better-auth/package.json'), '{"name":"better-auth","version":"1.0.0"}\n')
   writeFileSync(join(root, 'scripts/ci/runners/write-ui-fixture-env.mjs'), 'export const env = 1\n')
   writeFileSync(join(root, 'scripts/ui-perf-check/probes/dataset-seeder.mjs'), 'export const v = 1\n')
-  writeFileSync(join(root, 'scripts/ui-perf-check/probes/work-threads-probe.mjs'), 'export const v = 1\n')
-  writeFileSync(join(root, 'scripts/ui-perf-check/probes/work-threads-stream-probe.mjs'), 'export const v = 1\n')
   writeFileSync(join(root, 'src/web/migrations/0001_init.sql'), 'CREATE TABLE test (id TEXT);\n')
   return root
 }

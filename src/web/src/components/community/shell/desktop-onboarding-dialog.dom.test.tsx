@@ -47,11 +47,6 @@ const mocks = vi.hoisted(() => ({
       | { complete?: boolean; source?: string }
       | undefined,
   },
-  workThreads: {
-    isPending: false,
-    isError: false,
-    data: { threads: [] as Array<{ id: string }> } as { threads: Array<{ id: string }> } | undefined,
-  },
   useServersSpy: vi.fn(),
   servers: {
     servers: [] as Array<{ id: string }>,
@@ -110,10 +105,6 @@ vi.mock("@/hooks/community/use-machines", () => ({
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => mocks.bots,
   useCreateBot: () => ({ mutateAsync: mocks.createBotMutateAsync }),
-}))
-
-vi.mock("@/hooks/community/use-work-threads", () => ({
-  useWorkThreads: () => mocks.workThreads,
 }))
 
 vi.mock("@/hooks/community/use-servers", () => ({
@@ -199,7 +190,6 @@ function renderPrompt(
 function resetActivityMocks() {
   mocks.machines = { machines: [], isPending: false, isError: false, isFetching: false, refetch: vi.fn(), data: { complete: true, source: "network" } }
   mocks.bots = { bots: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
-  mocks.workThreads = { isPending: false, isError: false, data: { threads: [] } }
   mocks.servers = { servers: [], isPending: false, isError: false, data: [] }
   mocks.dms = { dms: [], isPending: false, isError: false, data: { ids: [] } }
 }
@@ -284,7 +274,7 @@ describe("DesktopOnboardingPrompt", () => {
     completedRun.view.unmount()
   })
 
-  it("stays closed until machines, bots, and workThreads all settle empty and no overlay is active", () => {
+  it("stays closed until machines and bots settle empty and no overlay is active", () => {
     mocks.machines.isPending = true
     const { view, rerender } = renderPrompt()
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
@@ -295,11 +285,6 @@ describe("DesktopOnboardingPrompt", () => {
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
 
     mocks.bots.bots = []
-    mocks.workThreads.data = { threads: [{ id: "wt-existing" }] }
-    rerender()
-    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
-
-    mocks.workThreads.data = { threads: [] }
     rerender({ hasActiveShellOverlay: true })
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
     view.unmount()
@@ -685,7 +670,6 @@ describe("DesktopOnboardingPrompt", () => {
     ["machines", () => { mocks.machines.machines = [machineResourceFixture({ id: "machine-existing", status: "online" })] }],
     ["servers", () => { mocks.servers = { servers: [{ id: "srv-1" }], isPending: false, isError: false, data: ["srv-1"] } }],
     ["dms", () => { mocks.dms = { dms: [{ id: "dm-1" }], isPending: false, isError: false, data: { ids: ["dm-1"] } } }],
-    ["workThreads", () => { mocks.workThreads = { isPending: false, isError: false, data: { threads: [{ id: "wt-1" }] } } }],
     ["bots", () => { mocks.bots.bots = [{ id: "bot-1" }] }],
   ])("auto-latches completion when existing %s activity settles so later deletion never re-enters setup", (_label, seed) => {
     seed()

@@ -143,7 +143,7 @@ export function NewCard() {
 })
 
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
-  assert.equal(ALL_DECLARED_SURFACES.length, 24)
+  assert.equal(ALL_DECLARED_SURFACES.length, 23)
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
   assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 17)
@@ -424,11 +424,9 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.equal(LEAK_PROBE_STEADY_BUDGET.maxSteadyNodes, 6000)
   assert.equal(LEAK_PROBE_STEADY_BUDGET.maxSteadyListeners, 2200)
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('message_list_scroll'))
-  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('work_threads'))
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('quick_switcher_spotlight'))
   assert.ok(alookConfig.trace.localO1Scenarios.has('popover_inbox_toggle'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
-  assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('work_threads_mobile_viewport'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
 
   const workThreadCeiling = analyzeNavigationLeak({

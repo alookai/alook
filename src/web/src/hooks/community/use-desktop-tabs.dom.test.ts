@@ -235,7 +235,7 @@ describe("useDesktopTabs", () => {
     expect(onNavigate).toHaveBeenCalledTimes(2)
   })
 
-  it("keeps slot identity on title and scroll changes but publishes a new route on Work promotion", () => {
+  it("keeps slot identity on title and scroll changes and ignores retired Work draft promotion", () => {
     const accountId = "slots"
     const frameHref = "/c/me"
     const owner = desktopTabsStore.createDesktopTabsStore(accountId, frameHref, { persist: false })
@@ -244,19 +244,18 @@ describe("useDesktopTabs", () => {
       const { result } = renderHook(() => useDesktopTabs({
         accountId, frameHref, enabled: true, adapter: TEST_ADAPTER, onNavigate: vi.fn(),
       }))
-      act(() => { result.current.bridge.openInTab("/c/me/threads/new", { activate: true }) })
+      act(() => { result.current.bridge.openInTab("/c/me/dm-a", { activate: true }) })
       const tabId = result.current.state.tabs[0]!.id
       const slotId = JSON.stringify([accountId, tabId])
       const slots = result.current.bridge.focusedSlots
-      expect(slots).toEqual([{ slotId, routeKey: "/c/me/threads/new" }])
+      expect(slots).toEqual([{ slotId, routeKey: "/c/me/dm-a" }])
 
       act(() => { owner.dispatch({ type: "record-anchor-seq", tabId, anchorSeq: 23 }) })
       expect(result.current.state.tabs[0]).toMatchObject({ anchorSeq: 23 })
       expect(result.current.bridge.focusedSlots).toBe(slots)
 
-      act(() => { expect(result.current.bridge.promoteWorkDraftTab("saved")).toBe(true) })
-      expect(result.current.bridge.focusedSlots).not.toBe(slots)
-      expect(result.current.bridge.focusedSlots).toEqual([{ slotId, routeKey: "/c/me/threads/saved" }])
+      act(() => { expect(result.current.bridge.promoteWorkDraftTab("saved")).toBe(false) })
+      expect(result.current.bridge.focusedSlots).toBe(slots)
     } finally {
       factory.mockRestore()
     }
@@ -284,8 +283,8 @@ describe("useDesktopTabs", () => {
     expect(result.current.state.tabs[0]?.lastHref).toBe("/c/me/dm?view=full")
   })
 
-  it("keeps bridge stable across tab switches without onBridgeChange(null) churn and promotes active Home draft cleanly", () => {
-    const frameHref = "/c/me/threads/new"
+  it("keeps bridge stable across tab switches without onBridgeChange(null) churn", () => {
+    const frameHref = "/c/me/dm-a"
     const onNavigate = vi.fn()
     const onBridgeChange = vi.fn()
     const { result, unmount } = renderHook(() => useDesktopTabs({
@@ -297,8 +296,8 @@ describe("useDesktopTabs", () => {
     act(() => result.current.selectHome())
     expect(result.current.bridge).toBe(bridgeAfterOpen)
     expect(onBridgeChange).not.toHaveBeenCalledWith(null)
-    act(() => { expect(result.current.bridge.promoteWorkDraftTab("right")).toBe(true) })
-    expect(result.current.state.home.routeKey).toBe("/c/me/threads/right")
+    act(() => { expect(result.current.bridge.promoteWorkDraftTab("right")).toBe(false) })
+    expect(result.current.state.home.routeKey).toBe(frameHref)
     expect(result.current.state.tabs[0]?.routeKey).toBe(frameHref)
     unmount()
     expect(onBridgeChange).toHaveBeenLastCalledWith(null)
@@ -498,19 +497,19 @@ describe("useDesktopTabs", () => {
     }
   })
 
-  it("starts channel.switch nav timer with surface desktop_tab when selecting channel, DM, or work-thread tabs", async () => {
+  it("starts channel.switch nav timer with surface desktop_tab when selecting channel or DM tabs", async () => {
     const analytics = await import("@/lib/analytics-foundation")
     const startSpy = vi.spyOn(analytics, "startAnalyticsTimer")
     try {
       let seed = createInitialDesktopTabsState("nav-tabs", "/c/channels/s1/c1", 10)
       seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/dm-a", activate: false, now: 20 }).state
-      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/threads/wt-1", activate: false, now: 30 }).state
-      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/threads/new", activate: false, now: 40 }).state
+      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/channels/s1/c2", activate: false, now: 30 }).state
+      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/friends", activate: false, now: 40 }).state
       persistDesktopTabsState(seed)
 
       const dmTab = seed.tabs.find((t) => t.routeKey === "/c/me/dm-a")!
-      const workTab = seed.tabs.find((t) => t.routeKey === "/c/me/threads/wt-1")!
-      const draftTab = seed.tabs.find((t) => t.routeKey === "/c/me/threads/new")!
+      const channelTab = seed.tabs.find((t) => t.routeKey === "/c/channels/s1/c2")!
+      const friendsTab = seed.tabs.find((t) => t.routeKey === "/c/me/friends")!
 
       const { result } = renderHook(() => useDesktopTabs({
         accountId: "nav-tabs", frameHref: "/c/channels/s1/c1", enabled: true, adapter: TEST_ADAPTER, onNavigate: vi.fn(),
@@ -519,14 +518,14 @@ describe("useDesktopTabs", () => {
       act(() => { result.current.selectTab(dmTab.id) })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "dm-a" })
 
-      act(() => { result.current.selectTab(workTab.id) })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "wt-1" })
+      act(() => { result.current.selectTab(channelTab.id) })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c2" })
 
       act(() => { result.current.selectHome() })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c1" })
 
       startSpy.mockClear()
-      act(() => { result.current.selectTab(draftTab.id) })
+      act(() => { result.current.selectTab(friendsTab.id) })
       expect(startSpy).not.toHaveBeenCalled()
 
       // Keyboard shortcuts (Ctrl/Cmd+1..9 and Ctrl+Tab) route through navigateToTab and arm channel.switch
@@ -538,7 +537,7 @@ describe("useDesktopTabs", () => {
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true, bubbles: true, cancelable: true }))
       })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "wt-1" })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c2" })
     } finally {
       startSpy.mockRestore()
       analytics.resetAnalyticsFoundationForTests()

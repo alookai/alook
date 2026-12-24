@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe, runWorkThreadsProbe } from '../runtime-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from '../runtime-probe.mjs'
 import { runInboxChannelJumpProbe } from '../probes/thread-and-inbox-jump-probes.mjs'
-import { scrollVirtualSidebarTo, seedWorkThreads } from '../probes/work-threads-probe.mjs'
+import { runWorkThreadsProbe, scrollVirtualSidebarTo, seedWorkThreads } from '../probes/work-threads-probe.mjs'
 import { buildHeavyWorkTurnPayload, connectWorkMockDaemon, pairPerfWorkMachine, PERF_HEAVY_TOOL_COUNT, PERF_STREAM_FRAME_COUNT, PERF_WORK_MACHINE_HOST, runHeavyWorkTurnExpandAndScrollProbe } from '../probes/work-threads-stream-probe.mjs'
 
 function makeTraceRecorder(events) {
