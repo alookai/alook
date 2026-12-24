@@ -746,29 +746,6 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       ],
     )
 
-    // Verify work_thread canonical scope passes work_thread to resolveHiddenBotIds (also exercises fast path !peerEventsOnPage with fallback peer fetch)
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_wt", channelId: "wt_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Work ask", type: "default", seq: 1, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:55:00.000Z" })
-    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
-      ok: true,
-      value: { surface: "channel", channel: { id: "wt_1", name: null, type: "work_thread", serverId: null, parentChannelId: null, archived: false }, canSend: true },
-    })
-    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
-      activeMarks: [
-        { botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z" },
-        { botId: "bot_hidden_peer", note: "Stealth", blocked: 0, createdAt: "2026-12-22T01:01:00.000Z", updatedAt: "2026-12-22T01:02:00.000Z" },
-      ],
-      events: [], directReplies: [], threadReplies: [], threadArchived: false, sourceHasAttachments: false,
-    })
-    q.user.getUsersByIdsInternal
-      .mockResolvedValueOnce([{ id: "bot_hidden_peer", name: "StealthBot", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u_secret", deletedAt: null }])
-    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden_peer"]))
-    const wtRes = await req.human("GET", "/api/community/bots/tasks/msg_wt", { env })
-    expect(wtRes.status).toBe(200)
-    expect(q.communityUserProfile.resolveHiddenBotIds).toHaveBeenLastCalledWith(
-      expect.anything(),
-      { kind: "work_thread", viewerId: "owner_1" },
-      [expect.objectContaining({ id: "bot_hidden_peer", isBot: true, ownerUserId: "u_secret" })],
-    )
     const detailBody = (await detailRes.json()) as {
       task: { status: string; blockedBy?: Array<Record<string, unknown>>; participants: Array<{ botId: string; status: string; holdBy?: Array<Record<string, unknown>> }> }
       sourceMessage: Record<string, unknown>
@@ -792,11 +769,6 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(detailBody.events.map((e) => e.botId)).toEqual(["bot_2", "bot_visible_peer", "bot_1"])
     // P2-1: Unarchived normal channel with archived side-thread STILL allows replying to the channel (canReply=true)
     expect(detailBody.canReply).toBe(true)
-
-    // P1-4: work_thread returns replyChannelId=null & canReply=false (since /channels/:id/messages rejects work_thread with 400)
-    const wtBody = (await wtRes.json()) as { canReply: boolean; replyChannelId: string | null }
-    expect(wtBody.replyChannelId).toBeNull()
-    expect(wtBody.canReply).toBe(false)
 
     // Bug #3 & #4: invalid cursor/limit return 400; forum post task routes replyChannelId -> threadChannelId;
     // newest-first cursor pagination returns newest page -> older page with 0 duplicates, hydrated attachments, embeds, and replyTo previews

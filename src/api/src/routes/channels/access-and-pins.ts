@@ -75,7 +75,7 @@ async function requirePinnableChannelAdmin(c: Context<AppEnv>, db: Database, cha
     queries.communityChannel.getChannel(db, channelId),
     requireChannelAccess(db, channelId, userId),
   ])
-  if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
+  if (!channel || !["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
     return { ok: false as const, response: c.json({ error: "channel not found" }, 404) }
   }
   if (!access.ok) return { ok: false as const, response: c.json({ error: access.error }, access.status) }
@@ -362,7 +362,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const resources = await readCommunityResourceBundle(db, userId, {
       channelIds: [channelId],
       ...(channelRow?.serverId ? { serverIds: [channelRow.serverId] } : {}),
-      alwaysHideNonFriendBots: !channelRow?.serverId && channelRow?.type !== "work_thread",
+      alwaysHideNonFriendBots: !channelRow?.serverId,
       messageIds: pins.map((row) => row.id),
       ...(prefetchedChannels ? { prefetchedChannels } : {}),
       ...(prefetchedMessages ? { prefetchedMessages } : {}),

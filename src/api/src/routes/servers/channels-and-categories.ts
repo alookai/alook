@@ -1,11 +1,11 @@
-import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategoryResourceSchema, communityChannelResourceFromStorage, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema, compareAsciiSqliteBinary, DM_SERVER, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, FORUM_SIDEBAR_MAX_PER_PARENT, GROUP_SERVER, isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, parseNameAndTag, WORK_SERVER, WS_EVENTS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategoryResourceSchema, communityChannelResourceFromStorage, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema, compareAsciiSqliteBinary, DM_SERVER, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, FORUM_SIDEBAR_MAX_PER_PARENT, GROUP_SERVER, isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb } from "../../services/db"
 import { fanOutToServerMembers } from "../../services/fanout"
-import { buildDmChannelGroups, buildGroupDmChannelGroups, buildServerChannelGroups, buildWorkThreadChannelGroups, listChildThreadsForCli, parseCliChannelListLimit } from "../../services/list-channels"
+import { buildDmChannelGroups, buildGroupDmChannelGroups, buildServerChannelGroups, listChildThreadsForCli, parseCliChannelListLimit } from "../../services/list-channels"
 import { supportsSidebarThreads } from "../../services/member-dto"
 import { requireServerMember } from "../../services/permissions"
 import type { AppEnv } from "../../types"
@@ -677,10 +677,6 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     }
     if (serverRef === GROUP_SERVER) {
       const groups = await buildGroupDmChannelGroups(db, botUserId, { enrich: true })
-      return c.json({ groups }, 200)
-    }
-    if (serverRef === WORK_SERVER) {
-      const groups = await buildWorkThreadChannelGroups(db, botUserId, { enrich: true })
       return c.json({ groups }, 200)
     }
     if (!parseNameAndTag(serverRef)) {

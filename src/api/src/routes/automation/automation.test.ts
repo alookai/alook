@@ -759,7 +759,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     })
   })
 
-  it("rejects reserved srv: nonces with 400 and work_thread targets with 403 without inserting rows", async () => {
+  it("rejects reserved srv: nonces with 400 and retired work_thread targets with 404 without inserting rows", async () => {
     const env = makeEnv()
 
     for (const badNonce of ["srv:work-turn:wt_1", "  SRV:work-turn:wt_1"]) {
@@ -807,10 +807,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       },
       env,
     )
-    expect(wtRes.status).toBe(403)
-    await expect(wtRes.json()).resolves.toEqual({
-      error: "Work threads are not accessible via automation",
-    })
+    expect(wtRes.status).toBe(404)
     expect(q.communityMessage.createMessage).not.toHaveBeenCalled()
   })
 })

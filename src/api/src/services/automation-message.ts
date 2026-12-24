@@ -78,9 +78,6 @@ async function dispatchAutomationMessage(
   }
 
   const target = resolved.value.target
-  if (target.kind === "work_thread") {
-    return Response.json({ error: "Work threads are not accessible via automation" }, { status: 403 })
-  }
   const source = isBot ? "cli" : "web"
   const createForumReply = async (
     forumTarget: Extract<typeof target, { kind: "forum" }>,

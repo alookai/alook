@@ -256,13 +256,13 @@ describe("Messaging Kernel V2 black-box: All Channel Types × Actors matrix", ()
     expect([403, 404]).toContain(outsiderGdm.status)
   })
 
-  it("WorkThread: human direct /messages rejected (400) and machine credentials rejected fail-closed (403) on /messages", async () => {
+  it("WorkThread: human direct /messages fails closed (404) and machine credentials rejected fail-closed (403) on /messages", async () => {
     const humanDirect = await h.callApi(`/api/community/channels/${h.ids.workThreadId}/messages`, {
       method: "POST",
       headers: h.humanHeaders(h.tokens.aliceCookie),
       body: JSON.stringify({ content: "should be rejected on retired work thread" }),
     })
-    expect(humanDirect.status).toBe(400)
+    expect(humanDirect.status).toBe(404)
 
     const selfMachineSend = await h.callApi(`/api/community/channels/${h.ids.workThreadId}/messages`, {
       method: "POST",

@@ -38,17 +38,25 @@ export async function hydrateAttentionResources(
     readState?: CommunityReadStateSnapshot
   },
 ): Promise<AccountAttentionSnapshot> {
+  const liveScopes = projection.scopes.filter((scope) => scope.kind === undefined)
+  const liveIncluded = {
+    servers: projection.included.servers,
+    channels: projection.included.channels,
+    dms: projection.included.dms,
+    ...(projection.included.groupDms ? { groupDms: projection.included.groupDms } : {}),
+    profiles: projection.included.profiles,
+    messages: projection.included.messages,
+  }
   const resources = await readCommunityResourceBundle(db, viewerId, {
     channelIds: [
-      ...projection.included.channels.map((row) => row.id),
-      ...projection.included.dms.map((row) => row.id),
-      ...(projection.included.groupDms ?? []).map((row) => row.id),
-      ...(projection.included.workThreads ?? []).map((row) => row.channelId),
-      ...projection.included.messages.map((row) => row.channelId),
+      ...liveIncluded.channels.map((row) => row.id),
+      ...liveIncluded.dms.map((row) => row.id),
+      ...(liveIncluded.groupDms ?? []).map((row) => row.id),
+      ...liveIncluded.messages.map((row) => row.channelId),
     ],
-    profileIds: projection.included.profiles.map((row) => row.userId),
-    messageIds: projection.included.messages.map((row) => row.id),
-    serverIds: projection.included.servers.map((row) => row.id),
+    profileIds: liveIncluded.profiles.map((row) => row.userId),
+    messageIds: liveIncluded.messages.map((row) => row.id),
+    serverIds: liveIncluded.servers.map((row) => row.id),
     includeCategories,
     ...(prefetchedChannels ? { prefetchedChannels } : {}),
     ...(opts?.prefetchedMessages ? { prefetchedMessages: opts.prefetchedMessages } : {}),
@@ -64,6 +72,8 @@ export async function hydrateAttentionResources(
   })
   return AccountAttentionSnapshotSchema.parse({
     ...projection,
+    scopes: liveScopes,
+    included: liveIncluded,
     resources: {
       ...resources,
       memberships: resources.memberships.filter((row) => row.relation === "access"),
@@ -188,23 +198,19 @@ export async function readCommunityResourceBundle(
   const allChannelsInSingleServer =
     requestedServerIds.length === 1
     && channels.every((ch) => ch.serverId === requestedServerIds[0])
-  const allWorkThreads =
-    channels.length > 0 && channels.every((ch) => !ch.serverId && ch.type === "work_thread")
-  const allNonServerNonWorkChannels =
-    channels.length > 0 && channels.every((ch) => !ch.serverId && ch.type !== "work_thread")
+  const allNonServerChannels =
+    channels.length > 0 && channels.every((ch) => !ch.serverId)
   const effectiveAlwaysHideNonFriends =
-    Boolean(input.alwaysHideNonFriendBots) || allNonServerNonWorkChannels
+    Boolean(input.alwaysHideNonFriendBots) || allNonServerChannels
   const profileServerId =
     !effectiveAlwaysHideNonFriends && allChannelsInSingleServer && dmIds.length === 0
       ? requestedServerIds[0]
       : null
   const profileScope: ActorVisibilityScope = profileServerId
     ? { kind: "server", serverId: profileServerId, viewerId }
-    : allWorkThreads && !input.alwaysHideNonFriendBots
-      ? { kind: "work_thread", viewerId }
-      : effectiveAlwaysHideNonFriends
-        ? { kind: "group_dm", viewerId }
-        : { kind: "viewer", viewerId, preloadedViewerServerIds: input.preloadedViewerServerIds }
+    : effectiveAlwaysHideNonFriends
+      ? { kind: "group_dm", viewerId }
+      : { kind: "viewer", viewerId, preloadedViewerServerIds: input.preloadedViewerServerIds }
 
   if (canSidebarBatch && input.sidebarHydration) {
     const batched = await withD1Retry(

@@ -318,7 +318,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(botRes.status).toBe(200)
   })
 
-  it("rejects machine credentials with 403 on attachment uploads and rejects pins on work_thread", async () => {
+  it("rejects machine credentials with 403 on attachment uploads and fails closed with 404 for pins on retired work_thread rows", async () => {
     const env = makeEnv()
     const uploadRes = await req.raw("POST", "/api/community/channels/resolve/attachments", {
       headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
@@ -340,10 +340,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       body: { messageId: "msg_1" },
       env,
     })
-    expect(pinOwner.status).toBe(400)
-    await expect(pinOwner.json()).resolves.toMatchObject({
-      error: { message: "this surface does not support pinning" },
-    })
+    expect(pinOwner.status).toBe(404)
   })
 
   it("attaches a built-in meme via JSON { builtinMemeSlug } preferring .webp with .gif fallback, zero R2 put, and never deletes builtin-memes/* R2 keys", async () => {

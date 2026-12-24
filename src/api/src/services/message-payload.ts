@@ -1,4 +1,4 @@
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, isWorkThreadApprovalCardType, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, WORK_THREAD_APPROVAL_CARD_TYPES, WORK_TURN_NONCE_PREFIX, type ActorVisibilityScope, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type ActorVisibilityScope, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
 import { queries, type Database, type MessageAuthorRole } from "@alook/shared/db"
 import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
 
@@ -201,10 +201,7 @@ function mapMessageResource(
     embeds = [...(embeds ?? []), { kind: "bot_trigger_request", payload: rawBotTrigger }]
   }
   const attachments = (ctx.attachmentsByMessage[row.id] ?? []).map(stripAllPiiFlagsFromAttachment)
-  const isWorkAgent =
-    row.authorRole === "work_agent"
-    || Boolean((clientNonce ?? row.clientNonce)?.startsWith(WORK_TURN_NONCE_PREFIX))
-    || isWorkThreadApprovalCardType(row.type)
+  const isWorkAgent = row.authorRole === "work_agent"
   return CommunityMessageResourceSchema.parse({
     ...coreFields(row, ctx.replyMap),
     ...(isWorkAgent ? { authorRole: "work_agent" as const } : {}),
@@ -271,7 +268,9 @@ export function stripMessageRowPiiFilterMetadataForViewer<
 }
 
 const HYDRATED_CARD_MESSAGE_TYPES = new Set<string>([
-  ...WORK_THREAD_APPROVAL_CARD_TYPES,
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
   DECISION_CARD_MESSAGE_TYPE,
 ])
 

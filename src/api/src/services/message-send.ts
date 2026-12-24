@@ -187,14 +187,6 @@ export async function handleHumanSend(
   }
 
   const target = resolved.value.target
-  if (target.kind === "work_thread") {
-    const rateLimited = await ensureRateLimitAllowed()
-    if (rateLimited) return rateLimited
-    return Response.json(
-      { error: "use /api/work/threads/[id]/send for work threads" },
-      { status: 400 },
-    )
-  }
   if (clientNonce?.startsWith("srv:")) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited

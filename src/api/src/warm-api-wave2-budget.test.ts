@@ -545,7 +545,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     }
   })
 
-  it("2B-3b: GET /api/community/users/me/attention includes unread + waiting_input work_threads with 0 extra D1 waves", async () => {
+  it("2B-3b: GET /api/community/users/me/attention excludes retired work_threads cleanly with 0 extra D1 waves", async () => {
     const resBefore = await callApi("/api/community/users/me/attention?limit=50", {
       headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
     })
@@ -599,12 +599,9 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       included: { workThreads?: Array<{ channelId: string; status: string; unreadCount: number }> }
       resources: { channels: Array<{ id: string; type: string }> }
     }
-    expect(body.included.workThreads).toEqual(expect.arrayContaining([
-      expect.objectContaining({ channelId: wtDone.channelId, status: "idle", unreadCount: 1 }),
-      expect.objectContaining({ channelId: wtWait.channelId, status: "waiting_input", unreadCount: 0 }),
-    ]))
-    expect(body.resources.channels.some((c) => c.id === wtDone.channelId && c.type === "work_thread")).toBe(true)
-    expect(body.resources.channels.some((c) => c.id === wtWait.channelId && c.type === "work_thread")).toBe(true)
+    expect(body.included.workThreads).toBeUndefined()
+    expect(body.scopes.some((s) => s.channelId === wtDone.channelId || s.channelId === wtWait.channelId)).toBe(false)
+    expect(body.resources.channels.some((c) => c.id === wtDone.channelId || c.id === wtWait.channelId)).toBe(false)
     expect(budgeted.counters.d1Waves).toBe(wavesBaseline)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
   })
@@ -1010,18 +1007,8 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       `/api/community/channels/${wt.channelId}/messages?entry=1&window=tail`,
       { headers: humanHeaders() },
     )
-    expect(wtOwnerRes.status).toBe(200)
-    const wtOwnerBody = (await wtOwnerRes.json()) as {
-      channel: { type: string }
-      access: { canSend: boolean }
-      newBoundary: { target: { id: string } | null }
-    }
-    expect(wtOwnerBody.channel.type).toBe("work_thread")
-    expect(wtOwnerBody.access.canSend).toBe(true)
-    expect(wtOwnerBody.newBoundary.target).toBeTruthy()
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expect(wtOwnerRes.status).toBe(404)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
 
     budgeted.reset()
     const wtForeignRes = await callApi(

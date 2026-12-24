@@ -424,7 +424,7 @@ describe("community/channels core & presence routes", () => {
     await expect(okRes.json()).resolves.toEqual({ participants: [participant] })
   })
 
-  it("blocks direct message send, forward, and generic PATCH on work_thread channels and enforces owner-only access", async () => {
+  it("fails closed with 404 on direct message send, forward, and generic PATCH for retired work_thread rows", async () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
       makeWorkThreadSurface("other_user", { hasAnchorAccess: false }),
@@ -438,10 +438,7 @@ describe("community/channels core & presence routes", () => {
     const directSend = await req.human("POST", "/api/community/channels/wt_1/messages", {
       body: { content: "hello" },
     })
-    expect(directSend.status).toBe(400)
-    await expect(directSend.json()).resolves.toMatchObject({
-      error: { message: "use /api/work/threads/[id]/send for work threads" },
-    })
+    expect(directSend.status).toBe(404)
 
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
     const reservedNonce = await req.human("POST", "/api/community/channels/ch_1/messages", {
@@ -460,10 +457,7 @@ describe("community/channels core & presence routes", () => {
       ),
     )
     const patchWorkThread = await req.human("PATCH", "/api/community/channels/wt_1", { body: { name: "Renamed" } })
-    expect(patchWorkThread.status).toBe(400)
-    await expect(patchWorkThread.json()).resolves.toMatchObject({
-      error: { message: "use /api/work/threads/[id] to update a work thread" },
-    })
+    expect(patchWorkThread.status).toBe(404)
 
     q.communityChannel.getMessageSurfaceAccessContext
       .mockResolvedValueOnce(makeChannelSurfaceContext())
@@ -471,13 +465,7 @@ describe("community/channels core & presence routes", () => {
     const forwardToWork = await req.human("POST", "/api/community/messages/forward", {
       body: { sourceChannelId: "ch_1", targetChannelId: "wt_1", messageIds: ["msg_1"] },
     })
-    expect(forwardToWork.status).toBe(400)
-    await expect(forwardToWork.json()).resolves.toMatchObject({
-      error: {
-        message:
-          "cannot forward directly into a forum or work thread; choose a channel, thread, or direct message",
-      },
-    })
+    expect(forwardToWork.status).toBe(404)
   })
 
   it("allows bots to rename text and group_dm side threads with natural titles and broadcasts CHILD_CHANNEL_UPDATE", async () => {
@@ -708,17 +696,17 @@ describe("community/channels core & presence routes", () => {
     q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
     expect((await patchChannel("ch_text", { defaultNotificationLevel: "default" })).status).toBe(400)
 
-    // 6. Thread / group_dm / dm / work_thread -> 400
+    // 6. Thread / group_dm / dm -> 400; retired work_thread -> 404
     for (const unsupported of [
-      { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
-      { id: "grp_1", serverId: null, name: "Group", type: "group_dm", parentChannelId: null, archived: 0 },
-      { id: "dm_1", serverId: null, name: null, type: "dm", parentChannelId: null, archived: 0 },
-      { id: "wt_1", serverId: null, name: "Work", type: "work_thread", parentChannelId: null, archived: 0 },
+      { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0, expectedStatus: 400 },
+      { id: "grp_1", serverId: null, name: "Group", type: "group_dm", parentChannelId: null, archived: 0, expectedStatus: 400 },
+      { id: "dm_1", serverId: null, name: null, type: "dm", parentChannelId: null, archived: 0, expectedStatus: 400 },
+      { id: "wt_1", serverId: null, name: "Work", type: "work_thread", parentChannelId: null, archived: 0, expectedStatus: 404 },
     ]) {
       q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
         makeAccessCtx(unsupported, unsupported, { role: "admin", isCreator: true, isChannelMember: true }),
       )
-      expect((await patchChannel(unsupported.id, { defaultNotificationLevel: "mentions" })).status).toBe(400)
+      expect((await patchChannel(unsupported.id, { defaultNotificationLevel: "mentions" })).status).toBe(unsupported.expectedStatus)
     }
   })
 

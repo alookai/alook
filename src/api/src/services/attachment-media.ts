@@ -183,7 +183,7 @@ export async function authorizeAttachment(
   options?: {
     requireHuman?: boolean
     channelId?: string
-    ownUploadScope?: "bot" | "work_thread"
+    ownUploadScope?: "bot"
     excludeRemoteClone?: boolean
   },
 ) {

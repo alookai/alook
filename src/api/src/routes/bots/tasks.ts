@@ -884,11 +884,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       attachmentsByMessage[r.id],
       replyPreviewById,
     ))
-    const replyChannelId = channel.type === "work_thread"
-      ? null
-      : channel.type === "forum"
-        ? threadChannelId
-        : sourceMessage.channelId
+    const replyChannelId = channel.type === "forum" ? threadChannelId : sourceMessage.channelId
     const replyTargetArchived =
       Boolean(channel.archived) || (replyChannelId === threadChannelId && detailData.threadArchived)
 

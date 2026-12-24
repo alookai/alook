@@ -101,7 +101,7 @@ export interface ApiMessagePage {
   newerCursor?: string
   surfaceReceipt?: {
     channelId: string
-    surfaceKind: "channel" | "thread" | "dm" | "group_dm" | "forum" | "work_thread"
+    surfaceKind: "channel" | "thread" | "dm" | "group_dm" | "forum"
   }
 }
 
@@ -137,7 +137,6 @@ interface ApiEnrichMessageScope {
   serverId?: string | null
   channelType?: string | null
   isDm?: boolean
-  isWorkThread?: boolean
   isForum?: boolean
   contract?: CommunityContract
   prefetchedLatestSeq?: number
@@ -148,7 +147,7 @@ interface ApiEnrichEntryOptions {
   cachedProfileIds?: ReadonlySet<string>
   seedProfiles?: (profiles: readonly CommunityResourceProfile[]) => void
   openerReplyTo?: { parentChannelId: string; replyToId: string }
-  newBoundary?: { afterSeq: number; isWorkThread: boolean }
+  newBoundary?: { afterSeq: number }
 }
 
 async function enrichMessages(
@@ -168,8 +167,7 @@ async function enrichMessages(
   hasBatchedNewBoundaryTarget?: boolean
 }> {
   const isDm = scope.isDm === true
-  const isWorkThread = scope.isWorkThread === true
-  const hydrateApprovalCards = isDm || isWorkThread
+  const hydrateApprovalCards = isDm
   const messageIds = items.map((m) => m.id)
   const approvalMessageIds = isDm
     ? items.filter((message) => Boolean(message.friendshipId)).map((message) => message.id)
@@ -272,7 +270,7 @@ async function enrichMessages(
       viewerId: userId,
       messageIds,
       replyToIds,
-      includeChildChannels: !isDm && !isWorkThread,
+      includeChildChannels: !isDm,
       childChannelType: scope.isForum ? "thread" : null,
       initialProfileIds,
       serverId: scope.serverId ?? null,
@@ -286,7 +284,9 @@ async function enrichMessages(
             ? queries.communityBatchEntryReads.batchEnrichEntryMessages(db, {
                 ...baseBatchInput,
                 ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
-                ...(entryOptions?.newBoundary ? { newBoundary: entryOptions.newBoundary } : {}),
+                ...(entryOptions?.newBoundary
+                  ? { newBoundary: { afterSeq: entryOptions.newBoundary.afterSeq, isWorkThread: false } }
+                  : {}),
               })
             : queries.communityBatchReads.batchEnrichChannelMessages(db, baseBatchInput),
         { route: "community/messages:batch-enrich" },
@@ -354,7 +354,7 @@ async function enrichMessages(
             : Promise.resolve([]),
         { skipEmpty: true },
       ),
-      !isDm && !isWorkThread
+      !isDm
         ? scope.isForum
           ? queries.communityChannel.listChildChannelsByParentMessageIds(db, scope.channelId, messageIds)
           : queries.communityChannel.listChildChannelsByParentMessageIds(db, scope.channelId, messageIds, null)
@@ -544,7 +544,6 @@ export async function readCommunityMessageWindow(
     serverId: target.access?.channel?.serverId ?? null,
     channelType: target.access?.channel?.type ?? target.target.kind,
     isDm: target.isDm,
-    isWorkThread: target.target.kind === "work_thread",
     isForum: target.target.kind === "forum",
     contract,
     ...(target.prefetchedSeq !== undefined ? { prefetchedLatestSeq: target.prefetchedSeq } : {}),

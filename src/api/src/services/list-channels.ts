@@ -11,7 +11,6 @@ const retry = <T>(fn: () => Promise<T>): Promise<T> => withD1Retry(fn, SERVERS_C
 type EnrichableItem = { id: string; serverId?: string | null; item: ChannelListItem }
 type DmRow = Awaited<ReturnType<typeof queries.communityDm.listDMs>>[number]
 type GroupDmRow = Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>[number]
-type WorkThreadRow = Awaited<ReturnType<typeof queries.communityWorkThread.listAccessibleWorkThreadsForUser>>[number]
 type ThreadLike = { id: string; name: string | null; serverId: string | null; parentChannelId: string | null; parentMessageId: string | null }
 
 export function serverIconUrl(server: { id: string; icon: string | null }): string | null {
@@ -73,16 +72,6 @@ function toGroupDmItem(group: GroupDmRow, includeResourceIds = false): ChannelLi
     type: "group_dm",
     visibility: "private",
     memberCount: group.memberCount,
-  }
-}
-
-function toWorkThreadItem(wt: WorkThreadRow, includeResourceIds = false): ChannelListItem<"work_thread"> {
-  return {
-    ...(includeResourceIds ? { id: wt.channelId } : {}),
-    ref: formatCanonicalRef({ type: "work_thread", workThreadId: wt.channelId })!,
-    name: wt.title.trim() || wt.channelId,
-    type: "work_thread",
-    visibility: "private",
   }
 }
 
@@ -206,18 +195,6 @@ export async function buildGroupDmChannelGroups(
   return [{ category: null, channels: entries.map((e) => e.item) }]
 }
 
-export async function buildWorkThreadChannelGroups(
-  db: Database,
-  memberUserId: string,
-  opts?: { includeResourceIds?: boolean; enrich?: boolean },
-): Promise<CommunityCliChannelGroup[]> {
-  const threads = await retry(() => queries.communityWorkThread.listAccessibleWorkThreadsForUser(db, memberUserId))
-  if (threads.length === 0) return []
-  const entries = threads.map((t) => ({ id: t.channelId, item: toWorkThreadItem(t, opts?.includeResourceIds) }))
-  if (opts?.enrich) await applyChannelListEnrichment(db, memberUserId, entries)
-  return [{ category: null, channels: entries.map((e) => e.item) }]
-}
-
 export async function listChildThreadsForCli(
   db: Database,
   userId: string,
@@ -289,7 +266,7 @@ export async function listGlobalRecentChannelsForCli(
   const discovered = await retry(() =>
     queries.communityChannelList.batchDiscoverGlobalRecentChannels(db, userId, limit),
   )
-  const { discovery, workThreads, participatingThreads, unreadMentionChannelIds: unreadMentionIds } = discovered
+  const { discovery, participatingThreads, unreadMentionChannelIds: unreadMentionIds } = discovered
   const serverById = discovery.serverSummaryById
   const visibleTopLevelById = new Map<string, {
     id: string; name: string; type: string; serverId: string; isPrivate: boolean; lastMessageAt: string | null; createdAt: string
@@ -308,10 +285,9 @@ export async function listGlobalRecentChannelsForCli(
     ? await retry(() => queries.communityGroupDm.listGroupDmSummariesByChannelIds(db, discovery.groupDmChannelIds))
     : []
   const groupDmById = new Map(groupDms.map((g) => [g.id, g]))
-  const workThreadIdSet = new Set(workThreads.map((wt) => wt.channelId))
   const participatingById = new Map(participatingThreads.map((t) => [t.id, t]))
   const missingMentionThreadIds = [...unreadMentionIds].filter(
-    (id) => !participatingById.has(id) && !visibleTopLevelById.has(id) && !groupDmById.has(id) && !readableDmSet.has(id) && !workThreadIdSet.has(id),
+    (id) => !participatingById.has(id) && !visibleTopLevelById.has(id) && !groupDmById.has(id) && !readableDmSet.has(id),
   )
   const extraThreads = missingMentionThreadIds.length > 0
     ? await retry(() => queries.communityChannelList.listActiveThreadsByIds(db, missingMentionThreadIds))
@@ -347,7 +323,6 @@ export async function listGlobalRecentChannelsForCli(
     push(id, full?.lastMessageAt ?? full?.createdAt ?? peer.lastMessageAt, toDmItem(peer))
   }
   for (const g of groupDms) push(g.id, g.lastMessageAt ?? g.createdAt, toGroupDmItem(g))
-  for (const wt of workThreads) push(wt.channelId, wt.updatedAt, toWorkThreadItem(wt))
   for (const ch of visibleTopLevelById.values()) {
     const srv = serverById.get(ch.serverId)
     const ref = srv && formatCanonicalRef({ type: (ch.type ?? "text") as StoredChannelType, serverHandle: formatHandle(srv.name, srv.discriminator), name: ch.name })
