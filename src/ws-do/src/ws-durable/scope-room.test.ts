@@ -184,6 +184,78 @@ function createScopeRoomHarness(
   return { env, roomInstances, userInstances, fetchedTargets, userDeliveries, getRoom, createUserDo }
 }
 
+function createRelayRoomEnv(
+  subrequestsByCaller: Map<string, number>,
+  onUserEvent: (targetId: string, userId: string) => void,
+  selfFetches?: string[],
+) {
+  const relayRooms = new Map<string, WsDoInstance>()
+  const makeEnv = (callerId: string): Env => ({
+    WS_DO: {
+      idFromName: vi.fn((name: string) => name),
+      get: vi.fn((targetId: string) => ({
+        fetch: vi.fn(async (req: Request) => {
+          subrequestsByCaller.set(callerId, (subrequestsByCaller.get(callerId) ?? 0) + 1)
+          if (selfFetches && callerId === targetId) {
+            selfFetches.push(callerId)
+            return Response.json({ ok: false, error: "self-fetch" }, { status: 500 })
+          }
+          if (targetId.startsWith("room:")) {
+            let relay = relayRooms.get(targetId)
+            if (!relay) {
+              const { ctx: rCtx } = createMockCtx()
+              relay = new WebSocketDurableObject(rCtx, makeEnv(targetId))
+              relayRooms.set(targetId, relay)
+            }
+            return relay.fetch(req)
+          }
+          const body = await req.clone().json() as { events?: Array<{ userId: string }>; userId?: string }
+          const events = body.events ?? (body.userId ? [{ userId: body.userId }] : [])
+          for (const ev of events) onUserEvent(targetId, ev.userId)
+          return Response.json({ sent: events.length })
+        }),
+      })),
+    },
+  } as unknown as Env)
+  return makeEnv
+}
+
+function createGatedParallelD1(baseD1: D1Database) {
+  let memberStarted = false
+  let channelsStartedWhileMemberPending = false
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const d1 = {
+    ...baseD1,
+    withSession() { return d1 },
+    prepare(sql: string) {
+      const inner = baseD1.prepare(sql)
+      return {
+        ...inner,
+        bind(...args: unknown[]) {
+          const bound = inner.bind(...args)
+          if (sql.includes("community_server_member") && !sql.includes("community_channel")) {
+            return {
+              ...bound,
+              all: async () => { memberStarted = true; await gate; return bound.all() },
+              raw: async () => { memberStarted = true; await gate; return bound.raw() },
+            }
+          }
+          if (sql.includes("community_channel")) {
+            return {
+              ...bound,
+              all: async () => { if (memberStarted) channelsStartedWhileMemberPending = true; return bound.all() },
+              raw: async () => { if (memberStarted) channelsStartedWhileMemberPending = true; return bound.raw() },
+            }
+          }
+          return bound
+        },
+      }
+    },
+  } as unknown as D1Database
+  return { d1, release, hasChannelsStarted: () => channelsStartedWhileMemberPending }
+}
+
 describe("scope room coordination", () => {
   it("routes auth presence and channel typing through O(1) scope rooms with a single batched presence snapshot", async () => {
     const db = createCountingSqliteD1(openDbs as never)
@@ -809,24 +881,28 @@ describe("scope room coordination", () => {
       expect(emptyStorage.get).not.toHaveBeenCalledWith("scope-room:active-viewers")
       expect(emptyStorage.get).not.toHaveBeenCalledWith("scope-room:online-users")
 
-      // Part B: Concurrent reconnect while alarm() is fanning out offline notifications.
+      // Part B: Concurrent reconnect while alarm() flushes expired state before broadcasting.
       const delivered: Array<{ target: string; body: Record<string, unknown> }> = []
-      let releaseFirstBroadcast!: () => void
-      const firstBroadcastGate = new Promise<void>((resolve) => { releaseFirstBroadcast = resolve })
-      let firstBroadcastStarted!: () => void
-      const firstBroadcastStartedPromise = new Promise<void>((resolve) => { firstBroadcastStarted = resolve })
-      let broadcastCount = 0
+      let pauseAlarmPut = false
+      let releaseAlarmPut!: () => void
+      const alarmPutGate = new Promise<void>((resolve) => { releaseAlarmPut = resolve })
+      let alarmPutStarted!: () => void
+      const alarmPutStartedPromise = new Promise<void>((resolve) => { alarmPutStarted = resolve })
 
-      const { storage } = createMockStorage()
+      const { storage } = createMockStorage({
+        onPut: async (key, val, backing) => {
+          backing.set(key, val)
+          if (pauseAlarmPut && key === "scope-room:online-users") {
+            pauseAlarmPut = false
+            alarmPutStarted()
+            await alarmPutGate
+          }
+        },
+      })
       const { env } = createScopeRoomHarness(undefined, {
         onFetch: async (id, req) => {
           const body = await req.clone().json() as Record<string, unknown>
           delivered.push({ target: id, body })
-          broadcastCount += 1
-          if (broadcastCount === 1) {
-            firstBroadcastStarted()
-            await firstBroadcastGate
-          }
           return Response.json({ sent: 1 })
         },
       })
@@ -838,21 +914,25 @@ describe("scope room coordination", () => {
       vi.setSystemTime(startMs + 15 * 60_000)
       await postRoom(roomDo, "/room/focus", { userId: "user-3", active: true, markOnline: true })
 
-      // Fire alarm at t = 30m: user-1 and user-2 expire; pause while broadcasting user-1 offline,
-      // and reconnect user-2 before alarm reaches user-2's offline broadcast.
+      // Fire alarm at t = 30m: user-1 and user-2 expire; pause during alarm storage flush,
+      // and reconnect user-2 before alarm reaches offline broadcast.
       vi.setSystemTime(startMs + 30 * 60_000)
       delivered.length = 0
+      pauseAlarmPut = true
       const alarmPromise = roomDo.alarm()
-      await firstBroadcastStartedPromise
+      await alarmPutStartedPromise
 
-      await postRoom(roomDo, "/room/presence-change", { userId: "user-2", online: true })
-      releaseFirstBroadcast()
-      await alarmPromise
+      const reconnectPromise = postRoom(roomDo, "/room/presence-change", { userId: "user-2", online: true })
+      releaseAlarmPut()
+      await Promise.all([alarmPromise, reconnectPromise])
 
       // user-2 must NOT receive a stale offline broadcast after reconnecting, and must remain online!
-      const offlineUsersBroadcast = delivered
-        .filter((d) => d.body.type === WS_EVENTS.PRESENCE_UPDATE && d.body.online === false)
-        .map((d) => d.body.userId)
+      const allEvents = delivered.flatMap((d) =>
+        Array.isArray(d.body.events) ? (d.body.events as Array<Record<string, unknown>>) : [d.body],
+      )
+      const offlineUsersBroadcast = allEvents
+        .filter((ev) => ev.type === WS_EVENTS.PRESENCE_UPDATE && ev.online === false)
+        .map((ev) => ev.userId)
       expect(offlineUsersBroadcast).toEqual(["user-1"])
       expect((await readRoomOnline(roomDo)).sort()).toEqual(["user-2", "user-3"])
     } finally {
@@ -1649,36 +1729,6 @@ describe("scope room coordination", () => {
   })
 
   it("stays <= 399 subrequests per DO with >400 viewers and enforces exact self-exclusion across multi-chunk batches", async () => {
-    const createRelayRoomEnv = (
-      subrequestsByCaller: Map<string, number>,
-      onUserEvent: (targetId: string, userId: string) => void,
-    ) => {
-      const relayRooms = new Map<string, WsDoInstance>()
-      const makeEnv = (callerId: string): Env => ({
-        WS_DO: {
-          idFromName: vi.fn((name: string) => name),
-          get: vi.fn((targetId: string) => ({
-            fetch: vi.fn(async (req: Request) => {
-              subrequestsByCaller.set(callerId, (subrequestsByCaller.get(callerId) ?? 0) + 1)
-              if (targetId.startsWith("room:")) {
-                let relay = relayRooms.get(targetId)
-                if (!relay) {
-                  const { ctx: rCtx } = createMockCtx()
-                  relay = new WebSocketDurableObject(rCtx, makeEnv(targetId))
-                  relayRooms.set(targetId, relay)
-                }
-                return relay.fetch(req)
-              }
-              const body = await req.clone().json() as { events?: Array<{ userId: string }>; userId?: string }
-              for (const ev of body.events ?? [{ userId: body.userId! }]) onUserEvent(targetId, ev.userId)
-              return Response.json({ sent: 1 })
-            }),
-          })),
-        },
-      } as unknown as Env)
-      return makeEnv
-    }
-
     const bigDelivered: Array<{ viewer: string; userId: string }> = []
     const bigSubrequests = new Map<string, number>()
     const makeBigEnv = createRelayRoomEnv(bigSubrequests, (targetId, userId) => {
@@ -1769,5 +1819,358 @@ describe("scope room coordination", () => {
     const tooManyPayloads = Array.from({ length: 201 }, (_, i) => ({ type: WS_EVENTS.PRESENCE_UPDATE, userId: `bot-${i}`, online: true }))
     const oversizedRelay = await postRoom(relayRoom, "/room/relay-broadcast", { recipients: ["viewer-1"], payloads: tooManyPayloads, hop: 1 })
     expect(oversizedRelay.status).toBe(400)
+  })
+
+  it("batches ScopeRoom 30m presence expiry alarm into 1xV RPCs, preserves 1-user parity, and re-checks live reconnects across >200 chunks", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 24, 5, 0, 0)
+      vi.setSystemTime(startMs)
+
+      // 1. Multi-user expiry (12 expired users, 3 viewers) -> 3 /community-broadcast-batch RPCs (1xV)
+      const { storage } = createMockStorage()
+      const { env, fetchedTargets, userDeliveries } = createScopeRoomHarness()
+      const room = createRoomWithStorage(storage, env)
+
+      const expiredIds = Array.from({ length: 12 }, (_, i) => `expired-${i + 1}`)
+      await postRoom(room, "/room/presence-change", { userIds: expiredIds, online: true })
+      vi.setSystemTime(startMs + 15 * 60_000)
+      for (const viewerId of ["viewer-1", "viewer-2", "viewer-3"]) {
+        await postRoom(room, "/room/focus", { userId: viewerId, active: true, markOnline: true })
+      }
+
+      vi.setSystemTime(startMs + 30 * 60_000)
+      fetchedTargets.length = 0
+      userDeliveries.length = 0
+      await room.alarm()
+
+      const batchCalls = fetchedTargets.filter((t) => t.path === "/community-broadcast-batch")
+      expect(batchCalls).toHaveLength(3)
+      expect(fetchedTargets.filter((t) => t.path === "/community-broadcast")).toHaveLength(0)
+      expect(userDeliveries).toHaveLength(36)
+      for (const viewerId of ["viewer-1", "viewer-2", "viewer-3"]) {
+        const offlineForViewer = userDeliveries
+          .filter((d) => d.target === `user:${viewerId}` && d.body.online === false)
+          .map((d) => d.body.userId)
+          .sort()
+        expect(offlineForViewer).toEqual([...expiredIds].sort())
+      }
+
+      // 2. Single-user expiry stays on /community-broadcast (0 batch overhead)
+      vi.setSystemTime(startMs + 45 * 60_000)
+      await postRoom(room, "/room/presence-change", { userId: "solo-1", online: true })
+      vi.setSystemTime(startMs + 60 * 60_000)
+      await postRoom(room, "/room/focus", { userId: "viewer-1", active: true, markOnline: true })
+      vi.setSystemTime(startMs + 75 * 60_000)
+      fetchedTargets.length = 0
+      userDeliveries.length = 0
+      await room.alarm()
+      expect(fetchedTargets.filter((t) => t.path === "/community-broadcast")).toHaveLength(1)
+      expect(fetchedTargets.filter((t) => t.path === "/community-broadcast-batch")).toHaveLength(0)
+      expect(userDeliveries).toEqual([
+        { target: "user:viewer-1", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "solo-1", online: false }) },
+      ])
+
+      // 3. >200 expired users chunk safely and skip a chunk-2 user who reconnects while chunk-1 is in flight
+      const chunkStartMs = startMs + 100 * 60_000
+      vi.setSystemTime(chunkStartMs)
+      const hugeOnline: Record<string, number> = {}
+      for (let i = 1; i <= 205; i += 1) hugeOnline[`u-${i}`] = chunkStartMs
+      const { storage: hugeStorage } = createMockStorage({
+        backing: new Map<string, unknown>([
+          ["scope-room:active-viewers", { "viewer-big": chunkStartMs + 15 * 60_000 }],
+          ["scope-room:online-users", hugeOnline],
+        ]),
+      })
+      let releaseChunk1!: () => void
+      const chunk1Gate = new Promise<void>((resolve) => { releaseChunk1 = resolve })
+      let chunk1Started!: () => void
+      const chunk1StartedPromise = new Promise<void>((resolve) => { chunk1Started = resolve })
+      let fetchIndex = 0
+      const deliveredOffline: string[] = []
+      const { env: hugeEnv } = createScopeRoomHarness(undefined, {
+        onFetch: async (_id, req) => {
+          const parsed = await req.clone().json() as { events?: Array<{ userId: string; online: boolean }>; userId?: string; online?: boolean }
+          const events = parsed.events ?? (parsed.userId ? [{ userId: parsed.userId, online: parsed.online }] : [])
+          for (const ev of events) {
+            if (ev.online === false) deliveredOffline.push(ev.userId)
+          }
+          fetchIndex += 1
+          if (fetchIndex === 1) {
+            chunk1Started()
+            await chunk1Gate
+          }
+          return Response.json({ sent: events.length })
+        },
+      })
+      const hugeRoom = createRoomWithStorage(hugeStorage, hugeEnv)
+      vi.setSystemTime(chunkStartMs + 30 * 60_000)
+      const hugeAlarmPromise = hugeRoom.alarm()
+      await chunk1StartedPromise
+      // Reconnect u-203 (in chunk 2) while chunk 1 is paused on network I/O
+      await postRoom(hugeRoom, "/room/presence-change", { userId: "u-203", online: true })
+      releaseChunk1()
+      await hugeAlarmPromise
+
+      expect(deliveredOffline).toHaveLength(204)
+      expect(deliveredOffline).not.toContain("u-203")
+      expect(await readRoomOnline(hugeRoom)).toEqual(["u-203"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("batches /room/server-broadcast { events } with self-exclusion and validates malformed batches", async () => {
+    const { storage } = createMockStorage()
+    const { env, fetchedTargets, userDeliveries } = createScopeRoomHarness()
+    const room = createRoomWithStorage(storage, env)
+
+    await postRoom(room, "/room/focus", { userId: "viewer-1", active: true })
+    await postRoom(room, "/room/focus", { userId: "bot-1", active: true })
+    fetchedTargets.length = 0
+    userDeliveries.length = 0
+
+    const res = await postRoom(room, "/room/server-broadcast", {
+      events: [
+        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot-1", statusEmoji: null, statusText: null },
+        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot-2", statusEmoji: null, statusText: null },
+      ],
+    })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ ok: true, notified: 3 })
+    expect(fetchedTargets.filter((t) => t.path === "/community-broadcast-batch")).toHaveLength(1)
+    expect(fetchedTargets.filter((t) => t.path === "/community-broadcast")).toHaveLength(1)
+    expect(userDeliveries.filter((d) => d.target === "user:viewer-1").map((d) => d.body.userId).sort()).toEqual([
+      "bot-1",
+      "bot-2",
+    ])
+    expect(userDeliveries.filter((d) => d.target === "user:bot-1").map((d) => d.body.userId)).toEqual(["bot-2"])
+
+    expect((await postRoom(room, "/room/server-broadcast", { events: [] })).status).toBe(400)
+    expect((await postRoom(room, "/room/server-broadcast", { events: [{ bad: true }] })).status).toBe(400)
+
+    const emptyRoom = createRoomWithStorage(createMockStorage().storage, env)
+    fetchedTargets.length = 0
+    const emptyRes = await postRoom(emptyRoom, "/room/server-broadcast", {
+      events: [{ type: WS_EVENTS.STATUS_UPDATE, userId: "bot-1", statusEmoji: null, statusText: null }],
+    })
+    expect(emptyRes.status).toBe(200)
+    await expect(emptyRes.json()).resolves.toEqual({ ok: true, notified: 0 })
+    expect(fetchedTargets).toEqual([])
+  })
+
+  it("deduplicates direct-peer D1 queries on WS auth and runs focus/renew D1 checks in a single parallel wave", async () => {
+    const db = createCountingSqliteD1(openDbs as never)
+    seedServerWithMembers(db.sqlite, 5)
+    const now = "2026-12-24T05:00:00.000Z"
+    db.sqlite.prepare(
+      "INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES ('fr-1', 'user-0', 'user-1', 'accepted', ?, ?)",
+    ).run(now, now)
+    db.sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, topic, position, archived, message_count, created_at, creator_id) VALUES ('dm-1', NULL, NULL, 'dm', '', 0, 0, 0, ?, NULL)",
+    ).run(now)
+    db.sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('dm-m1', 'dm-1', 'user-0', 'access', 'added', ?), ('dm-m2', 'dm-1', 'user-2', 'access', 'added', ?)",
+    ).run(now, now)
+
+    const { createUserDo, userDeliveries } = createScopeRoomHarness(db, {
+      onlineUserIds: new Set(["user:user-1", "user:user-2"]),
+    })
+    const { doInst: userDo, webSockets } = createUserDo()
+    const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+    webSockets.push(ws)
+
+    db.resetCount()
+    await sendAuth(userDo, ws)
+    await flush()
+
+    // Direct-peer queries must run ONCE (shared between enqueueUserPresenceTransition and sendPresenceSnapshot)
+    const dmPeerQueries = db.queries.filter((q) => q.sql.includes("identity_dm_self"))
+    const groupDmPeerQueries = db.queries.filter((q) => q.sql.includes("identity_group_dm_self"))
+    const friendshipQueries = db.queries.filter(
+      (q) => q.sql.includes("community_friendship") && q.bindings.includes("accepted"),
+    )
+    expect(dmPeerQueries).toHaveLength(1)
+    expect(groupDmPeerQueries).toHaveLength(1)
+    expect(friendshipQueries).toHaveLength(2) // 1 asRequester + 1 asAddressee (not 4!)
+
+    // Both direct presence fanout AND direct snapshot received both peers
+    expect(userDeliveries.map((d) => d.target).sort()).toEqual(["user:user-1", "user:user-2"])
+    const snap = ws.send.mock.calls
+      .map(([raw]) => JSON.parse(String(raw)) as { type: string; onlineUserIds?: string[] })
+      .find((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT)
+    expect(snap?.onlineUserIds?.sort()).toEqual(["user-1", "user-2"])
+
+    // Cold focus.set runs getMember and listReadableChannelsForUser concurrently before awaiting either
+    const focusGate = createGatedParallelD1(db.d1)
+    const { env: parallelEnv } = createScopeRoomHarness({ d1: focusGate.d1 })
+    const { ctx: focusCtx, webSockets: focusSockets } = createMockCtx()
+    const focusDo = new WebSocketDurableObject(focusCtx, parallelEnv)
+    const focusWs = createUserSocket({
+      userId: "user-0",
+      targetUserId: "user-0",
+      authenticated: true,
+      sessionId: "sess-0",
+      sessionValidUntil: Date.now() + 60_000,
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    })
+    focusSockets.push(focusWs)
+
+    const focusPromise = sendFocus(focusDo, focusWs, "srv-1", ["ch-1"])
+    await vi.waitFor(() => expect(focusGate.hasChannelsStarted()).toBe(true))
+    focusGate.release()
+    await focusPromise
+    expect((focusWs.deserializeAttachment() as { focusedServerId?: string; focusedChannelIds?: string[] })).toMatchObject({
+      focusedServerId: "srv-1",
+      focusedChannelIds: ["ch-1"],
+    })
+
+    // 8m renewSocketRoomsIfDue also starts server membership and focused-channel checks concurrently
+    const renewGate = createGatedParallelD1(db.d1)
+    const { env: renewEnv } = createScopeRoomHarness({ d1: renewGate.d1 })
+    const { ctx: renewCtx, webSockets: renewSockets } = createMockCtx()
+    const renewPending: Promise<unknown>[] = []
+    renewCtx.waitUntil = (p: Promise<unknown>) => { renewPending.push(p) }
+    const renewDo = new WebSocketDurableObject(renewCtx, renewEnv)
+    const renewWs = createUserSocket({
+      userId: "user-0",
+      targetUserId: "user-0",
+      authenticated: true,
+      sessionId: "sess-0",
+      sessionValidUntil: Date.now() + 60_000,
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      focusedServerId: "srv-1",
+      focusedChannelIds: ["ch-1"],
+      focusRenewedAt: 0,
+    })
+    renewSockets.push(renewWs)
+
+    await sendPing(renewDo, renewWs, "parallel-renew")
+    await vi.waitFor(() => expect(renewGate.hasChannelsStarted()).toBe(true))
+    renewGate.release()
+    await Promise.allSettled(renewPending)
+    expect((renewWs.deserializeAttachment() as { focusRenewedAt?: number }).focusRenewedAt).toBeGreaterThan(0)
+  })
+
+  it("P1-1 & P1-2: enforces <= 399 caller subrequests, falls back per-delivery on >399 subsets, warns on overflow, and avoids relay self-fetch", async () => {
+    const { fanOutEventsByRecipient } = await import("./room-presence-broadcast")
+    const makeContext = (env: Env, warn = vi.fn()) => ({
+      ctx: createMockCtx().ctx,
+      env,
+      log: { debug: () => {}, info: () => {}, warn, error: () => {} },
+      subrequestBatchSize: 40,
+    }) as never
+
+    // Case 1 (mixed large + direct): Group 0 (1,000 peers) + Group 1 (398 peers)
+    {
+      const subrequests = new Map<string, number>()
+      const selfFetches: string[] = []
+      const delivered = new Map<string, string[]>()
+      const makeEnv = createRelayRoomEnv(subrequests, (targetId, userId) => {
+        const list = delivered.get(targetId)
+        if (list) list.push(userId)
+        else delivered.set(targetId, [userId])
+      }, selfFetches)
+      const g0 = Array.from({ length: 1000 }, (_, i) => `g0-u-${i}`)
+      const g1 = Array.from({ length: 398 }, (_, i) => `g1-u-${i}`)
+      const notified = await fanOutEventsByRecipient(makeContext(makeEnv("machine:1")), [
+        { recipients: g0, event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: "bot-0", online: true } },
+        { recipients: g1, event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: "bot-1", online: true } },
+      ])
+      expect(notified).toBe(1398)
+      expect(delivered.size).toBe(1398)
+      expect(selfFetches).toEqual([])
+      for (const count of subrequests.values()) expect(count).toBeLessThanOrEqual(399)
+    }
+
+    // Case 2 (10 bots x 450 distinct subsets -> >399 groups): per-delivery fallback delivers 450/450 with <=399/DO
+    {
+      const subrequests = new Map<string, number>()
+      const selfFetches: string[] = []
+      const receivedByPeer = new Map<string, Set<string>>()
+      const warn = vi.fn()
+      const makeEnv = createRelayRoomEnv(subrequests, (targetId, userId) => {
+        const peer = targetId.replace(/^user:/, "")
+        let set = receivedByPeer.get(peer)
+        if (!set) { set = new Set(); receivedByPeer.set(peer, set) }
+        set.add(userId)
+      }, selfFetches)
+      const expectedByPeer = new Map<string, Set<string>>()
+      const recipientsByBot: string[][] = Array.from({ length: 10 }, () => [])
+      let expectedTotal = 0
+      for (let mask = 1; mask <= 450; mask += 1) {
+        const peerId = `subset-peer-${mask}`
+        const expected = new Set<string>()
+        for (let b = 0; b < 10; b += 1) {
+          if ((mask & (1 << b)) !== 0) {
+            recipientsByBot[b]!.push(peerId)
+            expected.add(`bot-${b}`)
+            expectedTotal += 1
+          }
+        }
+        expectedByPeer.set(peerId, expected)
+      }
+      const deliveries = recipientsByBot.map((recipients, b) => ({
+        recipients,
+        event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: `bot-${b}`, online: true } as const,
+      }))
+      const notified = await fanOutEventsByRecipient(makeContext(makeEnv("machine:10bots"), warn), deliveries)
+      expect(selfFetches).toEqual([])
+      expect(warn).not.toHaveBeenCalled()
+      expect(notified).toBe(expectedTotal)
+      expect(receivedByPeer.size).toBe(450)
+      for (const [peerId, expected] of expectedByPeer) {
+        expect(receivedByPeer.get(peerId)).toEqual(expected)
+      }
+      for (const count of subrequests.values()) expect(count).toBeLessThanOrEqual(399)
+    }
+
+    // Case 3 (>399 truly distinct single-recipient deliveries): enforces <=399 cap AND logs warning (no silent drop)
+    {
+      const subrequests = new Map<string, number>()
+      const selfFetches: string[] = []
+      const warn = vi.fn()
+      const makeEnv = createRelayRoomEnv(subrequests, () => {}, selfFetches)
+      const deliveries = Array.from({ length: 450 }, (_, i) => ({
+        recipients: [`solo-peer-${i}`],
+        event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: `bot-${i}`, online: true } as const,
+      }))
+      const notified = await fanOutEventsByRecipient(makeContext(makeEnv("machine:many"), warn), deliveries)
+      expect(selfFetches).toEqual([])
+      expect(notified).toBe(399)
+      expect(subrequests.get("machine:many") ?? 0).toBeLessThanOrEqual(399)
+      expect(warn).toHaveBeenCalledWith(
+        "fanout_events_subrequest_budget_exhausted",
+        expect.objectContaining({ droppedRecipients: 51, droppedSlices: 51, budget: 399 }),
+      )
+    }
+
+    // Case 4 (>128 events across multiple groups hitting shardHop>=2): 0 self-fetch, 0 drops, <=399/DO
+    {
+      const subrequests = new Map<string, number>()
+      const selfFetches: string[] = []
+      const countsByTarget = new Map<string, number>()
+      const makeEnv = createRelayRoomEnv(subrequests, (targetId) => {
+        countsByTarget.set(targetId, (countsByTarget.get(targetId) ?? 0) + 1)
+      }, selfFetches)
+      const g0 = Array.from({ length: 300 }, (_, i) => `chunk-g0-${i}`)
+      const g1 = Array.from({ length: 300 }, (_, i) => `chunk-g1-${i}`)
+      const deliveries = [
+        ...Array.from({ length: 150 }, (_, i) => ({
+          recipients: g0,
+          event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: `g0-bot-${i}`, online: true } as const,
+        })),
+        ...Array.from({ length: 150 }, (_, i) => ({
+          recipients: g1,
+          event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: `g1-bot-${i}`, online: true } as const,
+        })),
+      ]
+      const notified = await fanOutEventsByRecipient(makeContext(makeEnv("machine:bigbatch")), deliveries)
+      expect(selfFetches).toEqual([])
+      expect(notified).toBe(600 * 150)
+      expect(countsByTarget.size).toBe(600)
+      for (const count of countsByTarget.values()) expect(count).toBe(150)
+      for (const count of subrequests.values()) expect(count).toBeLessThanOrEqual(399)
+    }
   })
 })

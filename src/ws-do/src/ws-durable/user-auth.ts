@@ -42,6 +42,8 @@ import {
   refreshSockets,
 } from "./user-session-refresh"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
+import { loadDirectPresencePeerSnapshot } from "./room-presence-broadcast"
+import { createPrimaryDb } from "./typing-fanout"
 
 const MAX_UNAUTHENTICATED_USER_SOCKETS = 8
 const MAX_UNAUTHENTICATED_PER_IP = 4
@@ -534,10 +536,17 @@ export async function handleWebSocketMessage(
     if (isPreAuthUser) {
       retainBackground(context, syncUserAuthAlarm(context))
     }
+    const sharedDirectPeersPromise = !hasFreshOnlineConnection
+      ? withD1Retry(
+          () => loadDirectPresencePeerSnapshot(createPrimaryDb(context.env.DB), userId),
+          { route: "ws-do:auth-direct-peers" },
+        )
+      : undefined
+    sharedDirectPeersPromise?.catch(() => { })
     if (!hasFreshOnlineConnection) {
-      retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws))
+      retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws, sharedDirectPeersPromise))
     }
-    retainBackground(context, sendPresenceSnapshot(context, ws, userId))
+    retainBackground(context, sendPresenceSnapshot(context, ws, userId, sharedDirectPeersPromise))
     retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
     return
   }

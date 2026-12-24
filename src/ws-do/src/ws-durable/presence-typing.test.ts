@@ -512,13 +512,55 @@ describe("WebSocketDurableObject", () => {
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:owner-1")
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:viewer-1")
 
-      const requests = await readStubFetchCalls()
-      // 1 owner notify (raw payload) + 1 broadcastPresence fetch per bot to the shared viewer.
-      expect(requests).toHaveLength(3)
-      expect(requests.filter((r) => r.rawBody.includes('"userId":"bot-1"') && r.rawBody.includes('"online":true'))).toHaveLength(1)
-      expect(requests.filter((r) => r.rawBody.includes('"userId":"bot-2"') && r.rawBody.includes('"online":true'))).toHaveLength(1)
-      expect(requests.every((r) => r.url === "http://internal/community-broadcast")).toBe(true)
+      const requests = await readStubFetchCalls<{ events?: Array<{ userId?: string; online?: boolean }>; userId?: string }>()
+      // 1 owner notify (/community-broadcast) + 1 coalesced /community-broadcast-batch for shared viewer-1.
+      expect(requests).toHaveLength(2)
+      const ownerNotify = requests.find((r) => r.targetUserId === "owner-1")
+      expect(ownerNotify?.url).toBe("http://internal/community-broadcast")
+      const viewerBatch = requests.find((r) => r.targetUserId === "viewer-1")
+      expect(viewerBatch?.url).toBe("http://internal/community-broadcast-batch")
+      expect(viewerBatch?.body.events).toEqual([
+        expect.objectContaining({ type: "community:presence.update", userId: "bot-1", online: true }),
+        expect.objectContaining({ type: "community:presence.update", userId: "bot-2", online: true }),
+      ])
       expect(requests.every((r) => !("contractVersion" in r.body))).toBe(true)
+    })
+
+    it("coalesces per-peer multi-bot presence without cross-bot leakage and keeps single-bot on /community-broadcast", async () => {
+      const { context } = createPresenceDomain()
+      mockListBotsForMachine.mockResolvedValue([
+        botOne,
+        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
+        { id: "bot-3", name: "Bot Three", discriminator: "0003", description: "" },
+      ])
+      mockListServerIdsForUser.mockResolvedValue([])
+      mockGetFriendUserIds.mockImplementation(async (_db, uid) => {
+        if (uid === "bot-1") return ["owner-1", "friend-shared", "friend-only-1"]
+        if (uid === "bot-2") return ["owner-1", "friend-shared"]
+        if (uid === "bot-3") return ["owner-1"]
+        return []
+      })
+      mockStubFetch.mockClear()
+
+      await publishMachinePresence(context, "owner-1", machineStatus("offline"))
+
+      const calls = await readStubFetchCalls<{ type?: string; userId?: string; online?: boolean; events?: Array<{ userId: string; online: boolean }> }>()
+      const peerCalls = calls.filter(
+        (c) => c.url.includes("/community-broadcast") && c.body.type !== "community:machine.status",
+      )
+      expect(peerCalls).toHaveLength(3)
+
+      const ownerBatch = peerCalls.find((c) => c.targetUserId === "owner-1")
+      expect(ownerBatch?.url).toBe("http://internal/community-broadcast-batch")
+      expect(ownerBatch?.body.events?.map((e) => e.userId)).toEqual(["bot-1", "bot-2", "bot-3"])
+
+      const sharedBatch = peerCalls.find((c) => c.targetUserId === "friend-shared")
+      expect(sharedBatch?.url).toBe("http://internal/community-broadcast-batch")
+      expect(sharedBatch?.body.events?.map((e) => e.userId)).toEqual(["bot-1", "bot-2"])
+
+      const only1 = peerCalls.find((c) => c.targetUserId === "friend-only-1")
+      expect(only1?.url).toBe("http://internal/community-broadcast")
+      expect(only1?.body).toMatchObject({ type: "community:presence.update", userId: "bot-1", online: false })
     })
 
     it("broadcasts online: false for every bound bot on a machine-offline transition", async () => {

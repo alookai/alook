@@ -598,40 +598,11 @@ export async function listFriends(db: Database, userId: string) {
   return [...asRequester, ...asAddressee, ...ownBotRows];
 }
 
-export async function getFriendUserIds(db: Database, userId: string): Promise<string[]> {
-  const [rows, selfBotRows] = await Promise.all([
-    db
-      .select({ requesterId: communityFriendship.requesterId, addresseeId: communityFriendship.addresseeId })
-      .from(communityFriendship)
-      .where(and(
-        eq(communityFriendship.status, "accepted"),
-        or(eq(communityFriendship.requesterId, userId), eq(communityFriendship.addresseeId, userId)),
-      )),
-    db
-      .select({ id: user.id, ownerUserId: user.ownerUserId })
-      .from(user)
-      .where(and(eq(user.id, userId), eq(user.isBot, true), isNull(user.deletedAt)))
-      .union(
-        db
-          .select({ id: sql<string>`${user.id}`, ownerUserId: sql<string | null>`${user.ownerUserId}` })
-          .from(sql`${user} indexed by idx_user_ownerUserId_isBot`)
-          .where(and(eq(user.ownerUserId, userId), eq(user.isBot, true), isNull(user.deletedAt)))
-      ),
-  ]);
-  const friendIds = rows.map((r) => (r.requesterId === userId ? r.addresseeId : r.requesterId));
-  const selfBotIds = selfBotRows
-    .map((r) => (r.id === userId ? r.ownerUserId : r.id))
-    .filter((id): id is string => !!id);
-
-  const otherSideIds = selfBotIds.filter((id) => id !== userId);
-  if (otherSideIds.length === 0) return [...new Set([...friendIds, ...selfBotIds])];
-  const liveOthers = await db
-    .select({ id: user.id })
-    .from(user)
-    .where(and(inArray(user.id, jsonTextSet(db, [...new Set(otherSideIds)])), isNull(user.deletedAt)));
-  const liveOtherSet = new Set(liveOthers.map((r) => r.id));
-  return [...new Set([...friendIds, ...selfBotIds.filter((id) => liveOtherSet.has(id))])];
-}
+export {
+  getFriendUserIds,
+  getFriendUserIdsForUsers,
+  listDirectPresencePeersForUsers,
+} from "./presence-peers";
 
 export async function areFriends(
   db: Database,

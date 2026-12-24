@@ -15,7 +15,6 @@
     "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:delete:2": 1,
     "src/shared/src/db/queries/community/dm.ts:createOrGetDM:select:1": 4,
     "src/shared/src/db/queries/community/dm.ts:dmChannelQuery:select:1": 2,
-    "src/shared/src/db/queries/community/dm.ts:listDmPeerUserIds:selectDistinct:1": 1,
     "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:delete:1": 2,
     "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:selectDistinct:1": 1,
     "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:selectDistinct:2": 1,

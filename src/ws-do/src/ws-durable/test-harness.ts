@@ -406,6 +406,14 @@ vi.mock("@alook/shared/db", async () => {
         getCoMemberUserIds: (...a: [unknown, string]) => mockGetCoMemberUserIds(...a),
         listServerIdsForUser: (...a: [unknown, string]) => mockListServerIdsForUser(...a),
         listVisibleServerIdsForBot: (...a: [unknown, string]) => mockListVisibleServerIdsForBot(...a),
+        listVisibleServerIdsForBots: async (db: unknown, botIds: readonly string[]) => {
+          const out = new Map<string, string[]>()
+          for (const botId of [...new Set(botIds.filter(Boolean))]) {
+            const servers = await mockListVisibleServerIdsForBot(db, botId)
+            if (servers.length > 0) out.set(botId, servers)
+          }
+          return out
+        },
         listServerIdsForUsers: async (db: unknown, userIds: readonly string[]) => {
           const out = new Map<string, string[]>()
           for (const uid of userIds) out.set(uid, await mockListServerIdsForUser(db, uid))
@@ -416,6 +424,33 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityFriendship: {
         getFriendUserIds: (...a: [unknown, string]) => mockGetFriendUserIds(...a),
+        getFriendUserIdsForUsers: async (db: unknown, userIds: readonly string[]) => {
+          const out = new Map<string, string[]>()
+          for (const uid of [...new Set(userIds.filter(Boolean))]) {
+            const friends = await mockGetFriendUserIds(db, uid)
+            if (friends.length > 0) out.set(uid, friends)
+          }
+          return out
+        },
+        listDirectPresencePeersForUsers: async (db: unknown, userIds: readonly string[]) => {
+          const out = new Map<string, {
+            friendIds: string[]
+            dmPeerIds: string[]
+            groupDmPeerIds: string[]
+            allPeerIds: string[]
+          }>()
+          for (const uid of [...new Set(userIds.filter(Boolean))]) {
+            const [friendIds, dmPeerIds, groupDmPeerIds] = await Promise.all([
+              mockGetFriendUserIds(db, uid),
+              mockListDmPeerUserIds(db, uid),
+              mockListGroupDmPeerUserIds(db, uid),
+            ])
+            const allPeerIds = [...new Set([...friendIds, ...dmPeerIds, ...groupDmPeerIds])]
+              .filter((id) => id && id !== uid)
+            out.set(uid, { friendIds, dmPeerIds, groupDmPeerIds, allPeerIds })
+          }
+          return out
+        },
         isBlocked: (...a: any[]) => mockIsBlocked(...a),
         areFriends: (...a: any[]) => mockAreFriends(...a),
         checkFriendshipRelationsBatch: async (db: unknown, actorId: string, targetIds: readonly string[]) => {

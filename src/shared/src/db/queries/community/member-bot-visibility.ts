@@ -32,14 +32,20 @@ export async function setHideMyBots(
   return { hideMyBots: input.hide };
 }
 
-export async function listVisibleServerIdsForBot(
+export async function listVisibleServerIdsForBots(
   db: Database,
-  botId: string,
-): Promise<string[]> {
+  botIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const uniqueBotIds = [...new Set(botIds.filter((id) => id.length > 0))];
+  const byBot = new Map<string, string[]>();
+  if (uniqueBotIds.length === 0) return byBot;
   const botMember = alias(communityServerMember, "vis_bot_member");
   const ownerMember = alias(communityServerMember, "vis_owner_member");
   const rows = await db
-    .select({ serverId: botMember.serverId })
+    .select({
+      botId: sql<string>`${user.id}`.as("bot_id"),
+      serverId: sql<string>`${botMember.serverId}`.as("server_id"),
+    })
     .from(user)
     .innerJoin(botMember, eq(botMember.userId, user.id))
     .innerJoin(
@@ -51,13 +57,27 @@ export async function listVisibleServerIdsForBot(
     )
     .where(
       and(
-        eq(user.id, botId),
-        eq(user.isBot, true),
+        uniqueBotIds.length === 1
+          ? eq(user.id, uniqueBotIds[0]!)
+          : inArray(user.id, jsonTextSet(db, uniqueBotIds)),
+        sql`+${user.isBot} = 1`,
         isNull(user.deletedAt),
         eq(ownerMember.hideMyBots, false),
       ),
     );
-  return rows.map((row) => row.serverId);
+  for (const row of rows) {
+    const list = byBot.get(row.botId);
+    if (list) list.push(row.serverId);
+    else byBot.set(row.botId, [row.serverId]);
+  }
+  return byBot;
+}
+
+export async function listVisibleServerIdsForBot(
+  db: Database,
+  botId: string,
+): Promise<string[]> {
+  return (await listVisibleServerIdsForBots(db, [botId])).get(botId) ?? [];
 }
 
 export async function getVisibleBotCoMemberUserIds(

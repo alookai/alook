@@ -156,8 +156,13 @@ async function withQuotaSqlite(
 }
 
 async function readStatusUpdates() {
-  const bodies = await readStubFetchBodies<{ type?: string }>("/community-broadcast")
-  return bodies.filter((b) => b.type === "community:status.update")
+  const singleBodies = await readStubFetchBodies<{ type?: string }>("/community-broadcast")
+  const batchBodies = await readStubFetchBodies<{ events?: Array<{ type?: string }> }>("/community-broadcast-batch")
+  const allEvents = [
+    ...singleBodies,
+    ...batchBodies.flatMap((batch) => batch.events ?? []),
+  ]
+  return allEvents.filter((b) => b.type === "community:status.update")
 }
 
 describe("WebSocketDurableObject", () => {

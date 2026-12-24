@@ -41,7 +41,7 @@ import {
 } from "./machine-lifecycle"
 import { clearPendingTunnels } from "./machine-control"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
-import { broadcastBotStatusUpdate } from "./ws-actor-egress"
+import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 import { notifyMachineQuotaUpdated } from "./machine-telemetry"
 
@@ -302,16 +302,16 @@ export async function handleReadyFrame(
     for (const { botUserId, statusEmoji, statusText } of activityChanges) {
       context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, reconcileNowMs)
     }
-    await Promise.allSettled(
-      activityChanges.map(({ botUserId, statusEmoji, statusText }) =>
-        broadcastBotStatusUpdate(
-          context,
+    if (activityChanges.length > 0) {
+      await broadcastBotStatusUpdates(
+        context,
+        activityChanges.map(({ botUserId, statusEmoji, statusText }) => ({
           botUserId,
-          { statusEmoji, statusText },
-          identity.userId,
-        ),
-      ),
-    )
+          status: { statusEmoji, statusText },
+          ownerUserId: identity.userId,
+        })),
+      ).catch(() => { })
+    }
 
     const summary = await summaryWithOverlay(context, machine)
 
