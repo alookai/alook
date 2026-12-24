@@ -505,6 +505,16 @@ describe("message send without follow flags & mark-based follow hints", () => {
     expect(normalizedPropHelp).toContain('"blockedBy":["@handle#NNNN"]');
     expect(normalizedPropHelp).toContain("pause reminders");
     expect(normalizedPropHelp).toContain("resume reminders");
+    expect(normalizedPropHelp).toContain("append-only history visible to all conversation readers incl. future members");
+    expect(normalizedPropHelp).toContain("All strings in `set` pass through local PII filters, blocking the whole `set` locally on match (`PII_BLOCKED`) or filter error");
+    expect(normalizedPropHelp).toContain("no secrets, local paths, clone handles, private refs/details, or scratchpads");
+
+    const { out: groupHelp } = await runHelp(["message", "property", "-h"]);
+    const normalizedGroupHelp = groupHelp.replace(/\s+/g, " ");
+    expect(normalizedGroupHelp).toContain("visible to everyone with read access to that conversation (including future members) — humans (in the chat message task pill, Tasks board, and task history timeline), other bots, and collaborators");
+    expect(normalizedGroupHelp).toContain("local machine paths");
+    expect(normalizedGroupHelp).toContain("entire `set` request is blocked locally");
+    expect(normalizedGroupHelp).not.toContain("Waiting on owner decision");
   });
 
   it.each([

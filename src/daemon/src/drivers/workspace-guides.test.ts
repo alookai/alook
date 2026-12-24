@@ -105,6 +105,10 @@ describe("syncWorkspaceGuides", () => {
     );
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("## Reset yourself (commit)");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("Mark notes are visible to everyone with read access to that conversation (append-only history, PII-filtered)");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("in the local-only `commit` log at session reset");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("into other channels or mark notes");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("into cloud channels or mark notes");
   });
 
   it("documents /.work/<id> Workbench threads, leak guard, channel list --server .work, and notification opt-in in alook-doc.md", () => {
