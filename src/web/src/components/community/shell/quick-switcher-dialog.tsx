@@ -12,8 +12,6 @@ export type { QuickSwitcherItem }
 export type QuickSwitcherDialogProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  onSelectThreads?: () => void
-  onSelectWorkThread?: (channelId: string) => void
 }
 
 const quickSwitcherContentLazy = createPreloadableLazy(
@@ -25,8 +23,6 @@ const LazyQuickSwitcherDialogContent = quickSwitcherContentLazy.Component
 function QuickSwitcherDialogLive({
   open: controlledOpen,
   onOpenChange,
-  onSelectThreads,
-  onSelectWorkThread,
 }: QuickSwitcherDialogProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const [openInNewTab, setOpenInNewTab] = useState(false)
@@ -100,8 +96,6 @@ function QuickSwitcherDialogLive({
       returnFocusRef={returnFocusRef}
       onOpenChange={applyOpenChange}
       onOpenChangeComplete={handleOpenChangeComplete}
-      onSelectThreads={onSelectThreads}
-      onSelectWorkThread={onSelectWorkThread}
       openInNewTab={openInNewTab}
     />
   )

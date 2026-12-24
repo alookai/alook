@@ -16,14 +16,12 @@ import {
   Bot,
   CalendarDays,
   Monitor,
-  Pointer,
   Search,
   Shield,
   Users,
   X,
 } from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
-import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
@@ -33,7 +31,6 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useDms } from "@/hooks/community/use-dms"
-import { useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
@@ -42,7 +39,6 @@ import {
   useDmProjection,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
-import type { MachinesResponse } from "@/lib/community/bots/machines"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { channelHref, dmHref, serverRootHref } from "@/lib/community/navigation/community-route"
 import {
@@ -50,22 +46,15 @@ import {
   recentCommunityRoutesKey,
   recordRecentCommunityRoute,
 } from "@/lib/community/navigation/last-community-route"
-import { setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
-import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
-import { communityKeys } from "@/lib/query-keys"
 import { cn } from "@/lib/utils"
 import {
-  buildWorkThreadQuickSwitcherItems,
   filterQuickSwitcherItems,
   footprintPathnameForItem,
   fuzzyMatchField,
-  hasKnownWorkProviderLogo,
   HOME_ITEMS,
   KIND_LABELS,
   parseQuickSwitcherQuery,
-  workRuntimeDisplayName,
-  workThreadStatusLabel,
   type QuickSwitcherItem,
 } from "./quick-switcher-model"
 import styles from "./quick-switcher-dialog.module.css"
@@ -115,16 +104,10 @@ function QuickSwitcherLeading({ item, active }: { item: QuickSwitcherItem; activ
   )
 
   let glyph = <EntityIcon kind="text" className={iconClass} />
-  if (item.kind === "work_thread") {
-    glyph = hasKnownWorkProviderLogo(item.workRuntime)
-      ? <ProviderLogo provider={item.workRuntime!} className="size-4 shrink-0" />
-      : <Pointer className={iconClass} aria-hidden="true" />
-  } else if (item.kind === "forum") {
+  if (item.kind === "forum") {
     glyph = <EntityIcon kind="forum" className={iconClass} />
   } else if (item.kind === "thread") {
     glyph = <EntityIcon kind="thread" className={iconClass} />
-  } else if (item.id === "home:threads") {
-    glyph = <Pointer className={iconClass} aria-hidden="true" />
   } else if (item.id === "home:friends") {
     glyph = <Users className={iconClass} aria-hidden="true" />
   } else if (item.id === "home:machines") {
@@ -145,38 +128,6 @@ function QuickSwitcherLeading({ item, active }: { item: QuickSwitcherItem; activ
 }
 
 function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
-  if (item.kind === "work_thread") {
-    const statusLabel = workThreadStatusLabel(item.workStatus)
-    const details = [
-      item.archived ? "Archived" : undefined,
-      item.subtitle,
-      item.gitBranch,
-    ].filter((part): part is string => Boolean(part))
-    const detailText = details.length > 0
-      ? details.join(" · ")
-      : item.workRuntime
-        ? workRuntimeDisplayName(item.workRuntime)
-        : "Work thread"
-
-    return (
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        {statusLabel && (
-          <span
-            data-slot="quick-switcher-work-status"
-            className={cn(
-              "shrink-0 font-medium",
-              item.workStatus === "waiting_input" ? "text-warning" : "text-(--status-online)",
-            )}
-          >
-            {statusLabel}
-          </span>
-        )}
-        {statusLabel && detailText && <span aria-hidden="true" className="shrink-0">·</span>}
-        {detailText && <span className="truncate">{detailText}</span>}
-      </span>
-    )
-  }
-
   if (item.kind === "channel" || item.kind === "forum" || item.kind === "thread") {
     const context = item.parentChannelName && item.subtitle
       ? `${item.subtitle} › ${item.parentChannelName}`
@@ -648,20 +599,15 @@ export function QuickSwitcherPalette({
   )
 }
 
-type QuickSwitcherWorkThreadsStatus = { data: WorkThreadsListData | undefined; loading: boolean; error: boolean; fetching: boolean; onRetry?: () => void }
-
 function ConnectedQuickSwitcherBody({
-  workThreads, onSelectThreads, onSelectWorkThread, openInNewTab = false, onClose,
+  openInNewTab = false,
+  onClose,
 }: {
-  workThreads: QuickSwitcherWorkThreadsStatus
-  onSelectThreads?: () => void
-  onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
   onClose: () => void
 }) {
   const router = useRouter()
   const desktopTabs = useOptionalDesktopTabActions()
-  const queryClient = useContext(QueryClientContext)
   const servers = useCanonicalServersById()
   const registry = useOptionalCommunityDbRegistry()
   const dmsQuery = useDms(true)
@@ -676,36 +622,19 @@ function ConnectedQuickSwitcherBody({
   const onRetrySources = useCallback(() => {
     if (directoryError) void refetchDirectory?.({ cancelRefetch: false })
     if (dmsError) void refetchDms({ cancelRefetch: false })
-    if (workThreads.error) workThreads.onRetry?.()
-  }, [directoryError, dmsError, refetchDirectory, refetchDms, workThreads])
+  }, [directoryError, dmsError, refetchDirectory, refetchDms])
   const asyncStatus = useMemo<QuickSwitcherAsyncStatus>(() => ({
-    loading: directoryLoading || dmsLoading || workThreads.loading,
-    error: directoryError || dmsError || workThreads.error,
-    retrying: Boolean(channelRefDirectory.isFetching || dmsQuery.isFetching || workThreads.fetching),
+    loading: directoryLoading || dmsLoading,
+    error: directoryError || dmsError,
+    retrying: Boolean(channelRefDirectory.isFetching || dmsQuery.isFetching),
     onRetry: onRetrySources,
-  }), [channelRefDirectory.isFetching, directoryError, directoryLoading, dmsError, dmsLoading, dmsQuery.isFetching, onRetrySources, workThreads.error, workThreads.fetching, workThreads.loading])
-  const workThreadsData = workThreads.data
+  }), [channelRefDirectory.isFetching, directoryError, directoryLoading, dmsError, dmsLoading, dmsQuery.isFetching, onRetrySources])
   const accountId = registry?.accountId ?? null
   const recentSnapshot = useSyncExternalStore(
     subscribeNavigationMemory,
     () => (accountId ? readNavigationMemory(recentCommunityRoutesKey(accountId)) : null),
     () => null,
   )
-
-  const cachedMachines = queryClient?.getQueryData<MachinesResponse>(communityKeys.machines())?.machines
-  const machineNameById = useMemo(() => {
-    if (!cachedMachines?.length) return undefined
-    return new Map(
-      cachedMachines.map((machine) => {
-        const displayName = machine.displayName?.trim()
-        const hostname = machine.hostname?.trim()
-        const label = displayName && hostname && displayName !== hostname
-          ? `${displayName} ${hostname}`
-          : (displayName || hostname || "")
-        return [machine.id, label] as const
-      }),
-    )
-  }, [cachedMachines])
 
   const navItems = useMemo<QuickSwitcherItem[]>(() => {
     const out: QuickSwitcherItem[] = []
@@ -815,7 +744,6 @@ function ConnectedQuickSwitcherBody({
       })
     }
 
-    out.push(...buildWorkThreadQuickSwitcherItems(workThreadsData, machineNameById))
     out.push(...HOME_ITEMS)
 
     const recentRoutes = accountId && recentSnapshot ? getRecentCommunityRoutes(accountId) : []
@@ -831,7 +759,7 @@ function ConnectedQuickSwitcherBody({
       })
     }
     return out
-  }, [accountId, directory, dms, machineNameById, recentSnapshot, registry, servers, workThreadsData])
+  }, [accountId, directory, dms, recentSnapshot, registry, servers])
 
   const handleSelect = useCallback((item: QuickSwitcherItem) => {
     const currentAccountId = registry?.accountId
@@ -840,25 +768,11 @@ function ConnectedQuickSwitcherBody({
       if (key) recordRecentCommunityRoute(currentAccountId, key)
     }
     if (openInNewTab && desktopTabs) {
-      if (item.kind === "work_thread" && item.workThreadChannelId) {
-        setLastWorkThreadId(item.workThreadChannelId)
-      }
       desktopTabs.openInTab(item.href, { activate: true })
       return
     }
-    if (item.id === "home:threads" && onSelectThreads) {
-      onSelectThreads()
-      return
-    }
-    if (item.kind === "work_thread" && item.workThreadChannelId) {
-      setLastWorkThreadId(item.workThreadChannelId)
-      if (onSelectWorkThread) {
-        onSelectWorkThread(item.workThreadChannelId)
-        return
-      }
-    }
     router.push(item.href)
-  }, [desktopTabs, onSelectThreads, onSelectWorkThread, openInNewTab, registry, router])
+  }, [desktopTabs, openInNewTab, registry, router])
 
   return (
     <QuickSwitcherPaletteBody
@@ -876,8 +790,6 @@ export function QuickSwitcherDialogContent({
   returnFocusRef,
   onOpenChange,
   onOpenChangeComplete,
-  onSelectThreads,
-  onSelectWorkThread,
   openInNewTab = false,
 }: {
   open: boolean
@@ -885,24 +797,12 @@ export function QuickSwitcherDialogContent({
   returnFocusRef: RefObject<HTMLElement | null>
   onOpenChange: (nextOpen: boolean) => void
   onOpenChangeComplete: (nextOpen: boolean) => void
-  onSelectThreads?: () => void
-  onSelectWorkThread?: (channelId: string) => void
   openInNewTab?: boolean
 }) {
   const existingQueryClient = useContext(QueryClientContext)
   const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))
-  const workThreadsQuery = useWorkThreads({ enabled: open })
-  const refetchWorkThreads = workThreadsQuery.refetch
-  const retryWorkThreads = useCallback(() => { void refetchWorkThreads?.({ cancelRefetch: false }) }, [refetchWorkThreads])
-  const workThreads = useMemo<QuickSwitcherWorkThreadsStatus>(() => ({
-    data: workThreadsQuery.data,
-    loading: open && Boolean(workThreadsQuery.isPending) && workThreadsQuery.data === undefined,
-    error: open && Boolean(workThreadsQuery.isError) && workThreadsQuery.data === undefined,
-    fetching: Boolean(workThreadsQuery.isFetching),
-    onRetry: retryWorkThreads,
-  }), [open, retryWorkThreads, workThreadsQuery.data, workThreadsQuery.isError, workThreadsQuery.isFetching, workThreadsQuery.isPending])
   const body = (
-    <ConnectedQuickSwitcherBody workThreads={workThreads} onSelectThreads={onSelectThreads} onSelectWorkThread={onSelectWorkThread} openInNewTab={openInNewTab} onClose={() => onOpenChange(false)} />
+    <ConnectedQuickSwitcherBody openInNewTab={openInNewTab} onClose={() => onOpenChange(false)} />
   )
   const wrappedBody = existingQueryClient ? body : <QueryClientProvider client={fallbackQueryClient!}>{body}</QueryClientProvider>
 

@@ -1,9 +1,4 @@
-import type { WorkThreadStatus } from "@alook/shared"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
-import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
-import { hasKnownProviderLogo } from "@/lib/community/bots/model-logo-provider"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
-import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { canonicalCommunityLeafPathname } from "@/lib/community/navigation/last-community-route"
 
 export type QuickSwitcherItemKind =
@@ -12,7 +7,6 @@ export type QuickSwitcherItemKind =
   | "channel"
   | "forum"
   | "thread"
-  | "work_thread"
   | "dm"
   | "group_dm"
 
@@ -32,11 +26,6 @@ export type QuickSwitcherItem = {
   memberPreviews?: readonly GroupDmMemberPreview[]
   discriminator?: string
   memberCount?: number
-  workThreadChannelId?: string
-  workRuntime?: string
-  workStatus?: WorkThreadStatus
-  gitBranch?: string
-  archived?: boolean
   recentAt?: number
   visitedRank?: number
 }
@@ -53,7 +42,6 @@ export const KIND_LABELS: Record<QuickSwitcherItemKind, string> = {
   channel: "Channel",
   forum: "Forum",
   thread: "Thread",
-  work_thread: "Work",
   dm: "DM",
   group_dm: "Group",
   server: "Server",
@@ -65,7 +53,6 @@ const FALLBACK_KIND_PRIORITY: Record<QuickSwitcherItemKind, number> = {
   forum: 1,
   dm: 2,
   group_dm: 2,
-  work_thread: 3,
   thread: 3,
   server: 4,
   home: 5,
@@ -74,83 +61,6 @@ const FALLBACK_KIND_PRIORITY: Record<QuickSwitcherItemKind, number> = {
 const DEFAULT_FOOTPRINT_LIMIT = 10
 const DEFAULT_EMPTY_LIMIT = 12
 const MAX_SEARCH_RESULTS = 24
-
-export function hasKnownWorkProviderLogo(runtime: string | undefined): boolean {
-  return hasKnownProviderLogo(runtime)
-}
-
-function extractCwdLeaf(cwd: string | null | undefined): string | undefined {
-  if (!cwd) return undefined
-  const trimmed = cwd.trim()
-  if (!trimmed) return undefined
-  const withoutTrailing = trimmed.replace(/[\\/]+$/, "")
-  if (!withoutTrailing) return trimmed
-  const parts = withoutTrailing.split(/[\\/]/).filter(Boolean)
-  return parts[parts.length - 1]
-}
-
-export function workRuntimeDisplayName(runtime: string): string {
-  return compactRuntimeLabel(runtime)
-}
-
-export function workThreadStatusLabel(status: WorkThreadStatus | undefined): string | undefined {
-  if (status === "waiting_input") return "Needs input"
-  if (status === "running") return "Running"
-  return undefined
-}
-
-export function buildWorkThreadQuickSwitcherItems(
-  data: WorkThreadsListData | undefined,
-  machineNameById?: ReadonlyMap<string, string>,
-): QuickSwitcherItem[] {
-  if (!data?.threads.length) return []
-  const projectById = new Map(data.projects.map((project) => [project.id, project]))
-  const items: QuickSwitcherItem[] = []
-
-  for (const thread of data.threads) {
-    const project = thread.projectId ? projectById.get(thread.projectId) : undefined
-    const projectName = project?.name?.trim() || undefined
-    const cwdLeaf = extractCwdLeaf(thread.cwd ?? project?.cwd)
-    const scopeLabel = projectName ?? cwdLeaf
-    const gitBranch = thread.gitBranch?.trim() || undefined
-    const runtimeDisplay = workRuntimeDisplayName(thread.runtime)
-    const machineName = thread.machineId ? machineNameById?.get(thread.machineId)?.trim() || undefined : undefined
-    const statusLabel = workThreadStatusLabel(thread.status)
-    const archived = Boolean(thread.archivedAt)
-    const recentRaw = thread.lastMessageAt ?? thread.updatedAt ?? thread.createdAt
-    const recentAt = recentRaw ? Date.parse(recentRaw) : 0
-
-    const keywordParts = [
-      projectName && projectName !== scopeLabel ? projectName : undefined,
-      cwdLeaf && cwdLeaf !== scopeLabel ? cwdLeaf : undefined,
-      gitBranch,
-      runtimeDisplay,
-      thread.runtime && thread.runtime.toLowerCase() !== runtimeDisplay.toLowerCase() ? thread.runtime : undefined,
-      machineName,
-      statusLabel,
-      thread.status === "waiting_input" ? "waiting input" : undefined,
-      archived ? "archived" : undefined,
-      "work thread",
-    ].filter((part): part is string => Boolean(part))
-
-    items.push({
-      id: `wt:${thread.channelId}`,
-      kind: "work_thread",
-      label: thread.title.trim() || "New thread",
-      subtitle: scopeLabel,
-      href: workThreadHref(thread.channelId),
-      keywords: keywordParts.join(" "),
-      workThreadChannelId: thread.channelId,
-      workRuntime: thread.runtime,
-      workStatus: thread.status,
-      gitBranch,
-      archived: archived || undefined,
-      recentAt: Number.isFinite(recentAt) ? recentAt : 0,
-    })
-  }
-
-  return items
-}
 
 export function footprintPathnameForItem(item: Pick<QuickSwitcherItem, "id" | "href">): string | null {
   if (item.id === "home:friends") return "/c/me/friends"
@@ -256,13 +166,12 @@ export function fuzzyMatchField(text: string, token: string): FuzzyMatchResult |
 }
 
 function isChannelLikeKind(kind: QuickSwitcherItemKind): boolean {
-  return kind === "channel" || kind === "forum" || kind === "thread" || kind === "work_thread"
+  return kind === "channel" || kind === "forum" || kind === "thread"
 }
 
 function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery): number {
   const { raw, normalized, tokens, sigil } = parsed
   if (tokens.length === 0) {
-    if (item.archived) return -1
     if (sigil === "channel") {
       return isChannelLikeKind(item.kind) ? 50 : -1
     }
@@ -285,7 +194,6 @@ function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery): number {
     { text: item.label, weight: 1.0 },
     ...(item.subtitle ? [{ text: item.subtitle, weight: 0.65 }] : []),
     ...(item.parentChannelName ? [{ text: item.parentChannelName, weight: 0.6 }] : []),
-    ...(item.gitBranch ? [{ text: item.gitBranch, weight: 0.6 }] : []),
     ...(keywords ? [{ text: keywords, weight: 0.55 }] : []),
   ]
 
@@ -321,10 +229,6 @@ function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery): number {
     else score -= 35
   }
 
-  if (item.archived && score >= 0) {
-    score = Math.max(0, score - 24)
-  }
-
   return score
 }
 
@@ -337,7 +241,6 @@ export function filterQuickSwitcherItems(
     const visited: QuickSwitcherItem[] = []
     const unvisited: QuickSwitcherItem[] = []
     for (const item of items) {
-      if (item.archived) continue
       if (item.visitedRank !== undefined) visited.push(item)
       else unvisited.push(item)
     }
@@ -362,8 +265,7 @@ export function filterQuickSwitcherItems(
 
   scored.sort(
     (a, b) =>
-      Number(Boolean(a.item.archived)) - Number(Boolean(b.item.archived))
-      || b.score - a.score
+      b.score - a.score
       || (a.item.visitedRank ?? Number.POSITIVE_INFINITY) - (b.item.visitedRank ?? Number.POSITIVE_INFINITY)
       || (b.item.recentAt ?? 0) - (a.item.recentAt ?? 0)
       || a.item.label.localeCompare(b.item.label),

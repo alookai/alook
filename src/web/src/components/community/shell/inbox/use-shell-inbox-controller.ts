@@ -5,18 +5,15 @@ import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
-  commitConfirmedAttentionScopeRead,
   completeCommunityPublication,
 } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useMemo, useRef, type ComponentProps } from "react"
-import { toast } from "sonner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { captureWorkbenchFirstHumanMessage } from "@/hooks/community/use-work-threads"
-import { channelHref, dmHref, resolveCommunityModulePlan, workThreadHref } from "@/lib/community/navigation/community-route"
-import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, InboxWorkThreadRespondPayload, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
+import { channelHref, dmHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
+import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import type { DM } from "@/lib/community/models/people"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
 import { useDms } from "@/hooks/community/use-dms"
@@ -24,9 +21,6 @@ import { useFriends } from "@/hooks/community/use-friends"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
-import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
-import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
-import { communityKeys } from "@/lib/query-keys"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import { useInboxWarmup } from "@/hooks/community/use-inbox-warmup"
 import { preloadInboxPopover } from "./community-inbox-popover-lazy"
@@ -70,7 +64,6 @@ import type { FileAttachment, ImagePreview } from "@/lib/community/models/messag
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
 
-const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
 const NOOP = () => {}
 
 type Options = {
@@ -97,9 +90,7 @@ function inboxNavTarget(href: string): { matchId: string; seq: string } | null {
     ? plan.main.leafId
     : plan.main.kind === "dm"
       ? plan.main.dmId
-      : plan.main.kind === "work-thread"
-        ? plan.main.channelId
-        : null
+      : null
   if (!matchId) return null
   const q = href.indexOf("?")
   const seq = q === -1 ? "" : (new URLSearchParams(href.slice(q + 1).split("#", 1)[0]).get("seq") ?? "")
@@ -193,7 +184,6 @@ export function useShellInboxController({
   const attention = useInboxAttention()
   const unreadFeed = attention.servers
   const unreadDms = attention.dms
-  const unreadWorkThreads = attention.workThreads ?? EMPTY_WORK_THREADS
   const hasMarkableUnreads = attention.hasMarkableUnread ?? attention.hasUnread
   const mentions = attention.mentions
   const todos = attention.todos
@@ -555,82 +545,6 @@ export function useShellInboxController({
     )
   }, [pushProjected, queryClient])
 
-  const openWorkThread = useCallback((workThread: UnreadWorkThread) => {
-    pushDirectJump(workThreadHref(workThread.channelId), {
-      channelId: workThread.channelId,
-      scopeKind: "dm",
-      expectedSurfaceKind: "work_thread",
-    })
-  }, [pushDirectJump])
-
-  const sendWorkThreadReply = useCallback(async (channelId: string, content: string, nonce: string) => {
-    const [{ sendWorkTurnLocalFirst }, { patchWorkThreadCacheSafe }] = await Promise.all([
-      import("@/hooks/community/use-work-local-win"),
-      import("@/lib/community/ws/work-events"),
-    ])
-    const result = await sendWorkTurnLocalFirst(
-      queryClient,
-      {
-        channelId,
-        content,
-        clientNonce: nonce,
-      },
-      viewerId,
-    )
-    if (result.thread && !result.localDispatched) {
-      patchWorkThreadCacheSafe(queryClient, result.thread, { source: "server" })
-    }
-    toast("Reply sent")
-    captureWorkbenchFirstHumanMessage(queryClient, viewerId)
-    const registry = getCommunityDbRegistry(queryClient)
-    const scope = registry?.collections.attentionScopes.get(channelId)
-    if (registry && scope && !scope.needsInput && scope.lastUnreadSeq > 0) {
-      void commitConfirmedAttentionScopeRead(registry, channelId, scope.lastUnreadSeq)
-    }
-    scheduleAccountAttentionReconcile(queryClient)
-    return result
-  }, [queryClient, viewerId])
-
-  const respondWorkThreadInput = useCallback(async (channelId: string, payload: InboxWorkThreadRespondPayload) => {
-    const [{ respondWorkInputLocalFirst }, { markWorkPendingInputResponded, patchWorkLiveTurnMeta }] = await Promise.all([
-      import("@/hooks/community/use-work-local-win"),
-      import("@/stores/community/work-stream"),
-    ])
-    const result = await respondWorkInputLocalFirst(
-      queryClient,
-      {
-        channelId,
-        ...payload,
-      },
-      viewerId,
-    )
-    toast("Response sent")
-    captureWorkbenchFirstHumanMessage(queryClient, viewerId)
-    markWorkPendingInputResponded(channelId, payload.requestId)
-    patchWorkLiveTurnMeta(channelId, payload.turnId, { pendingInput: null, sessionPhase: "running" })
-    queryClient.removeQueries({
-      queryKey: [...communityKeys.workThreads(), "inbox-live", channelId],
-    })
-    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
-      if (!prev) return prev
-      let changed = false
-      const threads = prev.threads.map((thread) => {
-        if (thread.channelId !== channelId) return thread
-        if (thread.pendingInput == null && thread.status !== "waiting_input") return thread
-        changed = true
-        return {
-          ...thread,
-          pendingInput: null,
-          ...(thread.status === "waiting_input" ? { status: "running" as const } : {}),
-          sessionPhase: "running" as const,
-        }
-      })
-      return changed ? { ...prev, threads } : prev
-    })
-    scheduleAccountAttentionReconcile(queryClient)
-    return result
-  }, [queryClient, viewerId])
-
   const openTodo = useCallback((todo: InboxTodo) => {
     const seq = todo.m.seq
     const seqQuery = seq != null ? `?seq=${seq}` : ""
@@ -768,7 +682,6 @@ export function useShellInboxController({
     friendRequests: friendRequestActions.items,
     unreads: unreadFeed,
     unreadDms,
-    unreadWorkThreads,
     mentions,
     todos,
     todosTruncated: attention.todosTruncated,
@@ -795,13 +708,10 @@ export function useShellInboxController({
     onOpenDm: openDm,
     onOpenPinnedDm: openPinnedDm,
     onUnpinDm,
-    onOpenWorkThread: openWorkThread,
     onOpenTodo: openTodo,
     onSubmitTodo: submitTodo,
     onReplyTodo: replyTodo,
     onDismissTodo: dismissTodo,
-    onSendWorkTurn: sendWorkThreadReply,
-    onRespondWorkInput: respondWorkThreadInput,
     onOpenMarked: openMarked,
     onOpenReplyTarget: openReplyTarget,
     onOpenFriendRequests: openFriendRequests,
@@ -874,18 +784,14 @@ export function useShellInboxController({
     pinnedDms,
     pinnedError,
     pinnedLoading,
-    openWorkThread,
     replyChannel,
     replyTodo,
-    respondWorkThreadInput,
-    sendWorkThreadReply,
     setScrollOffset,
     submitTodo,
     submitUnreadDecisionCard,
     todos,
     unreadDms,
     unreadFeed,
-    unreadWorkThreads,
     viewerId,
   ])
   const unreadCount = attention.exactAttentionCount
@@ -899,12 +805,12 @@ export function useShellInboxController({
   }, [cancelDeferredJump, inboxOnOpenChange, setActiveTab])
 
   const warmupTargets = useMemo(
-    () => selectInboxWarmupTargets({ workThreads: unreadWorkThreads, todos, dms: unreadDms, servers: unreadFeed }),
-    [todos, unreadDms, unreadFeed, unreadWorkThreads],
+    () => selectInboxWarmupTargets({ todos, dms: unreadDms, servers: unreadFeed }),
+    [todos, unreadDms, unreadFeed],
   )
   const onPrefetch = useInboxWarmup(queryClient, warmupTargets, preloadInboxPopover)
 
-  const todoCount = todos.length + (attention.needsInputWorkThreadCount ?? 0)
+  const todoCount = todos.length
   return useMemo(() => ({
     popoverProps,
     unreadCount,

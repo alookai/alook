@@ -729,7 +729,7 @@ function extractPersistedWorkTurn(
   return embed ? { turnId: embed.turnId, status, runtime, error } : undefined
 }
 
-export function ensureWorkLifecycleHooksRegistered(): void {
+function ensureWorkLifecycleHooksRegistered(): void {
   registerWorkLifecycleHooks("work-events", {
     onResetAccount: (queryClient) => {
       clearWorkUndoAction()

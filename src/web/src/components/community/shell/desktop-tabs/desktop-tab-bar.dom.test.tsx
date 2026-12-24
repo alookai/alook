@@ -12,7 +12,6 @@ import type { DesktopTabViewItem } from "./desktop-tab-item"
 const host = vi.hoisted(() => ({ chrome: vi.fn(), tabs: vi.fn() }))
 vi.mock("@/hooks/use-desktop-window-chrome", () => ({ useDesktopWindowChrome: host.chrome }))
 vi.mock("@/hooks/community/use-desktop-tabs", () => ({ useDesktopTabs: host.tabs }))
-vi.mock("@/hooks/community/use-work-threads", () => ({ useWorkThreads: () => ({}) }))
 vi.mock("@/lib/community-db/projections", () => ({
   useCanonicalChannelsById: () => new Map(), useCanonicalServersById: () => new Map(),
   useDmProjection: () => [], useAttentionScopes: () => [],
