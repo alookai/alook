@@ -60,7 +60,10 @@ export class UnknownRuntimeError extends Error {
 
 export interface AgentRouterOpts {
   manager: AgentProcessManager;
-  channel: HostControlChannel & { modelSeenGeneration?: (agentId: string) => number };
+  channel: HostControlChannel & {
+    modelSeenGeneration?: (agentId: string) => number;
+    releaseInFlight?: (agentId: string, launchId?: string, retryable?: boolean) => void;
+  };
 
   runtimeReport: HostReadyRuntime[];
   machineService?: LocalMachineService;
@@ -427,6 +430,7 @@ export class AgentRouter {
                 launchId: cmd.launchId,
                 status: "ok",
               });
+              this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
               this.log.info("agent:wake routed to bound clone", {
                 agentId: cmd.agentId,
                 channelId: cmd.unreadNotice.channelId ?? null,

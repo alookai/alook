@@ -957,4 +957,166 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     expect(recoveredOrFallback.handle).not.toBe(customOverride.handle);
     expect(overrideRt.resolveCloneByOwnerDmChannelId("bot_1", "ch_override_fb")?.handle).toBe(recoveredOrFallback.handle);
   });
+
+  it("cold-start sidechat wake entering WakeCoordinator releases inFlightLaunchId so main-bot wakes never deadlock", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-sidechat-cold-"));
+    const mainWorkdir = path.join(tmpDir, "main-bot");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9" });
+    const machineReader = {
+      listRuntimes: async () => [{ id: "codex-cli", status: "healthy" as const }],
+      discoverModels: async () => ({ runtimeId: "codex-cli", models: [] }),
+    };
+    const runtime = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones-state"),
+      broker,
+      machineService: machineReader,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        backendId: "codex-cli",
+        runnerKey: "rk_cold",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => createFakeCloneSession().session,
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => {
+      await runtime.closeAll();
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    let botEnrolled = false;
+    let resolveEnroll: (() => void) | null = null;
+    const getBot = () => (botEnrolled
+      ? { name: "Maia", discriminator: "6751", ownerName: "gus", ownerDiscriminator: "1813" }
+      : undefined);
+
+    const channel = new WsControlChannel({
+      url: "ws://127.0.0.1:9",
+      webSocketFactory: () => {
+        const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+        const sock = {
+          on: (ev: string, fn: (...args: unknown[]) => void) => {
+            const list = listeners.get(ev) ?? [];
+            list.push(fn);
+            listeners.set(ev, list);
+          },
+          send: () => {},
+          close: () => {},
+          ping: () => {},
+        };
+        queueMicrotask(() => {
+          for (const fn of listeners.get("open") ?? []) fn();
+        });
+        return sock as never;
+      },
+      shouldBypassWakeCoordinator: (cmd) => {
+        const bot = getBot();
+        const ownerHandle = bot ? `${bot.ownerName}#${bot.ownerDiscriminator}` : null;
+        return Boolean(
+          isOwnerDmSidechatRef(cmd.unreadNotice.channel, ownerHandle)
+          || (cmd.unreadNotice.channelId && runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
+        );
+      },
+    });
+    channel.connect();
+    await vi.waitFor(() => expect(channel.status).toBe("open"));
+
+    const mainManagerDeliver = vi.fn(() => true);
+    const router = createDaemonRouter({
+      opts: {
+        runtimeReport: [{ id: "codex-cli", status: "healthy" }],
+        hostname: "test-host",
+        daemonVersion: "0.1.0",
+        deviceFingerprint: "fp",
+      },
+      manager: {
+        register: vi.fn(),
+        deliver: mainManagerDeliver,
+        snapshot: () => ({ agents: {} }),
+        liveSessionReports: () => [],
+        liveAgentActivities: () => [],
+      } as never,
+      channel,
+      machineService: undefined as never,
+      botSync: {
+        ensureBotEnrolled: async () => {
+          if (botEnrolled) return;
+          await new Promise<void>((r) => { resolveEnroll = r; });
+          botEnrolled = true;
+        },
+        getBot,
+      } as never,
+      telemetry: {
+        dailyTokenUsage: { timeZone: "UTC" },
+        providerQuotaSnapshots: () => [],
+        activeAgentIds: () => [],
+        resyncActivities: () => [],
+      } as never,
+      localClones: runtime,
+      e2eePubKey: "pk",
+      hostFingerprint: "hfp",
+      appendRecentContext: async (prompt) => prompt,
+      log: { child: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }) } as never,
+    });
+    await router.start();
+
+    // 1. Cold-start sidechat wake arrives before botSync is warmed -> bypass returns false -> enters WakeCoordinator
+    const coldSidechatPromise = channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_cold_sidechat",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#88",
+        channelId: "ch_sidechat_88",
+        latestSeq: 1,
+      },
+    });
+    await vi.waitFor(() => expect(resolveEnroll).not.toBeNull());
+
+    // 2. While cold-start sidechat wake is awaiting ensureBotEnrolled, a normal main-bot wake arrives
+    const concurrentMainPromise = channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_main_concurrent",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/demo#1234/general",
+        channelId: "ch_general_1",
+        latestSeq: 5,
+      },
+    });
+    resolveEnroll!();
+    await Promise.all([coldSidechatPromise, concurrentMainPromise]);
+
+    // releaseInFlight must flush the concurrent main-bot wake (never deadlock inFlightLaunchId)
+    await vi.waitFor(() => expect(mainManagerDeliver).toHaveBeenCalledTimes(1));
+
+    // 3. Subsequent main-bot wake after previous turn finishes also delivers cleanly
+    channel.releaseInFlight("bot_1");
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_main_subsequent",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/demo#1234/general",
+        channelId: "ch_general_1",
+        latestSeq: 6,
+      },
+    });
+    await vi.waitFor(() => expect(mainManagerDeliver).toHaveBeenCalledTimes(2));
+  });
 });
