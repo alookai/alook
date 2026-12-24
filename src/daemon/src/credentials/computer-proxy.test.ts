@@ -100,7 +100,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("enforces read-vs-write capabilities on single and batch payloads, allows local clones and work threads, and sanitizes internal error codes", async () => {
+  it("enforces read-vs-write capabilities on single and batch payloads, allows local clones, and sanitizes internal error codes", async () => {
     const upstream = await startDummyUpstream();
     const voucherRoot = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherRoot, { recursive: true, force: true }));
@@ -108,7 +108,6 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["read"], "crk_test_key");
     const rwReg = broker.mint("bot-rw", "launch-rw", ["read", "send"], "crk_test_key");
     const cloneReg = broker.mintClone("bot-1", "Bot#0001#1111", "crk_test_key");
-    const workReg = broker.mintWorkThread("wt-1", "cmk_test_key");
 
     const providerCalls: string[] = [];
     const proxy: RunningProxy = await startCredentialProxy(broker, {
@@ -238,12 +237,6 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const enoentRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "FsBoom" } });
     expect(enoentRes.status).toBe(500);
     expect(await enoentRes.json()).toEqual({ error: "no such file", code: "accessibility_error" });
-
-    // Work threads are allowed on computer ops (both read and mutation) with isolated actorKey.
-    const workRes = await postComputer(proxy.url, workReg.voucher, { op: "status" });
-    expect(workRes.status).toBe(200);
-    const workHostRes = await postComputer(proxy.url, workReg.voucher, { op: "hostInfo" });
-    expect(workHostRes.status).toBe(200);
   });
 
   it("disposes cleanly when proxy closes without ever initializing ComputerDriver", async () => {

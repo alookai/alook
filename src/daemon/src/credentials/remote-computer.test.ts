@@ -238,7 +238,6 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
     const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
     const clone = broker.mintClone("bot_1", "Elwira#8700#1234", "crk_bot1");
-    const work = broker.mintWorkThread("wt_42", "cmk_machine_a");
 
     let driverAFactoryCalls = 0;
     const proxy = await startCredentialProxy(broker, {
@@ -291,11 +290,6 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     );
     expect(cloneRes.status).toBe(200);
     expect(((await cloneRes.json()) as { success: { stdout: string } }).success.stdout.trim()).toBe("clone-ok");
-
-    // 3. Workbench thread can execute remote ops via /work-tunnel
-    const workRes = await post(work.voucher, { op: "hostInfo" }, "cm_B");
-    expect(workRes.status).toBe(200);
-    expect(seenTunnelPaths).toContain("/api/community/machines/cm_B/work-tunnel");
 
     // 4. Read-only main bot voucher blocked 403 on shell/writeFile locally and remotely
     expect((await post(roBot.voucher, { op: "shell", params: { command: "echo hi" } }, "cm_B")).status).toBe(403);
@@ -388,20 +382,6 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     };
     expect(partialShotJson.details.steps[0]?.result?.screenshot?.path).toBeUndefined();
     expect(partialShotJson.details.steps[0]?.result?.screenshot?.dataBase64).toBeUndefined();
-
-    // Multiple Workbench threads share a single bounded TOFU pin namespace ("work_threads")
-    const work2 = broker.mintWorkThread("wt_99", "cmk_machine_a");
-    expect((await post(work2.voucher, { op: "hostInfo" }, "cm_B")).status).toBe(200);
-    const persistedPinsA = JSON.parse(fs.readFileSync(path.join(dirA, "pins.json"), "utf8")) as {
-      pins: Record<string, Record<string, unknown>>;
-    };
-    expect(persistedPinsA.pins.work_threads?.cm_B).toBeDefined();
-    expect(Object.keys(persistedPinsA.pins).some((k) => k.startsWith("work:"))).toBe(false);
-    const persistedPinsB = JSON.parse(fs.readFileSync(path.join(dirB, "pins.json"), "utf8")) as {
-      pins: Record<string, Record<string, unknown>>;
-    };
-    expect(persistedPinsB.pins.work_threads?.cm_A).toBeDefined();
-    expect(Object.keys(persistedPinsB.pins).some((k) => k.startsWith("work:"))).toBe(false);
 
     // 8. Same physical host rejected 400 SAME_HOST_FORBIDDEN
     const sameHostRes = await post(mainBot.voucher, { op: "hostInfo" }, "cm_SAME");
@@ -702,14 +682,6 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       capabilities: new Set(["read", "send"]),
       runnerKey: "crk_1",
     };
-    const wtReg = {
-      voucher: "v2",
-      agentId: "work:wt_1",
-      launchId: "l2",
-      capabilities: new Set(["read", "send"]),
-      runnerKey: "cmk_1",
-      workThread: { channelId: "wt_1" },
-    };
 
     const noKeyClient = createRemoteTunnelClient({
       broker,
@@ -749,9 +721,9 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 426 });
 
     postResp = async () => Response.json({ code: "E2EE_KEY_MISMATCH" }, { status: 409 });
-    expect(await client.sendTunnelRpc("cm_B", wtReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
       status: 409,
-      body: { error: expect.stringContaining("re-pair") },
+      body: { code: "E2EE_KEY_MISMATCH" },
     });
 
     postResp = async () => Response.json({ code: "E2EE_KEY_PIN_MISMATCH" }, { status: 403 });
@@ -932,7 +904,6 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: serverBaseUrl, voucherDir: path.join(dirA, "vouchers") });
     const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
     const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
-    const work = broker.mintWorkThread("wt_99", "cmk_machine_a");
 
     const localShotPathA = path.join(dirA, "local-screen.png");
     fs.writeFileSync(localShotPathA, bigShotBytes);
@@ -1002,7 +973,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const pushDirB = path.join(dirB, "uploads");
     fs.mkdirSync(pushDirB);
     const pushRes = await post(
-      work.voucher,
+      mainBot.voucher,
       { op: "writeFile", params: { path: pushDirB, fromPath: pushSourceA } },
       "cm_B",
     );

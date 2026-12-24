@@ -2741,7 +2741,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     }
   });
 
-  it("fires onOutboundMessageSent only on 2xx main-bot cloud/external/mail/work-reply sends and never on 409, 422 PII, 5xx, drafts, local clones, or work-thread vouchers", async () => {
+  it("fires onOutboundMessageSent only on 2xx main-bot cloud/external/mail/work-reply sends and never on 409, 422 PII, 5xx, drafts, or local clones", async () => {
     let cloudStatus = 200;
     const upstream = await startTestServer((req, res) => {
       if (req.url === "/api/community/users/me/inbox/pull") {
@@ -2762,7 +2762,6 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     registerCleanup(async () => fs.rmSync(dir, { recursive: true, force: true }));
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: dir });
     const mainReg = broker.mint("bot_1", "launch_1", ["read", "send"], REAL_KEY);
-    const wtReg = broker.mintWorkThread("bot_wt", "ch_wt", ["read", "send"], REAL_KEY);
 
     const hasPii = (text: string) => (text.includes("BLOCK_PII") ? [{ id: "pii_1", name: "secret" }] : []);
     const pii = {
@@ -2801,7 +2800,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const pullRes = await post(mainReg.voucher, "/api/community/users/me/inbox/pull", { max: 10 });
     expect(pullRes.status).toBe(200);
 
-    // Non-resetting cases: 500 upstream, 422 PII (cloud/external/mail), 409 alignment, 200 draft, 200 /.local/clones, 200 work-thread voucher.
+    // Non-resetting cases: 500 upstream, 422 PII (cloud/external/mail), 409 alignment, 200 draft, 200 /.local/clones.
     cloudStatus = 500;
     expect((await post(mainReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "sync" } })).status).toBe(500);
     cloudStatus = 200;
@@ -2812,7 +2811,6 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       [mainReg.voucher, "/api/community/channels/ch_aligned/messages", { channel: "/demo#1234/general", content: { text: "unaligned" } }, 409],
       [mainReg.voucher, "/__alook/local/mail/drafts", { to: ["user@example.test"], subject: "Draft", text: "draft" }, 200],
       [mainReg.voucher, "/__alook/local/clones/messages", { channel: "/.local/clones", text: "internal note" }, 200],
-      [wtReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "wt voucher" } }, 200],
     ];
     for (const [voucher, reqPath, body, status] of blockedOrIgnored) {
       expect((await post(voucher, reqPath, body)).status).toBe(status);

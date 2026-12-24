@@ -1,4 +1,3 @@
-import { WORK_THREAD_HEADER } from "@alook/shared/community-cli-contract";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
@@ -6,7 +5,6 @@ import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cac
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import type { PiiProxy } from "../pii/proxy.js";
-import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import {
   decodeAttachmentHeaderFilename,
@@ -106,9 +104,7 @@ export function fetchUpstreamAttachmentViaPool(
         path: joinPath(upstream.pathname, pathname),
         headers: {
           authorization: `Bearer ${reg.runnerKey}`,
-          ...(reg.workThread
-            ? { [WORK_THREAD_HEADER.toLowerCase()]: reg.workThread.channelId }
-            : { [broker.headerNames.agentId.toLowerCase()]: reg.agentId }),
+          [broker.headerNames.agentId.toLowerCase()]: reg.agentId,
           [broker.headerNames.client.toLowerCase()]: broker.clientLabel,
           [broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
           connection: "keep-alive",
@@ -251,7 +247,7 @@ export async function resolveAndScanReferencedAttachments(params: {
   } = params;
   if (attachmentIds.length === 0) return { ok: true, attachments: [] };
 
-  const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+  const piiSubjectId = reg.agentId;
   let piiActive = Boolean(piiProxy);
   if (piiProxy?.hasEnabledFilters) {
     try {

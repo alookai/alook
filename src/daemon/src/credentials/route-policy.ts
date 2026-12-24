@@ -948,14 +948,6 @@ export function resolveProxyAuditOperation(pathname: string, method?: string): s
   return matched.auditOperation;
 }
 
-export function isWorkThreadPageArchiveWrite(
-  specId: string | undefined,
-  method: string | undefined,
-): boolean {
-  return (specId === "pages.collection" && method === "POST")
-    || (specId === "pages.update" && method === "PUT");
-}
-
 export function resolveProxyRoute(pathname: string, method?: string, requestUrl = pathname) {
   const matched = matchProxyRoute(method ?? "GET", pathname, requestUrl);
   return {

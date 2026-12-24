@@ -488,11 +488,11 @@ async function handleRemoteBinaryTransfer(params: {
 
   let src: { path: string; bytes: Buffer; sha256: string };
   try {
-    src = await readBinaryFileForTransfer(stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, piiProxy ? { proxy: piiProxy, subjectId: reg.workThread ? WORK_THREADS_PII_ID : reg.agentId } : undefined);
+    src = await readBinaryFileForTransfer(stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, piiProxy ? { proxy: piiProxy, subjectId: reg.agentId } : undefined);
   } catch (err) {
     if (err instanceof PiiError) {
       logPiiFailure(err, {
-        botId: reg.workThread ? WORK_THREADS_PII_ID : reg.agentId,
+        botId: reg.agentId,
         route: "local.computer.file_push",
         log: params.log,
       });
@@ -587,7 +587,7 @@ export async function handleLocalComputerRoute(
     if (deps?.piiProxy) {
       const piiTexts = collectComputerPiiTexts(validated.steps.map((s) => s.params));
       if (piiTexts.length > 0) {
-        const subjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+        const subjectId = reg.agentId;
         try {
           await checkTextsForPii(deps.piiProxy, subjectId, piiTexts);
         } catch (err) {
@@ -690,9 +690,7 @@ export async function handleLocalComputerRoute(
 
   const actorKey = reg.clone
     ? `clone:${reg.clone.parentAgentId}:${reg.clone.cloneHandle}`
-    : reg.workThread
-      ? `work:${reg.workThread.channelId}`
-      : (reg.agentId || "default");
+    : (reg.agentId || "default");
   const result = await executeComputerPayload(parsed, { actorKey, allowMutations, controller, onOpTelemetry: deps?.onOpTelemetry });
   if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
 }

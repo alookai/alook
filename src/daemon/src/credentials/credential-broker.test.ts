@@ -65,7 +65,7 @@ describe("CredentialBroker private voucher directory hardening", () => {
     expect(dir).not.toBe(path.join(os.tmpdir(), "agent-vouchers"));
   });
 
-  it("rejects dot-segment traversal and empty identifiers in mint/mintClone/mintWorkThread", () => {
+  it("rejects dot-segment traversal and empty identifiers in mint/mintClone", () => {
     const root = makeRoot();
     const voucherDir = path.join(root, "vouchers");
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir });
@@ -74,7 +74,6 @@ describe("CredentialBroker private voucher directory hardening", () => {
       expect(() => broker.mint(bad, "launch_1", ["read"], "rk_1"), `agentId=${bad}`).toThrow(/invalid identifier segment/i);
       expect(() => broker.mint("bot_1", bad, ["read"], "rk_1"), `launchId=${bad}`).toThrow(/invalid identifier segment/i);
       expect(() => broker.mintClone("bot_1", bad, "rk_1"), `cloneHandle=${bad}`).toThrow(/invalid identifier segment/i);
-      expect(() => broker.mintWorkThread(bad, "cmk_1"), `channelId=${bad}`).toThrow(/invalid identifier segment/i);
     }
   });
 });
