@@ -455,7 +455,7 @@ export async function ingestBotWebhook(
       name: "webhook.ingest",
       ...(telemetry.ownerUserId ? { actorId: telemetry.ownerUserId } : {}),
       surface: telemetry.provider,
-      outcome: res.status >= 400 ? "error" : "ok",
+      outcome: res.status >= 400 && res.status !== 404 ? "error" : "ok",
       ...(res.status >= 400 ? { errorCode: `http_${res.status}` } : {}),
       durationMs: Date.now() - startedAt,
     })

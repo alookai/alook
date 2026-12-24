@@ -46,7 +46,8 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
     topOperationErrors: `SELECT blob2 AS op_name, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS failures, ${uniq} AS affected_actors, ${uniqReg} AS affected_registered_users FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND ${isFail} GROUP BY op_name, error_code, client_type, app_version ORDER BY failures DESC LIMIT ${lim} FORMAT JSON`,
     upgradeRecovery: `SELECT blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery' GROUP BY target, outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     desktopOnboarding: `SELECT blob7 AS stage, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' AND blob2 = 'desktop.onboarding' GROUP BY stage, target, outcome, error_code, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
-    featureAdoption: `SELECT blob8 AS feature, blob7 AS surface, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS uses, ${uniq} AS unique_actors FROM ${dataset} WHERE ${where} AND blob1 = 'feature' AND blob2 = 'feature.use' GROUP BY feature, surface, client_type, app_version ORDER BY uses DESC LIMIT ${lim} FORMAT JSON`,
+    lifecycleEvents: `SELECT blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' GROUP BY event_name, surface, target, outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    featureAdoption: `SELECT blob2 AS event_name, blob8 AS feature, blob7 AS surface, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS uses, ${uniq} AS unique_actors FROM ${dataset} WHERE ${where} AND blob1 = 'feature' GROUP BY event_name, feature, surface, client_type, app_version ORDER BY uses DESC LIMIT ${lim} FORMAT JSON`,
   };
   if (compare) queries.versionCompare = `SELECT blob6 AS app_version, blob1 AS kind, blob2 AS name, blob4 AS client_type, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, SUM(if(blob1 = 'operation' AND ${isFail}, _sample_interval, 0)) AS failures, SUM(if(blob1 = 'operation' AND blob9 = 'cancelled', _sample_interval, 0)) AS cancelled, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${timeWhere} AND blob6 IN ('${compare[0]}', '${compare[1]}') GROUP BY app_version, kind, name, client_type ORDER BY kind ASC, name ASC, app_version ASC LIMIT ${lim} FORMAT JSON`;
   return queries;
@@ -154,14 +155,35 @@ const formatTable = (rows) => !rows?.length ? "_No rows in window._" : [`| ${Obj
 
 export async function runWaeReport(opts, runner = queryWaeSql) {
   const q = buildWaeReportQueries(opts);
-  const [dauByClientVersion, dailyUserActivity, interactions, operations, topOperationErrors, upgradeRecovery, desktopOnboarding, featureAdoption, versionCompare] = await Promise.all([
+  const [dauByClientVersion, dailyUserActivity, interactions, operations, topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption, versionCompare] = await Promise.all([
     runner(q.dauByClientVersion), runner(q.dailyUserActivity), runner(q.interactions), runner(q.operations),
-    runner(q.topOperationErrors), runner(q.upgradeRecovery), runner(q.desktopOnboarding), runner(q.featureAdoption), q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
+    runner(q.topOperationErrors), runner(q.upgradeRecovery), runner(q.desktopOnboarding), runner(q.lifecycleEvents), runner(q.featureAdoption), q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
   ]);
   const maxSampleInterval = dauByClientVersion.reduce((m, r) => Math.max(m, Number(r.max_sample_interval) || 1), 1);
   const retentionSummary = computeRetentionFromDailyActivity(dailyUserActivity);
   const channelRetention = (opts.withD1 || opts.sqlitePath) ? joinD1AttributionRetention(dailyUserActivity, readD1Attribution(opts)) : null;
-  return { window: { dataset: opts.dataset, since: opts.since, until: opts.until, version: opts.version, compare: opts.compare }, maxSampleInterval, dauByClientVersion, retentionSummary, interactions, operations, topOperationErrors, upgradeRecovery, desktopOnboarding, featureAdoption, ...(versionCompare ? { versionCompare } : {}), ...(channelRetention ? { channelRetention } : {}) };
+  return { window: { dataset: opts.dataset, since: opts.since, until: opts.until, version: opts.version, compare: opts.compare }, maxSampleInterval, dauByClientVersion, retentionSummary, interactions, operations, topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption, ...(versionCompare ? { versionCompare } : {}), ...(channelRetention ? { channelRetention } : {}) };
+}
+
+export function formatWaeReportMarkdown(r) {
+  const sections = [
+    ["1. DAU by Client & Version", r.dauByClientVersion],
+    ["2. Cohort Retention (UTC+8)", r.retentionSummary.retention],
+    ...(r.channelRetention ? [["2b. Channel & Landing Page Retention (D1 Join)", r.channelRetention]] : []),
+    ["3. Key Page & CTA Interactions", r.interactions],
+    ["4. Operation Latency (p50/p95/p99) & Failure Rate", r.operations],
+    ["4b. Top Operation Error Codes", r.topOperationErrors],
+    ["5. Upgrade Self-Healing", r.upgradeRecovery],
+    ["5b. Desktop Onboarding Funnel", r.desktopOnboarding],
+    ["5c. All Lifecycle Events", r.lifecycleEvents],
+    ["6. Feature Adoption", r.featureAdoption],
+    ...(r.versionCompare ? [["7. Version Release Diff", r.versionCompare]] : []),
+  ];
+  return [
+    `# WAE Product & Ops Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})\n\nWAU: **${r.retentionSummary.wau}** | MAU: **${r.retentionSummary.mau}** (latest UTC+8 day: ${r.retentionSummary.latestDayUtc8 ?? "none"}${r.retentionSummary.truncated ? ", WARNING: daily activity hit 100k row cap" : ""})`,
+    ...sections.map(([title, rows]) => `## ${title}\n${formatTable(rows)}`),
+    `_Note: Counts and p50/p95/p99 are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); \`COUNT(DISTINCT actor_id)\` is a lower bound when \`max_sample_interval > 1\`._`,
+  ].join("\n\n");
 }
 
 async function main() {
@@ -169,15 +191,7 @@ async function main() {
   if (opts.sqlOnly) { console.log(JSON.stringify(buildWaeReportQueries(opts), null, 2)); return; }
   const r = await runWaeReport(opts);
   if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
-  console.log(`# WAE Product & Ops Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})\n\nWAU: **${r.retentionSummary.wau}** | MAU: **${r.retentionSummary.mau}** (latest UTC+8 day: ${r.retentionSummary.latestDayUtc8 ?? "none"}${r.retentionSummary.truncated ? ", WARNING: daily activity hit 100k row cap" : ""})\n`);
-  for (const [title, rows] of [
-    ["1. DAU by Client & Version", r.dauByClientVersion], ["2. Cohort Retention (UTC+8)", r.retentionSummary.retention],
-    ...(r.channelRetention ? [["2b. Channel & Landing Page Retention (D1 Join)", r.channelRetention]] : []),
-    ["3. Key Page & CTA Interactions", r.interactions], ["4. Operation Latency (p50/p95/p99) & Failure Rate", r.operations],
-    ["4b. Top Operation Error Codes", r.topOperationErrors], ["5. Upgrade Self-Healing", r.upgradeRecovery], ["5b. Desktop Onboarding Funnel", r.desktopOnboarding], ["6. Feature Adoption", r.featureAdoption],
-    ...(r.versionCompare ? [["7. Version Release Diff", r.versionCompare]] : []),
-  ]) console.log(`## ${title}\n${formatTable(rows)}\n`);
-  console.log(`_Note: Counts and p50/p95/p99 are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); \`COUNT(DISTINCT actor_id)\` is a lower bound when \`max_sample_interval > 1\`._`);
+  console.log(formatWaeReportMarkdown(r));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main().catch((err) => { console.error(err instanceof Error ? err.message : String(err)); process.exitCode = 1; });

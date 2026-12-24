@@ -263,7 +263,78 @@ describe("POST /api/webhooks/bot/:token", () => {
       .filter((blobs) => blobs[1] === "webhook.ingest")
     expect(ingestCalls).toEqual([
       ["operation", "webhook.ingest", "owner_1", "api", "server", expect.any(String), "github", "", "ok", "", ""],
-      ["operation", "webhook.ingest", "owner_1", "api", "server", expect.any(String), "github", "", "error", "http_404", ""],
+      ["operation", "webhook.ingest", "owner_1", "api", "server", expect.any(String), "github", "", "ok", "http_404", ""],
+    ])
+  })
+
+  it("records webhook.ingest outcome=ok for 2xx and 404 (preserving http_404) and outcome=error for 401/429/503", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const encSecret = await encryptBotWebhookSecret(analyticsEnv, "wh_outcome_secret")
+
+    // 404 unknown/deleted webhook
+    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(null)
+    const notFoundRes = await ingestBotWebhook(
+      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: "{}" }),
+      analyticsEnv,
+      validToken,
+    )
+    expect(notFoundRes.status).toBe(404)
+
+    // 401 invalid signature
+    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
+      makeWebhookRow({ provider: "github", signingSecretEnc: encSecret }),
+    )
+    const badSigRes = await ingestBotWebhook(
+      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-GitHub-Event": "issues", "X-Hub-Signature-256": "sha256=0000" },
+        body: "{}",
+      }),
+      analyticsEnv,
+      validToken,
+    )
+    expect(badSigRes.status).toBe(401)
+
+    // 429 rate limited
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })
+    const rateLimitedRes = await ingestBotWebhook(
+      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: "{}" }),
+      analyticsEnv,
+      validToken,
+    )
+    expect(rateLimitedRes.status).toBe(429)
+
+    // 503 missing signing secret on configured provider
+    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
+      makeWebhookRow({ provider: "github", signingSecretEnc: null }),
+    )
+    const unconfiguredRes = await ingestBotWebhook(
+      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: "{}" }),
+      analyticsEnv,
+      validToken,
+    )
+    expect(unconfiguredRes.status).toBe(503)
+
+    // 200 ok
+    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({ provider: "generic", signingSecretEnc: null }))
+    const okRes = await ingestBotWebhook(
+      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "ping" }),
+      }),
+      analyticsEnv,
+      validToken,
+    )
+    expect(okRes.status).toBe(200)
+
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[6], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["webhook.ingest", "unknown", "ok", "http_404"],
+      ["webhook.ingest", "github", "error", "http_401"],
+      ["webhook.ingest", "unknown", "error", "http_429"],
+      ["webhook.ingest", "github", "error", "http_503"],
+      ["webhook.ingest", "generic", "ok", ""],
     ])
   })
 
