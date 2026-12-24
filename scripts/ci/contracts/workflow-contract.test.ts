@@ -2191,6 +2191,8 @@ describe("Desktop updater release", () => {
     expect(desktopWindowsVerifier).toContain("$PSNativeCommandUseErrorActionPreference = $false")
     expect(desktopWindowsVerifier).toContain("desktop-release-artifacts.mjs")
     expect(desktopWindowsVerifier).toContain("verify-minisign.mjs")
+    expect(desktopWindowsVerifier).toContain("verify-windows-pe-imports.mjs")
+    expect(desktopWindowsVerifier).toContain("$executables[0].FullName $shims[0].FullName")
     expect(desktopWindowsVerifier).toContain("Get-AuthenticodeSignature -LiteralPath $Path")
     expect(desktopWindowsVerifier).toContain("verify /pa /all /v")
     expect(desktopWindowsVerifier).toContain("MEMODB PTE. LTD.")
@@ -2201,6 +2203,28 @@ describe("Desktop updater release", () => {
     expect(desktopWindowsVerifier).toContain("if ($executables.Count -ne 1)")
     expect(desktopWindowsVerifier).toContain("if ($shims.Count -ne 1)")
     expect(desktopWindowsVerifier).not.toContain("not Authenticode code-signed")
+
+    expect(ciWorkflow).toContain(
+      "node ../../../scripts/ci/release/verify-windows-pe-imports.mjs target/x86_64-pc-windows-msvc/debug/alook-cli-shim.exe target/x86_64-pc-windows-msvc/debug/alook-desktop.exe",
+    )
+    const verifyShimIdx = desktopReleaseWorkflow.indexOf("node scripts/ci/release/verify-windows-pe-imports.mjs $shimPath")
+    const signShimIdx = desktopReleaseWorkflow.indexOf("./scripts/ci/release/sign-desktop-windows.ps1 $shimPath")
+    expect(verifyShimIdx).toBeGreaterThan(-1)
+    expect(signShimIdx).toBeGreaterThan(verifyShimIdx)
+
+    const shimBuildScript = readFileSync(
+      resolve(repositoryRoot, "src/desktop/src-tauri/crates/alook-cli-shim/build.rs"),
+      "utf8",
+    )
+    expect(shimBuildScript).toContain("CARGO_CFG_TARGET_OS")
+    expect(shimBuildScript).toContain("CARGO_CFG_TARGET_ENV")
+    expect(shimBuildScript).toContain("/NODEFAULTLIB:{lib}")
+    expect(shimBuildScript).toContain('"vcruntime.lib"')
+    expect(shimBuildScript).toContain('"ucrtd.lib"')
+    expect(shimBuildScript).toContain("/DEFAULTLIB:{lib}")
+    expect(shimBuildScript).toContain('"libcmt.lib"')
+    expect(shimBuildScript).toContain('"libvcruntime.lib"')
+    expect(shimBuildScript).toContain('"ucrt.lib"')
 
     expect(desktopWindowsPrepare).toContain("alook-cli-shim.exe")
     expect(desktopWindowsHelpers).toContain("^alook-cli-shim\\.exe$")

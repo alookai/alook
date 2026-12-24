@@ -1039,6 +1039,12 @@
       ]
     },
     {
+      "file": "scripts/ci/release/verify-windows-pe-imports.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/wait-for-backend-ready.test.ts",
       "prefixes": [
         "src/shared/src/business-schema-version.ts",

@@ -1625,11 +1625,14 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const result = classifyPaths(["src/desktop/src-tauri/src/lib.rs"])
     expect(result.jobs.rust).toBe(true)
     expect(result.jobs.test_linux).toBe(true)
-    expect(result.suites.ci_contracts).toEqual(ciContracts(
-      "native-oauth-desktop",
-      "native-oauth-mobile",
-      "workflow-contract",
-    ))
+    expect(result.suites.ci_contracts).toEqual([
+      ...ciContracts(
+        "native-oauth-desktop",
+        "native-oauth-mobile",
+        "workflow-contract",
+      ),
+      "scripts/ci/release/verify-windows-pe-imports.test.ts",
+    ].sort())
     expect(result.ui.specs).toEqual([])
   })
 
@@ -1647,11 +1650,14 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(cargoUpdate.jobs.ui_e2e).toBe(false)
     expect(cargoUpdate.jobs.auth_build).toBe(false)
     expect(cargoUpdate.jobs.blog_build).toBe(false)
-    expect(cargoUpdate.suites.ci_contracts).toEqual(ciContracts(
-      "native-oauth-desktop",
-      "native-oauth-mobile",
-      "workflow-contract",
-    ))
+    expect(cargoUpdate.suites.ci_contracts).toEqual([
+      ...ciContracts(
+        "native-oauth-desktop",
+        "native-oauth-mobile",
+        "workflow-contract",
+      ),
+      "scripts/ci/release/verify-windows-pe-imports.test.ts",
+    ].sort())
 
     const nonDesktop = plan(["src/daemon/src/config.ts"])
     expect(nonDesktop.full).toBe(false)
