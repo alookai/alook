@@ -71,10 +71,14 @@ function serializeLoggedError(err: Error): {
 }
 
 function isDrizzleLikeObject(obj: Record<string, unknown>): boolean {
-  return (
-    (typeof obj.query === "string" && "params" in obj)
-    || (typeof obj.message === "string" && obj.message.includes("Failed query:"))
-  )
+  try {
+    return (
+      (typeof obj.query === "string" && "params" in obj)
+      || (typeof obj.message === "string" && obj.message.includes("Failed query:"))
+    )
+  } catch {
+    return false
+  }
 }
 
 function sanitizeLogValue(
@@ -85,7 +89,7 @@ function sanitizeLogValue(
   if (value instanceof Error) return serializeLoggedError(value)
   if (typeof value === "string") return stripDrizzleErrorParams(value)
   if (typeof value !== "object" || value === null) return value
-  if (value instanceof Date || value instanceof RegExp) return value
+  if (value instanceof Date || value instanceof RegExp || value instanceof URL) return value
   if (seen.has(value)) return "[Circular]"
   if (depth >= MAX_SANITIZE_DEPTH) return "[MaxDepth]"
   seen.add(value)

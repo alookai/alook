@@ -50,6 +50,7 @@ const makeEnv = (): ApiEnv =>
   ({
     DB: {} as D1Database,
     COMMUNITY_MEDIA: { get: m.r2Get, head: m.r2Head } as unknown as R2Bucket,
+    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ allowed: true })) } as unknown as Fetcher,
     BETTER_AUTH_SECRET: SECRET,
   }) as ApiEnv
 
@@ -555,17 +556,10 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(thumbRes.headers.get("Retry-After")).toBe("1")
 
     m.getReadableAttachmentById.mockRejectedValueOnce(transient)
-    const envWithRl = {
-      ...makeEnv(),
-      WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ allowed: true })) } as unknown as Fetcher,
-    }
-    const tokenRes = await app.request(
-      "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token",
-      {
-        method: "POST",
-        headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
-      },
-      envWithRl,
+    const tokenRes = await humanGet(
+      "c1/attachments/att_1/preview-token",
+      { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      { method: "POST" },
     )
     expect(tokenRes.status).toBe(503)
     expect(tokenRes.headers.get("Retry-After")).toBe("1")

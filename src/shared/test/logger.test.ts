@@ -67,7 +67,7 @@ describe("logger Drizzle param redaction and cause extraction", () => {
     const shared = { ok: true }
     const deep = { l1: { l2: { l3: { l4: { secret: "too-deep" } } } } }
     const withThrowingGetter: Record<string, unknown> = { safe: "yes" }
-    Object.defineProperty(withThrowingGetter, "boom", {
+    Object.defineProperty(withThrowingGetter, "query", {
       enumerable: true,
       get() {
         throw new Error("getter failed")
@@ -75,6 +75,7 @@ describe("logger Drizzle param redaction and cause extraction", () => {
     })
     const now = new Date("2026-12-24T00:00:00.000Z")
     const re = /^abc$/
+    const url = new URL("https://alook.ai/c/general")
 
     const log = createLogger({ service: "logger-test" })
     log.error("nested_failure", {
@@ -87,11 +88,13 @@ describe("logger Drizzle param redaction and cause extraction", () => {
       withThrowingGetter,
       now,
       re,
+      url,
     })
 
     const entry = errorSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(entry.now).toBe(now)
     expect(entry.re).toBe(re)
+    expect(entry.url).toBe(url)
     expect(entry.dagA).toEqual({ ok: true })
     expect(entry.dagB).toEqual({ ok: true })
     expect((entry.circular as Record<string, unknown>).self).toBe("[Circular]")
