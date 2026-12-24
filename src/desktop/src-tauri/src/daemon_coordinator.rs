@@ -433,16 +433,21 @@ pub(crate) struct BootTelemetryContext<'a> {
     pub(crate) from_version: Option<&'a str>,
     pub(crate) to_version: Option<&'a str>,
     pub(crate) running_version: Option<&'a str>,
+    pub(crate) detail: Option<&'a str>,
     pub(crate) elapsed_ms: u64,
 }
 
 impl<'a> BootTelemetryContext<'a> {
     pub(crate) fn new(op: &'a str, source: &'a str, stage: NativeBootFailureStage, elapsed_ms: u64) -> Self {
-        Self { op, source, stage, host_url: None, from_version: None, to_version: None, running_version: None, elapsed_ms }
+        Self { op, source, stage, host_url: None, from_version: None, to_version: None, running_version: None, detail: None, elapsed_ms }
     }
     pub(crate) fn host(mut self, host_url: Option<&'a str>) -> Self { self.host_url = host_url; self }
     pub(crate) fn versions(mut self, from: Option<&'a str>, to: Option<&'a str>, running: Option<&'a str>) -> Self {
         self.from_version = from; self.to_version = to; self.running_version = running; self
+    }
+    pub(crate) fn detail(mut self, detail: Option<&'a str>) -> Self {
+        self.detail = detail;
+        self
     }
     fn report(&self, coordinator: Option<&DaemonCoordinatorState>, raw_error: &str) {
         let (stage_code, reason) = (self.stage.as_code(), classify_boot_error_reason(raw_error));
@@ -572,6 +577,14 @@ pub(crate) fn format_boot_telemetry_message_enriched(ctx: &BootTelemetryContext<
     push_semver_token(&mut parts, "from", ctx.from_version);
     push_semver_token(&mut parts, "to", ctx.to_version);
     push_semver_token(&mut parts, "runningVersion", ctx.running_version);
+    if let Some(d) = ctx.detail.map(str::trim).filter(|d| {
+        (d.starts_with("exitCode=") || d.starts_with("smoke="))
+            && d.len() <= 32
+            && d.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'=' | b'-'))
+    }) {
+        parts.push(d.to_string());
+    }
     parts.push(format!("elapsedMs={}", ctx.elapsed_ms));
     join_telemetry_tokens(parts)
 }
@@ -856,15 +869,149 @@ fn is_regular_non_symlink_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+const CLI_SHIM_SMOKE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLI_SHIM_SMOKE_TIMEOUT_MSG: &str = "cli shim smoke timed out";
+
+pub(crate) fn format_cli_shim_exit_code(code: Option<i32>) -> String {
+    match code {
+        Some(c) if c < 0 => format!("exitCode=0x{:08X}", c as u32),
+        Some(c) => format!("exitCode={c}"),
+        None => "exitCode=signal".to_string(),
+    }
+}
+
+pub(crate) fn minimal_cli_shim_smoke_env(managed_root: &Path) -> Vec<(String, String)> {
+    let mut env_entries = vec![(
+        ALOOK_MANAGED_ROOT_ENV.to_string(),
+        managed_root.to_string_lossy().into_owned(),
+    )];
+    #[cfg(windows)]
+    {
+        for key in ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"] {
+            if let Ok(val) = std::env::var(key) {
+                if !val.trim().is_empty() {
+                    env_entries.push((key.to_string(), val));
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let path = std::env::var("PATH")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "/usr/bin:/bin".to_string());
+        env_entries.push(("PATH".to_string(), path));
+    }
+    env_entries
+}
+
+pub(crate) fn smoke_test_managed_cli_wrapper_with_timeout(
+    cli_path: &Path,
+    managed_root: &Path,
+    timeout: Duration,
+) -> Result<(), String> {
+    let env_entries = minimal_cli_shim_smoke_env(managed_root);
+    let args = [OsString::from("--version")];
+    let out = spawn_detached_managed_process(
+        cli_path,
+        &args,
+        &env_entries,
+        None,
+        timeout,
+        CLI_SHIM_SMOKE_TIMEOUT_MSG.to_string(),
+    )
+    .map_err(|err| {
+        if err == CLI_SHIM_SMOKE_TIMEOUT_MSG || err.to_ascii_lowercase().contains("timed out") {
+            "smoke=timeout".to_string()
+        } else {
+            "smoke=spawn_error".to_string()
+        }
+    })?;
+    if !out.success {
+        return Err(format_cli_shim_exit_code(out.exit_code));
+    }
+    let version = out.stdout.trim().trim_start_matches('v');
+    if crate::daemon_manifest::parse_managed_semver(version).is_none() {
+        return Err("smoke=invalid_version".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn smoke_test_managed_cli_wrapper_sync(
+    cli_path: &Path,
+    managed_root: &Path,
+) -> Result<(), String> {
+    smoke_test_managed_cli_wrapper_with_timeout(cli_path, managed_root, CLI_SHIM_SMOKE_TIMEOUT)
+}
+
+fn spawn_cli_shim_smoke_check(
+    cli_path: PathBuf,
+    managed_root: PathBuf,
+    source: &'static str,
+    versions: (Option<String>, Option<String>, Option<String>),
+) {
+    #[cfg(test)]
+    {
+        let _ = (cli_path, managed_root, source, versions);
+    }
+    #[cfg(not(test))]
+    {
+        let run = move || {
+            let started = Instant::now();
+            if let Err(detail) = smoke_test_managed_cli_wrapper_sync(&cli_path, &managed_root) {
+                BootTelemetryContext::new(
+                    "cli_shim",
+                    source,
+                    NativeBootFailureStage::CliShim,
+                    started.elapsed().as_millis() as u64,
+                )
+                .versions(
+                    versions.0.as_deref(),
+                    versions.1.as_deref(),
+                    versions.2.as_deref(),
+                )
+                .detail(Some(&detail))
+                .report(None, "shim_install_failed");
+            }
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let _ = handle.spawn_blocking(run);
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("alook-cli-shim-smoke".into())
+                .spawn(run);
+        }
+    }
+}
+
 fn ensure_cli_wrapper_or_report(
-    managed_root: &Path, coordinator: Option<&DaemonCoordinatorState>, source: &str,
+    managed_root: &Path, coordinator: Option<&DaemonCoordinatorState>, source: &'static str,
     versions: (Option<&str>, Option<&str>, Option<&str>), elapsed_ms: u64,
 ) -> Option<PathBuf> {
-    ensure_cli_wrapper_path(managed_root).map_err(|err| {
-        BootTelemetryContext::new("cli_shim", source, NativeBootFailureStage::CliShim, elapsed_ms)
-            .versions(versions.0, versions.1, versions.2)
-            .report(coordinator, &format!("shim_install_failed: {err}"));
-    }).ok()
+    match ensure_cli_wrapper_path(managed_root) {
+        Ok((path, changed)) => {
+            if changed {
+                spawn_cli_shim_smoke_check(
+                    path.clone(),
+                    managed_root.to_path_buf(),
+                    source,
+                    (
+                        versions.0.map(str::to_string),
+                        versions.1.map(str::to_string),
+                        versions.2.map(str::to_string),
+                    ),
+                );
+            }
+            Some(path)
+        }
+        Err(err) => {
+            BootTelemetryContext::new("cli_shim", source, NativeBootFailureStage::CliShim, elapsed_ms)
+                .versions(versions.0, versions.1, versions.2)
+                .report(coordinator, &format!("shim_install_failed: {err}"));
+            None
+        }
+    }
 }
 
 pub(crate) fn resolve_existing_managed_launch_checked(
@@ -936,28 +1083,29 @@ fn resolve_existing_managed_launch(managed_root: &Path) -> Option<ManagedLaunchP
     resolve_existing_managed_launch_checked(managed_root, false)
 }
 
-fn ensure_cli_wrapper_path(managed_root: &Path) -> Result<PathBuf, String> {
+fn ensure_cli_wrapper_path(managed_root: &Path) -> Result<(PathBuf, bool), String> {
     #[cfg(windows)]
     {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
                 let bundled = exe_dir.join("alook-cli-shim.exe");
                 if bundled.is_file() {
-                    let deployed = install_and_verify_windows_cli_shim(&bundled, managed_root)?;
-                    return Ok(resolve_short_path_if_available(&deployed));
+                    let (deployed, changed) =
+                        install_and_verify_windows_cli_shim(&bundled, managed_root)?;
+                    return Ok((resolve_short_path_if_available(&deployed), changed));
                 }
             }
         }
         let existing = managed_root.join("bin").join("alook.exe");
         if existing.is_file() {
-            return Ok(resolve_short_path_if_available(&existing));
+            return Ok((resolve_short_path_if_available(&existing), false));
         }
         Err("alook-cli-shim.exe not bundled in current installation".to_string())
     }
     #[cfg(not(windows))]
     {
-        let wrapper = install_posix_cli_wrapper(managed_root)?;
-        Ok(resolve_short_path_if_available(&wrapper))
+        let (wrapper, changed) = install_posix_cli_wrapper(managed_root)?;
+        Ok((resolve_short_path_if_available(&wrapper), changed))
     }
 }
 
@@ -1648,13 +1796,29 @@ async fn provision_or_upgrade_managed_runtime(
     })?;
 
     let root_c = managed_root.to_path_buf();
-    let alook_cli = run_blocking(move || ensure_cli_wrapper_path(&root_c)).await.map_err(|err| {
-        BootTelemetryContext::new("cli_shim", "foreground", NativeBootFailureStage::CliShim, 0)
-            .versions(prev_ptr.as_ref().map(|p| p.current_slot.as_str()), Some(&daemon.version), Some(&daemon.version))
-            .report(coordinator, &format!("shim_install_failed: {err}"));
-    }).ok();
+    let alook_cli = run_blocking(move || ensure_cli_wrapper_path(&root_c))
+        .await
+        .map(|(path, _)| path)
+        .map_err(|err| {
+            BootTelemetryContext::new("cli_shim", "foreground", NativeBootFailureStage::CliShim, 0)
+                .versions(prev_ptr.as_ref().map(|p| p.current_slot.as_str()), Some(&daemon.version), Some(&daemon.version))
+                .report(coordinator, &format!("shim_install_failed: {err}"));
+        })
+        .ok();
     if let Some(c) = coordinator {
         c.publish_boot(DesktopRuntimeBootSnapshot { phase: DesktopRuntimeBootPhase::Ready, downloaded_bytes: combined_total_bytes.map_or(completed_bytes, |t| completed_bytes.min(t)), total_bytes: combined_total_bytes, ..Default::default() });
+    }
+    if let Some(cli_path) = alook_cli.clone() {
+        spawn_cli_shim_smoke_check(
+            cli_path,
+            managed_root.to_path_buf(),
+            "foreground",
+            (
+                prev_ptr.as_ref().map(|p| p.current_slot.clone()),
+                Some(daemon.version.clone()),
+                Some(daemon.version.clone()),
+            ),
+        );
     }
     Ok(Some(ManagedLaunchPaths {
         managed_root: managed_root.to_path_buf(),
@@ -3967,5 +4131,107 @@ mod tests {
         let _ = fs::remove_dir_all(&empty_managed);
         let _ = fs::remove_dir_all(&empty_path_dir);
         let _ = fs::remove_dir_all(&managed_only_dir);
+    }
+
+    #[test]
+    fn cli_shim_exit_code_and_enriched_telemetry_detail_sanitization() {
+        assert_eq!(format_cli_shim_exit_code(Some(-1073741515)), "exitCode=0xC0000135");
+        assert_eq!(format_cli_shim_exit_code(Some(126)), "exitCode=126");
+        assert_eq!(format_cli_shim_exit_code(Some(0)), "exitCode=0");
+        assert_eq!(format_cli_shim_exit_code(None), "exitCode=signal");
+
+        let ok_msg = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("cli_shim", "foreground", NativeBootFailureStage::CliShim, 17)
+                .versions(Some("0.1.115"), Some("0.1.116"), Some("0.1.116"))
+                .detail(Some("exitCode=0xC0000135")),
+            "shim_install_failed",
+        );
+        assert!(ok_msg.contains("stage=cli_shim"), "got: {ok_msg}");
+        assert!(ok_msg.contains("reason=shim_install_failed"), "got: {ok_msg}");
+        assert!(ok_msg.contains("exitCode=0xC0000135"), "got: {ok_msg}");
+        assert!(ok_msg.contains("elapsedMs=17"), "got: {ok_msg}");
+
+        let smoke_msg = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("cli_shim", "foreground", NativeBootFailureStage::CliShim, 5)
+                .detail(Some("smoke=invalid_version")),
+            "shim_install_failed",
+        );
+        assert!(smoke_msg.contains("smoke=invalid_version"), "got: {smoke_msg}");
+
+        for unsafe_detail in [
+            "exitCode=0xC0000135 extra=bad",
+            "smoke=/Users/alice/secret",
+            "path=C:\\Users\\alice\\alook.exe",
+            "exitCode=this_token_is_far_longer_than_32_characters",
+            "token=cmt_secret",
+        ] {
+            let formatted = format_boot_telemetry_message_enriched(
+                &BootTelemetryContext::new("cli_shim", "foreground", NativeBootFailureStage::CliShim, 1)
+                    .detail(Some(unsafe_detail)),
+                "shim_install_failed",
+            );
+            assert!(
+                !formatted.contains(unsafe_detail)
+                    && !formatted.contains("alice")
+                    && !formatted.contains("cmt_secret"),
+                "unsafe detail leaked into telemetry: {formatted}"
+            );
+        }
+
+        let managed = make_temp_dir("cli-shim-smoke-env");
+        let smoke_env = minimal_cli_shim_smoke_env(&managed);
+        assert!(smoke_env.iter().any(|(k, v)| k == ALOOK_MANAGED_ROOT_ENV && v == &managed.to_string_lossy()));
+        let missing = managed.join("nonexistent-cli-shim");
+        assert_eq!(
+            smoke_test_managed_cli_wrapper_sync(&missing, &managed),
+            Err("smoke=spawn_error".to_string())
+        );
+        let _ = fs::remove_dir_all(&managed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_shim_smoke_test_classifies_valid_exit_invalid_spawn_and_timeout() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = make_temp_dir("cli-shim-smoke-unix");
+        let write_script = |name: &str, body: &str| {
+            let path = dir.join(name);
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+
+        let ok_script = write_script("ok.sh", "#!/bin/sh\necho v0.1.116\n");
+        assert_eq!(
+            smoke_test_managed_cli_wrapper_with_timeout(&ok_script, &dir, Duration::from_secs(2)),
+            Ok(())
+        );
+
+        let exit42 = write_script("exit42.sh", "#!/bin/sh\nexit 42\n");
+        assert_eq!(
+            smoke_test_managed_cli_wrapper_with_timeout(&exit42, &dir, Duration::from_secs(2)),
+            Err("exitCode=42".to_string())
+        );
+
+        let bad_stdout = write_script("bad_stdout.sh", "#!/bin/sh\necho not-a-version\n");
+        assert_eq!(
+            smoke_test_managed_cli_wrapper_with_timeout(&bad_stdout, &dir, Duration::from_secs(2)),
+            Err("smoke=invalid_version".to_string())
+        );
+
+        let missing = dir.join("missing.sh");
+        assert_eq!(
+            smoke_test_managed_cli_wrapper_with_timeout(&missing, &dir, Duration::from_secs(2)),
+            Err("smoke=spawn_error".to_string())
+        );
+
+        let slow = write_script("slow.sh", "#!/bin/sh\nsleep 2\necho 0.1.116\n");
+        assert_eq!(
+            smoke_test_managed_cli_wrapper_with_timeout(&slow, &dir, Duration::from_millis(120)),
+            Err("smoke=timeout".to_string())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

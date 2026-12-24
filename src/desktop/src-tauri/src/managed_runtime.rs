@@ -1520,8 +1520,9 @@ pub(crate) fn sha256_file_hex(path: &Path) -> Result<String, String> {
 }
 
 /// Write space-free POSIX wrapper `<managedRoot>/bin/alook` (`0755`).
+/// Returns `(wrapper_path, changed)` where `changed` is `false` on an unchanged warm re-run.
 #[cfg(any(not(windows), test))]
-pub(crate) fn install_posix_cli_wrapper(managed_root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn install_posix_cli_wrapper(managed_root: &Path) -> Result<(PathBuf, bool), String> {
     let bin_dir = managed_bin_dir(managed_root);
     ensure_private_dir(&bin_dir)?;
     let wrapper_path = bin_dir.join("alook");
@@ -1603,6 +1604,26 @@ export ALOOK_MANAGED_ROOT="$ROOT"
 export ALOOK_DAEMON_SLOT_ID="$SLOT_ID"
 exec "$NODE_BIN" --use-system-ca "$ENTRY" "$@"
 "#;
+    let already_up_to_date = match fs::symlink_metadata(&wrapper_path) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => {
+            let perms_ok = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    (meta.permissions().mode() & 0o777) == 0o755
+                }
+                #[cfg(not(unix))]
+                {
+                    true
+                }
+            };
+            perms_ok && fs::read(&wrapper_path).ok().as_deref() == Some(script.as_bytes())
+        }
+        _ => false,
+    };
+    if already_up_to_date {
+        return Ok((wrapper_path, false));
+    }
     write_private_bytes_atomic(&wrapper_path, script.as_bytes())?;
     #[cfg(unix)]
     {
@@ -1610,15 +1631,16 @@ exec "$NODE_BIN" --use-system-ca "$ENTRY" "$@"
         fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
             .map_err(|err| format!("failed setting 0755 on {}: {err}", wrapper_path.display()))?;
     }
-    Ok(wrapper_path)
+    Ok((wrapper_path, true))
 }
 
 /// Deploy and verify the bundled Windows `alook-cli-shim.exe` into `<managedRoot>/bin/alook.exe`.
+/// Returns `(deployed_path, changed)` where `changed` is `false` when target already matched SHA-256.
 #[cfg(any(windows, test))]
 pub(crate) fn install_and_verify_windows_cli_shim(
     bundled_shim: &Path,
     managed_root: &Path,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, bool), String> {
     let bundled_meta = fs::symlink_metadata(bundled_shim)
         .map_err(|err| format!("bundled alook-cli-shim.exe missing: {err}"))?;
     if bundled_meta.file_type().is_symlink() || !bundled_meta.is_file() {
@@ -1644,7 +1666,7 @@ pub(crate) fn install_and_verify_windows_cli_shim(
     if deployed_hash != expected_hash {
         return Err("deployed alook.exe failed SHA-256 verification".to_string());
     }
-    Ok(target)
+    Ok((target, needs_copy))
 }
 
 #[cfg(windows)]
@@ -1987,16 +2009,38 @@ mod tests {
         assert_eq!(keys, vec!["NODE_EXTRA_CA_CERTS", "PATH"]);
 
         let managed = root.join("runtime");
-        let posix_wrapper = install_posix_cli_wrapper(&managed).unwrap();
+        let (posix_wrapper, posix_changed_first) = install_posix_cli_wrapper(&managed).unwrap();
         assert!(posix_wrapper.is_file());
+        assert!(posix_changed_first);
+        let (posix_wrapper_again, posix_changed_second) =
+            install_posix_cli_wrapper(&managed).unwrap();
+        assert_eq!(posix_wrapper_again, posix_wrapper);
+        assert!(!posix_changed_second);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&posix_wrapper, fs::Permissions::from_mode(0o644)).unwrap();
+            let (_, posix_changed_after_chmod) = install_posix_cli_wrapper(&managed).unwrap();
+            assert!(posix_changed_after_chmod);
+            assert_eq!(
+                fs::metadata(&posix_wrapper).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
 
         let fake_bundled = root.join("alook-cli-shim.exe");
         fs::write(&fake_bundled, b"MZ-signed-shim-payload").unwrap();
-        let deployed = install_and_verify_windows_cli_shim(&fake_bundled, &managed).unwrap();
+        let (deployed, win_changed_first) =
+            install_and_verify_windows_cli_shim(&fake_bundled, &managed).unwrap();
+        assert!(win_changed_first);
         assert_eq!(
             sha256_file_hex(&deployed).unwrap(),
             sha256_file_hex(&fake_bundled).unwrap()
         );
+        let (deployed_again, win_changed_second) =
+            install_and_verify_windows_cli_shim(&fake_bundled, &managed).unwrap();
+        assert_eq!(deployed_again, deployed);
+        assert!(!win_changed_second);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2079,7 +2123,7 @@ mod tests {
         use std::process::Command;
 
         let root = make_temp_root("posix-wrapper-minsec");
-        let wrapper = install_posix_cli_wrapper(&root).unwrap();
+        let (wrapper, _) = install_posix_cli_wrapper(&root).unwrap();
         let fake_node = root.join("node/v22.24.0/bin/node");
         fs::create_dir_all(fake_node.parent().unwrap()).unwrap();
         fs::write(
