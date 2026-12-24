@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { attachLandingScrollSnap, useLandingScrollSnap } from "./use-landing-scroll-snap"
 
+const DESKTOP_SNAP_QUERY = "(hover: hover) and (pointer: fine) and (min-width: 640px) and (prefers-reduced-motion: no-preference)"
+
 let y: number
 let clock: number
 let root: HTMLElement
-let reducedMotion: boolean
+let desktopSnapMatches: boolean
 let dispose: (() => void) | undefined
 let mediaChange: (() => void) | undefined
+let removeMediaListener: ReturnType<typeof vi.fn>
 let nextFrame: number
 const frames = new Map<number, FrameRequestCallback>()
 const scrollTo = vi.fn()
@@ -42,8 +45,9 @@ beforeEach(() => {
   y = 0
   clock = 0
   nextFrame = 1
-  reducedMotion = false
+  desktopSnapMatches = true
   mediaChange = undefined
+  removeMediaListener = vi.fn()
   frames.clear()
   scrollTo.mockReset().mockImplementation(({ top }: ScrollToOptions) => move(top!))
   vi.stubGlobal("scrollTo", scrollTo)
@@ -60,10 +64,10 @@ beforeEach(() => {
   Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 8000 })
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
     get matches() {
-      return query.includes("prefers-reduced-motion: reduce") ? reducedMotion : false
+      return query === DESKTOP_SNAP_QUERY ? desktopSnapMatches : false
     },
     addEventListener: (_event: string, listener: () => void) => { mediaChange = listener },
-    removeEventListener: vi.fn(),
+    removeEventListener: removeMediaListener,
   })))
   root = document.createElement("main")
   document.body.append(root)
@@ -78,8 +82,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("hero <-> section 2 passive scroll snap", () => {
-  it("registers all scroll/wheel/touch listeners as passive and cleans up every listener on unmount", () => {
+describe("hero <-> section 2 desktop passive scroll snap", () => {
+  it("registers all scroll/wheel/touch listeners as passive on desktop and cleans up every listener on unmount", () => {
     addAnchor(1000, 1080)
     const addSpy = vi.spyOn(window, "addEventListener")
     const removeSpy = vi.spyOn(window, "removeEventListener")
@@ -88,6 +92,7 @@ describe("hero <-> section 2 passive scroll snap", () => {
 
     dispose = attachLandingScrollSnap(root)
 
+    expect(window.matchMedia).toHaveBeenCalledWith(DESKTOP_SNAP_QUERY)
     const passiveEvents = ["scroll", "scrollend", "wheel", "pointerdown", "touchstart", "touchend", "touchcancel"]
     for (const type of passiveEvents) {
       const call = addSpy.mock.calls.find(([eventType]) => eventType === type)
@@ -101,6 +106,7 @@ describe("hero <-> section 2 passive scroll snap", () => {
 
     expect(removeSpy.mock.calls).toHaveLength(addSpy.mock.calls.length)
     expect(docRemoveSpy.mock.calls).toHaveLength(docAddSpy.mock.calls.length)
+    expect(removeMediaListener).toHaveBeenCalledWith("change", mediaChange)
   })
 
   it("snaps Hero (0) downward to Section 2 on scrollend and on debounce fallback, while tiny jitter returns to 0", () => {
@@ -199,43 +205,113 @@ describe("hero <-> section 2 passive scroll snap", () => {
     expect(y).toBe(0)
   })
 
-  it("supports mobile touch gestures without pointer-fine gating and defers snap until finger lift", () => {
-    addAnchor(964, 1096) // mobile section2Top = 876
+  it("attaches zero scroll/wheel/touch/keydown/resize listeners on mobile, narrow, touch, or reduced-motion viewports", () => {
+    addAnchor(964, 1096)
+    desktopSnapMatches = false
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 })
+    const addSpy = vi.spyOn(window, "addEventListener")
+    const docAddSpy = vi.spyOn(document, "addEventListener")
+
     dispose = attachLandingScrollSnap(root)
 
-    // Verify it never queries pointer: fine / hover: hover
-    expect(window.matchMedia).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)")
-    expect(window.matchMedia).not.toHaveBeenCalledWith(expect.stringContaining("pointer: fine"))
+    expect(window.matchMedia).toHaveBeenCalledWith(DESKTOP_SNAP_QUERY)
+    expect(addSpy).not.toHaveBeenCalled()
+    expect(docAddSpy).not.toHaveBeenCalled()
 
-    window.dispatchEvent(new Event("touchstart"))
-    move(180)
-    vi.advanceTimersByTime(300)
-    expect(frames.size).toBe(0) // does not fight held finger
+    move(220)
+    window.dispatchEvent(new Event("scrollend"))
+    vi.advanceTimersByTime(500)
+    expect(frames.size).toBe(0)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(y).toBe(220)
 
-    window.dispatchEvent(new Event("touchend"))
-    vi.advanceTimersByTime(60)
-    expect(frames.size).toBe(1)
-    frameAt(420)
-    expect(y).toBe(876)
+    // Unmounting while detached is a clean no-op and removes the media listener
+    dispose()
+    dispose = undefined
+    expect(removeMediaListener).toHaveBeenCalledWith("change", mediaChange)
   })
 
-  it("disables snapping under prefers-reduced-motion: reduce and yields immediately on reverse input or Escape", () => {
+  it("dynamically detaches on desktop -> mobile and attaches on mobile -> desktop media query transitions", () => {
     addAnchor(1000, 1080) // section2Top = 912
-    reducedMotion = true
-    dispose = attachLandingScrollSnap(root)
+    const addSpy = vi.spyOn(window, "addEventListener")
+    const removeSpy = vi.spyOn(window, "removeEventListener")
 
+    dispose = attachLandingScrollSnap(root)
+    const desktopListenerCount = addSpy.mock.calls.length
+    expect(desktopListenerCount).toBeGreaterThan(0)
+
+    // Redundant matching change event does not duplicate listeners
+    mediaChange?.()
+    expect(addSpy.mock.calls).toHaveLength(desktopListenerCount)
+
+    // Start an animation, then transition desktop -> mobile: cancels animation and removes all listeners
     move(120)
     window.dispatchEvent(new Event("scrollend"))
-    vi.advanceTimersByTime(300)
-    expect(frames.size).toBe(0)
-    expect(y).toBe(120)
+    expect(frames.size).toBe(1)
 
-    // Re-enable motion and verify cancellation on reverse wheel, pointerdown, Escape, and media change
-    reducedMotion = false
+    desktopSnapMatches = false
+    mediaChange?.()
+    expect(frames.size).toBe(0)
+    expect(removeSpy.mock.calls).toHaveLength(desktopListenerCount)
+
+    // Scrolling while in mobile mode never snaps
+    move(260)
+    window.dispatchEvent(new Event("scrollend"))
+    vi.advanceTimersByTime(500)
+    expect(frames.size).toBe(0)
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    // Transition mobile -> desktop: re-attaches listeners and restores snapping
+    desktopSnapMatches = true
+    mediaChange?.()
+    expect(addSpy.mock.calls).toHaveLength(desktopListenerCount * 2)
+
     y = 0
     window.dispatchEvent(new Event("resize"))
+    move(140)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+    frameAt(420)
+    expect(y).toBe(912)
+  })
+
+  it("cancels active snap on touchstart and never schedules snap on touchend or touchcancel on hybrid desktop devices", () => {
+    addAnchor(1000, 1080) // section2Top = 912
+    dispose = attachLandingScrollSnap(root)
+
+    // Touch during active snap animation cancels it immediately
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+
+    window.dispatchEvent(new Event("touchstart"))
+    expect(frames.size).toBe(0)
+
+    move(240)
+    vi.advanceTimersByTime(300)
+    expect(frames.size).toBe(0)
+
+    window.dispatchEvent(new Event("touchend"))
+    vi.advanceTimersByTime(500)
+    expect(frames.size).toBe(0)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(y).toBe(240)
+
+    // touchcancel also clears touching state without scheduling any snap
+    window.dispatchEvent(new Event("touchstart"))
+    move(320)
+    window.dispatchEvent(new Event("touchcancel"))
+    vi.advanceTimersByTime(500)
+    expect(frames.size).toBe(0)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(y).toBe(320)
+  })
+
+  it("yields immediately on reverse wheel, pointerdown, and Escape", () => {
+    addAnchor(1000, 1080) // section2Top = 912
+    dispose = attachLandingScrollSnap(root)
+
     move(120)
     window.dispatchEvent(new Event("scrollend"))
     expect(frames.size).toBe(1)
@@ -246,6 +322,15 @@ describe("hero <-> section 2 passive scroll snap", () => {
     window.dispatchEvent(new WheelEvent("wheel", { deltaY: -20 }))
     expect(frames.size).toBe(0)
 
+    // pointerdown cancels active animation
+    y = 0
+    window.dispatchEvent(new Event("resize"))
+    move(120)
+    window.dispatchEvent(new Event("scrollend"))
+    expect(frames.size).toBe(1)
+    window.dispatchEvent(new Event("pointerdown"))
+    expect(frames.size).toBe(0)
+
     // Escape cancels active animation
     y = 0
     window.dispatchEvent(new Event("resize"))
@@ -253,16 +338,6 @@ describe("hero <-> section 2 passive scroll snap", () => {
     window.dispatchEvent(new Event("scrollend"))
     expect(frames.size).toBe(1)
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
-    expect(frames.size).toBe(0)
-
-    // Live reduced-motion toggle cancels active animation
-    y = 0
-    window.dispatchEvent(new Event("resize"))
-    move(120)
-    window.dispatchEvent(new Event("scrollend"))
-    expect(frames.size).toBe(1)
-    reducedMotion = true
-    mediaChange?.()
     expect(frames.size).toBe(0)
   })
 

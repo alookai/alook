@@ -2,13 +2,12 @@
 
 import { useEffect, type RefObject } from "react"
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
+const DESKTOP_SNAP_QUERY = "(hover: hover) and (pointer: fine) and (min-width: 640px) and (prefers-reduced-motion: no-preference)"
 const ANCHORS = '[data-landing-scroll-anchor], [data-testid="landing-hero"]'
 const EDGE_EPSILON = 4
 const INTENT_THRESHOLD = 12
 const UPWARD_START_MARGIN = 80
 const SETTLE_DELAY_MS = 140
-const TOUCH_SETTLE_DELAY_MS = 60
 const GESTURE_RESET_MS = 220
 
 export function landingScrollTop(target: HTMLElement) {
@@ -32,19 +31,21 @@ export function useLandingScrollSnap(root: RefObject<HTMLElement | null>) {
 }
 
 /**
- * Snaps exclusively between Hero (y = 0) and Section 2's anchor top while
- * leaving all scrolling at or below Section 2 completely native and free.
+ * Snaps exclusively between Hero (y = 0) and Section 2's anchor top on desktop
+ * fine-pointer viewports (>= 640px, reduced motion off) while leaving mobile,
+ * touch swipes, and all scrolling at or below Section 2 completely native and free.
  * Registers only passive scroll/wheel/touch listeners so compositor scrolling is never blocked.
  */
 export function attachLandingScrollSnap(root: HTMLElement) {
-  const reducedMotion = window.matchMedia(REDUCED_MOTION_QUERY)
+  const desktopSnap = window.matchMedia(DESKTOP_SNAP_QUERY)
+  let attached = false
   let frame = 0
   let animatingDirection = 0
   let settleTimer = 0
   let resetTimer = 0
   let cachedSection2Top: number | null = null
-  let lastY = window.scrollY
-  let gestureStartY = lastY
+  let lastY = 0
+  let gestureStartY = 0
   let direction = 0
   let inGesture = false
   let touching = false
@@ -83,7 +84,7 @@ export function attachLandingScrollSnap(root: HTMLElement) {
 
   const settleNow = () => {
     clearTimers()
-    if (reducedMotion.matches || document.hidden || frame || touching || !inGesture) return
+    if (document.hidden || frame || touching || !inGesture) return
     const y = window.scrollY
     const startY = gestureStartY
     const dir = direction
@@ -109,7 +110,7 @@ export function attachLandingScrollSnap(root: HTMLElement) {
     const y = window.scrollY
     const delta = y - lastY
     lastY = y
-    if (frame || reducedMotion.matches || document.hidden || Math.abs(delta) < 0.5) return
+    if (frame || document.hidden || Math.abs(delta) < 0.5) return
     if (!inGesture) { inGesture = true; gestureStartY = y - delta }
     direction = Math.sign(delta)
 
@@ -128,8 +129,8 @@ export function attachLandingScrollSnap(root: HTMLElement) {
   }
 
   const onScrollEnd = () => { if (!frame && !touching && inGesture) settleNow() }
-  const onTouchStart = () => { touching = true; cancelAnimation(); clearTimers() }
-  const onTouchEnd = () => { touching = false; if (inGesture && !frame) scheduleSettle(TOUCH_SETTLE_DELAY_MS) }
+  const onTouchStart = () => { touching = true; cancelAll() }
+  const onTouchEnd = () => { touching = false; resetGesture() }
   const onWheel = (event: WheelEvent) => {
     const sign = Math.sign(event.deltaY)
     if (frame && sign !== 0 && sign !== animatingDirection) cancelAnimation()
@@ -144,22 +145,45 @@ export function attachLandingScrollSnap(root: HTMLElement) {
     cleanups.push(() => target.removeEventListener(type, listener, options))
   }
 
-  const passive: AddEventListenerOptions = { passive: true }
-  listen(window, "scroll", onScroll, passive)
-  listen(window, "scrollend", onScrollEnd, passive)
-  listen(window, "wheel", onWheel as EventListener, passive)
-  listen(window, "pointerdown", onPointerDown, passive)
-  listen(window, "touchstart", onTouchStart, passive)
-  listen(window, "touchend", onTouchEnd, passive)
-  listen(window, "touchcancel", onTouchEnd, passive)
-  listen(window, "keydown", onKeyDown as EventListener)
-  listen(window, "resize", cancelAll)
-  listen(document, "visibilitychange", onVisibility)
-  reducedMotion.addEventListener("change", cancelAll)
+  const detach = () => {
+    if (!attached) return
+    attached = false
+    touching = false
+    cancelAll()
+    while (cleanups.length > 0) cleanups.pop()?.()
+  }
+
+  const attach = () => {
+    attached = true
+    touching = false
+    lastY = window.scrollY
+    gestureStartY = lastY
+    const passive: AddEventListenerOptions = { passive: true }
+    listen(window, "scroll", onScroll, passive)
+    listen(window, "scrollend", onScrollEnd, passive)
+    listen(window, "wheel", onWheel as EventListener, passive)
+    listen(window, "pointerdown", onPointerDown, passive)
+    listen(window, "touchstart", onTouchStart, passive)
+    listen(window, "touchend", onTouchEnd, passive)
+    listen(window, "touchcancel", onTouchEnd, passive)
+    listen(window, "keydown", onKeyDown as EventListener)
+    listen(window, "resize", cancelAll)
+    listen(document, "visibilitychange", onVisibility)
+  }
+
+  const sync = () => {
+    if (desktopSnap.matches) {
+      if (!attached) attach()
+    } else {
+      detach()
+    }
+  }
+
+  sync()
+  desktopSnap.addEventListener("change", sync)
 
   return () => {
-    cancelAll()
-    for (const cleanup of cleanups) cleanup()
-    reducedMotion.removeEventListener("change", cancelAll)
+    desktopSnap.removeEventListener("change", sync)
+    detach()
   }
 }
