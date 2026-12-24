@@ -7,35 +7,17 @@ import {
   type ReportClientErrorOptions,
 } from "@alook/shared/client-errors/collector"
 
-const NATIVE_SHELL_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-
-function readInjectedNativeShellVersion(): string | undefined {
-  if (typeof window === "undefined") return undefined
-  const raw = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: { appVersion?: unknown } })
-    .__ALOOK_NATIVE_RUNTIME__?.appVersion
-  if (typeof raw !== "string") return undefined
-  const trimmed = raw.trim()
-  return trimmed.length <= 32 && NATIVE_SHELL_VERSION_RE.test(trimmed) ? trimmed : undefined
-}
-
 export function reportClientError(error: unknown, options?: ReportClientErrorOptions): boolean {
-  if (options?.state?.shellVersion !== undefined) {
-    return reportSharedClientError(error, options)
-  }
-  const shellVersion = readInjectedNativeShellVersion()
-  if (!shellVersion) {
-    return reportSharedClientError(error, options)
-  }
-  return reportSharedClientError(error, {
-    ...options,
-    state: {
-      ...options?.state,
-      shellVersion,
-    },
-  })
+  const raw = typeof window !== "undefined"
+    ? (window as Window & { __ALOOK_NATIVE_RUNTIME__?: { appVersion?: unknown } }).__ALOOK_NATIVE_RUNTIME__?.appVersion
+    : undefined
+  const v = typeof raw === "string" ? raw.trim() : ""
+  return reportSharedClientError(
+    error,
+    v && v.length <= 32 && /^\d+\.\d+\.\d+/.test(v) && options?.state?.shellVersion === undefined
+      ? { ...options, state: { ...options?.state, shellVersion: v } }
+      : options,
+  )
 }
 
-export {
-  installGlobalClientErrorListeners,
-  recordClientErrorBreadcrumb,
-}
+export { installGlobalClientErrorListeners, recordClientErrorBreadcrumb }

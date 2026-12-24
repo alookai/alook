@@ -13,8 +13,16 @@ vi.mock("@alook/shared/mode", () => ({
   tauriInvoke: (...args: unknown[]) => mocks.tauriInvoke(...args),
 }))
 
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
+import {
+  noteNativeLifecycleState,
+  notePageLifecycleFreeze,
+  notePageLifecycleResume,
+  resetBusinessSchemaLifecycleForTests,
+} from "../business-schema-lifecycle"
+import { WEB_BUILD_ID } from "../web-build"
 import {
   classifyBootIpcError,
   formatBootByteProgress,
@@ -24,6 +32,7 @@ import {
   isDesktopRuntimeBootShellIncompatible,
   normalizeBootSnapshot,
   primeDesktopShellVersion,
+  reloadIfNewerDocumentAvailable,
   reportDesktopBootClientError,
   reportDesktopBootTiming,
   resetDesktopRuntimeBootForTest,
@@ -861,5 +870,118 @@ describe("desktop-runtime-boot store", () => {
     await retryDesktopRuntimeBootNative()
     expect(getLastDesktopBootIpcFailureReason()).toBeNull()
     unsub()
+  })
+
+  it("reloadIfNewerDocumentAvailable skips offline/frozen/suspended/same-build, reloads once on newer build or waiting SW, respects 2s timeout, and prevents loops", async () => {
+    vi.useFakeTimers()
+    resetBusinessSchemaLifecycleForTests()
+    const storage = new Map<string, string>()
+    const replace = vi.fn()
+    const reload = vi.fn()
+    const windowEvents = new EventTarget()
+    let onLine = true
+    let liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
+    const unregister = vi.fn(async () => true)
+    const register = vi.fn(async () => ({ unregister }))
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(liveReply), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      }),
+    )
+
+    vi.stubGlobal("window", Object.assign(windowEvents, {
+      location: { href: "https://alook.ai/c/channels/s1/c1", origin: "https://alook.ai", replace, reload },
+      history: { state: null, replaceState: vi.fn() },
+    }))
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) },
+      removeItem: (key: string) => { storage.delete(key) },
+    })
+    vi.stubGlobal("navigator", {
+      get onLine() { return onLine },
+      serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })), register },
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      // 1) Same build without waiting SW returns false
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(replace).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+
+      // 2) Offline / frozen / suspended short-circuit without fetching
+      fetchMock.mockClear()
+      onLine = false
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      onLine = true
+
+      notePageLifecycleFreeze()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      notePageLifecycleResume()
+
+      noteNativeLifecycleState("suspended")
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      noteNativeLifecycleState("resumed")
+
+      // 3) Newer buildId triggers reloadForLatestDocument once; second call for same target is blocked
+      liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-self-heal-next" }
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
+      expect(replace).toHaveBeenCalledTimes(1)
+      expect(storage.get("alook:boot-retry-web-reload")).toBe(`${BUSINESS_SCHEMA_VERSION}:build-self-heal-next`)
+      windowEvents.dispatchEvent(new Event("pagehide"))
+
+      replace.mockClear()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(replace).not.toHaveBeenCalled()
+
+      // 4) Waiting SW on same buildId sends SKIP_WAITING and reloads once, then blocks loop
+      resetDesktopRuntimeBootForTest()
+      resetBusinessSchemaLifecycleForTests()
+      storage.clear()
+      reload.mockClear()
+      liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
+      const postMessage = vi.fn()
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: {
+          getRegistration: vi.fn(async () => ({ waiting: { postMessage }, unregister })),
+          register,
+        },
+      })
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
+      expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(storage.get("alook:boot-retry-web-reload")).toBe(`waiting_sw:${WEB_BUILD_ID}`)
+
+      reload.mockClear()
+      postMessage.mockClear()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(postMessage).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+
+      // 5) Hanging /version.json respects 2s bounded timeout and returns false cleanly
+      resetDesktopRuntimeBootForTest()
+      resetBusinessSchemaLifecycleForTests()
+      storage.clear()
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: {
+          getRegistration: vi.fn(async () => ({ unregister })),
+          register,
+        },
+      })
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}))
+      const pending = reloadIfNewerDocumentAvailable(5_000)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await pending).toBe(false)
+    } finally {
+      resetBusinessSchemaLifecycleForTests()
+      vi.useRealTimers()
+    }
   })
 })

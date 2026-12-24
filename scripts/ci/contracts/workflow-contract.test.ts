@@ -2235,7 +2235,7 @@ describe("Desktop image clipboard", () => {
       platforms: ["linux", "macOS", "windows"],
       local: false,
       remote: { urls: ["https://alook.ai"] },
-      permissions: ["desktop-commands"],
+      permissions: ["desktop-commands", "core:app:allow-version"],
     })
     expect(desktopDevConfig.app.security.capabilities).toEqual([
       "desktop-capability",
@@ -2245,7 +2245,7 @@ describe("Desktop image clipboard", () => {
         windows: ["main"],
         platforms: ["linux", "macOS", "windows"],
         remote: { urls: ["http://localhost:3000"] },
-        permissions: ["desktop-commands"],
+        permissions: ["desktop-commands", "core:app:allow-version"],
       }),
       "native-geometry",
       "native-geometry-windows",

@@ -41,13 +41,13 @@ import {
   type DesktopRuntimeBootStateProjection,
   type LocalBootStage,
 } from "@/lib/community/desktop-local-daemon-lifecycle"
-import { reloadIfNewerDocumentAvailable } from "@/lib/business-schema-lifecycle"
 import {
   DESKTOP_RUNTIME_BOOT_CHECK_REVEAL_MS,
   DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS,
   getDesktopRuntimeBootSnapshot,
   getLastDesktopBootIpcFailureReason,
   isDesktopRuntimeBootShellIncompatible,
+  reloadIfNewerDocumentAvailable,
   reportDesktopBootClientError,
   reportDesktopBootTiming,
   reportExternalBridgeReused,
