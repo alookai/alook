@@ -20,7 +20,6 @@ import {
 import {
   flushDaemonAnalyticsEvents,
   readMachineSocketAnalyticsDefaults,
-  recordWorkTurnAnalytics,
   recordWsDoAnalyticsEvent,
 } from "./analytics"
 import { handleMachineControlFetch, handleMachineTunnelUplinkFrame } from "./machine-control"
@@ -244,51 +243,6 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       ["machine.tunnel", wsDoPkg.version, "ok", ""],
       ["machine.tunnel", wsDoPkg.version, "error", "invalid_upstream_response"],
       ["machine.tunnel", wsDoPkg.version, "error", "http_500"],
-    ])
-  })
-
-  it("records work.turn analytics across completed, interrupted, failed, and local_bridge surfaces", () => {
-    const writeDataPoint = vi.fn()
-    const env = { ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
-    const ws = createMachineSocket({
-      type: "community-machine",
-      machineId: "cm_1",
-      userId: "u_1",
-      authenticated: true,
-      platform: "macos",
-      daemonVersion: "0.1.114",
-    })
-    const wsNoVersion = createMachineSocket({
-      type: "community-machine",
-      machineId: "cm_1",
-      userId: "u_1",
-      authenticated: true,
-      platform: "macos",
-    })
-    const identity = { userId: "u_1", machineId: "cm_1", credentialHash: "h" }
-
-    expect(recordWorkTurnAnalytics(env, ws, identity, { status: "completed", durationMs: 120 })).toBe(true)
-    expect(recordWorkTurnAnalytics(env, ws, identity, { status: "interrupted", localOrigin: { kind: "cli" }, durationMs: 45 })).toBe(true)
-    expect(recordWorkTurnAnalytics(env, ws, identity, { status: "failed" })).toBe(true)
-    expect(recordWorkTurnAnalytics(env, wsNoVersion, identity, { status: "completed", durationMs: 10 })).toBe(true)
-
-    expect(writeDataPoint.mock.calls.map((c) => ({ blobs: c[0].blobs, doubles: c[0].doubles }))).toEqual([
-      {
-        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "cloud_ws", "completed", "ok", "", ""],
-        doubles: [120, 1],
-      },
-      {
-        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "local_bridge", "interrupted", "cancelled", "", ""],
-        doubles: [45, 1],
-      },
-      {
-        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "cloud_ws", "failed", "error", "", ""],
-        doubles: [0, 1],
-      },
-      {
-        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "", "cloud_ws", "completed", "ok", "", ""],
-        doubles: [10, 1],
-      },
     ])
   })
 })

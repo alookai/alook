@@ -5,7 +5,6 @@ import {
   waitForEmailConnect,
   waitForImQrStart,
 } from "./machine-im"
-import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machine-work"
 import {
   parseAgentEventBatchBody,
   parseAgentWakeBatchBody,
@@ -169,11 +168,6 @@ export async function handleMachineControlFetch(
     const capability = "poolId" in op && isReactiveOnlyAccountPool(op.poolId) ? "accountsReactive" : "accounts"
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), capability, true))
   }
-
-  const workResponse = await handleMachineWorkFetch(context, request, url, (frame) =>
-    forwardToCommunityMachine(context, frame),
-  )
-  if (workResponse) return workResponse
 
   if (url.pathname === "/tunnel" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, REMOTE_TUNNEL_INTERNAL_MAX_BYTES)
@@ -497,9 +491,6 @@ async function forceCloseCommunityMachine(
     }
   }
   clearPendingTunnels(context)
-  if (identity) {
-    await clearWorkStateOnMachineOffline(context, identity)
-  }
   await context.ctx.storage.delete(IDENTITY_KEY)
   if (context.machineIdentityCache) context.machineIdentityCache.value = undefined
   await context.ctx.storage.delete(HANDLE_KEY)
