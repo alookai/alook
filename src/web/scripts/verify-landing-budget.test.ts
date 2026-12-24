@@ -109,10 +109,14 @@ describe("verify-landing-budget", () => {
     tempDirs.push(webRoot)
     const nextDir = join(webRoot, ".next")
     mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
+    mkdirSync(join(nextDir, "server/app/agents"), { recursive: true })
     mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
     const homeHtml = `<!doctype html><html><head>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/main.js"></script></body></html>`
+    const agentsHtml = `<!doctype html><html><head>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><main>Agents</main><script src="/_next/static/chunks/agents.js"></script></body></html>`
     const downloadHtml = `<!doctype html><html><head>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body><main>Download</main><script src="/_next/static/chunks/download.js"></script></body></html>`
@@ -120,6 +124,8 @@ describe("verify-landing-budget", () => {
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body><main>Tools</main><script src="/_next/static/chunks/tools.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/agents.html"), agentsHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/agents/claude-code.html"), agentsHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/download.html"), downloadHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/security.html"), homeHtml, "utf8")
@@ -131,12 +137,21 @@ describe("verify-landing-budget", () => {
     )
     writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/agents.js"), "console.log('agents')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/download.js"), "console.log('download')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
     writeFileSync(join(nextDir, "static/chunks/tools.js"), "console.log('tools')", "utf8")
 
     const metrics = verifyLandingBudget(webRoot)
-    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/download", "/pricing", "/sign-in", "/security", "/tools"])
+    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/agents", "/agents/claude-code", "/download", "/pricing", "/sign-in", "/security", "/tools"])
+
+    for (const marker of ["tiptap", "ProseMirror", "katex", "mermaid", "monaco"]) {
+      writeFileSync(join(nextDir, "static/chunks/agents.js"), `console.log(${JSON.stringify(marker)})`, "utf8")
+      expect(() => verifyLandingBudget(webRoot)).toThrow(
+        new RegExp(`\\[/agents\\] Forbidden vendor marker "${marker}"[\\s\\S]*\\[/agents/claude-code\\] Forbidden vendor marker "${marker}"`),
+      )
+    }
+    writeFileSync(join(nextDir, "static/chunks/agents.js"), "console.log('agents')", "utf8")
 
     for (const marker of ["tiptap", "ProseMirror", "katex", "mermaid", "Community read protocol confirmation mismatch"]) {
       writeFileSync(join(nextDir, "static/chunks/download.js"), `console.log(${JSON.stringify(marker)})`, "utf8")
@@ -180,11 +195,14 @@ describe("verify-landing-budget", () => {
     tempDirs.push(webRoot)
     const nextDir = join(webRoot, ".next")
     mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
+    mkdirSync(join(nextDir, "server/app/agents"), { recursive: true })
     mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
     const homeHtml = `<!doctype html><html><head>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/main.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/agents.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/agents/claude-code.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/download.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/tools.html"), homeHtml, "utf8")

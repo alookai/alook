@@ -286,15 +286,14 @@ describe("Tailwind v4 @source coverage contract", () => {
       expect(previewCss, `Missing preview rule ${rule} in community-preview.css`).toContain(rule)
     }
 
-    // Verify lazy/static preview roots import community-preview.css (and never community-utilities.css)
-    for (const relPath of [
-      "src/components/home/landing-shell-motion.tsx",
-      "src/components/agents/agent-hero-preview.tsx",
-    ]) {
-      const source = readFileSync(path.join(webRoot, relPath), "utf8")
-      expect(source, `${relPath} must import community-preview.css`).toContain('@/app/community-preview.css')
-      expect(source, `${relPath} must not load a second @layer utilities sheet`).not.toContain("community-utilities.css")
-    }
+    // Verify lazy preview root imports community-preview.css (and never community-utilities.css),
+    // while decoupled /agents* hero preview imports neither community stylesheet.
+    const motionSource = readFileSync(path.join(webRoot, "src/components/home/landing-shell-motion.tsx"), "utf8")
+    expect(motionSource, "landing-shell-motion.tsx must import community-preview.css").toContain("@/app/community-preview.css")
+    expect(motionSource, "landing-shell-motion.tsx must not load a second @layer utilities sheet").not.toContain("community-utilities.css")
+    const agentsPreviewSource = readFileSync(path.join(webRoot, "src/components/agents/agent-hero-preview.tsx"), "utf8")
+    expect(agentsPreviewSource, "agent-hero-preview.tsx must stay decoupled from community-preview.css").not.toContain("community-preview.css")
+    expect(agentsPreviewSource, "agent-hero-preview.tsx must not load community-utilities.css").not.toContain("community-utilities.css")
   })
 
   it("isolates /tools Tailwind utilities out of public-utilities.css into tools-utilities.css with 100% coverage", async () => {
