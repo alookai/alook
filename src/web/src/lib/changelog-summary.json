@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.117",
+    "date": "2026-12-24",
+    "summary": "Desktop Linux ARM64 & macOS Computer Use Setup, Split Tasks/Bots Dock, On-Hold Tasks, and Full-Stack D1 Batching",
+    "highlightCount": 4
+  },
+  {
     "version": "v0.1.116",
     "date": "2026-12-24",
     "summary": "Desktop Managed Local Runtime, Interactive Alook Pages, GenUI, and Messaging Kernel Phase 2",

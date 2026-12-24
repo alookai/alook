@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.117",
+    "date": "2026-12-24",
+    "summary": "Desktop Linux ARM64 & macOS Computer Use Setup, Split Tasks/Bots Dock, On-Hold Tasks, and Full-Stack D1 Batching",
+    "highlights": [
+      "Shipped the v0.1.117 Desktop release across macOS (Apple Liquid Glass icons, unified Alook Computer Use permissions with auto-registration), Windows (statically linked VC runtime in the bundled helper), and Linux x64/ARM64, alongside faster legacy boot recovery and clearer download CTAs with platform icons and installer sizes.",
+      "Split the bottom-left rail dock into independent Bots and Tasks triggers with right-click/long-press visibility customization, added an `On hold` task state (pausing follow-up reminders while keeping `Blocked` reminders active with blocker handles), introduced collapsible task groups prioritizing `Blocked by you`, and eliminated message-list folding and timeline preview jitter.",
+      "Upgraded bot runtime reliability with 30-minute running liveness sync reminders, automatic bot memory hygiene reminders, hardened local privacy filtering and diagnostics, and retired legacy Workbench tabs from the rail and quick switcher in favor of `/c/me/bots`.",
+      "Eliminated remaining D1 N+1 query loops across inbox, schedules, presence, wake context, interactive pages, and external IM/email dispatch, added fail-fast 503 overload protection, replaced GitHub API polling with OIDC manifest sync on `releases.alook.ai`, and wired end-to-end privacy-aware WAE product telemetry."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.117"
+  },
+  {
     "version": "v0.1.116",
     "date": "2026-12-24",
     "summary": "Desktop Managed Local Runtime, Interactive Alook Pages, GenUI, and Messaging Kernel Phase 2",
