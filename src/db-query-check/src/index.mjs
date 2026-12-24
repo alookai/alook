@@ -17,6 +17,15 @@ export {
 } from './analyzer/correlated-exists.mjs'
 
 export {
+  LOOP_AWAIT_DB_RATCHET_SCHEMA_VERSION,
+  collectLoopAwaitDbFiles,
+  evaluateLoopAwaitDbRatchet,
+  loadLoopAwaitDbRatchet,
+  scanLoopAwaitDbFiles,
+  scanLoopAwaitDbSource,
+} from './analyzer/loop-await-db.mjs'
+
+export {
   explainQueryPlan,
   extractTableAliases,
   measureSqlCost,

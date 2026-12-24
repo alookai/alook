@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { loadSqlite, walkMatchingFiles } from '../config.mjs'
 import { openMigratedDatabase } from '../analyzer/analyze.mjs'
 import { loadCorrelatedExistsRatchet } from '../analyzer/correlated-exists.mjs'
+import { evaluateLoopAwaitDbRatchet, loadLoopAwaitDbRatchet, scanLoopAwaitDbFiles } from '../analyzer/loop-await-db.mjs'
 import {
   computeInputFingerprint,
   computeInventorySourcesHash,
@@ -90,6 +91,17 @@ export async function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
   const SqliteCtor = loadSqlite({ root, resolveFrom: config.sqlite.resolveFrom })
   const migrationsPath = resolve(root, config.migrationsDir)
   const ratchetPath = config.ratchets.correlatedExistsPath ? resolve(root, config.ratchets.correlatedExistsPath) : null
+  const loopAwaitDbRatchetPath = config.ratchets.loopAwaitDbPath ? resolve(root, config.ratchets.loopAwaitDbPath) : null
+  const runLoopAwaitDbCheck = enforceTightening => {
+    const roots = config.ratchets.loopAwaitDbRoots ?? []
+    if (!roots.length && !loopAwaitDbRatchetPath) return undefined
+    const { findings } = scanLoopAwaitDbFiles(root, roots)
+    const ratchet = loopAwaitDbRatchetPath ? loadLoopAwaitDbRatchet(loopAwaitDbRatchetPath) : null
+    return evaluateLoopAwaitDbRatchet(findings, ratchet, {
+      enforceTightening,
+      ratchetLabel: config.ratchets.loopAwaitDbLabel,
+    })
+  }
   const env = {
     cacheDir: process.env.DB_QUERY_CHECK_CACHE_DIR?.trim() || '',
     inventoryFile: process.env.DB_QUERY_CHECK_INVENTORY_FILE?.trim() || '',
@@ -148,6 +160,7 @@ export async function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
       const report = buildReport(benchDb, inventory, capture, child.status ?? 1, {
         analyzerOptions: config.analyzer,
         correlatedExistsRatchet,
+        loopAwaitDb: runLoopAwaitDbCheck(false),
         enforceRatchetTightening: false,
         ratchetLabel: config.ratchets.correlatedExistsLabel,
       })
@@ -157,10 +170,11 @@ export async function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
         outcome: report.outcome,
         hazards: report.summary.hazards,
         correlatedExistsRatchetViolations: report.summary.correlatedExistsRatchetViolations,
+        loopAwaitDbViolations: report.summary.loopAwaitDbViolations,
         unattributedStatements: report.summary.unattributedStatements,
         benchReport: benchOut,
       }))
-      return (child.status ?? 1) !== 0 || report.summary.hazards > 0 || report.summary.correlatedExistsRatchetViolations > 0 || report.summary.unattributedStatements > 0 ? 1 : 0
+      return (child.status ?? 1) !== 0 || report.summary.hazards > 0 || report.summary.correlatedExistsRatchetViolations > 0 || report.summary.loopAwaitDbViolations > 0 || report.summary.unattributedStatements > 0 ? 1 : 0
     } finally {
       benchDb?.close()
       rmSync(capture, { recursive: true, force: true })
@@ -238,6 +252,7 @@ export async function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
     const report = buildReport(db, inventory, capture, child.status ?? 1, {
       analyzerOptions: config.analyzer,
       correlatedExistsRatchet,
+      loopAwaitDb: runLoopAwaitDbCheck(requireComplete || filters.length === 0),
       enforceRatchetTightening: requireComplete || filters.length === 0,
       ratchetLabel: config.ratchets.correlatedExistsLabel,
     })

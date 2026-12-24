@@ -65,7 +65,8 @@ describe("durable mark notes", () => {
     const followMigration = "0150_mark_follow.sql"
     const taskMarksMigration = "0167_bot_task_marks.sql"
     const blockedByMigration = "0169_bot_mark_blocked_by.sql"
-    for (const file of readdirSync(migrations).filter(file => file.endsWith(".sql") && file !== noteMigration && file !== timeMigration && file !== followMigration && file !== taskMarksMigration && file !== blockedByMigration).sort()) {
+    const botTaskDoneIdxMigration = "0174_bot_task_event_done_idx.sql"
+    for (const file of readdirSync(migrations).filter(file => file.endsWith(".sql") && file !== noteMigration && file !== timeMigration && file !== followMigration && file !== taskMarksMigration && file !== blockedByMigration && file !== botTaskDoneIdxMigration).sort()) {
       sqlite.exec(readFileSync(new URL(file, migrations), "utf8"))
     }
     const seed = drizzle(sqlite)
@@ -80,6 +81,7 @@ describe("durable mark notes", () => {
     sqlite.exec(readFileSync(new URL(followMigration, migrations), "utf8"))
     sqlite.exec(readFileSync(new URL(taskMarksMigration, migrations), "utf8"))
     sqlite.exec(readFileSync(new URL(blockedByMigration, migrations), "utf8"))
+    sqlite.exec(readFileSync(new URL(botTaskDoneIdxMigration, migrations), "utf8"))
     db = drizzle(sqlite) as unknown as Database
   })
   afterEach(() => { sqlite.close(); vi.useRealTimers() })

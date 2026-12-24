@@ -17,6 +17,7 @@ import {
   communityChannel,
   communityChannelMember,
   communityMention,
+  UNREAD_MENTION_SQL,
   communityMessage,
   communityServer,
   communityServerMember,
@@ -679,7 +680,7 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
         : [
             chanPred,
             eq(communityMention.userId, botUserId),
-            eq(communityMention.read, 0),
+            UNREAD_MENTION_SQL,
             eq(communityMention.channelId, communityChannel.id),
             gt(communityMention.messageSeq, explicitSeenSeq),
             eq(communityMessage.id, communityMention.messageId),

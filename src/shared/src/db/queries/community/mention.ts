@@ -1,5 +1,5 @@
 import { eq, and, gt, inArray, isNull, desc, exists, lte, sql, type SQL } from "drizzle-orm";
-import { accountChannelCursor, communityChannel, communityMention, communityMessage } from "../../community-schema";
+import { accountChannelCursor, communityChannel, communityMention, UNREAD_MENTION_SQL, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
@@ -74,7 +74,7 @@ function buildUnreadMentionScopesQuery(
     )
     .where(and(
       eq(communityMention.userId, userId),
-      eq(communityMention.read, 0),
+      UNREAD_MENTION_SQL,
       eq(communityMessage.id, communityMention.messageId),
       ...liveNonSystemMentionMessageConds,
       eq(communityChannel.id, communityMessage.channelId),
@@ -184,7 +184,7 @@ export function buildUnreadMentionsBatchQuery(
     .where(
       and(
         eq(communityMention.userId, userId),
-        sql`${communityMention.read} = 0`,
+        UNREAD_MENTION_SQL,
         ...liveNonSystemMentionMessageConds,
         isNull(archivedForumOpenerTag.messageId),
         gt(
@@ -357,7 +357,7 @@ export async function markAllMentionsReadWithRevision(
   db: Database,
   userId: string
 ) {
-  const where = and(eq(communityMention.userId, userId), eq(communityMention.read, 0))!;
+  const where = and(eq(communityMention.userId, userId), UNREAD_MENTION_SQL)!;
   return runMentionRevisionBatch(
     db,
     userId,
@@ -374,7 +374,7 @@ export function markMessageMentionReadBuilder(db: Database, userId: string, mess
       and(
         eq(communityMention.userId, userId),
         eq(communityMention.messageId, messageId),
-        eq(communityMention.read, 0),
+        UNREAD_MENTION_SQL,
       ),
     );
 }
@@ -396,7 +396,7 @@ function matchingUnreadMentionIdsQuery(
     .where(
       and(
         eq(communityMention.userId, userId),
-        sql`${communityMention.read} = 0`,
+        UNREAD_MENTION_SQL,
         eq(communityMention.channelId, targetChannelId),
         lte(communityMention.messageSeq, targetSeq),
       ),
@@ -474,7 +474,7 @@ export async function dismissMentionWithRevision(
   const where = and(
     eq(communityMention.id, mentionId),
     eq(communityMention.userId, userId),
-    eq(communityMention.read, 0),
+    UNREAD_MENTION_SQL,
   )!;
   return runMentionRevisionBatch(db, userId, where, db.delete(communityMention).where(where));
 }

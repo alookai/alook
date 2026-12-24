@@ -30,6 +30,9 @@ const q = vi.hoisted(() => ({
   session: {
     getSessionWithUserByToken: vi.fn(),
   },
+  user: {
+    getUsersByIdsInternal: vi.fn(),
+  },
   communityPage: {
     listOwnedPages: vi.fn(),
     getOwnedPage: vi.fn(),
@@ -1202,5 +1205,77 @@ describe("pages & public-pages routes", () => {
       expect(q.communityPage.getOwnedPage).not.toHaveBeenCalled()
       expect(q.communityPage.getReadableResource).not.toHaveBeenCalled()
     }
+  })
+
+  it("overlaps viewer-token direct-open RPC with creator-bot reads and runs linked+owned page lookups concurrently", async () => {
+    const storedPage = {
+      id: "page_overlap_1",
+      artifactId: "art_overlap_1",
+      archiveAttachmentId: "att_overlap_1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: null,
+      type: "page" as const,
+      title: "Overlap Test",
+      createdAt: "2026-08-24T00:00:00.000Z",
+    }
+    const order: string[] = []
+    let releaseReadable!: () => void
+    let releaseHost!: () => void
+    q.communityPage.getReadablePage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          order.push("readable:start")
+          releaseReadable = () => resolve(null)
+        }),
+    )
+    q.communityPage.getOwnedPage.mockImplementationOnce(async () => {
+      order.push("owned:start")
+      releaseReadable()
+      return storedPage
+    })
+    q.user.getUsersByIdsInternal.mockImplementationOnce(async () => {
+      order.push("creatorBot:start")
+      releaseHost()
+      return [{ id: "bot_1", name: "PageBot", isBot: true, deletedAt: null, ownerUserId: "owner_1" }]
+    })
+    ;(env.ALOOK_PAGE_HOST!.fetch as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          order.push("pageHost:start")
+          releaseHost = () =>
+            resolve(
+              Response.json({
+                directUrl: "https://alook.page/direct/overlap-token",
+                contentOrigin: "https://alook.page",
+              }),
+            )
+        }),
+    )
+
+    const res = await app.request(
+      "https://alook.ai/api/community/pages/page_overlap_1/viewer-token",
+      {
+        method: "POST",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      },
+      env,
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({
+      directUrl: "https://alook.page/direct/overlap-token",
+      canManageShare: true,
+      canWrite: true,
+      canSend: true,
+      botName: "PageBot",
+    })
+    expect(order.indexOf("owned:start")).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf("pageHost:start")).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf("creatorBot:start")).toBeGreaterThanOrEqual(0)
   })
 })

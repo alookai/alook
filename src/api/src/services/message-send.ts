@@ -49,14 +49,16 @@ async function resolveConfirmationProfiles(
   db: Database,
   allMessages: readonly CommunityMessageResource[],
   profileScope: ActorVisibilityScope,
-  prefetchedAuthorProfile?: CommunityResourceProfile,
+  prefetchedProfiles?: readonly CommunityResourceProfile[],
 ): Promise<CommunityResourceProfile[]> {
   const requiredProfileIds = communityMessageProfileIds(allMessages)
-  return prefetchedAuthorProfile
-    && requiredProfileIds.length === 1
-    && requiredProfileIds[0] === prefetchedAuthorProfile.id
-    ? [prefetchedAuthorProfile]
-    : readCommunityMessageProfiles(db, allMessages, profileScope)
+  if (prefetchedProfiles?.length) {
+    const byId = new Map(prefetchedProfiles.map((profile) => [profile.id, profile]))
+    if (requiredProfileIds.every((id) => byId.has(id))) {
+      return requiredProfileIds.map((id) => byId.get(id)!)
+    }
+  }
+  return readCommunityMessageProfiles(db, allMessages, profileScope)
 }
 
 async function humanMessageConfirmation(
@@ -74,11 +76,11 @@ async function humanMessageConfirmation(
   },
   status: number,
   profileScope: ActorVisibilityScope,
-  prefetchedAuthorProfile?: CommunityResourceProfile,
+  prefetchedProfiles?: readonly CommunityResourceProfile[],
 ): Promise<Response> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
   const allMessages = [message, ...(payload.relatedMessages ?? [])]
-  const profiles = await resolveConfirmationProfiles(db, allMessages, profileScope, prefetchedAuthorProfile)
+  const profiles = await resolveConfirmationProfiles(db, allMessages, profileScope, prefetchedProfiles)
   return Response.json(
     CommunityMessagePostedSchema.parse({
       contractVersion: contract,
@@ -358,7 +360,10 @@ export async function handleHumanSend(
         db,
         [parsedReplyMessage, ...(replyMapped.relatedMessages ?? [])],
         forumProfileScope,
-        replyResult.deduped ? undefined : (replyResult.authorResourceProfile ?? created.authorResourceProfile),
+        [
+          ...(replyResult.deduped ? [] : (replyResult.authorResourceProfile ?? created.authorResourceProfile ? [replyResult.authorResourceProfile ?? created.authorResourceProfile!] : [])),
+          ...("prefetchedProfiles" in replyMapped && replyMapped.prefetchedProfiles ? replyMapped.prefetchedProfiles : []),
+        ],
       )
       initialReplyPayload = {
         message: parsedReplyMessage,
@@ -385,7 +390,7 @@ export async function handleHumanSend(
       },
       created.deduped ? 200 : 201,
       forumProfileScope,
-      created.deduped ? undefined : created.authorResourceProfile,
+      created.deduped ? undefined : (created.authorResourceProfile ? [created.authorResourceProfile] : undefined),
     )
     const combinedBroadcast =
       created.broadcast || replyResult?.broadcast
@@ -516,9 +521,14 @@ export async function handleHumanSend(
     channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
     authorResourceProfile: result.authorResourceProfile,
   })
+  const confirmationProfileScope = scopeForChannel(userId, {
+    serverId: resolvedChannel?.serverId ?? null,
+    type: resolvedChannel?.type ?? target.kind,
+  })
   const [mapped, localWakes] = await Promise.all([
     mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
       hasAttachments: result.deduped === true || attachmentIds.length > 0,
+      profileScope: confirmationProfileScope,
     }),
     result.deduped
       ? Promise.resolve(undefined)
@@ -531,21 +541,23 @@ export async function handleHumanSend(
           "human_local_wakes_failed",
         ),
   ])
+  const { prefetchedProfiles: mappedProfiles, ...mappedRest } =
+    "prefetchedProfiles" in mapped ? mapped : { ...mapped, prefetchedProfiles: undefined }
   const response = await humanMessageConfirmation(
     db,
     contract,
     target.channelId,
     {
-      ...mapped,
+      ...mappedRest,
       deduped: result.deduped,
       ...(localWakes ? { localWakes } : {}),
     },
     201,
-    scopeForChannel(userId, {
-      serverId: resolvedChannel?.serverId ?? null,
-      type: resolvedChannel?.type ?? target.kind,
-    }),
-    result.deduped ? undefined : result.authorResourceProfile,
+    confirmationProfileScope,
+    [
+      ...(!result.deduped && result.authorResourceProfile ? [result.authorResourceProfile] : []),
+      ...(mappedProfiles ?? []),
+    ],
   )
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response
@@ -583,24 +595,33 @@ export async function sendHumanForwardedMessage(
     return Response.json({ error: created.error }, { status: created.status })
   }
 
+  const forwardProfileScope = scopeForChannel(params.authorId, {
+    serverId: "serverId" in params.target ? params.target.serverId : null,
+    type: params.target.kind,
+  })
   const mapped = await mapPostedMessageForApi(
     deps.db,
     params.target.channelId,
     { ...created.row, clientNonce: params.clientNonce },
     params.contract,
-    { hasAttachments: created.deduped === true || (params.attachmentIds?.length ?? 0) > 0 },
+    {
+      hasAttachments: created.deduped === true || (params.attachmentIds?.length ?? 0) > 0,
+      profileScope: forwardProfileScope,
+    },
   )
+  const { prefetchedProfiles: mappedProfiles, ...mappedRest } =
+    "prefetchedProfiles" in mapped ? mapped : { ...mapped, prefetchedProfiles: undefined }
 
   return humanMessageConfirmation(
     deps.db,
     params.contract,
     params.target.channelId,
-    { ...mapped, deduped: created.deduped },
+    { ...mappedRest, deduped: created.deduped },
     created.deduped ? 200 : 201,
-    scopeForChannel(params.authorId, {
-      serverId: "serverId" in params.target ? params.target.serverId : null,
-      type: params.target.kind,
-    }),
-    created.deduped ? undefined : created.authorResourceProfile,
+    forwardProfileScope,
+    [
+      ...(!created.deduped && created.authorResourceProfile ? [created.authorResourceProfile] : []),
+      ...(mappedProfiles ?? []),
+    ],
   )
 }

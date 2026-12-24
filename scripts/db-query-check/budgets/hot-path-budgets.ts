@@ -32,7 +32,9 @@ import {
 } from "../../../src/ws-do/src/ws-durable/provider-telemetry-persistence"
 import { runAttentionPassiveScalingBudget } from "./attention-passive-scaling"
 import { HOT_PATH_PRESETS, makeQuotaSnapshot, makeUsageSnapshot, seedFixture } from "./fixture"
+import { runExtraHotPathBudgets } from "./hot-path-budgets-extra"
 import {
+  assertConstantQueryScaling,
   d1Adapter,
   explainDetails,
   recordMetric,
@@ -697,10 +699,10 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
     {
       const failures: string[] = []
       const botIds = ["bot_1", "bot_2", "bot_3", "bot_4", "bot_5"]
-      const runResyncBot = async () => {
+      const runResyncBot = async (ids: readonly string[] = botIds) => {
         const [settingsByBot, markedBotIds, anchorScope] = await Promise.all([
-          loadNotificationSettingLookupsForUsers(db, botIds),
-          listUserIdsWithAnyMarks(db, botIds),
+          loadNotificationSettingLookupsForUsers(db, ids),
+          listUserIdsWithAnyMarks(db, ids),
           listAccessVisibleAnchorScopeForUser(db, "bot_1"),
         ])
         const latest = await getLatestUnreadMessageForAgent(db, "bot_1", {
@@ -710,15 +712,28 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
         return { latest, markedBotIds }
       }
 
+      const botIds20 = [...botIds, ...Array.from({ length: 18 }, (_, i) => `bot_scale_${i + 1}`)]
       captured.length = 0
       capturing = true
-      const out = await runResyncBot()
+      const out = await runResyncBot(botIds)
       capturing = false
-
       const sqlCount = captured.length
+
+      captured.length = 0
+      capturing = true
+      await runResyncBot(botIds20)
+      capturing = false
+      const sqlCount20 = captured.length
+
       if (!out.latest?.messageId) failures.push("expected latest unread message for bot_1 during resync")
       if (out.markedBotIds.size !== 0) failures.push(`expected 0 marked bots, got ${out.markedBotIds.size}`)
       if (sqlCount > 9) failures.push(`expected <= 9 SQLs for batched resync-wakes check, got ${sqlCount}`)
+      assertConstantQueryScaling(
+        "daemon.resync_wakes_prefilter",
+        { n: 2, sqlCount },
+        { n: 20, sqlCount: sqlCount20 },
+        failures,
+      )
 
       const t0 = performance.now()
       for (let i = 0; i < preset.iterations.resyncWakesPrefilter; i++) {
@@ -729,6 +744,17 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
         recordMetric("daemon.resync_wakes_prefilter", preset.iterations.resyncWakesPrefilter, sqlCount, 0, "batched settings + mark covering-idx prefilter + notify partial idx", elapsed, failures),
       )
     }
+
+    await runExtraHotPathBudgets({
+      sqlite,
+      db,
+      preset,
+      captured,
+      setCapturing: (on) => {
+        capturing = on
+      },
+      budgets,
+    })
 
     const failures = budgets.flatMap((entry) => entry.failures.map((msg) => `[${entry.id}] ${msg}`))
     return { preset: presetName, totalChannels, seedMs, budgets, failures }

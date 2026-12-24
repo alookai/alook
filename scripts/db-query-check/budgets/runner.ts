@@ -86,6 +86,20 @@ export function assertHotPathBudgets(report: HotPathBudgetReport): void {
   }
 }
 
+export function assertConstantQueryScaling(
+  label: string,
+  small: { n: number; sqlCount: number },
+  large: { n: number; sqlCount: number },
+  failures: string[],
+  maxDelta = 0,
+): void {
+  if (large.sqlCount - small.sqlCount > maxDelta) {
+    failures.push(
+      `${label} SQL count scaled with N (N=${small.n}: ${small.sqlCount} SQL -> N=${large.n}: ${large.sqlCount} SQL, allowed delta <= ${maxDelta})`,
+    )
+  }
+}
+
 export function formatHotPathBudgetTable(report: HotPathBudgetReport): string {
   const lines = [
     `DB Hot-Path Budgets & Benchmark (preset=${report.preset}, channels=${report.totalChannels.toLocaleString()}, seed=${report.seedMs}ms)`,

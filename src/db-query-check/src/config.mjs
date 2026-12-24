@@ -96,6 +96,9 @@ export function defineDbQueryCheckConfig(config) {
     ratchets: {
       correlatedExistsPath: config.ratchets?.correlatedExistsPath ?? null,
       correlatedExistsLabel: config.ratchets?.correlatedExistsLabel ?? 'correlated-exists-ratchet.json',
+      loopAwaitDbPath: config.ratchets?.loopAwaitDbPath ?? null,
+      loopAwaitDbLabel: config.ratchets?.loopAwaitDbLabel ?? 'loop-await-db-ratchet.json',
+      loopAwaitDbRoots: config.ratchets?.loopAwaitDbRoots ?? [],
     },
     analyzer,
     hooks: {

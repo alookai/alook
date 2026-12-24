@@ -208,8 +208,149 @@ export function inListNullPlannerTrapRisks(db, sql, params, schema, tenantOwned,
   return risks
 }
 
+function parseSingleLiteralPartialPredicate(indexSql) {
+  const match = /\bWHERE\s+(?:["`]?([a-zA-Z_][a-zA-Z_0-9]*)["`]?)\s*=\s*(-?\d+|'(?:''|[^'])*')\s*$/i.exec(indexSql ?? '')
+  if (!match) return null
+  const col = match[1]
+  const rawLiteral = match[2]
+  const value = rawLiteral.startsWith("'")
+    ? rawLiteral.slice(1, -1).replaceAll("''", "'")
+    : Number(rawLiteral)
+  return { col, rawLiteral, value }
+}
+
+function inlineBoundPartialColumnParams(sql, params, col, rawLiteral, value) {
+  const colRe = new RegExp(`(^|[\\s(,])(?:["\`]?[a-zA-Z_][a-zA-Z_0-9]*["\`]?\\.)?["\`]?${col}["\`]?\\s*=\\s*$`, 'i')
+  let out = ''
+  const nextParams = []
+  let paramIdx = 0
+  let replaced = 0
+  let inSingle = false
+  let inDouble = false
+  let inUpdateSet = false
+  let lastWord = ''
+
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i]
+    if (inSingle) {
+      out += ch
+      if (ch === "'" && sql[i + 1] === "'") {
+        out += sql[i + 1]
+        i += 1
+      } else if (ch === "'") {
+        inSingle = false
+      }
+      continue
+    }
+    if (inDouble) {
+      out += ch
+      if (ch === '"' && sql[i + 1] === '"') {
+        out += sql[i + 1]
+        i += 1
+      } else if (ch === '"') {
+        inDouble = false
+      }
+      continue
+    }
+    if (ch === "'") {
+      inSingle = true
+      lastWord = ''
+      out += ch
+      continue
+    }
+    if (ch === '"') {
+      inDouble = true
+      lastWord = ''
+      out += ch
+      continue
+    }
+    if (/[a-zA-Z0-9_]/.test(ch)) {
+      lastWord += ch
+      out += ch
+      continue
+    }
+    if (lastWord) {
+      const upper = lastWord.toUpperCase()
+      if (upper === 'SET') inUpdateSet = true
+      else if (upper === 'WHERE' || upper === 'RETURNING' || upper === 'FROM') inUpdateSet = false
+      lastWord = ''
+    }
+    if (ch === '?') {
+      const boundVal = params[paramIdx]
+      const matchesVal = boundVal === value || (typeof value === 'number' && typeof boundVal === 'boolean' && Number(boundVal) === value)
+      if (!inUpdateSet && matchesVal && colRe.test(out)) {
+        out += rawLiteral
+        replaced += 1
+      } else {
+        out += ch
+        nextParams.push(boundVal)
+      }
+      paramIdx += 1
+      continue
+    }
+    out += ch
+  }
+  return replaced > 0 ? { sql: out, params: nextParams } : null
+}
+
+function missedPartialIndexByBoundParamRisks(db, sql, params, plan, schema) {
+  if (!params.length) return []
+  const usedIndexes = new Set()
+  const nonPartialSearchesByTable = new Map()
+  for (const row of plan) {
+    const match = /\b(?:SEARCH|SCAN)\s+(\S+)\s+(?:AS\s+\S+\s+)?(?:EXISTS\s+)?USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\b/.exec(row.detail)
+    if (!match) continue
+    usedIndexes.add(match[2])
+    const source = schema.find(item => item.type === 'index' && item.name === match[2])
+    if (!source || /\bWHERE\b/i.test(source.sql ?? '')) continue
+    const list = nonPartialSearchesByTable.get(source.tbl_name) ?? []
+    list.push(source.name)
+    nonPartialSearchesByTable.set(source.tbl_name, list)
+  }
+  if (!nonPartialSearchesByTable.size) return []
+
+  const origTempBtrees = plan.filter(row => /\bUSE TEMP B-TREE\b/.test(row.detail)).length
+  const risks = []
+  const seen = new Set()
+  for (const [table, fallbackIndexes] of nonPartialSearchesByTable) {
+    const candidates = schema.filter(
+      item => item.type === 'index' && item.tbl_name === table && !usedIndexes.has(item.name) && /\bWHERE\b/i.test(item.sql ?? ''),
+    )
+    for (const candidate of candidates) {
+      const pred = parseSingleLiteralPartialPredicate(candidate.sql)
+      if (!pred) continue
+      const rewritten = inlineBoundPartialColumnParams(sql, params, pred.col, pred.rawLiteral, pred.value)
+      if (!rewritten) continue
+      let rewrittenPlan
+      try {
+        rewrittenPlan = db.prepare(`EXPLAIN QUERY PLAN ${rewritten.sql}`).all(...rewritten.params)
+      } catch {
+        continue
+      }
+      const usesCandidate = rewrittenPlan.some(
+        row => new RegExp(`\\bSEARCH\\s+.*?\\bUSING\\s+(?:COVERING\\s+)?INDEX\\s+${candidate.name}\\b`).test(row.detail),
+      )
+      if (!usesCandidate) continue
+      const rewrittenScansTable = rewrittenPlan.some(row => new RegExp(`\\bSCAN\\s+${table}\\b`).test(row.detail))
+      const rewrittenTempBtrees = rewrittenPlan.filter(row => /\bUSE TEMP B-TREE\b/.test(row.detail)).length
+      if (rewrittenScansTable || rewrittenTempBtrees > origTempBtrees) continue
+      const key = `${table}:${candidate.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      risks.push({
+        table,
+        index: fallbackIndexes[0],
+        detail: `partial index ${candidate.name} on ${table} missed via bound ${pred.col} = ? (fell back to ${fallbackIndexes[0]})`,
+        reason: `bound parameter on ${pred.col} = ? prevents SQLite/D1 from matching partial index ${candidate.name}; inline the partial-index predicate as a SQL literal`,
+      })
+    }
+  }
+  return risks
+}
+
 export function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
   if (!params.length) return []
+  const missedRisks = missedPartialIndexByBoundParamRisks(db, sql, params, plan, schema)
   const usedPartialIndexes = new Map()
   for (const row of plan) {
     const match = /\bSEARCH\s+(\S+)\s+(?:AS\s+\S+\s+)?(?:EXISTS\s+)?USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\s+\(([^()]*)\)/.exec(row.detail)
@@ -223,13 +364,13 @@ export function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
     }
     usedPartialIndexes.set(source.name, { source, cols })
   }
-  if (!usedPartialIndexes.size) return []
+  if (!usedPartialIndexes.size) return missedRisks
   const opaqueParams = params.map(opaqueParamValue)
   let opaquePlan
   try {
     opaquePlan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...opaqueParams)
   } catch {
-    return []
+    return missedRisks
   }
   const opaqueIndexes = new Set()
   for (const row of opaquePlan) {
@@ -238,14 +379,16 @@ export function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
   }
   const origTempBtrees = plan.filter(row => /\bUSE TEMP B-TREE\b/.test(row.detail)).length
   const opaqueTempBtrees = opaquePlan.filter(row => /\bUSE TEMP B-TREE\b/.test(row.detail)).length
-  const risks = []
+  const risks = [...missedRisks]
   for (const [name, { source, cols }] of usedPartialIndexes) {
     if (opaqueIndexes.has(name)) continue
+    const pred = parseSingleLiteralPartialPredicate(source.sql)
+    const requiredCols = new Set([...cols, ...(pred ? [pred.col] : [])])
     const opaqueScansTable = opaquePlan.some(row => new RegExp(`\\bSCAN\\s+${source.tbl_name}\\b`).test(row.detail))
     const opaqueTableSearches = extractPlanIndexConstraints(opaquePlan, schema, source.tbl_name)
     const hasEquivalentFallback = !opaqueScansTable &&
       opaqueTempBtrees <= origTempBtrees &&
-      opaqueTableSearches.some(entry => [...cols].every(col => entry.cols.has(col)))
+      opaqueTableSearches.some(entry => [...requiredCols].every(col => entry.cols.has(col)))
     if (hasEquivalentFallback) continue
     risks.push({
       table: source.tbl_name,

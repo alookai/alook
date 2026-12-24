@@ -18,6 +18,7 @@ import { nanoid } from "nanoid";
 import {
   communityAttachment,
   communityBotTaskEvent,
+  DONE_BOT_TASK_EVENT_SQL,
   communityChannel,
   communityMessage,
   communityMessageAttachment,
@@ -446,7 +447,7 @@ export async function listOwnerBotTaskData(
         )),
         doneParticipantsRead.query.where(and(
           eq(communityBotTaskEvent.messageId, sql<string>`CAST(active_msg.value AS TEXT)`),
-          eq(communityBotTaskEvent.kind, "done"),
+          DONE_BOT_TASK_EVENT_SQL,
           doneParticipantsRead.where,
         )),
       ])
@@ -597,7 +598,7 @@ export async function getOwnerBotTaskDetailData(
     detailDoneRead.query
       .where(and(
         eq(communityBotTaskEvent.messageId, opts.messageId),
-        eq(communityBotTaskEvent.kind, "done"),
+        DONE_BOT_TASK_EVENT_SQL,
         detailDoneRead.where,
       ))
       .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
@@ -607,7 +608,7 @@ export async function getOwnerBotTaskDetailData(
     ownerDoneRead.query
       .where(and(
         eq(communityBotTaskEvent.messageId, opts.messageId),
-        eq(communityBotTaskEvent.kind, "done"),
+        DONE_BOT_TASK_EVENT_SQL,
         ownedBotIdFilter,
         ...(opts.ownerUserId ? [sql`+${communityBotTaskEvent.ownerUserId} = ${opts.ownerUserId}`] : []),
         ownerDoneRead.where,
