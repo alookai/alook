@@ -5,7 +5,7 @@ import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, currentDownloadTargets, type Down
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
-import { DesktopPlatformIcon, formatInstallerSizeLabel, InstallerSizeBadge } from "./platform-icon"
+import { DesktopPlatformIcon, formatInstallerSizeLabel, InstallerSizeBadge } from "@/components/home/hero-download-cta"
 
 // The shared keycap button (ui/Button styles + data-variant for the theme), on a native link.
 const PRIMARY = buttonVariants({ size: "lg" }) + " h-12 px-5 text-sm"
@@ -56,7 +56,7 @@ export function DownloadCurrentPlatform({ installers, initialEnvironment }: { in
                 delivery: "direct_installer",
               })}
             >
-              <DesktopPlatformIcon platform={platform} className="size-4.5" />
+              <DesktopPlatformIcon platform={platform} className="size-4" />
               <span>{chooseChip ? (CHIP_CHOICE_LABELS[installer.id] ?? LABELS[installer.id]) : LABELS[installer.id]}</span>
               <InstallerSizeBadge sizeLabel={formatInstallerSizeLabel(installer.bytes)} testId="download-current-size" />
             </a>
@@ -65,6 +65,6 @@ export function DownloadCurrentPlatform({ installers, initialEnvironment }: { in
       </>
     )
   }
-  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}><DesktopPlatformIcon platform="ios" className="size-4.5" />Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
-  return <a data-variant="default" className={PRIMARY} href="#desktop"><DesktopPlatformIcon platform="unknown" className="size-4.5" />Choose your platform</a>
+  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}><DesktopPlatformIcon platform="ios" className="size-4" />Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
+  return <a data-variant="default" className={PRIMARY} href="#desktop"><DesktopPlatformIcon platform="unknown" className="size-4" />Choose your platform</a>
 }

@@ -268,7 +268,7 @@ export function LandingPageShell({
               </span>
             ))}
             {primaryCtaMode === "download" && !isLoggedIn ? (
-              <div className="relative z-2 mt-7 flex flex-col items-center gap-1.5">
+              <div className="relative z-2 mt-6 flex flex-col items-center gap-1.5">
                 <p className="text-xs font-medium leading-none tracking-tight text-(--landing-text-muted)">
                   {LANDING_HERO.desktopBenefitNote}
                 </p>
@@ -300,7 +300,7 @@ export function LandingPageShell({
               data-testid="landing-closing-open"
               onClick={event => trackLandingCtaClicked({ cta_name: "closing_get_started" }, event)}
             >
-              <span>{LANDING_HERO.webCtaLoggedOut}</span>
+              <span>{hero?.loggedOutCta ?? LANDING_HERO.webCtaLoggedOut}</span>
               <span aria-hidden="true" className="text-xs opacity-70">↗</span>
             </DocumentNavigationLink>
           )}

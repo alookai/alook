@@ -1,11 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import {
-  DesktopPlatformIcon,
-  formatInstallerSizeLabel,
-  InstallerSizeBadge,
-} from "@/components/download/platform-icon"
+import { ArrowDown } from "lucide-react"
+import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
@@ -24,6 +21,84 @@ const DESKTOP_PLATFORM_CTA = {
   windows: { label: "Download for Windows", fallbackHref: "/download#windows", estimatedSize: "~5 MB" },
   linux: { label: "Download for Linux", fallbackHref: "/download#linux", estimatedSize: undefined },
 } as const
+
+const INSTALLER_BADGE_STYLE = {
+  backgroundColor: "color-mix(in oklab, currentColor 14%, transparent)",
+} as const
+
+export function formatInstallerSizeLabel(bytes?: number): string | undefined {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return undefined
+  const mb = bytes / 1_000_000
+  if (mb < 0.1) return undefined
+  return mb < 9.95 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`
+}
+
+export function InstallerSizeBadge({
+  sizeLabel,
+  testId = "hero-download-size",
+  className,
+}: {
+  sizeLabel?: string
+  testId?: string
+  className?: string
+}) {
+  if (!sizeLabel) return null
+  return (
+    <>
+      <span className="sr-only">, </span>
+      <span
+        data-testid={testId}
+        style={INSTALLER_BADGE_STYLE}
+        className={cn(
+          "ml-0.5 rounded-full px-2 py-0.5 font-mono text-xs font-medium leading-none tracking-tight tabular-nums",
+          className,
+        )}
+      >
+        {sizeLabel}
+      </span>
+    </>
+  )
+}
+
+function WindowsGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      data-platform-icon="windows"
+      className={cn("size-4 shrink-0", className)}
+      aria-hidden="true"
+    >
+      <rect x="1.5" y="1.5" width="5.75" height="5.75" rx="0.5" />
+      <rect x="8.75" y="1.5" width="5.75" height="5.75" rx="0.5" />
+      <rect x="1.5" y="8.75" width="5.75" height="5.75" rx="0.5" />
+      <rect x="8.75" y="8.75" width="5.75" height="5.75" rx="0.5" />
+    </svg>
+  )
+}
+
+export function DesktopPlatformIcon({
+  platform,
+  className,
+}: {
+  platform: DownloadPlatform
+  className?: string
+}) {
+  const iconClass = cn("size-4 shrink-0", className)
+  if (platform === "macos" || platform === "ios") {
+    return <SiApple title="" data-platform-icon={platform} className={iconClass} aria-hidden="true" />
+  }
+  if (platform === "windows") {
+    return <WindowsGlyph className={className} />
+  }
+  if (platform === "linux") {
+    return <SiLinux title="" data-platform-icon="linux" className={iconClass} aria-hidden="true" />
+  }
+  if (platform === "android") {
+    return <SiAndroid title="" data-platform-icon="android" className={iconClass} aria-hidden="true" />
+  }
+  return <ArrowDown data-platform-icon="unknown" className={iconClass} aria-hidden="true" />
+}
 
 function needsDirectInstallerCatalog(environment: DownloadEnvironment): boolean {
   if (environment.platform === "macos" || environment.platform === "linux") {

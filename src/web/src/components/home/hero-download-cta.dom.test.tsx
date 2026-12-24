@@ -52,7 +52,13 @@ vi.mock("./landing-interactive-demo", () => ({ LandingInteractiveDemo: () => nul
 vi.mock("./landing-closing-collage", () => ({ LandingClosingCollage: () => null }))
 vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
 
-import { HeroDownloadCta, resolveHeroDownloadAction } from "./hero-download-cta"
+import {
+  DesktopPlatformIcon,
+  formatInstallerSizeLabel,
+  HeroDownloadCta,
+  InstallerSizeBadge,
+  resolveHeroDownloadAction,
+} from "./hero-download-cta"
 import { HeroSection } from "./hero-section"
 import { LandingPage } from "./landing-page"
 
@@ -100,15 +106,15 @@ describe("resolveHeroDownloadAction", () => {
 
   it("resolves direct desktop installers when platform and architecture match", () => {
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[0]!.url, sizeLabel: "40 MB", iconPlatform: "macos" })
+      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[0]!.url, sizeLabel: "42 MB", iconPlatform: "macos" })
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[1]!.url, sizeLabel: "42 MB", iconPlatform: "macos" })
+      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[1]!.url, sizeLabel: "44 MB", iconPlatform: "macos" })
     expect(resolveHeroDownloadAction({ platform: "windows", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Windows", href: SAMPLE_INSTALLERS[2]!.url, sizeLabel: "36 MB", iconPlatform: "windows" })
+      .toEqual({ label: "Download for Windows", href: SAMPLE_INSTALLERS[2]!.url, sizeLabel: "38 MB", iconPlatform: "windows" })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[3]!.url, sizeLabel: "49 MB", iconPlatform: "linux" })
+      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[3]!.url, sizeLabel: "51 MB", iconPlatform: "linux" })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[4]!.url, sizeLabel: "47 MB", iconPlatform: "linux" })
+      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[4]!.url, sizeLabel: "49 MB", iconPlatform: "linux" })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "arm64" }, SAMPLE_INSTALLERS.slice(0, 4), "Download Desktop"))
       .toEqual({ label: "Download for Linux", href: "/download#linux", sizeLabel: undefined, iconPlatform: "linux" })
   })
@@ -228,7 +234,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(downloadCta).toHaveAttribute("href", SAMPLE_INSTALLERS[2]!.url)
     expect(downloadCta).not.toHaveAttribute("data-size")
     expect(downloadCta.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
-    expect(within(downloadCta).getByTestId("hero-download-size")).toHaveTextContent("36 MB")
+    expect(within(downloadCta).getByTestId("hero-download-size")).toHaveTextContent("38 MB")
     expect(within(hero).getByTestId("hero-desktop-benefit-note")).toHaveTextContent("Less setup")
     expect(webCta).toHaveTextContent(isLoggedIn ? "Open Web App" : "Use Web")
     expect(webCta).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
@@ -301,5 +307,30 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     render(<HeroDownloadCta showSizeHint={false} />)
     expect(screen.queryByTestId("hero-download-size")).toBeNull()
     expect(screen.getByTestId("hero-download-cta").querySelector('[data-platform-icon="macos"]')).not.toBeNull()
+  })
+
+  it("formats installer byte counts cleanly and renders every platform icon without text pollution", () => {
+    expect(formatInstallerSizeLabel(undefined)).toBeUndefined()
+    expect(formatInstallerSizeLabel(Number.NaN)).toBeUndefined()
+    expect(formatInstallerSizeLabel(0)).toBeUndefined()
+    expect(formatInstallerSizeLabel(1000)).toBeUndefined()
+    expect(formatInstallerSizeLabel(5_114_776)).toBe("5.1 MB")
+    expect(formatInstallerSizeLabel(7_064_055)).toBe("7.1 MB")
+    expect(formatInstallerSizeLabel(9_950_000)).toBe("10 MB")
+    expect(formatInstallerSizeLabel(86_817_272)).toBe("87 MB")
+
+    for (const platform of ["macos", "ios", "windows", "linux", "android", "unknown"] as const) {
+      const { container, unmount } = render(<DesktopPlatformIcon platform={platform} />)
+      const icon = container.querySelector(`[data-platform-icon="${platform}"]`)
+      expect(icon).not.toBeNull()
+      expect(icon).toHaveAttribute("aria-hidden", "true")
+      expect(container.textContent).toBe("")
+      unmount()
+    }
+
+    const { rerender } = render(<InstallerSizeBadge sizeLabel={undefined} />)
+    expect(screen.queryByTestId("hero-download-size")).toBeNull()
+    rerender(<InstallerSizeBadge sizeLabel="~7 MB" testId="custom-size" />)
+    expect(screen.getByTestId("custom-size")).toHaveTextContent("~7 MB")
   })
 })

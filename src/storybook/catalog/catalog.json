@@ -8774,7 +8774,10 @@
       "source": "src/web/src/components/home/hero-download-cta.tsx",
       "application": "Web",
       "candidates": [
-        "HeroDownloadCta"
+        "DesktopPlatformIcon",
+        "HeroDownloadCta",
+        "InstallerSizeBadge",
+        "WindowsGlyph"
       ],
       "kind": "composition",
       "examples": [

@@ -438,6 +438,8 @@ describe("WebDesktopDownloadPrompt", () => {
       )
 
       const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
+      expect(primary.querySelector('[data-platform-icon="macos"]')).not.toBeNull()
+      expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("18 MB")
       primary.addEventListener("click", (event) => event.preventDefault())
       fireEvent.click(primary)
       expect(downloadSpy).toHaveBeenCalledExactlyOnceWith(

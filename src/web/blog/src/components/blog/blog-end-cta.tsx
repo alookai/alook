@@ -42,7 +42,7 @@ export function BlogEndCta({
               <BlogCtaLink
                 href={buildBlogSignInHref("blog-end")}
                 ctaName="blog_end_get_started"
-                className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline whitespace-nowrap"
+                className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current whitespace-nowrap"
               >
                 <Globe className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="leading-none">Use Web</span>

@@ -198,11 +198,11 @@ it("renders the matching platform icon and formatted installer size pill for rea
     <DownloadCurrentPlatform installers={sizedInstallers} initialEnvironment={{ platform: "macos", architecture: "arm64" }} />,
   )
   expect(container.querySelector('[data-platform-icon="macos"]')).not.toBeNull()
-  expect(screen.getByTestId("download-current-size")).toHaveTextContent("6.7 MB")
+  expect(screen.getByTestId("download-current-size")).toHaveTextContent("7.1 MB")
 
   rerender(
     <DownloadCurrentPlatform installers={sizedInstallers} initialEnvironment={{ platform: "windows", architecture: "x64" }} />,
   )
   expect(container.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
-  expect(screen.getByTestId("download-current-size")).toHaveTextContent("4.9 MB")
+  expect(screen.getByTestId("download-current-size")).toHaveTextContent("5.1 MB")
 })

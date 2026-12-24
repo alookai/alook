@@ -9,7 +9,7 @@ import {
   DesktopPlatformIcon,
   formatInstallerSizeLabel,
   InstallerSizeBadge,
-} from "@/components/download/platform-icon"
+} from "@/components/home/hero-download-cta"
 import {
   ArrowUpRight,
   Bot,

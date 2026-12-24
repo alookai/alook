@@ -21,7 +21,7 @@ import {
   findOwnedLocalMachine,
   isDesktopLocalDaemonSupported,
 } from "@/lib/community/desktop-local-daemon"
-import { DesktopPlatformIcon } from "@/components/download/platform-icon"
+import { DesktopPlatformIcon } from "@/components/home/hero-download-cta"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { ArrowUpRight, HelpCircle } from "@/components/icons/lucide"
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
