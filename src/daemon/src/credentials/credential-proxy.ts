@@ -3,6 +3,7 @@ import * as https from "https";
 import { URL } from "url";
 import {
   authorizeCapability,
+  formatPolicyDenialBody,
   singleBoundCloudChannelId,
   type BotCapability,
   type BotPolicy,
@@ -256,10 +257,7 @@ export async function startCredentialProxy(
       const requiredCap = resolveCap ? resolveCap(method, pathname) : matched.requiredCapability;
       const capDecision = authorizeCapability(reg.policy, requiredCap);
       if (!capDecision.allowed) {
-        writeJson(res, capDecision.status, {
-          error: capDecision.error,
-          code: capDecision.code,
-        });
+        writeJson(res, capDecision.status, formatPolicyDenialBody(capDecision));
         req.resume();
         return;
       }

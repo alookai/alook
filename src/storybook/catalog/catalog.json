@@ -3314,7 +3314,9 @@
       "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
       "application": "Web",
       "candidates": [
+        "DmBotSidechatsThreadsLoader",
         "DmSidebar",
+        "DmSidebarBotSidechatsPanel",
         "DmSidebarRow"
       ],
       "kind": "composition",

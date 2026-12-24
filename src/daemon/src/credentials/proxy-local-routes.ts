@@ -15,7 +15,7 @@ import {
 } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
-import { authorizeCapability } from "./bot-policy.js";
+import { authorizeCapability, formatPolicyDenialBody } from "./bot-policy.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
@@ -151,10 +151,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   }
   const capDecision = authorizeCapability(localVerdict.reg.policy, matched.requiredCapability);
   if (!capDecision.allowed) {
-    writeJson(res, capDecision.status, {
-      error: capDecision.error,
-      code: capDecision.code,
-    });
+    writeJson(res, capDecision.status, formatPolicyDenialBody(capDecision));
     req.resume();
     return;
   }

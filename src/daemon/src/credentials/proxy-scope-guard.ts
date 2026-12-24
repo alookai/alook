@@ -2,6 +2,7 @@ import type * as http from "http";
 import type { URL } from "url";
 import {
   authorizeProxyRequest,
+  formatPolicyDenialBody,
   singleBoundCloudChannelId,
   type ProxyAuthorizationTarget,
 } from "./bot-policy.js";
@@ -12,6 +13,24 @@ import type { MatchedProxyRoute } from "./route-policy.js";
 
 const APPROVAL_CARD_ROUTE_IDS = new Set(["bots.creationRequests", "servers.setupRequests"]);
 const MAX_POLICY_JSON_BODY_BYTES = 256 * 1024;
+
+const queryTargetRefs = (url: URL, includeRef = false): string[] => [
+  ...url.searchParams.getAll("target"),
+  ...(includeRef ? url.searchParams.getAll("ref") : []),
+  ...url.searchParams.getAll("channel"),
+];
+
+const queryChannelIds = (url: URL): string[] => [
+  ...url.searchParams.getAll("channelId"),
+  ...url.searchParams.getAll("channel_id"),
+];
+
+const readSourceMessageRef = (bodyObj: Record<string, unknown> | null): string | undefined =>
+  typeof bodyObj?.sourceMessageRef === "string"
+    ? bodyObj.sourceMessageRef
+    : typeof bodyObj?.messageRef === "string"
+      ? bodyObj.messageRef
+      : undefined;
 
 export function checkPreBodyScopePolicy(params: {
   res: http.ServerResponse;
@@ -29,19 +48,12 @@ export function checkPreBodyScopePolicy(params: {
     ? { queryRefs: requestUrl.searchParams.getAll("ref") }
     : {
         pathChannelId: matched.params.channelId,
-        queryTargetRefs: [
-          ...requestUrl.searchParams.getAll("target"),
-          ...requestUrl.searchParams.getAll("ref"),
-          ...requestUrl.searchParams.getAll("channel"),
-        ],
-        queryChannelIds: [
-          ...requestUrl.searchParams.getAll("channelId"),
-          ...requestUrl.searchParams.getAll("channel_id"),
-        ],
+        queryTargetRefs: queryTargetRefs(requestUrl, true),
+        queryChannelIds: queryChannelIds(requestUrl),
       };
   const decision = authorizeProxyRequest(reg.policy, matched, target);
   if (!decision.allowed) {
-    writeJson(res, decision.status, { error: decision.error, code: decision.code });
+    writeJson(res, decision.status, formatPolicyDenialBody(decision));
     req.resume();
     return false;
   }
@@ -112,21 +124,14 @@ export async function checkPostBodyScopePolicy(params: {
     case "upload_target_or_unscoped":
       return true;
     case "send_body_and_path": {
-      const bodyChannelRef =
-        filteredSendChannel
-        ?? (typeof bodyObj?.channel === "string" ? bodyObj.channel : undefined);
       target = {
         pathChannelId: matched.params.channelId,
-        bodyChannelRef,
+        bodyChannelRef:
+          filteredSendChannel
+          ?? (typeof bodyObj?.channel === "string" ? bodyObj.channel : undefined),
         queryRefs: requestUrl.searchParams.getAll("ref"),
-        queryTargetRefs: [
-          ...requestUrl.searchParams.getAll("target"),
-          ...requestUrl.searchParams.getAll("channel"),
-        ],
-        queryChannelIds: [
-          ...requestUrl.searchParams.getAll("channelId"),
-          ...requestUrl.searchParams.getAll("channel_id"),
-        ],
+        queryTargetRefs: queryTargetRefs(requestUrl),
+        queryChannelIds: queryChannelIds(requestUrl),
       };
       break;
     }
@@ -135,21 +140,12 @@ export async function checkPostBodyScopePolicy(params: {
         pathMessageId: matched.params.messageId,
         bodyChannelRef: typeof bodyObj?.channel === "string" ? bodyObj.channel : undefined,
         queryRefs: requestUrl.searchParams.getAll("ref"),
-        queryTargetRefs: [
-          ...requestUrl.searchParams.getAll("target"),
-          ...requestUrl.searchParams.getAll("channel"),
-        ],
+        queryTargetRefs: queryTargetRefs(requestUrl),
       };
       break;
     }
     case "body_source_msg_ref": {
-      const rawSourceRef =
-        typeof bodyObj?.sourceMessageRef === "string"
-          ? bodyObj.sourceMessageRef
-          : typeof bodyObj?.messageRef === "string"
-            ? bodyObj.messageRef
-            : undefined;
-      target = { bodySourceRef: rawSourceRef };
+      target = { bodySourceRef: readSourceMessageRef(bodyObj) };
       break;
     }
     case "schedule_item_guard": {
@@ -173,13 +169,7 @@ export async function checkPostBodyScopePolicy(params: {
       const hasNewSourceRef = Boolean(
         bodyObj && (Object.hasOwn(bodyObj, "sourceMessageRef") || Object.hasOwn(bodyObj, "messageRef")),
       );
-      const newSourceRef = hasNewSourceRef
-        ? (typeof bodyObj!.sourceMessageRef === "string"
-            ? bodyObj!.sourceMessageRef
-            : typeof bodyObj!.messageRef === "string"
-              ? bodyObj!.messageRef
-              : null)
-        : undefined;
+      const newSourceRef = hasNewSourceRef ? (readSourceMessageRef(bodyObj) ?? null) : undefined;
       target = fetched.ok
         ? {
             scheduleItemSourceChannelId: fetched.sourceChannelId,
@@ -198,7 +188,7 @@ export async function checkPostBodyScopePolicy(params: {
 
   const decision = authorizeProxyRequest(reg.policy, matched, target);
   if (!decision.allowed) {
-    writeJson(res, decision.status, { error: decision.error, code: decision.code });
+    writeJson(res, decision.status, formatPolicyDenialBody(decision));
     return false;
   }
   return true;
@@ -219,8 +209,9 @@ export async function maybeInjectBoundApprovalTargetChannelId(params: {
   if (!ownerDmChannelId) {
     req.resume();
     writeJson(res, 403, {
-      error: "approval card requests require a bound cloud channel in voucher writeScope",
+      error: "approval card requests require a bound owner sidechat channel",
       code: "scope_denied",
+      hint: "This clone is not bound to an owner sidechat; hand off bot/server creation requests to your main bot in /.local/clones.",
     });
     return { handled: true };
   }

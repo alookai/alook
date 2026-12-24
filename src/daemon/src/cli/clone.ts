@@ -20,8 +20,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover --handle <handle>` to resume it).",
         "  - `clone delete --handle <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
-        "  - Inspect active clones (handle, status, purpose, backend, model, ownerDmRef, origin, total)"
-        + " with `alook clone list`.",
+        "  - Inspect active clones with `alook clone list` (run `alook clone list -h` for the output fields: handle, purpose, status, backend, model, createdAt, origin, ownerDmRef, ownerDmChannelId, total).",
       ].join("\n"),
     )
     .exitOverride();
@@ -79,6 +78,25 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     .command("list")
     .description("list active local clones in /.local/clones (or soft-deleted recoverable clones with --deleted)")
     .option("--deleted", "list soft-deleted clones recoverable within 72h")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Returns:",
+        '  Active:  {"success":{"clones":[{handle,purpose,status,backend,model,createdAt,origin,ownerDmRef?,ownerDmChannelId?}],"total":N}}',
+        '  Deleted: {"success":{"clones":[{handle,purpose,backend,model,createdAt,deletedAt,expiresAt}]}} (--deleted; no total)',
+        "",
+        "Fields:",
+        "  total             Count of active clones returned (matches clones.length, against max 32 active).",
+        "  handle            Clone handle (e.g. Name#1234#5678); pass with or without leading @ to `delete`/`recover`.",
+        '  status            "idle" or "working".',
+        "  backend / model   Override IDs, or null when inheriting the main bot's runtime/model.",
+        "  createdAt         ISO-8601 creation timestamp (plus deletedAt / expiresAt on --deleted).",
+        '  origin            "bot" (spawned via `clone create`) or "owner" (started by owner in a DM sidechat; leave its lifecycle to your owner — do not repurpose or delete unless asked).',
+        "  ownerDmRef        Optional canonical ref (/.dm/<owner>/#N) when bound to an owner DM sidechat; owner messages there route directly to this clone instead of the main bot (use this ref for CLI --target/--channel).",
+        "  ownerDmChannelId  Optional internal channel ID matching ownerDmRef (informational only).",
+      ].join("\n"),
+    )
     .exitOverride();
 
   list.action(async () => {

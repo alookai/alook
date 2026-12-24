@@ -28,6 +28,13 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
     await h.close()
   })
 
+  const createSidechat = (body: Record<string, unknown>) =>
+    h.callApi("/api/community/bots/bot-rw/sidechats", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify(body),
+    })
+
   it("enforces strict owner-only 403 on POST /bots/:botId/sidechats for non-owners, bots, and non-bots", async () => {
     const bobRes = await h.callApi("/api/community/bots/bot-rw/sidechats", {
       method: "POST",
@@ -57,11 +64,7 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
       .get(h.ids.dmAliceBotId) as { last_seq: number; last_visible_seq: number }
 
     // 1. Owner creates owner-origin sidechat while machine is online (default harness returns { sent: 1 })
-    const createRes = await h.callApi("/api/community/bots/bot-rw/sidechats", {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ title: "Deploy Audit" }),
-    })
+    const createRes = await createSidechat({ title: "Deploy Audit" })
     expect(createRes.status).toBe(201)
     const created = (await createRes.json()) as {
       channelId: string
@@ -118,21 +121,13 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
       if (path.endsWith("/push")) return Response.json({ sent: 0 })
       return Response.json({ ok: true, sent: 1, attempted: 1 })
     })
-    const firstBind = await h.callApi("/api/community/bots/bot-rw/sidechats", {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ cloneId: "c_0123456789abcdef", title: "Background Task" }),
-    })
+    const firstBind = await createSidechat({ cloneId: "c_0123456789abcdef", title: "Background Task" })
     expect(firstBind.status).toBe(201)
     const bound1 = (await firstBind.json()) as typeof created
     expect(bound1.cloneId).toBe("c_0123456789abcdef")
     expect(bound1.machineOnline).toBe(false)
 
-    const secondBind = await h.callApi("/api/community/bots/bot-rw/sidechats", {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ cloneId: "c_0123456789abcdef", title: "Ignored Duplicate Title" }),
-    })
+    const secondBind = await createSidechat({ cloneId: "c_0123456789abcdef", title: "Ignored Duplicate Title" })
     expect(secondBind.status).toBe(200)
     const bound2 = (await secondBind.json()) as typeof created
     expect(bound2.channelId).toBe(bound1.channelId)
@@ -161,11 +156,7 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
   })
 
   it("supports ref resolution, messaging, rename, entry read, and strict third-party ACL on DM child threads", async () => {
-    const createRes = await h.callApi("/api/community/bots/bot-rw/sidechats", {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ title: "Perf Investigation" }),
-    })
+    const createRes = await createSidechat({ title: "Perf Investigation" })
     expect(createRes.status).toBe(201)
     const sc = (await createRes.json()) as { channelId: string; openerSeq: number }
     const botSidechatRef = `/.dm/Alice#0001/#${sc.openerSeq}`
@@ -271,11 +262,7 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
       body: JSON.stringify({ ackPulled: true }),
     })
 
-    const createRes = await h.callApi("/api/community/bots/bot-rw/sidechats", {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ title: "Isolated Thread" }),
-    })
+    const createRes = await createSidechat({ title: "Isolated Thread" })
     const sc = (await createRes.json()) as { channelId: string; openerSeq: number }
     const botSidechatRef = `/.dm/Alice#0001/#${sc.openerSeq}`
 
@@ -371,11 +358,7 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
   })
 
   it("delivers approval cards (creation-requests & setup-requests) to valid DM sidechat targetChannelId and rejects foreign/archived/main-DM targets with 403", async () => {
-    const createRes = await h.callApi("/api/community/bots/bot-rw/sidechats", {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ title: "Provisioning" }),
-    })
+    const createRes = await createSidechat({ title: "Provisioning" })
     const sc = (await createRes.json()) as { channelId: string; openerSeq: number }
     const botSidechatRef = `/.dm/Alice#0001/#${sc.openerSeq}`
 

@@ -217,7 +217,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       origin: "owner",
     });
 
-    // 5. P1 #2: Duplicate ownerDmChannelId on recover strips conflicting binding; attachSidechat refuses silent rebind hijack!
+    // Duplicate ownerDmChannelId on recover strips conflicting binding; attachSidechat refuses silent rebind hijack!
     await rt2.deleteClone("bot_1", ownerAttached.handle, { soft: true });
     // Bind a replacement clone to ch_dm_99 while old clone is soft-deleted
     const freshClone = await rt2.createClone("bot_1", "Replacement sidechat owner");
@@ -471,7 +471,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       status: "ok",
     });
 
-    // 5. P1 #1a: sidechat.attach + immediate agent:wake race while ensureBotEnrolled is still in-flight!
+    // 5. sidechat.attach + immediate agent:wake race while ensureBotEnrolled is still in-flight!
     const existingForRace = await runtime.createClone("bot_1", "Race target clone");
     const existingRaceId = computeOpaqueCloneId("bot_1", existingForRace.handle);
     let releaseEnroll!: () => void;
@@ -513,7 +513,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_race_55")?.handle).toBe(existingForRace.handle);
     expect(mainManagerDeliver).toHaveBeenCalledTimes(1);
 
-    // 6. P1 #1b: unbound DM child thread agent:wake (offline creation) auto-attaches clone & delivers without waking main bot!
+    // 6. Unbound DM child thread agent:wake (offline creation) auto-attaches clone & delivers without waking main bot!
     await channel.ingestCommand({
       type: "agent:wake",
       agentId: "bot_1",

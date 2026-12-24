@@ -72,7 +72,18 @@ export type PolicyDecision =
       readonly status: 403;
       readonly code: "capability_denied" | "scope_denied";
       readonly error: string;
+      readonly hint?: string;
     };
+
+export function formatPolicyDenialBody(
+  decision: Extract<PolicyDecision, { allowed: false }>,
+): { error: string; code: "capability_denied" | "scope_denied"; hint?: string } {
+  return {
+    error: decision.error,
+    code: decision.code,
+    ...(decision.hint ? { hint: decision.hint } : {}),
+  };
+}
 
 export const MAIN_BOT_CAPABILITIES: readonly BotCapability[] = BOT_CAPABILITIES;
 
@@ -250,12 +261,50 @@ export function bindOwnerDmScope(
   return ownerDmClonePolicy(capBoundedParent, ownerDmChannelId, ownerDmRef, preserveLocalClones);
 }
 
-function denyScope(error: string): PolicyDecision {
-  return { allowed: false, status: 403, code: "scope_denied", error };
+function capabilityDeniedHint(requiredCapability: BotCapability | undefined): string {
+  switch (requiredCapability) {
+    case "memory:write":
+      return "Memory writes belong to the main bot — report proposed memory.md / experiences/ updates to your main bot in /.local/clones instead of running commit.";
+    case "bot:self_admin":
+      return "Self-admin actions (clone management, PII, triggers, profile, notifications, server/friend mutations) belong to the main bot — coordinate via /.local/clones if needed.";
+    case "external:comms":
+      return "External IM and email belong to the main bot — hand off external messaging to your main bot in /.local/clones.";
+    default:
+      return "This capability is not granted to this session — hand off to your main bot in /.local/clones if needed.";
+  }
 }
 
-function denyCapability(error: string): PolicyDecision {
-  return { allowed: false, status: 403, code: "capability_denied", error };
+function scopeDeniedHint(scope: Extract<WriteScope, { kind: "allowlist" }>): string {
+  const allowed: string[] = [];
+  if (scope.localClones) allowed.push("/.local/clones");
+  for (const ref of scope.cloudChannelRefs) allowed.push(ref);
+  if (allowed.length === 0) {
+    return "This session has no allowed write targets; hand off publishing to your main bot in /.local/clones.";
+  }
+  return `This session can only write to ${allowed.join(" and ")}. Hand off cross-channel publishing to your main bot in /.local/clones.`;
+}
+
+function denyScope(
+  error: string,
+  scope?: Extract<WriteScope, { kind: "allowlist" }>,
+): PolicyDecision {
+  return {
+    allowed: false,
+    status: 403,
+    code: "scope_denied",
+    error,
+    ...(scope ? { hint: scopeDeniedHint(scope) } : {}),
+  };
+}
+
+function denyCapability(error: string, requiredCapability?: BotCapability): PolicyDecision {
+  return {
+    allowed: false,
+    status: 403,
+    code: "capability_denied",
+    error,
+    hint: capabilityDeniedHint(requiredCapability),
+  };
 }
 
 export function authorizeCapability(
@@ -266,7 +315,7 @@ export function authorizeCapability(
     return denyCapability("route missing required capability");
   }
   if (!policy.capabilities.has(requiredCapability)) {
-    return denyCapability(`capability '${requiredCapability}' not granted to this voucher`);
+    return denyCapability(`capability '${requiredCapability}' not granted to this session`, requiredCapability);
   }
   return { allowed: true };
 }
@@ -275,6 +324,21 @@ function refAllowed(raw: string | undefined, allowedRefs: ReadonlySet<string>): 
   if (!raw) return false;
   const normalized = normalizeChannelRef(raw);
   return normalized !== null && allowedRefs.has(normalized);
+}
+
+function checkQueryTargets(
+  scope: Extract<WriteScope, { kind: "allowlist" }>,
+  refs: readonly string[],
+  ids: readonly string[],
+  prefix: string,
+): PolicyDecision {
+  for (const qRef of refs) {
+    if (!refAllowed(qRef, scope.cloudChannelRefs)) return denyScope(`${prefix} ref is outside allowed write scope`, scope);
+  }
+  for (const qId of ids) {
+    if (!scope.cloudChannelIds.has(qId.trim())) return denyScope(`${prefix} ID is outside allowed write scope`, scope);
+  }
+  return { allowed: true };
 }
 
 export function authorizeProxyRequest(
@@ -292,79 +356,51 @@ export function authorizeProxyRequest(
   const scope = policy.writeScope;
   switch (matched.scopeTargetKind) {
     case "local_clones_body": {
-      if (!scope.localClones) {
-        return denyScope("write to /.local/clones is outside voucher writeScope");
-      }
+      if (!scope.localClones) return denyScope("write to /.local/clones is outside allowed write scope", scope);
       if (targetCtx.bodyChannelRef !== undefined && !isLocalClonesRef(targetCtx.bodyChannelRef.trim())) {
-        return denyScope("local clones chat target must be under /.local/clones");
+        return denyScope("local clones chat target must be under /.local/clones", scope);
       }
       return { allowed: true };
     }
     case "send_body_and_path": {
       const pathId = targetCtx.pathChannelId;
       if (pathId && pathId !== "resolve" && !scope.cloudChannelIds.has(pathId)) {
-        return denyScope("target channel ID is outside voucher writeScope");
+        return denyScope("target channel ID is outside allowed write scope", scope);
       }
       if (!refAllowed(targetCtx.bodyChannelRef, scope.cloudChannelRefs)) {
-        return denyScope("target channel is outside voucher writeScope");
+        return denyScope("target channel is outside allowed write scope", scope);
       }
-      for (const qRef of [...(targetCtx.queryRefs ?? []), ...(targetCtx.queryTargetRefs ?? [])]) {
-        if (!refAllowed(qRef, scope.cloudChannelRefs)) {
-          return denyScope("query channel ref is outside voucher writeScope");
-        }
-      }
-      for (const qId of targetCtx.queryChannelIds ?? []) {
-        if (!scope.cloudChannelIds.has(qId.trim())) {
-          return denyScope("query channel ID is outside voucher writeScope");
-        }
-      }
-      return { allowed: true };
+      return checkQueryTargets(scope, [...(targetCtx.queryRefs ?? []), ...(targetCtx.queryTargetRefs ?? [])], targetCtx.queryChannelIds ?? [], "query channel");
     }
     case "upload_target_or_unscoped": {
       const pathId = targetCtx.pathChannelId;
       const hasExplicitPath = Boolean(pathId && pathId !== "resolve");
       const queryTargetRefs = targetCtx.queryTargetRefs ?? [];
       const queryChannelIds = targetCtx.queryChannelIds ?? [];
-      const hasExplicitQuery = queryTargetRefs.length > 0 || queryChannelIds.length > 0;
-      if (hasExplicitPath || hasExplicitQuery) {
+      if (hasExplicitPath || queryTargetRefs.length > 0 || queryChannelIds.length > 0) {
         if (hasExplicitPath && !scope.cloudChannelIds.has(pathId!)) {
-          return denyScope("upload target channel ID is outside voucher writeScope");
+          return denyScope("upload target channel ID is outside allowed write scope", scope);
         }
-        for (const qRef of queryTargetRefs) {
-          if (!refAllowed(qRef, scope.cloudChannelRefs)) {
-            return denyScope("upload target channel ref is outside voucher writeScope");
-          }
-        }
-        for (const qId of queryChannelIds) {
-          if (!scope.cloudChannelIds.has(qId.trim())) {
-            return denyScope("upload target channel ID is outside voucher writeScope");
-          }
-        }
-        return { allowed: true };
+        return checkQueryTargets(scope, queryTargetRefs, queryChannelIds, "upload target channel");
       }
       if (policy.capabilities.has("artifact:write") || scope.cloudChannelIds.size > 0) {
         return { allowed: true };
       }
-      return denyScope("unscoped upload requires artifact:write or a bound cloud channel");
+      return denyScope("unscoped upload requires artifact:write or a bound cloud channel", scope);
     }
     case "body_channel_ref": {
       if (targetCtx.pathMessageId && targetCtx.pathMessageId !== "resolve") {
-        return denyScope("direct message ID property mutations are outside voucher writeScope");
+        return denyScope("direct message ID property mutations are outside allowed write scope", scope);
       }
       if (!refAllowed(targetCtx.bodyChannelRef, scope.cloudChannelRefs)) {
-        return denyScope("message property target channel is outside voucher writeScope");
+        return denyScope("message property target channel is outside allowed write scope", scope);
       }
-      for (const qRef of [...(targetCtx.queryRefs ?? []), ...(targetCtx.queryTargetRefs ?? [])]) {
-        if (!refAllowed(qRef, scope.cloudChannelRefs)) {
-          return denyScope("query ref is outside voucher writeScope");
-        }
-      }
-      return { allowed: true };
+      return checkQueryTargets(scope, [...(targetCtx.queryRefs ?? []), ...(targetCtx.queryTargetRefs ?? [])], [], "query");
     }
     case "query_ref": {
       const refs = targetCtx.queryRefs ?? [];
       if (refs.length === 0 || !refs.every((r) => refAllowed(r, scope.cloudChannelRefs))) {
-        return denyScope("channel rename target is outside voucher writeScope");
+        return denyScope("channel rename target is outside allowed write scope", scope);
       }
       return { allowed: true };
     }
@@ -372,48 +408,48 @@ export function authorizeProxyRequest(
       const sourceRef = targetCtx.bodySourceRef;
       const channelRef = sourceRef ? extractChannelRefFromMessageRef(sourceRef) : null;
       if (!channelRef || !scope.cloudChannelRefs.has(channelRef)) {
-        return denyScope("schedule source message channel is outside voucher writeScope");
+        return denyScope("schedule source message channel is outside allowed write scope", scope);
       }
       return { allowed: true };
     }
     case "schedule_item_guard": {
       if (targetCtx.scheduleItemReadFailed) {
-        return denyScope("unable to verify schedule event channel scope");
+        return denyScope("unable to verify schedule event channel scope", scope);
       }
       const sourceChannelId = targetCtx.scheduleItemSourceChannelId?.trim();
       if (!sourceChannelId || !scope.cloudChannelIds.has(sourceChannelId)) {
-        return denyScope("schedule event belongs to a channel outside voucher writeScope");
+        return denyScope("schedule event belongs to a channel outside allowed write scope", scope);
       }
       if (targetCtx.scheduleItemNewSourceRef !== undefined) {
         const nextChannelRef = targetCtx.scheduleItemNewSourceRef
           ? extractChannelRefFromMessageRef(targetCtx.scheduleItemNewSourceRef)
           : null;
         if (!nextChannelRef || !scope.cloudChannelRefs.has(nextChannelRef)) {
-          return denyScope("updated schedule source message channel is outside voucher writeScope");
+          return denyScope("updated schedule source message channel is outside allowed write scope", scope);
         }
       }
       return { allowed: true };
     }
     case "ack_cursors_body": {
       if (scope.cloudChannelIds.size === 0 && scope.cloudChannelRefs.size === 0) {
-        return denyScope("inbox ack is outside voucher writeScope");
+        return denyScope("inbox ack is outside allowed write scope", scope);
       }
       const cursors = targetCtx.ackCursors;
       if (!Array.isArray(cursors) || cursors.length === 0) {
-        return denyScope("inbox ack requires a non-empty cursors array within voucher writeScope");
+        return denyScope("inbox ack requires a non-empty cursors array within allowed write scope", scope);
       }
       for (const entry of cursors) {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-          return denyScope("inbox ack cursor entry is invalid");
+          return denyScope("inbox ack cursor entry is invalid", scope);
         }
         const rec = entry as Record<string, unknown>;
         const rawChannel = typeof rec.channel === "string" ? rec.channel.trim() : "";
         if (!rawChannel || isLocalRef(rawChannel) || !refAllowed(rawChannel, scope.cloudChannelRefs)) {
-          return denyScope("inbox ack cursor channel is outside voucher writeScope");
+          return denyScope("inbox ack cursor channel is outside allowed write scope", scope);
         }
         if (rec.channelId !== undefined && rec.channelId !== null) {
           if (typeof rec.channelId !== "string" || !scope.cloudChannelIds.has(rec.channelId.trim())) {
-            return denyScope("inbox ack cursor channelId is outside voucher writeScope");
+            return denyScope("inbox ack cursor channelId is outside allowed write scope", scope);
           }
         }
       }

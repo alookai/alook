@@ -11,7 +11,7 @@ import {
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
-import { authorizeProxyRequest } from "./bot-policy.js";
+import { authorizeProxyRequest, formatPolicyDenialBody } from "./bot-policy.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import { readIdentityJsonBuffer, writeJson } from "./proxy-body-helpers.js";
@@ -271,7 +271,7 @@ export async function handleClonesChatRoute(params: {
       bodyChannelRef: typeof body.channel === "string" ? body.channel : undefined,
     });
     if (!scopeDecision.allowed) {
-      writeJson(res, scopeDecision.status, { error: scopeDecision.error, code: scopeDecision.code });
+      writeJson(res, scopeDecision.status, formatPolicyDenialBody(scopeDecision));
       return;
     }
     const target = parseLocalClonesThread(typeof body.channel === "string" ? body.channel : "");

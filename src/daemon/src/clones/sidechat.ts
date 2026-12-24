@@ -51,10 +51,6 @@ const cloneWakeKey = (agentId: string, handle: string): string =>
 const attachQueueKey = (botId: string, channelId: string): string =>
   `${botId.trim()}\u0000${channelId.trim()}`;
 
-/**
- * Coordinates per-(botId, channelId) sidechat attach serialization and pending
- * cloud wake notices outside `LocalCloneRuntime` to keep runtime lean and race-free.
- */
 export class SidechatCoordinator {
   private readonly pendingCloudWakes = new Map<string, PendingCloudWakeNotice>();
   private readonly inFlightAttaches = new Map<string, Promise<unknown>>();
@@ -187,18 +183,24 @@ export async function attachCloneSidechatInHost(
 
   host.purgeAndExpire(botId);
 
+  const toResult = (
+    handle: string,
+    created: boolean,
+    origin: CloneOrigin,
+  ): SidechatAttachResult => ({
+    handle,
+    cloneId: computeOpaqueCloneId(botId, handle),
+    created,
+    ownerDmChannelId: channelId,
+    ownerDmRef: channelRef,
+    origin,
+  });
+
   const alreadyBound = host.store.resolveCloneByOwnerDmChannelId(botId, channelId);
   if (alreadyBound) {
     const updated =
       bindCloneOwnerDmInHost(host, botId, alreadyBound.handle, { channelId, channelRef }) ?? alreadyBound;
-    return {
-      handle: updated.handle,
-      cloneId: computeOpaqueCloneId(botId, updated.handle),
-      created: false,
-      ownerDmChannelId: channelId,
-      ownerDmRef: channelRef,
-      origin: updated.origin ?? "bot",
-    };
+    return toResult(updated.handle, false, updated.origin ?? "bot");
   }
 
   if (input.cloneId) {
@@ -207,14 +209,7 @@ export async function attachCloneSidechatInHost(
     if (existing && !existing.ownerDmChannelId) {
       const updated =
         bindCloneOwnerDmInHost(host, botId, existing.handle, { channelId, channelRef }) ?? existing;
-      return {
-        handle: updated.handle,
-        cloneId: computeOpaqueCloneId(botId, updated.handle),
-        created: false,
-        ownerDmChannelId: channelId,
-        ownerDmRef: channelRef,
-        origin: updated.origin ?? "bot",
-      };
+      return toResult(updated.handle, false, updated.origin ?? "bot");
     }
   }
 
@@ -225,14 +220,7 @@ export async function attachCloneSidechatInHost(
       bindCloneOwnerDmInHost(host, botId, softDeleted.handle, { channelId, channelRef })
       ?? host.store.getClone(botId, softDeleted.handle);
     if (recovered) {
-      return {
-        handle: recovered.handle,
-        cloneId: computeOpaqueCloneId(botId, recovered.handle),
-        created: false,
-        ownerDmChannelId: channelId,
-        ownerDmRef: channelRef,
-        origin: recovered.origin ?? "owner",
-      };
+      return toResult(recovered.handle, false, recovered.origin ?? "owner");
     }
   }
 
@@ -253,12 +241,5 @@ export async function attachCloneSidechatInHost(
       `Owner started a new sidechat (${channelRef}, topic: ${purpose}) bound to @${created.handle}.`,
     );
   }
-  return {
-    handle: created.handle,
-    cloneId: computeOpaqueCloneId(botId, created.handle),
-    created: true,
-    ownerDmChannelId: channelId,
-    ownerDmRef: channelRef,
-    origin,
-  };
+  return toResult(created.handle, true, origin);
 }

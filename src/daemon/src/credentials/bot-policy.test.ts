@@ -123,7 +123,7 @@ describe("bot-policy: primitives, presets, monotonic attenuation & fail-closed a
     expect(hotBound.capabilities.has("memory:write")).toBe(false);
     expect(hotBound.capabilities.has("artifact:write")).toBe(false);
 
-    // P2 #2: bindOwnerDmScope preserves localClones: false instead of widening it back to true
+    // bindOwnerDmScope preserves localClones: false instead of widening it back to true
     const noLocalClonePolicy = attenuatePolicy(localOnlyClonePolicy(), {
       writeScope: { kind: "allowlist", localClones: false, cloudChannelIds: new Set(), cloudChannelRefs: new Set() },
     });
@@ -426,11 +426,25 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       });
 
     // ── Vector 1: send_body_and_path (POST /channels/:id/messages) ───────
-    // Cross-channel body.channel on /resolve -> 403 scope_denied
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/channels/resolve/messages", {
+    // Cross-channel body.channel on /resolve -> 403 scope_denied with actionable allowed-targets hint
+    const crossSendRes = await req(h.boundClone.voucher, "POST", "/api/community/channels/resolve/messages", {
       channel: "/demo#1234/general",
       content: { text: "hijack" },
-    })).status).toBe(403);
+    });
+    expect(crossSendRes.status).toBe(403);
+    const crossSendJson = (await crossSendRes.json()) as { code?: string; hint?: string };
+    expect(crossSendJson.code).toBe("scope_denied");
+    expect(crossSendJson.hint).toContain("/.local/clones");
+    expect(crossSendJson.hint).toContain(BOUND_REF);
+    // Capability denial on commit includes memory:write recovery hint
+    const commitDenyRes = await req(h.boundClone.voucher, "POST", "/__alook/local/commit", {
+      log: "rule",
+      reset: false,
+    });
+    expect(commitDenyRes.status).toBe(403);
+    const commitDenyJson = (await commitDenyRes.json()) as { code?: string; hint?: string };
+    expect(commitDenyJson.code).toBe("capability_denied");
+    expect(commitDenyJson.hint).toContain("/.local/clones");
     // Cross-channel :id with valid body.channel -> 403 scope_denied
     expect((await req(h.boundClone.voucher, "POST", "/api/community/channels/ch_other/messages", {
       channel: BOUND_REF,
@@ -572,40 +586,29 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       messageRef: `${BOUND_REF}#2`,
     })).status).toBe(200);
 
-    // PATCH/DELETE: main bot's schedule (different channelId) -> 403; upstream read failure -> fail-closed 403;
-    // PATCH trying to retarget sourceMessageRef to another channel -> 403; own Sidechat schedule -> 200!
-    expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_main")).status).toBe(403);
+    // PATCH/DELETE: main bot's schedule & upstream read failures -> fail-closed 403
+    for (const id of ["sch_main", "sch_err", "sch_drop", "sch_badjson", "sch_missing"]) {
+      expect((await req(h.boundClone.voucher, "DELETE", `/api/community/schedule/events/${id}`)).status, id).toBe(403);
+    }
     expect((await req(h.boundClone.voucher, "PATCH", "/api/community/schedule/events/sch_main", { title: "hijack" })).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_err")).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_drop")).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_badjson")).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_missing")).status).toBe(403);
 
-    // ── Vector 6 (P0 #1): ack_cursors_body (POST /users/me/inbox/ack) ────
-    // Unbound clone cannot ack ANY cloud channel (403 scope_denied)
-    expect((await req(h.unboundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [{ channel: "/demo#1234/general", seq: 10 }],
-    })).status).toBe(403);
-    expect((await req(h.unboundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [{ channel: BOUND_REF, channelId: BOUND_ID, seq: 1 }],
-    })).status).toBe(403);
-    // Bound clone cannot ack main DM, server channel, empty/invalid cursors, or cross-channel channelId
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [{ channel: "/.dm/gus#1813", seq: 5 }],
-    })).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [{ channel: "/demo#1234/general", seq: 5 }],
-    })).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [{ channel: BOUND_REF, channelId: "ch_other_999", seq: 5 }],
-    })).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [],
-    })).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: ["invalid"],
-    })).status).toBe(403);
-    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {})).status).toBe(403);
+    // ── Vector 6: ack_cursors_body (POST /users/me/inbox/ack) ────
+    for (const body of [
+      { cursors: [{ channel: "/demo#1234/general", seq: 10 }] },
+      { cursors: [{ channel: BOUND_REF, channelId: BOUND_ID, seq: 1 }] },
+    ]) {
+      expect((await req(h.unboundClone.voucher, "POST", "/api/community/users/me/inbox/ack", body)).status).toBe(403);
+    }
+    for (const body of [
+      { cursors: [{ channel: "/.dm/gus#1813", seq: 5 }] },
+      { cursors: [{ channel: "/demo#1234/general", seq: 5 }] },
+      { cursors: [{ channel: BOUND_REF, channelId: "ch_other_999", seq: 5 }] },
+      { cursors: [] },
+      { cursors: ["invalid"] },
+      {},
+    ]) {
+      expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", body)).status).toBe(403);
+    }
     // Bound clone CAN ack its own bound Sidechat; main bot CAN ack any channel
     expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
       cursors: [{ channel: BOUND_REF, channelId: BOUND_ID, seq: 5 }],
@@ -614,7 +617,7 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       cursors: [{ channel: "/demo#1234/general", seq: 10 }],
     })).status).toBe(200);
 
-    // P1 #4b: bound clone property mutation must NOT contaminate main bot's ChannelFollowWatchdog
+    // Bound clone property mutation must NOT contaminate main bot's ChannelFollowWatchdog
     h.followApplyMutation.mockClear();
     expect((await req(h.boundClone.voucher, "PUT", "/api/community/messages/resolve/properties", {
       channel: BOUND_REF,
@@ -781,7 +784,7 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     expect(bigRes.status).toBe(413);
   });
 
-  it("P1 #3 fail-closes unbound clone users.inbox.pull with 503 when clonesService is absent and gates approval-card prompt copy on ownerDmRef", async () => {
+  it("fail-closes unbound clone users.inbox.pull with 503 when clonesService is absent and gates approval-card prompt copy on ownerDmRef", async () => {
     const h = await startBypassHarness({ disableClones: true });
     h.upstreamHits.length = 0;
     const pullRes = await fetch(`${h.proxy.url}/api/community/users/me/inbox/pull`, {

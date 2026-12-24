@@ -170,38 +170,58 @@ const botDmRow: DM = {
   preview: "Ready when you are",
 }
 
-function emptyThreadsResponse() {
-  return new Response(
-    JSON.stringify({
-      contractVersion: BUSINESS_SCHEMA_VERSION,
-      channelId: "dm_alli",
-      channel: {
-        id: "dm_alli",
-        serverId: null,
-        categoryId: null,
-        name: null,
-        type: "dm",
-        topic: "",
-        position: 0,
-        parentChannelId: null,
-        parentMessageId: null,
-        creatorId: null,
-        messageCount: 1,
-        archived: false,
-        lastMessageAt: "2026-12-25T01:00:00.000Z",
-        createdAt: "2026-12-25T00:00:00.000Z",
-      },
-      threads: [],
-      page: { hasMore: false },
-      included: { messages: [], profiles: [], tags: [], members: [], participantCounts: [] },
-    }),
-    {
-      status: 200,
-      headers: {
-        "content-type": "application/json",
-        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-      },
+function contractJsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json",
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
     },
+  })
+}
+
+function emptyThreadsResponse() {
+  return contractJsonResponse({
+    contractVersion: BUSINESS_SCHEMA_VERSION,
+    channelId: "dm_alli",
+    channel: {
+      id: "dm_alli",
+      serverId: null,
+      categoryId: null,
+      name: null,
+      type: "dm",
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T01:00:00.000Z",
+      createdAt: "2026-12-25T00:00:00.000Z",
+    },
+    threads: [],
+    page: { hasMore: false },
+    included: { messages: [], profiles: [], tags: [], members: [], participantCounts: [] },
+  })
+}
+
+function renderSidebar(
+  registry: ReturnType<typeof createCommunityDbRegistry>,
+  queryClient: QueryClient,
+  props: { activeDm?: string | null; onPickDm?: (id: string) => void } = {},
+) {
+  return renderDom(
+    <QueryClientProvider client={queryClient}>
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[botDmRow]}
+          activeDm={props.activeDm ?? null}
+          onPickDm={props.onPickDm ?? vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+      </CommunityDbProvider>
+    </QueryClientProvider>,
   )
 }
 
@@ -232,42 +252,22 @@ describe("DmSidebar bot row + creation, empty chevron hiding, and lazy materiali
     const onPickDm = vi.fn()
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "POST" && String(input).endsWith("/sidechats")) {
-        return new Response(
-          JSON.stringify({
-            channelId: "ch_new_1",
-            channelRef: "/.dm/Alli#6011/#2",
-            parentChannelId: "dm_alli",
-            parentMessageId: "msg_op_2",
-            openerSeq: 2,
-            name: "Sidechat",
-            cloneId: null,
-            machineOnline: false,
-          }),
-          {
-            status: 201,
-            headers: {
-              "content-type": "application/json",
-              [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-            },
-          },
-        )
+        return contractJsonResponse({
+          channelId: "ch_new_1",
+          channelRef: "/.dm/Alli#6011/#2",
+          parentChannelId: "dm_alli",
+          parentMessageId: "msg_op_2",
+          openerSeq: 2,
+          name: "Sidechat",
+          cloneId: null,
+          machineOnline: false,
+        }, 201)
       }
       return emptyThreadsResponse()
     })
     vi.stubGlobal("fetch", fetchMock)
 
-    const view = renderDom(
-      <QueryClientProvider client={queryClient}>
-        <CommunityDbProvider registry={registry}>
-          <DmSidebar
-            dms={[botDmRow]}
-            activeDm={null}
-            onPickDm={onPickDm}
-            onShowFriends={vi.fn()}
-          />
-        </CommunityDbProvider>
-      </QueryClientProvider>,
-    )
+    const view = renderSidebar(registry, queryClient, { onPickDm })
 
     // 0 sidechats & 0 tasks -> + is visible on the bot row, expand chevron is hidden
     const newButton = view.getByTestId(tid.dmBotSidechatNew("bot_alli"))
@@ -335,18 +335,7 @@ describe("DmSidebar bot row + creation, empty chevron hiding, and lazy materiali
     )
     vi.stubGlobal("fetch", fetchMock)
 
-    const view = renderDom(
-      <QueryClientProvider client={queryClient}>
-        <CommunityDbProvider registry={registry}>
-          <DmSidebar
-            dms={[botDmRow]}
-            activeDm={null}
-            onPickDm={onPickDm}
-            onShowFriends={vi.fn()}
-          />
-        </CommunityDbProvider>
-      </QueryClientProvider>,
-    )
+    const view = renderSidebar(registry, queryClient, { onPickDm })
 
     fireEvent.click(view.getByTestId(tid.dmBotTasksToggle("bot_alli")))
     const folder = view.getByTestId(tid.dmBotTasksFolder("bot_alli"))
@@ -383,25 +372,16 @@ describe("DmSidebar bot row + creation, empty chevron hiding, and lazy materiali
     expect(init.body).toBe(JSON.stringify({ cloneId: "c_unmat", title: "Investigate deploy flake" }))
 
     await act(async () => {
-      resolvePost(new Response(
-        JSON.stringify({
-          channelId: "ch_mat_new",
-          channelRef: "/.dm/Alli#6011/#3",
-          parentChannelId: "dm_alli",
-          parentMessageId: "msg_op_3",
-          openerSeq: 3,
-          name: "Investigate deploy flake",
-          cloneId: "c_unmat",
-          machineOnline: true,
-        }),
-        {
-          status: 201,
-          headers: {
-            "content-type": "application/json",
-            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          },
-        },
-      ))
+      resolvePost(contractJsonResponse({
+        channelId: "ch_mat_new",
+        channelRef: "/.dm/Alli#6011/#3",
+        parentChannelId: "dm_alli",
+        parentMessageId: "msg_op_3",
+        openerSeq: 3,
+        name: "Investigate deploy flake",
+        cloneId: "c_unmat",
+        machineOnline: true,
+      }, 201))
     })
 
     await waitFor(() => {
@@ -491,18 +471,7 @@ describe("DmSidebar bot row + creation, empty chevron hiding, and lazy materiali
       ],
     })
 
-    const view = renderDom(
-      <QueryClientProvider client={queryClient}>
-        <CommunityDbProvider registry={registry}>
-          <DmSidebar
-            dms={[botDmRow]}
-            activeDm="ch_active"
-            onPickDm={vi.fn()}
-            onShowFriends={vi.fn()}
-          />
-        </CommunityDbProvider>
-      </QueryClientProvider>,
-    )
+    const view = renderSidebar(registry, queryClient, { activeDm: "ch_active" })
 
     const folder = view.getByTestId(tid.dmBotTasksFolder("bot_alli"))
     expect(folder).toBeInTheDocument()

@@ -69,20 +69,13 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
     if (!targetResolution.ok) return targetResolution.response
     const { targetChannelId, isSidechat, sidechatRef } = targetResolution
     try {
-      const result = targetChannelId
-        ? await queries.communityServerSetup.submitServerSetupRequest(
-            db,
-            actor.ownerUserId,
-            actor.userId,
-            parsed.data,
-            { targetChannelId },
-          )
-        : await queries.communityServerSetup.submitServerSetupRequest(
-            db,
-            actor.ownerUserId,
-            actor.userId,
-            parsed.data,
-          )
+      const result = await queries.communityServerSetup.submitServerSetupRequest(
+        db,
+        actor.ownerUserId,
+        actor.userId,
+        parsed.data,
+        ...(targetChannelId ? [{ targetChannelId }] : []),
+      )
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }

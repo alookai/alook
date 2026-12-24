@@ -53,19 +53,22 @@ export async function createBotSidechat(
 export function botSidechatItemFromLiveTask(
   task: BotCloneSummary,
   unreadChannelIds?: ReadonlySet<string>,
+  thread?: PersistedSidechatThread,
 ): BotSidechatItem {
   const channelId = task.dmChannelId?.trim() || null
+  const threadTitle = thread?.name?.trim() || ""
+  const taskTitle = task.purpose.trim()
   return {
     key: channelId ?? task.id,
     rowId: task.id,
     channelId,
     cloneId: task.id,
-    title: task.purpose.trim() || DEFAULT_SIDECHAT_TITLE,
+    title: (thread ? threadTitle || taskTitle : taskTitle) || DEFAULT_SIDECHAT_TITLE,
     status: task.status,
     unread: Boolean(channelId && unreadChannelIds?.has(channelId)),
     backend: task.backend ?? null,
     model: task.model ?? null,
-    activityAt: task.workingSince ?? task.createdAt ?? "",
+    activityAt: task.workingSince ?? thread?.lastMessageAt ?? thread?.createdAt ?? task.createdAt ?? "",
   }
 }
 
@@ -114,23 +117,7 @@ export function mergeBotSidechats({
     const channelId = task.dmChannelId?.trim() || null
     const thread = channelId ? threadById.get(channelId) : undefined
     if (thread) matchedChannelIds.add(thread.id)
-    const threadTitle = thread?.name?.trim() || ""
-    const taskTitle = task.purpose.trim()
-    const title = thread
-      ? (threadTitle || taskTitle || DEFAULT_SIDECHAT_TITLE)
-      : (taskTitle || DEFAULT_SIDECHAT_TITLE)
-    return {
-      key: channelId ?? task.id,
-      rowId: task.id,
-      channelId,
-      cloneId: task.id,
-      title,
-      status: task.status,
-      unread: Boolean(channelId && unreadChannelIds?.has(channelId)),
-      backend: task.backend ?? null,
-      model: task.model ?? null,
-      activityAt: task.workingSince ?? thread?.lastMessageAt ?? thread?.createdAt ?? task.createdAt ?? "",
-    }
+    return botSidechatItemFromLiveTask(task, unreadChannelIds, thread)
   })
 
   const historicalItems: BotSidechatItem[] = []
