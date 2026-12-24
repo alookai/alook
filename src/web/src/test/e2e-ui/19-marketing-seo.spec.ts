@@ -1,4 +1,5 @@
 import { expect, test } from "./_fixtures/community-fixture"
+import { MIN_TOUCH_TARGET_BOUND, expectMinTouchTarget } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 
 test("homepage SSR keeps product demos out of the heading tree", async ({ page, request }) => {
@@ -189,7 +190,7 @@ test("homepage header, body, and footer share responsive content edges", async (
     }
     expect(geometry.documentWidth).toBeLessThanOrEqual(viewport.width)
     expect(geometry.socialTargets).toHaveLength(3)
-    expect(geometry.socialTargets.every((target) => target.width >= 44 && target.height >= 44)).toBe(true)
+    expect(geometry.socialTargets.every((target) => target.width >= MIN_TOUCH_TARGET_BOUND && target.height >= MIN_TOUCH_TARGET_BOUND)).toBe(true)
 
     expect(geometry.brand.left).toBeGreaterThanOrEqual(geometry.footer.left - 1)
     expect(geometry.navigation.right).toBeLessThanOrEqual(geometry.footer.right + 1)
@@ -372,7 +373,7 @@ for (const width of [1440, 390]) {
     await expect(gusX).toHaveAttribute("href", "https://x.com/im_gusye")
     await gusX.focus()
     await expect(gusX).toBeFocused()
-    expect((await gusX.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget((await gusX.boundingBox())!.height)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await page.screenshot({ path: testInfo.outputPath("contact-gus-x.png"), fullPage: true })
 
@@ -422,7 +423,7 @@ for (const width of [1440, 390]) {
       const plans = await page.getByRole("region", { name: "Alook plans" }).boundingBox()
       expect(box).not.toBeNull()
       expect(plans).not.toBeNull()
-      expect(box!.height).toBeGreaterThanOrEqual(44)
+      expectMinTouchTarget(box!.height)
       expect(box!.y + box!.height).toBeLessThan(plans!.y)
     }).toPass({ timeout: 10_000 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)

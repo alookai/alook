@@ -1,4 +1,5 @@
 import { expect, test } from "./_fixtures/community-fixture"
+import { expectMinTouchTarget } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 
 function motionCanvasGeometry(element: Element) {
@@ -39,7 +40,7 @@ test("landing gallery preserves order, responsive geometry, and keyboard selecti
       await expect(tab).toHaveAttribute("aria-selected", "true")
       await expect(page.locator("#product").getByRole("tabpanel")).toHaveCount(1)
       const bounds = await tab.boundingBox()
-      expect(bounds!.height).toBeGreaterThanOrEqual(44)
+      expectMinTouchTarget(bounds!.height)
       expect(bounds!.x).toBeGreaterThanOrEqual(0)
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)

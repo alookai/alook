@@ -1,6 +1,6 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, communityFixtureFetch, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { expect, test } from "./_fixtures/case-fixture"
-import { composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture } from "./_fixtures/actions"
+import { composerEditable, expectMinTouchTarget, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture } from "./_fixtures/actions"
 import { connectMachine } from "./_fixtures/community-machine"
 import { enrollBot, prepareCase } from "./_fixtures/bot-profile-audit"
 import { tid } from "./_fixtures/testids"
@@ -662,15 +662,15 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(backBtn).toBeVisible({ timeout: 15_000 })
     const backBox = await backBtn.boundingBox()
     expect(backBox).not.toBeNull()
-    expect(backBox!.height).toBeGreaterThanOrEqual(44)
-    expect(backBox!.width).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget(backBox!.height)
+    expectMinTouchTarget(backBox!.width)
 
     await backBtn.click()
     const serverHeaderBtn = page.getByRole("button", { name: /TouchWs/ }).first()
     await expect(serverHeaderBtn).toBeVisible({ timeout: 10_000 })
     const serverHeaderBox = await serverHeaderBtn.boundingBox()
     expect(serverHeaderBox).not.toBeNull()
-    expect(serverHeaderBox!.height).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget(serverHeaderBox!.height)
 
     // 2. Real WS offline -> Connection lost banner -> reconnect -> live delivery resumes (#1790)
     await page.setViewportSize(DESKTOP_VIEWPORT)
@@ -917,7 +917,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
       { timeout: 10_000 },
     ).toBeLessThanOrEqual(1)
     const editBox = await page.getByTestId(tid.docEditButton).boundingBox()
-    expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(44)
+    expectMinTouchTarget(editBox?.height)
   })
 
   test("inline HTML preview works across initial render, retry, and warm remount while blocking top-level navigation and unsafe chat links", async ({ caseActors }) => {
