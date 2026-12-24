@@ -223,6 +223,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       status: "running",
       updatedAt: "2026-12-22T01:07:00.000Z",
     })
+    const holdTask = makeTask({
+      id: "p_hold",
+      status: "hold",
+      updatedAt: "2026-12-22T01:04:00.000Z",
+    })
     const doneTask = makeTask({
       id: "p_done",
       status: "done",
@@ -233,26 +238,29 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(isTaskBlockedByViewer(viewerBlockedCo, "viewer_1")).toBe(true)
     expect(isTaskBlockedByViewer(otherBlocked, "viewer_1")).toBe(false)
     expect(isTaskBlockedByViewer(runningTask, "viewer_1")).toBe(false)
+    expect(isTaskBlockedByViewer(holdTask, "viewer_1")).toBe(false)
     expect(isTaskBlockedByViewer(doneTask, "viewer_1")).toBe(false)
     expect(isTaskBlockedByViewer(viewerBlockedSole, null)).toBe(false)
 
     const priorityGroups = groupTasksByPriority(
-      [runningTask, doneTask, viewerBlockedSole, otherBlocked, viewerBlockedCo],
+      [runningTask, holdTask, doneTask, viewerBlockedSole, otherBlocked, viewerBlockedCo],
       "viewer_1",
     )
     expect(priorityGroups.map((g) => [g.key, g.tasks.map((t) => t.id)])).toEqual([
       ["blocked_by_you", ["p_you_2", "p_you_1"]],
       ["blocked", ["p_other"]],
       ["running", ["p_run"]],
+      ["hold", ["p_hold"]],
     ])
     const noViewerGroups = groupTasksByPriority(
-      [runningTask, doneTask, viewerBlockedSole, otherBlocked, viewerBlockedCo],
+      [runningTask, holdTask, doneTask, viewerBlockedSole, otherBlocked, viewerBlockedCo],
       null,
     )
     expect(noViewerGroups.map((g) => [g.key, g.tasks.map((t) => t.id)])).toEqual([
       ["blocked_by_you", []],
       ["blocked", ["p_other", "p_you_2", "p_you_1"]],
       ["running", ["p_run"]],
+      ["hold", ["p_hold"]],
     ])
 
     // P2: work_thread/group_dm/dm checked BEFORE generic channelName
@@ -432,6 +440,141 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(empty.getByText(/When a bot takes something on/i)).toBeTruthy()
       empty.unmount()
       view.unmount()
+    } finally {
+      resetAnalyticsFoundationForTests()
+      Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
+    }
+  })
+
+  it("supports uniform collapsible headers for Blocked by you / Blocked / Running / On hold, auto-expands hold-only lists, emits toggle telemetry with opt-out, and renders On hold pill & detail event glyphs", async () => {
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    const prevSendBeacon = navigator.sendBeacon
+    Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
+    resetAnalyticsFoundationForTests()
+
+    try {
+      const blockedByMe = makeTask({
+        id: "h_by_you",
+        status: "blocked",
+        blockedBy: [{ id: "owner_1", name: "Owner" }],
+        updatedAt: "2026-12-24T10:10:00.000Z",
+      })
+      const running = makeTask({
+        id: "h_run",
+        status: "running",
+        updatedAt: "2026-12-24T10:09:00.000Z",
+      })
+      const hold1 = makeTask({
+        id: "h_hold_1",
+        status: "hold",
+        title: "Rewrite enterprise invoice export",
+        latestNote: "Deferred until Q2",
+        updatedAt: "2026-12-24T10:05:00.000Z",
+      })
+      const hold2 = makeTask({
+        id: "h_hold_2",
+        status: "hold",
+        title: "Seasonal soundpack",
+        latestNote: null,
+        updatedAt: "2026-12-24T10:01:00.000Z",
+      })
+
+      const view = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[blockedByMe, running, hold1, hold2]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+
+      // Active groups start expanded; On hold starts collapsed when active tasks exist
+      const byYouToggle = view.getByTestId("overview-group-toggle-blocked_by_you")
+      const runToggle = view.getByTestId("overview-group-toggle-running")
+      const holdToggle = view.getByTestId("overview-group-toggle-hold")
+      expect(byYouToggle.getAttribute("aria-expanded")).toBe("true")
+      expect(runToggle.getAttribute("aria-expanded")).toBe("true")
+      expect(holdToggle.getAttribute("aria-expanded")).toBe("false")
+      expect(view.getByTestId("overview-task-row-h_by_you")).toBeTruthy()
+      expect(view.getByTestId("overview-task-row-h_run")).toBeTruthy()
+      expect(view.queryByTestId("overview-task-row-h_hold_1")).toBeNull()
+
+      // Clicking any active group collapses it; clicking hold expands it cleanly
+      fireEvent.click(byYouToggle)
+      expect(byYouToggle.getAttribute("aria-expanded")).toBe("false")
+      expect(view.queryByTestId("overview-task-row-h_by_you")).toBeNull()
+
+      fireEvent.click(runToggle)
+      expect(runToggle.getAttribute("aria-expanded")).toBe("false")
+      expect(view.queryByTestId("overview-task-row-h_run")).toBeNull()
+
+      fireEvent.click(holdToggle)
+      expect(holdToggle.getAttribute("aria-expanded")).toBe("true")
+      const holdRow1 = view.getByTestId("overview-task-row-h_hold_1")
+      expect(holdRow1.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
+      expect(holdRow1.querySelector('[data-task-status-glyph="running"]')).toBeNull()
+      expect(view.getByTestId("overview-task-row-h_hold_2").textContent).toContain("On hold")
+
+      flushAnalyticsEvents()
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+        events: Array<Record<string, unknown>>
+      }
+      const toggleEvents = payload.events.filter((e) => e.name === "tasks_overview.toggle_group")
+      expect(toggleEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
+        { kind: "feature", surface: "tasks_card", target: "blocked_by_you.collapse" },
+        { kind: "feature", surface: "tasks_card", target: "running.collapse" },
+        { kind: "feature", surface: "tasks_card", target: "hold.expand" },
+      ])
+
+      // Opt-out privacy cookie suppresses toggle telemetry cleanly
+      sendBeacon.mockClear()
+      document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+      try {
+        fireEvent.click(holdToggle)
+        flushAnalyticsEvents()
+        expect(sendBeacon).not.toHaveBeenCalled()
+      } finally {
+        document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
+      }
+      view.unmount()
+
+      // Hold-only tasks auto-expand immediately
+      const holdOnly = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[hold1, hold2]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      expect(holdOnly.getByTestId("overview-group-toggle-hold").getAttribute("aria-expanded")).toBe("true")
+      expect(holdOnly.getByTestId("overview-task-row-h_hold_1")).toBeTruthy()
+      holdOnly.unmount()
+
+      // MessageTaskPill renders On hold with Pause glyph
+      const holdPill = render(<MessageTaskPill task={hold1} onOpen={vi.fn()} />)
+      const pillBtn = holdPill.getByTestId("message-task-pill-h_hold_1")
+      expect(pillBtn.getAttribute("data-task-status")).toBe("hold")
+      expect(pillBtn.textContent).toContain("On hold")
+      expect(pillBtn.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
+      holdPill.unmount()
+
+      // TaskDetailView renders On hold badge + latest 'hold' event glyph ONLY (earlier events show avatar)
+      const holdEvents: BotTaskEvent[] = [
+        { id: "ev_h1", botId: "b3", botName: "Alex", kind: "marked", note: "Started", createdAt: "2026-12-24T10:00:00.000Z" },
+        { id: "ev_h2", botId: "b3", botName: "Alex", kind: "progress", note: "Drafted", createdAt: "2026-12-24T10:02:00.000Z" },
+        { id: "ev_h3", botId: "b3", botName: "Alex", kind: "hold", note: "Deferred until Q2", createdAt: "2026-12-24T10:05:00.000Z" },
+      ]
+      const detailView = render(
+        <TaskDetailView
+          task={hold1}
+          sourceMessage={{ id: "h_hold_1", type: "chat", seq: 36, authorId: "owner_1", authorName: "Owner", content: "Pause this", createdAt: "2026-12-24T09:59:00.000Z" }}
+          replies={[]}
+          events={holdEvents}
+          canReply={false}
+        />,
+      )
+      expect(detailView.container.querySelector('[data-slot="task-status-badge"]')?.getAttribute("data-task-status")).toBe("hold")
+      expect(detailView.getByTestId("task-event-ev_h1").querySelector('[data-task-status-glyph]')).toBeNull()
+      expect(detailView.getByTestId("task-event-ev_h2").querySelector('[data-task-status-glyph]')).toBeNull()
+      expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
+      expect(detailView.getByTestId("task-event-ev_h3").textContent).toContain("put on hold")
+      detailView.unmount()
     } finally {
       resetAnalyticsFoundationForTests()
       Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })

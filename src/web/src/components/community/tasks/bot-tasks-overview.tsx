@@ -1,8 +1,9 @@
 "use client"
 
-import { Fragment, useMemo, useState } from "react"
-import { X } from "@/components/icons/lucide"
+import { Fragment, useId, useMemo, useState } from "react"
+import { ChevronDown, X } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
+import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import {
   ScrollAreaContent,
@@ -34,6 +35,7 @@ const OVERVIEW_GROUP_LABELS: Record<BotTaskOverviewGroupKey, string> = {
   blocked_by_you: "Blocked by you",
   blocked: "Blocked",
   running: "Running",
+  hold: "On hold",
 }
 
 function compactTime(iso: string): string {
@@ -57,6 +59,7 @@ function FlatTaskRow({
 }: FlatTaskRowProps) {
   const isBlockedByYou = groupKey === "blocked_by_you"
   const isBlocked = task.status === "blocked"
+  const isHold = task.status === "hold"
   const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
   const cleanNote = useMemo(
     () => (task.latestNote?.trim() ? formatTaskPreviewText(task.latestNote) : null),
@@ -84,7 +87,9 @@ function FlatTaskRow({
           ? "bg-warning/12 ring-1 ring-inset ring-warning/25 hover:bg-warning/18 active:bg-warning/22 dark:bg-warning/14 dark:ring-warning/30 dark:hover:bg-warning/20 dark:active:bg-warning/24"
           : isBlocked
             ? "bg-muted/55 ring-1 ring-inset ring-border/45 hover:bg-accent/55 active:bg-accent/80 dark:bg-muted/80 dark:ring-border/70 dark:hover:bg-accent/55 dark:active:bg-accent/80"
-            : "hover:bg-accent/55 active:bg-accent/80",
+            : isHold
+              ? "opacity-85 hover:bg-accent/45 hover:opacity-100 active:bg-accent/70"
+              : "hover:bg-accent/55 active:bg-accent/80",
       )}
     >
       <div className="flex w-full min-w-0 items-center justify-between gap-2 text-xs">
@@ -103,15 +108,11 @@ function FlatTaskRow({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {isBlocked ? (
-            <TaskStatusGlyph
-              status="blocked"
-              size="sm"
-              className={isBlockedByYou ? undefined : "opacity-75"}
-            />
-          ) : (
-            <TaskStatusGlyph status="running" size="sm" />
-          )}
+          <TaskStatusGlyph
+            status={task.status}
+            size="sm"
+            className={isBlocked && !isBlockedByYou ? "opacity-75" : undefined}
+          />
           <time
             dateTime={task.updatedAt}
             className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground"
@@ -136,7 +137,7 @@ function FlatTaskRow({
               : "italic text-muted-foreground/70",
         )}
       >
-        {cleanNote ? <InlineMarkdown text={cleanNote} /> : "Working…"}
+        {cleanNote ? <InlineMarkdown text={cleanNote} /> : isHold ? "On hold" : "Working…"}
       </p>
 
       {isBlocked && (
@@ -234,6 +235,10 @@ export function BotTasksOverview({
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<BotTaskOverviewGroupKey>>(
     () => new Set(),
   )
+  const groupListIdPrefix = useId()
+  const [toggledGroups, setToggledGroups] = useState<
+    Partial<Record<BotTaskOverviewGroupKey, boolean>>
+  >({})
   const serversById = useCanonicalServersById()
   const serverNameFor = (task: BotTask) =>
     (task.serverId ? serversById.get(task.serverId)?.name : undefined)
@@ -244,6 +249,15 @@ export function BotTasksOverview({
     () => activeTasks.some((t) => t.status === "blocked"),
     [activeTasks],
   )
+  const hasHold = useMemo(
+    () => activeTasks.some((t) => t.status === "hold"),
+    [activeTasks],
+  )
+  const hasActiveNonHold = useMemo(
+    () => activeTasks.some((t) => t.status !== "hold"),
+    [activeTasks],
+  )
+  const showSectionHeaders = hasBlocked || hasHold
   const nonEmptyGroups = useMemo(
     () => groupTasksByPriority(activeTasks, resolvedViewerId).filter((g) => g.tasks.length > 0),
     [activeTasks, resolvedViewerId],
@@ -255,6 +269,17 @@ export function BotTasksOverview({
       next.add(key)
       return next
     })
+
+  const toggleGroupVisibility = (key: BotTaskOverviewGroupKey, currentlyExpanded: boolean) => {
+    const nextExpanded = !currentlyExpanded
+    setToggledGroups((prev) => ({ ...prev, [key]: nextExpanded }))
+    trackAnalyticsEvent({
+      kind: "feature",
+      name: "tasks_overview.toggle_group",
+      surface: "tasks_card",
+      target: `${key}.${nextExpanded ? "expand" : "collapse"}`,
+    })
+  }
 
   return (
     <div
@@ -320,6 +345,11 @@ export function BotTasksOverview({
                 {nonEmptyGroups.map((group, index) => {
                   const label = OVERVIEW_GROUP_LABELS[group.key]
                   const isBlockedByYouGroup = group.key === "blocked_by_you"
+                  const defaultExpanded = group.key === "hold" ? !hasActiveNonHold : true
+                  const isGroupExpanded = showSectionHeaders
+                    ? (toggledGroups[group.key] ?? defaultExpanded)
+                    : true
+                  const listId = `${groupListIdPrefix}-${group.key}`
                   return (
                     <section
                       key={group.key}
@@ -328,17 +358,33 @@ export function BotTasksOverview({
                       aria-label={label}
                       className="flex flex-col"
                     >
-                      {hasBlocked && (
-                        <div
+                      {showSectionHeaders && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          data-slot="overview-group-toggle"
+                          data-testid={`overview-group-toggle-${group.key}`}
+                          aria-expanded={isGroupExpanded}
+                          aria-controls={listId}
+                          onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
                           className={cn(
-                            "mb-2 flex items-center justify-between px-3 text-xs",
+                            "h-auto min-h-11 w-full justify-between rounded-xl px-3 py-2 text-xs hover:bg-accent/55 aria-expanded:bg-transparent aria-expanded:hover:bg-accent/55 sm:min-h-8 sm:py-1.5",
                             isBlockedByYouGroup
-                              ? "font-semibold text-warning"
-                              : "font-medium text-muted-foreground",
-                            index === 0 ? "mt-1" : "mt-4",
+                              ? "font-semibold text-warning hover:text-warning"
+                              : "font-medium text-muted-foreground hover:text-foreground",
+                            index === 0 ? "mt-0.5" : "mt-3",
+                            isGroupExpanded && "mb-1",
                           )}
                         >
                           <span className="inline-flex items-center gap-1.5">
+                            <ChevronDown
+                              isAnimated={false}
+                              aria-hidden="true"
+                              className={cn(
+                                "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                                !isGroupExpanded && "-rotate-90",
+                              )}
+                            />
                             {isBlockedByYouGroup && (
                               <span
                                 aria-hidden="true"
@@ -357,17 +403,21 @@ export function BotTasksOverview({
                           >
                             {group.tasks.length}
                           </span>
+                        </Button>
+                      )}
+                      {isGroupExpanded && (
+                        <div id={showSectionHeaders ? listId : undefined}>
+                          <TaskRowsList
+                            tasks={group.tasks}
+                            groupKey={group.key}
+                            viewerUserId={resolvedViewerId}
+                            serverNameFor={serverNameFor}
+                            expanded={expandedGroups.has(group.key)}
+                            onToggleShowAll={expandGroup}
+                            onSelectTask={onSelectTask}
+                          />
                         </div>
                       )}
-                      <TaskRowsList
-                        tasks={group.tasks}
-                        groupKey={group.key}
-                        viewerUserId={resolvedViewerId}
-                        serverNameFor={serverNameFor}
-                        expanded={expandedGroups.has(group.key)}
-                        onToggleShowAll={expandGroup}
-                        onSelectTask={onSelectTask}
-                      />
                     </section>
                   )
                 })}

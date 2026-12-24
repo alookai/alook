@@ -1,7 +1,7 @@
 import type { BotTaskEventKind } from "@alook/shared"
 import type { Msg } from "@/lib/community/models/message"
 
-export type BotTaskStatus = "blocked" | "running" | "done"
+export type BotTaskStatus = "blocked" | "running" | "hold" | "done"
 
 export type BotTaskBlocker = {
   id: string
@@ -50,7 +50,7 @@ export type BotTask = {
   participants: readonly BotTaskParticipant[]
 }
 
-export type BotTaskOverviewGroupKey = "blocked_by_you" | "blocked" | "running"
+export type BotTaskOverviewGroupKey = "blocked_by_you" | "blocked" | "running" | "hold"
 export type TaskDetailMsg = Msg & { channelId?: string }
 
 export type BotTasksResponse = {
@@ -73,6 +73,7 @@ export type BotTaskDetailResponse = {
 const EVENT_LABELS: Record<BotTaskEventKind, string> = {
   marked: "started working",
   blocked: "is blocked",
+  hold: "put on hold",
   resumed: "resumed working",
   done: "finished",
   progress: "posted an update",
@@ -107,11 +108,14 @@ export function groupTasksByPriority(
   const blockedByYou: BotTask[] = []
   const blocked: BotTask[] = []
   const running: BotTask[] = []
+  const hold: BotTask[] = []
   for (const task of tasks) {
     if (task.status === "done") continue
     if (task.status === "blocked") {
       if (isTaskBlockedByViewer(task, viewerUserId)) blockedByYou.push(task)
       else blocked.push(task)
+    } else if (task.status === "hold") {
+      hold.push(task)
     } else {
       running.push(task)
     }
@@ -121,6 +125,7 @@ export function groupTasksByPriority(
     { key: "blocked_by_you", tasks: blockedByYou.sort(byUpdatedDesc) },
     { key: "blocked", tasks: blocked.sort(byUpdatedDesc) },
     { key: "running", tasks: running.sort(byUpdatedDesc) },
+    { key: "hold", tasks: hold.sort(byUpdatedDesc) },
   ]
 }
 

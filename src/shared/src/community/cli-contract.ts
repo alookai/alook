@@ -436,7 +436,7 @@ export interface ChannelFollowSyncDelta {
   channel: ChannelRef;
   channelId?: ChannelId;
   resetBackoff?: boolean;
-  markRefs?: string[];
+  markRefs?: string[]; blockedByRef?: Record<string, string[]>;
 }
 
 export interface DaemonFollowedChannelEntry {
@@ -444,7 +444,7 @@ export interface DaemonFollowedChannelEntry {
   channel: ChannelRef;
   updatedAt: string;
   lastActivityAt?: string;
-  markRefs?: string[];
+  markRefs?: string[]; blockedByRef?: Record<string, string[]>;
 }
 
 export interface DaemonFollowListResponse {

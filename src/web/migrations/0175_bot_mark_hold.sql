@@ -1,0 +1,1 @@
+ALTER TABLE community_message_mark ADD COLUMN hold INTEGER NOT NULL DEFAULT 0;

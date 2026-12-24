@@ -16,7 +16,7 @@ import type { AppEnv } from "../../types"
 
 const DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_OVERVIEW_TASKS = 200
-const STATUS_RANK = { blocked: 0, running: 1, done: 2 } as const
+const STATUS_RANK = { blocked: 0, running: 1, hold: 2, done: 3 } as const
 
 type ApiBotTaskStatus = keyof typeof STATUS_RANK
 type BotMeta = {
@@ -257,17 +257,18 @@ function hydrateBlockers(raw: string | null | undefined, blockerById: ReadonlyMa
 function applyActiveMark(
   byBot: Map<string, ApiBotTaskParticipant>,
   bot: BotMeta,
-  m: { blocked: number; blockedBy?: string | null; note: string | null; createdAt: string; updatedAt: string | null },
+  m: { blocked: number; hold?: number; blockedBy?: string | null; note: string | null; createdAt: string; updatedAt: string | null },
   blockerById: ReadonlyMap<string, ApiBotTaskBlocker>,
   noteMax?: number,
 ) {
   const isBlocked = m.blocked !== 0
+  const isHold = !isBlocked && Boolean(m.hold)
   const blockedBy = isBlocked ? hydrateBlockers(m.blockedBy, blockerById) : []
   byBot.set(bot.id, {
     botId: bot.id,
     botName: bot.name,
     botAvatar: bot.avatar,
-    status: isBlocked ? "blocked" : "running",
+    status: isBlocked ? "blocked" : isHold ? "hold" : "running",
     latestNote: noteMax ? clip(m.note, noteMax) : (m.note ?? null),
     ...(blockedBy.length > 0 ? { blockedBy } : {}),
     updatedAt: m.updatedAt ?? m.createdAt,
@@ -388,7 +389,9 @@ function buildSummary(meta: TaskTargetMeta, byBot: Map<string, ApiBotTaskPartici
     ? "blocked"
     : participants.some((p) => p.status === "running")
       ? "running"
-      : "done"
+      : participants.some((p) => p.status === "hold")
+        ? "hold"
+        : "done"
   const blockedNotes = status === "blocked"
     ? participants.filter((p) => p.status === "blocked" && p.latestNote)
     : []

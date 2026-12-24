@@ -124,6 +124,7 @@ export function createSyncChannelFollowTransform(args: {
     channelId?: string;
     resetBackoff?: boolean;
     markRefs?: string[];
+    blockedByRef?: Record<string, string[]>;
   }) => void;
 }): JsonResponseTransform {
   return (ctx) => {
@@ -142,6 +143,7 @@ export function createSyncChannelFollowTransform(args: {
       channelId?: unknown;
       resetBackoff?: unknown;
       markRefs?: unknown;
+      blockedByRef?: unknown;
     };
     const state = rawFollow.state === "following" || rawFollow.state === "unfollowed" ? rawFollow.state : null;
     const channel = typeof rawFollow.channel === "string" && rawFollow.channel.trim().length > 0
@@ -154,6 +156,16 @@ export function createSyncChannelFollowTransform(args: {
     const markRefs = Array.isArray(rawFollow.markRefs)
       ? rawFollow.markRefs.filter((ref): ref is string => typeof ref === "string" && ref.trim().length > 0)
       : undefined;
+    let blockedByRef: Record<string, string[]> | undefined;
+    if (rawFollow.blockedByRef && typeof rawFollow.blockedByRef === "object" && !Array.isArray(rawFollow.blockedByRef)) {
+      const parsed: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(rawFollow.blockedByRef as Record<string, unknown>)) {
+        if (k.trim() && Array.isArray(v)) {
+          parsed[k.trim()] = v.filter((h): h is string => typeof h === "string" && h.trim().length > 0);
+        }
+      }
+      if (Object.keys(parsed).length > 0) blockedByRef = parsed;
+    }
 
     if (state && channel) {
       args.applyFollowMutation?.({
@@ -163,6 +175,7 @@ export function createSyncChannelFollowTransform(args: {
         ...(channelId ? { channelId } : {}),
         ...(resetBackoff !== undefined ? { resetBackoff } : {}),
         ...(markRefs ? { markRefs } : {}),
+        ...(blockedByRef ? { blockedByRef } : {}),
       });
     }
 

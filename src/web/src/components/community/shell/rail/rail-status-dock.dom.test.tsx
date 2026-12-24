@@ -202,30 +202,44 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(g3.container.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--status-online)")
     g3.unmount()
 
-    // Blocked-by-you outranks blocked-other and running
+    const g4 = render(<TasksRailGlyph state="hold" />)
+    expect(g4.container.querySelector('[data-glyph-halo]')).toBeNull()
+    expect(g4.container.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "currentColor")
+    g4.unmount()
+
+    const holdTask = makeTask({ id: "t-hold", messageId: "m-hold", status: "hold" })
+
+    // Blocked-by-you outranks blocked-other, running, and hold
     const byYou = render(
-      <TasksRailTriggerView tasks={[RUNNING_TASK, BLOCKED_OTHER_TASK, BLOCKED_BY_YOU_TASK]} viewerUserId="viewer-1" />,
+      <TasksRailTriggerView tasks={[holdTask, RUNNING_TASK, BLOCKED_OTHER_TASK, BLOCKED_BY_YOU_TASK]} viewerUserId="viewer-1" />,
     )
     const byYouBtn = byYou.getByTestId(RAIL_DOCK_TID.tasks)
     expect(byYouBtn).toHaveAttribute("data-tasks-state", "blocked-by-you")
-    expect(byYouBtn).toHaveAttribute("aria-label", "3 open tasks, waiting on you")
+    expect(byYouBtn).toHaveAttribute("aria-label", "4 open tasks, waiting on you")
     byYou.unmount()
 
-    // Blocked (other) outranks running
+    // Blocked (other) outranks running and hold
     const blockedOther = render(
-      <TasksRailTriggerView tasks={[BLOCKED_OTHER_TASK]} viewerUserId="viewer-1" />,
+      <TasksRailTriggerView tasks={[holdTask, BLOCKED_OTHER_TASK]} viewerUserId="viewer-1" />,
     )
     const otherBtn = blockedOther.getByTestId(RAIL_DOCK_TID.tasks)
     expect(otherBtn).toHaveAttribute("data-tasks-state", "blocked")
-    expect(otherBtn).toHaveAttribute("aria-label", "1 open task, blocked")
+    expect(otherBtn).toHaveAttribute("aria-label", "2 open tasks, blocked")
     blockedOther.unmount()
 
-    // Running only
-    const running = render(<TasksRailTriggerView tasks={[RUNNING_TASK]} viewerUserId="viewer-1" />)
+    // Running outranks hold
+    const running = render(<TasksRailTriggerView tasks={[holdTask, RUNNING_TASK]} viewerUserId="viewer-1" />)
     const runBtn = running.getByTestId(RAIL_DOCK_TID.tasks)
     expect(runBtn).toHaveAttribute("data-tasks-state", "running")
-    expect(runBtn).toHaveAttribute("aria-label", "1 open task")
+    expect(runBtn).toHaveAttribute("aria-label", "2 open tasks")
     running.unmount()
+
+    // Hold-only renders quiet muted hold glyph with accessible label
+    const holdOnly = render(<TasksRailTriggerView tasks={[holdTask, DONE_TASK]} viewerUserId="viewer-1" />)
+    const holdBtn = holdOnly.getByTestId(RAIL_DOCK_TID.tasks)
+    expect(holdBtn).toHaveAttribute("data-tasks-state", "hold")
+    expect(holdBtn).toHaveAttribute("aria-label", "1 task on hold")
+    holdOnly.unmount()
 
     // Empty & done-only render nothing
     const empty = render(<TasksRailTriggerView tasks={[]} />)

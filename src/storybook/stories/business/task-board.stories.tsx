@@ -65,6 +65,7 @@ const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
 const CHANNEL_MESSAGES: Msg[] = [
   { id: "msg-standup", type: "chat", seq: 38, authorId: "tb-maya", authorName: "Maya", content: "Morning standup notes are pinned above — drop any blockers before noon.", createdAt: ago(120) },
   { id: "msg-empty-state", type: "chat", seq: 39, authorId: "tb-maya", authorName: "Maya", content: "Thanks for trimming the onboarding empty-state copy down to one calm sentence.", createdAt: ago(95) },
+  { id: "msg-hold-billing", type: "chat", seq: 36, authorId: "tb-maya", authorName: "Maya", content: "Pause the enterprise invoice export rewrite until after Q1 pricing lands.", createdAt: ago(70) },
   { id: "msg-release-prep", type: "chat", seq: 40, authorId: "tb-maya", authorName: "Maya", content: "Let's prep the **v0.1.111** release notes and run the web bundle check before we merge.", createdAt: ago(36) },
   {
     id: "msg-header-audit", type: "chat", seq: 41, authorId: "tb-maya", authorName: "Maya",
@@ -131,6 +132,22 @@ const ALL_BOTS_TASKS: BotTask[] = [
     participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Confirming Stripe webhook before updating plan", createdAt: ago(58), updatedAt: ago(14) }],
   },
   {
+    id: "msg-hold-billing", messageId: "msg-hold-billing", channelId: "demo-design-review", channelName: "billing",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 36,
+    title: "Rewrite enterprise invoice PDF export",
+    status: "hold", latestNote: "Deferred until after Q1 pricing lands",
+    createdAt: ago(240), updatedAt: ago(70),
+    participants: [{ botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", status: "hold", latestNote: "Deferred until after Q1 pricing lands", createdAt: ago(240), updatedAt: ago(70) }],
+  },
+  {
+    id: "msg-hold-theme", messageId: "msg-hold-theme", channelId: "demo-design-review", channelName: "design-review",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 35,
+    title: "Explore seasonal soundpack for notifications",
+    status: "hold", latestNote: "Revisit after mobile release wraps",
+    createdAt: ago(360), updatedAt: ago(180),
+    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "hold", latestNote: "Revisit after mobile release wraps", createdAt: ago(360), updatedAt: ago(180) }],
+  },
+  {
     id: "msg-empty-state", messageId: "msg-empty-state", channelId: "demo-design-review", channelName: "design-review",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 39, title: "Simplify onboarding empty-state copy",
     status: "done", latestNote: "Merged cleanly after light & dark review",
@@ -146,6 +163,11 @@ const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
     { id: "e-alli-2", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Removed `By Bot` tab and grouped open tasks into `Blocked by you`, `Blocked`, and `Running` tiers.", createdAt: ago(15) },
     { id: "e-sam-2", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
     { id: "e-alli-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "blocked", note: "Need visual sign-off on `Blocked by you` section", blockedBy: [BLOCKER_VIEWER], createdAt: ago(3) },
+  ],
+  "msg-hold-billing": [
+    { id: "e-hold-1", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Drafted invoice PDF layout spec and table pagination rules.", createdAt: ago(235) },
+    { id: "e-hold-2", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Prototyped header logo and VAT breakdown columns.", createdAt: ago(150) },
+    { id: "e-hold-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "hold", note: "Deferred until after Q1 pricing lands", createdAt: ago(70) },
   ],
 }
 

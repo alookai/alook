@@ -23,7 +23,7 @@ import { jsonTextSet } from "../json-set";
 import { listBotsForMachine } from "./bot";
 import { channelReadableSql, filterChannelVisibleUserIds, listReadableChannelsForUser } from "./channel";
 import { dmPeerReadableSql } from "./dm";
-import { MAX_FOLLOW_MARKS_PER_CHANNEL, unfollowMarksForUserInChannels } from "./mark";
+import { MAX_FOLLOW_MARKS_PER_CHANNEL, parseBlockedByIds, unfollowMarksForUserInChannels } from "./mark";
 
 export async function hasBotChannelFollow(
   db: Database,
@@ -211,6 +211,8 @@ export async function listBotChannelFollowsForMachine(
             messageId: communityMessageMark.messageId,
             seq: communityMessage.seq,
             createdAt: communityMessageMark.createdAt,
+            blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
           })
           .from(communityMessageMark)
           .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
@@ -233,6 +235,8 @@ export async function listBotChannelFollowsForMachine(
             messageId: communityMessageMark.messageId,
             seq: communityMessage.seq,
             createdAt: communityMessageMark.createdAt,
+            blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
           })
           .from(communityMessageMark)
           .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
@@ -248,15 +252,22 @@ export async function listBotChannelFollowsForMachine(
   ]);
 
   const marksByBotChannel = new Map<string, typeof channelMarkRows>();
+  const allBlockerIds = new Set<string>();
   for (const m of channelMarkRows) {
     const key = `${m.botId}:${m.channelId}`;
     const list = marksByBotChannel.get(key) ?? [];
     list.push(m);
     marksByBotChannel.set(key, list);
+    if (m.blocked !== 0) {
+      for (const id of parseBlockedByIds(m.blockedBy)) allBlockerIds.add(id);
+    }
   }
   const openerMarkByBotMessage = new Map<string, (typeof openerMarkRows)[number]>();
   for (const m of openerMarkRows) {
     openerMarkByBotMessage.set(`${m.botId}:${m.messageId}`, m);
+    if (m.blocked !== 0) {
+      for (const id of parseBlockedByIds(m.blockedBy)) allBlockerIds.add(id);
+    }
   }
 
   const serverIds = [
@@ -267,15 +278,31 @@ export async function listBotChannelFollowsForMachine(
       ].filter((id): id is string => Boolean(id)),
     ),
   ];
-  const servers = await chunkedIn(serverIds, (ids) =>
-    db
-      .select({
-        id: communityServer.id,
-        name: communityServer.name,
-        discriminator: communityServer.discriminator,
-      })
-      .from(communityServer)
-      .where(inArray(communityServer.id, ids)),
+  const [servers, blockerUsers] = await Promise.all([
+    chunkedIn(serverIds, (ids) =>
+      db
+        .select({
+          id: communityServer.id,
+          name: communityServer.name,
+          discriminator: communityServer.discriminator,
+        })
+        .from(communityServer)
+        .where(inArray(communityServer.id, ids)),
+    ),
+    allBlockerIds.size > 0
+      ? db
+          .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+          .from(user)
+          .where(and(
+            inArray(user.id, jsonTextSet(db, [...allBlockerIds])),
+            isNull(user.deletedAt),
+          ))
+      : Promise.resolve([]),
+  ]);
+  const blockerHandleById = new Map(
+    blockerUsers
+      .filter((u) => typeof u.discriminator === "string" && u.discriminator.length > 0)
+      .map((u) => [u.id, `@${formatHandle(u.name, u.discriminator)}`]),
   );
 
   const dmMembersByChannel = new Map<string, Array<{ userId: string; name: string; discriminator: string }>>();
@@ -330,6 +357,8 @@ export async function listBotChannelFollowsForMachine(
       msgRef: string;
       createdAt: string;
       messageId: string;
+      blocked: boolean;
+      blockedBy: string[];
     }> = [];
     if (row.parentChannelId && row.parentMessageId) {
       const parent = parentChannelById.get(row.parentChannelId);
@@ -338,28 +367,45 @@ export async function listBotChannelFollowsForMachine(
         const serverHandle = serverHandleById.get(parent.serverId);
         if (serverHandle) {
           const parentForumRef = formatCanonicalRef({ type: "forum", serverHandle, name: parent.name });
+          const blocked = openerMark.blocked !== 0;
           rawMarks.push({
             msgRef: `${parentForumRef}#${openerMark.seq}`,
             createdAt: openerMark.createdAt,
             messageId: openerMark.messageId,
+            blocked,
+            blockedBy: blocked
+              ? parseBlockedByIds(openerMark.blockedBy)
+                  .map((id) => blockerHandleById.get(id))
+                  .filter((h): h is string => Boolean(h))
+              : [],
           });
         }
       }
     }
     for (const m of marksByBotChannel.get(`${row.botId}:${row.channelId}`) ?? []) {
       if (m.seq === null) continue;
+      const blocked = m.blocked !== 0;
       rawMarks.push({
         msgRef: `${ref}#${m.seq}`,
         createdAt: m.createdAt,
         messageId: m.messageId,
+        blocked,
+        blockedBy: blocked
+          ? parseBlockedByIds(m.blockedBy)
+              .map((id) => blockerHandleById.get(id))
+              .filter((h): h is string => Boolean(h))
+          : [],
       });
     }
     rawMarks.sort(
       (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),
     );
-    const markRefs = rawMarks
-      .slice(-MAX_FOLLOW_MARKS_PER_CHANNEL)
-      .map((item) => item.msgRef);
+    const boundedMarks = rawMarks.slice(-MAX_FOLLOW_MARKS_PER_CHANNEL);
+    const markRefs = boundedMarks.map((item) => item.msgRef);
+    const blockedByRef: Record<string, string[]> = {};
+    for (const item of boundedMarks) {
+      if (item.blocked) blockedByRef[item.msgRef] = item.blockedBy;
+    }
 
     const list = result[row.botId] ?? [];
     list.push({
@@ -368,6 +414,7 @@ export async function listBotChannelFollowsForMachine(
       updatedAt: row.updatedAt,
       lastActivityAt: newerIsoTimestamp(row.channelLastMessageAt, row.updatedAt),
       ...(markRefs.length > 0 ? { markRefs } : {}),
+      ...(Object.keys(blockedByRef).length > 0 ? { blockedByRef } : {}),
     });
     result[row.botId] = list;
   }

@@ -66,7 +66,8 @@ describe("durable mark notes", () => {
     const taskMarksMigration = "0167_bot_task_marks.sql"
     const blockedByMigration = "0169_bot_mark_blocked_by.sql"
     const botTaskDoneIdxMigration = "0174_bot_task_event_done_idx.sql"
-    for (const file of readdirSync(migrations).filter(file => file.endsWith(".sql") && file !== noteMigration && file !== timeMigration && file !== followMigration && file !== taskMarksMigration && file !== blockedByMigration && file !== botTaskDoneIdxMigration).sort()) {
+    const markHoldMigration = "0175_bot_mark_hold.sql"
+    for (const file of readdirSync(migrations).filter(file => file.endsWith(".sql") && file !== noteMigration && file !== timeMigration && file !== followMigration && file !== taskMarksMigration && file !== blockedByMigration && file !== botTaskDoneIdxMigration && file !== markHoldMigration).sort()) {
       sqlite.exec(readFileSync(new URL(file, migrations), "utf8"))
     }
     const seed = drizzle(sqlite)
@@ -82,14 +83,15 @@ describe("durable mark notes", () => {
     sqlite.exec(readFileSync(new URL(taskMarksMigration, migrations), "utf8"))
     sqlite.exec(readFileSync(new URL(blockedByMigration, migrations), "utf8"))
     sqlite.exec(readFileSync(new URL(botTaskDoneIdxMigration, migrations), "utf8"))
+    sqlite.exec(readFileSync(new URL(markHoldMigration, migrations), "utf8"))
     db = drizzle(sqlite) as unknown as Database
   })
   afterEach(() => { sqlite.close(); vi.useRealTimers() })
 
   it("migrates existing marks to null without changing identity, time, or unique constraints", async () => {
-    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note: null, following: true, blocked: false, blockedBy: [], updatedAt: null })
+    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note: null, following: true, blocked: false, blockedBy: [], hold: false, updatedAt: null })
     expect(await marks.markMessage(db, own)).toBeNull()
-    expect(sqlite.prepare("SELECT id,created_at,note,following FROM community_message_mark").get()).toEqual({ id: "old", created_at: createdAt, note: null, following: 1 })
+    expect(sqlite.prepare("SELECT id,created_at,note,following,hold FROM community_message_mark").get()).toEqual({ id: "old", created_at: createdAt, note: null, following: 1, hold: 0 })
   })
 
   it("keeps legacy time unknown and only timestamps actual creates/changes", async () => {
@@ -117,7 +119,7 @@ describe("durable mark notes", () => {
     expect(await marks.markMessage(db, { ...own, note })).toMatchObject({ id: "old", createdAt, note })
     expect(await marks.markMessage(db, { ...own, note })).toBeNull()
     expect(await marks.markMessage(db, own)).toBeNull()
-    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note, following: true, blocked: false, blockedBy: [], updatedAt: "2026-11-11T12:00:00.000Z" })
+    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note, following: true, blocked: false, blockedBy: [], hold: false, updatedAt: "2026-11-11T12:00:00.000Z" })
     expect(await marks.markMessage(db, { ...own, note: "" })).toMatchObject({ note: "" })
     expect(await marks.markMessage(db, { ...own, note: null })).toMatchObject({ id: "old", createdAt, note: null })
     expect(await marks.markMessage(db, { ...own, note: null })).toBeNull()
@@ -133,9 +135,9 @@ describe("durable mark notes", () => {
     expect(await marks.getMessageMark(db, "other", "message")).toBeNull()
     expect(await marks.unmarkMessage(db, { userId: "other", messageId: "message" })).toBeNull()
     await marks.markMessage(db, { ...own, userId: "other", note: "other progress" })
-    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note: "owner progress", following: true, blocked: false, blockedBy: [], updatedAt: "2026-11-11T12:00:00.000Z" })
+    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note: "owner progress", following: true, blocked: false, blockedBy: [], hold: false, updatedAt: "2026-11-11T12:00:00.000Z" })
     await marks.unmarkMessage(db, { userId: "other", messageId: "message" })
-    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note: "owner progress", following: true, blocked: false, blockedBy: [], updatedAt: "2026-11-11T12:00:00.000Z" })
+    expect(await marks.getMessageMark(db, "owner", "message")).toEqual({ id: "old", note: "owner progress", following: true, blocked: false, blockedBy: [], hold: false, updatedAt: "2026-11-11T12:00:00.000Z" })
   })
 
   it("toggles mark following state without deleting marks and lists/unfollows active channel marks", async () => {
@@ -148,6 +150,21 @@ describe("durable mark notes", () => {
     expect(await marks.markMessage(db, { ...own, following: false })).toBeNull()
     expect(await marks.getMessageMark(db, "owner", "message")).toMatchObject({ following: false, note: "parked" })
     expect(await marks.markMessage(db, { ...own, note: "still parked" })).toMatchObject({ following: 0, note: "still parked" })
+
+    // Persist hold flag cleanly and preserve blocked metadata on following marks.
+    expect(await marks.markMessage(db, { ...own, hold: true, following: false })).toMatchObject({ hold: 1, following: 0 })
+    expect(await marks.markMessage(db, { ...own, hold: true })).toBeNull()
+    expect(await marks.getMessageMark(db, "owner", "message")).toMatchObject({ hold: true, following: false })
+    expect(await marks.markMessage(db, { ...own, hold: false, following: true, blocked: true, blockedBy: ["other"] }))
+      .toMatchObject({ hold: 0, following: 1, blocked: 1 })
+    const withBlocked = await marks.listFollowingMarksForUserInChannel(db, {
+      userId: "owner",
+      channelId: "channel",
+    })
+    expect(withBlocked).toEqual([
+      expect.objectContaining({ messageId: "message", blocked: true, blockedByIds: ["other"] }),
+    ])
+    expect(await marks.markMessage(db, { ...own, blocked: false, blockedBy: null, following: false })).toMatchObject({ blocked: 0, following: 0 })
 
     // Create active marks (default following=true) in channel + forum opener.
     await marks.markMessage(db, { userId: "owner", channelId: "channel", messageId: "message-2", note: "active" })

@@ -42,6 +42,7 @@ import {
   normalizeMarkNote,
   parseBlockedByHandles,
   parseStoredBlockedBy,
+  resolveUserHandleMap,
   resolveUserIdsToHandles,
   type ParsedBlockedByHandle,
 } from "./mark-blocked-by"
@@ -56,6 +57,7 @@ type ParsedPropertyValue = {
   follow?: unknown
   blocked?: unknown
   blockedBy?: unknown
+  hold?: unknown
 }
 
 function parseProperty(
@@ -75,7 +77,7 @@ function parseProperty(
     }
   }
   const keys = Object.keys(raw)
-  const allowed = property.type === "mark" ? ["type", "value", "note", "follow", "blocked", "blockedBy"] : ["type", "value"]
+  const allowed = property.type === "mark" ? ["type", "value", "note", "follow", "blocked", "blockedBy", "hold"] : ["type", "value"]
   if (!keys.includes("value") || keys.some((key) => !allowed.includes(key))) {
     return {
       ok: false,
@@ -91,6 +93,7 @@ function parseProperty(
       ...(keys.includes("follow") ? { follow: property.follow } : {}),
       ...(keys.includes("blocked") ? { blocked: property.blocked } : {}),
       ...(keys.includes("blockedBy") ? { blockedBy: property.blockedBy } : {}),
+      ...(keys.includes("hold") ? { hold: property.hold } : {}),
     },
   }
 }
@@ -101,6 +104,7 @@ function extractReturnedMark(row: unknown) {
     following: Number(row.following) !== 0,
     blocked: "blocked" in row ? Number(row.blocked) !== 0 : false,
     blockedBy: "blockedBy" in row ? parseStoredBlockedBy(row.blockedBy) : [],
+    hold: "hold" in row ? Number(row.hold) !== 0 : false,
     note: "note" in row && typeof row.note === "string" ? row.note : null,
     updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : null,
   }
@@ -339,6 +343,8 @@ async function syncMarkChannelFollow(
       tryGetExecutionCtx(c)?.waitUntil(work)
     }
     const markRefs: string[] = []
+    const blockedRefEntries: Array<{ msgRef: string; blockerIds: string[] }> = []
+    const allBlockerIds = new Set<string>()
     for (const row of activeMarks) {
       if (row.seq === null) continue
       const msgRef =
@@ -348,6 +354,20 @@ async function syncMarkChannelFollow(
           ? args.scope.openerRef
           : `${args.scope.channelRef}#${row.seq}`
       markRefs.push(msgRef)
+      if (row.blocked) {
+        const blockerIds = row.blockedByIds ?? []
+        blockedRefEntries.push({ msgRef, blockerIds })
+        for (const id of blockerIds) allBlockerIds.add(id)
+      }
+    }
+    const blockedByRef: Record<string, string[]> = {}
+    if (blockedRefEntries.length > 0) {
+      const handleById = await resolveUserHandleMap(db, [...allBlockerIds])
+      for (const entry of blockedRefEntries) {
+        blockedByRef[entry.msgRef] = entry.blockerIds
+          .map((id) => handleById.get(id))
+          .filter((h): h is string => Boolean(h))
+      }
     }
     return {
       state: "following",
@@ -355,6 +375,7 @@ async function syncMarkChannelFollow(
       channelId: args.scope.channelId,
       resetBackoff: args.resetBackoff,
       markRefs,
+      ...(Object.keys(blockedByRef).length > 0 ? { blockedByRef } : {}),
     }
   }
 
@@ -523,11 +544,32 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         400,
       )
     }
+    const hasHold = Object.hasOwn(parsed.property, "hold")
+    if (hasHold && (action !== "set" || typeof parsed.property.hold !== "boolean")) {
+      return c.json(
+        {
+          error:
+            action === "set"
+              ? "mark hold must be a boolean"
+              : "hold is only supported when setting a mark",
+        },
+        400,
+      )
+    }
     const hasBlockedBy = Object.hasOwn(parsed.property, "blockedBy")
     if (hasBlockedBy && action !== "set") {
       return c.json({ error: "blockedBy is only supported when setting a mark" }, 400)
     }
-    if (hasBlocked && parsed.property.blocked === false && hasBlockedBy) {
+    if (hasBlocked && parsed.property.blocked === true && hasHold && parsed.property.hold === true) {
+      return c.json(
+        {
+          error: "blocked and hold cannot both be true",
+          hint: 'Use "blocked":true with "blockedBy" when waiting on a reply (reminders stay on), or "hold":true when explicitly deferred (pauses reminders).',
+        },
+        400,
+      )
+    }
+    if ((hasBlocked && parsed.property.blocked === false && hasBlockedBy) || (hasHold && parsed.property.hold === true && hasBlockedBy)) {
       return c.json({ error: "blockedBy is only allowed when blocked is true", hint: BLOCKED_BY_HINT }, 400)
     }
     let parsedBlockedBy: ParsedBlockedByHandle[] | null = null
@@ -545,9 +587,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     }
 
     // Legacy `follow` is silently tolerated for N -> N+1 daemon rollout, but bots
-    // no longer toggle `follow` directly: `blocked` is the single source of truth
-    // (`blocked: true` pauses follow; `blocked: false` resumes follow & resets backoff).
-    const effectiveFollow = hasBlocked ? !(parsed.property.blocked as boolean) : undefined
+    // no longer toggle `follow` directly: 3-state open mark model enforces
+    // `following === !hold` (`running` & `blocked` keep follow ON; `hold: true` pauses follow).
+    const holdArg = hasHold ? (parsed.property.hold as boolean) : undefined
+    const blockedArg = hasBlocked ? (parsed.property.blocked as boolean) : undefined
+    const effectiveBlocked = holdArg === true ? false : blockedArg
+    const effectiveHold = blockedArg === true ? false : holdArg
     const normalizedNoteArg = hasNote
       ? (parsed.property.note === null ? null : (parsed.property.note as string).trim() || null)
       : undefined
@@ -569,13 +614,20 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       return c.json({ error: "blockedBy is only allowed when blocked is true", hint: BLOCKED_BY_HINT }, 400)
     }
 
+    const effectiveFollow =
+      effectiveHold !== undefined
+        ? !effectiveHold
+        : effectiveBlocked !== undefined
+          ? (prevMark?.hold ? undefined : true)
+          : undefined
+
     const resolvedBlockerRows =
       eagerBlockerRows
       ?? (parsedBlockedBy ? await lookupBlockedByHandleUsers(db, parsedBlockedBy) : null)
 
     let resolvedBlockedByIds: string[] | null | undefined = undefined
     let resolvedBlockedByHandles: string[] | undefined = undefined
-    if (hasBlocked && parsed.property.blocked === false) {
+    if (effectiveBlocked === false) {
       resolvedBlockedByIds = null
       resolvedBlockedByHandles = []
     } else if (resolvedBlockerRows) {
@@ -601,7 +653,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             messageId: target.messageId,
             ...(hasNote ? { note: normalizedNoteArg } : {}),
             ...(effectiveFollow !== undefined ? { following: effectiveFollow } : {}),
-            ...(hasBlocked ? { blocked: parsed.property.blocked as boolean } : {}),
+            ...(effectiveBlocked !== undefined ? { blocked: effectiveBlocked } : {}),
+            ...(effectiveHold !== undefined ? { hold: effectiveHold } : {}),
             ...(resolvedBlockedByIds !== undefined ? { blockedBy: resolvedBlockedByIds } : {}),
           })
         : await queries.communityMessageMark.unmarkMessage(db, {
@@ -657,8 +710,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const knownMark = returnedMark ?? (changed ? null : prevMark)
     const taskMutation = deriveBotTaskMutation(
       prevMark,
-      hasBlocked,
-      Boolean(parsed.property.blocked),
+      effectiveBlocked,
+      effectiveHold,
       hasNote,
       normalizedNoteArg,
       resolvedBlockedByIds,
@@ -703,6 +756,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         })()
     const following = resolvedMark ? resolvedMark.following : false
     const blocked = resolvedMark ? Boolean(resolvedMark.blocked) : false
+    const hold = resolvedMark ? Boolean(resolvedMark.hold) : false
     const blockedByHandles: string[] = !blocked
       ? []
       : resolvedBlockedByHandles !== undefined
@@ -724,6 +778,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       following,
       blocked,
       ...(blocked && blockedByHandles.length > 0 ? { blockedBy: blockedByHandles } : {}),
+      hold,
       changed,
       updatedAt: resolvedMark?.updatedAt ?? null,
       otherBotMarks: peers.get(target.messageId) ?? [],
@@ -799,6 +854,7 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
           queries.communityMessageMark.listOtherBotMarks(db, actor.userId, [target.messageId]),
         ])
         const blocked = mark ? Boolean(mark.blocked) : false
+        const hold = mark ? Boolean(mark.hold) : false
         const blockedBy = blocked && mark ? mark.blockedByHandles : []
         return {
           ok: true as const,
@@ -808,6 +864,7 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
             following: mark ? mark.following : false,
             blocked,
             ...(blocked && blockedBy.length > 0 ? { blockedBy } : {}),
+            hold,
             note: mark?.note ?? null,
             updatedAt: mark?.updatedAt ?? null,
             otherBotMarks: peers.get(target.messageId) ?? [],

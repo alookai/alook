@@ -49,6 +49,7 @@ import { TaskStatusBadge, TaskStatusGlyph, TaskWaitingOn } from "./task-status-i
 const EMPTY_MEMBERS: Member[] = []
 const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
   blocked: "blocked",
+  hold: "hold",
   marked: "running",
   progress: "running",
   resumed: "running",

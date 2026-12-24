@@ -274,8 +274,8 @@ describe("communityBotFollow queries (real migrations)", () => {
           ('msg_forum_reply', 'ch_forum_thread', 'owner_1', 'Merge follow into mark', 2, '2026-12-04T06:03:00.000Z');
       `)
 
-      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", note: "active root" })
-      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_pub_2", note: "parked", following: false })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", note: "active root", blocked: true, blockedBy: ["owner_1"] })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_pub_2", note: "parked", following: false, hold: true })
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum", messageId: "msg_forum_opener", note: "track post" })
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum_thread", messageId: "msg_forum_reply", note: "implement PR" })
 
@@ -288,6 +288,7 @@ describe("communityBotFollow queries (real migrations)", () => {
         channel: "/Alook#5620/gus-infra",
         lastActivityAt: "2026-12-04T06:04:00.000Z",
         markRefs: ["/Alook#5620/gus-infra#2608"],
+        blockedByRef: { "/Alook#5620/gus-infra#2608": ["@Gus#1813"] },
       })
 
       const forumEntry = listed.bot_1?.find((e) => e.channelId === "ch_forum_thread")

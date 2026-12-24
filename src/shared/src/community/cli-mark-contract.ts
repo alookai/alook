@@ -10,6 +10,7 @@ export type MessagePropertyMutation =
       follow?: boolean;
       blocked?: boolean;
       blockedBy?: string[];
+      hold?: boolean;
     };
 
 export interface MessagePropertyRequest {
@@ -26,6 +27,7 @@ export interface OtherBotMark {
   note: string | null;
   blocked: boolean;
   blockedBy?: string[];
+  hold?: boolean;
   updatedAt: string | null;
 }
 
@@ -34,6 +36,7 @@ export type MessagePropertyMutationResult = MessagePropertyMutation & {
   following?: boolean;
   blocked?: boolean;
   blockedBy?: string[];
+  hold?: boolean;
   otherBotMarks?: OtherBotMark[];
   updatedAt?: string | null;
 };
@@ -53,6 +56,7 @@ export type MessagePropertyValue =
       following: boolean;
       blocked?: boolean;
       blockedBy?: string[];
+      hold?: boolean;
       note: string | null;
       updatedAt: string | null;
       otherBotMarks: OtherBotMark[];
@@ -69,6 +73,7 @@ export interface MessageMarkListResponse {
       following: boolean;
       blocked?: boolean;
       blockedBy?: string[];
+      hold?: boolean;
       note: string | null;
       updatedAt: string | null;
       otherBotMarks: OtherBotMark[];

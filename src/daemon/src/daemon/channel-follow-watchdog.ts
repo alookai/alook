@@ -19,6 +19,7 @@ export interface ChannelFollowMutation {
   updatedAt?: string;
   resetBackoff?: boolean;
   markRefs?: string[];
+  blockedByRef?: Record<string, string[]>;
 }
 
 export interface ChannelFollowWatchdogOptions {
@@ -100,6 +101,30 @@ function normalizeMarkRefs(markRefs: readonly string[] | undefined): string[] {
   return out.slice(-MAX_FOLLOW_MARK_REFS_PER_CHANNEL);
 }
 
+function normalizeBlockedByRef(
+  raw: Record<string, readonly string[]> | undefined,
+  allowedRefs: readonly string[],
+): Record<string, string[]> | undefined {
+  if (!raw) return undefined;
+  const allowed = new Set(allowedRefs);
+  const out: Record<string, string[]> = {};
+  for (const [ref, handles] of Object.entries(raw)) {
+    const trimmedRef = ref.trim();
+    if (!trimmedRef || (allowed.size > 0 && !allowed.has(trimmedRef)) || !Array.isArray(handles)) continue;
+    const clean: string[] = [];
+    const seen = new Set<string>();
+    for (const h of handles) {
+      if (typeof h !== "string") continue;
+      const trimmed = h.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+    out[trimmedRef] = clean;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function formatIdleDuration(ms: number): string {
   if (ms > 60 * 60_000 && ms % (60 * 60_000) === 0) return `${ms / (60 * 60_000)}h`;
   if (ms >= 60_000 && ms % 60_000 === 0) return `${ms / 60_000}m`;
@@ -112,7 +137,13 @@ function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
   for (const item of items) {
     lines.push(`- ${item.entry.channel} (idle ${formatIdleDuration(item.idleMs)})`);
     for (const msgRef of item.entry.markRefs ?? []) {
-      lines.push(`  • ${msgRef}`);
+      const blockers = item.entry.blockedByRef?.[msgRef];
+      if (blockers !== undefined) {
+        const suffix = blockers.length > 0 ? ` (blocked: ${blockers.join(", ")})` : " (blocked)";
+        lines.push(`  • ${msgRef}${suffix}`);
+      } else {
+        lines.push(`  • ${msgRef}`);
+      }
     }
   }
   const header = items.length === 1
@@ -123,7 +154,8 @@ function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
     lines.join("\n"),
     "",
     "If marked work is still progressing, follow up to ask for results or move it forward — keep the mark open and running.",
-    "Only set `\"blocked\": true` with `\"blockedBy\": [\"@handle#NNNN\"]` (`alook message property set -h`) when waiting on external input/blockers (pauses reminders automatically).",
+    "If a mark is `blocked` (waiting on `blockedBy`), reminders stay active — check whether they replied or send a brief gentle nudge if enough time has passed.",
+    "Only set `\"hold\": true` (`alook message property set -h`) when explicitly asked to defer for later (pauses reminders automatically).",
     "If finished, remove the mark (`alook message property remove -h`).",
   ].join("\n");
 }
@@ -183,12 +215,14 @@ export class ChannelFollowWatchdog {
   ): ChannelFollowSlot {
     const delayMs = this.stepDelayMs(backoffStep);
     const markRefs = normalizeMarkRefs(entry.markRefs);
+    const blockedByRef = normalizeBlockedByRef(entry.blockedByRef, markRefs);
     const normalized: DaemonFollowedChannelEntry = {
       channelId: entry.channelId,
       channel: entry.channel,
       updatedAt: entry.updatedAt,
       ...(entry.lastActivityAt ? { lastActivityAt: entry.lastActivityAt } : {}),
       ...(markRefs.length > 0 ? { markRefs } : {}),
+      ...(blockedByRef ? { blockedByRef } : {}),
     };
     return {
       entry: normalized,
@@ -293,18 +327,24 @@ export class ChannelFollowWatchdog {
     for (const raw of entries) {
       const channel = raw.channel?.trim();
       if (!channel) continue;
+      const markRefs = raw.markRefs?.length ? normalizeMarkRefs(raw.markRefs) : undefined;
+      const blockedByRef = markRefs ? normalizeBlockedByRef(raw.blockedByRef, markRefs) : undefined;
       const entry: DaemonFollowedChannelEntry = {
         channelId: raw.channelId,
         channel,
         updatedAt: raw.updatedAt,
         ...(raw.lastActivityAt ? { lastActivityAt: raw.lastActivityAt } : {}),
-        ...(raw.markRefs?.length ? { markRefs: normalizeMarkRefs(raw.markRefs) } : {}),
+        ...(markRefs?.length ? { markRefs } : {}),
+        ...(blockedByRef ? { blockedByRef } : {}),
       };
       const key = entryKey(entry);
       const prevKey = findMatchingKey(previous, entry);
       const prevSlot = prevKey ? previous.get(prevKey) : undefined;
       if (prevSlot) {
         const mergedMarkRefs = entry.markRefs ?? prevSlot.entry.markRefs;
+        const mergedBlockedByRef = raw.markRefs !== undefined
+          ? entry.blockedByRef
+          : prevSlot.entry.blockedByRef;
         prevSlot.entry = {
           channelId: entry.channelId || prevSlot.entry.channelId,
           channel: entry.channel,
@@ -313,6 +353,7 @@ export class ChannelFollowWatchdog {
             ? { lastActivityAt: entry.lastActivityAt ?? prevSlot.entry.lastActivityAt }
             : {}),
           ...(mergedMarkRefs?.length ? { markRefs: mergedMarkRefs } : {}),
+          ...(mergedBlockedByRef ? { blockedByRef: mergedBlockedByRef } : {}),
         };
         next.set(key, prevSlot);
       } else {
@@ -467,17 +508,24 @@ export class ChannelFollowWatchdog {
       const normalizedMarkRefs = mutation.markRefs !== undefined
         ? normalizeMarkRefs(mutation.markRefs)
         : undefined;
+      const normalizedBlockedByRef = normalizedMarkRefs !== undefined
+        ? normalizeBlockedByRef(mutation.blockedByRef, normalizedMarkRefs)
+        : undefined;
 
       if (existingKey) {
         const existingSlot = state.channels.get(existingKey)!;
         const resolvedChannelId = mutation.channelId || existingSlot.entry.channelId;
         const nextMarkRefs = normalizedMarkRefs ?? existingSlot.entry.markRefs;
+        const nextBlockedByRef = normalizedMarkRefs !== undefined
+          ? normalizedBlockedByRef
+          : existingSlot.entry.blockedByRef;
         const nextEntry: DaemonFollowedChannelEntry = {
           channelId: resolvedChannelId,
           channel,
           updatedAt,
           lastActivityAt: updatedAt,
           ...(nextMarkRefs?.length ? { markRefs: nextMarkRefs } : {}),
+          ...(nextBlockedByRef ? { blockedByRef: nextBlockedByRef } : {}),
         };
         const nextKey = entryKey(nextEntry);
         existingSlot.entry = nextEntry;
@@ -495,6 +543,7 @@ export class ChannelFollowWatchdog {
           updatedAt,
           lastActivityAt: updatedAt,
           ...(normalizedMarkRefs?.length ? { markRefs: normalizedMarkRefs } : {}),
+          ...(normalizedBlockedByRef ? { blockedByRef: normalizedBlockedByRef } : {}),
         };
         state.channels.set(entryKey(entry), this.makeSlot(entry, paused, nowMs, 0));
       }

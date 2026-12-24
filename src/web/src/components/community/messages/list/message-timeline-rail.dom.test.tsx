@@ -705,4 +705,37 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
 
     view.unmount()
   })
+
+  it("renders quiet hollow hold tick dot, ranks hold between running and done, and displays On hold badge in hover preview", () => {
+    const holdTask: BotTask = {
+      id: "m1",
+      messageId: "m1",
+      channelId: "ch-1",
+      title: "Deferred billing export",
+      status: "hold",
+      latestNote: "Revisit after Q1 pricing",
+      createdAt: "2026-12-21T10:00:00.000Z",
+      updatedAt: "2026-12-21T10:05:00.000Z",
+      participants: [{ botId: "b1", botName: "Mira", status: "hold", createdAt: "2026-12-21T10:00:00.000Z", updatedAt: "2026-12-21T10:05:00.000Z" }],
+    }
+    const doneTask: BotTask = { ...holdTask, id: "m2", messageId: "m2", status: "done" }
+    const view = renderCommunity(
+      <Harness
+        messages={SAMPLE_MESSAGES}
+        botTasksByMessageId={new Map([["m1", doneTask], ["m2", holdTask]])}
+        initialHeight={260}
+      />,
+    )
+    // m2 replies to m1 so both share anchor m1 -> hold outranks done
+    const tick = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="m1"]')!
+    expect(tick.getAttribute("data-task-status")).toBe("hold")
+    const dot = tick.querySelector('[data-slot="timeline-tick-task-dot"]')!
+    expect(dot.getAttribute("data-task-status")).toBe("hold")
+
+    fireEvent.pointerEnter(tick, { pointerType: "mouse" })
+    const previewBadge = view.container.querySelector('[data-slot="timeline-preview-card"] [data-slot="task-status-badge"]')!
+    expect(previewBadge.getAttribute("data-task-status")).toBe("hold")
+    expect(previewBadge.textContent).toContain("On hold")
+    view.unmount()
+  })
 })

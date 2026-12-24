@@ -1521,6 +1521,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         channel: "/s#0001/c1",
         resetBackoff: true,
         markRefs: ["/s#0001/c1#7"],
+        blockedByRef: { "/s#0001/c1#7": ["@alice#0001"] },
       },
     });
     const seen: string[] = [];
@@ -1537,6 +1538,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       channelId?: string;
       resetBackoff?: boolean;
       markRefs?: string[];
+      blockedByRef?: Record<string, string[]>;
     }) => watchdog.applyMutation(input));
 
     const { proxy, reg } = await createTestProxy({
@@ -1568,6 +1570,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         channel: "/s#0001/c1",
         resetBackoff: true,
         markRefs: ["/s#0001/c1#7"],
+        blockedByRef: { "/s#0001/c1#7": ["@alice#0001"] },
       });
       expect(watchdog.hasFollowedChannels("agent-follow")).toBe(true);
 

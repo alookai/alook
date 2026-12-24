@@ -39,6 +39,7 @@ import { MessageAuthorLine } from "../message-author-line"
 const TASK_TICK_DOT_CLASS: Record<BotTaskStatus, string> = {
   blocked: `left-0 size-2 ${TASK_TIMELINE_BLOCKED_DOT_CLASS}`,
   running: "left-0.5 size-1.5 bg-(--status-online)",
+  hold: "left-0.5 size-1.5 border-[1.5px] border-muted-foreground/75 bg-background",
   done: "left-0.5 size-1.5 bg-muted-foreground/45",
 }
 
