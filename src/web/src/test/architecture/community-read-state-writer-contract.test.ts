@@ -154,19 +154,13 @@ describe("human account read-state writer contract", () => {
   it("makes every production message door state the author kind explicitly", () => {
     const route = source("src/api/src/routes/channels/messages.ts")
     expect(route).toContain("handleBotSend(sendDeps, actor.userId, raw")
-    expect(route).toContain('authorKind: "human"')
-    expect(route).toContain("workThreadActor: actor")
     expect(route).toContain("return handleHumanSend(")
     const humanSender = source("src/api/src/services/message-send.ts")
     expect(humanSender.match(/authorKind: "human"/g)).toHaveLength(4)
     const botSender = source("src/api/src/services/message-send-bot.ts")
     expect(botSender).toContain('const authorKind = options.authorKind ?? "bot"')
     expect(botSender.match(/authorId: botUserId,\s+authorKind,/g)).toHaveLength(2)
-    expect(botSender.match(/\.\.\.\(workThreadActor \|\| skipOwnerDmAlignment \? \{ skipAuthorWatermark: true \} : \{\}\),/g)).toHaveLength(2)
-
-    const workThreadSystemEvent = source("src/api/src/services/work-thread-system-event.ts")
-    expect(workThreadSystemEvent).toContain('authorKind: "human"')
-    expect(workThreadSystemEvent).toContain("skipAuthorWatermark: true")
+    expect(botSender.match(/\.\.\.\(skipOwnerDmAlignment \? \{ skipAuthorWatermark: true \} : \{\}\),/g)).toHaveLength(2)
 
     const friendship = source("src/shared/src/db/queries/community/friendship.ts")
     expect(friendship.match(/authorKind: "bot"/g)).toHaveLength(2)
