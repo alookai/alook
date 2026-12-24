@@ -245,7 +245,7 @@ describe("Messaging Kernel V2 black-box: Write-Path Parity & RED Baseline Marker
   )
 
   it(
-    "[RED-BASELINE-MARKER #3] storeBotInboundAttachment persists uploadScope='bot' instead of 'human'",
+    "[RED-BASELINE-MARKER #3] storeBotInboundAttachment persists uploadScope='im_inbound' for local-only read",
     async () => {
       const stored = await storeBotInboundAttachment(h.db, h.env, {
         uploaderId: "bot-rw",
@@ -260,8 +260,12 @@ describe("Messaging Kernel V2 black-box: Write-Path Parity & RED Baseline Marker
         .prepare("SELECT upload_scope FROM community_attachment WHERE id = ?")
         .get(stored.id) as { upload_scope: string } | undefined
 
-      // On origin/main, bot-inbound-attachment.ts hardcodes uploadScope: "human"!
-      expect(row?.upload_scope).toBe("bot")
+      expect(row?.upload_scope).toBe("im_inbound")
+      expect(await queries.communityAttachment.getReadableAttachmentById(h.db, stored.id, "bot-rw")).toMatchObject({
+        id: stored.id,
+        uploadScope: "im_inbound",
+      })
+      expect(await queries.communityAttachment.getBotAttachableAttachmentById(h.db, stored.id, "bot-rw")).toBeNull()
     },
   )
 

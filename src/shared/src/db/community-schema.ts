@@ -453,7 +453,7 @@ export const communityReaction = sqliteTable(
   ]
 );
 
-export type AttachmentUploadScope = "human" | "bot" | "work_thread" | "remote_clone";
+export type AttachmentUploadScope = "human" | "bot" | "work_thread" | "remote_clone" | "im_inbound";
 
 export const communityAttachment = sqliteTable(
   "community_attachment",

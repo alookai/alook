@@ -112,19 +112,32 @@ export function parseSlackInboundImEvent(
   }
 }
 
-function isAllowedSlackDownloadUrl(rawUrl: string): boolean {
+function parseAllowedSlackUrl(rawUrl: string, allowCdn: boolean): URL | null {
   try {
     const parsed = new URL(rawUrl)
-    if (parsed.protocol !== "https:") return false
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) {
+      return null
+    }
     const host = parsed.hostname.toLowerCase()
-    return (
-      host === "files.slack.com" ||
-      host.endsWith(".slack.com") ||
-      host.endsWith(".slack-files.com") ||
-      host.endsWith(".slack-edge.com")
-    )
+    if (host === "files.slack.com") {
+      const path = parsed.pathname
+      const allowedPath = path.startsWith("/files-pri/") || path.startsWith("/files-tmb/")
+      if (!allowedPath || /%(?:2f|5c|25)|\\|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(path)) {
+        return null
+      }
+      return parsed
+    }
+    if (
+      allowCdn &&
+      !host.startsWith(".") &&
+      !host.includes("..") &&
+      (host.endsWith(".slack-files.com") || host.endsWith(".slack-edge.com"))
+    ) {
+      return parsed
+    }
+    return null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -134,25 +147,34 @@ export async function downloadSlackMedia(
   maxBytes: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; bytes: Uint8Array; contentType: string | null } | { ok: false; error: string }> {
-  if (!isAllowedSlackDownloadUrl(downloadUrl)) {
+  const initialUrl = parseAllowedSlackUrl(downloadUrl, false)
+  if (!initialUrl) {
     return { ok: false, error: "Blocked non-Slack media download URL" }
   }
   try {
-    let currentUrl = downloadUrl
+    let currentUrl = initialUrl
+    let allowAuth = true
     let res: Response | null = null
     for (let hops = 0; hops < 3; hops++) {
-      res = await fetchImpl(currentUrl, {
+      const headers: Record<string, string> =
+        allowAuth && currentUrl.hostname.toLowerCase() === "files.slack.com"
+          ? { authorization: `Bearer ${botToken}` }
+          : {}
+      res = await fetchImpl(currentUrl.toString(), {
         method: "GET",
-        headers: { authorization: `Bearer ${botToken}` },
+        headers,
         redirect: "manual",
       })
       if (res.status >= 300 && res.status < 400) {
         await res.body?.cancel().catch(() => undefined)
         const location = res.headers.get("location")
         if (!location) return { ok: false, error: "Slack redirect missing location" }
-        const resolved = new URL(location, currentUrl).toString()
-        if (!isAllowedSlackDownloadUrl(resolved)) {
+        const resolved = parseAllowedSlackUrl(new URL(location, currentUrl).toString(), true)
+        if (!resolved) {
           return { ok: false, error: "Blocked non-Slack redirect URL" }
+        }
+        if (resolved.hostname.toLowerCase() !== "files.slack.com") {
+          allowAuth = false
         }
         currentUrl = resolved
         continue

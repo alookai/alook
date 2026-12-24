@@ -15,6 +15,8 @@ import {
   decryptBotWebhookSecret,
   dispatchBotWebhookDelivery,
   hashBotWebhookToken,
+  hashWebhookBodySha256,
+  isTimestampMsWithinTolerance,
   readBoundedRawBody,
   verifyGenericWebhookSecret,
   verifyGitHubWebhookSignature,
@@ -675,12 +677,20 @@ async function ingestBotWebhookInner(
       }
       const ghEvent = (req.headers.get("x-github-event") ?? "").trim().toLowerCase()
       if (!ghEvent) return errorResponse("missing X-GitHub-Event header", 400)
-      externalDeliveryId = req.headers.get("x-github-delivery")?.trim() || null
+      externalDeliveryId = await hashWebhookBodySha256(bodyResult.bytes)
 
       const contentType = req.headers.get("content-type")?.toLowerCase() ?? ""
-      const jsonSource = contentType.includes("application/x-www-form-urlencoded")
-        ? (new URLSearchParams(bodyResult.text).get("payload") ?? "{}")
-        : bodyResult.text
+      let jsonSource = bodyResult.text
+      if (contentType.includes("application/x-www-form-urlencoded")) {
+        if (!bodyResult.text.startsWith("payload=") || bodyResult.text.includes("&")) {
+          return errorResponse("missing payload form field", 400)
+        }
+        const formPayload = new URLSearchParams(bodyResult.text).get("payload")
+        if (!formPayload || formPayload.trim().length === 0) {
+          return errorResponse("missing payload form field", 400)
+        }
+        jsonSource = formPayload
+      }
       const parsed = parseJsonBody(jsonSource)
       if (!parsed.ok) return errorResponse("invalid JSON payload", 400)
       parsedPayload = parsed.value
@@ -705,9 +715,17 @@ async function ingestBotWebhookInner(
         verifyLinearWebhookSignature(bodyResult.bytes, req.headers.get("linear-signature"), s),
       )
       if (!parsed.ok) return parsed.response
+      const linearBody =
+        typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value)
+          ? (parsed.value as Record<string, unknown>)
+          : null
+      const webhookTimestamp = linearBody?.webhookTimestamp
+      if (typeof webhookTimestamp !== "number" || !isTimestampMsWithinTolerance(webhookTimestamp)) {
+        return errorResponse("stale or invalid webhook timestamp", 401)
+      }
       parsedPayload = parsed.value
-      externalDeliveryId = req.headers.get("linear-delivery")?.trim() || null
-      formatted = formatLinearWebhookEvent(req.headers.get("linear-event"), parsed.value)
+      externalDeliveryId = await hashWebhookBodySha256(bodyResult.bytes)
+      formatted = formatLinearWebhookEvent(null, parsed.value)
       break
     }
 
@@ -717,7 +735,7 @@ async function ingestBotWebhookInner(
       )
       if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value
-      externalDeliveryId = req.headers.get("request-id")?.trim() || null
+      externalDeliveryId = await hashWebhookBodySha256(bodyResult.bytes)
       formatted = formatSentryWebhookEvent(req.headers.get("sentry-hook-resource"), parsed.value)
       break
     }

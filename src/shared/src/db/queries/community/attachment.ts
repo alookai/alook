@@ -126,26 +126,36 @@ export function attachmentReadableSql(
       isNull(user.deletedAt),
       ...(options?.requireHuman ? [eq(user.isBot, false)] : []),
     ));
-  const ownScopeFilter = options?.ownUploadScope
-    ? [eq(communityAttachment.uploadScope, options.ownUploadScope)]
-    : [];
-  const uploaderReadable = channelId
-    ? and(
-        eq(communityAttachment.uploaderId, userId),
-        ...ownScopeFilter,
-        notExists(
-          db.select({ id: communityMessageAttachment.messageId }).from(communityMessageAttachment)
-            .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
-        ),
-      )!
-    : ownScopeFilter.length > 0
-      ? and(eq(communityAttachment.uploaderId, userId), ...ownScopeFilter)!
-      : eq(communityAttachment.uploaderId, userId);
+  const requireUnattached = Boolean(channelId || options?.excludeDmExceptChannelId !== undefined);
+  const uploaderPredicates = [
+    eq(communityAttachment.uploaderId, userId),
+    ...(options?.ownUploadScope ? [eq(communityAttachment.uploadScope, options.ownUploadScope)] : []),
+    ...(requireUnattached
+      ? [
+          notExists(
+            db.select({ id: communityMessageAttachment.messageId }).from(communityMessageAttachment)
+              .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
+          ),
+        ]
+      : []),
+  ];
+  const uploaderReadable =
+    uploaderPredicates.length === 1 ? uploaderPredicates[0]! : and(...uploaderPredicates)!;
+  const scopeExclusions =
+    options?.excludeDmExceptChannelId !== undefined
+      ? [
+          ne(communityAttachment.uploadScope, "remote_clone"),
+          ne(communityAttachment.uploadScope, "im_inbound"),
+          ...(options.ownUploadScope !== "work_thread"
+            ? [ne(communityAttachment.uploadScope, "work_thread")]
+            : []),
+        ]
+      : options?.excludeRemoteClone
+        ? [ne(communityAttachment.uploadScope, "remote_clone")]
+        : [];
   return and(
     exists(activeActor),
-    ...(options?.excludeDmExceptChannelId !== undefined || options?.excludeRemoteClone
-      ? [ne(communityAttachment.uploadScope, "remote_clone")]
-      : []),
+    ...scopeExclusions,
     or(uploaderReadable, exists(readableMessage)),
   )!;
 }
