@@ -195,7 +195,6 @@ export function useDesktopTabs({
     const target = normalizeTabRouteKey(href)
     const matchId = target?.entity.type === "server-channel" ? target.entity.channelId
       : target?.entity.type === "dm" ? target.entity.dmId
-      : target?.entity.type === "work-thread" && target.entity.channelId !== "new" ? target.entity.channelId
       : undefined
     if (matchId) startAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab", matchId })
     lastSynced.current = { href, tabId: tab.id }
@@ -312,13 +311,7 @@ export function useDesktopTabs({
     if (transition.activatedTab) navigateToTab(transition.activatedTab)
   }, [activeOwner, captureOutgoingAnchor, navigateToTab])
 
-  const promoteWorkDraftTab = useCallback((channelId: string, title?: string) => {
-    if (liveOwner.current !== activeOwner) return false
-    const transition = activeOwner.dispatch({ type: "promote-work-draft", channelId, title, now: Date.now() })
-    if (!transition.activatedTab) return false
-    lastSynced.current = { href: transition.activatedTab.lastHref, tabId: transition.activatedTab.id }
-    return true
-  }, [activeOwner])
+  const promoteWorkDraftTab = useCallback(() => false, [])
 
   const peekSilentRestoreAnchorSeq = useCallback((routeKey: string) => {
     const pending = silentRestoreRef.current

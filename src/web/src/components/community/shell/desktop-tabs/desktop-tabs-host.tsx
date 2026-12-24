@@ -5,7 +5,6 @@ import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/commu
 import { useDesktopPaneToggle } from "@/contexts/community/desktop-pane-context"
 import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
 import { useDesktopTabs } from "@/hooks/community/use-desktop-tabs"
-import { useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useDesktopWindowChrome } from "@/hooks/use-desktop-window-chrome"
 import {
   useAttentionScopes,
@@ -15,7 +14,7 @@ import {
 } from "@/lib/community-db/projections"
 import { normalizeTabRouteKey, type TabKind } from "@/lib/community/navigation/tab-route-key"
 import { DesktopTabBar } from "./desktop-tab-bar"
-import type { DesktopTabBadgeState, DesktopTabViewItem } from "./desktop-tab-item"
+import type { DesktopTabViewItem } from "./desktop-tab-item"
 
 export type DesktopTabsHostProps = {
   accountId: string
@@ -61,7 +60,6 @@ export function DesktopTabsHost({
   const serversById = useCanonicalServersById()
   const dms = useDmProjection({ includePresence: false })
   const attentionScopes = useAttentionScopes()
-  const workThreadsQuery = useWorkThreads({ enabled })
 
   const dmMetaById = useMemo(() => {
     const map = new Map<string, {
@@ -92,22 +90,6 @@ export function DesktopTabsHost({
     return map
   }, [attentionScopes])
 
-  const workThreadByChannelId = useMemo(() => {
-    const map = new Map<string, {
-      title: string
-      status: "idle" | "running" | "waiting_input" | "failed"
-      runtime?: string
-    }>()
-    for (const thread of workThreadsQuery.data?.threads ?? []) {
-      map.set(thread.channelId, {
-        title: thread.title,
-        status: thread.status,
-        runtime: thread.runtime,
-      })
-    }
-    return map
-  }, [workThreadsQuery.data?.threads])
-
   const projectedTabs: DesktopTabViewItem[] = useMemo(() => {
     return tabsController.state.tabs.map((tab) => {
       const parsed = normalizeTabRouteKey(tab.routeKey)
@@ -117,12 +99,10 @@ export function DesktopTabsHost({
       let subtitle: string | undefined
       let unread = false
       let mentionCount = 0
-      let workStatus: DesktopTabBadgeState["workStatus"]
       let dmKind: "dm" | "group_dm" | undefined
       let avatarUrl: string | null | undefined
       let avatarName: string | null | undefined
       let avatarSeed: string | undefined
-      let workRuntime: string | undefined
       let homeSection: DesktopTabViewItem["homeSection"]
 
       if (parsed?.entity.type === "server-channel") {
@@ -169,23 +149,6 @@ export function DesktopTabsHost({
           unread = scope.ordinaryUnread || (scope.unreadCount ?? 0) > 0
           mentionCount = scope.attentionCount
         }
-      } else if (parsed?.entity.type === "work-thread") {
-        kind = "work"
-        const liveThread = workThreadByChannelId.get(parsed.entity.channelId)
-        if (liveThread) {
-          title = liveThread.title.trim() || "New thread"
-          workStatus = liveThread.status
-          workRuntime = liveThread.runtime
-        }
-        const scope = attentionByScopeId.get(parsed.entity.channelId)
-        if (scope) {
-          unread = scope.ordinaryUnread || (scope.unreadCount ?? 0) > 0
-          mentionCount = scope.attentionCount
-          if (scope.needsInput) workStatus = "waiting_input"
-        }
-      } else if (parsed?.entity.type === "work-home") {
-        kind = "work"
-        title = "Work Threads"
       } else if (parsed?.entity.type === "home") {
         kind = "home"
         homeSection = parsed.entity.section
@@ -201,12 +164,11 @@ export function DesktopTabsHost({
         pinned: tab.pinned,
         canPin: !tab.ephemeral,
         active,
-        badge: { unread, mentionCount, workStatus },
+        badge: { unread, mentionCount },
         dmKind,
         avatarUrl,
         avatarName,
         avatarSeed,
-        workRuntime,
         homeSection,
       }
     })
@@ -217,7 +179,6 @@ export function DesktopTabsHost({
     serversById,
     tabsController.state.activeTabId,
     tabsController.state.tabs,
-    workThreadByChannelId,
   ])
 
   if (!enabled) return null

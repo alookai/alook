@@ -6,7 +6,6 @@ import { clearComposerAttachmentSessionsForAccount } from "./messages/composer-a
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunityLiveSnapshotOwnerCurrent, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { runWorkAccountResetHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import { cancelBotTaskDetailRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
 import type { QueryClient } from "@tanstack/react-query"
 
@@ -27,7 +26,6 @@ export function retireCommunityAccount(
   if (registry.accountId && (options?.clearAttachmentSessions ?? true)) clearComposerAttachmentSessionsForAccount(registry.accountId)
   if (options?.clearLocalStorage ?? true) clearAccountLocalStorage(registry.accountId)
   registry.runtime.transport.send = null
-  runWorkAccountResetHooks(registry.queryClient)
   cancelBotTaskDetailRefresh(registry.queryClient)
   for (const hook of accountCacheResetHooks) hook()
   void registry.queryClient.cancelQueries()

@@ -22,7 +22,7 @@ import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
-import { hasKnownWorkProviderLogo } from "@/components/community/shell/quick-switcher-model"
+import { hasKnownProviderLogo } from "@/lib/community/bots/model-logo-provider"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -37,7 +37,7 @@ import styles from "./desktop-tab-bar.module.css"
 
 type DesktopTabHomeSection = "root" | "friends" | "machines" | "bots" | "schedule" | "privacy"
 
-export type DesktopTabBadgeState = Readonly<{
+type DesktopTabBadgeState = Readonly<{
   unread: boolean
   mentionCount: number
   workStatus?: "idle" | "running" | "waiting_input" | "failed"
@@ -88,7 +88,7 @@ function TabKindIcon({
     case "thread":
       return <EntityIcon kind="thread" className={iconClass} />
     case "work":
-      if (hasKnownWorkProviderLogo(tab.workRuntime)) {
+      if (hasKnownProviderLogo(tab.workRuntime)) {
         return <ProviderLogo provider={tab.workRuntime!} className="size-3.5 shrink-0" />
       }
       return <Pointer className={iconClass} aria-hidden="true" />

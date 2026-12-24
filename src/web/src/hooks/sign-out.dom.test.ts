@@ -11,23 +11,6 @@ import { useAccountReadState } from "../lib/community/ws/read-state-reconciliati
 import { attentionSnapshotScenarioFixture } from "@/test/community-resource-fixtures"
 import { useAccountSignOut } from "./community/use-account-sign-out"
 import { readPendingMobileSystemNotificationUnregistration } from "@/lib/community/notifications/mobile-system-notification"
-import {
-  getLastServerUpdatedAt,
-  hasRecordedPersistedTurn,
-  recordPersistedTurn,
-  recordServerUpdatedAt,
-} from "@/lib/community/work/work-event-state"
-import { scheduleWorkUndoAction } from "@/lib/community/work/work-undo"
-import { ensureWorkLifecycleHooksRegistered } from "@/lib/community/ws/work-events"
-import {
-  applyLocalWorkTurnDone,
-  applyWorkStreamEvent,
-  clearWorkLiveTurn,
-  getWorkLiveTurn,
-  getWorkPendingTerminalTurns,
-  isWorkTurnFinalized,
-  isWorkTurnLocallyTerminal,
-} from "@/stores/community/work-stream"
 
 const sdk = vi.hoisted(() => vi.fn())
 const sessionCheck = vi.hoisted(() => vi.fn())
@@ -183,57 +166,21 @@ describe.each(["community"] as const)("Native %s sign-out facade", (domain) => {
     await act(async () => { disk.resolve(); expect(await request).toBe(false) })
     expect(onSuccess).not.toHaveBeenCalled(); expect(onSettled).not.toHaveBeenCalled()
   })
-  it("clears work-event state, workStreamStore live/pending-terminal/finalized state, pending undo, and alook:work-threads:* localStorage on account retirement", async () => {
-    ensureWorkLifecycleHooksRegistered()
+  it("scrubs legacy alook:work-threads:* localStorage keys on account retirement while preserving theme preferences", async () => {
     const owner = await setup(domain)
-    const onUndo = vi.fn()
-    recordPersistedTurn(owner.community.client, "ch_wt_1", "turn_1")
-    recordServerUpdatedAt(owner.community.client, "ch_wt_1", "2026-12-12T09:00:00.000Z")
-    scheduleWorkUndoAction("Thread archived", onUndo)
-
-    // Seed pending terminal turn, active live turn, and finalized turn in workStreamStore
-    applyLocalWorkTurnDone("ch_wt_1", {
-      turnId: "turn_pending_terminal",
-      status: "completed",
-      blocks: [{ kind: "text", text: "Pending terminal reply" }],
-      finalText: "Pending terminal reply",
-    })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_live_active",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Streaming reply" },
-    })
-    clearWorkLiveTurn("ch_wt_other", "turn_finalized_only")
 
     window.localStorage.setItem("alook:work-threads:collapsed:viewer", JSON.stringify(["proj_1"]))
     window.localStorage.setItem("alook:work-threads:unread:viewer", JSON.stringify({ unread: { ch_wt_1: true }, seenAt: {} }))
     window.localStorage.setItem("alook:work-threads:order:viewer", JSON.stringify({ projects: ["proj_1"], threads: {} }))
     window.localStorage.setItem("alook-theme", "dark")
 
-    expect(hasRecordedPersistedTurn(owner.community.client, "ch_wt_1", "turn_1")).toBe(true)
-    expect(getLastServerUpdatedAt(owner.community.client, "ch_wt_1")).toBe("2026-12-12T09:00:00.000Z")
-    expect(getWorkLiveTurn("ch_wt_1")?.turnId).toBe("turn_live_active")
-    expect(getWorkPendingTerminalTurns("ch_wt_1").map((t) => t.turnId)).toEqual(["turn_pending_terminal"])
-    expect(isWorkTurnLocallyTerminal("turn_pending_terminal")).toBe(true)
-    expect(isWorkTurnFinalized("turn_finalized_only")).toBe(true)
-
     try {
       act(() => owner.retire())
 
-      expect(hasRecordedPersistedTurn(owner.community.client, "ch_wt_1", "turn_1")).toBe(false)
-      expect(getLastServerUpdatedAt(owner.community.client, "ch_wt_1")).toBeUndefined()
-      expect(getWorkLiveTurn("ch_wt_1")).toBeNull()
-      expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
-      expect(isWorkTurnLocallyTerminal("turn_pending_terminal")).toBe(false)
-      expect(isWorkTurnFinalized("turn_finalized_only")).toBe(false)
       expect(window.localStorage.getItem("alook:work-threads:collapsed:viewer")).toBeNull()
       expect(window.localStorage.getItem("alook:work-threads:unread:viewer")).toBeNull()
       expect(window.localStorage.getItem("alook:work-threads:order:viewer")).toBeNull()
       expect(window.localStorage.getItem("alook-theme")).toBe("dark")
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, cancelable: true }))
-      expect(onUndo).not.toHaveBeenCalled()
     } finally {
       window.localStorage.removeItem("alook-theme")
     }

@@ -619,7 +619,7 @@ export function useDeleteWorkThread() {
   })
 }
 
-export function captureWorkbenchFirstHumanMessage(queryClient: QueryClient, userId?: string | null): void {
+function captureWorkbenchFirstHumanMessage(queryClient: QueryClient, userId?: string | null): void {
   const registry = getCommunityDbRegistry(queryClient)
   captureFirstHumanMessage(
     userId ?? registry?.accountId,

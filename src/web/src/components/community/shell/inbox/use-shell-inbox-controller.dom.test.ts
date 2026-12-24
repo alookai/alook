@@ -51,7 +51,6 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   onOpenChange: vi.fn(),
   latestEpoch: 0,
-  needsInputWorkThreadCount: 0,
   inboxOpen: true,
 }))
 
@@ -116,7 +115,6 @@ vi.mock("@/hooks/community/use-inbox", () => ({
     hasTodo: false,
     hasOutstandingFriendRequest: true,
     exactAttentionCount: 4,
-    needsInputWorkThreadCount: mocks.needsInputWorkThreadCount,
     refetch: mocks.refetchAttention,
   }),
   useInboxMarked: (enabled: boolean) => {
@@ -247,7 +245,6 @@ describe("useShellInboxController", () => {
     order.length = 0
     mocks.markedEnabled.length = 0
     mocks.markedError = false
-    mocks.needsInputWorkThreadCount = 0
     mocks.refetchMarked.mockReset()
     for (const mock of [
       mocks.markAll,
@@ -1090,299 +1087,15 @@ describe("useShellInboxController", () => {
     hook.unmount()
   })
 
-  it("includes Workbench needsInput count in dock todoCount and routes onOpenWorkThread to /c/me/threads/:id", async () => {
-    mocks.needsInputWorkThreadCount = 2
+  it("omits deprecated work-thread inbox props and counts only decision-card todos", async () => {
     const hook = await renderController()
-    expect(hook.current.todoCount).toBe(2)
+    expect(hook.current.todoCount).toBe(0)
     expect(hook.current.unreadCount).toBe(4)
-
-    await act(async () => {
-      hook.current.popoverProps.onOpenWorkThread?.({
-        channelId: "wt-42",
-        title: "Verify migration",
-        status: "waiting_input",
-        needsInput: true,
-        lastMessageAt: "2026-12-14T10:00:00.000Z",
-        lastUnreadSeq: 0,
-        unreadCount: 0,
-        pendingInput: null,
-      })
-    })
-    expect(hook.pushed).toEqual(["/c/me/threads/wt-42"])
-    expect(mocks.warmup).toHaveBeenCalledWith(
-      hook.queryClient,
-      expect.objectContaining({
-        href: "/c/me/threads/wt-42",
-        channelId: "wt-42",
-        expectedSurfaceKind: "work_thread",
-      }),
-    )
+    expect(hook.current.popoverProps.unreadWorkThreads).toBeUndefined()
+    expect(hook.current.popoverProps.onOpenWorkThread).toBeUndefined()
+    expect(hook.current.popoverProps.onSendWorkTurn).toBeUndefined()
+    expect(hook.current.popoverProps.onRespondWorkInput).toBeUndefined()
     hook.unmount()
-  })
-
-  it("clears workStreamStore, inbox-live cache, and cached workThreads pendingInput on cloud respondWorkThreadInput without resurrecting stale prompts", async () => {
-    const workStream = await import("@/stores/community/work-stream")
-    workStream.resetWorkStreamStore()
-    const hook = await renderController()
-    const pendingInput = {
-      requestId: "req-cloud-1",
-      turnId: "turn-cloud-1",
-      kind: "plan" as const,
-      title: "Approve plan",
-      options: [],
-      createdAt: "2026-12-14T10:00:00.000Z",
-    }
-    workStream.hydrateWorkLiveTurn("wt-cloud", {
-      channelId: "wt-cloud",
-      turnId: "turn-cloud-1",
-      runtime: "claude",
-      streamSeq: 2,
-      blocks: [],
-      startedAt: "2026-12-14T10:00:00.000Z",
-      pendingInput,
-    })
-    hook.queryClient.setQueryData(communityKeys.workThreads(), {
-      projects: [],
-      threads: [{
-        channelId: "wt-cloud",
-        projectId: null,
-        machineId: null,
-        cwd: null,
-        title: "Cloud thread",
-        runtime: "claude",
-        model: null,
-        effort: null,
-        status: "waiting_input",
-        activeTurnId: "turn-cloud-1",
-        externalSessionId: null,
-        pinned: false,
-        archivedAt: null,
-        pendingInput,
-        queuedPrompts: [],
-        lastMessageAt: "2026-12-14T10:00:00.000Z",
-        updatedAt: "2026-12-14T10:00:00.000Z",
-        createdAt: "2026-12-14T10:00:00.000Z",
-      }],
-    })
-    hook.queryClient.setQueryData([...communityKeys.workThreads(), "inbox-live", "wt-cloud", ":"], {
-      live: { channelId: "wt-cloud", turnId: "turn-cloud-1", pendingInput },
-    })
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    )
-
-    try {
-      await act(async () => {
-        await hook.current.popoverProps.onRespondWorkInput?.("wt-cloud", {
-          requestId: "req-cloud-1",
-          turnId: "turn-cloud-1",
-          optionId: "approve",
-          approved: true,
-        })
-      })
-
-      expect(fetchSpy).toHaveBeenCalledWith(
-        "/api/work/threads/wt-cloud/respond",
-        expect.objectContaining({ method: "POST" }),
-      )
-      expect(workStream.workStreamStore.state.get("wt-cloud")?.pendingInput).toBeNull()
-      expect(workStream.workStreamStore.state.get("wt-cloud")?.sessionPhase).toBe("running")
-      expect(workStream.isWorkPendingInputResponded("wt-cloud", "req-cloud-1")).toBe(true)
-      expect(workStream.isWorkPendingInputResponded("wt-cloud", "req-cloud-2")).toBe(false)
-      expect(hook.queryClient.getQueryData([...communityKeys.workThreads(), "inbox-live", "wt-cloud", ":"])).toBeUndefined()
-      const cached = hook.queryClient.getQueryData<{ threads: Array<{ channelId: string; status: string; pendingInput: unknown }> }>(
-        communityKeys.workThreads(),
-      )
-      expect(cached?.threads[0]).toMatchObject({
-        channelId: "wt-cloud",
-        status: "running",
-        pendingInput: null,
-      })
-
-      // Re-hydrating the same answered requestId must not resurrect it
-      workStream.hydrateWorkLiveTurn("wt-cloud", {
-        channelId: "wt-cloud",
-        turnId: "turn-cloud-1",
-        runtime: "claude",
-        streamSeq: 3,
-        blocks: [],
-        startedAt: "2026-12-14T10:00:00.000Z",
-        pendingInput,
-      })
-      expect(workStream.workStreamStore.state.get("wt-cloud")?.pendingInput).toBeNull()
-    } finally {
-      fetchSpy.mockRestore()
-      workStream.resetWorkStreamStore()
-      hook.unmount()
-    }
-  })
-
-  it("commits attention scope read on sendWorkThreadReply success and preserves unread scope on error", async () => {
-    const hook = await renderController()
-    const registry = getCommunityDbRegistry(hook.queryClient)!
-    await act(async () => {
-      await publishAccountAttentionSnapshot(hook.queryClient, {
-        snapshot: {
-          scopes: [
-            {
-              scopeId: "wt-reply-ok",
-              channelId: "wt-reply-ok",
-              serverId: null,
-              parentChannelId: null,
-              kind: "work_thread",
-              ordinaryUnread: true,
-              passiveUnread: true,
-              lastUnreadSeq: 9,
-              unreadCount: 1,
-              lastAttentionSeq: null,
-              attentionCount: 0,
-            },
-            {
-              scopeId: "wt-reply-err",
-              channelId: "wt-reply-err",
-              serverId: null,
-              parentChannelId: null,
-              kind: "work_thread",
-              ordinaryUnread: true,
-              passiveUnread: true,
-              lastUnreadSeq: 4,
-              unreadCount: 1,
-              lastAttentionSeq: null,
-              attentionCount: 0,
-            },
-          ],
-          items: [],
-          limit: 50,
-          truncated: false,
-          included: {
-            servers: [],
-            channels: [],
-            messages: [],
-            dms: [],
-            profiles: [],
-            workThreads: [
-              {
-                channelId: "wt-reply-ok",
-                projectId: null,
-                machineId: null,
-                title: "Completed thread ok",
-                status: "idle",
-                lastMessageAt: "2026-12-14T10:00:00.000Z",
-                lastUnreadSeq: 9,
-                unreadCount: 1,
-                pendingInput: null,
-              },
-              {
-                channelId: "wt-reply-err",
-                projectId: null,
-                machineId: null,
-                title: "Completed thread err",
-                status: "idle",
-                lastMessageAt: "2026-12-14T10:00:00.000Z",
-                lastUnreadSeq: 4,
-                unreadCount: 1,
-                pendingInput: null,
-              },
-            ],
-          },
-          resources: {
-            viewerId: "viewer",
-            servers: [],
-            serverMemberships: [],
-            channels: [
-              {
-                id: "wt-reply-ok",
-                type: "work_thread",
-                serverId: null,
-                categoryId: null,
-                name: "Completed thread ok",
-                topic: "",
-                position: 0,
-                parentChannelId: null,
-                parentMessageId: null,
-                creatorId: "viewer",
-                messageCount: 9,
-                archived: false,
-                postingPolicy: "everyone",
-                botDefaultPermission: "write",
-                lastMessageAt: "2026-12-14T10:00:00.000Z",
-                createdAt: "2026-12-14T09:50:00.000Z",
-              },
-              {
-                id: "wt-reply-err",
-                type: "work_thread",
-                serverId: null,
-                categoryId: null,
-                name: "Completed thread err",
-                topic: "",
-                position: 0,
-                parentChannelId: null,
-                parentMessageId: null,
-                creatorId: "viewer",
-                messageCount: 4,
-                archived: false,
-                postingPolicy: "everyone",
-                botDefaultPermission: "write",
-                lastMessageAt: "2026-12-14T10:00:00.000Z",
-                createdAt: "2026-12-14T09:50:00.000Z",
-              },
-            ],
-            memberships: [
-              { channelId: "wt-reply-ok", userId: "viewer", relation: "access", source: "explicit" },
-              { channelId: "wt-reply-err", userId: "viewer", relation: "access", source: "explicit" },
-            ],
-            messages: [],
-            profiles: [],
-          },
-        },
-        proof: { token: captureCommunityLiveSnapshotToken(hook.queryClient) },
-      })
-    })
-    expect(registry.collections.attentionScopes.get("wt-reply-ok")).toBeUndefined()
-    expect(registry.collections.attentionScopes.get("wt-reply-err")).toBeUndefined()
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ mode: "start", turnId: "t-ok" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "Machine offline" }), {
-          status: 503,
-          headers: { "content-type": "application/json" },
-        }),
-      )
-
-    try {
-      await act(async () => {
-        await hook.current.popoverProps.onSendWorkTurn?.("wt-reply-ok", "Continue with step 2", "nonce-ok")
-      })
-      expect(fetchSpy).toHaveBeenNthCalledWith(
-        1,
-        "/api/work/threads/wt-reply-ok/send",
-        expect.objectContaining({ method: "POST" }),
-      )
-      await waitFor(() => {
-        const committed = registry.collections.attentionScopes.get("wt-reply-ok")
-        expect(committed === undefined || committed.lastUnreadSeq === 0).toBe(true)
-      })
-
-      await expect(
-        act(async () => {
-          await hook.current.popoverProps.onSendWorkTurn?.("wt-reply-err", "Retry step", "nonce-err")
-        }),
-      ).rejects.toThrow("Machine offline")
-      expect(registry.collections.attentionScopes.get("wt-reply-err")).toBeUndefined()
-    } finally {
-      fetchSpy.mockRestore()
-      hook.unmount()
-    }
   })
 
   it("arms matchId-scoped inbox.jump timers for instrumented targets and skips same-target opener/friend jumps", async () => {
@@ -1412,18 +1125,6 @@ describe("useShellInboxController", () => {
       })
       expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
       expect(finishAnalyticsTimer("nav", { matchId: "child" })).toBe(true)
-
-      await act(async () => {
-        other.current.popoverProps.onOpenWorkThread?.({
-          channelId: "wt_1",
-          title: "Work",
-          lastMessageAt: "2026-12-14T10:00:00.000Z",
-          unreadCount: 1,
-          needsInput: false,
-        })
-      })
-      expect(finishAnalyticsTimer("nav", { matchId: "c1" })).toBe(false)
-      expect(finishAnalyticsTimer("nav", { matchId: "wt_1" })).toBe(false)
       other.unmount()
     } finally {
       resetAnalyticsFoundationForTests()

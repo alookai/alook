@@ -6,7 +6,6 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityDbProvider, useDmAttentionScopes } from "./projections"
 import { ingestAttentionSnapshot } from "./sync"
 import {
-  removeIncludedWorkThreads,
   useWorkThreadAttentionScopes,
   useWorkbenchRailBadge,
 } from "./work-thread-attention"
@@ -209,6 +208,5 @@ describe("work-thread-attention no-op shim", () => {
       completedUnreadCount: 0,
       hasAttention: false,
     })
-    expect(() => removeIncludedWorkThreads(registry, new Set(["wt-done"]))).not.toThrow()
   })
 })

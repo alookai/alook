@@ -4,8 +4,6 @@ import { conversationEntryOptions, type ConversationEntryResource } from "./conv
 import { isChannelMetadataTokenCurrent } from "./conversation-qualification"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
-import { communityKeys } from "@/lib/query-keys"
-import type { WorkThreadsListData } from "../ws/work-events"
 import { resolveCommunityModulePlan } from "./community-route"
 import { parsePositiveSeqParam } from "../messages/messages"
 import { systemNotificationHref } from "../notifications/system-notification-route"
@@ -23,11 +21,6 @@ function cachedNavigationTarget(queryClient: QueryClient, href: string) {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry?.accountId || !registry.runtime.lifecycle.get().active) return
   const main = resolveCommunityModulePlan(href).main
-  if (main.kind === "work-thread") {
-    const known = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
-      ?.threads.some((t) => t.channelId === main.channelId)
-    return known ? { channelId: main.channelId, serverId: null } : undefined
-  }
   if (main.kind !== "dm" && main.kind !== "server-conversation") return
   const channelId = main.kind === "dm" ? main.dmId : main.leafId
   const serverId = main.kind === "dm" ? null : main.serverId

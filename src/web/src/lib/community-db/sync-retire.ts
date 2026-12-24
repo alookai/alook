@@ -10,7 +10,6 @@ import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/l
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { retireBotChannelDirectories, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
-import { removeIncludedWorkThreads } from "./work-thread-attention"
 
 function pruneInboxCaches(
   queryClient: QueryClient,
@@ -251,7 +250,6 @@ export function retireCommunityChannelReading(
     }
     deleteRows(registry, "readStates", (row) => removed.has(row.channelId))
     deleteRows(registry, "attentionScopes", (row) => removed.has(row.channelId))
-    removeIncludedWorkThreads(registry, removed)
     deleteRows(registry, "attentionItems", (row) => Boolean(row.scopeId && removed.has(row.scopeId) || row.childChannelId && removed.has(row.childChannelId) || row.readTarget && removed.has(row.readTarget.channelId)))
     if (options.reason === "resource-deleted" || root?.type !== "dm") {
       deleteRows(registry, "channels", (row) => removed.has(row.id), removed)
