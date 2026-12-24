@@ -37,9 +37,9 @@ fn runtime_form_factor() -> &'static str {
     }
 }
 
-fn runtime_descriptor_script(platform: &str, form_factor: &str) -> String {
+fn runtime_descriptor_script(platform: &str, form_factor: &str, app_version: &str) -> String {
     format!(
-        r#"(function(platform,formFactor){{if(window.top!==window)return;if(Object.prototype.hasOwnProperty.call(window,'__ALOOK_NATIVE_RUNTIME__'))return;Object.defineProperty(window,'__ALOOK_NATIVE_RUNTIME__',{{value:Object.freeze({{platform:platform,formFactor:formFactor}}),writable:false,enumerable:false,configurable:false}});}})({platform:?},{form_factor:?});"#
+        r#"(function(platform,formFactor,appVersion){{if(window.top!==window)return;if(Object.prototype.hasOwnProperty.call(window,'__ALOOK_NATIVE_RUNTIME__'))return;Object.defineProperty(window,'__ALOOK_NATIVE_RUNTIME__',{{value:Object.freeze({{platform:platform,formFactor:formFactor,appVersion:appVersion}}),writable:false,enumerable:false,configurable:false}});}})({platform:?},{form_factor:?},{app_version:?});"#
     )
 }
 
@@ -47,7 +47,11 @@ pub fn init() -> TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("native-geometry")
         .js_init_script(format!(
             "{}\n({})({})",
-            runtime_descriptor_script(runtime_platform(), runtime_form_factor()),
+            runtime_descriptor_script(
+                runtime_platform(),
+                runtime_form_factor(),
+                env!("CARGO_PKG_VERSION"),
+            ),
             include_str!("native_geometry.js"),
             cfg!(desktop)
         ))
@@ -443,7 +447,11 @@ function createEnv({ desktop, responses }) {
 
     #[test]
     fn runtime_descriptor_is_top_frame_only_and_immutable() {
-        let script = runtime_descriptor_script(runtime_platform(), runtime_form_factor());
+        let script = runtime_descriptor_script(
+            runtime_platform(),
+            runtime_form_factor(),
+            env!("CARGO_PKG_VERSION"),
+        );
         let output = std::process::Command::new("node")
             .arg("-e")
             .arg(
@@ -453,6 +461,7 @@ const assert = require('node:assert/strict');
 const script = process.argv[1];
 const expectedPlatform = process.argv[2];
 const expectedFormFactor = process.argv[3];
+const expectedVersion = process.argv[4];
 
 const topWindow = {};
 topWindow.top = topWindow;
@@ -460,7 +469,8 @@ topWindow.window = topWindow;
 vm.runInNewContext(script, topWindow);
 assert.equal(topWindow.__ALOOK_NATIVE_RUNTIME__.platform, expectedPlatform);
 assert.equal(topWindow.__ALOOK_NATIVE_RUNTIME__.formFactor, expectedFormFactor);
-assert.deepEqual(Object.keys(topWindow.__ALOOK_NATIVE_RUNTIME__).sort(), ['formFactor', 'platform']);
+assert.equal(topWindow.__ALOOK_NATIVE_RUNTIME__.appVersion, expectedVersion);
+assert.deepEqual(Object.keys(topWindow.__ALOOK_NATIVE_RUNTIME__).sort(), ['appVersion', 'formFactor', 'platform']);
 assert.equal(Object.isFrozen(topWindow.__ALOOK_NATIVE_RUNTIME__), true);
 const descriptor = Object.getOwnPropertyDescriptor(topWindow, '__ALOOK_NATIVE_RUNTIME__');
 assert.equal(descriptor.writable, false);
@@ -479,6 +489,7 @@ assert.equal('__ALOOK_NATIVE_RUNTIME__' in iframeWindow, false);
             .arg(&script)
             .arg(runtime_platform())
             .arg(runtime_form_factor())
+            .arg(env!("CARGO_PKG_VERSION"))
             .output()
             .unwrap();
         assert!(

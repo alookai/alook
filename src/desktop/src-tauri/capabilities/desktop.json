@@ -8,5 +8,5 @@
   "remote": {
     "urls": ["https://alook.ai"]
   },
-  "permissions": ["desktop-commands"]
+  "permissions": ["desktop-commands", "core:app:allow-version"]
 }

@@ -39,6 +39,12 @@ export const CLIENT_ERROR_MAX_ASSET_PATH_LENGTH = 128
 export const CLIENT_ERROR_MAX_ENDPOINT_LENGTH = 96
 export const CLIENT_ERROR_MAX_CAUSE_LENGTH = 160
 
+export type BootIpcFailureReason =
+  | "ipc_acl_denied"
+  | "ipc_command_not_found"
+  | "ipc_timeout"
+  | "ipc_unknown"
+
 export interface ClientErrorState {
   swState?: string
   online?: boolean
@@ -67,6 +73,8 @@ export interface ClientErrorState {
   fromVersion?: string
   toVersion?: string
   durationMs?: number
+  shellVersion?: string
+  ipcFailureReason?: BootIpcFailureReason
 }
 
 export interface ClientErrorEventInput {

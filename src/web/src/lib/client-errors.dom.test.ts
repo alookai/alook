@@ -264,4 +264,19 @@ describe("Web client error collector", () => {
       dispose()
     }
   })
+
+  it("attaches validated shellVersion from window.__ALOOK_NATIVE_RUNTIME__.appVersion on Web client errors", async () => {
+    const url = new URL("https://alook.ai/c")
+    vi.stubGlobal("window", new Proxy(ORIG_WINDOW, {
+      get(target, key) {
+        if (key === "location") return url
+        if (key === "__ALOOK_NATIVE_RUNTIME__") return { platform: "macos", appVersion: "0.1.116" }
+        return Reflect.get(target, key, target)
+      },
+    }))
+
+    expect(reportClientError(new Error("desktop ui error"), { boundary: "window_error" })).toBe(true)
+    const { json } = await readSentPayload(sendBeaconMock)
+    expect(json.events[0]?.state).toMatchObject({ shellVersion: "0.1.116" })
+  })
 })

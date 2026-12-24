@@ -13,12 +13,26 @@ vi.mock("@alook/shared/mode", () => ({
   tauriInvoke: (...args: unknown[]) => mocks.tauriInvoke(...args),
 }))
 
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
 import {
+  noteNativeLifecycleState,
+  notePageLifecycleFreeze,
+  notePageLifecycleResume,
+  resetBusinessSchemaLifecycleForTests,
+} from "../business-schema-lifecycle"
+import { WEB_BUILD_ID } from "../web-build"
+import {
+  classifyBootIpcError,
   formatBootByteProgress,
+  getCachedDesktopShellVersion,
   getDesktopRuntimeBootSnapshot,
+  getLastDesktopBootIpcFailureReason,
   isDesktopRuntimeBootShellIncompatible,
   normalizeBootSnapshot,
+  primeDesktopShellVersion,
+  reloadIfNewerDocumentAvailable,
   reportDesktopBootClientError,
   reportDesktopBootTiming,
   resetDesktopRuntimeBootForTest,
@@ -41,6 +55,7 @@ describe("desktop-runtime-boot store", () => {
     mocks.isDesktop = true
     mocks.tauriInvoke.mockReset()
     createdChannels.length = 0
+    resetClientErrorTelemetryForTests()
     resetDesktopRuntimeBootForTest()
     vi.stubGlobal("window", {
       location: { hostname: "alook.ai", pathname: "/c" },
@@ -709,6 +724,263 @@ describe("desktop-runtime-boot store", () => {
       expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
       unsub()
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("reads shellVersion synchronously from __ALOOK_NATIVE_RUNTIME__, falls back once to __TAURI__.app.getVersion(), and merges it into boot telemetry", async () => {
+    const sendBeacon = vi.fn(() => true)
+    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
+
+    // 1) Sync injected descriptor path
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.116" },
+      __TAURI__: { app: { getVersion: vi.fn(async () => "0.1.999") } },
+    })
+    expect(getCachedDesktopShellVersion()).toBe("0.1.116")
+    primeDesktopShellVersion()
+    expect(
+      (window as unknown as { __TAURI__: { app: { getVersion: ReturnType<typeof vi.fn> } } }).__TAURI__.app.getVersion,
+    ).not.toHaveBeenCalled()
+
+    expect(
+      reportDesktopBootClientError("Desktop runtime boot retry", {
+        kind: "ui_retry",
+        code: "ui_retry",
+        force: true,
+      }),
+    ).toBe(true)
+    const syncBlob = sendBeacon.mock.calls.at(-1)?.[1] as Blob
+    const syncJson = JSON.parse(await syncBlob.text()) as { events: Array<{ state?: Record<string, unknown> }> }
+    expect(syncJson.events[0]?.state?.shellVersion).toBe("0.1.116")
+
+    // 2) Async fallback when descriptor appVersion is absent (older shell)
+    resetDesktopRuntimeBootForTest()
+    const getVersion = vi.fn(async () => "0.1.114")
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __ALOOK_NATIVE_RUNTIME__: { platform: "macos" },
+      __TAURI__: { app: { getVersion } },
+    })
+    expect(getCachedDesktopShellVersion()).toBeUndefined()
+    primeDesktopShellVersion()
+    primeDesktopShellVersion()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getVersion).toHaveBeenCalledTimes(1)
+    expect(getCachedDesktopShellVersion()).toBe("0.1.114")
+
+    // 3) ACL rejection on getVersion() is swallowed silently
+    resetDesktopRuntimeBootForTest()
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __TAURI__: { app: { getVersion: vi.fn(async () => { throw new Error("not allowed by ACL") }) } },
+    })
+    primeDesktopShellVersion()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getCachedDesktopShellVersion()).toBeUndefined()
+  })
+
+  it("classifies boot IPC errors cleanly, emits zero-PII native_boot_failed events, and clears lastBootIpcFailureReason on ready", async () => {
+    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_listen not allowed by ACL"))).toBe("ipc_acl_denied")
+    expect(classifyBootIpcError("Command not allowed on any window")).toBe("ipc_acl_denied")
+    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_status not found"))).toBe("ipc_command_not_found")
+    expect(classifyBootIpcError(new Error("IPC request timed out"))).toBe("ipc_timeout")
+    expect(classifyBootIpcError(new Error("Transport broke at /Users/alice/secret token=cmt_123456"))).toBe("ipc_unknown")
+
+    const sendBeacon = vi.fn(() => true)
+    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.116" },
+      __TAURI__: {
+        core: {
+          Channel: class extends StubChannel {
+            constructor() {
+              super()
+              createdChannels.push(this)
+            }
+          },
+        },
+      },
+    })
+
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") {
+        throw new Error("Unexpected IPC failure at /Users/alice/private/path secret=cmk_99999")
+      }
+      if (cmd === "desktop_runtime_boot_status") {
+        throw new Error("Status request timed out while reading /Users/alice/file")
+      }
+      return undefined
+    })
+
+    const unsub = subscribeDesktopRuntimeBoot(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+    expect(sendBeacon.mock.calls.length).toBeGreaterThanOrEqual(2)
+    const payloads = await Promise.all(
+      sendBeacon.mock.calls.map(async (call) => {
+        const text = await (call[1] as Blob).text()
+        return { text, json: JSON.parse(text) as { events: Array<Record<string, unknown>> } }
+      }),
+    )
+    for (const payload of payloads) {
+      expect(payload.text).not.toContain("/Users/alice")
+      expect(payload.text).not.toContain("cmk_99999")
+    }
+    const events = payloads.flatMap((p) => p.json.events)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "native_boot_failed",
+        boundary: "desktop_runtime_boot",
+        code: "ipc_unknown",
+        message: "Desktop runtime boot IPC failed",
+        breadcrumbs: [],
+        stack: [],
+        state: expect.objectContaining({
+          shellVersion: "0.1.116",
+          ipcFailureReason: "ipc_unknown",
+        }),
+      }),
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "native_boot_failed",
+        boundary: "desktop_runtime_boot",
+        code: "ipc_timeout",
+        state: expect.objectContaining({
+          shellVersion: "0.1.116",
+          ipcFailureReason: "ipc_timeout",
+        }),
+      }),
+    )
+
+    // Transitioning to ready clears lastBootIpcFailureReason.
+    mocks.tauriInvoke.mockResolvedValueOnce({
+      phase: "ready",
+      downloadedBytes: 0,
+      totalBytes: null,
+      errorMessage: null,
+      retryable: false,
+    })
+    await retryDesktopRuntimeBootNative()
+    expect(getLastDesktopBootIpcFailureReason()).toBeNull()
+    unsub()
+  })
+
+  it("reloadIfNewerDocumentAvailable skips offline/frozen/suspended/same-build, reloads once on newer build or waiting SW, respects 2s timeout, and prevents loops", async () => {
+    vi.useFakeTimers()
+    resetBusinessSchemaLifecycleForTests()
+    const storage = new Map<string, string>()
+    const replace = vi.fn()
+    const reload = vi.fn()
+    const windowEvents = new EventTarget()
+    let onLine = true
+    let liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
+    const unregister = vi.fn(async () => true)
+    const register = vi.fn(async () => ({ unregister }))
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(liveReply), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      }),
+    )
+
+    vi.stubGlobal("window", Object.assign(windowEvents, {
+      location: { href: "https://alook.ai/c/channels/s1/c1", origin: "https://alook.ai", replace, reload },
+      history: { state: null, replaceState: vi.fn() },
+    }))
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) },
+      removeItem: (key: string) => { storage.delete(key) },
+    })
+    vi.stubGlobal("navigator", {
+      get onLine() { return onLine },
+      serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })), register },
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      // 1) Same build without waiting SW returns false
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(replace).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+
+      // 2) Offline / frozen / suspended short-circuit without fetching
+      fetchMock.mockClear()
+      onLine = false
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      onLine = true
+
+      notePageLifecycleFreeze()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      notePageLifecycleResume()
+
+      noteNativeLifecycleState("suspended")
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      noteNativeLifecycleState("resumed")
+
+      // 3) Newer buildId triggers reloadForLatestDocument once; second call for same target is blocked
+      liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-self-heal-next" }
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
+      expect(replace).toHaveBeenCalledTimes(1)
+      expect(storage.get("alook:boot-retry-web-reload")).toBe(`${BUSINESS_SCHEMA_VERSION}:build-self-heal-next`)
+      windowEvents.dispatchEvent(new Event("pagehide"))
+
+      replace.mockClear()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(replace).not.toHaveBeenCalled()
+
+      // 4) Waiting SW on same buildId sends SKIP_WAITING and reloads once, then blocks loop
+      resetDesktopRuntimeBootForTest()
+      resetBusinessSchemaLifecycleForTests()
+      storage.clear()
+      reload.mockClear()
+      liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
+      const postMessage = vi.fn()
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: {
+          getRegistration: vi.fn(async () => ({ waiting: { postMessage }, unregister })),
+          register,
+        },
+      })
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
+      expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(storage.get("alook:boot-retry-web-reload")).toBe(`waiting_sw:${WEB_BUILD_ID}`)
+
+      reload.mockClear()
+      postMessage.mockClear()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(postMessage).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+
+      // 5) Hanging /version.json respects 2s bounded timeout and returns false cleanly
+      resetDesktopRuntimeBootForTest()
+      resetBusinessSchemaLifecycleForTests()
+      storage.clear()
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: {
+          getRegistration: vi.fn(async () => ({ unregister })),
+          register,
+        },
+      })
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}))
+      const pending = reloadIfNewerDocumentAvailable(5_000)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await pending).toBe(false)
+    } finally {
+      resetBusinessSchemaLifecycleForTests()
       vi.useRealTimers()
     }
   })

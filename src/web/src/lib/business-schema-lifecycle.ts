@@ -72,6 +72,10 @@ const currentDocument = () => (typeof document !== "undefined" ? document : unde
 const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden"
 const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false
 const isActiveEnvironment = () => isVisible() && !pageFrozen && !nativeSuspended
+export const getBusinessDocumentReloadEpoch = () =>
+  isCurrentBusinessDocument() && !isOffline() && !pageFrozen && !nativeSuspended && !inFlightManualReload
+    ? lifecycleEpoch
+    : null
 const currentOrigin = () => new URL(window.location.href).origin
 const isResumeWindowOpen = () => resumedAt !== null && !interactedSinceResume && Date.now() - resumedAt <= RESUME_AUTO_UPDATE_WINDOW_MS
 const canAutoUpdateForMode = (mode: AutoUpdateMode) => isCurrentBusinessDocument()
@@ -166,7 +170,7 @@ async function readLiveVersion(signal?: AbortSignal): Promise<LiveWebVersion | n
 }
 
 const readAttemptRecord = () => readUpdateAttemptRecord(window.location.href)
-const evaluateBudget = (marker: string) => evaluateUpdateAttemptBudget(readAttemptRecord(), lastAutoRecovery, marker)
+export const evaluateBudget = (marker: string) => evaluateUpdateAttemptBudget(readAttemptRecord(), lastAutoRecovery, marker)
 const recordFailedAutoRecovery = (marker: string) => { lastAutoRecovery = computeNextAttemptRecord(lastAutoRecovery, marker) }
 const writeAttemptMarker = (marker: string, minTotal = 0) => writeUpdateAttemptRecord(window.location.href, marker, minTotal)
 const restoreAttemptMarker = restoreUpdateAttemptRecord

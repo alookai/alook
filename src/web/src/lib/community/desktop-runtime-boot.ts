@@ -1,9 +1,22 @@
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
+import type { BootIpcFailureReason } from "@alook/shared/client-errors"
 import {
   recordClientErrorBreadcrumb,
   reportClientError,
   type ReportClientErrorOptions,
 } from "@alook/shared/client-errors/collector"
+import {
+  evaluateBudget,
+  getBusinessDocumentReloadEpoch,
+  reloadForLatestDocument,
+} from "../business-schema-lifecycle"
+import {
+  businessUpdateMarker,
+  fetchLiveVersion,
+  type LiveWebVersion,
+} from "../service-worker/business-upgrade"
+import { WEB_BUILD_ID } from "../web-build"
 import { isOutdatedNativeError } from "./native-error"
 
 type NativeRuntimeBootPhase =
@@ -58,13 +71,22 @@ type TauriChannel<T = unknown> = {
 }
 
 type TauriCoreWindow = Window & {
+  __ALOOK_NATIVE_RUNTIME__?: {
+    appVersion?: unknown
+  }
   __TAURI__?: {
+    app?: {
+      getVersion?: () => Promise<unknown>
+    }
     core?: {
       Channel?: new <T = unknown>() => TauriChannel<T>
     }
   }
 }
 
+const SHELL_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const BOOT_RETRY_WEB_RELOAD_STORAGE_KEY = "alook:boot-retry-web-reload"
+const BOOT_RETRY_WEB_RELOAD_MAX_TIMEOUT_MS = 2_000
 const BOOT_STATUS_POLL_INTERVAL_MS = 250
 const BOOT_STATUS_POLL_MAX_MS = 120_000
 const BOOT_NON_TERMINAL_WATCHDOG_MS = 120_000
@@ -80,7 +102,97 @@ let watchdogTimer: ReturnType<typeof setTimeout> | null = null
 let connectGeneration = 0
 let retryInFlight: Promise<DesktopRuntimeBootSnapshot> | null = null
 let retrySeq = 0
+let cachedShellVersion: string | null = null
+let shellVersionProbeStarted = false
+let shellVersionResetEpoch = 0
+let lastBootIpcFailureReason: BootIpcFailureReason | null = null
+const bootRetryReloadTargets = new Set<string>()
 const listeners = new Set<() => void>()
+
+function normalizeShellVersion(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 32 || !SHELL_VERSION_RE.test(trimmed)) return null
+  return trimmed
+}
+
+function readSyncInjectedShellVersion(): string | null {
+  if (typeof window === "undefined") return null
+  return normalizeShellVersion(
+    (window as TauriCoreWindow).__ALOOK_NATIVE_RUNTIME__?.appVersion,
+  )
+}
+
+export function getCachedDesktopShellVersion(): string | undefined {
+  if (cachedShellVersion) return cachedShellVersion
+  const injected = readSyncInjectedShellVersion()
+  if (injected) {
+    cachedShellVersion = injected
+    return injected
+  }
+  return undefined
+}
+
+export function primeDesktopShellVersion(): void {
+  if (getCachedDesktopShellVersion() || shellVersionProbeStarted || !isDesktopBootRuntime()) {
+    return
+  }
+  shellVersionProbeStarted = true
+  const getVersion =
+    typeof window !== "undefined"
+      ? (window as TauriCoreWindow).__TAURI__?.app?.getVersion
+      : undefined
+  if (typeof getVersion !== "function") return
+  const epoch = shellVersionResetEpoch
+  try {
+    void Promise.resolve(getVersion())
+      .then((ver) => {
+        if (epoch !== shellVersionResetEpoch) return
+        const normalized = normalizeShellVersion(ver)
+        if (normalized) cachedShellVersion = normalized
+      })
+      .catch(() => {})
+  } catch {}
+}
+
+export function classifyBootIpcError(error: unknown): BootIpcFailureReason {
+  const raw =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : error && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string"
+          ? (error as { message: string }).message
+          : ""
+  const msg = raw.trim()
+  if (!msg) return "ipc_unknown"
+  if (/not\s+allowed\s+by\s+acl|not\s+allowed\s+on\s+any\s+window|\bacl\b|permission\s+denied/i.test(msg)) {
+    return "ipc_acl_denied"
+  }
+  if (/command\s+\S+\s+not\s+found|unknown\s+command|not\s+found/i.test(msg)) {
+    return "ipc_command_not_found"
+  }
+  if (/timed?\s*out|timeout|deadline/i.test(msg)) {
+    return "ipc_timeout"
+  }
+  return "ipc_unknown"
+}
+
+export function getLastDesktopBootIpcFailureReason(): BootIpcFailureReason | null {
+  return lastBootIpcFailureReason
+}
+
+function recordBootIpcFailure(reason: BootIpcFailureReason): void {
+  lastBootIpcFailureReason = reason
+  reportDesktopBootClientError("Desktop runtime boot IPC failed", {
+    kind: "native_boot_failed",
+    code: reason,
+    force: true,
+    state: {
+      ipcFailureReason: reason,
+    },
+  })
+}
 
 function isTerminalBootPhase(phase: DesktopRuntimeBootPhase): boolean {
   return phase === "ready" || phase === "error"
@@ -184,6 +296,9 @@ function commitSnapshot(next: DesktopRuntimeBootSnapshot, options?: { allowReset
       }
     }
   }
+  if (effective.phase === "ready") {
+    lastBootIpcFailureReason = null
+  }
   snapshotVersion += 1
   if (snapshotsEqual(currentSnapshot, effective)) {
     if (!isTerminalBootPhase(currentSnapshot.phase) && refCount > 0 && !bootOutdated) {
@@ -236,6 +351,7 @@ function armNonTerminalWatchdog(generation: number): void {
     clearStatusPollTimer()
     retryInFlight = null
     retrySeq += 1
+    recordBootIpcFailure("ipc_timeout")
     commitSnapshot({
       phase: "error",
       downloadedBytes: currentSnapshot.downloadedBytes,
@@ -283,6 +399,7 @@ function startBoundedStatusPolling(generation: number): void {
         }
         if (Date.now() - startedAt >= BOOT_STATUS_POLL_MAX_MS) {
           clearStatusPollTimer()
+          recordBootIpcFailure("ipc_timeout")
           commitSnapshot({
             phase: "error",
             downloadedBytes: currentSnapshot.downloadedBytes,
@@ -302,6 +419,7 @@ function startBoundedStatusPolling(generation: number): void {
           commitSnapshot(READY_SNAPSHOT)
           return
         }
+        recordBootIpcFailure(classifyBootIpcError(statusErr))
         commitSnapshot({
           phase: "error",
           downloadedBytes: currentSnapshot.downloadedBytes,
@@ -365,6 +483,7 @@ function startChannelConnection(): void {
           commitSnapshot(READY_SNAPSHOT)
           return
         }
+        recordBootIpcFailure(classifyBootIpcError(error))
         startBoundedStatusPolling(generation)
       })
     return
@@ -377,6 +496,7 @@ export function subscribeDesktopRuntimeBoot(listener: () => void): () => void {
   listeners.add(listener)
   refCount += 1
   if (refCount === 1) {
+    primeDesktopShellVersion()
     startChannelConnection()
   }
   return () => {
@@ -431,6 +551,7 @@ export function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnaps
         commitSnapshot(READY_SNAPSHOT)
         return READY_SNAPSHOT
       }
+      recordBootIpcFailure(classifyBootIpcError(error))
       const failed: DesktopRuntimeBootSnapshot = {
         phase: "error",
         downloadedBytes: currentSnapshot.downloadedBytes,
@@ -458,8 +579,13 @@ export function reportDesktopBootClientError(
   message: string,
   options: Omit<ReportClientErrorOptions, "boundary" | "noStack" | "breadcrumbs">,
 ): boolean {
+  const shellVersion = options.state?.shellVersion ?? getCachedDesktopShellVersion()
+  const state = shellVersion
+    ? { ...options.state, shellVersion }
+    : options.state
   return reportClientError(message, {
     ...options,
+    ...(state !== undefined ? { state } : {}),
     boundary: "desktop_runtime_boot",
     noStack: true,
     breadcrumbs: [],
@@ -673,12 +799,107 @@ export function resolveBootCopy(params: {
   }
 }
 
+function hasBootRetryReloadTarget(targetKey: string): boolean {
+  if (bootRetryReloadTargets.has(targetKey)) return true
+  try {
+    return sessionStorage.getItem(BOOT_RETRY_WEB_RELOAD_STORAGE_KEY) === targetKey
+  } catch {
+    return false
+  }
+}
+
+function recordBootRetryReloadTarget(targetKey: string): void {
+  bootRetryReloadTargets.add(targetKey)
+  try {
+    sessionStorage.setItem(BOOT_RETRY_WEB_RELOAD_STORAGE_KEY, targetKey)
+  } catch {}
+}
+
+async function readWaitingServiceWorker(timeoutMs: number): Promise<ServiceWorker | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null
+    const sw = navigator.serviceWorker
+    if (!sw || typeof sw.getRegistration !== "function") return null
+    const registration = await Promise.race([
+      Promise.resolve(sw.getRegistration()),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs)
+      }),
+    ])
+    return registration?.waiting ?? null
+  } catch {
+    return null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export async function reloadIfNewerDocumentAvailable(
+  timeoutMs = BOOT_RETRY_WEB_RELOAD_MAX_TIMEOUT_MS,
+): Promise<boolean> {
+  const startEpoch = getBusinessDocumentReloadEpoch()
+  if (startEpoch === null) return false
+  let origin: string
+  try {
+    origin = new URL(window.location.href).origin
+  } catch {
+    return false
+  }
+  const boundedTimeoutMs =
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.min(BOOT_RETRY_WEB_RELOAD_MAX_TIMEOUT_MS, Math.floor(timeoutMs))
+      : BOOT_RETRY_WEB_RELOAD_MAX_TIMEOUT_MS
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  const timer = setTimeout(() => controller?.abort(), boundedTimeoutMs)
+  let waitingSw: ServiceWorker | null = null
+  let live: LiveWebVersion | null = null
+  try {
+    const [foundWaiting, fetchedLive] = await Promise.all([
+      readWaitingServiceWorker(boundedTimeoutMs),
+      fetchLiveVersion(origin, boundedTimeoutMs, controller?.signal).catch(() => null),
+    ])
+    waitingSw = foundWaiting
+    live = fetchedLive
+  } finally {
+    clearTimeout(timer)
+  }
+  if (getBusinessDocumentReloadEpoch() !== startEpoch) return false
+  const hasNewerBuild =
+    live !== null
+    && (live.schemaVersion > BUSINESS_SCHEMA_VERSION
+      || (live.schemaVersion === BUSINESS_SCHEMA_VERSION && live.buildId !== WEB_BUILD_ID))
+  if (!hasNewerBuild && !waitingSw) return false
+  const targetKey =
+    hasNewerBuild && live
+      ? `${live.schemaVersion}:${live.buildId}`
+      : `waiting_sw:${WEB_BUILD_ID}`
+  const marker =
+    hasNewerBuild && live
+      ? businessUpdateMarker(live.schemaVersion, live.buildId)
+      : targetKey
+  if (hasBootRetryReloadTarget(targetKey)) return false
+  if (!evaluateBudget(marker).allowed) return false
+  recordBootRetryReloadTarget(targetKey)
+  if (waitingSw) {
+    try {
+      waitingSw.postMessage({ type: "SKIP_WAITING" })
+    } catch {}
+  }
+  return reloadForLatestDocument()
+}
+
 export function resetDesktopRuntimeBootForTest(): void {
   connectGeneration += 1
+  shellVersionResetEpoch += 1
   detachActiveChannel()
   refCount = 0
   bootOutdated = false
   snapshotVersion = 0
+  cachedShellVersion = null
+  shellVersionProbeStarted = false
+  lastBootIpcFailureReason = null
+  bootRetryReloadTargets.clear()
   currentSnapshot = INITIAL_CHECKING_SNAPSHOT
   listeners.clear()
 }

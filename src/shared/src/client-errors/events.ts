@@ -13,6 +13,7 @@ import {
   sanitizeClientErrorRoute,
   sanitizeClientErrorSlug,
   sanitizeClientErrorStack,
+  type BootIpcFailureReason,
   type ClientErrorEventInput,
   type ClientErrorKind,
   type ClientErrorPlatform,
@@ -46,6 +47,7 @@ export {
   sanitizeClientErrorSlug,
   sanitizeClientErrorStack,
   serializeBoundedClientErrorBatch,
+  type BootIpcFailureReason,
   type BuildClientErrorContext,
   type ClientErrorEventInput,
   type ClientErrorKind,
@@ -104,9 +106,16 @@ export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
 
 export const DAEMON_UPDATE_OUTCOMES = ["updated", "failed", "rolled_back", "timed_out"] as const
 export const DAEMON_INSTALL_SOURCES = ["external", "managed"] as const
+export const BOOT_IPC_FAILURE_REASONS = [
+  "ipc_acl_denied",
+  "ipc_command_not_found",
+  "ipc_timeout",
+  "ipc_unknown",
+] as const satisfies readonly BootIpcFailureReason[]
 
 const DAEMON_UPDATE_OUTCOME_SET = new Set<string>(DAEMON_UPDATE_OUTCOMES)
 const DAEMON_INSTALL_SOURCE_SET = new Set<string>(DAEMON_INSTALL_SOURCES)
+const BOOT_IPC_FAILURE_REASON_SET = new Set<string>(BOOT_IPC_FAILURE_REASONS)
 
 const LOW_SEVERITY_CLIENT_ERROR_KIND_SET = new Set<ClientErrorKind>(LOW_SEVERITY_CLIENT_ERROR_KINDS)
 
@@ -265,6 +274,12 @@ export function normalizeClientErrorEvent(
     }
     const durationMs = clampInt(rawState.durationMs, 86_400_000)
     if (durationMs !== undefined) state.durationMs = durationMs
+    if (typeof rawState.shellVersion === "string" && CLIENT_ERROR_SEMVER_RE.test(rawState.shellVersion)) {
+      state.shellVersion = rawState.shellVersion
+    }
+    if (typeof rawState.ipcFailureReason === "string" && BOOT_IPC_FAILURE_REASON_SET.has(rawState.ipcFailureReason)) {
+      state.ipcFailureReason = rawState.ipcFailureReason as BootIpcFailureReason
+    }
   }
   const hasState = Object.keys(state).length > 0
   const fingerprint = typeof input.fingerprint === "string" && /^[a-z0-9_-]{4,48}$/.test(input.fingerprint)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  BOOT_IPC_FAILURE_REASONS,
   CLIENT_ERROR_KINDS,
   CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES,
   CLIENT_ERROR_MAX_INDEX_BYTES,
@@ -595,5 +596,57 @@ describe("@alook/shared/client-errors", () => {
       },
     })
     expect(poisonedTiming.state).toBeUndefined()
+  })
+
+  it("validates shellVersion semver and allowlisted ipcFailureReason without shifting WAE blob or double indices", () => {
+    expect(BOOT_IPC_FAILURE_REASONS).toEqual([
+      "ipc_acl_denied",
+      "ipc_command_not_found",
+      "ipc_timeout",
+      "ipc_unknown",
+    ])
+
+    const valid = normalizeClientErrorEvent({
+      platform: "desktop_macos",
+      kind: "native_boot_failed",
+      appVersion: "0.1.116",
+      webBuildId: "build-1",
+      schemaVersion: 4,
+      surface: "/c",
+      boundary: "desktop_runtime_boot",
+      code: "ipc_timeout",
+      message: "Desktop runtime boot IPC failed",
+      state: {
+        shellVersion: "0.1.116-beta.1",
+        ipcFailureReason: "ipc_timeout",
+      },
+    })
+    expect(valid.state).toEqual({
+      shellVersion: "0.1.116-beta.1",
+      ipcFailureReason: "ipc_timeout",
+    })
+
+    const point = toClientErrorWaeDataPoint(valid)
+    expect(point.indexes[0]).toBe("desktop_macos:0.1.116:native_boot_failed")
+    expect(point.blobs).toHaveLength(13)
+    expect(point.blobs[5]).toBe("native_boot_failed")
+    expect(point.blobs[6]).toBe("desktop_runtime_boot")
+    expect(point.blobs[9]).toBe("ipc_timeout")
+    expect(point.doubles).toEqual([1, 0])
+
+    const poisoned = normalizeClientErrorEvent({
+      platform: "desktop_windows",
+      kind: "native_boot_failed",
+      appVersion: "0.1.116",
+      surface: "/c",
+      boundary: "desktop_runtime_boot",
+      code: "ipc_unknown",
+      message: "Desktop runtime boot IPC failed",
+      state: {
+        shellVersion: "C:\\Users\\alice\\alook.exe",
+        ipcFailureReason: "Command secret_path not allowed" as never,
+      },
+    })
+    expect(poisoned.state).toBeUndefined()
   })
 })
