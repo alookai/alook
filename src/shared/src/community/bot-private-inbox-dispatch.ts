@@ -5,6 +5,7 @@ import type { ChannelRef, HostCommand } from "./cli-contract"
 import { formatCanonicalRef } from "./cli-contract"
 import type { Database } from "../db"
 import { runBatchDynamic } from "../db/batch"
+import { chunk } from "../db/queries/chunk"
 import { withD1Retry } from "../db/resilience"
 import { communityChannel } from "../db/community-schema"
 import { mapWithConcurrency } from "../lib/concurrency"
@@ -218,8 +219,7 @@ async function fetchSurfacesBatch(
     string,
     Array<{ pair: SurfacePair; surface: SurfaceResolution }>
   >()
-  for (let start = 0; start < pairs.length; start += SURFACE_BATCH_MAX_QUERIES) {
-    const slice = pairs.slice(start, start + SURFACE_BATCH_MAX_QUERIES)
+  for (const slice of chunk([...pairs], SURFACE_BATCH_MAX_QUERIES)) {
     const statements: BatchItem<"sqlite">[] = slice.map((pair) =>
       buildChannelIdAuthQuery(db, pair.botUserId, false, eq(communityChannel.id, pair.channelId)),
     )
@@ -295,15 +295,20 @@ async function loadScheduleEvents(
     set.add(ev.sourceId)
     byOwner.set(ev.ownerUserId, set)
   }
-  await Promise.all(
-    [...byOwner.entries()].map(async ([ownerUserId, ids]) => {
-      const map = await withD1Retry(
-        () => communitySchedule.getScheduleEventsByIds(db, ownerUserId, [...ids]),
-        { route: "bot-private-inbox:schedule-events-batch" },
-      )
-      for (const [eventId, ev] of map) out.set(`${ownerUserId}\0${eventId}`, ev)
-    }),
-  )
+  if (byOwner.size === 1) {
+    const [ownerUserId, ids] = [...byOwner.entries()][0]!
+    const map = await withD1Retry(
+      () => communitySchedule.getScheduleEventsByIds(db, ownerUserId, [...ids]),
+      { route: "bot-private-inbox:schedule-events-batch" },
+    )
+    for (const [eventId, ev] of map) out.set(`${ownerUserId}\0${eventId}`, ev)
+  } else if (byOwner.size > 1) {
+    const map = await withD1Retry(
+      () => communitySchedule.getScheduleEventsForOwners(db, byOwner),
+      { route: "bot-private-inbox:schedule-events-batch" },
+    )
+    for (const [key, ev] of map) out.set(key, ev)
+  }
   return out
 }
 
@@ -319,15 +324,19 @@ async function loadWebhooks(
     set.add(ev.sourceId)
     byOwner.set(ev.ownerUserId, set)
   }
-  await Promise.all(
-    [...byOwner.entries()].map(async ([ownerUserId, ids]) => {
-      const map = await withD1Retry(
-        () => communityBotWebhook.getBotWebhooksByIds(db, ownerUserId, [...ids]),
-        { route: "bot-private-inbox:webhooks-batch" },
-      ).catch(() => new Map<string, communityBotWebhook.StoredBotWebhook>())
-      for (const wh of map.values()) out.set(`${ownerUserId}\0${wh.botUserId}\0${wh.id}`, wh)
-    }),
-  )
+  if (byOwner.size === 1) {
+    const [ownerUserId, ids] = [...byOwner.entries()][0]!
+    const map = await withD1Retry(
+      () => communityBotWebhook.getBotWebhooksByIds(db, ownerUserId, [...ids]),
+      { route: "bot-private-inbox:webhooks-batch" },
+    ).catch(() => new Map<string, communityBotWebhook.StoredBotWebhook>())
+    for (const wh of map.values()) out.set(`${ownerUserId}\0${wh.botUserId}\0${wh.id}`, wh)
+  } else if (byOwner.size > 1) {
+    return withD1Retry(
+      () => communityBotWebhook.getBotWebhooksForOwners(db, byOwner),
+      { route: "bot-private-inbox:webhooks-batch" },
+    ).catch(() => new Map<string, communityBotWebhook.StoredBotWebhook>())
+  }
   return out
 }
 
@@ -393,18 +402,19 @@ async function commitStatusGroups(
   db: Database,
   groups: ReadonlyArray<readonly BatchItem<"sqlite">[]>,
 ): Promise<void> {
-  let batch: BatchItem<"sqlite">[] = []
+  const batches: BatchItem<"sqlite">[][] = []
+  let current: BatchItem<"sqlite">[] = []
   for (const group of groups) {
-    if (batch.length > 0 && batch.length + group.length > STATUS_COMMIT_MAX_STATEMENTS) {
-      await withD1Retry(() => runBatchDynamic(db, batch), {
-        route: "bot-private-inbox:status-commit",
-      })
-      batch = []
+    if (current.length > 0 && current.length + group.length > STATUS_COMMIT_MAX_STATEMENTS) {
+      batches.push(current)
+      current = []
     }
-    batch.push(...group)
+    current.push(...group)
   }
-  if (batch.length > 0) {
-    await withD1Retry(() => runBatchDynamic(db, batch), {
+  if (current.length > 0) batches.push(current)
+  // Intentional chunk(..., 1): runs pre-packed <=50-statement batches sequentially while satisfying loop-await-db.
+  for (const [batch] of chunk(batches, 1)) {
+    await withD1Retry(() => runBatchDynamic(db, batch!), {
       route: "bot-private-inbox:status-commit",
     })
   }

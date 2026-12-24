@@ -1342,4 +1342,178 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       delete (sqlite as unknown as { batch?: unknown }).batch
     }
   })
+
+  it("batches multi-owner schedule and webhook lookups in single db.batch waves while enforcing owner isolation", async () => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    db.insert(coreSchema.user).values([
+      { id: "owner_2", name: "bob", discriminator: "2002", email: "bob@test.local", emailVerified: true, isBot: false, ownerUserId: null, createdAt: nowIso, updatedAt: nowIso },
+      { id: "bot_2", name: "Nova", discriminator: "2022", email: "bot2@test.local", emailVerified: true, isBot: true, ownerUserId: "owner_2", createdAt: nowIso, updatedAt: nowIso },
+    ]).run()
+    db.insert(machineSchema.communityMachine).values({
+      id: "mach_2", userId: "owner_2", hostname: "linux", displayName: "Linux", status: "online", createdAt: nowIso, updatedAt: nowIso,
+    }).run()
+    db.insert(machineSchema.communityBotBinding).values({
+      userId: "bot_2", machineId: "mach_2", runtime: "codex", isActive: true, createdAt: nowIso,
+    }).run()
+    db.insert(communitySchema.communityServerMember).values([
+      { serverId: "srv_1", userId: "owner_2", role: "member", joinedAt: nowIso },
+      { serverId: "srv_1", userId: "bot_2", role: "member", joinedAt: nowIso },
+    ]).run()
+
+    const baseMs = 1_700_002_000_000
+    const sched1 = await createSchedule({
+      title: "Owner1 Standup",
+      recurrence: { freq: "daily", interval: 1 },
+      startAtMs: baseMs,
+    })
+    const sched1b = await createSchedule({
+      title: "Owner1 Extra",
+      recurrence: { freq: "weekly", interval: 1 },
+      startAtMs: baseMs + 1_000,
+    })
+    const sched2 = await createSchedule({
+      ownerUserId: "owner_2",
+      createdByUserId: "bot_2",
+      title: "Owner2 Sync",
+      recurrence: { freq: "weekly", interval: 1 },
+      startAtMs: baseMs,
+    })
+    const claimed = await communitySchedule.claimDueEventOccurrences(db, [sched1, sched2], baseMs + 5_000)
+
+    const wh1 = await createWebhook({ name: "LinearProd", provider: "linear", tokenHash: "tok_mo_1" })
+    const wh1b = await createWebhook({ name: "SlackAux", provider: "generic", tokenHash: "tok_mo_1b" })
+    const wh2 = await createWebhook({
+      ownerUserId: "owner_2",
+      botUserId: "bot_2",
+      name: "GitHubProd",
+      provider: "github",
+      tokenHash: "tok_mo_2",
+    })
+    const d1 = await createDelivery(wh1.id, { externalDeliveryId: "mo_1", eventType: "Issue.create", summary: "s1", promptText: "p1", nowMs: baseMs })
+    const d2 = await createDelivery(wh2.id, {
+      ownerUserId: "owner_2", botUserId: "bot_2",
+      externalDeliveryId: "mo_2", eventType: "push", summary: "s2", promptText: "p2", nowMs: baseMs,
+    })
+
+    const schedForOwnersSpy = vi.spyOn(communitySchedule, "getScheduleEventsForOwners")
+    const whForOwnersSpy = vi.spyOn(communityBotWebhook, "getBotWebhooksForOwners")
+    const dispatchedCmds: Array<{ agentId: string; prompt: string }> = []
+    const broadcasts: BotAuditWakeBroadcastEvent[] = []
+    try {
+      const res = await dispatchBotPrivateInboxEventsBatch(
+        db,
+        async () => ({ sent: 1 }),
+        [claimed[0]!.inboxEvent!, claimed[1]!.inboxEvent!, d1.delivery, d2.delivery],
+        {
+          pushAgentEventsBatch: async (_m, cmds) => {
+            for (const c of cmds) dispatchedCmds.push({ agentId: c.agentId, prompt: c.prompt })
+            return { sent: cmds.length }
+          },
+          broadcastBotAuditEventsBatch: async (evs) => { broadcasts.push(...evs) },
+        },
+      )
+      expect(res.dispatched).toBe(4)
+      expect(schedForOwnersSpy).toHaveBeenCalledTimes(1)
+      expect(whForOwnersSpy).toHaveBeenCalledTimes(1)
+
+      // Positive hydration assertions: hydrated schedule titles/recurrence & webhook names/providers appear in outputs
+      expect(dispatchedCmds.find((c) => c.agentId === "bot_1" && c.prompt.includes("Owner1 Standup"))?.prompt)
+        .toContain("daily")
+      expect(dispatchedCmds.find((c) => c.agentId === "bot_2" && c.prompt.includes("Owner2 Sync"))?.prompt)
+        .toContain("weekly")
+      expect(broadcasts).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          botId: "bot_1",
+          payload: expect.objectContaining({ reason: "webhook", triggerName: "LinearProd", provider: "linear" }),
+        }),
+        expect.objectContaining({
+          botId: "bot_2",
+          payload: expect.objectContaining({ reason: "webhook", triggerName: "GitHubProd", provider: "github" }),
+        }),
+      ]))
+
+      // Direct positive multi-ID batching & db.batch wave count (1 native batch wave of 2 statements per helper)
+      const waveSizes: number[] = []
+      const origBatch = (db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch
+      ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
+      ;(db as unknown as { batch: (stmts: readonly PromiseLike<unknown>[]) => Promise<unknown[]> }).batch = (stmts) => {
+        waveSizes.push(stmts.length)
+        return Promise.all(stmts)
+      }
+      try {
+        const multiSched = await communitySchedule.getScheduleEventsForOwners(
+          db,
+          new Map([["owner_1", [sched1.id, sched1b.id]], ["owner_2", [sched2.id]]]),
+        )
+        expect([...multiSched.keys()].sort()).toEqual([
+          `owner_1\0${sched1.id}`,
+          `owner_1\0${sched1b.id}`,
+          `owner_2\0${sched2.id}`,
+        ].sort())
+        expect(multiSched.get(`owner_1\0${sched1.id}`)?.recurrence).toEqual({ freq: "daily", interval: 1 })
+        expect(multiSched.get(`owner_2\0${sched2.id}`)?.title).toBe("Owner2 Sync")
+
+        const multiWh = await communityBotWebhook.getBotWebhooksForOwners(
+          db,
+          new Map([["owner_1", [wh1.id, wh1b.id]], ["owner_2", [wh2.id]]]),
+        )
+        expect([...multiWh.keys()].sort()).toEqual([
+          `owner_1\0bot_1\0${wh1.id}`,
+          `owner_1\0bot_1\0${wh1b.id}`,
+          `owner_2\0bot_2\0${wh2.id}`,
+        ].sort())
+        expect(multiWh.get(`owner_1\0bot_1\0${wh1.id}`)?.name).toBe("LinearProd")
+        expect(multiWh.get(`owner_2\0bot_2\0${wh2.id}`)?.provider).toBe("github")
+        expect(waveSizes).toEqual([2, 2])
+      } finally {
+        ;(db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch = origBatch
+        delete (sqlite as unknown as { batch?: unknown }).batch
+      }
+
+      // Cross-owner isolation: owner_1 requesting owner_2's IDs returns empty
+      const isolatedSched = await communitySchedule.getScheduleEventsForOwners(
+        db,
+        new Map([["owner_1", [sched2.id]], ["owner_2", [sched1.id]]]),
+      )
+      expect(isolatedSched.size).toBe(0)
+      const isolatedWh = await communityBotWebhook.getBotWebhooksForOwners(
+        db,
+        new Map([["owner_1", [wh2.id]], ["owner_2", [wh1.id]]]),
+      )
+      expect(isolatedWh.size).toBe(0)
+
+      // Error-fallback resilience: throwing webhook lookup falls back gracefully for both 1-owner and multi-owner batches
+      const d1Err = await createDelivery(wh1.id, { externalDeliveryId: "mo_err_1", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000 })
+      const d2Err = await createDelivery(wh2.id, {
+        ownerUserId: "owner_2", botUserId: "bot_2",
+        externalDeliveryId: "mo_err_2", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000,
+      })
+      const dSingleErr = await createDelivery(wh1.id, { externalDeliveryId: "mo_err_s", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 3_000 })
+      whForOwnersSpy.mockRejectedValueOnce(new Error("transient multi-owner D1 error"))
+      const multiFallback = await dispatchBotPrivateInboxEventsBatch(
+        db,
+        async () => ({ sent: 1 }),
+        [d1Err.delivery, d2Err.delivery],
+        { pushAgentEventsBatch: async () => ({ sent: 1 }) },
+      )
+      expect(multiFallback.dispatched).toBe(2)
+
+      const whSingleSpy = vi.spyOn(communityBotWebhook, "getBotWebhooksByIds")
+        .mockRejectedValueOnce(new Error("transient single-owner D1 error"))
+      try {
+        const singleFallback = await dispatchBotPrivateInboxEventsBatch(
+          db,
+          async () => ({ sent: 1 }),
+          [dSingleErr.delivery],
+          { pushAgentEventsBatch: async () => ({ sent: 1 }) },
+        )
+        expect(singleFallback.dispatched).toBe(1)
+      } finally {
+        whSingleSpy.mockRestore()
+      }
+    } finally {
+      schedForOwnersSpy.mockRestore()
+      whForOwnersSpy.mockRestore()
+    }
+  })
 })

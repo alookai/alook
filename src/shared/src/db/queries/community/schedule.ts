@@ -2,6 +2,7 @@ import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, lt, lte, s
 import type { BatchItem } from "drizzle-orm/batch"
 import type { Database } from "../.."
 import { runBatch, runBatchDynamic } from "../../batch"
+import { chunk } from "../chunk"
 import { jsonTextSet } from "../json-set"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
@@ -272,6 +273,18 @@ export async function getScheduleEventById(
   return { event: mapEventRow(row), latestRun }
 }
 
+function buildScheduleEventsByIdsQuery(db: Database, ownerUserId: string, uniqueIds: readonly string[]) {
+  return db
+    .select()
+    .from(communityScheduleEvent)
+    .where(and(
+      uniqueIds.length === 1
+        ? eq(communityScheduleEvent.id, uniqueIds[0]!)
+        : inArray(communityScheduleEvent.id, jsonTextSet(db, uniqueIds)),
+      sql`+${communityScheduleEvent.ownerUserId} = ${ownerUserId}`,
+    ))
+}
+
 export async function getScheduleEventsByIds(
   db: Database,
   ownerUserId: string,
@@ -280,18 +293,30 @@ export async function getScheduleEventsByIds(
   const uniqueIds = [...new Set(eventIds.filter((id) => id.length > 0))]
   const out = new Map<string, StoredScheduleEvent>()
   if (uniqueIds.length === 0) return out
-  const rows = await db
-    .select()
-    .from(communityScheduleEvent)
-    .where(
-      and(
-        uniqueIds.length === 1
-          ? eq(communityScheduleEvent.id, uniqueIds[0]!)
-          : inArray(communityScheduleEvent.id, jsonTextSet(db, uniqueIds)),
-        sql`+${communityScheduleEvent.ownerUserId} = ${ownerUserId}`,
-      ),
-    )
-  for (const row of rows) out.set(row.id, mapEventRow(row))
+  for (const row of await buildScheduleEventsByIdsQuery(db, ownerUserId, uniqueIds)) {
+    out.set(row.id, mapEventRow(row))
+  }
+  return out
+}
+
+// Returns schedule events keyed by `${ownerUserId}\0${eventId}` across owners in chunk-50 batches.
+export async function getScheduleEventsForOwners(
+  db: Database,
+  idsByOwner: ReadonlyMap<string, ReadonlySet<string> | readonly string[]>,
+): Promise<Map<string, StoredScheduleEvent>> {
+  const entries = [...idsByOwner.entries()]
+    .map(([o, ids]) => [o, [...new Set([...ids].filter(Boolean))]] as const)
+    .filter(([, ids]) => ids.length > 0)
+  const out = new Map<string, StoredScheduleEvent>()
+  for (const slice of chunk(entries, 50)) {
+    const raw = (await runBatchDynamic(
+      db,
+      slice.map(([o, ids]) => buildScheduleEventsByIdsQuery(db, o, ids)),
+    )) as Array<Awaited<ReturnType<typeof buildScheduleEventsByIdsQuery>>>
+    slice.forEach(([o], i) => {
+      for (const row of raw[i] ?? []) out.set(`${o}\0${row.id}`, mapEventRow(row))
+    })
+  }
   return out
 }
 
