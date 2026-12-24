@@ -37,6 +37,7 @@ export interface ParsedEmailHeaders {
   from: EmailParticipant;
   rawFrom: string;
   duplicateFrom: boolean;
+  hasAuthResultsHeader: boolean;
   authResult?: EmailAuthResults;
   replyTo?: EmailParticipant;
   rawReplyTo?: string;
@@ -184,10 +185,11 @@ function walkMimePart(
   else if (mimeType === "text/html") out.html.push(text);
 }
 
-function stripRfc5322Comments(value: string): string {
+function stripRfc5322Comments(value: string): string | null {
   let out = "";
   let depth = 0;
   let inQuote = false;
+  let inCommentQuote = false;
   let escaped = false;
   for (let i = 0; i < value.length; i += 1) {
     const ch = value[i]!;
@@ -201,6 +203,9 @@ function stripRfc5322Comments(value: string): string {
     if (depth > 0) {
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
+      else if (inCommentQuote) {
+        if (ch === '"') inCommentQuote = false;
+      } else if (ch === '"') inCommentQuote = true;
       else if (ch === "(") depth += 1;
       else if (ch === ")") {
         depth -= 1;
@@ -213,11 +218,13 @@ function stripRfc5322Comments(value: string): string {
       out += ch;
     } else if (ch === "(") {
       depth = 1;
+    } else if (ch === ")") {
+      return null;
     } else {
       out += ch;
     }
   }
-  return out;
+  return depth === 0 && !inQuote ? out : null;
 }
 
 function normalizeAuthDomain(raw?: string): string | undefined {
@@ -251,27 +258,63 @@ function splitOutsideQuotes(value: string, delimiter: string): string[] {
   return parts;
 }
 
-function parseAuthenticationResults(raw: string): EmailAuthResults {
+const AUTH_PROP_KEY_RE = /^[a-z0-9_-]+\.[a-z0-9_-]+$/;
+
+function scanAuthTokenEnd(text: string, start: number): number {
+  let i = start;
+  let inQuote = false;
+  let escaped = false;
+  while (i < text.length && (inQuote || !/\s/.test(text[i]!))) {
+    const ch = text[i++]!;
+    if (inQuote) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inQuote = false;
+    } else if (ch === '"') inQuote = true;
+  }
+  return i;
+}
+
+function parseAuthProps(rest: string): Map<string, string> {
+  const props = new Map<string, string>();
+  let i = 0;
+  while (i < rest.length) {
+    while (i < rest.length && /\s/.test(rest[i]!)) i += 1;
+    if (i >= rest.length) break;
+    const keyStart = i;
+    while (i < rest.length && /[a-z0-9_.-]/i.test(rest[i]!)) i += 1;
+    const keyEnd = i;
+    const key = rest.slice(keyStart, keyEnd).toLowerCase();
+    while (i < rest.length && /\s/.test(rest[i]!)) i += 1;
+    if (!key || rest[i] !== "=") {
+      i = scanAuthTokenEnd(rest, keyEnd);
+      continue;
+    }
+    i += 1;
+    while (i < rest.length && /\s/.test(rest[i]!)) i += 1;
+    const valEnd = scanAuthTokenEnd(rest, i);
+    const val = rest.slice(i, valEnd);
+    i = valEnd;
+    if (val && AUTH_PROP_KEY_RE.test(key) && !props.has(key)) props.set(key, val);
+  }
+  return props;
+}
+
+function parseAuthenticationResults(raw: string): EmailAuthResults | undefined {
   const stripped = stripRfc5322Comments(raw);
+  if (stripped === null) return undefined;
   const parts = splitOutsideQuotes(stripped, ";");
   const rawAuthserv = parts[0]?.trim().split(/\s+/, 1)[0]?.replace(/^"+|"+$/g, "").trim().toLowerCase().replace(/\.+$/, "") ?? "";
   const authservId = rawAuthserv && !rawAuthserv.includes("@") ? rawAuthserv : undefined;
   const segments = parts.slice(1);
   const out: EmailAuthResults = { raw, ...(authservId ? { authservId } : {}), dkim: [], spf: [] };
-  const propRe = /([a-z0-9_-]+)\.([a-z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"(@[^\s;]+)?|([^\s;]+))/gi;
   for (const seg of segments) {
     const clause = seg.trim();
     const head = /^([a-z0-9_-]+)(?:\/\d+)?\s*=\s*([a-z0-9_-]+)\b/i.exec(clause);
     if (!head) continue;
     const method = head[1]!.toLowerCase();
     const result = head[2]!.toLowerCase();
-    const props = new Map<string, string>();
-    const rest = clause.slice(head[0].length);
-    for (const match of rest.matchAll(propRe)) {
-      const key = `${match[1]!.toLowerCase()}.${match[2]!.toLowerCase()}`;
-      const val = (match[3] !== undefined ? `${match[3]}${match[4] ?? ""}` : (match[5] ?? "")).trim();
-      if (!props.has(key)) props.set(key, val);
-    }
+    const props = parseAuthProps(clause.slice(head[0].length));
     if (method === "dmarc" && (!out.dmarc || result === "fail")) {
       const headerFrom = normalizeAuthDomain(props.get("header.from"));
       out.dmarc = { result, ...(headerFrom ? { headerFrom } : {}) };
@@ -279,7 +322,7 @@ function parseAuthenticationResults(raw: string): EmailAuthResults {
       const domain = normalizeAuthDomain(props.get("header.d")) ?? normalizeAuthDomain(props.get("header.i"));
       out.dkim.push({ result, ...(domain ? { domain } : {}) });
     } else if (method === "spf") {
-      const domain = normalizeAuthDomain(props.get("smtp.mailfrom")) ?? normalizeAuthDomain(props.get("smtp.helo"));
+      const domain = normalizeAuthDomain(props.get("smtp.mailfrom"));
       out.spf.push({ result, ...(domain ? { domain } : {}) });
     }
   }
@@ -293,7 +336,8 @@ export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeader
   const rawFrom = fromHeaders[0] ?? "";
   const duplicateFrom = fromHeaders.length > 1;
   const rawAuthResults = first("authentication-results");
-  const authResult = rawAuthResults !== undefined ? parseAuthenticationResults(rawAuthResults) : undefined;
+  const hasAuthResultsHeader = rawAuthResults !== undefined;
+  const authResult = hasAuthResultsHeader ? parseAuthenticationResults(rawAuthResults) : undefined;
   const rawReplyTo = h.get("reply-to")?.[0];
   const from = clampParticipant(parseMailboxHeader(decodeRfc2047(rawFrom)) ?? { address: "unknown@invalid.test" });
   const rawReplyParsed = rawReplyTo ? parseMailboxHeader(decodeRfc2047(rawReplyTo)) : null;
@@ -321,6 +365,7 @@ export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeader
     from,
     rawFrom,
     duplicateFrom,
+    hasAuthResultsHeader,
     ...(authResult ? { authResult } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(rawReplyTo ? { rawReplyTo } : {}),

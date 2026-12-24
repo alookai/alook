@@ -98,7 +98,7 @@ function isAuthenticatedAllowedSender(
   if (!isEmailSenderAllowed(parsed.rawFrom, allowedSenders)) return false;
   const fromAddress = parsed.from.address.toLowerCase();
   const normalizedOwn = ownAccountEmail?.trim().toLowerCase() ?? "";
-  if (!parsed.authResult && normalizedOwn && fromAddress === normalizedOwn) return true;
+  if (!parsed.hasAuthResultsHeader && normalizedOwn && fromAddress === normalizedOwn) return true;
   const fromDomain = fromAddress.split("@")[1] ?? "";
   const auth = parsed.authResult;
   if (!fromDomain || !auth || !isGoogleAuthservId(auth.authservId)) return false;

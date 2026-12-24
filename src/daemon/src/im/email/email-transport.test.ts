@@ -22,7 +22,7 @@ import { EmailStore } from "./email-store.js";
 import { GmailConnector } from "./gmail-connector.js";
 import { sanitizeHtmlToPlainText } from "./html-sanitizer.js";
 import { GmailImapClient, IMAP_MAX_LITERAL_BYTES } from "./imap-client.js";
-import { parseRawEmail } from "./mime-parser.js";
+import { parseEmailHeaderBlock, parseRawEmail } from "./mime-parser.js";
 import { GmailSmtpClient, buildRfc5322Message } from "./smtp-client.js";
 import {
   createMockTlsConnect,
@@ -48,6 +48,56 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   afterAll(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  const runAuthPoll = async (
+    name: string,
+    uidValidity: number,
+    messages: MockImapState["messages"],
+    afterPoll?: (connector: GmailConnector) => Promise<void>,
+  ) => {
+    const imapState: MockImapState = {
+      uidValidity,
+      uidNext: Math.max(...messages.keys()) + 1,
+      messages,
+      appendedDrafts: [],
+      headerFetchCommands: [],
+      fullBodyFetchedUids: [],
+    };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    try {
+      const deliveredSubjects: string[] = [];
+      const blockedSubjects: string[] = [];
+      const connector = new GmailConnector(
+        path.join(tmpDir, name),
+        {
+          triggerId: `bwh_${name}`,
+          botId: `bot_${name}`,
+          provider: "gmail",
+          name: "Auth Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test", "owner@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async (ev) => { deliveredSubjects.push(ev.payload.subject); },
+          onBlockedEmail: async (ev) => { blockedSubjects.push(ev.subject); },
+          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      connector.store.saveCursor({ uidValidity, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      const poll = await connector.pollOnce();
+      await afterPoll?.(connector);
+      return { poll, deliveredSubjects, blockedSubjects, imapState };
+    } finally {
+      await imaps.close();
+    }
+  };
 
   it("enforces protocol guards (RFC 5322, Modified UTF-7, IMAP literals, SMTP dot-stuffing, strict headers, cursor)", () => {
     expect(parseMailboxHeader('"Owner" <owner@example.test>')).toEqual({ address: "owner@example.test", name: "Owner" });
@@ -945,11 +995,11 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   });
 
   it("fetches Authentication-Results and blocks duplicate From, dmarc=fail, spf=softfail, unaligned DKIM/SPF, comment-smuggled auth, and missing auth while delivering authenticated senders", async () => {
-    const stateDir = path.join(tmpDir, "gmail-auth-sec-test");
-    const imapState: MockImapState = {
-      uidValidity: 6006,
-      uidNext: 26,
-      messages: new Map([
+    let listedSubjects: string[] = [];
+    const { poll, deliveredSubjects, blockedSubjects, imapState } = await runAuthPoll(
+      "gmail-auth-sec-test",
+      6006,
+      new Map([
         [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n`) }],
         // Blocked cases (UIDs 2..19)
         [2, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nFrom: attacker@evil.test\r\nSubject: DupFrom\r\n\r\nSpoof\r\n`) }],
@@ -978,61 +1028,160 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
         [24, { flags: [], threadId: "t24", raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass; dkim=pass header.d=example.test\r\nFrom: boss@example.test\r\nSubject: DmarcNoHeaderFromFallbackDkim\r\nMessage-ID: <a24@example.test>\r\n\r\nOK 5\r\n") }],
         [25, { flags: [], threadId: "t25", raw: Buffer.from("From: owner@example.test\r\nSubject: ValidSelfNoAuthHeader\r\nMessage-ID: <a25@example.test>\r\n\r\nSelf note\r\n") }],
       ]),
-      appendedDrafts: [],
-      headerFetchCommands: [],
-      fullBodyFetchedUids: [],
-    };
-    const imaps = await startMockImapsServer(certPair, imapState);
-    try {
-      const deliveredSubjects: string[] = [];
-      const blockedSubjects: string[] = [];
-      const connector = new GmailConnector(
-        stateDir,
-        {
-          triggerId: "bwh_auth_sec",
-          botId: "bot_auth_sec",
-          provider: "gmail",
-          name: "Auth Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test", "owner@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: async (ev) => { deliveredSubjects.push(ev.payload.subject); },
-          onBlockedEmail: async (ev) => { blockedSubjects.push(ev.subject); },
-          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
-          disableBackgroundLoop: true,
-        },
-      );
-      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
-      connector.store.saveCursor({ uidValidity: 6006, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      async (connector) => {
+        const listed = await connector.listMessages({ limit: 30 });
+        listedSubjects = listed.messages.map((m) => m.subject);
+      },
+    );
+    expect(poll).toEqual({ reanchored: false, delivered: 6, blocked: 18 });
+    expect(imapState.headerFetchCommands?.[0]).toContain("Authentication-Results");
+    expect(imapState.fullBodyFetchedUids).toEqual([20, 21, 22, 23, 24, 25]);
+    expect(blockedSubjects).toEqual([
+      "DupFrom", "DmarcFail", "SpfSoftfail", "Unaligned", "CommentSmuggle", "LowerForgedAuth", "MissingAuth",
+      "DkimFail", "NonGoogleAuthserv", "CommentAuthservSpoof", "DmarcMissingHeaderFrom",
+      "QuotedMailfromSmuggle", "QuotedHeaderISmuggle", "SpoofedSelfDmarcFail", "SpoofedSelfNonGoogle",
+      "SpoofedSelfEmptyAuthHeader", "MalformedDotAuthserv", "MalformedSlashAuthserv",
+    ]);
+    expect(deliveredSubjects).toEqual([
+      "ValidDmarc", "ValidDkimD", "ValidSelfDkimI", "ValidSpf",
+      "DmarcNoHeaderFromFallbackDkim", "ValidSelfNoAuthHeader",
+    ]);
+    expect(listedSubjects).toEqual([
+      "ValidSelfNoAuthHeader", "DmarcNoHeaderFromFallbackDkim", "ValidSpf",
+      "ValidSelfDkimI", "ValidDkimD", "ValidDmarc", "Anchor",
+    ]);
+  });
 
-      const poll = await connector.pollOnce();
-      expect(poll).toEqual({ reanchored: false, delivered: 6, blocked: 18 });
-      expect(imapState.headerFetchCommands?.[0]).toContain("Authentication-Results");
-      expect(imapState.fullBodyFetchedUids).toEqual([20, 21, 22, 23, 24, 25]);
-      expect(blockedSubjects).toEqual([
-        "DupFrom", "DmarcFail", "SpfSoftfail", "Unaligned", "CommentSmuggle", "LowerForgedAuth", "MissingAuth", "DkimFail",
-        "NonGoogleAuthserv", "CommentAuthservSpoof", "DmarcMissingHeaderFrom",
-        "QuotedMailfromSmuggle", "QuotedHeaderISmuggle", "SpoofedSelfDmarcFail", "SpoofedSelfNonGoogle",
-        "SpoofedSelfEmptyAuthHeader", "MalformedDotAuthserv", "MalformedSlashAuthserv",
-      ]);
-      expect(deliveredSubjects).toEqual([
-        "ValidDmarc", "ValidDkimD", "ValidSelfDkimI", "ValidSpf", "DmarcNoHeaderFromFallbackDkim", "ValidSelfNoAuthHeader",
-      ]);
+  it("blocks comment-escape, property-smuggling, malformed auth, and helo-only SPF", async () => {
+    const ar = "Authentication-Results: mx.google.com;";
+    const unbalancedAddr = '"a);dkim=pass header.d=example.test;(("@attacker.invalid';
+    const balancedAddr = '"a);dkim=pass header.d=example.test;("@attacker.invalid';
+    const legitQuotedAddr = '"boss \\"ops\\" (team)"@example.test';
+    const unbalancedAuth = [
+      ar,
+      ` spf=pass (google.com: domain of ${unbalancedAddr} designates 1.2.3.4 as permitted sender)`,
+      ` smtp.mailfrom=${unbalancedAddr};`,
+      " dmarc=fail (p=REJECT) header.from=example.test",
+    ].join("");
+    const balancedAuth = [
+      ar,
+      ` spf=pass (google.com: domain of ${balancedAddr} designates 1.2.3.4 as permitted sender)`,
+      ` smtp.mailfrom=${balancedAddr};`,
+      " dmarc=none header.from=example.test",
+    ].join("");
+    const embeddedQuoteHeaderI = [
+      ar,
+      ' dkim=pass header.i=foo."x header.d=example.test y"@attacker.invalid;',
+      " dmarc=none header.from=example.test",
+    ].join("");
+    const angleQuoteMailfrom = [
+      ar,
+      ' spf=pass smtp.mailfrom=<"x header.d=example.test y"@attacker.invalid>;',
+      " dmarc=none header.from=example.test",
+    ].join("");
+    const reasonDkimSmuggle = [
+      ar,
+      ' dkim=pass reason="signed \\"ok\\" header.d=example.test" header.d=attacker.invalid;',
+      " dmarc=none header.from=example.test",
+    ].join("");
+    const reasonSpfSmuggle = `${ar} spf=pass stray reason="smtp.mailfrom=boss@example.test"`;
+    const legitNestedAuth = [
+      ar,
+      ` spf=pass (google.com: domain of ${legitQuotedAddr} designates 1.2.3.4 (edge \\(1\\)) as permitted sender)`,
+      ` smtp.mailfrom=${legitQuotedAddr};`,
+      " dkim=pass header.d=example.test;",
+      " dmarc=pass (p=REJECT sp=REJECT) header.from=example.test",
+    ].join("");
+    const mkMsg = (auth: string, from: string, subject: string, extra = "") =>
+      Buffer.from(`${auth}\r\nFrom: ${from}\r\nSubject: ${subject}\r\n${extra}\r\nBody\r\n`);
 
-      // listMessages in allowlist mode also excludes spoofed/duplicate-From messages
-      const listed = await connector.listMessages({ limit: 30 });
-      expect(listed.messages.map((m) => m.subject)).toEqual([
-        "ValidSelfNoAuthHeader", "DmarcNoHeaderFromFallbackDkim", "ValidSpf", "ValidSelfDkimI", "ValidDkimD", "ValidDmarc", "Anchor",
-      ]);
-    } finally {
-      await imaps.close();
+    // Direct parser assertions: comment-escape & property-smuggling cannot forge aligned auth
+    const parsedUnbalanced = parseEmailHeaderBlock(`${unbalancedAuth}\r\nFrom: boss@example.test\r\n`);
+    expect(parsedUnbalanced.authResult?.dkim).toEqual([]);
+    expect(parsedUnbalanced.authResult?.spf).toEqual([{ result: "pass", domain: "attacker.invalid" }]);
+    expect(parsedUnbalanced.authResult?.dmarc).toEqual({ result: "fail", headerFrom: "example.test" });
+
+    const parsedBalanced = parseEmailHeaderBlock(`${balancedAuth}\r\nFrom: boss@example.test\r\n`);
+    expect(parsedBalanced.authResult?.dkim).toEqual([]);
+    expect(parsedBalanced.authResult?.spf).toEqual([{ result: "pass", domain: "attacker.invalid" }]);
+    expect(parsedBalanced.authResult?.dmarc).toEqual({ result: "none", headerFrom: "example.test" });
+
+    expect(parseEmailHeaderBlock(`${embeddedQuoteHeaderI}\r\nFrom: boss@example.test\r\n`).authResult?.dkim)
+      .toEqual([{ result: "pass", domain: "attacker.invalid" }]);
+    expect(parseEmailHeaderBlock(`${angleQuoteMailfrom}\r\nFrom: boss@example.test\r\n`).authResult?.spf)
+      .toEqual([{ result: "pass", domain: "attacker.invalid" }]);
+    expect(parseEmailHeaderBlock(`${reasonDkimSmuggle}\r\nFrom: boss@example.test\r\n`).authResult?.dkim)
+      .toEqual([{ result: "pass", domain: "attacker.invalid" }]);
+    expect(parseEmailHeaderBlock(`${reasonSpfSmuggle}\r\nFrom: boss@example.test\r\n`).authResult?.spf)
+      .toEqual([{ result: "pass" }]);
+
+    for (const badAuth of [
+      `${ar} spf=pass (unclosed`,
+      `${ar} dkim=pass ) header.d=example.test`,
+      `${ar} spf=pass smtp.mailfrom="unclosed`,
+      `${ar} spf=pass (domain of "unclosed)`,
+    ]) {
+      const badParsed = parseEmailHeaderBlock(`${badAuth}\r\nFrom: boss@example.test\r\n`);
+      expect(badParsed.hasAuthResultsHeader).toBe(true);
+      expect(badParsed.authResult).toBeUndefined();
     }
+    expect(
+      parseEmailHeaderBlock(`${ar} spf=pass smtp.helo=example.test\r\nFrom: boss@example.test\r\n`).authResult?.spf,
+    ).toEqual([{ result: "pass" }]);
+
+    const parsedLegit = parseEmailHeaderBlock(`${legitNestedAuth}\r\nFrom: boss@example.test\r\n`);
+    expect(parsedLegit.authResult).toMatchObject({
+      authservId: "mx.google.com",
+      dmarc: { result: "pass", headerFrom: "example.test" },
+      dkim: [{ result: "pass", domain: "example.test" }],
+      spf: [{ result: "pass", domain: "example.test" }],
+    });
+
+    // End-to-end GmailConnector.pollOnce() over mock IMAPS server
+    const blockedCases: Array<[number, string, string, string]> = [
+      [2, unbalancedAuth, "boss@example.test", "UnbalancedEscape"],
+      [3, balancedAuth, "boss@example.test", "BalancedEscape"],
+      [4, `${ar} dkim=pass (unclosed header.d=example.test`, "boss@example.test", "UnclosedParen"],
+      [5, `${ar} dkim=pass ) header.d=example.test`, "boss@example.test", "UnexpectedCloseParen"],
+      [
+        6,
+        `${ar} dkim=pass header.d=example.test; spf=pass smtp.mailfrom="unclosed`,
+        "boss@example.test",
+        "UnclosedQuote",
+      ],
+      [7, `${ar} spf=pass (domain of "unclosed)`, "boss@example.test", "UnclosedCommentQuote"],
+      [8, `${ar} spf=pass (unclosed`, "owner@example.test", "SpoofedSelfMalformedAuth"],
+      [9, `${ar} spf=pass smtp.helo=example.test`, "boss@example.test", "SpfHeloOnly"],
+      [10, embeddedQuoteHeaderI, "boss@example.test", "EmbeddedQuoteHeaderISmuggle"],
+      [11, angleQuoteMailfrom, "boss@example.test", "AngleQuoteMailfromSmuggle"],
+      [12, reasonDkimSmuggle, "boss@example.test", "ReasonDkimSmuggle"],
+      [13, reasonSpfSmuggle, "boss@example.test", "ReasonSpfSmuggle"],
+    ];
+    const messages: MockImapState["messages"] = new Map([
+      [1, { flags: ["\\Seen"], raw: mkMsg(AUTH_PASS_HDR.trimEnd(), "boss@example.test", "Anchor") }],
+      ...blockedCases.map(
+        ([uid, auth, from, subject]) => [uid, { flags: [], raw: mkMsg(auth, from, subject) }] as const,
+      ),
+      [14, {
+        flags: [],
+        threadId: "t-legit-14",
+        raw: mkMsg(
+          legitNestedAuth,
+          "boss@example.test",
+          "LegitNestedComments",
+          "Message-ID: <legit14@example.test>\r\n",
+        ),
+      }],
+    ]);
+    const { poll, deliveredSubjects, blockedSubjects, imapState } = await runAuthPoll(
+      "gmail-comment-escape-test",
+      6106,
+      messages,
+    );
+    expect(poll).toEqual({ reanchored: false, delivered: 1, blocked: 12 });
+    expect(imapState.fullBodyFetchedUids).toEqual([14]);
+    expect(blockedSubjects).toEqual(blockedCases.map(([, , , subject]) => subject));
+    expect(deliveredSubjects).toEqual(["LegitNestedComments"]);
   });
 
   it("pollOnce batches IMAP body fetches + reply-ref flushes with durability, unkeyed fallback, and chunk boundaries", async () => {
