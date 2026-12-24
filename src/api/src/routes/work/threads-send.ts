@@ -234,13 +234,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
 
     if (mode === "queue" && isBusy) {
       const attachmentIds = parsed.data.attachments ?? []
-      const fetchedAttachments = await Promise.all(
-        attachmentIds.map((attId) =>
-          queries.communityAttachment.getOwnedAttachmentById(db, attId, userId),
-        ),
-      )
+      const ownedRows =
+        attachmentIds.length > 0
+          ? await queries.communityAttachment.listOwnedAttachmentsByIds(db, attachmentIds, userId)
+          : []
+      const ownedById = new Map(ownedRows.map((att) => [att.id, att]))
       const resolvedAttachments: WorkAttachmentRef[] = []
-      for (const att of fetchedAttachments) {
+      for (const attId of attachmentIds) {
+        const att = ownedById.get(attId)
         if (!att) return c.json({ error: "attachment not found" }, 404)
         resolvedAttachments.push({
           id: att.id,

@@ -2311,4 +2311,92 @@ describe("work threads on migrated SQLite", () => {
     const members = await groupDmQueries.listGroupDmMembersWithMeta(db, thread.channelId);
     expect(members.map((m) => m.userId).sort()).toEqual(["bot_enrolled", "owner"]);
   });
+
+  it("batched updateWorkThreadMeta rejects started title+runtime change without mutating title, and enrollAndExtractOwnerBotMentions skips message lookup when seq is passed", async () => {
+    const { db } = database;
+    const thread = await createOwnerThread(db, { title: "Original Title", runtime: "claude" });
+    await sendOwnerMessage(db, thread.channelId, "first message");
+
+    // 1. Changing both title + runtime on a started thread MUST reject and leave title unchanged
+    const rejected = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      title: "Should Not Apply",
+      runtime: "codex",
+    });
+    expect(rejected).toEqual({ ok: false, reason: "thread_started" });
+    expect((await workThread.getWorkThreadForOwner(db, "owner", thread.channelId))?.title).toBe("Original Title");
+
+    // 2. Title-only update on owned thread succeeds in one batch and returns updated title
+    const renamed = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      title: "Renamed Title",
+    });
+    expect(renamed.ok).toBe(true);
+    if (renamed.ok) expect(renamed.thread.title).toBe("Renamed Title");
+
+    // 3. Title-only update by non-owner returns not_found and does NOT mutate channel title
+    const foreign = await workThread.updateWorkThreadMeta(db, "other-user", thread.channelId, {
+      title: "Hijack Title",
+    });
+    expect(foreign).toEqual({ ok: false, reason: "not_found" });
+    expect((await workThread.getWorkThreadForOwner(db, "owner", thread.channelId))?.title).toBe("Renamed Title");
+
+    // 4. Changing both title + runtime on an UNSTARTED thread succeeds and applies both
+    const fresh = await createOwnerThread(db, { title: "Fresh", runtime: "claude" });
+    const switched = await workThread.updateWorkThreadMeta(db, "owner", fresh.channelId, {
+      title: "Switched Fresh",
+      runtime: "codex",
+    });
+    expect(switched.ok).toBe(true);
+    if (switched.ok) {
+      expect(switched.runtimeChanged).toBe(true);
+      expect(switched.thread.runtime).toBe("codex");
+      expect(switched.thread.title).toBe("Switched Fresh");
+    }
+
+    // 5. enrollAndExtractOwnerBotMentions with allowEnroll=false & messageSeq passed skips SELECT on community_message
+    await db.insert(user).values({
+      id: "bot_seq_skip",
+      name: "SeqSkipBot",
+      email: "seqskip@bot.test",
+      emailVerified: true,
+      discriminator: "2001",
+      isBot: true,
+      ownerUserId: "owner",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }).run();
+    await db.insert(communityBotBinding).values({
+      userId: "bot_seq_skip",
+      machineId: thread.machineId,
+      runtime: "codex",
+      isActive: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }).run();
+    const msgForMention = await sendOwnerMessage(db, thread.channelId, "hello @SeqSkipBot#2001");
+    await workThread.enrollAndExtractOwnerBotMentions(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      messageId: msgForMention!.id,
+      content: msgForMention!.content,
+    });
+    const sqlLog: string[] = [];
+    const origPrepare = database.sqlite.prepare.bind(database.sqlite);
+    const prepareSpy = vi.spyOn(database.sqlite, "prepare").mockImplementation(((sqlText: string) => {
+      sqlLog.push(sqlText);
+      return origPrepare(sqlText);
+    }) as typeof database.sqlite.prepare);
+    try {
+      const mentionRes = await workThread.enrollAndExtractOwnerBotMentions(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        messageId: msgForMention!.id,
+        messageSeq: msgForMention!.seq,
+        content: "hello @SeqSkipBot#2001",
+        allowEnroll: false,
+      });
+      expect(mentionRes.mentionedBotUserIds).toEqual(["bot_seq_skip"]);
+    } finally {
+      prepareSpy.mockRestore();
+    }
+    expect(sqlLog.some((s) => /SELECT[\s\S]*FROM\s+"?community_message"?/i.test(s))).toBe(false);
+  });
 });

@@ -3,7 +3,9 @@ import { BOT_IM_MAX_ALLOWED_SENDERS, BOT_IM_MAX_ATTACHMENTS, BOT_WEBHOOK_MAX_BOD
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import { recordAnalyticsEvent } from "../analytics"
+import { mapWithConcurrency } from "@alook/shared/concurrency"
 import {
+  getFeishuTenantAccessToken,
   sendFeishuMessage,
   sendSlackMessage,
   sendTelegramMessage,
@@ -166,22 +168,32 @@ async function ingestCloudImAttachments(
   const creds = await decryptMatchingImCreds(env, webhook, msg.platform)
   if (!creds) return []
 
-  const stored: BotImAttachmentRef[] = []
-  for (const item of msg.media.slice(0, BOT_IM_MAX_ATTACHMENTS)) {
-    if (item.size !== null && item.size > MAX_ATTACHMENT_SIZE_BYTES) continue
+  const items = msg.media.slice(0, BOT_IM_MAX_ATTACHMENTS)
+  const feishuRegion = creds.platform === "feishu" ? resolveFeishuRegion(webhook.provider, webhook.config.region) : null
+  const eligibleCount = items.filter((item) => item.size === null || item.size <= MAX_ATTACHMENT_SIZE_BYTES).length
+  if (creds.platform === "feishu" && feishuRegion && eligibleCount > 1 && env.CACHE_KV) {
+    const warm = await getFeishuTenantAccessToken(env, webhook.id, feishuRegion, creds.appId, creds.appSecret)
+    if (!warm.ok) return []
+  }
+
+  const results = await mapWithConcurrency(items, 4, async (item): Promise<BotImAttachmentRef | null> => {
+    if (item.size !== null && item.size > MAX_ATTACHMENT_SIZE_BYTES) return null
     try {
       let filename = item.filename
       let contentType = item.contentType
-      let dl: { ok: true; bytes: Uint8Array; filename?: string | null; contentType?: string | null } | { ok: false } | null = null
+      let dl:
+        | { ok: true; bytes: Uint8Array; filename?: string | null; contentType?: string | null }
+        | { ok: false }
+        | null = null
 
       if (item.platform === "telegram" && creds.platform === "telegram") {
         dl = await downloadTelegramMedia(creds.botToken, item.fileId, MAX_ATTACHMENT_SIZE_BYTES)
         if (dl.ok && dl.filename && filename === "photo.jpg") filename = dl.filename
-      } else if (item.platform === "feishu" && creds.platform === "feishu") {
+      } else if (item.platform === "feishu" && creds.platform === "feishu" && feishuRegion) {
         dl = await downloadFeishuMedia(
           env,
           webhook.id,
-          resolveFeishuRegion(webhook.provider, webhook.config.region),
+          feishuRegion,
           creds.appId,
           creds.appSecret,
           item.messageId,
@@ -193,7 +205,7 @@ async function ingestCloudImAttachments(
         dl = await downloadSlackMedia(creds.botToken, item.downloadUrl, MAX_ATTACHMENT_SIZE_BYTES)
       }
 
-      if (!dl?.ok) continue
+      if (!dl?.ok) return null
       if (dl.contentType && contentType === "application/octet-stream") {
         contentType = dl.contentType.split(";")[0]?.trim() || contentType
       }
@@ -203,19 +215,14 @@ async function ingestCloudImAttachments(
         filename,
         contentType,
       })
-      if (saved.ok) {
-        stored.push({
-          id: saved.id,
-          filename: saved.filename,
-          contentType: saved.contentType,
-          size: saved.size,
-        })
-      }
+      if (!saved.ok) return null
+      return { id: saved.id, filename: saved.filename, contentType: saved.contentType, size: saved.size }
     } catch {
       // Best-effort per attachment so one failed media fetch never drops the message.
+      return null
     }
-  }
-  return stored
+  })
+  return results.filter((entry): entry is BotImAttachmentRef => entry !== null)
 }
 
 async function sendImPairingConfirmation(

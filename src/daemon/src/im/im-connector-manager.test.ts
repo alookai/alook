@@ -268,8 +268,8 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(parseIlinkAesKey(inboundKey.toString("hex"))).toEqual(inboundKey);
 
     let pollCalls = 0;
-    const uploadedCiphertexts: Array<{ url: string; bytes: Buffer; aeskeyHex: string }> = [];
-    let lastUploadAesKeyHex = "";
+    const uploadedCiphertexts: Array<{ url: string; bytes: Buffer; aeskeyHex: string; mediaType: number }> = [];
+    const uploadMetaByFileKey = new Map<string, { aeskeyHex: string; mediaType: number }>();
     const sentPayloads: any[] = [];
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -332,15 +332,17 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
       }
       if (url.includes("/ilink/bot/getuploadurl")) {
         const body = JSON.parse(String(init?.body)) as { aeskey: string; media_type: number; filekey: string };
-        lastUploadAesKeyHex = body.aeskey;
+        uploadMetaByFileKey.set(body.filekey, { aeskeyHex: body.aeskey, mediaType: body.media_type });
         return jsonRes({ ret: 0, upload_param: `up_param_${body.media_type}` });
       }
       if (url.includes("/c2c/upload?")) {
         const bytes = Buffer.from(init?.body as Uint8Array);
-        uploadedCiphertexts.push({ url, bytes, aeskeyHex: lastUploadAesKeyHex });
+        const filekey = new URL(url).searchParams.get("filekey") ?? "";
+        const meta = uploadMetaByFileKey.get(filekey)!;
+        uploadedCiphertexts.push({ url, bytes, aeskeyHex: meta.aeskeyHex, mediaType: meta.mediaType });
         return new Response("ok", {
           status: 200,
-          headers: { "x-encrypted-param": `dl_param_${uploadedCiphertexts.length}` },
+          headers: { "x-encrypted-param": meta.mediaType === 1 ? "dl_param_1" : "dl_param_2" },
         });
       }
       if (url.includes("/ilink/bot/sendmessage")) {
@@ -391,11 +393,13 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
       expect(sendRes.response.attachmentCount).toBe(2);
     }
     expect(uploadedCiphertexts).toHaveLength(2);
+    const pngUpload = uploadedCiphertexts.find((u) => u.mediaType === 1)!;
+    const pdfUpload = uploadedCiphertexts.find((u) => u.mediaType === 3)!;
     expect(
-      decryptIlinkMedia(uploadedCiphertexts[0]!.bytes, Buffer.from(uploadedCiphertexts[0]!.aeskeyHex, "hex")),
+      decryptIlinkMedia(pngUpload.bytes, Buffer.from(pngUpload.aeskeyHex, "hex")),
     ).toEqual(Buffer.from(outPng));
     expect(
-      decryptIlinkMedia(uploadedCiphertexts[1]!.bytes, Buffer.from(uploadedCiphertexts[1]!.aeskeyHex, "hex")),
+      decryptIlinkMedia(pdfUpload.bytes, Buffer.from(pdfUpload.aeskeyHex, "hex")),
     ).toEqual(Buffer.from(outPdf));
 
     // Verify 3 sendmessage calls: text item (type 1), image_item (type 2), file_item (type 4).

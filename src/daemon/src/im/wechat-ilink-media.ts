@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { pipelineBounded } from "@alook/shared/concurrency";
 import {
   ILINK_CHANNEL_VERSION,
   MAX_INBOUND_ATTACHMENTS,
@@ -133,68 +134,43 @@ function inferMimeFromFilename(filename: string, fallback: string): string {
   }
 }
 
-function saveInboundMediaFile(
+function writeInboundMediaFile(
   dir: string,
   bytes: Uint8Array,
   filename: string,
   contentType: string,
 ): WeChatInboundAttachment {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    chmodSync(dir, 0o700);
-  } catch {
-    // Non-POSIX filesystems ignore chmod.
-  }
   const safeName = sanitizeFilename(filename, "attachment.bin");
   const filePath = join(dir, `${randomBytes(6).toString("hex")}-${safeName}`);
   writeFileSync(filePath, bytes, { mode: 0o600, flag: "wx" });
+  return { path: filePath, filename: safeName, contentType, size: bytes.byteLength };
+}
 
+function pruneInboundMediaDir(dir: string): void {
   // Prune oldest cached inbound media files beyond MAX_LOCAL_MEDIA_FILES.
   try {
     const files = readdirSync(dir)
       .map((name) => {
         const full = join(dir, name);
-        try {
-          return { full, mtimeMs: statSync(full).mtimeMs };
-        } catch {
-          return null;
-        }
+        try { return { full, mtimeMs: statSync(full).mtimeMs }; } catch { return null; }
       })
       .filter((entry): entry is { full: string; mtimeMs: number } => entry !== null);
     if (files.length > MAX_LOCAL_MEDIA_FILES) {
       files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      for (const stale of files.slice(MAX_LOCAL_MEDIA_FILES)) {
-        rmSync(stale.full, { force: true });
-      }
+      for (const stale of files.slice(MAX_LOCAL_MEDIA_FILES)) rmSync(stale.full, { force: true });
     }
-  } catch {
-    // Best-effort pruning.
-  }
-
-  return {
-    path: filePath,
-    filename: safeName,
-    contentType,
-    size: bytes.byteLength,
-  };
+  } catch { /* Best-effort pruning. */ }
 }
 
-export async function downloadInboundMediaItems(
+type DownloadableInboundMedia = { downloadUrl: string; rawAesKey?: string; filename: string; contentType: string };
+
+function extractDownloadableInboundMedia(
   ctx: WeChatInboundMediaContext,
   items: readonly IlinkMessageItem[],
-): Promise<WeChatInboundAttachment[]> {
-  const candidates: IlinkMessageItem[] = [];
-  for (const item of items) {
-    candidates.push(item);
-    if (item.ref_msg?.message_item) {
-      candidates.push(item.ref_msg.message_item);
-    }
-  }
-
-  const results: WeChatInboundAttachment[] = [];
+): DownloadableInboundMedia[] {
+  const candidates = items.flatMap((item) => (item.ref_msg?.message_item ? [item, item.ref_msg.message_item] : [item]));
+  const descriptors: DownloadableInboundMedia[] = [];
   for (const item of candidates) {
-    if (ctx.signal?.aborted) break;
-    if (results.length >= MAX_INBOUND_ATTACHMENTS) break;
     let media: IlinkCdnMediaField | undefined;
     let rawAesKey: string | undefined;
     let filename = "attachment.bin";
@@ -202,72 +178,123 @@ export async function downloadInboundMediaItems(
 
     if (item.type === 2 && item.image_item?.media) {
       media = item.image_item.media;
-      rawAesKey = item.image_item.aeskey ?? item.image_item.media.aes_key;
+      rawAesKey = item.image_item.aeskey ?? media.aes_key;
       filename = "image.jpg";
       contentType = "image/jpeg";
     } else if (item.type === 3 && item.voice_item?.media) {
       media = item.voice_item.media;
-      rawAesKey = item.voice_item.media.aes_key;
+      rawAesKey = media.aes_key;
       filename = "voice.silk";
       contentType = "audio/silk";
     } else if (item.type === 4 && item.file_item?.media) {
       media = item.file_item.media;
-      rawAesKey = item.file_item.media.aes_key;
+      rawAesKey = media.aes_key;
       filename = sanitizeFilename(item.file_item.file_name ?? "", "file.bin");
       contentType = inferMimeFromFilename(filename, "application/octet-stream");
     } else if (item.type === 5 && item.video_item?.media) {
       media = item.video_item.media;
-      rawAesKey = item.video_item.media.aes_key;
+      rawAesKey = media.aes_key;
       filename = "video.mp4";
       contentType = "video/mp4";
     } else {
       continue;
     }
 
-    let downloadUrl = "";
-    if (media.encrypt_query_param) {
-      downloadUrl = `${ctx.cdnBaseUrl}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`;
-    } else if (media.full_url && isAllowedInboundMediaUrl(media.full_url, ctx.cdnBaseUrl)) {
-      downloadUrl = media.full_url;
-    } else {
-      continue;
-    }
+    const downloadUrl = media.encrypt_query_param
+      ? `${ctx.cdnBaseUrl}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
+      : media.full_url && isAllowedInboundMediaUrl(media.full_url, ctx.cdnBaseUrl)
+        ? media.full_url
+        : "";
+    if (downloadUrl) descriptors.push({ downloadUrl, rawAesKey, filename, contentType });
+  }
+  return descriptors;
+}
 
-    try {
-      const res = await ctx.fetchImpl(downloadUrl, {
-        method: "GET",
-        redirect: "manual",
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
+async function fetchAndDecryptInboundMedia(
+  ctx: WeChatInboundMediaContext,
+  desc: DownloadableInboundMedia,
+): Promise<{ bytes: Uint8Array; filename: string; contentType: string } | null> {
+  if (ctx.signal?.aborted) return null;
+  try {
+    const res = await ctx.fetchImpl(desc.downloadUrl, {
+      method: "GET",
+      redirect: "manual",
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    });
+    if (ctx.signal?.aborted) return null;
+    if (!res.ok) {
+      ctx.logger?.warn("wechat inbound media download failed", {
+        triggerId: ctx.triggerId,
+        status: res.status,
+        filename: desc.filename,
       });
-      if (ctx.signal?.aborted) break;
-      if (!res.ok) {
-        ctx.logger?.warn("wechat inbound media download failed", {
-          triggerId: ctx.triggerId,
-          status: res.status,
-          filename,
-        });
-        continue;
-      }
-      const rawBytes = await readBoundedBytes(res, MAX_MEDIA_BYTES);
-      if (ctx.signal?.aborted) break;
-      if (!rawBytes) continue;
-
-      let plainBytes: Uint8Array = rawBytes;
-      if (rawAesKey) {
-        const parsedKey = parseIlinkAesKey(rawAesKey);
-        if (!parsedKey) continue;
-        plainBytes = decryptIlinkMedia(rawBytes, parsedKey);
-      }
-      if (ctx.signal?.aborted) break;
-      results.push(saveInboundMediaFile(ctx.mediaDir, plainBytes, filename, contentType));
-    } catch (err) {
-      if (ctx.signal?.aborted) break;
+      return null;
+    }
+    const rawBytes = await readBoundedBytes(res, MAX_MEDIA_BYTES);
+    if (ctx.signal?.aborted || !rawBytes) return null;
+    let plainBytes: Uint8Array = rawBytes;
+    if (desc.rawAesKey) {
+      const parsedKey = parseIlinkAesKey(desc.rawAesKey);
+      if (!parsedKey) return null;
+      plainBytes = decryptIlinkMedia(rawBytes, parsedKey);
+    }
+    return ctx.signal?.aborted ? null : { bytes: plainBytes, filename: desc.filename, contentType: desc.contentType };
+  } catch (err) {
+    if (!ctx.signal?.aborted) {
       ctx.logger?.warn("wechat inbound media download threw", {
         triggerId: ctx.triggerId,
-        filename,
+        filename: desc.filename,
         err: err instanceof Error ? err.message : String(err),
       });
     }
+    return null;
+  }
+}
+
+export async function downloadInboundMediaItems(
+  ctx: WeChatInboundMediaContext,
+  items: readonly IlinkMessageItem[],
+): Promise<WeChatInboundAttachment[]> {
+  if (ctx.signal?.aborted) return [];
+  const descriptors = extractDownloadableInboundMedia(ctx, items);
+  if (descriptors.length === 0) return [];
+
+  const results: WeChatInboundAttachment[] = [];
+  let dirPrepared = false;
+  let offset = 0;
+
+  try {
+    while (offset < descriptors.length && results.length < MAX_INBOUND_ATTACHMENTS && !ctx.signal?.aborted) {
+      const wave = descriptors.slice(offset, offset + (MAX_INBOUND_ATTACHMENTS - results.length));
+      offset += wave.length;
+      await pipelineBounded(
+        wave,
+        4,
+        (desc) => (ctx.signal?.aborted ? Promise.resolve(null) : fetchAndDecryptInboundMedia(ctx, desc)),
+        async (item) => {
+          if (ctx.signal?.aborted || results.length >= MAX_INBOUND_ATTACHMENTS) return true;
+          if (!item) return undefined;
+          try {
+            if (!dirPrepared) {
+              mkdirSync(ctx.mediaDir, { recursive: true, mode: 0o700 });
+              try { chmodSync(ctx.mediaDir, 0o700); } catch { /* Non-POSIX filesystems ignore chmod. */ }
+              dirPrepared = true;
+            }
+            results.push(writeInboundMediaFile(ctx.mediaDir, item.bytes, item.filename, item.contentType));
+          } catch (err) {
+            ctx.logger?.warn("wechat inbound media download threw", {
+              triggerId: ctx.triggerId,
+              filename: item.filename,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          }
+          return results.length >= MAX_INBOUND_ATTACHMENTS ? true : undefined;
+        },
+        { shouldStop: () => Boolean(ctx.signal?.aborted) },
+      );
+    }
+  } finally {
+    if (dirPrepared && results.length > 0 && !ctx.signal?.aborted) pruneInboundMediaDir(ctx.mediaDir);
   }
   return results;
 }
@@ -296,15 +323,14 @@ export async function uploadOutboundMediaToCdn(
           ? 4
           : 3;
 
-  const aesKey = randomBytes(16);
-  const aesKeyHex = aesKey.toString("hex");
-  const filekey = randomBytes(16).toString("hex");
-  const rawsize = att.bytes.byteLength;
-  const rawfilemd5 = md5Hex(att.bytes);
-  const ciphertext = encryptIlinkMedia(att.bytes, aesKey);
-  const filesize = ciphertext.byteLength;
-
   try {
+    const aesKey = randomBytes(16);
+    const aesKeyHex = aesKey.toString("hex");
+    const filekey = randomBytes(16).toString("hex");
+    const rawsize = att.bytes.byteLength;
+    const rawfilemd5 = md5Hex(att.bytes);
+    const ciphertext = encryptIlinkMedia(att.bytes, aesKey);
+    const filesize = ciphertext.byteLength;
     const upBody = JSON.stringify({
       filekey,
       media_type: mediaType,

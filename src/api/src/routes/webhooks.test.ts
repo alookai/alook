@@ -9,6 +9,7 @@ const mockGetBotWebhookByTokenHash = vi.fn()
 const mockCreateBotWebhookDelivery = vi.fn()
 const mockUpdateBotWebhook = vi.fn()
 const mockUpsertBotImReplyRef = vi.fn()
+const mockCreateAttachment = vi.fn()
 const mockDispatchBotPrivateInboxEvent = vi.fn()
 
 vi.mock("../services/db", () => makeMockDbServices())
@@ -24,6 +25,9 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
 })
 vi.mock("@alook/shared/db", () =>
   mockSharedDbQueries({
+    communityAttachment: {
+      createAttachment: (...args: unknown[]) => mockCreateAttachment(...args),
+    },
     communityBotWebhook: {
       getBotWebhookByTokenHash: (...args: unknown[]) => mockGetBotWebhookByTokenHash(...args),
       createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
@@ -721,5 +725,142 @@ describe("POST /api/webhooks/bot/:token", () => {
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: ["operation", "webhook.ingest", "", "api", "server", expect.any(String), "unknown", "", "error", "internal_error", ""],
     }))
+  })
+
+  it("bound-parallelizes inbound Slack/Feishu multi-attachment ingest with order preservation, failure isolation, and CACHE_KV pre-warm guard", async () => {
+    const makeMediaEnv = (seed: number, extra: Partial<ApiEnv> = {}) => ({
+      ...env,
+      ENCRYPTION_KEY: Buffer.alloc(32, seed).toString("base64"),
+      COMMUNITY_MEDIA: {
+        put: vi.fn(async (_key: string, body: Uint8Array) => ({
+          size: body.byteLength,
+          checksums: { sha256: await crypto.subtle.digest("SHA-256", body as BufferSource) },
+        })),
+      } as unknown as R2Bucket,
+      ...extra,
+    }) as ApiEnv
+    let attSeq = 0
+    mockCreateAttachment.mockImplementation(async (_db: unknown, d: { filename: string; contentType: string; size: number }) => ({
+      id: `att_in_${++attSeq}`, filename: d.filename, contentType: d.contentType, size: d.size,
+    }))
+    let lastPrompt = ""
+    mockCreateBotWebhookDelivery.mockImplementation(async (_db: unknown, input: { promptText: string }) => {
+      lastPrompt = input.promptText
+      return {
+        inserted: true,
+        delivery: {
+          id: "whd_in_1", webhookId: "wh_in", ownerUserId: "owner_1", botUserId: "bot_1",
+          externalDeliveryId: "ev_in", eventType: "im.message", summary: "files",
+          promptText: input.promptText, status: "pending", lastError: null,
+          createdAtMs: Date.now(), updatedAtMs: Date.now(),
+        },
+      }
+    })
+    const postWebhook = (body: string, targetEnv: ApiEnv, headers: Record<string, string> = {}) =>
+      ingestBotWebhook(
+        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body,
+        }),
+        targetEnv,
+        validToken,
+      )
+
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const origFetch = globalThis.fetch
+    try {
+      // 1. Slack: out-of-order downloads preserve order and isolate a 404 middle file
+      const slackSecret = "slack-signing-secret-test"
+      const slackEnv = makeMediaEnv(5)
+      mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({
+        id: "wh_sl_in", name: "Slack IM", provider: "slack", category: "im", eventFilter: null,
+        signingSecretEnc: await encryptBotWebhookSecret(slackEnv, slackSecret),
+        outboundCredsEnc: await encryptOutboundImCreds(slackEnv, { platform: "slack", botToken: "xoxb-inbound-test" }),
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["U_SENDER"] },
+      }))
+      let active = 0
+      let peak = 0
+      globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+        const s = String(url)
+        active += 1
+        peak = Math.max(peak, active)
+        try {
+          await delay(s.includes("file_0") ? 30 : s.includes("file_1") ? 5 : 10)
+          if (s.includes("file_1")) return new Response("not found", { status: 404 })
+          return new Response(new Uint8Array([10, 20]), { status: 200, headers: { "content-type": s.includes("file_2") ? "image/png" : "text/plain" } })
+        } finally {
+          active -= 1
+        }
+      }) as unknown as typeof fetch
+
+      const slackBody = JSON.stringify({
+        type: "event_callback",
+        event_id: "EvMultiAtt1",
+        event: {
+          type: "message", channel: "D12345", channel_type: "im", user: "U_SENDER", ts: "1700000000.000100", text: "check",
+          files: [
+            { id: "F0", name: "first.txt", mimetype: "text/plain", size: 2, url_private_download: "https://files.slack.com/files-pri/T1/file_0.txt" },
+            { id: "F1", name: "broken.txt", mimetype: "text/plain", size: 2, url_private_download: "https://files.slack.com/files-pri/T1/file_1.txt" },
+            { id: "F2", name: "third.png", mimetype: "image/png", size: 2, url_private_download: "https://files.slack.com/files-pri/T1/file_2.png" },
+          ],
+        },
+      })
+      const ts = String(Math.floor(Date.now() / 1000))
+      const sig = `v0=${createHmac("sha256", slackSecret).update(`v0:${ts}:${slackBody}`, "utf8").digest("hex")}`
+      expect((await postWebhook(slackBody, slackEnv, { "x-slack-request-timestamp": ts, "x-slack-signature": sig })).status).toBe(200)
+      expect(peak).toBeGreaterThan(1)
+      expect(lastPrompt.indexOf("first.txt")).toBeGreaterThan(-1)
+      expect(lastPrompt.indexOf("third.png")).toBeGreaterThan(lastPrompt.indexOf("first.txt"))
+      expect(lastPrompt).not.toContain("broken.txt")
+
+      // 2. Feishu: CACHE_KV auth failure short-circuits (1 auth call); missing CACHE_KV skips pre-warm (3 auth calls, not 4)
+      const baseFsEnv = makeMediaEnv(7)
+      const fsRow = makeWebhookRow({
+        id: "wh_fs_in", name: "Feishu IM", provider: "feishu", category: "im", signingSecretEnc: null, eventFilter: null,
+        outboundCredsEnc: await encryptOutboundImCreds(baseFsEnv, { platform: "feishu", appId: "cli_1", appSecret: "sec_1", verificationToken: "vt_1" }),
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["ou_sender"] },
+      })
+      const fsBody = (eventId: string) => JSON.stringify({
+        schema: "2.0",
+        header: { event_id: eventId, event_type: "im.message.receive_v1", token: "vt_1" },
+        event: {
+          sender: { sender_type: "user", sender_id: { open_id: "ou_sender" } },
+          message: {
+            message_id: `om_${eventId}`, chat_id: "oc_1", chat_type: "p2p", message_type: "post",
+            content: JSON.stringify({ title: "Imgs", content: [[{ tag: "img", image_key: "i1" }, { tag: "img", image_key: "i2" }, { tag: "img", image_key: "i3" }]] }),
+          },
+        },
+      })
+
+      let authCalls = 0
+      globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes("tenant_access_token")) {
+          authCalls += 1
+          return Response.json({ code: 99991663, msg: "bad secret" }, { status: 400 })
+        }
+        return new Response(new Uint8Array([1]), { status: 200 })
+      }) as unknown as typeof fetch
+      mockGetBotWebhookByTokenHash.mockResolvedValueOnce(fsRow)
+      const kvEnv = makeMediaEnv(7, {
+        CACHE_KV: { get: async () => null, put: async () => {}, delete: async () => {} } as unknown as KVNamespace,
+      })
+      expect((await postWebhook(fsBody("ev_fs_fail"), kvEnv)).status).toBe(200)
+      expect(authCalls).toBe(1)
+
+      authCalls = 0
+      globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes("tenant_access_token")) {
+          authCalls += 1
+          return Response.json({ code: 0, tenant_access_token: "tok_nokv", expire: 7200 })
+        }
+        return new Response(new Uint8Array([1, 2]), { status: 200, headers: { "content-type": "image/png" } })
+      }) as unknown as typeof fetch
+      mockGetBotWebhookByTokenHash.mockResolvedValueOnce(fsRow)
+      expect((await postWebhook(fsBody("ev_fs_nokv"), baseFsEnv)).status).toBe(200)
+      expect(authCalls).toBe(3)
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

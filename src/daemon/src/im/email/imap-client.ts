@@ -171,12 +171,30 @@ export class GmailImapClient {
     return results;
   }
 
+  async fetchMessages(
+    uids: readonly number[],
+  ): Promise<{ byUid: Map<number, ImapFetchedMessage>; hadUnkeyed: boolean }> {
+    const valid = [...new Set(uids.filter((u) => Number.isSafeInteger(u) && u > 0))];
+    const byUid = new Map<number, ImapFetchedMessage>();
+    let hadUnkeyed = false;
+    if (valid.length === 0) return { byUid, hadUnkeyed };
+    const res = await this.sendCommand(`UID FETCH ${valid.join(",")} (UID FLAGS RFC822.SIZE X-GM-THRID BODY.PEEK[])`);
+    const fallbackUid = valid.length === 1 ? valid[0]! : 0;
+    for (const entry of res.lines) {
+      if (!/^\*\s+\d+\s+FETCH\b/i.test(entry.text) || entry.literals.length === 0) continue;
+      const meta = parseFetchMeta(entry.text, fallbackUid);
+      if (meta.uid > 0) {
+        byUid.set(meta.uid, { ...meta, raw: entry.literals[entry.literals.length - 1]!.toString("utf8") });
+      } else {
+        hadUnkeyed = true;
+      }
+    }
+    return { byUid, hadUnkeyed };
+  }
+
   async fetchMessage(uid: number): Promise<ImapFetchedMessage | null> {
     if (!Number.isSafeInteger(uid) || uid <= 0) throw new Error("Invalid IMAP UID");
-    const res = await this.sendCommand(`UID FETCH ${uid} (UID FLAGS RFC822.SIZE X-GM-THRID BODY.PEEK[])`);
-    const fetchEntry = res.lines.find((l) => /^\*\s+\d+\s+FETCH\b/i.test(l.text) && l.literals.length > 0);
-    if (!fetchEntry) return null;
-    return { ...parseFetchMeta(fetchEntry.text, uid), raw: fetchEntry.literals[fetchEntry.literals.length - 1]!.toString("utf8") };
+    return (await this.fetchMessages([uid])).byUid.get(uid) ?? null;
   }
 
   async appendDraft(rawMessage: string, draftsMailbox = GMAIL_DRAFTS_MAILBOX): Promise<{ draftUid?: number }> {

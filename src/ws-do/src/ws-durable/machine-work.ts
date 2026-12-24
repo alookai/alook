@@ -17,13 +17,14 @@ import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { setBoundedMapEntry } from "./bounded-map"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
-  broadcastAssistantWorkMessage,
-  broadcastUserWorkMessage,
   broadcastWorkThreadUpdated,
+  buildAssistantWorkMessageEvent,
+  buildQueuedWorkSendPayload,
+  buildUserWorkMessageEvent,
   buildWorkThreadUpdatedEvent,
   buildWorkUnreadBumpEvent,
-  emitWorkUnreadBump,
   extractTrailingWorkTextForMentions,
+  isWorkUplinkType,
   loadAssistantWorkAttachments,
   notifyWorkMentions,
 } from "./machine-work-broadcast"
@@ -350,20 +351,6 @@ export async function handleMachineWorkFetch(
   return null
 }
 
-function isWorkUplinkType(parsed: unknown): boolean {
-  if (!parsed || typeof parsed !== "object") return false
-  const t = (parsed as { type?: unknown }).type
-  return (
-    t === "work:session"
-    || t === "work:stream"
-    || t === "work:waiting_input"
-    || t === "work:reconcile"
-    || t === "work:turn_done"
-    || t === "work:check_cwd_result"
-    || t === "work:list_dirs_result"
-  )
-}
-
 export async function handleWorkUplinkFrame(
   context: WsDurableContext,
   parsed: unknown,
@@ -560,11 +547,13 @@ export async function handleWorkUplinkFrame(
             sessionPhase: frame.pendingInput ? "waiting_input" : "running",
           })
         }
-        await broadcastWorkThreadUpdated(context, identity.userId, updated, {
-          pendingInput: frame.pendingInput,
-          sessionPhase: frame.pendingInput ? "waiting_input" : "running",
-        })
-        await emitWorkUnreadBump(context, identity.userId, updated.channelId)
+        await notifyUserDOBatch(context, identity.userId, [
+          buildWorkThreadUpdatedEvent(updated, {
+            pendingInput: frame.pendingInput,
+            sessionPhase: frame.pendingInput ? "waiting_input" : "running",
+          }),
+          buildWorkUnreadBumpEvent(identity.userId, updated.channelId),
+        ])
       }
       return true
     })
@@ -797,11 +786,13 @@ export async function handleWorkUplinkFrame(
     if (!committed && !reconciledLocal) return true
     if (reconciledLocal?.alreadyPersisted) {
       if (reconciledLocal.wasWaitingInput) {
-        await broadcastWorkThreadUpdated(context, identity.userId, reconciledLocal.thread, {
-          pendingInput: null,
-          sessionPhase: "warm",
-        })
-        await emitWorkUnreadBump(context, identity.userId, reconciledLocal.thread.channelId)
+        await notifyUserDOBatch(context, identity.userId, [
+          buildWorkThreadUpdatedEvent(reconciledLocal.thread, {
+            pendingInput: null,
+            sessionPhase: "warm",
+          }),
+          buildWorkUnreadBumpEvent(identity.userId, reconciledLocal.thread.channelId),
+        ])
       }
       return true
     }
@@ -811,33 +802,46 @@ export async function handleWorkUplinkFrame(
     if (!isDuplicate) recordWorkTurnAnalytics(context.env, ws, identity, frame)
 
     const localSockets = getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null)
+    const ownerEvents: unknown[] = []
+    const mentionJobs: Array<() => Promise<void>> = []
+    const queueMention = (
+      msg: { id: string; seq: number; authorId: string; createdAt: string },
+      scanText: string,
+      allowEnroll?: boolean,
+    ) => {
+      mentionJobs.push(() =>
+        notifyWorkMentions(context, db, identity, localSockets, {
+          channelId: thread.channelId,
+          ownerUserId: thread.ownerUserId,
+          messageId: msg.id,
+          seq: msg.seq,
+          authorId: msg.authorId,
+          createdAt: msg.createdAt,
+          scanText,
+          ...(allowEnroll !== undefined ? { allowEnroll } : {}),
+        }),
+      )
+    }
+
     if (reconciledLocal && !reconciledLocal.alreadyPersisted && reconciledLocal.userMessage) {
-      await broadcastUserWorkMessage(
-        context,
-        identity.userId,
+      const userEv = buildUserWorkMessageEvent(
         thread.channelId,
         reconciledLocal.userMessage,
         reconciledLocal.userAttachments,
         reconciledLocal.userMessage.clientNonce ?? null,
       )
+      if (userEv) ownerEvents.push(userEv)
       if (
         "readStateRevision" in reconciledLocal.userMessage
         && reconciledLocal.userMessage.readStateRevision !== undefined
       ) {
-        await notifyUserDO(context, identity.userId, {
+        ownerEvents.push({
           type: WS_EVENTS.READ_STATE_ADVANCED,
           revision: reconciledLocal.userMessage.readStateRevision,
           inboxChanged: true,
         })
       }
-      await notifyWorkMentions(context, db, identity, localSockets, {
-        channelId: thread.channelId,
-        ownerUserId: thread.ownerUserId,
-        messageId: reconciledLocal.userMessage.id,
-        seq: reconciledLocal.userMessage.seq,
-        authorId: reconciledLocal.userMessage.authorId,
-        scanText: reconciledLocal.userMessage.content,
-      })
+      queueMention(reconciledLocal.userMessage, reconciledLocal.userMessage.content)
     }
 
     const persistedAssistantMsg =
@@ -847,31 +851,25 @@ export async function handleWorkUplinkFrame(
           ? committed.message
           : null
     if (persistedAssistantMsg) {
-      await broadcastAssistantWorkMessage(
-        context,
-        identity.userId,
+      const assistantAtts = await loadAssistantWorkAttachments(
+        db,
         thread.channelId,
-        persistedAssistantMsg,
-        await loadAssistantWorkAttachments(db, thread.channelId, persistedAssistantMsg.id, frame.attachmentIds),
+        persistedAssistantMsg.id,
+        frame.attachmentIds,
       )
+      const assistantEv = buildAssistantWorkMessageEvent(thread.channelId, persistedAssistantMsg, assistantAtts)
+      if (assistantEv) ownerEvents.push(assistantEv)
     }
 
     if (persistedAssistantMsg && frame.status === "completed") {
-      await notifyWorkMentions(context, db, identity, localSockets, {
-        channelId: thread.channelId,
-        ownerUserId: thread.ownerUserId,
-        messageId: persistedAssistantMsg.id,
-        seq: persistedAssistantMsg.seq,
-        authorId: persistedAssistantMsg.authorId,
-        scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
-        allowEnroll: false,
-      })
+      queueMention(
+        persistedAssistantMsg,
+        extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
+        false,
+      )
     }
 
-    await broadcastWorkThreadUpdated(context, identity.userId, thread, {
-      pendingInput: null,
-      sessionPhase: "warm",
-    })
+    ownerEvents.push(buildWorkThreadUpdatedEvent(thread, { pendingInput: null, sessionPhase: "warm" }))
 
     const hasNewAssistantMessage =
       (committed !== null && !committed.isDuplicate && committed.message !== null)
@@ -881,12 +879,18 @@ export async function handleWorkUplinkFrame(
       || Boolean(committed && !committed.isDuplicate && committed.wasWaitingInput)
       || Boolean(reconciledLocal && !reconciledLocal.alreadyPersisted && reconciledLocal.wasWaitingInput)
     if (clearedWaitingInput && !isDuplicate) {
-      await emitWorkUnreadBump(context, identity.userId, thread.channelId)
+      ownerEvents.push(buildWorkUnreadBumpEvent(identity.userId, thread.channelId))
     } else if (hasNewAssistantMessage) {
-      await emitWorkUnreadBump(context, identity.userId, thread.channelId, { passive: true })
+      ownerEvents.push(buildWorkUnreadBumpEvent(identity.userId, thread.channelId, { passive: true }))
+    }
+
+    const runMentionJobs = async () => {
+      for (const job of mentionJobs) await job()
     }
 
     // Auto-drain next queued follow-up prompt after a normal completed turn (never after Stop/interrupted).
+    let popped: Awaited<ReturnType<typeof queries.communityWorkThread.popAndStartQueuedWorkTurn>> = null
+    let nextTurnId: string | null = null
     if (
       !isDuplicate
       && frame.status === "completed"
@@ -894,12 +898,17 @@ export async function handleWorkUplinkFrame(
       && ws
       && ws.readyState === WebSocket.OPEN
     ) {
-      const nextTurnId = crypto.randomUUID().replaceAll("-", "").slice(0, 21)
-      const popped = await queries.communityWorkThread.popAndStartQueuedWorkTurn(db, {
-        channelId: thread.channelId,
-        machineId: identity.machineId,
-        turnId: nextTurnId,
-      })
+      nextTurnId = crypto.randomUUID().replaceAll("-", "").slice(0, 21)
+      try {
+        popped = await queries.communityWorkThread.popAndStartQueuedWorkTurn(db, {
+          channelId: thread.channelId,
+          machineId: identity.machineId,
+          turnId: nextTurnId,
+        })
+      } catch (err) {
+        await Promise.all([notifyUserDOBatch(context, identity.userId, ownerEvents), runMentionJobs()])
+        throw err
+      }
       if (popped) {
         if (state) {
           state.lifecycleEpoch += 1
@@ -921,58 +930,38 @@ export async function handleWorkUplinkFrame(
             sockets: new Set([ws]),
           })
         }
-        await broadcastUserWorkMessage(
-          context,
-          identity.userId,
+        const queuedUserEv = buildUserWorkMessageEvent(
           popped.thread.channelId,
           popped.message,
           popped.prompt.attachments,
         )
-        await notifyWorkMentions(context, db, identity, localSockets, {
+        if (queuedUserEv) ownerEvents.push(queuedUserEv)
+        ownerEvents.push(buildWorkThreadUpdatedEvent(popped.thread, { sessionPhase: "running" }))
+        queueMention(popped.message, popped.prompt.content)
+      }
+    }
+
+    await Promise.all([notifyUserDOBatch(context, identity.userId, ownerEvents), runMentionJobs()])
+
+    if (popped && nextTurnId && ws) {
+      try {
+        if (ws.readyState !== WebSocket.OPEN) {
+          throw new Error("WebSocket is not open")
+        }
+        ws.send(JSON.stringify(buildQueuedWorkSendPayload(popped, nextTurnId)))
+      } catch (err) {
+        if (state) rollbackTrackedWorkTurn(state, popped.thread.channelId, nextTurnId)
+        const failed = await queries.communityWorkThread.failWorkTurn(db, {
           channelId: popped.thread.channelId,
           ownerUserId: popped.thread.ownerUserId,
-          messageId: popped.message.id,
-          seq: popped.message.seq,
-          authorId: popped.message.authorId,
-          scanText: popped.prompt.content,
+          turnId: nextTurnId,
+          error: "Target machine is offline",
         })
-        await broadcastWorkThreadUpdated(context, identity.userId, popped.thread, { sessionPhase: "running" })
-        const ownerProfile = popped.message.authorProfile?.resourceProfile
-        const ownerName = ownerProfile?.name?.trim()
-        const ownerDisc = ownerProfile?.discriminator?.trim()
-        const queuedOwnerHandle = ownerName && ownerDisc ? `${ownerName}#${ownerDisc}` : undefined
-        try {
-          if (ws.readyState !== WebSocket.OPEN) {
-            throw new Error("WebSocket is not open")
-          }
-          ws.send(JSON.stringify({
-            type: "work:send",
-            channelId: popped.thread.channelId,
-            turnId: nextTurnId,
-            cwd: popped.thread.cwd,
-            runtime: popped.thread.runtime,
-            model: popped.thread.model,
-            effort: popped.thread.effort,
-            externalSessionId: popped.thread.externalSessionId,
-            prompt: popped.prompt.content,
-            ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
-            ...(queuedOwnerHandle
-              ? { ownerHandle: queuedOwnerHandle, sender: { role: "owner", handle: queuedOwnerHandle } }
-              : {}),
-          }))
-        } catch (err) {
-          if (state) rollbackTrackedWorkTurn(state, popped.thread.channelId, nextTurnId)
-          const failed = await queries.communityWorkThread.failWorkTurn(db, {
-            channelId: popped.thread.channelId,
-            ownerUserId: popped.thread.ownerUserId,
-            turnId: nextTurnId,
-            error: "Target machine is offline",
-          })
-          if (failed) {
-            await broadcastWorkThreadUpdated(context, identity.userId, failed)
-          }
-          context.log.warn("failed to dispatch queued work turn", { channelId: popped.thread.channelId, err: String(err) })
-        }
+        if (failed) await broadcastWorkThreadUpdated(context, identity.userId, failed)
+        context.log.warn("failed to dispatch queued work turn", {
+          channelId: popped.thread.channelId,
+          err: String(err),
+        })
       }
     }
     return true

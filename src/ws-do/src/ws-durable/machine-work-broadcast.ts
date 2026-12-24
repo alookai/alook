@@ -71,19 +71,9 @@ export function buildWorkUnreadBumpEvent(
   }
 }
 
-export async function emitWorkUnreadBump(
-  context: WsDurableContext,
-  userId: string,
-  channelId: string,
-  opts?: { passive?: boolean },
-): Promise<void> {
-  await notifyUserDO(context, userId, buildWorkUnreadBumpEvent(userId, channelId, opts))
-}
 const WORK_MESSAGE_PREVIEW_BUDGETS = [32_000, 12_000, 4_000, 512] as const
 
-async function broadcastWorkMessageCreate(
-  context: WsDurableContext,
-  userId: string,
+function buildWorkMessageCreateEvent(
   channelId: string,
   message: BroadcastableWorkMessage,
   opts: {
@@ -92,8 +82,8 @@ async function broadcastWorkMessageCreate(
     parsedEmbeds?: unknown[]
     primaryEmbed?: WorkTurnEmbed
   },
-): Promise<void> {
-  if (!message.authorProfile) return
+): CommunityMessageCreate | null {
+  if (!message.authorProfile) return null
   const profile = message.authorProfile.resourceProfile
   const buildEvent = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
     type: WS_EVENTS.MESSAGE_CREATE,
@@ -132,18 +122,14 @@ async function broadcastWorkMessageCreate(
       if (encoded.ok) break
     }
   }
-  if (encoded.ok) {
-    await notifyUserDO(context, userId, msgEvent, encoded.body)
-  }
+  return encoded.ok ? msgEvent : null
 }
 
-export async function broadcastAssistantWorkMessage(
-  context: WsDurableContext,
-  userId: string,
+export function buildAssistantWorkMessageEvent(
   channelId: string,
   message: BroadcastableWorkMessage,
   attachments?: CommunityMessageCreate["message"]["attachments"],
-): Promise<void> {
+): CommunityMessageCreate | null {
   let parsedEmbeds: unknown[] | undefined
   if (message.embeds) {
     try {
@@ -154,7 +140,7 @@ export async function broadcastAssistantWorkMessage(
   const primaryEmbed = parsedEmbeds?.[0] && typeof parsedEmbeds[0] === "object"
     ? (parsedEmbeds[0] as WorkTurnEmbed)
     : undefined
-  await broadcastWorkMessageCreate(context, userId, channelId, message, {
+  return buildWorkMessageCreateEvent(channelId, message, {
     attachments: attachments ?? [],
     clientNonce: null,
     parsedEmbeds,
@@ -162,14 +148,12 @@ export async function broadcastAssistantWorkMessage(
   })
 }
 
-export async function broadcastUserWorkMessage(
-  context: WsDurableContext,
-  userId: string,
+export function buildUserWorkMessageEvent(
   channelId: string,
   message: BroadcastableWorkMessage,
   attachments?: WorkAttachmentRef[],
   clientNonce?: string | null,
-): Promise<void> {
+): CommunityMessageCreate | null {
   const formattedAttachments = attachments?.map((att) => ({
     id: att.id,
     name: att.filename,
@@ -180,7 +164,7 @@ export async function broadcastUserWorkMessage(
     width: null,
     height: null,
   })) ?? []
-  await broadcastWorkMessageCreate(context, userId, channelId, message, {
+  return buildWorkMessageCreateEvent(channelId, message, {
     attachments: formattedAttachments,
     clientNonce: clientNonce ?? null,
   })
@@ -209,6 +193,46 @@ export async function loadAssistantWorkAttachments(
   }))
 }
 
+export function buildQueuedWorkSendPayload(
+  popped: NonNullable<Awaited<ReturnType<typeof queries.communityWorkThread.popAndStartQueuedWorkTurn>>>,
+  turnId: string,
+) {
+  const ownerProfile = popped.message.authorProfile?.resourceProfile
+  const ownerName = ownerProfile?.name?.trim()
+  const ownerDisc = ownerProfile?.discriminator?.trim()
+  const queuedOwnerHandle = ownerName && ownerDisc ? `${ownerName}#${ownerDisc}` : undefined
+  return {
+    type: "work:send" as const,
+    channelId: popped.thread.channelId,
+    turnId,
+    cwd: popped.thread.cwd,
+    runtime: popped.thread.runtime,
+    model: popped.thread.model,
+    effort: popped.thread.effort,
+    externalSessionId: popped.thread.externalSessionId,
+    prompt: popped.prompt.content,
+    ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
+    ...(queuedOwnerHandle
+      ? { ownerHandle: queuedOwnerHandle, sender: { role: "owner" as const, handle: queuedOwnerHandle } }
+      : {}),
+  }
+}
+
+const WORK_UPLINK_TYPES = new Set([
+  "work:session",
+  "work:stream",
+  "work:waiting_input",
+  "work:reconcile",
+  "work:turn_done",
+  "work:check_cwd_result",
+  "work:list_dirs_result",
+])
+
+export function isWorkUplinkType(parsed: unknown): boolean {
+  if (!parsed || typeof parsed !== "object") return false
+  return WORK_UPLINK_TYPES.has((parsed as { type?: string }).type ?? "")
+}
+
 export function extractTrailingWorkTextForMentions(
   blocks: readonly WorkTurnBlock[] | undefined,
   fallbackText: string,
@@ -235,28 +259,32 @@ export async function notifyWorkMentions(
     seq: number
     authorId: string
     scanText: string
+    createdAt?: string
     allowEnroll?: boolean
   },
 ): Promise<void> {
   try {
     const mentionedSet = new Set<string>()
-    if (
+    const [enrolled, allNotifyIds] = await Promise.all([
       params.scanText.includes("@")
       && typeof queries.communityWorkThread?.enrollAndExtractOwnerBotMentions === "function"
-    ) {
-      const enrolled = await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
-        channelId: params.channelId,
-        ownerUserId: params.ownerUserId,
-        messageId: params.messageId,
-        content: params.scanText,
-        ...(params.allowEnroll === false ? { allowEnroll: false } : {}),
-      })
+        ? queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+            channelId: params.channelId,
+            ownerUserId: params.ownerUserId,
+            messageId: params.messageId,
+            messageSeq: params.seq,
+            ...(params.createdAt ? { messageCreatedAt: params.createdAt } : {}),
+            content: params.scanText,
+            ...(params.allowEnroll === false ? { allowEnroll: false } : {}),
+          })
+        : Promise.resolve(null),
+      typeof queries.communityWorkThread?.listWorkThreadAllNotifyBotIds === "function"
+        ? queries.communityWorkThread.listWorkThreadAllNotifyBotIds(db, params.channelId, params.ownerUserId)
+        : Promise.resolve([] as string[]),
+    ])
+    if (enrolled) {
       for (const id of enrolled.mentionedBotUserIds) mentionedSet.add(id)
     }
-    const allNotifyIds =
-      typeof queries.communityWorkThread?.listWorkThreadAllNotifyBotIds === "function"
-        ? await queries.communityWorkThread.listWorkThreadAllNotifyBotIds(db, params.channelId, params.ownerUserId)
-        : []
     const targetBotIds = new Set<string>([...mentionedSet, ...allNotifyIds])
     if (targetBotIds.size === 0) return
     if (typeof queries.communityBot?.findWakeCandidates !== "function") return
@@ -307,37 +335,51 @@ export async function notifyWorkMentions(
       byMachine.set(built.machineId, list)
     }
 
-    for (const [targetMachineId, commands] of byMachine) {
-      if (targetMachineId === identity.machineId) {
-        if (!localSockets) continue
-        let attempted = 0
-        for (const socket of localSockets) {
-          if (socket.readyState !== WebSocket.OPEN) continue
-          for (const command of commands) {
-            try {
-              socket.send(JSON.stringify(command))
-              attempted += 1
-            } catch {}
-          }
+    const localCommands = byMachine.get(identity.machineId)
+    let localTypingPromise: Promise<unknown> | null = null
+    if (localCommands && localSockets) {
+      let attempted = 0
+      for (const socket of localSockets) {
+        if (socket.readyState !== WebSocket.OPEN) continue
+        for (const command of localCommands) {
+          try {
+            socket.send(JSON.stringify(command))
+            attempted += 1
+          } catch {}
         }
-        if (attempted > 0) await broadcastWakeTyping(context, commands)
-        continue
       }
-      if (typeof queries.communityMachine?.getActiveDoNamesForMachine !== "function") continue
-      const doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, targetMachineId)
-      const bodyText = JSON.stringify({ commands })
-      await Promise.allSettled(
-        doNames.map((doName) =>
-          context.env.WS_DO.get(context.env.WS_DO.idFromName("community-machine:" + doName)).fetch(
-            new Request("http://internal/forward-agent-wake-batch", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: bodyText,
-            }),
-          ),
-        ),
-      )
+      if (attempted > 0) localTypingPromise = broadcastWakeTyping(context, localCommands)
     }
+
+    const remoteEntries = [...byMachine.entries()].filter(([machineId]) => machineId !== identity.machineId)
+    const pendingDispatches: Promise<unknown>[] = localTypingPromise ? [localTypingPromise] : []
+    if (remoteEntries.length > 0) {
+      let doNamesByMachine = new Map<string, string[]>()
+      if (remoteEntries.length === 1 && typeof queries.communityMachine?.getActiveDoNamesForMachine === "function") {
+        const onlyId = remoteEntries[0]![0]
+        doNamesByMachine.set(onlyId, await queries.communityMachine.getActiveDoNamesForMachine(db, onlyId))
+      } else if (typeof queries.communityMachine?.getActiveDoNamesForMachines === "function") {
+        doNamesByMachine = await queries.communityMachine.getActiveDoNamesForMachines(
+          db,
+          remoteEntries.map(([id]) => id),
+        )
+      }
+      for (const [targetMachineId, commands] of remoteEntries) {
+        const bodyText = JSON.stringify({ commands })
+        for (const doName of doNamesByMachine.get(targetMachineId) ?? []) {
+          pendingDispatches.push(
+            context.env.WS_DO.get(context.env.WS_DO.idFromName("community-machine:" + doName)).fetch(
+              new Request("http://internal/forward-agent-wake-batch", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: bodyText,
+              }),
+            ),
+          )
+        }
+      }
+    }
+    if (pendingDispatches.length > 0) await Promise.allSettled(pendingDispatches)
   } catch (err) {
     context.log.warn("work_thread_bot_wake_failed", {
       channelId: params.channelId,

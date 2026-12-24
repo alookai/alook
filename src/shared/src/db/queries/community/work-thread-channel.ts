@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
@@ -15,6 +15,7 @@ import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { workThreadMeta } from "../../work-threads-schema";
+import { runWorkThreadUpdateAndReload, type WorkThreadRecord } from "./work-thread-local-sync";
 import { extractMentionedUserIds } from "../../../lib/community-mentions";
 import { formatHandle } from "../../../lib/discriminator";
 import { MENTION_KIND } from "../../../constants/community";
@@ -215,7 +216,8 @@ export async function enrollAndExtractOwnerBotMentions(
   if (resolved.mentionedBotUserIds.length > 0) {
     let referenceIso = input.messageCreatedAt;
     let messageSeq = input.messageSeq;
-    if ((!referenceIso || messageSeq === undefined) && input.messageId) {
+    const needsCreatedAt = allowEnroll && !referenceIso;
+    if ((needsCreatedAt || messageSeq === undefined) && input.messageId) {
       const msgRows = await db
         .select({ createdAt: communityMessage.createdAt, seq: communityMessage.seq })
         .from(communityMessage)
@@ -399,4 +401,82 @@ export async function listExistingWorkThreadChannelIds(
     .from(workThreadMeta)
     .where(inArray(workThreadMeta.channelId, jsonTextSet(db, unique)));
   return new Set(rows.filter((r) => r.machineId === machineId).map((r) => r.channelId));
+}
+
+export async function listExpiredArchivedWorkThreads(
+  db: Database,
+  cutoffIso: string,
+  limit = 50,
+): Promise<Array<{ channelId: string; ownerUserId: string; machineId: string | null }>> {
+  return db
+    .select({
+      channelId: workThreadMeta.channelId,
+      ownerUserId: workThreadMeta.ownerUserId,
+      machineId: workThreadMeta.machineId,
+    })
+    .from(workThreadMeta)
+    .where(and(isNotNull(workThreadMeta.archivedAt), lte(workThreadMeta.archivedAt, cutoffIso)))
+    .orderBy(asc(workThreadMeta.archivedAt), asc(workThreadMeta.channelId))
+    .limit(limit);
+}
+
+function autoArchiveEligibleWorkThreadPredicate(cutoffIso: string) {
+  return and(
+    isNull(workThreadMeta.archivedAt),
+    isNull(workThreadMeta.pinnedAt),
+    or(eq(workThreadMeta.status, "idle"), eq(workThreadMeta.status, "failed")),
+    lte(workThreadMeta.updatedAt, cutoffIso),
+  );
+}
+
+function inactiveChannelMessagePredicate(cutoffIso: string) {
+  return or(isNull(communityChannel.lastMessageAt), lte(communityChannel.lastMessageAt, cutoffIso));
+}
+
+export async function listInactiveWorkThreadsForAutoArchive(
+  db: Database,
+  cutoffIso: string,
+  limit = 50,
+): Promise<Array<{ channelId: string; ownerUserId: string; machineId: string | null }>> {
+  return db
+    .select({
+      channelId: workThreadMeta.channelId,
+      ownerUserId: workThreadMeta.ownerUserId,
+      machineId: workThreadMeta.machineId,
+    })
+    .from(workThreadMeta)
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .where(and(autoArchiveEligibleWorkThreadPredicate(cutoffIso), inactiveChannelMessagePredicate(cutoffIso)))
+    .orderBy(asc(workThreadMeta.updatedAt), asc(workThreadMeta.channelId))
+    .limit(limit);
+}
+
+export async function autoArchiveInactiveWorkThread(
+  db: Database,
+  input: { channelId: string; ownerUserId: string; cutoffIso: string },
+): Promise<WorkThreadRecord | null> {
+  const now = new Date().toISOString();
+  const updateStmt = db
+    .update(workThreadMeta)
+    .set({ archivedAt: now, queuedJson: null, updatedAt: now })
+    .where(
+      and(
+        eq(workThreadMeta.channelId, input.channelId),
+        eq(workThreadMeta.ownerUserId, input.ownerUserId),
+        autoArchiveEligibleWorkThreadPredicate(input.cutoffIso),
+        exists(
+          db
+            .select({ id: communityChannel.id })
+            .from(communityChannel)
+            .where(and(eq(communityChannel.id, input.channelId), inactiveChannelMessagePredicate(input.cutoffIso))),
+        ),
+      ),
+    )
+    .returning({ channelId: workThreadMeta.channelId });
+  return runWorkThreadUpdateAndReload(
+    db,
+    [updateStmt],
+    and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.ownerUserId, input.ownerUserId))!,
+    { requireFirstRow: true, dynamic: true },
+  );
 }

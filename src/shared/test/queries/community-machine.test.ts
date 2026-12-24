@@ -67,6 +67,26 @@ describe("machine queries on migrated SQLite", () => {
     await expect(q.findActiveAgentRunnerKeyByBearer(db, otherRunner.runnerKey)).resolves.toMatchObject({ machineId: "neighbor" });
   });
 
+  it("batches getActiveDoNamesForMachines across multiple machines while excluding revoked credentials", async () => {
+    const { db } = database;
+    await db.insert(communityMachineCredential).values([
+      { id: "c-t1", userId: "owner", machineId: "target", credentialHash: "1".repeat(64), doName: "do-t1" },
+      { id: "c-t2", userId: "owner", machineId: "target", credentialHash: "2".repeat(64), doName: "do-t2" },
+      { id: "c-tr", userId: "owner", machineId: "target", credentialHash: "3".repeat(64), doName: "do-t-revoked", revokedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "c-n1", userId: "owner", machineId: "neighbor", credentialHash: "4".repeat(64), doName: "do-n1" },
+      { id: "c-f1", userId: "other", machineId: "foreign", credentialHash: "5".repeat(64), doName: "do-f1" },
+    ]).run();
+
+    expect(await q.getActiveDoNamesForMachines(db, [])).toEqual(new Map());
+    const single = await q.getActiveDoNamesForMachines(db, ["neighbor"]);
+    expect(single.get("neighbor")).toEqual(["do-n1"]);
+    const multi = await q.getActiveDoNamesForMachines(db, ["target", "neighbor", "target", "missing"]);
+    expect([...(multi.get("target") ?? [])].sort()).toEqual(["do-t1", "do-t2"]);
+    expect(multi.get("neighbor")).toEqual(["do-n1"]);
+    expect(multi.has("foreign")).toBe(false);
+    expect(multi.has("missing")).toBe(false);
+  });
+
   it("joins owner, bot user, and bot binding in a single query for findActiveAgentRunnerKeyByBearer", async () => {
     const { db, sqlite } = database;
     await db.insert(communityBotBinding).values({

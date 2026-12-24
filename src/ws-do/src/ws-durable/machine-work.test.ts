@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { WorkHostCommandSchema } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
-  broadcastAssistantWorkMessage,
-  broadcastUserWorkMessage,
+  buildAssistantWorkMessageEvent,
+  buildUserWorkMessageEvent,
   type BroadcastableWorkMessage,
 } from "./machine-work-broadcast"
 import {
@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   loadNotificationSettingLookupsForUsers: vi.fn(),
   findWakeCandidates: vi.fn(),
   getActiveDoNamesForMachine: vi.fn(),
+  getActiveDoNamesForMachines: vi.fn(),
   listMessageAttachments: vi.fn(),
   notify: vi.fn(),
 }))
@@ -66,6 +67,7 @@ vi.mock("@alook/shared/db", async (original) => {
       communityMachine: {
         ...mod.queries.communityMachine,
         getActiveDoNamesForMachine: mocks.getActiveDoNamesForMachine,
+        getActiveDoNamesForMachines: mocks.getActiveDoNamesForMachines,
       },
       communityAttachment: {
         ...mod.queries.communityAttachment,
@@ -351,7 +353,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",
       channelId: "wt-1",
-    }), expect.any(String))
+    }))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:work_thread.updated",
       channelId: "wt-1",
@@ -845,12 +847,12 @@ describe("machine-work DO streaming and lifecycle", () => {
           }),
         ],
       }),
-    }), expect.any(String))
+    }))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",
       channelId: "wt-local",
       message: expect.objectContaining({ id: "msg-asst-1", content: "Recovered reply" }),
-    }), expect.any(String))
+    }))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:work_thread.updated",
       channelId: "wt-local",
@@ -1217,7 +1219,7 @@ describe("machine-work DO streaming and lifecycle", () => {
           }),
         ],
       }),
-    }), expect.any(String))
+    }))
   })
 
   it("strips target, diff, and outputPreview from tool_call blocks on work:stream, work:reconcile, and work:turn_done while preserving reasoning and tool metadata", async () => {
@@ -1476,21 +1478,19 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(emitCount).toBe(1)
 
     // 4. Broadcast size-clamping fallbacks: slimEmbed, assistant content truncation, and user content truncation
-    mocks.notify.mockReset()
-    await broadcastAssistantWorkMessage(ctx, "owner-1", "wt-big", makeWorkMessage({
+    const slimEv = buildAssistantWorkMessageEvent("wt-big", makeWorkMessage({
       id: "m-slim",
       channelId: "wt-big",
       seq: 1,
       content: "Short summary",
       embeds: makeWorkTurnEmbed("t-slim", { blocks: [{ kind: "reasoning", text: "r".repeat(70_000) }] }),
     }))
-    expect(mocks.notify).toHaveBeenCalledTimes(1)
-    expect(mocks.notify.mock.calls[0]?.[2]).toMatchObject({
+    expect(slimEv).toMatchObject({
       type: "community:message.create",
       message: { id: "m-slim", content: "Short summary" },
     })
 
-    await broadcastAssistantWorkMessage(ctx, "owner-1", "wt-big", makeWorkMessage({
+    const truncAssistantEv = buildAssistantWorkMessageEvent("wt-big", makeWorkMessage({
       id: "m-trunc-assistant",
       channelId: "wt-big",
       seq: 2,
@@ -1498,22 +1498,20 @@ describe("machine-work DO streaming and lifecycle", () => {
       content: "a".repeat(70_000),
       embeds: makeWorkTurnEmbed("t-trunc", { blocks: [{ kind: "text", text: "b".repeat(10_000) }] }),
     }))
-    expect(mocks.notify).toHaveBeenCalledTimes(2)
-    const truncAssistantContent = (mocks.notify.mock.calls[1]?.[2] as { message: { content: string } }).message.content
-    expect(truncAssistantContent.length).toBeLessThan(70_000)
-    expect(truncAssistantContent.length).toBeGreaterThan(0)
+    expect(truncAssistantEv).not.toBeNull()
+    expect(truncAssistantEv!.message.content.length).toBeLessThan(70_000)
+    expect(truncAssistantEv!.message.content.length).toBeGreaterThan(0)
 
-    await broadcastUserWorkMessage(ctx, "owner-1", "wt-big", makeWorkMessage({
+    const truncUserEv = buildUserWorkMessageEvent("wt-big", makeWorkMessage({
       id: "m-trunc-user",
       channelId: "wt-big",
       seq: 3,
       createdAt: "2026-01-01T00:00:02.000Z",
       content: "u".repeat(70_000),
     }))
-    expect(mocks.notify).toHaveBeenCalledTimes(3)
-    const truncUserContent = (mocks.notify.mock.calls[2]?.[2] as { message: { content: string } }).message.content
-    expect(truncUserContent.length).toBeLessThan(70_000)
-    expect(truncUserContent.length).toBeGreaterThan(0)
+    expect(truncUserEv).not.toBeNull()
+    expect(truncUserEv!.message.content.length).toBeLessThan(70_000)
+    expect(truncUserEv!.message.content.length).toBeGreaterThan(0)
   })
 
   it("ignores late skipDaemonForward work:send seed when turnId already finished via work:turn_done", async () => {
@@ -1835,11 +1833,13 @@ describe("machine-work DO streaming and lifecycle", () => {
       channelId: "wt-bot-1",
       ownerUserId: "owner-1",
       messageId: "msg-agent-1",
+      messageSeq: 2,
+      messageCreatedAt: "2026-12-15T00:00:01.000Z",
       content: "Looping in @Claudette#4567 to review this patch.",
       allowEnroll: false,
     })
     // Owner receives MESSAGE_CREATE; bot receives mention-only agent:wake with canonical /.work/<id> ref
-    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({ type: "community:message.create", channelId: "wt-bot-1" }), expect.any(String))
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({ type: "community:message.create", channelId: "wt-bot-1" }))
     expect(sentFrames).toHaveLength(1)
     expect(JSON.parse(sentFrames[0]!)).toMatchObject({
       type: "agent:wake",
@@ -1982,6 +1982,8 @@ describe("machine-work DO streaming and lifecycle", () => {
       channelId: "wt-bot-1",
       ownerUserId: "owner-1",
       messageId: "msg-agent-trailing",
+      messageSeq: 5,
+      messageCreatedAt: "2026-12-15T00:00:04.000Z",
       content: "@Claudette#4567 please take over",
       allowEnroll: false,
     })
@@ -2039,7 +2041,8 @@ describe("machine-work DO streaming and lifecycle", () => {
       finalText: "@RemoteBlocked#1111 ping",
       blocks: [{ kind: "text", text: "@RemoteBlocked#1111 ping" }],
     }, identity, ws)
-    expect(remoteFetchCalls).toHaveLength(0)
+    const machineFetches = () => remoteFetchCalls.filter((call) => call.name.startsWith("community-machine:"))
+    expect(machineFetches()).toHaveLength(0)
 
     mocks.completeWorkTurn.mockResolvedValueOnce({
       isDuplicate: false,
@@ -2075,8 +2078,8 @@ describe("machine-work DO streaming and lifecycle", () => {
       finalText: "@RemoteAllowed#2222 ping",
       blocks: [{ kind: "text", text: "@RemoteAllowed#2222 ping" }],
     }, identity, ws)
-    expect(remoteFetchCalls).toHaveLength(1)
-    expect(remoteFetchCalls[0]?.name).toBe("community-machine:do-remote-b")
+    expect(machineFetches()).toHaveLength(1)
+    expect(machineFetches()[0]?.name).toBe("community-machine:do-remote-b")
 
     // work:session_close forwards cleanupScratch: true
     const forwarded: string[] = []
@@ -2304,5 +2307,100 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect((caughtError as Error).message).toBe("socket closed mid-write")
     expect(outboundFrameErrors).toEqual([expect.stringMatching(/invalid outbound work:send frame/)])
     outboundFrameErrors = []
+  })
+
+  it("coalesces work:waiting_input and work:turn_done owner notifications into 1 UserDO batch RPC in exact order, flushes on queue pop error, and batches multi-machine mentions", async () => {
+    const userBatchCalls: Array<{ url: string; events: Array<{ type: string }> }> = []
+    const machineWakeCalls: string[] = []
+    const batchCtx = {
+      ...makeContext(),
+      env: {
+        DB: {} as D1Database,
+        WS_DO: {
+          idFromName: (name: string) => name as unknown as DurableObjectId,
+          get: (id: DurableObjectId) => ({
+            fetch: async (req: Request) => {
+              const name = String(id)
+              const body = (await req.json()) as { events?: Array<{ type: string }>; type?: string }
+              if (name.startsWith("user:")) {
+                userBatchCalls.push({ url: req.url, events: Array.isArray(body.events) ? body.events : [body as { type: string }] })
+              } else if (name.startsWith("community-machine:")) {
+                machineWakeCalls.push(name)
+              }
+              return Response.json({ sent: 1 })
+            },
+          }),
+        },
+      },
+    } as unknown as WsDurableContext
+    const ws = makeMockMachineWs({ authenticated: true })
+    const ownerProfile = { resourceProfile: { id: "owner-1", name: "Owner", discriminator: "0001", avatar: null, avatarVersion: 0 } }
+    const baseThread = makeThreadRecord({ channelId: "wt-batch-1", title: "Batch", lastMessageAt: T0 })
+
+    // 1. work:waiting_input coalesces WORK_THREAD_UPDATED + UNREAD_BUMP into 1 batch RPC
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...baseThread, status: "waiting_input", activeTurnId: "t-wait" })
+    await handleWorkUplinkFrame(batchCtx, {
+      type: "work:waiting_input",
+      channelId: "wt-batch-1",
+      turnId: "t-wait",
+      pendingInput: { requestId: "req-1", turnId: "t-wait", kind: "approval", title: "Allow?", options: [{ id: "allow", label: "Allow", style: "primary" }], createdAt: T0 },
+    }, identity, ws)
+    expect(userBatchCalls).toHaveLength(1)
+    expect(userBatchCalls[0]!.url).toContain("/community-broadcast-batch")
+    expect(userBatchCalls[0]!.events.map((e) => e.type)).toEqual(["community:work_thread.updated", "community:unread.bump"])
+
+    // 2. work:turn_done with localOrigin + queued follow-up coalesces all 7 owner events into 1 batch RPC in exact order
+    userBatchCalls.length = 0
+    mocks.completeWorkTurn.mockResolvedValueOnce(null)
+    mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
+      alreadyPersisted: false,
+      wasWaitingInput: false,
+      userMessage: { ...makeWorkMessage({ id: "m-u1", channelId: "wt-batch-1", seq: 1, content: "Local prompt", authorProfile: ownerProfile }), readStateRevision: 12 },
+      userAttachments: [],
+      assistantMessage: makeWorkMessage({ id: "m-a1", channelId: "wt-batch-1", seq: 2, content: "@BotA#1111 @BotB#2222 review", embeds: makeWorkTurnEmbed("t-local-1"), authorProfile: ownerProfile }),
+      thread: { ...baseThread, queuedPrompts: [{ id: "q-1", content: "Follow up", createdAt: T0 }] },
+    })
+    mocks.popAndStartQueuedWorkTurn.mockImplementationOnce(async (_db, input: { turnId: string }) => ({
+      thread: { ...baseThread, status: "running", activeTurnId: input.turnId, queuedPrompts: [] },
+      prompt: { id: "q-1", content: "Follow up", createdAt: T0 },
+      message: makeWorkMessage({ id: "m-q1", channelId: "wt-batch-1", seq: 3, content: "Follow up", authorProfile: ownerProfile }),
+    }))
+    mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({ mentionedBotUserIds: ["bot-a", "bot-b"], ownerBots: [], ownerBotHandles: ["BotA#1111", "BotB#2222"] })
+    mocks.listWorkThreadAllNotifyBotIds.mockResolvedValue([])
+    mocks.findWakeCandidates.mockResolvedValueOnce([
+      { botUserId: "bot-a", name: "BotA", discriminator: "1111", ownerUserId: "owner-1", machineId: "mach-remote-1", runtime: "codex", allowRemoteMachines: true },
+      { botUserId: "bot-b", name: "BotB", discriminator: "2222", ownerUserId: "owner-1", machineId: "mach-remote-2", runtime: "claude", allowRemoteMachines: true },
+    ])
+    mocks.loadNotificationSettingLookupsForUsers.mockResolvedValueOnce(new Map())
+    mocks.getActiveDoNamesForMachines.mockResolvedValueOnce(new Map([["mach-remote-1", ["do-r1"]], ["mach-remote-2", ["do-r2"]]]))
+
+    await handleWorkUplinkFrame(batchCtx, {
+      type: "work:turn_done", channelId: "wt-batch-1", turnId: "t-local-1", status: "completed",
+      finalText: "@BotA#1111 @BotB#2222 review", blocks: [{ kind: "text", text: "@BotA#1111 @BotB#2222 review" }], localOrigin: { prompt: "Local prompt" },
+    }, identity, ws)
+
+    expect(userBatchCalls).toHaveLength(1)
+    expect(userBatchCalls[0]!.url).toContain("/community-broadcast-batch")
+    expect(userBatchCalls[0]!.events.map((e) => e.type)).toEqual([
+      "community:message.create", "community:read_state.advanced", "community:message.create",
+      "community:work_thread.updated", "community:unread.bump", "community:message.create", "community:work_thread.updated",
+    ])
+    expect(mocks.getActiveDoNamesForMachines).toHaveBeenCalledTimes(1)
+    expect(mocks.getActiveDoNamesForMachines).toHaveBeenCalledWith(expect.anything(), ["mach-remote-1", "mach-remote-2"])
+    expect(machineWakeCalls.sort()).toEqual(["community-machine:do-r1", "community-machine:do-r2"])
+
+    // 3. When popAndStartQueuedWorkTurn throws, completed-turn owner events are STILL flushed before rethrowing
+    userBatchCalls.length = 0
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: { ...baseThread, queuedPrompts: [{ id: "q-2", content: "Next", createdAt: T0 }] },
+      message: makeWorkMessage({ id: "m-a2", channelId: "wt-batch-1", seq: 4, content: "Reply", authorProfile: ownerProfile }),
+    })
+    mocks.popAndStartQueuedWorkTurn.mockRejectedValueOnce(new Error("d1 queue pop failed"))
+    await expect(handleWorkUplinkFrame(batchCtx, {
+      type: "work:turn_done", channelId: "wt-batch-1", turnId: "t-err-pop", status: "completed", finalText: "Reply", blocks: [],
+    }, identity, ws)).rejects.toThrow("d1 queue pop failed")
+    expect(userBatchCalls).toHaveLength(1)
+    expect(userBatchCalls[0]!.events.map((e) => e.type)).toEqual(["community:message.create", "community:work_thread.updated", "community:unread.bump"])
   })
 })

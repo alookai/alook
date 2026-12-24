@@ -9,6 +9,7 @@ import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
+import { mapWithConcurrency } from "@alook/shared/concurrency";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
@@ -456,6 +457,8 @@ export async function startLocalBridgeServer(
         let suppressed = 0;
         let rejected = 0;
 
+        type ValidWakeFrame = ReturnType<typeof AgentWakeCommandSchema.parse>;
+        const lanesByAgent = new Map<string, ValidWakeFrame[]>();
         for (const frame of record.frames) {
           const parsedFrame =
             frame
@@ -469,16 +472,26 @@ export async function startLocalBridgeServer(
             localServices.recordLocalWakeError?.();
             continue;
           }
-          try {
-            const outcome = await localServices.wakeIngress(parsedFrame.data);
-            if (outcome === "accepted") accepted += 1;
-            else if (outcome === "suppressed") suppressed += 1;
-            else rejected += 1;
-          } catch {
-            rejected += 1;
-            localServices.recordLocalWakeError?.();
-          }
+          const lane = lanesByAgent.get(parsedFrame.data.agentId);
+          if (lane) lane.push(parsedFrame.data);
+          else lanesByAgent.set(parsedFrame.data.agentId, [parsedFrame.data]);
         }
+
+        const processLane = async (lane: readonly ValidWakeFrame[]) => {
+          for (const frameData of lane) {
+            try {
+              const outcome = await localServices.wakeIngress(frameData);
+              if (outcome === "accepted") accepted += 1;
+              else if (outcome === "suppressed") suppressed += 1;
+              else rejected += 1;
+            } catch {
+              rejected += 1;
+              localServices.recordLocalWakeError?.();
+            }
+          }
+        };
+
+        await mapWithConcurrency([...lanesByAgent.values()], 6, processLane);
 
         writeJson(res, 200, { accepted, suppressed, rejected });
         return;

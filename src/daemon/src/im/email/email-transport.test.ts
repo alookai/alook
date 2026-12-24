@@ -1034,4 +1034,194 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       await imaps.close();
     }
   });
+
+  it("pollOnce batches IMAP body fetches + reply-ref flushes with durability, unkeyed fallback, and chunk boundaries", async () => {
+    const makeMsg = (uid: number, from: string, subject: string, body = `Body ${uid}`) =>
+      Buffer.from(
+        `${AUTH_PASS_HDR}From: ${from}\r\nTo: owner@example.test\r\nSubject: ${subject}\r\nMessage-ID: <m-${uid}@example.test>\r\n\r\n${body}\r\n`,
+      );
+    const makeBatchConnector = (
+      dirName: string,
+      triggerId: string,
+      port: number,
+      uidValidity: number,
+      hooks: {
+        onInboundEmail: (ev: { payload: { subject: string; ref: string } }) => Promise<void>;
+        onBlockedEmail?: (ev: { subject: string }) => Promise<void>;
+      },
+    ) => {
+      const stateDir = path.join(tmpDir, dirName);
+      const connector = new GmailConnector(
+        stateDir,
+        {
+          triggerId,
+          botId: "bot_batch",
+          provider: "gmail",
+          name: "Batch Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: hooks.onInboundEmail,
+          onBlockedEmail: hooks.onBlockedEmail ?? (async () => {}),
+          imapTestTransport: { connect: createMockTlsConnect(certPair, port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      connector.store.saveCursor({ uidValidity, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      return { stateDir, connector };
+    };
+
+    // 1. Batched chunk flush (1 disk write for 5 msgs) + partial failure durability + resume
+    const imapState: MockImapState = {
+      uidValidity: 7007,
+      uidNext: 7,
+      messages: new Map([1, 2, 3, 4, 5, 6].map((u) => [
+        u,
+        { flags: u === 1 ? ["\\Seen"] : [], threadId: `t${u}`, raw: makeMsg(u, "Boss <boss@example.test>", u === 1 ? "Anchor" : `Msg ${u}`) },
+      ])),
+      appendedDrafts: [],
+      fullBodyFetchedUids: [],
+    };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    try {
+      const delivered: Array<{ subject: string; ref: string }> = [];
+      let failOnceOnUid4 = true;
+      const { stateDir, connector } = makeBatchConnector("batch-durability", "bwh_batch", imaps.port, 7007, {
+        onInboundEmail: async (ev) => {
+          if (ev.payload.subject === "Msg 4" && failOnceOnUid4) {
+            failOnceOnUid4 = false;
+            throw new Error("simulated delivery failure on #4");
+          }
+          delivered.push({ subject: ev.payload.subject, ref: ev.payload.ref });
+        },
+      });
+      let replyRefDiskWrites = 0;
+      const refsFile = path.join(stateDir, "email", "bot_batch", "bwh_batch", "reply-refs.json");
+      let lastMtimeNs = 0n;
+      const origFlush = connector.store.flushReplyRefs.bind(connector.store);
+      const flushSpy = vi.spyOn(connector.store, "flushReplyRefs").mockImplementation(() => {
+        origFlush();
+        if (fs.existsSync(refsFile)) {
+          const mtimeNs = fs.statSync(refsFile, { bigint: true }).mtimeNs;
+          if (mtimeNs !== lastMtimeNs) {
+            replyRefDiskWrites += 1;
+            lastMtimeNs = mtimeNs;
+          }
+        }
+      });
+      try {
+        await expect(connector.pollOnce()).rejects.toThrow("simulated delivery failure on #4");
+      } finally {
+        flushSpy.mockRestore();
+      }
+      expect(replyRefDiskWrites).toBe(1);
+      expect(delivered.map((d) => d.subject)).toEqual(["Msg 2", "Msg 3"]);
+
+      const freshStore = new EmailStore(stateDir, "bot_batch", "bwh_batch");
+      expect(freshStore.loadCursor()?.lastUid).toBe(3);
+      for (const item of delivered) expect(freshStore.getReplyRef(item.ref)?.subject).toBe(item.subject);
+
+      expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 3, blocked: 0 });
+      expect(delivered.map((d) => d.subject)).toEqual(["Msg 2", "Msg 3", "Msg 4", "Msg 5", "Msg 6"]);
+      expect(connector.store.loadCursor()?.lastUid).toBe(6);
+    } finally {
+      await imaps.close();
+    }
+
+    // 2. GmailImapClient.fetchMessages flags hadUnkeyed on unkeyed multi-UID lines & preserves single-UID fallback
+    const client = new GmailImapClient();
+    const sendCmdSpy = vi.spyOn(
+      client as unknown as { sendCommand: (cmd: string) => Promise<{ status: string; statusLine: string; lines: Array<{ text: string; literals: Buffer[] }> }> },
+      "sendCommand",
+    );
+    sendCmdSpy.mockResolvedValueOnce({
+      status: "OK",
+      statusLine: "OK",
+      lines: [
+        { text: "* 3 FETCH (UID 12 FLAGS () RFC822.SIZE 5 BODY[] {5})", literals: [Buffer.from("msg12")] },
+        { text: "* 2 FETCH (FLAGS () RFC822.SIZE 7 BODY[] {7})", literals: [Buffer.from("unkeyed")] },
+        { text: "* 1 FETCH (UID 10 FLAGS () RFC822.SIZE 5 BODY[] {5})", literals: [Buffer.from("msg10")] },
+      ],
+    });
+    const multi = await client.fetchMessages([10, 11, 12]);
+    expect(multi.hadUnkeyed).toBe(true);
+    expect([...multi.byUid.keys()].sort((a, b) => a - b)).toEqual([10, 12]);
+    expect(multi.byUid.get(10)?.raw).toBe("msg10");
+    expect(multi.byUid.get(11)).toBeUndefined();
+    expect(multi.byUid.get(12)?.raw).toBe("msg12");
+
+    sendCmdSpy.mockResolvedValueOnce({
+      status: "OK",
+      statusLine: "OK",
+      lines: [{ text: "* 1 FETCH (FLAGS () RFC822.SIZE 6 BODY[] {6})", literals: [Buffer.from("single")] }],
+    });
+    expect((await client.fetchMessage(42))?.raw).toBe("single");
+    expect((await client.fetchMessages([])).byUid.size).toBe(0);
+    sendCmdSpy.mockRestore();
+
+    // 3. Chunk boundaries (blocked sender, 4 MiB byte cap, missing/expunged, size === 0) + hadUnkeyed single-UID fallback
+    const bigBody = "x".repeat(2_200_000);
+    const cbState: MockImapState = {
+      uidValidity: 8008,
+      uidNext: 9,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: makeMsg(1, "Boss <boss@example.test>", "Anchor") }],
+        [2, { flags: [], threadId: "t2", raw: makeMsg(2, "Boss <boss@example.test>", "Ok 2", "small-2") }],
+        [3, { flags: [], threadId: "t3", raw: makeMsg(3, "Stranger <stranger@evil.test>", "Blocked 3") }],
+        [4, { flags: [], threadId: "t4", raw: makeMsg(4, "Boss <boss@example.test>", "Ok 4", bigBody) }],
+        [5, { flags: [], threadId: "t5", raw: makeMsg(5, "Boss <boss@example.test>", "Ok 5", bigBody) }],
+        [6, { flags: [], threadId: "t6", raw: makeMsg(6, "Boss <boss@example.test>", "Unkeyed 6") }],
+        [7, { flags: [], threadId: "t7", raw: makeMsg(7, "Boss <boss@example.test>", "Unkeyed 7") }],
+        [8, { flags: [], threadId: "t8", raw: makeMsg(8, "Boss <boss@example.test>", "Expunged 8") }],
+      ]),
+      appendedDrafts: [],
+      fullBodyFetchedUids: [],
+    };
+    const imaps2 = await startMockImapsServer(certPair, cbState);
+    try {
+      const events: string[] = [];
+      const { connector } = makeBatchConnector("chunk-boundaries", "bwh_cb", imaps2.port, 8008, {
+        onInboundEmail: async (ev) => { events.push(`in:${ev.payload.subject}`); },
+        onBlockedEmail: async (ev) => {
+          expect(cbState.fullBodyFetchedUids).toEqual([2]);
+          events.push(`blk:${ev.subject}`);
+        },
+      });
+      const batchSizes: number[] = [];
+      const origFetchMessages = GmailImapClient.prototype.fetchMessages;
+      const origFetchHeaders = GmailImapClient.prototype.fetchHeaders;
+      const fhSpy = vi.spyOn(GmailImapClient.prototype, "fetchHeaders").mockImplementation(async function (this: GmailImapClient, uids: readonly number[]) {
+        const hdrs = await origFetchHeaders.call(this, uids);
+        return hdrs.map((h) => (h.uid === 8 ? { ...h, size: 0 } : h));
+      });
+      const fmSpy = vi.spyOn(GmailImapClient.prototype, "fetchMessages").mockImplementation(async function (this: GmailImapClient, uids: readonly number[]) {
+        batchSizes.push(uids.length);
+        if (uids.length === 1 && uids[0] === 8) return { byUid: new Map(), hadUnkeyed: false };
+        const res = await origFetchMessages.call(this, uids);
+        if (uids.length > 1 && uids.includes(7)) {
+          res.byUid.delete(7);
+          return { byUid: res.byUid, hadUnkeyed: true };
+        }
+        return res;
+      });
+      try {
+        expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 5, blocked: 1 });
+      } finally {
+        fhSpy.mockRestore();
+        fmSpy.mockRestore();
+      }
+      expect(events).toEqual(["in:Ok 2", "blk:Blocked 3", "in:Ok 4", "in:Ok 5", "in:Unkeyed 6", "in:Unkeyed 7"]);
+      expect(batchSizes).toEqual([1, 1, 3, 1, 1]);
+      expect(connector.store.loadCursor()?.lastUid).toBe(8);
+    } finally {
+      await imaps2.close();
+    }
+  });
 });

@@ -551,4 +551,148 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     expect(statuses).toEqual(["pending", "scanned", "expired"]);
     expect(requestedUrls.some((u) => u.startsWith("https://sh.ilinkai.weixin.qq.com/"))).toBe(true);
   });
+
+  it("bound-parallelizes WeChat inbound downloads with 1 prune per batch, and pipelines outbound CDN uploads preserving exact send order & single session-expired callback", async () => {
+    const { sendWeChatMessage } = await import("./wechat-ilink-outbound.js");
+    const { readdirSync, writeFileSync } = await import("node:fs");
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const makeOutboundCtx = (fetchImpl: typeof fetch, onSessionExpired = vi.fn()) => ({
+      getConfig: () => makeTrigger(),
+      state: {
+        version: 1 as const,
+        baseUrl: DEFAULT_ILINK_BASE_URL,
+        token: "tok_1",
+        accountId: null,
+        ownerUserId: null,
+        cursor: "",
+        replyRefs: { wx_1: { peerUserId: "peer_1", contextToken: "ctx_1", updatedAtMs: Date.now() } },
+      },
+      fetchImpl,
+      cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+      logger: null,
+      onSessionExpired,
+    });
+
+    // 1. Inbound media: parallel download + streaming ordered write + 1 prune per batch + abort guard
+    const mediaDir = join(makeTempDir(), "wx-media");
+    let dlActive = 0;
+    let dlPeak = 0;
+    const downloaded = await downloadInboundMediaItems(
+      {
+        triggerId: "tr_1",
+        cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+        mediaDir,
+        logger: null,
+        fetchImpl: vi.fn(async (url: string | URL | Request) => {
+          const s = String(url);
+          dlActive += 1;
+          dlPeak = Math.max(dlPeak, dlActive);
+          await delay(s.includes("p0") ? 30 : s.includes("p1") ? 5 : 10);
+          dlActive -= 1;
+          if (s.includes("p1")) return new Response("err", { status: 500 });
+          return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+        }) as unknown as typeof fetch,
+      },
+      [
+        { type: 4, file_item: { file_name: "first.txt", media: { encrypt_query_param: "p0" } } },
+        { type: 4, file_item: { file_name: "fail.txt", media: { encrypt_query_param: "p1" } } },
+        { type: 4, file_item: { file_name: "third.txt", media: { encrypt_query_param: "p2" } } },
+      ],
+    );
+    expect(dlPeak).toBeGreaterThan(1);
+    expect(downloaded.map((d) => d.filename)).toEqual(["first.txt", "third.txt"]);
+    expect(readdirSync(mediaDir)).toHaveLength(2);
+    const abortedAc = new AbortController();
+    abortedAc.abort();
+    expect(await downloadInboundMediaItems({
+      triggerId: "tr_ab", cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL, mediaDir, logger: null,
+      signal: abortedAc.signal, fetchImpl: vi.fn() as unknown as typeof fetch,
+    }, [{ type: 4, file_item: { file_name: "a.txt", media: { encrypt_query_param: "p0" } } }])).toEqual([]);
+
+    // 2. Outbound media: parallel uploads overlap while sendmessage posts in exact [text, a, b, c] order
+    const sentOrder: string[] = [];
+    let upActive = 0;
+    let upPeak = 0;
+    const outFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes("/getuploadurl")) {
+        upActive += 1;
+        upPeak = Math.max(upPeak, upActive);
+        const rawSize = JSON.parse(String(init?.body ?? "{}")).rawsize as number;
+        await delay(rawSize === 1 ? 30 : rawSize === 2 ? 15 : 5);
+        upActive -= 1;
+        return Response.json({ ret: 0, upload_param: `up_${rawSize}` });
+      }
+      if (s.includes("/upload?")) {
+        const param = new URL(s).searchParams.get("encrypted_query_param") ?? "";
+        return new Response("ok", { status: 200, headers: { "x-encrypted-param": `enc_${param}` } });
+      }
+      const item = (JSON.parse(String(init?.body ?? "{}")).msg as { item_list: Array<Record<string, any>> }).item_list[0]!;
+      sentOrder.push(item.text_item?.text ?? item.file_item?.file_name ?? "unknown");
+      return Response.json({ ret: 0 });
+    }) as unknown as typeof fetch;
+
+    const sendRes = await sendWeChatMessage(makeOutboundCtx(outFetch), "wx_1", "hello", [
+      { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain" },
+      { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain" },
+      { bytes: new Uint8Array(3), filename: "c.txt", contentType: "text/plain" },
+    ]);
+    expect(sendRes.ok).toBe(true);
+    expect(upPeak).toBeGreaterThan(1);
+    expect(sentOrder).toEqual(["hello", "a.txt", "b.txt", "c.txt"]);
+
+    // 3. Session expired (-14) across parallel uploads OR across upload #2 + send #1 fires onSessionExpired ONCE
+    const onExpired = vi.fn();
+    const expiredRes = await sendWeChatMessage(
+      makeOutboundCtx(vi.fn(async () => Response.json({ errcode: -14, errmsg: "expired" })) as unknown as typeof fetch, onExpired),
+      "wx_1",
+      "",
+      [
+        { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain" },
+        { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain" },
+      ],
+    );
+    expect(expiredRes).toEqual({ ok: false, status: 409, error: "WeChat session expired" });
+    expect(onExpired).toHaveBeenCalledTimes(1);
+
+    const onExpiredCross = vi.fn();
+    let releaseUpload2!: () => void;
+    const upload2Gate = new Promise<void>((r) => { releaseUpload2 = r; });
+    const crossFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes("/getuploadurl")) {
+        const rawSize = JSON.parse(String(init?.body ?? "{}")).rawsize as number;
+        if (rawSize === 1) return Response.json({ ret: 0, upload_param: "up_1" });
+        await upload2Gate;
+        return Response.json({ errcode: -14, errmsg: "upload-2-expired" });
+      }
+      if (s.includes("/upload?")) return new Response("ok", { status: 200, headers: { "x-encrypted-param": "enc_1" } });
+      releaseUpload2();
+      await delay(10);
+      return Response.json({ errcode: -14, errmsg: "send-1-expired" });
+    }) as unknown as typeof fetch;
+    const crossRes = await sendWeChatMessage(makeOutboundCtx(crossFetch, onExpiredCross), "wx_1", "", [
+      { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain" },
+      { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain" },
+    ]);
+    expect(crossRes).toEqual({ ok: false, status: 409, error: "WeChat session expired" });
+    expect(onExpiredCross).toHaveBeenCalledTimes(1);
+
+    // 4. Inbound FS write failure is caught per-item (logs warn and returns [] instead of throwing out of delivery)
+    const blockedMediaDir = join(makeTempDir(), "not-a-dir");
+    writeFileSync(blockedMediaDir, "occupied");
+    const warnLogs: string[] = [];
+    const fsFailDownloaded = await downloadInboundMediaItems(
+      {
+        triggerId: "tr_fs",
+        cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+        mediaDir: blockedMediaDir,
+        logger: { info: () => {}, warn: (msg) => { warnLogs.push(msg); }, error: () => {} },
+        fetchImpl: vi.fn(async () => new Response(new Uint8Array([9, 8, 7]), { status: 200 })) as unknown as typeof fetch,
+      },
+      [{ type: 4, file_item: { file_name: "a.txt", media: { encrypt_query_param: "p0" } } }],
+    );
+    expect(fsFailDownloaded).toEqual([]);
+    expect(warnLogs).toContain("wechat inbound media download threw");
+  });
 });
