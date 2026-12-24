@@ -624,12 +624,16 @@ describe("queue-worker development HTTP entrypoint", () => {
     })
 
     await handler.queue({ queue: "alook-queue", messages: [okMsg, errMsg] } as never, analyticsEnv)
-    await handler.queue({ queue: "alook-queue-dlq", messages: [makeMessage(mobilePush)] } as never, analyticsEnv)
+    await handler.queue(
+      { queue: "alook-queue-dlq", messages: [makeMessage(mobilePush), makeMessage({ kind: "___123___" })] } as never,
+      analyticsEnv,
+    )
 
     expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[2], c[0].blobs[6], c[0].blobs[8], c[0].blobs[9]])).toEqual([
       ["queue.consume", "", "bot_wake", "ok", ""],
       ["queue.consume", "user-1", "mobile_push", "error", "retry"],
-      ["queue.dlq_exhausted", "", "mobile-push", "error", "dlq_exhausted"],
+      ["queue.dlq_exhausted", "", "mobile_push", "error", "dlq_exhausted"],
+      ["queue.dlq_exhausted", "", "unknown", "error", "dlq_exhausted"],
     ])
   })
 })

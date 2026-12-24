@@ -8,7 +8,7 @@ import {
   queueTaskIdentity,
   readBoundedJsonRequest,
 } from "@alook/shared"
-import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
+import { recordWorkerAnalyticsEvent, sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { fetchViaBindingOrDevFallback, withInternalTokenFetcher } from "@alook/shared/ws-do-client"
 import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
@@ -169,7 +169,7 @@ async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): P
       {
         kind: "operation",
         name: "queue.dlq_exhausted",
-        surface: fields.kind.replace(/[^a-z0-9_.-]/gi, "_").toLowerCase().slice(0, 48) || "unknown",
+        surface: sanitizeAnalyticsSlug(fields.kind.replace(/-/g, "_"), "unknown"),
         outcome: "error",
         errorCode: persisted ? "dlq_exhausted" : "dlq_persist_failed",
       },

@@ -703,4 +703,23 @@ describe("POST /api/webhooks/bot/:token", () => {
     expect(mockCheckRateLimit.mock.calls.some((call) => call[1] === "webhook:ingest")).toBe(false)
     expect(mockCreateBotWebhookDelivery).not.toHaveBeenCalled()
   })
+
+  it("emits webhook.ingest internal_error telemetry and rethrows when an unexpected error occurs", async () => {
+    const writeDataPoint = vi.fn()
+    mockGetBotWebhookByTokenHash.mockRejectedValueOnce(new Error("d1_unavailable"))
+    await expect(
+      ingestBotWebhook(
+        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hello: "world" }),
+        }),
+        { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset },
+        validToken,
+      ),
+    ).rejects.toThrow("d1_unavailable")
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: ["operation", "webhook.ingest", "", "api", "server", expect.any(String), "unknown", "", "error", "internal_error", ""],
+    }))
+  })
 })

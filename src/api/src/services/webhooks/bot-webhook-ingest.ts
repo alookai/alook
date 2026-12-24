@@ -441,17 +441,30 @@ export async function ingestBotWebhook(
 ): Promise<Response> {
   const startedAt = Date.now()
   const telemetry: WebhookIngestTelemetryContext = { ownerUserId: "", provider: "unknown" }
-  const res = await ingestBotWebhookInner(req, env, rawToken, executionContext, telemetry)
-  recordAnalyticsEvent(env, {
-    kind: "operation",
-    name: "webhook.ingest",
-    ...(telemetry.ownerUserId ? { actorId: telemetry.ownerUserId } : {}),
-    surface: telemetry.provider,
-    outcome: res.status >= 400 ? "error" : "ok",
-    ...(res.status >= 400 ? { errorCode: `http_${res.status}` } : {}),
-    durationMs: Date.now() - startedAt,
-  })
-  return res
+  try {
+    const res = await ingestBotWebhookInner(req, env, rawToken, executionContext, telemetry)
+    recordAnalyticsEvent(env, {
+      kind: "operation",
+      name: "webhook.ingest",
+      ...(telemetry.ownerUserId ? { actorId: telemetry.ownerUserId } : {}),
+      surface: telemetry.provider,
+      outcome: res.status >= 400 ? "error" : "ok",
+      ...(res.status >= 400 ? { errorCode: `http_${res.status}` } : {}),
+      durationMs: Date.now() - startedAt,
+    })
+    return res
+  } catch (error) {
+    recordAnalyticsEvent(env, {
+      kind: "operation",
+      name: "webhook.ingest",
+      ...(telemetry.ownerUserId ? { actorId: telemetry.ownerUserId } : {}),
+      surface: telemetry.provider,
+      outcome: "error",
+      errorCode: "internal_error",
+      durationMs: Date.now() - startedAt,
+    })
+    throw error
+  }
 }
 
 async function ingestBotWebhookInner(

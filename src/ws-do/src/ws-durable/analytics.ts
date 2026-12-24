@@ -1,5 +1,6 @@
 import {
   ANALYTICS_MAX_BATCH_EVENTS,
+  ANALYTICS_PUBLIC_MAX_VALUE,
   isPrivacyOptOutExempt,
   parseAnalyticsEvent,
   recordWorkerAnalyticsEvent,
@@ -58,10 +59,20 @@ export function flushDaemonAnalyticsEvents(
     const item = rawEvents[i]
     if (!item || typeof item !== "object" || Array.isArray(item)) continue
     const normalized = parseAnalyticsEvent(
-      { ...(item as Record<string, unknown>), actorId: defaults.actorId, clientType: "daemon" },
+      {
+        ...(item as Record<string, unknown>),
+        actorId: defaults.actorId,
+        clientType: "daemon",
+        platform: defaults.platform,
+      },
       defaults,
     )
-    if (!normalized || !isPrivacyOptOutExempt(normalized.kind)) continue
+    if (
+      !normalized
+      || !isPrivacyOptOutExempt(normalized.kind)
+      || !Number.isInteger(normalized.value)
+      || normalized.value > ANALYTICS_PUBLIC_MAX_VALUE
+    ) continue
     if (writeNormalizedAnalyticsEvent(dataset, normalized)) written += 1
   }
   return written

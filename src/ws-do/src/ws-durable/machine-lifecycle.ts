@@ -364,13 +364,15 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
         {
           kind: "lifecycle",
           name: "ws.machine_disconnect",
+          surface: "ws_machine",
+          outcome: "timeout",
+          errorCode: "heartbeat_expired",
+        },
+        {
           actorId: state.userId,
           clientType: "daemon",
           platform: state.platform ?? "server",
           ...(state.daemonVersion ? { appVersion: state.daemonVersion } : {}),
-          surface: "ws_machine",
-          outcome: "timeout",
-          errorCode: "heartbeat_expired",
         },
       )
       try { ws.close(1011, "Heartbeat lease expired") } catch { }

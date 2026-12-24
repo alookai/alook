@@ -15,6 +15,7 @@ import {
   normalizeAnalyticsPlatform,
   parseAnalyticsEvent,
   recordWorkerAnalyticsEvent,
+  sanitizeAnalyticsSlug,
   toAnalyticsEngineDataPoint,
   writeNormalizedAnalyticsEvent,
 } from "./events"
@@ -206,5 +207,19 @@ describe("unified analytics contract", () => {
       })),
     })
     expect(tooMany.success).toBe(false)
+  })
+
+  it("sanitizes untrusted analytics slugs with fallback on invalid/numeric/IPv4 inputs", () => {
+    expect(sanitizeAnalyticsSlug("Runtime_Error")).toBe("runtime_error")
+    expect(sanitizeAnalyticsSlug("BAD CODE!!")).toBe("bad_code")
+    expect(sanitizeAnalyticsSlug("___hello---")).toBe("hello")
+    expect(sanitizeAnalyticsSlug("bot_runtime.v2")).toBe("bot_runtime.v2")
+    expect(sanitizeAnalyticsSlug("a".repeat(80))).toBe("a".repeat(48))
+    expect(sanitizeAnalyticsSlug("404", "http_404")).toBe("http_404")
+    expect(sanitizeAnalyticsSlug("192.168.1.1", "unknown")).toBe("unknown")
+    expect(sanitizeAnalyticsSlug("___", "fallback")).toBe("fallback")
+    expect(sanitizeAnalyticsSlug("", "fallback")).toBe("fallback")
+    expect(sanitizeAnalyticsSlug(null, "fallback")).toBe("fallback")
+    expect(sanitizeAnalyticsSlug(undefined)).toBe("")
   })
 })

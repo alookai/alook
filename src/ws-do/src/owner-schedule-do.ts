@@ -241,8 +241,8 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
           actorId: ownerUserId,
           surface: "schedule",
           target: outcome,
-          outcome: outcome === "dispatched" ? "ok" : "error",
-          ...(outcome !== "dispatched" ? { errorCode: outcome } : {}),
+          outcome: outcome === "dispatched" ? "ok" : outcome === "skipped" ? "cancelled" : "error",
+          ...(outcome !== "dispatched" && outcome !== "skipped" ? { errorCode: outcome } : {}),
           durationMs: Math.max(0, nowMs - item.run.scheduledAtMs),
         })
       }

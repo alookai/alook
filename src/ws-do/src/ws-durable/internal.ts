@@ -107,7 +107,7 @@ export interface WsDurableContext {
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly workState?: WorkMachineState
-  readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout>; startedAt?: number }>
+  readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>
   readonly machineIdentityCache?: MachineIdentityCache
   readonly userAuthAlarm?: UserAuthAlarmState
 }

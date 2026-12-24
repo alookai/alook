@@ -303,4 +303,23 @@ describe("server GA4 purchase delivery", () => {
       doubles: [0, 20],
     }))
   })
+
+  it("clamps high-denomination zero-decimal checkout.complete values to ANALYTICS_MAX_VALUE", async () => {
+    const writeDataPoint = vi.fn()
+    mocked.getAnalyticsConsent.mockResolvedValue({ decision: "denied", revision: 2 })
+    currentInvoice = invoice({ currency: "krw", amount_paid: 2_500_000 })
+    lines = [line("price_studio", 2_500_000)]
+    await deliverInvoicePurchase(
+      db,
+      stripe,
+      { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset },
+      currentInvoice,
+      "owner",
+    )
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      indexes: ["operation:checkout.complete:api"],
+      blobs: ["operation", "checkout.complete", "owner", "api", "server", expect.any(String), "billing", "studio", "ok", "", ""],
+      doubles: [0, 1_000_000],
+    }))
+  })
 })

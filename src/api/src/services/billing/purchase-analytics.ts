@@ -1,5 +1,5 @@
 import { queries, type Database } from "@alook/shared/db"
-import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
+import { ANALYTICS_MAX_VALUE, stripeAmountToMajorUnit } from "@alook/shared/analytics"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
 import { recordAnalyticsEvent } from "../analytics"
@@ -190,7 +190,7 @@ export async function deliverInvoicePurchase(
     surface: "billing",
     target: target.planId,
     outcome: "ok",
-    value: Math.round(value),
+    value: Math.min(Math.round(value), ANALYTICS_MAX_VALUE),
   })
   let consent: Awaited<ReturnType<typeof queries.billing.getAnalyticsConsent>>
   try {

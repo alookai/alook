@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { ANALYTICS_MAX_BATCH_EVENTS } from "@alook/shared/analytics"
+import { ANALYTICS_MAX_BATCH_EVENTS, ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cleanupHarness,
@@ -19,11 +19,11 @@ import {
 import {
   flushDaemonAnalyticsEvents,
   readMachineSocketAnalyticsDefaults,
+  recordWorkTurnAnalytics,
   recordWsDoAnalyticsEvent,
 } from "./analytics"
 import { handleMachineControlFetch, handleMachineTunnelUplinkFrame } from "./machine-control"
 import type { WsDurableContext } from "./internal"
-import { handleWorkUplinkFrame } from "./machine-work"
 
 const PUB_A = "A".repeat(43)
 const TUNNEL_ENV = { epk: PUB_A, iv: "a".repeat(16), tag: "b".repeat(22), ct: "Y2lwaGVydGV4dA" }
@@ -69,8 +69,10 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       [
         null,
         [],
-        { kind: "operation", name: "bot.ttft", actorId: "spoofed", clientType: "web", outcome: "ok", durationMs: 320 },
+        { kind: "operation", name: "bot.ttft", actorId: "spoofed", clientType: "web", platform: "web", outcome: "ok", durationMs: 320 },
         { kind: "lifecycle", name: "daemon.ws_reconnect", outcome: "ok", value: 2 },
+        { kind: "operation", name: "bot.ttft", outcome: "ok", value: 1.5 },
+        { kind: "operation", name: "bot.ttft", outcome: "ok", value: ANALYTICS_PUBLIC_MAX_VALUE + 1 },
         { kind: "feature", name: "feature.use", target: "ignored" },
         { kind: "activity", name: "session.active" },
         { kind: "operation", name: "invalid name!" },
@@ -120,6 +122,8 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     await sendWsJson(durable, ws, { type: "machine_update_status", phase: "failed", code: "npm_not_found" })
     await sendWsJson(durable, ws, { type: "agent_wake_ack", agentId: "bot_1", launchId: "l1", status: "ok" })
     await sendWsJson(durable, ws, { type: "agent_wake_ack", agentId: "bot_1", launchId: "l2", status: "error", error: { code: "bot_runtime_missing", message: "missing" } })
+    await sendWsJson(durable, ws, { type: "agent_wake_ack", agentId: "bot_1", launchId: "l3", status: "error", error: { code: "BAD CODE!", message: "dirty" } })
+    await sendWsJson(durable, ws, { type: "agent_wake_ack", agentId: "bot_1", launchId: "l4", status: "error", error: { code: "12345", message: "numeric" } })
 
     mockGetBotBindingWithOwner.mockResolvedValueOnce(null)
     await sendWsJson(durable, ws, { type: "session.error", agentId: "bot_1", code: "runtime_not_available", payload: { requested: "claude", available: [] } })
@@ -131,6 +135,8 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       ["operation", "daemon.self_update", "owner_1", "daemon", "macos", "0.1.114", "self_update", "failed", "error", "npm_not_found", ""],
       ["operation", "bot.wake_ack", "owner_1", "daemon", "macos", "0.1.114", "bot_wake", "", "ok", "", ""],
       ["operation", "bot.wake_ack", "owner_1", "daemon", "macos", "0.1.114", "bot_wake", "", "error", "bot_runtime_missing", ""],
+      ["operation", "bot.wake_ack", "owner_1", "daemon", "macos", "0.1.114", "bot_wake", "", "error", "bad_code", ""],
+      ["operation", "bot.wake_ack", "owner_1", "daemon", "macos", "0.1.114", "bot_wake", "", "error", "wake_error", ""],
       ["operation", "bot.session_error", "owner_1", "daemon", "macos", "0.1.114", "bot_session", "", "error", "runtime_not_available", ""],
     ])
     expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
@@ -139,12 +145,13 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     const att = ws.deserializeAttachment() as Record<string, unknown>
     ws.serializeAttachment({
       ...att,
+      daemonVersion: "0.1.114-dev+invalid space very long version string",
       controlHeartbeat: true,
       lastHeartbeatAckAt: Date.now() - 300_000,
     })
     await durable.alarm()
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: ["lifecycle", "ws.machine_disconnect", "owner_1", "daemon", "macos", "0.1.114", "ws_machine", "", "timeout", "heartbeat_expired", ""],
+      blobs: ["lifecycle", "ws.machine_disconnect", "owner_1", "daemon", "macos", "", "ws_machine", "", "timeout", "heartbeat_expired", ""],
     }))
   })
 
@@ -166,64 +173,106 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     ])
   })
 
-  it("records machine.tunnel outcomes across offline, ok, and invalid-upstream frames", async () => {
+  it("records machine.tunnel outcomes across offline, ok, invalid-upstream, and dirty error codes", async () => {
     const writeDataPoint = vi.fn()
     const pendingTunnels = new Map()
+    const sockets: WebSocket[] = []
     const ctx = {
       ctx: {
-        getWebSockets: () => [],
+        getWebSockets: () => sockets,
       },
       env: { ANALYTICS: { writeDataPoint } },
       pendingTunnels,
     } as unknown as WsDurableContext
-
-    const req = new Request("http://internal/tunnel", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "machine:tunnel_req",
-        requestId: "req_1",
-        kind: "rpc",
-        agentId: "bot_1",
-        sourceMachineId: "cm_src",
-        sourcePubKey: PUB_A,
-        envelope: TUNNEL_ENV,
-      }),
-    })
-    const offlineRes = await handleMachineControlFetch(ctx, req, new URL(req.url), {
+    const hooks = {
       recordPendingRestarts: async () => {},
       clearRuntimeErrorOverlay: async () => {},
       fanOutMachineUpdated: async () => {},
-    })
+    }
+    const makeTunnelReq = (requestId: string) =>
+      new Request("http://internal/tunnel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "machine:tunnel_req",
+          requestId,
+          kind: "rpc",
+          agentId: "bot_1",
+          sourceMachineId: "cm_src",
+          sourcePubKey: PUB_A,
+          envelope: TUNNEL_ENV,
+        }),
+      })
+
+    const offlineReq = makeTunnelReq("req_offline")
+    const offlineRes = await handleMachineControlFetch(ctx, offlineReq, new URL(offlineReq.url), hooks)
     expect(offlineRes?.status).toBe(503)
 
-    const resolveOk = vi.fn()
-    pendingTunnels.set("req_ok", { resolve: resolveOk, timer: setTimeout(() => {}, 10_000), startedAt: Date.now() - 12 })
-    await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "req_ok", status: 200, envelope: TUNNEL_ENV })
+    const liveWs = createMachineSocket({
+      type: "community-machine",
+      machineId: "cm_1",
+      userId: "u_1",
+      authenticated: true,
+      remoteComputer: true,
+    })
+    sockets.push(liveWs)
 
-    const resolveBad = vi.fn()
-    pendingTunnels.set("req_bad", { resolve: resolveBad, timer: setTimeout(() => {}, 10_000), startedAt: Date.now() - 8 })
+    const okReq = makeTunnelReq("req_ok")
+    const okPromise = handleMachineControlFetch(ctx, okReq, new URL(okReq.url), hooks)
+    await vi.waitFor(() => expect(pendingTunnels.has("req_ok")).toBe(true))
+    await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "req_ok", status: 200, envelope: TUNNEL_ENV })
+    expect((await okPromise)?.status).toBe(200)
+
+    const badReq = makeTunnelReq("req_bad")
+    const badPromise = handleMachineControlFetch(ctx, badReq, new URL(badReq.url), hooks)
+    await vi.waitFor(() => expect(pendingTunnels.has("req_bad")).toBe(true))
     await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "req_bad", status: "not-a-number" })
+    expect((await badPromise)?.status).toBe(502)
+
+    const dirtyReq = makeTunnelReq("req_dirty")
+    const dirtyPromise = handleMachineControlFetch(ctx, dirtyReq, new URL(dirtyReq.url), hooks)
+    await vi.waitFor(() => expect(pendingTunnels.has("req_dirty")).toBe(true))
+    await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "req_dirty", status: 500, error: "boom", code: "12345" })
+    expect((await dirtyPromise)?.status).toBe(500)
 
     expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[8], c[0].blobs[9]])).toEqual([
       ["machine.tunnel", "error", "machine_offline"],
       ["machine.tunnel", "ok", ""],
       ["machine.tunnel", "error", "invalid_upstream_response"],
+      ["machine.tunnel", "error", "http_500"],
     ])
   })
 
-  it("handles work:turn_done cleanly without throwing when DB mock is minimal", async () => {
+  it("records work.turn analytics across completed, interrupted, failed, and local_bridge surfaces", () => {
     const writeDataPoint = vi.fn()
-    const ctx = {
-      ctx: { getWebSockets: () => [] },
-      env: { DB: {}, ANALYTICS: { writeDataPoint } },
-      log: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() },
-    } as unknown as WsDurableContext
-    const res = await handleWorkUplinkFrame(
-      ctx,
-      { type: "work:turn_done", channelId: "ch_1", turnId: "t_1", status: "completed", blocks: [], finalText: "ok" },
-      { userId: "u_1", machineId: "cm_1", credentialHash: "h" },
-    ).catch(() => false)
-    expect(typeof res).toBe("boolean")
+    const env = { ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const ws = createMachineSocket({
+      type: "community-machine",
+      machineId: "cm_1",
+      userId: "u_1",
+      authenticated: true,
+      platform: "macos",
+      daemonVersion: "0.1.114",
+    })
+    const identity = { userId: "u_1", machineId: "cm_1", credentialHash: "h" }
+
+    expect(recordWorkTurnAnalytics(env, ws, identity, { status: "completed", durationMs: 120 })).toBe(true)
+    expect(recordWorkTurnAnalytics(env, ws, identity, { status: "interrupted", localOrigin: { kind: "cli" }, durationMs: 45 })).toBe(true)
+    expect(recordWorkTurnAnalytics(env, ws, identity, { status: "failed" })).toBe(true)
+
+    expect(writeDataPoint.mock.calls.map((c) => ({ blobs: c[0].blobs, doubles: c[0].doubles }))).toEqual([
+      {
+        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "cloud_ws", "completed", "ok", "", ""],
+        doubles: [120, 1],
+      },
+      {
+        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "local_bridge", "interrupted", "cancelled", "", ""],
+        doubles: [45, 1],
+      },
+      {
+        blobs: ["operation", "work.turn", "u_1", "daemon", "macos", "0.1.114", "cloud_ws", "failed", "error", "", ""],
+        doubles: [0, 1],
+      },
+    ])
   })
 })

@@ -1363,7 +1363,7 @@ describe("static HTML page host", () => {
   });
 
   it("records WAE datapoints with exact 11-blob/2-double parity across import, public share, content, and 5xx paths", async () => {
-    const { recordPageHostAnalytics } = await import("./static-host.mjs");
+    const { recordPageHostAnalytics } = await import("./analytics.mjs");
     const writeDataPoint = vi.fn();
     expect(recordPageHostAnalytics(undefined, { name: "page_host.import" })).toBe(false);
     expect(recordPageHostAnalytics({ ANALYTICS: { writeDataPoint: () => { throw new Error("boom"); } } }, { name: "page_host.import" })).toBe(false);

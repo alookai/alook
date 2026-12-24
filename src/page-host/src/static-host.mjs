@@ -10,8 +10,6 @@ import { ALOOK_PAGE_SDK_JS } from "./page-sdk.mjs";
 import { finishPageHostAnalytics, recordPageHostAnalytics } from "./analytics.mjs";
 import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
-export { recordPageHostAnalytics };
-
 const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
 const PUBLIC_SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const TOKEN_HASH_RE = /^[a-f0-9]{24}$/;

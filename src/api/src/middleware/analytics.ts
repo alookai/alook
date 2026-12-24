@@ -4,9 +4,45 @@ import type { AppEnv } from "../types"
 
 const SKIPPED_PREFIXES = ["/api/analytics/events", "/api/client-errors", "/api/health"] as const
 
-function toSlugSegment(segment: string): string {
-  const clean = segment.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
-  return clean.slice(0, 24) || "root"
+const COMMUNITY_ROUTE_GROUPS: Readonly<Record<string, string>> = {
+  channels: "community_channels",
+  messages: "community_messages",
+  users: "community_users",
+  servers: "community_servers",
+  friends: "community_friends",
+  bots: "community_bots",
+  daemon: "community_daemon",
+  machines: "community_machines",
+  runtimes: "community_runtimes",
+  automation: "community_automation",
+  invites: "community_invites",
+  notifications: "community_notifications",
+  schedule: "community_schedule",
+  "channel-ref": "community_channel_ref",
+  "share-image": "community_share_image",
+  analytics: "community_analytics",
+  diagnostics: "community_diagnostics",
+  platform: "community_platform",
+  pages: "community_pages",
+  memes: "community_memes",
+  billing: "community_billing",
+}
+
+const API_ROUTE_GROUPS: Readonly<Record<string, string>> = {
+  analytics: "api_analytics",
+  auth: "api_auth",
+  ws: "api_ws",
+  public: "api_public",
+  stripe: "api_stripe",
+  webhooks: "api_webhooks",
+  daemon: "api_daemon",
+  desktop: "api_desktop",
+  releases: "api_releases",
+  newsletter: "api_newsletter",
+  pricing: "api_pricing",
+  privacy: "api_privacy",
+  internal: "api_internal",
+  work: "api_work",
 }
 
 export function normalizeApiRouteGroup(pathname: string): string | null {
@@ -29,11 +65,11 @@ export function normalizeApiRouteGroup(pathname: string): string | null {
       if (parts[2] === "attention") return "community_attention"
       if (parts[2] === "read-state") return "community_read_state"
     }
-    return `community_${toSlugSegment(group)}`
+    return Object.hasOwn(COMMUNITY_ROUTE_GROUPS, group) ? COMMUNITY_ROUTE_GROUPS[group]! : "community_unknown"
   }
   if (pathname.startsWith("/api/")) {
     const group = pathname.slice("/api/".length).split("/").filter(Boolean)[0] ?? ""
-    return `api_${toSlugSegment(group)}`
+    return Object.hasOwn(API_ROUTE_GROUPS, group) ? API_ROUTE_GROUPS[group]! : "api_unknown"
   }
   return "other"
 }

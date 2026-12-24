@@ -139,6 +139,17 @@ export function isValidAnalyticsSlug(value: string): boolean {
   return SLUG_RE.test(value) && !PURE_NUMERIC_RE.test(value) && !IPV4_LIKE_RE.test(value)
 }
 
+export function sanitizeAnalyticsSlug(raw: string | null | undefined, fallback = ""): string {
+  if (typeof raw !== "string") return fallback
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "_")
+    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+    .slice(0, 48)
+  return cleaned && isValidAnalyticsSlug(cleaned) ? cleaned : fallback
+}
+
 function parseOptionalSlug(value: unknown): string | null {
   if (value === undefined || value === "") return ""
   return typeof value === "string" && isValidAnalyticsSlug(value) ? value : null
@@ -257,13 +268,9 @@ export function recordWorkerAnalyticsEvent(
   event: AnalyticsEventInput | NormalizedAnalyticsEvent,
   defaults?: AnalyticsEventDefaults,
 ): boolean {
-  try {
-    const normalized = parseAnalyticsEvent(event, defaults)
-    if (!normalized) return false
-    return writeNormalizedAnalyticsEvent(dataset, normalized)
-  } catch {
-    return false
-  }
+  const normalized = parseAnalyticsEvent(event, defaults)
+  if (!normalized) return false
+  return writeNormalizedAnalyticsEvent(dataset, normalized)
 }
 
 const stripeZeroDecimalChargeCurrencies = new Set([

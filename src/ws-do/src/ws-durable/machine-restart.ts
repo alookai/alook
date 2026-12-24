@@ -1,4 +1,5 @@
 import { AgentSessionMessageSchema, SessionErrorFrameSchema, WS_EVENTS } from "@alook/shared"
+import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
@@ -54,7 +55,7 @@ export async function handleAgentCommandAck(
         name: "bot.wake_ack",
         surface: "bot_wake",
         outcome: ack.status,
-        ...(ack.status === "error" ? { errorCode: ack.error?.code || "wake_error" } : {}),
+        ...(ack.status === "error" ? { errorCode: sanitizeAnalyticsSlug(ack.error?.code, "wake_error") } : {}),
       },
       readMachineSocketAnalyticsDefaults(ws, identity),
     )
