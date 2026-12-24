@@ -8,7 +8,6 @@ import { batchReadSelfProfile } from "../../src/db/queries/community/batch-reads
 import { recordFirstHumanMessage, recordSignupBaseline } from "../../src/db/queries/product-analytics";
 import { updateProfile } from "../../src/db/queries/community/user-profile";
 import { user } from "../../src/db/schema";
-import { communityMachine } from "../../src/db/community-machine-schema";
 import {
   communityAttachment,
   communityChannel,
@@ -46,12 +45,6 @@ import {
 } from "../../src/db/queries/community/notification-setting";
 import { listActivePushDevicesForUsers } from "../../src/db/queries/community/push-device";
 import { listParticipatingForumThreads } from "../../src/db/queries/community/thread";
-import {
-  createWorkThread,
-  failWorkTurn,
-  reconcileMachineWorkThreads,
-  startWorkTurn,
-} from "../../src/db/queries/community/work-thread";
 import {
   seedCategories,
   seedChannelMembers,
@@ -371,43 +364,6 @@ describe("Wave 2 batched queries & deterministic SQL-wave parity", () => {
 
     const rows = await listOwnedAttachmentsByIds(db, ["att-2", "att-other", "att-missing", "att-1"], "u-1");
     expect(rows.map((r) => r.id)).toEqual(["att-2", "att-1"]);
-  });
-
-  it("A7: reconcileMachineWorkThreads & failWorkTurn batch multiple threads into constant waves", async () => {
-    await seedUsers(db, [{ id: "owner-1" }]);
-    await db.insert(communityMachine).values({
-      id: "m-1",
-      userId: "owner-1",
-      name: "MacBook",
-      createdAt: "2026-01-01T00:00:00Z",
-      updatedAt: "2026-01-01T00:00:00Z",
-    });
-    const threads = [];
-    for (let i = 0; i < 4; i++) {
-      const wt = await createWorkThread(db, "owner-1", { machineId: "m-1", runtime: "claude", title: `Thread ${i}` });
-      await startWorkTurn(db, { channelId: wt.channelId, ownerUserId: "owner-1", turnId: `turn-${i}` });
-      threads.push(wt);
-    }
-
-    const batchSpy = attachBatchSpy(db);
-    const reconciled = await reconcileMachineWorkThreads(db, {
-      machineId: "m-1",
-      activeTurns: [{ channelId: threads[0]!.channelId, turnId: "turn-0" }],
-      reason: "daemon restarted",
-    });
-    expect(reconciled.reconciledFailed).toHaveLength(3);
-    expect(reconciled.reconciledFailed.every((t) => t.status === "failed")).toBe(true);
-    expect(batchSpy).toHaveBeenCalledTimes(1);
-
-    batchSpy.mockClear();
-    const failed = await failWorkTurn(db, {
-      channelId: threads[0]!.channelId,
-      ownerUserId: "owner-1",
-      turnId: "turn-0",
-      reason: "driver crashed",
-    });
-    expect(failed?.status).toBe("failed");
-    expect(batchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("A7: notification-setting mutations execute atomically in 1 db.batch RPC each", async () => {

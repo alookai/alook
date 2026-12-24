@@ -26,9 +26,6 @@ const q = vi.hoisted(() => ({
     findActiveAgentRunnerKeyByBearer: vi.fn(),
     findActiveCredentialByBearer: vi.fn(),
   },
-  communityWorkThread: {
-    getWorkThreadByChannelId: vi.fn(),
-  },
   user: {
     getUserInternal: vi.fn(),
   },
@@ -101,11 +98,6 @@ describe("Hono community auth middleware", () => {
     })
     q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
       userId: "owner_1",
-      machineId: "machine_1",
-    })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({
-      channelId: "wt_1",
-      ownerUserId: "owner_1",
       machineId: "machine_1",
     })
     q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
@@ -475,7 +467,6 @@ describe("Hono community auth middleware", () => {
       expect(res.status).toBe(403)
     }
     expect(q.communityMachine.findActiveCredentialByBearer).not.toHaveBeenCalled()
-    expect(q.communityWorkThread.getWorkThreadByChannelId).not.toHaveBeenCalled()
   })
 
   it("enforces requireCookieHumanAuth CSRF, no Authorization, live session, and invalid cookie clear", async () => {

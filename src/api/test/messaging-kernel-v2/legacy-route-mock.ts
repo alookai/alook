@@ -331,30 +331,6 @@ export async function mockMessagingKernelFromLegacyQueries(
       } else {
         const ref = input.ref
         if (ref.startsWith("/.work/")) {
-          const wtId = ref.slice("/.work/".length)
-          const wt = q.communityWorkThread?.getWorkThreadByChannelId
-            ? await q.communityWorkThread.getWorkThreadByChannelId(db, wtId)
-            : null
-          if (wt && (wt.ownerUserId === input.accountId || (await q.communityChannel?.isChannelMember?.(db, wtId, input.accountId, "access")))) {
-            const head = toHead({ id: wtId, type: "work_thread", creatorId: wt.ownerUserId }, true)
-            return {
-              ok: true,
-              resolved: {
-                channel: head,
-                caps: actual.getChannelCaps("work_thread", true),
-                canRead: true,
-                canWrite: true,
-                canManage: wt.ownerUserId === input.accountId,
-                isBot: false,
-                isHiddenBot: false,
-                isUnattendedPrivateBot: false,
-                dmOtherUserId: null,
-                dmBlocked: false,
-                dmAreFriends: false,
-                canonicalRef: ref as any,
-              },
-            }
-          }
           return { ok: false, status: 404, code: "not_found", error: "work thread not found" }
         }
         const m = /^\/([^/#]+)#(\d{4})\/([^/#]+)$/.exec(ref)

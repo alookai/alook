@@ -269,15 +269,9 @@ export async function submitServerSetupRequest(
   ownerId: string,
   requesterId: string,
   input: ServerSetupSubmit,
-  options?: { targetChannelId?: string },
 ) {
   const existing = await getServerSetupRequest(db, input.requestId, { requesterId })
-  if (existing) {
-    if (options?.targetChannelId && existing.channelId !== options.targetChannelId) {
-      throw new ServerSetupError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
-    }
-    return { row: existing, isNew: false }
-  }
+  if (existing) return { row: existing, isNew: false }
 
   const { requester, owner } = await assertRequesterAndOwner(db, ownerId, requesterId)
 
@@ -292,16 +286,7 @@ export async function submitServerSetupRequest(
   const { resolved } = await resolveOwnedBots(db, ownerId, [...allHandles])
   const spec = buildNormalizedSpec(input, owner, requester, resolved)
 
-  let targetChannelId: string
-  if (options?.targetChannelId) {
-    const ch = await db.select({ id: communityChannel.id }).from(communityChannel).where(
-      and(eq(communityChannel.id, options.targetChannelId), eq(communityChannel.type, "work_thread"), eq(communityChannel.creatorId, ownerId)),
-    ).limit(1)
-    if (!ch[0]) throw new ServerSetupError("CHANNEL_NOT_FOUND", "Work thread not found", 404)
-    targetChannelId = ch[0].id
-  } else {
-    targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
-  }
+  const targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = {
     id: input.requestId,
@@ -331,12 +316,7 @@ export async function submitServerSetupRequest(
     })
   } catch (error) {
     const winner = await getServerSetupRequest(db, input.requestId, { requesterId })
-    if (winner) {
-      if (options?.targetChannelId && winner.channelId !== options.targetChannelId) {
-        throw new ServerSetupError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
-      }
-      return { row: winner, isNew: false }
-    }
+    if (winner) return { row: winner, isNew: false }
     throw error
   }
 

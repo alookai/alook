@@ -217,7 +217,6 @@ export async function listOwnedAttachmentsByIds(
   uploaderId: string,
   options?: Pick<OwnedAttachmentOptions, "uploadScope"> & {
     excludeUploadScope?: AttachmentUploadScope
-    disallowOtherChannelId?: string
   },
 ) {
   const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
@@ -233,22 +232,6 @@ export async function listOwnedAttachmentsByIds(
       eq(communityAttachment.uploaderId, uploaderId),
       ...(options?.uploadScope ? [eq(communityAttachment.uploadScope, options.uploadScope)] : []),
       ...(options?.excludeUploadScope ? [ne(communityAttachment.uploadScope, options.excludeUploadScope)] : []),
-      ...(options?.disallowOtherChannelId
-        ? [
-            notExists(
-              db
-                .select({ id: communityMessageAttachment.messageId })
-                .from(communityMessageAttachment)
-                .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
-                .where(
-                  and(
-                    eq(communityMessageAttachment.attachmentId, communityAttachment.id),
-                    ne(communityMessage.channelId, options.disallowOtherChannelId),
-                  ),
-                ),
-            ),
-          ]
-        : []),
       exists(active),
     ));
   const byId = new Map(rows.map((row) => [row.id, row]));
