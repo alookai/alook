@@ -97,6 +97,35 @@ function extractPlanIndexConstraints(plan, schema, tableName) {
   return results
 }
 
+function scanSqlVerbatim(sql, i) {
+  const ch = sql[i]
+  if (ch === "'" || ch === '"' || ch === '`') {
+    let j = i + 1
+    while (j < sql.length) {
+      if (sql[j] === ch) {
+        if (sql[j + 1] === ch) {
+          j += 2
+          continue
+        }
+        return { chunk: sql.slice(i, j + 1), nextIndex: j + 1 }
+      }
+      j += 1
+    }
+    return { chunk: sql.slice(i), nextIndex: sql.length }
+  }
+  if (ch === '-' && sql[i + 1] === '-') {
+    const nl = sql.indexOf('\n', i + 2)
+    const end = nl === -1 ? sql.length : nl + 1
+    return { chunk: sql.slice(i, end), nextIndex: end }
+  }
+  if (ch === '/' && sql[i + 1] === '*') {
+    const close = sql.indexOf('*/', i + 2)
+    const end = close === -1 ? sql.length : close + 2
+    return { chunk: sql.slice(i, end), nextIndex: end }
+  }
+  return null
+}
+
 function expandShortInLists(sql, params, minSize = 4) {
   let out = ''
   const expandedParams = []
@@ -104,26 +133,13 @@ function expandShortInLists(sql, params, minSize = 4) {
   let i = 0
   let expandedAny = false
   while (i < sql.length) {
-    const ch = sql[i]
-    if (ch === "'" || ch === '"') {
-      const quote = ch
-      out += ch
-      i++
-      while (i < sql.length) {
-        out += sql[i]
-        if (sql[i] === quote) {
-          if (sql[i + 1] === quote) {
-            out += sql[i + 1]
-            i += 2
-            continue
-          }
-          i++
-          break
-        }
-        i++
-      }
+    const verbatim = scanSqlVerbatim(sql, i)
+    if (verbatim) {
+      out += verbatim.chunk
+      i = verbatim.nextIndex
       continue
     }
+    const ch = sql[i]
     if (ch === '?') {
       out += '?'
       if (paramIdx < params.length) expandedParams.push(params[paramIdx])
@@ -208,87 +224,79 @@ export function inListNullPlannerTrapRisks(db, sql, params, schema, tenantOwned,
   return risks
 }
 
-function parseSingleLiteralPartialPredicate(indexSql) {
-  const match = /\bWHERE\s+(?:["`]?([a-zA-Z_][a-zA-Z_0-9]*)["`]?)\s*=\s*(-?\d+|'(?:''|[^'])*')\s*$/i.exec(indexSql ?? '')
-  if (!match) return null
-  const col = match[1]
-  const rawLiteral = match[2]
-  const value = rawLiteral.startsWith("'")
-    ? rawLiteral.slice(1, -1).replaceAll("''", "'")
-    : Number(rawLiteral)
-  return { col, rawLiteral, value }
+function parseLiteralPartialPredicates(indexSql) {
+  const whereMatch = /\bWHERE\s+([\s\S]+)$/i.exec(indexSql ?? '')
+  if (!whereMatch) return []
+  const clause = whereMatch[1].trim()
+  if (/\bOR\b/i.test(clause)) return []
+  const predicates = []
+  for (const rawTerm of clause.split(/\bAND\b/i)) {
+    let term = rawTerm.trim()
+    while (term.startsWith('(') && term.endsWith(')')) term = term.slice(1, -1).trim()
+    const match = /^(?:["`]?([a-zA-Z_][a-zA-Z_0-9]*)["`]?)\s*=\s*(-?\d+|'(?:''|[^'])*')$/i.exec(term)
+    if (!match) continue
+    const rawLiteral = match[2]
+    const value = rawLiteral.startsWith("'") ? rawLiteral.slice(1, -1).replaceAll("''", "'") : Number(rawLiteral)
+    predicates.push({ col: match[1], rawLiteral, value })
+  }
+  return predicates
 }
 
-function inlineBoundPartialColumnParams(sql, params, col, rawLiteral, value) {
-  const colRe = new RegExp(`(^|[\\s(,])(?:["\`]?[a-zA-Z_][a-zA-Z_0-9]*["\`]?\\.)?["\`]?${col}["\`]?\\s*=\\s*$`, 'i')
+function inlineBoundPartialColumnParams(sql, params, predicates) {
+  const byCol = predicates.map(pred => ({
+    ...pred,
+    colRe: new RegExp(`(^|[\\s(,])(?:["\`]?[a-zA-Z_][a-zA-Z_0-9]*["\`]?\\.)?["\`]?${pred.col}["\`]?\\s*=\\s*$`, 'i'),
+  }))
   let out = ''
   const nextParams = []
   let paramIdx = 0
   let replaced = 0
-  let inSingle = false
-  let inDouble = false
-  let inUpdateSet = false
+  const setScopeStack = [false]
   let lastWord = ''
 
-  for (let i = 0; i < sql.length; i += 1) {
+  for (let i = 0; i < sql.length; ) {
+    const verbatim = scanSqlVerbatim(sql, i)
+    if (verbatim) {
+      out += verbatim.chunk
+      lastWord = ''
+      i = verbatim.nextIndex
+      continue
+    }
     const ch = sql[i]
-    if (inSingle) {
-      out += ch
-      if (ch === "'" && sql[i + 1] === "'") {
-        out += sql[i + 1]
-        i += 1
-      } else if (ch === "'") {
-        inSingle = false
-      }
-      continue
-    }
-    if (inDouble) {
-      out += ch
-      if (ch === '"' && sql[i + 1] === '"') {
-        out += sql[i + 1]
-        i += 1
-      } else if (ch === '"') {
-        inDouble = false
-      }
-      continue
-    }
-    if (ch === "'") {
-      inSingle = true
-      lastWord = ''
-      out += ch
-      continue
-    }
-    if (ch === '"') {
-      inDouble = true
-      lastWord = ''
-      out += ch
-      continue
-    }
     if (/[a-zA-Z0-9_]/.test(ch)) {
       lastWord += ch
       out += ch
+      i += 1
       continue
     }
     if (lastWord) {
       const upper = lastWord.toUpperCase()
-      if (upper === 'SET') inUpdateSet = true
-      else if (upper === 'WHERE' || upper === 'RETURNING' || upper === 'FROM') inUpdateSet = false
+      const top = setScopeStack.length - 1
+      if (upper === 'SET') setScopeStack[top] = true
+      else if (upper === 'WHERE' || upper === 'RETURNING' || upper === 'FROM') setScopeStack[top] = false
       lastWord = ''
     }
+    if (ch === '(') setScopeStack.push(false)
+    else if (ch === ')' && setScopeStack.length > 1) setScopeStack.pop()
     if (ch === '?') {
       const boundVal = params[paramIdx]
-      const matchesVal = boundVal === value || (typeof value === 'number' && typeof boundVal === 'boolean' && Number(boundVal) === value)
-      if (!inUpdateSet && matchesVal && colRe.test(out)) {
-        out += rawLiteral
+      const inUpdateSet = setScopeStack[setScopeStack.length - 1]
+      const matched = !inUpdateSet
+        ? byCol.find(p => (boundVal === p.value || (typeof p.value === 'number' && typeof boundVal === 'boolean' && Number(boundVal) === p.value)) && p.colRe.test(out))
+        : null
+      if (matched) {
+        out += matched.rawLiteral
         replaced += 1
       } else {
         out += ch
         nextParams.push(boundVal)
       }
       paramIdx += 1
+      i += 1
       continue
     }
     out += ch
+    i += 1
   }
   return replaced > 0 ? { sql: out, params: nextParams } : null
 }
@@ -317,9 +325,9 @@ function missedPartialIndexByBoundParamRisks(db, sql, params, plan, schema) {
       item => item.type === 'index' && item.tbl_name === table && !usedIndexes.has(item.name) && /\bWHERE\b/i.test(item.sql ?? ''),
     )
     for (const candidate of candidates) {
-      const pred = parseSingleLiteralPartialPredicate(candidate.sql)
-      if (!pred) continue
-      const rewritten = inlineBoundPartialColumnParams(sql, params, pred.col, pred.rawLiteral, pred.value)
+      const preds = parseLiteralPartialPredicates(candidate.sql)
+      if (!preds.length) continue
+      const rewritten = inlineBoundPartialColumnParams(sql, params, preds)
       if (!rewritten) continue
       let rewrittenPlan
       try {
@@ -337,11 +345,12 @@ function missedPartialIndexByBoundParamRisks(db, sql, params, plan, schema) {
       const key = `${table}:${candidate.name}`
       if (seen.has(key)) continue
       seen.add(key)
+      const colsLabel = preds.map(p => `${p.col} = ?`).join(' AND ')
       risks.push({
         table,
         index: fallbackIndexes[0],
-        detail: `partial index ${candidate.name} on ${table} missed via bound ${pred.col} = ? (fell back to ${fallbackIndexes[0]})`,
-        reason: `bound parameter on ${pred.col} = ? prevents SQLite/D1 from matching partial index ${candidate.name}; inline the partial-index predicate as a SQL literal`,
+        detail: `partial index ${candidate.name} on ${table} missed via bound ${colsLabel} (fell back to ${fallbackIndexes[0]})`,
+        reason: `bound parameter on ${colsLabel} prevents SQLite/D1 from matching partial index ${candidate.name}; inline the partial-index predicate as a SQL literal`,
       })
     }
   }
@@ -382,8 +391,8 @@ export function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
   const risks = [...missedRisks]
   for (const [name, { source, cols }] of usedPartialIndexes) {
     if (opaqueIndexes.has(name)) continue
-    const pred = parseSingleLiteralPartialPredicate(source.sql)
-    const requiredCols = new Set([...cols, ...(pred ? [pred.col] : [])])
+    const preds = parseLiteralPartialPredicates(source.sql)
+    const requiredCols = new Set([...cols, ...preds.map(p => p.col)])
     const opaqueScansTable = opaquePlan.some(row => new RegExp(`\\bSCAN\\s+${source.tbl_name}\\b`).test(row.detail))
     const opaqueTableSearches = extractPlanIndexConstraints(opaquePlan, schema, source.tbl_name)
     const hasEquivalentFallback = !opaqueScansTable &&

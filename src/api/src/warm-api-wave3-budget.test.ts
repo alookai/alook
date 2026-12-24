@@ -1708,9 +1708,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         expect.objectContaining({ ref: "/studio#0042/general/#1", status: "ready", channelId: "ch-thread-1" }),
       )
       expect(threadRefSpy).not.toHaveBeenCalled()
-      expect(budgeted.counters.d1Rpcs).toBe(4)
-      expect(budgeted.counters.d1Batches).toBe(3)
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+      expect(budgeted.counters.d1Rpcs).toBe(5)
+      expect(budgeted.counters.d1Batches).toBe(2)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
 
       // 1a) POST /messages replying to a hidden bot collapses reply media + reply author profile into 1 post-write batch wave while preserving Hide My Bots
       const replyProfilesSpy = vi.spyOn(queries.communityUserProfile, "getResourceProfiles")

@@ -178,17 +178,13 @@ function addBaseMessageEnrichmentSlots(
     serverId?: string | null;
   },
 ) {
-  const attachmentIds = input.includeAttachments !== false
-    ? (input.includeReplyMedia ? dedupNonEmptyIds([...input.uniqueMessageIds, ...input.uniqueReplyIds]) : input.uniqueMessageIds)
-    : (input.includeReplyMedia ? input.uniqueReplyIds : []);
-  const reactionIds = input.includeReactions !== false
-    ? (input.includeReplyMedia ? dedupNonEmptyIds([...input.uniqueMessageIds, ...input.uniqueReplyIds]) : input.uniqueMessageIds)
-    : (input.includeReplyMedia ? input.uniqueReplyIds : []);
-  const attSlot = plan.addIf(
-    attachmentIds.length > 0,
-    () => buildMessageAttachmentsQuery(db, attachmentIds),
-    [],
-  );
+  const mediaIdsFor = (includeRoot: boolean | undefined) =>
+    includeRoot !== false
+      ? (input.includeReplyMedia ? dedupNonEmptyIds([...input.uniqueMessageIds, ...input.uniqueReplyIds]) : input.uniqueMessageIds)
+      : (input.includeReplyMedia ? input.uniqueReplyIds : []);
+  const attachmentIds = mediaIdsFor(input.includeAttachments);
+  const reactionIds = mediaIdsFor(input.includeReactions);
+  const attSlot = plan.addIf(attachmentIds.length > 0, () => buildMessageAttachmentsQuery(db, attachmentIds), []);
   const reactionSlots = reactionIds.length > 0
     ? addReactionSummarySlots(plan, db, reactionIds, input.viewerId)
     : { read: (): Record<string, SummarizedReaction[]> => ({}) };
@@ -358,12 +354,7 @@ export async function batchLoadMessageContext(
         combinedProfiles,
         input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
       );
-  return {
-    attachments: baseData.attachments,
-    reactionsByMessage: baseData.reactionsByMessage,
-    replyRows: baseData.replyRows,
-    initialProfiles,
-  };
+  return { ...baseData, initialProfiles };
 }
 
 /**

@@ -597,7 +597,6 @@ export async function readCommunityMessageWindow(
     includeRefs?: boolean
     readProfiles?: ApiResourceProfileReader
     prefetchedTailRows?: Awaited<ReturnType<typeof queries.communityMessage.listMessages>>
-    prefetchedSinceRows?: Awaited<ReturnType<typeof queries.communityMessage.listMessagesSince>>
     prefetchedAround?: Awaited<ReturnType<typeof queries.communityMessage.listMessagesAround>>
     prefetchedAnchor?: { id: string; createdAt: string } | null
     hasPrefetchedAnchor?: boolean
@@ -692,14 +691,12 @@ export async function readCommunityMessageWindow(
   }
 
   if (since) {
-    const rows =
-      input.prefetchedSinceRows
-      ?? (await queries.communityMessage.listMessagesSince(db, {
-        channelId,
-        since,
-        limit: pageSize,
-        tag,
-      }))
+    const rows = await queries.communityMessage.listMessagesSince(db, {
+      channelId,
+      since,
+      limit: pageSize,
+      tag,
+    })
     const { items, ...page } = buildSinceResponse(rows, pageSize)
     return finalizeWindow(items, page)
   }

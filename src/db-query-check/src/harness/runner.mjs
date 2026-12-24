@@ -217,16 +217,26 @@ export async function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
 
     const cacheHit = !forceFull && filters.length === 0 ? readValidCacheHit(cacheDir, fingerprint) : null
     if (cacheHit) {
+      const loopAwaitDb = runLoopAwaitDbCheck(true)
       const materialized = materializeCachedOutput(cacheHit, {
         head,
         command: [process.execPath, ...process.argv.slice(1)],
         workspaceDependencies,
         fingerprint,
       })
+      if (loopAwaitDb) {
+        materialized.report.loopAwaitDbRatchet = loopAwaitDb
+        materialized.report.summary.loopAwaitDbRatchetedSites = Object.keys(loopAwaitDb.ratchetedSites ?? {}).length
+        materialized.report.summary.loopAwaitDbViolations = loopAwaitDb.violations.length
+        if (loopAwaitDb.violations.length > 0) {
+          materialized.report.outcome = 'failed'
+          materialized.markdown = markdownReport(materialized.report)
+        }
+      }
       writeFileSync(join(output, 'report.json'), JSON.stringify(materialized.report, null, 2) + '\n')
       writeFileSync(join(output, 'report.md'), materialized.markdown)
       console.log(JSON.stringify({ outcome: materialized.report.outcome, cacheHit: true, inputHash: fingerprint.inputHash, ...materialized.report.summary, report: join(output, 'report.md') }))
-      return 0
+      return materialized.report.outcome === 'failed' ? 1 : 0
     }
 
     const inventoryFile = join(capture, 'inventory.data')

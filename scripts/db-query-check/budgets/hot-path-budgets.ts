@@ -730,8 +730,8 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
       if (sqlCount > 9) failures.push(`expected <= 9 SQLs for batched resync-wakes check, got ${sqlCount}`)
       assertConstantQueryScaling(
         "daemon.resync_wakes_prefilter",
-        { n: 2, sqlCount },
-        { n: 20, sqlCount: sqlCount20 },
+        { n: botIds.length, sqlCount },
+        { n: botIds20.length, sqlCount: sqlCount20 },
         failures,
       )
 

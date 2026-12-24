@@ -16,10 +16,6 @@ import { jsonTextSet } from "../json-set";
 import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import { appendMessage } from "../../../community/kernel/append";
-import {
-  buildChannelIdAuthQuery,
-  evaluateChannelIdAuthRow,
-} from "../../../community/kernel/authorize";
 import type { KernelAppendMessageCommand, KernelMessageRecord } from "../../../community/kernel/types";
 import {
   isMessageAttachmentConflict, isMessagePageConflict,
@@ -173,25 +169,6 @@ export function messageCursorCondition(
   )!;
 }
 
-export function buildListMessagesQuery(
-  db: Database,
-  opts: {
-    channelId: string;
-    cursor?: { createdAt: string; id: string };
-    limit?: number;
-    tag?: string;
-  },
-) {
-  const limit = opts.limit ?? DEFAULT_LIMIT;
-  const where = opts.cursor
-    ? and(eq(communityMessage.channelId, opts.channelId), messageCursorCondition(opts.cursor, "lt"))
-    : eq(communityMessage.channelId, opts.channelId);
-  return selectListedMessages(db, opts.tag)
-    .where(where)
-    .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
-    .limit(limit);
-}
-
 export async function listMessages(
   db: Database,
   opts: {
@@ -201,7 +178,14 @@ export async function listMessages(
     tag?: string;
   }
 ) {
-  const rows = await buildListMessagesQuery(db, opts);
+  const limit = opts.limit ?? DEFAULT_LIMIT;
+  const where = opts.cursor
+    ? and(eq(communityMessage.channelId, opts.channelId), messageCursorCondition(opts.cursor, "lt"))
+    : eq(communityMessage.channelId, opts.channelId);
+  const rows = await selectListedMessages(db, opts.tag)
+    .where(where)
+    .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
+    .limit(limit);
   return rows.map(parseEmbeds);
 }
 
@@ -243,22 +227,6 @@ export async function listMessagesAround(
   return { older, newer, hasMoreOlder, hasMoreNewer };
 }
 
-export function buildListMessagesSinceQuery(
-  db: Database,
-  opts: {
-    channelId: string;
-    since: { createdAt: string; id: string };
-    limit?: number;
-    tag?: string;
-  },
-) {
-  const limit = opts.limit ?? DEFAULT_LIMIT;
-  return selectListedMessages(db, opts.tag)
-    .where(and(eq(communityMessage.channelId, opts.channelId), messageCursorCondition(opts.since, "gt")))
-    .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
-    .limit(limit + 1);
-}
-
 export async function listMessagesSince(
   db: Database,
   opts: {
@@ -268,7 +236,11 @@ export async function listMessagesSince(
     tag?: string;
   }
 ): Promise<ListedMessageRow[]> {
-  const rows = await buildListMessagesSinceQuery(db, opts);
+  const limit = opts.limit ?? DEFAULT_LIMIT;
+  const rows = await selectListedMessages(db, opts.tag)
+    .where(and(eq(communityMessage.channelId, opts.channelId), messageCursorCondition(opts.since, "gt")))
+    .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
+    .limit(limit + 1);
   return rows.map(parseEmbeds);
 }
 
@@ -754,36 +726,4 @@ export function extractAuthorProfileRows(
       ? { ownerHideMyBots: row.ownerHideMyBots == null ? null : Boolean(row.ownerHideMyBots) }
       : {}),
   }));
-}
-
-export async function batchPrefetchChannelAuthAndMessages(
-  db: Database,
-  input: {
-    accountId: string;
-    channelId: string;
-    cursor?: { createdAt: string; id: string };
-    since?: { createdAt: string; id: string };
-    pageSize: number;
-    tag?: string;
-  },
-) {
-  const [authRows, rawRows] = await runBatch(db, [
-    buildChannelIdAuthQuery(db, input.accountId, false, eq(communityChannel.id, input.channelId)),
-    input.since
-      ? buildListMessagesSinceQuery(db, {
-          channelId: input.channelId,
-          since: input.since,
-          limit: input.pageSize,
-          tag: input.tag,
-        })
-      : buildListMessagesQuery(db, {
-          channelId: input.channelId,
-          cursor: input.cursor,
-          limit: input.pageSize + 1,
-          tag: input.tag,
-        }),
-  ]);
-  const kernelRes = evaluateChannelIdAuthRow(authRows[0], input.accountId, false);
-  const rows: ListedMessageRow[] | undefined = kernelRes.ok ? rawRows.map(parseEmbeds) : undefined;
-  return { kernelRes, rows };
 }

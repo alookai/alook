@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 import { walkMatchingFiles } from '../config.mjs'
-import { collectLoopAwaitDbFiles } from '../analyzer/loop-await-db.mjs'
 import { backendFiles, productionFile } from './inventory.mjs'
 
 export const CACHE_SCHEMA_VERSION = 'v1'
@@ -139,8 +138,7 @@ export function computeInputFingerprint({
 }) {
   const cacheConfig = config?.cache ?? {}
   const migrationsDir = config?.migrationsDir ?? 'migrations'
-  const loopAwaitDbFiles = collectLoopAwaitDbFiles(root, config?.ratchets?.loopAwaitDbRoots ?? [])
-  const querySourceSha256 = hashFiles(root, [...new Set([...queryFiles, ...loopAwaitDbFiles])].sort())
+  const querySourceSha256 = hashFiles(root, queryFiles)
   const schemaAndDbSha256 = hashFiles(root, collectSchemaAndDbFiles(root, cacheConfig))
   const testConstructionSourceSha256 = hashFiles(root, [...fixtureFiles, ...collectExtraFixtureFiles(root, cacheConfig)])
   const backendTestsSha256 = hashFiles(root, collectBackendTestFiles(root, cacheConfig))

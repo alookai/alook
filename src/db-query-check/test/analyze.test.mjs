@@ -571,4 +571,45 @@ test('flags inverted uncorrelated json_each joins and OR-collapsed multi-stream 
     ['p1', 'progress', 50],
   )
   assert.deepEqual(unrelatedKindParam.unscopedSearches, [])
+
+  // P2-2: parenthesized / compound partial predicates, SQL comments, and UPDATE SET subqueries
+  db.exec(`
+    CREATE TABLE job_item (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_job_owner_created ON job_item (owner_id, created_at DESC);
+    CREATE INDEX idx_job_done_active ON job_item (owner_id, created_at DESC) WHERE (kind = 'done') AND archived = 0;
+  `)
+
+  const missedCompoundWithComments = analyzeQuery(
+    db,
+    `SELECT id FROM job_item /* kind = ? */ -- archived = ?
+     WHERE owner_id = ? AND kind = ? AND archived = ? ORDER BY created_at DESC LIMIT ?`,
+    ['u1', 'done', 0, 20],
+  )
+  assert.equal(
+    missedCompoundWithComments.unscopedSearches.some(r => r.table === 'job_item' && /idx_job_done_active/.test(r.reason)),
+    true,
+  )
+
+  const fixedCompound = analyzeQuery(
+    db,
+    `SELECT id FROM job_item WHERE owner_id = ? AND kind = 'done' AND archived = 0 ORDER BY created_at DESC LIMIT ?`,
+    ['u1', 20],
+  )
+  assert.deepEqual(fixedCompound.unscopedSearches, [])
+
+  const updateWithSetSubquery = analyzeQuery(
+    db,
+    `UPDATE alert SET read = (SELECT 1 FROM room WHERE id = ?) WHERE user_id = ? AND room_id = ? AND read = ? AND post_seq <= ?`,
+    ['r1', 'u1', 'r1', 0, 100],
+  )
+  assert.equal(
+    updateWithSetSubquery.unscopedSearches.some(r => r.table === 'alert' && /idx_alert_user_room_unread_seq/.test(r.reason)),
+    true,
+  )
 })

@@ -294,21 +294,6 @@ async function queryChannelIdAuthRow(
   return row;
 }
 
-export function evaluateChannelIdAuthRow(
-  row: RawAuthChannelRow | undefined,
-  accountId: string,
-  includeComm: boolean,
-): KernelResolveResult {
-  const canonicalRef =
-    row?.ch && !row.ch.parentChannelId && row.ch.serverId && row.srvName && row.srvDisc && row.ch.name
-      ? (formatCanonicalRef({ type: "text", serverHandle: formatHandle(row.srvName, row.srvDisc), name: row.ch.name }) ?? undefined)
-      : undefined;
-  return evaluateResolvedAuthRow(row, accountId, {
-    includeCommunicationChecks: includeComm,
-    ...(canonicalRef ? { canonicalRef } : {}),
-  });
-}
-
 /** Single-query channel ID or canonical Alook ref resolution + fail-closed ACL + channel head. */
 export async function resolveAndAuthorize(
   db: Database,
@@ -317,7 +302,14 @@ export async function resolveAndAuthorize(
   const includeComm = input.includeCommunicationChecks === true;
   if (input.kind === "channel_id") {
     const row = await queryChannelIdAuthRow(db, input.accountId, includeComm, eq(communityChannel.id, input.channelId));
-    return evaluateChannelIdAuthRow(row, input.accountId, includeComm);
+    const canonicalRef =
+      row?.ch && !row.ch.parentChannelId && row.ch.serverId && row.srvName && row.srvDisc && row.ch.name
+        ? (formatCanonicalRef({ type: "text", serverHandle: formatHandle(row.srvName, row.srvDisc), name: row.ch.name }) ?? undefined)
+        : undefined;
+    return evaluateResolvedAuthRow(row, input.accountId, {
+      includeCommunicationChecks: includeComm,
+      ...(canonicalRef ? { canonicalRef } : {}),
+    });
   }
 
   let parsed: ReturnType<typeof parseRef>;

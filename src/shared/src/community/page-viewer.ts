@@ -182,10 +182,13 @@ export async function issuePageViewer(
       const linked = await queries.communityPage.getReadablePage(targetDb, pageId, userId, sourceMessageId)
       return linked ? { page: linked, linked } : null
     }
-    const [linked, owned] = await Promise.all([
-      queries.communityPage.getReadablePage(targetDb, pageId, userId),
-      queries.communityPage.getOwnedPage(targetDb, pageId, userId),
-    ])
+    const { linked, owned } =
+      typeof targetDb.batch === "function" && typeof queries.communityPage.getReadableAndOwnedPage === "function"
+        ? await queries.communityPage.getReadableAndOwnedPage(targetDb, pageId, userId)
+        : await Promise.all([
+            queries.communityPage.getReadablePage(targetDb, pageId, userId),
+            queries.communityPage.getOwnedPage(targetDb, pageId, userId),
+          ]).then(([l, o]) => ({ linked: l, owned: o }))
     if (linked) return { page: linked, linked }
     return owned ? { page: owned, linked: null } : null
   }

@@ -61,6 +61,17 @@ async function resolveConfirmationProfiles(
   return readCommunityMessageProfiles(db, allMessages, profileScope)
 }
 
+function collectConfirmationProfiles(
+  deduped: boolean | undefined,
+  authorProfile: CommunityResourceProfile | undefined,
+  mapped: { prefetchedProfiles?: CommunityResourceProfile[] },
+): CommunityResourceProfile[] {
+  return [
+    ...(!deduped && authorProfile ? [authorProfile] : []),
+    ...(mapped.prefetchedProfiles ?? []),
+  ]
+}
+
 async function humanMessageConfirmation(
   db: Database,
   contract: CommunityContract,
@@ -360,10 +371,11 @@ export async function handleHumanSend(
         db,
         [parsedReplyMessage, ...(replyMapped.relatedMessages ?? [])],
         forumProfileScope,
-        [
-          ...(replyResult.deduped ? [] : (replyResult.authorResourceProfile ?? created.authorResourceProfile ? [replyResult.authorResourceProfile ?? created.authorResourceProfile!] : [])),
-          ...("prefetchedProfiles" in replyMapped && replyMapped.prefetchedProfiles ? replyMapped.prefetchedProfiles : []),
-        ],
+        collectConfirmationProfiles(
+          replyResult.deduped,
+          replyResult.authorResourceProfile ?? created.authorResourceProfile,
+          {},
+        ),
       )
       initialReplyPayload = {
         message: parsedReplyMessage,
@@ -541,8 +553,9 @@ export async function handleHumanSend(
           "human_local_wakes_failed",
         ),
   ])
-  const { prefetchedProfiles: mappedProfiles, ...mappedRest } =
-    "prefetchedProfiles" in mapped ? mapped : { ...mapped, prefetchedProfiles: undefined }
+  const { prefetchedProfiles: _ignoredProfiles, ...mappedRest } = mapped as typeof mapped & {
+    prefetchedProfiles?: CommunityResourceProfile[]
+  }
   const response = await humanMessageConfirmation(
     db,
     contract,
@@ -554,10 +567,7 @@ export async function handleHumanSend(
     },
     201,
     confirmationProfileScope,
-    [
-      ...(!result.deduped && result.authorResourceProfile ? [result.authorResourceProfile] : []),
-      ...(mappedProfiles ?? []),
-    ],
+    collectConfirmationProfiles(result.deduped, result.authorResourceProfile, mapped),
   )
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response
@@ -609,8 +619,9 @@ export async function sendHumanForwardedMessage(
       profileScope: forwardProfileScope,
     },
   )
-  const { prefetchedProfiles: mappedProfiles, ...mappedRest } =
-    "prefetchedProfiles" in mapped ? mapped : { ...mapped, prefetchedProfiles: undefined }
+  const { prefetchedProfiles: _ignoredForwardProfiles, ...mappedRest } = mapped as typeof mapped & {
+    prefetchedProfiles?: CommunityResourceProfile[]
+  }
 
   return humanMessageConfirmation(
     deps.db,
@@ -619,9 +630,6 @@ export async function sendHumanForwardedMessage(
     { ...mappedRest, deduped: created.deduped },
     created.deduped ? 200 : 201,
     forwardProfileScope,
-    [
-      ...(!created.deduped && created.authorResourceProfile ? [created.authorResourceProfile] : []),
-      ...(mappedProfiles ?? []),
-    ],
+    collectConfirmationProfiles(created.deduped, created.authorResourceProfile, mapped),
   )
 }

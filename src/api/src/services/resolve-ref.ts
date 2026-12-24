@@ -11,11 +11,7 @@ import {
   WORK_SERVER,
   type CommunityChannelResource,
 } from "@alook/shared"
-import {
-  channelRowFromKernelHead,
-  resolveAndAuthorize,
-  type KernelResolveResult,
-} from "@alook/shared/messaging-kernel"
+import { channelRowFromKernelHead, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { requireMessageBearingSurface } from "./channel-write-guard"
 import { createThreadForUser } from "./create-channels"
@@ -269,7 +265,7 @@ export async function resolveMessageTarget(
   descriptor: ApiMessageTargetDescriptor,
   callerKind: "human" | "bot",
   intent: "read" | "communicate" = "read",
-  opts?: { computeCanSend?: boolean; prefetchedKernelRes?: KernelResolveResult },
+  opts?: { computeCanSend?: boolean },
 ): Promise<ApiDoorResult<ApiDoorTarget>> {
   let parsedRef: ReturnType<typeof parseRef> | undefined
   if (descriptor.ref !== undefined) {
@@ -279,7 +275,7 @@ export async function resolveMessageTarget(
   }
 
   const includeCommunicationChecks = intent === "communicate" || opts?.computeCanSend === true
-  let kernelRes = opts?.prefetchedKernelRes ?? await withD1Retry(
+  let kernelRes = await withD1Retry(
     () =>
       resolveAndAuthorize(
         db,

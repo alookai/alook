@@ -100,6 +100,30 @@ export function assertConstantQueryScaling(
   }
 }
 
+export async function captureSql<T>(
+  captured: CapturedSql[],
+  setCapturing: (on: boolean) => void,
+  fn: () => Promise<T>,
+): Promise<{ result: T; queries: CapturedSql[]; sqlCount: number }> {
+  captured.length = 0
+  setCapturing(true)
+  try {
+    const result = await fn()
+    const queries = [...captured]
+    return { result, queries, sqlCount: queries.length }
+  } finally {
+    setCapturing(false)
+  }
+}
+
+export async function benchLoop(iterations: number, fn: () => Promise<unknown>): Promise<number> {
+  const t0 = performance.now()
+  for (let i = 0; i < iterations; i++) {
+    await fn()
+  }
+  return performance.now() - t0
+}
+
 export function formatHotPathBudgetTable(report: HotPathBudgetReport): string {
   const lines = [
     `DB Hot-Path Budgets & Benchmark (preset=${report.preset}, channels=${report.totalChannels.toLocaleString()}, seed=${report.seedMs}ms)`,

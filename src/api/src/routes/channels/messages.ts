@@ -58,72 +58,14 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
 
     const callerKind = actor.kind === "bot" ? "bot" : "human"
-    const isHumanPagination =
-      !isCliActor
-      && actor.kind === "human"
-      && !params.has("entry")
-      && descriptor.id !== undefined
-
-    let parsedWindow: ReturnType<typeof parseCommunityMessageWindow> | undefined
-    let parsedTag: string | undefined
-    let prefetchedTailRows: Awaited<ReturnType<typeof queries.communityMessage.listMessages>> | undefined
-    let prefetchedSinceRows: Awaited<ReturnType<typeof queries.communityMessage.listMessagesSince>> | undefined
-    let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
-
-    if (isHumanPagination) {
-      let windowValid = true
-      try {
-        parsedWindow = parseCommunityMessageWindow(params)
-      } catch {
-        windowValid = false
-      }
-      const rawTag = params.get("tag")
-      const candidateTag = rawTag?.trim().toLowerCase()
-      const tagValid =
-        rawTag === null || (Boolean(candidateTag) && candidateTag!.length <= MAX_FORUM_TAG_LENGTH)
-      const canBatchPrefetch =
-        windowValid
-        && tagValid
-        && !parsedWindow!.anchorId
-        && parsedWindow!.anchorSeq === undefined
-        && typeof db.batch === "function"
-        && typeof queries.communityMessage?.batchPrefetchChannelAuthAndMessages === "function"
-      if (canBatchPrefetch) {
-        parsedTag = candidateTag
-        const prefetched = await withD1Retry(
-          () =>
-            queries.communityMessage.batchPrefetchChannelAuthAndMessages(db, {
-              accountId: actor.userId,
-              channelId: descriptor.id!,
-              cursor: parsedWindow!.cursor,
-              since: parsedWindow!.since,
-              pageSize: parsedWindow!.pageSize,
-              tag: parsedTag,
-            }),
-          { route: "community/messages:auth-and-page" },
-        )
-        resolved = await resolveMessageTarget(db, actor.userId, descriptor, callerKind, "read", {
-          prefetchedKernelRes: prefetched.kernelRes,
-        })
-        if (resolved.ok && prefetched.rows) {
-          if (parsedWindow!.since) prefetchedSinceRows = prefetched.rows
-          else prefetchedTailRows = prefetched.rows
-        }
-      } else {
-        parsedWindow = undefined
-        parsedTag = undefined
-        resolved = await resolveMessageTarget(db, actor.userId, descriptor, callerKind, "read")
-      }
-    } else {
-      resolved = await resolveMessageTarget(
-        db,
-        actor.userId,
-        descriptor,
-        callerKind,
-        "read",
-        params.get("entry") === "1" ? { computeCanSend: true } : undefined,
-      )
-    }
+    const resolved = await resolveMessageTarget(
+      db,
+      actor.userId,
+      descriptor,
+      callerKind,
+      "read",
+      params.get("entry") === "1" ? { computeCanSend: true } : undefined,
+    )
     if (!resolved.ok) {
       return Response.json(
         { error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) },
@@ -169,23 +111,20 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
 
     const userId = actor.userId
-    let window = parsedWindow
-    let tag = parsedTag
-    if (!window) {
-      try {
-        window = parseCommunityMessageWindow(params)
-      } catch (error) {
-        return c.json(
-          { error: error instanceof Error ? error.message : "invalid message window" },
-          400,
-        )
-      }
-      const rawTag = params.get("tag")
-      tag = rawTag?.trim().toLowerCase()
-      if (rawTag !== null && !tag) return c.json({ error: "tag must not be empty" }, 400)
-      if (tag && tag.length > MAX_FORUM_TAG_LENGTH) {
-        return c.json({ error: `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters` }, 400)
-      }
+    let window
+    try {
+      window = parseCommunityMessageWindow(params)
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "invalid message window" },
+        400,
+      )
+    }
+    const rawTag = params.get("tag")
+    const tag = rawTag?.trim().toLowerCase()
+    if (rawTag !== null && !tag) return c.json({ error: "tag must not be empty" }, 400)
+    if (tag && tag.length > MAX_FORUM_TAG_LENGTH) {
+      return c.json({ error: `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters` }, 400)
     }
 
     const includeRefs = params.get("includeRefs") === "1"
@@ -224,8 +163,6 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       tag,
       contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
       includeRefs,
-      ...(prefetchedTailRows ? { prefetchedTailRows } : {}),
-      ...(prefetchedSinceRows ? { prefetchedSinceRows } : {}),
     })
     if (!result.ok) {
       return Response.json({ error: result.error, details: result.details }, { status: result.status })
