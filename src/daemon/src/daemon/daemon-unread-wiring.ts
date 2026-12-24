@@ -158,6 +158,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   resolveOwnerHandle?: (agentId: string) => string | undefined;
   computerController?: ComputerProxyController;
   emitBotAuditEvent: EmitBotAuditEventFn;
+  onOutboundMessageSent?: (agentId: string) => void;
   onOpTelemetry?: CredentialProxyOptions["onOpTelemetry"];
 }
 
@@ -169,6 +170,7 @@ export function createDaemonCredentialProxyOptions(
     log: typeof deps.log.child === "function" ? deps.log.child("pii") : deps.log,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
     ...(deps.computerController ? { computerController: deps.computerController } : {}),
+    ...(deps.onOutboundMessageSent ? { onOutboundMessageSent: deps.onOutboundMessageSent } : {}),
     ...(deps.onOpTelemetry ? { onOpTelemetry: deps.onOpTelemetry } : {}),
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,

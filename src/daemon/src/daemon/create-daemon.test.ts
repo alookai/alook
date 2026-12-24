@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
 import { DailyTokenUsageStore } from "../telemetry/daily-token-usage.js";
+import { OpTelemetryBuffer } from "../telemetry/op-telemetry-buffer.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
@@ -5939,6 +5940,457 @@ describe("createDaemon — follow hydration", () => {
       expect(identityCall).toBeDefined();
       expect(identityCall?.init?.redirect).toBe("error");
       expect((identityCall?.init?.headers as Record<string, string>)?.authorization).toBe("Bearer cmk_identity_probe_key");
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe("running liveness reminder integration", () => {
+  function makeLivenessClock(initialNow = 0) {
+    let nowMs = initialNow;
+    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean; fired: boolean; unref: () => void }> = [];
+    return {
+      clock: {
+        now: () => nowMs,
+        setTimer: (callback: () => void, delay: number) => {
+          const timer = {
+            callback: () => {
+              timer.fired = true;
+              callback();
+            },
+            delay,
+            cancelled: false,
+            fired: false,
+            unref() {},
+          };
+          timers.push(timer);
+          return timer as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: (handle: ReturnType<typeof setTimeout>) => {
+          const record = timers.find((t) => t === (handle as unknown));
+          if (record) record.cancelled = true;
+        },
+      },
+      timers,
+      activeTimers: () => timers.filter((t) => !t.cancelled && !t.fired),
+      setNow: (ms: number) => { nowMs = ms; },
+    };
+  }
+
+  it("steers a continuously running main bot every 30m without JIT inbox/pull, resets on outbound send (ignoring mail drafts and /.local/clones), emits WAE telemetry, and cancels on agent:stop", async () => {
+    const root = makeTempWorkdir("daemon-liveness-bot-", "bot_live");
+    const sockets: FakeSocket[] = [];
+    const livenessClock = makeLivenessClock(0);
+    const realFetch = globalThis.fetch;
+    const inboxPullUrls: string[] = [];
+    const recordedOpEvents: unknown[] = [];
+    const origRecord = OpTelemetryBuffer.prototype.record;
+    vi.spyOn(OpTelemetryBuffer.prototype, "record").mockImplementation(function (this: OpTelemetryBuffer, ev) {
+      recordedOpEvents.push(ev);
+      return origRecord.call(this, ev);
+    });
+    let upstreamSendStatus = 200;
+    const upstream = await startJsonUpstream((req) => {
+      if (req.url.includes("/api/community/channels/ch_1/messages")) {
+        return {
+          status: upstreamSendStatus,
+          json: upstreamSendStatus === 200 ? { ok: true, id: "msg_1", seq: 42 } : { error: "upstream boom" },
+        };
+      }
+      return { json: { ok: true } };
+    });
+
+    const delivered: Array<{ id: string; text: string }> = [];
+    const sessions: DaemonFakeSession[] = [];
+    let mainVoucher = "";
+    const sessionFactory: SessionFactory = ({ ctx }) => {
+      if (ctx.credentialProxy) {
+        mainVoucher = ctx.credentialProxy.broker.mint(
+          ctx.agentId,
+          ctx.launchId ?? "launch_live",
+          ["read", "send"],
+          ctx.credentialProxy.runnerKey,
+        ).voucher;
+      }
+      const session = daemonFakeSession({
+        onStart: (input) => delivered.push({ id: input.id, text: input.text }),
+        onSend: (input) => delivered.push({ id: input.id, text: input.text }),
+      });
+      sessions.push(session);
+      return session;
+    };
+
+    stubDaemonFetch({
+      realFetch,
+      passthroughProxyUrl: upstream.url,
+      runnerKey: "runner_live",
+      bots: [{ id: "bot_live", name: "LiveBot", discriminator: "1001", runtime: "codex" }],
+      follows: {},
+      routes: [
+        ["/inbox/pull", (url) => {
+          inboxPullUrls.push(url);
+          return { messages: [], hasMore: false };
+        }],
+      ],
+    });
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_liveness_bot",
+      serverUrl: upstream.url,
+      workingDirectoryBase: root,
+      daemonDir: root,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => persistentDirectDriver(),
+      sessionFactory,
+      capabilities: ["read", "send"],
+      runningLivenessClock: livenessClock.clock,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", makeEventFrame("bot_live", "start long research", { launchId: "launch_live" }, "codex"));
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      expect(livenessClock.activeTimers()[0]!.delay).toBe(30 * 60_000);
+      expect(inboxPullUrls).toHaveLength(0);
+
+      // Sending to /.local/clones via real proxy must NOT reset the external-sync liveness timer.
+      const beforeLocalSendTimer = livenessClock.activeTimers()[0]!;
+      livenessClock.setNow(15 * 60_000);
+      const localRes = await realFetch(`${daemon.proxyUrl}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${mainVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ channel: "/.local/clones", text: "internal note" }),
+      });
+      expect(localRes.status).toBe(200);
+      expect(beforeLocalSendTimer.cancelled).toBe(false);
+
+      // Mail draft creation must NOT reset the liveness timer.
+      credentialProxyHarness.onProxyRequest?.("bot_live", "POST", "/__alook/local/mail/drafts", undefined, "send");
+      expect(beforeLocalSendTimer.cancelled).toBe(false);
+
+      // Failed cloud send (500 upstream) must NOT reset the liveness timer.
+      upstreamSendStatus = 500;
+      const failedCloudRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/ch_1/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${mainVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ channel: "/demo#1234/general", content: { text: "failed sync" } }),
+      });
+      expect(failedCloudRes.status).toBe(500);
+      expect(beforeLocalSendTimer.cancelled).toBe(false);
+      upstreamSendStatus = 200;
+
+      // 30m fire -> steers main bot directly with zero JIT inbox/pull.
+      livenessClock.setNow(30 * 60_000);
+      beforeLocalSendTimer.callback();
+      await vi.waitFor(() => expect(delivered.some((m) => m.id.includes(":liveness:"))).toBe(true));
+      const firstReminder = delivered.find((m) => m.id.includes(":liveness:"))!;
+      expect(firstReminder.text).toContain("You have been running continuously for 30 minutes");
+      expect(firstReminder.text).not.toContain("alook inbox pull");
+      expect(inboxPullUrls).toHaveLength(0);
+
+      // 60m repeat -> reports 1 hour.
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      const secondTimer = livenessClock.activeTimers()[0]!;
+      livenessClock.setNow(60 * 60_000);
+      secondTimer.callback();
+      await vi.waitFor(() => expect(delivered.filter((m) => m.id.includes(":liveness:"))).toHaveLength(2));
+      expect(delivered.filter((m) => m.id.includes(":liveness:"))[1]!.text).toContain("1 hour");
+
+      // Cloud outbound message send via real proxy resets timer and counter back to 30m.
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      const timerBeforeCloudSend = livenessClock.activeTimers()[0]!;
+      livenessClock.setNow(70 * 60_000);
+      const cloudRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/ch_1/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${mainVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ channel: "/demo#1234/general", content: { text: "progress sync to human" } }),
+      });
+      expect(cloudRes.status).toBe(200);
+      expect(timerBeforeCloudSend.cancelled).toBe(true);
+      expect(livenessClock.activeTimers()).toHaveLength(1);
+
+      const postResetTimer = livenessClock.activeTimers()[0]!;
+      livenessClock.setNow(100 * 60_000);
+      postResetTimer.callback();
+      await vi.waitFor(() => expect(delivered.filter((m) => m.id.includes(":liveness:"))).toHaveLength(3));
+      expect(delivered.filter((m) => m.id.includes(":liveness:"))[2]!.text).toContain("30 minutes");
+
+      // agent:stop cancels active timer cleanly.
+      const beforeStopTimer = livenessClock.activeTimers()[0]!;
+      sockets[0]!.emit("message", JSON.stringify({ type: "agent:stop", agentId: "bot_live" }));
+      await vi.waitFor(() => expect(beforeStopTimer.cancelled).toBe(true));
+      expect(livenessClock.activeTimers()).toHaveLength(0);
+
+      await daemon.stop();
+      const livenessTelemetry = (recordedOpEvents as Array<Record<string, unknown>>).filter(
+        (e) => e.name === "daemon.liveness_reminder",
+      );
+      expect(livenessTelemetry).toEqual([
+        {
+          kind: "operation",
+          name: "daemon.liveness_reminder",
+          surface: "bot",
+          target: "steer",
+          outcome: "ok",
+          durationMs: 30 * 60_000,
+          value: 1,
+        },
+        {
+          kind: "operation",
+          name: "daemon.liveness_reminder",
+          surface: "bot",
+          target: "steer",
+          outcome: "ok",
+          durationMs: 60 * 60_000,
+          value: 2,
+        },
+        {
+          kind: "operation",
+          name: "daemon.liveness_reminder",
+          surface: "bot",
+          target: "steer",
+          outcome: "ok",
+          durationMs: 30 * 60_000,
+          value: 1,
+        },
+      ]);
+    } finally {
+      await daemon.stop();
+      await upstream.close();
+    }
+  });
+
+  it("keeps timer running when main bot idles with an active local clone, wakes ONLY the main bot (never the clone), ignores clone /.local/clones messages, and cancels once clone stops", async () => {
+    const root = makeTempWorkdir("daemon-liveness-clone-", "bot_parent");
+    const sockets: FakeSocket[] = [];
+    const livenessClock = makeLivenessClock(0);
+    const realFetch = globalThis.fetch;
+
+    const mainDelivered: Array<{ id: string; text: string }> = [];
+    const cloneDelivered: Array<{ id: string; text: string }> = [];
+    const mainSessions: DaemonFakeSession[] = [];
+    const cloneSessions: DaemonFakeSession[] = [];
+    let mainVoucher = "";
+    let cloneVoucher = "";
+
+    const sessionFactory: SessionFactory = ({ ctx }) => {
+      const preMinted = ctx.credentialProxy?.preMintedVoucher;
+      const isClone = Boolean(preMinted);
+      if (preMinted) {
+        cloneVoucher = preMinted.voucher;
+      } else if (ctx.credentialProxy) {
+        mainVoucher = ctx.credentialProxy.broker.mint(
+          ctx.agentId,
+          ctx.launchId ?? "launch_parent",
+          ["read", "send"],
+          ctx.credentialProxy.runnerKey,
+        ).voucher;
+      }
+      const bucket = isClone ? cloneDelivered : mainDelivered;
+      const list = isClone ? cloneSessions : mainSessions;
+      const session = daemonFakeSession({
+        onStart: (input) => bucket.push({ id: input.id, text: input.text }),
+        onSend: (input) => bucket.push({ id: input.id, text: input.text }),
+      });
+      list.push(session);
+      return session;
+    };
+
+    stubDaemonFetch({
+      realFetch,
+      passthroughProxyUrl: "",
+      runnerKey: "runner_parent",
+      bots: [{ id: "bot_parent", name: "ParentBot", discriminator: "2002", runtime: "codex" }],
+      follows: {},
+    });
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_liveness_clone",
+      serverUrl: "http://server.invalid",
+      workingDirectoryBase: root,
+      daemonDir: root,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => persistentDirectDriver(),
+      sessionFactory,
+      capabilities: ["read", "send"],
+      runningLivenessClock: livenessClock.clock,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", makeEventFrame("bot_parent", "delegate to clone", { launchId: "launch_parent" }, "codex"));
+      await vi.waitFor(() => expect(mainSessions).toHaveLength(1));
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      const initialTimer = livenessClock.activeTimers()[0]!;
+
+      // Create a local clone and wake it via /.local/clones.
+      const createRes = await realFetch(`${daemon.proxyUrl}/__alook/local/clones`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${mainVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ purpose: "long background analysis" }),
+      });
+      expect(createRes.status).toBe(200);
+      const created = (await createRes.json()) as { handle?: string; clone?: { handle: string } };
+      const cloneHandle = created.handle ?? created.clone?.handle ?? "";
+      expect(cloneHandle).toBeTruthy();
+
+      const assignRes = await realFetch(`${daemon.proxyUrl}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${mainVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ channel: "/.local/clones", text: `@${cloneHandle} run deep job` }),
+      });
+      expect(assignRes.status).toBe(200);
+      await vi.waitFor(() => expect(cloneSessions).toHaveLength(1));
+
+      // Main bot finishes its turn and becomes idle while clone stays running -> timer MUST stay armed!
+      livenessClock.setNow(10 * 60_000);
+      await mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await Promise.resolve();
+      expect(initialTimer.cancelled).toBe(false);
+      expect(livenessClock.activeTimers()).toHaveLength(1);
+
+      // Clone sends a message in /.local/clones -> must NOT reset main bot's external-sync timer!
+      livenessClock.setNow(20 * 60_000);
+      const clonePullRes = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/pull`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${cloneVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ max: 10 }),
+      });
+      expect(clonePullRes.status).toBe(200);
+      const cloneMsgRes = await realFetch(`${daemon.proxyUrl}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${cloneVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ channel: "/.local/clones", text: "still crunching numbers" }),
+      });
+      expect(cloneMsgRes.status).toBe(200);
+      expect(initialTimer.cancelled).toBe(false);
+
+      // 30m fire while main bot is idle and clone is still running -> wakes MAIN BOT ONLY, clone receives ZERO liveness reminders!
+      const cloneCountBeforeFire = cloneDelivered.length;
+      livenessClock.setNow(30 * 60_000);
+      initialTimer.callback();
+      await vi.waitFor(() => expect(mainDelivered.some((m) => m.id.includes(":liveness:"))).toBe(true));
+      const mainReminder = mainDelivered.find((m) => m.id.includes(":liveness:"))!;
+      expect(mainReminder.text).toContain("Your local clone(s) have been running continuously for 30 minutes");
+      expect(cloneDelivered).toHaveLength(cloneCountBeforeFire);
+      expect(cloneDelivered.some((m) => m.id.includes(":liveness:"))).toBe(false);
+
+      // Main bot finishes its turn WITHOUT sending a cloud message while clone stays running -> 60m second reminder fires!
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      const activeAfterWake = livenessClock.activeTimers()[0]!;
+      await mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      expect(activeAfterWake.cancelled).toBe(false);
+
+      livenessClock.setNow(60 * 60_000);
+      activeAfterWake.callback();
+      await vi.waitFor(() => expect(mainDelivered.filter((m) => m.id.includes(":liveness:"))).toHaveLength(2));
+      expect(mainDelivered.filter((m) => m.id.includes(":liveness:"))[1]!.text).toContain("1 hour");
+      expect(cloneDelivered).toHaveLength(cloneCountBeforeFire);
+
+      // Both main bot and clone finish -> timer cancels cleanly!
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      const activeAfterSecondWake = livenessClock.activeTimers()[0]!;
+      await mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      expect(activeAfterSecondWake.cancelled).toBe(false);
+      await cloneSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(activeAfterSecondWake.cancelled).toBe(true));
+      expect(livenessClock.activeTimers()).toHaveLength(0);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("falls back to recovery.deliverLocalMessage for an unregistered bot and logs fail-open on delivery failure", async () => {
+    const root = makeTempWorkdir("daemon-liveness-cold-", "bot_cold");
+    const sockets: FakeSocket[] = [];
+    const livenessClock = makeLivenessClock(0);
+    const realFetch = globalThis.fetch;
+    const warnCalls: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn((msg: string, fields?: Record<string, unknown>) => {
+        warnCalls.push({ msg, fields });
+      }),
+      error: vi.fn(),
+      child() { return this; },
+    };
+
+    const mainDelivered: Array<{ id: string; text: string }> = [];
+    const sessionFactory: SessionFactory = () => daemonFakeSession({
+      onStart: (input) => mainDelivered.push({ id: input.id, text: input.text }),
+      onSend: (input) => mainDelivered.push({ id: input.id, text: input.text }),
+    });
+
+    stubDaemonFetch({
+      realFetch,
+      passthroughProxyUrl: "",
+      runnerKey: "runner_cold",
+      bots: [{ id: "bot_cold", name: "ColdBot", discriminator: "3003", runtime: "codex" }],
+      follows: {},
+    });
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_liveness_cold",
+      serverUrl: "http://server.invalid",
+      workingDirectoryBase: root,
+      daemonDir: root,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => persistentDirectDriver(),
+      sessionFactory,
+      capabilities: ["read", "send"],
+      logger: logger as never,
+      runningLivenessClock: livenessClock.clock,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", makeEventFrame("bot_cold", "boot", { launchId: "launch_cold" }, "codex"));
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+
+      const activeTimer = livenessClock.activeTimers()[0]!;
+      const origSnapshot = AgentProcessManager.prototype.snapshot;
+      const snapshotSpy = vi.spyOn(AgentProcessManager.prototype, "snapshot");
+      snapshotSpy
+        .mockImplementationOnce(function (this: AgentProcessManager) { return origSnapshot.call(this); })
+        .mockImplementationOnce(() => ({ agents: {} } as never));
+
+      livenessClock.setNow(30 * 60_000);
+      activeTimer.callback();
+      await vi.waitFor(() => expect(mainDelivered.some((m) => m.id.includes(":liveness:"))).toBe(true));
+
+      await vi.waitFor(() => expect(livenessClock.activeTimers()).toHaveLength(1));
+      const secondTimer = livenessClock.activeTimers()[0]!;
+      vi.spyOn(AgentProcessManager.prototype, "deliver").mockImplementationOnce(() => {
+        throw new Error("simulated deliver failure");
+      });
+      livenessClock.setNow(60 * 60_000);
+      secondTimer.callback();
+      await vi.waitFor(() => expect(warnCalls.some((c) => c.msg === "running liveness reminder delivery failed")).toBe(true));
+      expect(livenessClock.activeTimers()).toHaveLength(1);
     } finally {
       await daemon.stop();
     }

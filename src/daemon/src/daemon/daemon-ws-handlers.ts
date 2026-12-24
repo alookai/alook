@@ -133,6 +133,7 @@ export interface RegisterDaemonWsHandlersDeps {
   log: Logger;
   isStopping: () => boolean;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  clearEffectiveActivity?: (agentId: string) => void;
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
   onBotRemoved?: (agentId: string) => void;
@@ -381,6 +382,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
     deps.getFollowWatchdog()?.clearAgent(agentId);
+    deps.clearEffectiveActivity?.(agentId);
   });
   channel.onCommand((cmd) => {
     botSync.handleBotFrame(cmd);

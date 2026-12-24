@@ -78,6 +78,11 @@ export interface LocalOnlyRouteContext {
     pathname: string,
     matched: MatchedProxyRoute | null,
   ) => void;
+  observeOutboundSendResponse?: (
+    res: http.ServerResponse,
+    reg: { agentId: string; clone?: unknown; workThread?: unknown },
+    matched: MatchedProxyRoute,
+  ) => void;
 }
 
 export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
@@ -106,6 +111,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     onOpTelemetry,
     log,
     emitProxyRequestObservation,
+    observeOutboundSendResponse,
   } = ctx;
   if (matched.queryMismatchStatus) {
     writeJson(
@@ -173,6 +179,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   if (!localVerdict.reg.clone && !localVerdict.reg.workThread && matched.auditOperation) {
     emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
   }
+  observeOutboundSendResponse?.(res, localVerdict.reg, matched);
   switch (matched.spec.locality.handler) {
     case "memoryCommit":
       await handleLocalMemoryCommit(req, res, localVerdict.reg, memoryCommit, memoryCommitResetError);

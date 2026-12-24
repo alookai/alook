@@ -58,6 +58,17 @@ export interface DaemonRecoveryController {
   snapshotInterruptedTurnsForShutdown: (manager: AgentProcessManager) => void;
 }
 
+export function deliverToRegisteredAgent(
+  manager: AgentProcessManager,
+  agentId: string,
+  message: AgentMsg,
+): boolean {
+  return (
+    manager.deliver(agentId, message)
+    || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
+  );
+}
+
 export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryController {
   const { log, botSync } = deps;
   const recoveryPath = deps.daemonDir ? join(deps.daemonDir, "interrupted-turns.json") : undefined;
@@ -132,8 +143,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
           launchId: randomUUID(),
         });
       }
-      manager.deliver(agentId, message);
-      return true;
+      return deliverToRegisteredAgent(manager, agentId, message);
     } finally {
       if (kind === "marked_reconnect") inFlightMarkedRecovery.delete(agentId);
     }

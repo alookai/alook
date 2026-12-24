@@ -76,6 +76,11 @@ const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
 const DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS = 15_000;
 const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
 const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
+const OUTBOUND_SYNC_ROUTE_IDS = new Set([
+  "channels.messages.send",
+  "messages.externalSend",
+  "local.mail.send",
+]);
 
 const WORK_THREAD_SEND_FORBIDDEN_BODY = {
   error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
@@ -166,6 +171,20 @@ export async function startCredentialProxy(
     }
   };
 
+  const observeOutboundSendResponse = (
+    res: http.ServerResponse,
+    reg: { agentId: string; clone?: unknown; workThread?: unknown },
+    matched: MatchedProxyRoute,
+  ): void => {
+    if (!options.onOutboundMessageSent || reg.clone || reg.workThread) return;
+    if (!OUTBOUND_SYNC_ROUTE_IDS.has(matched.spec.id)) return;
+    res.once("finish", () => {
+      if (!res.destroyed && res.statusCode >= 200 && res.statusCode < 300) {
+        try { options.onOutboundMessageSent?.(reg.agentId); } catch {}
+      }
+    });
+  };
+
   const server = http.createServer((req, res) => {
     void (async () => {
       const method = req.method ?? "GET";
@@ -211,6 +230,7 @@ export async function startCredentialProxy(
           onOpTelemetry: options.onOpTelemetry,
           log: options.log,
           emitProxyRequestObservation,
+          observeOutboundSendResponse,
         });
         return;
       }
@@ -307,6 +327,8 @@ export async function startCredentialProxy(
         req.resume();
         return;
       }
+
+      observeOutboundSendResponse(res, reg, matched);
 
       // ── 4. Request transforms (PII send / external-send / ack beacons) ───
       const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;

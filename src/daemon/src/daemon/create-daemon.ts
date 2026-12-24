@@ -46,7 +46,7 @@ import {
   parseRuntimeRawTraceAgentIds,
   RUNTIME_RAW_TRACE_AGENT_IDS_ENV,
 } from "./daemon-raw-trace.js";
-import { createDaemonRecovery } from "./daemon-recovery.js";
+import { createDaemonRecovery, deliverToRegisteredAgent } from "./daemon-recovery.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
@@ -66,6 +66,7 @@ import { startLocalBridgeServer, type RunningLocalBridge } from "./local-bridge-
 import { LocalMachineService } from "./local-machine-service.js";
 import { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import { createRecentContextPromptAppender } from "./recent-context-prompt.js";
+import { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import { createRuntimeSelfHeal } from "./runtime-self-heal.js";
 import { RuntimeUpdater } from "./runtime-updater.js";
 
@@ -396,12 +397,30 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
   }, resolveAccountEnv);
+  const livenessReminder = new RunningLivenessReminder({
+    getActivity: (agentId) => {
+      const agentState = managerRef?.snapshot().agents[agentId];
+      return {
+        parentRunning: Boolean(agentState && !agentState.resetting && managerRef?.agentActivity(agentId) === "running"),
+        hasWorkingClones: localClonesRef?.runtime.hasWorkingClones(agentId) ?? false,
+      };
+    },
+    deliver: (agentId, message) => (
+      managerRef?.snapshot().agents[agentId]
+        ? deliverToRegisteredAgent(managerRef, agentId, message)
+        : recovery.deliverLocalMessage(agentId, message)
+    ),
+    onTelemetry: (event) => telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
+    onLog: (level, msg, fields) => log[level](msg, fields),
+    ...opts.runningLivenessClock,
+  });
   const syncEffectiveActivity = createEffectiveActivitySync({
     isStopping: () => stopping,
     telemetry,
     getManager: () => managerRef,
     getRouter: () => router,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    getLivenessReminder: () => livenessReminder,
     getLocalClones: () => localClonesRef?.runtime ?? null,
   });
 
@@ -542,6 +561,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       },
       computerController,
       emitBotAuditEvent,
+      onOutboundMessageSent: (agentId) => livenessReminder.observeOutboundMessage(agentId),
       onOpTelemetry: telemetry.recordOpTelemetry,
     }),
   );
@@ -767,6 +787,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    clearEffectiveActivity: syncEffectiveActivity.clearAgent,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
     onBotRemoved: (agentId) => {
@@ -849,6 +870,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       workThreads.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
+      livenessReminder.stop();
       telemetry.stopAllActivityReasserts();
       if (statusTimer) clearInterval(statusTimer);
       clearInterval(timelineSweepTimer);

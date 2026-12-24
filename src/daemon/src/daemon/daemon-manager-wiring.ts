@@ -27,6 +27,7 @@ import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DiagnosticFsmTrace } from "./daemon-raw-trace.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { DaemonTelemetryController } from "./daemon-telemetry.js";
+import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import {
   createBuiltinDaemonSessionFactory,
   type CreateDaemonOptions,
@@ -80,22 +81,32 @@ export interface DaemonManagerOptionsDeps {
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
 }
 
+export type EffectiveActivitySync = ((
+  agentId: string,
+  source: "parent" | "clone",
+  parentStateOverride?: HostAgentActivity["state"],
+  backendIdOverride?: BuiltinBackendId | null,
+) => boolean) & {
+  clearAgent: (agentId: string) => void;
+};
+
 export function createEffectiveActivitySync(deps: {
   isStopping: () => boolean;
   telemetry: DaemonTelemetryController;
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  getLivenessReminder?: () => Pick<RunningLivenessReminder, "observeActivity" | "clearAgent"> | null;
   getLocalClones: () => LocalCloneRuntime | null;
-}): (
-  agentId: string,
-  source: "parent" | "clone",
-  parentStateOverride?: HostAgentActivity["state"],
-  backendIdOverride?: BuiltinBackendId | null,
-) => boolean {
+}): EffectiveActivitySync {
   const lastEffectiveState = new Map<string, HostAgentActivity["state"]>();
 
-  return (agentId, source, parentStateOverride, backendIdOverride) => {
+  const sync = (
+    agentId: string,
+    source: "parent" | "clone",
+    parentStateOverride?: HostAgentActivity["state"],
+    backendIdOverride?: BuiltinBackendId | null,
+  ): boolean => {
     if (deps.isStopping()) return false;
     const manager = deps.getManager();
     const localClones = deps.getLocalClones();
@@ -110,6 +121,7 @@ export function createEffectiveActivitySync(deps: {
     lastEffectiveState.set(agentId, nextState);
 
     deps.getFollowWatchdog()?.observeAgentActivity(agentId, nextState !== "idle");
+    deps.getLivenessReminder?.()?.observeActivity(agentId, nextState === "running");
     const backendId =
       manager?.agentBackendId(agentId)
       ?? localClones?.activeBackendId(agentId)
@@ -130,6 +142,13 @@ export function createEffectiveActivitySync(deps: {
     }
     return true;
   };
+
+  return Object.assign(sync, {
+    clearAgent(agentId: string): void {
+      lastEffectiveState.delete(agentId);
+      deps.getLivenessReminder?.()?.clearAgent(agentId);
+    },
+  });
 }
 
 export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): ManagerRuntimeOpts {
