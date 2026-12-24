@@ -483,6 +483,7 @@ describe("POST /api/webhooks/bot/:token", () => {
     const linearBody = JSON.stringify({
       action: "create",
       type: "Issue",
+      webhookTimestamp: Date.now(),
       data: { id: "lin_1", title: "Urgent bug", priority: 1 },
     })
     const linearSig = createHmac("sha256", signingSecret).update(linearBody, "utf8").digest("hex")
@@ -884,6 +885,10 @@ describe("POST /api/webhooks/bot/:token", () => {
       expect(lastPrompt.indexOf("first.txt")).toBeGreaterThan(-1)
       expect(lastPrompt.indexOf("third.png")).toBeGreaterThan(lastPrompt.indexOf("first.txt"))
       expect(lastPrompt).not.toContain("broken.txt")
+      expect(mockCreateAttachment).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ uploadScope: "im_inbound" }),
+      )
 
       // 2. Feishu: CACHE_KV auth failure short-circuits (1 auth call); missing CACHE_KV skips pre-warm (3 auth calls, not 4)
       const baseFsEnv = makeMediaEnv(7)
@@ -933,5 +938,233 @@ describe("POST /api/webhooks/bot/:token", () => {
     } finally {
       globalThis.fetch = origFetch
     }
+  })
+
+  it(
+    "hardens Linear timestamp/type, GitHub form payload validation, and body-hash dedup",
+    async () => {
+    const signingSecret = "wh_replay_hardening_secret"
+    const encSecret = await encryptBotWebhookSecret(env, signingSecret)
+    const signHex = (body: string) => createHmac("sha256", signingSecret).update(body, "utf8").digest("hex")
+
+    // 1. Linear: reject missing/stale/future webhookTimestamp; derive eventType from signed body
+    mockGetBotWebhookByTokenHash.mockResolvedValue(
+      makeWebhookRow({
+        provider: "linear",
+        signingSecretEnc: encSecret,
+        eventFilter: ["issue.create"],
+      }),
+    )
+    const nowMs = Date.now()
+    for (const badBody of [
+      JSON.stringify({ action: "create", type: "Issue", data: { id: "l0" } }),
+      JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: nowMs - 301_000, data: { id: "l1" } }),
+      JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: nowMs + 301_000, data: { id: "l2" } }),
+      JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: "not-a-number", data: { id: "l3" } }),
+    ]) {
+      const res = await app.request(
+        `https://alook.ai/api/webhooks/bot/${validToken}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Linear-Event": "Issue",
+            "Linear-Signature": signHex(badBody),
+          },
+          body: badBody,
+        },
+        env,
+      )
+      expect(res.status, badBody).toBe(401)
+    }
+
+    // Unsigned Linear-Event: Issue header MUST NOT bypass eventFilter when signed body has no type or a different type
+    for (const spoofedBody of [
+      JSON.stringify({ action: "create", webhookTimestamp: nowMs, data: { id: "l_notype" } }),
+      JSON.stringify({ action: "create", type: "Comment", webhookTimestamp: nowMs, data: { id: "l_comment" } }),
+    ]) {
+      const res = await app.request(
+        `https://alook.ai/api/webhooks/bot/${validToken}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Linear-Event": "Issue",
+            "Linear-Signature": signHex(spoofedBody),
+          },
+          body: spoofedBody,
+        },
+        env,
+      )
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ ok: true, ignored: "event_filtered" })
+    }
+
+    // Signed body type: "Issue" passes even if unsigned Linear-Event header lies
+    const validLinearBody = JSON.stringify({
+      action: "create",
+      type: "Issue",
+      webhookTimestamp: nowMs,
+      data: { id: "l_ok", title: "Real issue" },
+    })
+    const seenKeys = new Set<string>()
+    mockCreateBotWebhookDelivery.mockImplementation(async (_db, input) => {
+      const key = input.externalDeliveryId as string | null
+      const dup = key !== null && seenKeys.has(key)
+      if (key !== null) seenKeys.add(key)
+      return {
+        inserted: !dup,
+        delivery: {
+          id: "whd_dedup",
+          sourceId: input.webhookId,
+          status: dup ? "dispatched" : (input.status ?? "pending"),
+          lastError: null,
+          createdAtMs: Date.now(),
+        },
+      }
+    })
+    const linearOk = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Linear-Event": "Comment",
+          "Linear-Delivery": "lin-deliv-1",
+          "Linear-Signature": signHex(validLinearBody),
+        },
+        body: validLinearBody,
+      },
+      env,
+    )
+    expect(linearOk.status).toBe(200)
+    await expect(linearOk.json()).resolves.toMatchObject({ ok: true, delivered: true })
+
+    // Replaying exact signed Linear body with rotated Linear-Delivery header MUST dedup via deterministic body hash
+    const linearReplay = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Linear-Event": "Issue",
+          "Linear-Delivery": "lin-deliv-rotated-2",
+          "Linear-Signature": signHex(validLinearBody),
+        },
+        body: validLinearBody,
+      },
+      env,
+    )
+    expect(linearReplay.status).toBe(200)
+    await expect(linearReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
+
+    // 2. GitHub: reject form-urlencoded missing/empty payload (prevent Content-Type downgrade to {}),
+    //    and dedup replays despite rotated or omitted X-GitHub-Delivery
+    mockGetBotWebhookByTokenHash.mockResolvedValue(
+      makeWebhookRow({ provider: "github", signingSecretEnc: encSecret }),
+    )
+    const rawJsonBody = JSON.stringify({ action: "opened", issue: { number: 7 } })
+    const smuggledJsonBody = JSON.stringify({
+      action: "created",
+      comment: { body: `pwn &payload=${encodeURIComponent(rawJsonBody)}& end` },
+    })
+    const trailingParamFormBody = `payload=${encodeURIComponent(rawJsonBody)}&extra=1`
+    for (const badFormBody of [
+      rawJsonBody,
+      smuggledJsonBody,
+      trailingParamFormBody,
+      "foo=bar",
+      "payload=",
+      "payload=%20%20",
+    ]) {
+      const res = await app.request(
+        `https://alook.ai/api/webhooks/bot/${validToken}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "X-GitHub-Event": "issues",
+            "X-Hub-Signature-256": `sha256=${signHex(badFormBody)}`,
+          },
+          body: badFormBody,
+        },
+        env,
+      )
+      expect(res.status, badFormBody).toBe(400)
+    }
+
+    const validFormBody = `payload=${encodeURIComponent(rawJsonBody)}`
+    const ghFirst = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "X-GitHub-Event": "issues",
+          "X-GitHub-Delivery": "gh-1",
+          "X-Hub-Signature-256": `sha256=${signHex(validFormBody)}`,
+        },
+        body: validFormBody,
+      },
+      env,
+    )
+    expect(ghFirst.status).toBe(200)
+    await expect(ghFirst.json()).resolves.toMatchObject({ ok: true, delivered: true })
+
+    const ghReplay = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "X-GitHub-Event": "issues",
+          "X-GitHub-Delivery": "gh-rotated-2",
+          "X-Hub-Signature-256": `sha256=${signHex(validFormBody)}`,
+        },
+        body: validFormBody,
+      },
+      env,
+    )
+    expect(ghReplay.status).toBe(200)
+    await expect(ghReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
+
+    // 3. Sentry: dedup replays despite rotated/omitted Request-ID header
+    mockGetBotWebhookByTokenHash.mockResolvedValue(
+      makeWebhookRow({ provider: "sentry", signingSecretEnc: encSecret }),
+    )
+    const sentryBody = JSON.stringify({ action: "created", data: { issue: { id: "s_1", title: "Boom" } } })
+    const sentryFirst = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Sentry-Hook-Resource": "issue",
+          "Request-ID": "req-1",
+          "Sentry-Hook-Signature": signHex(sentryBody),
+        },
+        body: sentryBody,
+      },
+      env,
+    )
+    expect(sentryFirst.status).toBe(200)
+    await expect(sentryFirst.json()).resolves.toMatchObject({ ok: true, delivered: true })
+
+    const sentryReplay = await app.request(
+      `https://alook.ai/api/webhooks/bot/${validToken}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Sentry-Hook-Resource": "issue",
+          "Request-ID": "req-rotated-2",
+          "Sentry-Hook-Signature": signHex(sentryBody),
+        },
+        body: sentryBody,
+      },
+      env,
+    )
+    expect(sentryReplay.status).toBe(200)
+    await expect(sentryReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
   })
 })

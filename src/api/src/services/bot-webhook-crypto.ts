@@ -18,6 +18,7 @@ import type { ApiWsDoEnv } from "./ws-do-client"
 
 const SECRET_VERSION = "v1"
 const REPLAY_TOLERANCE_SEC = 300
+const REPLAY_TOLERANCE_MS = REPLAY_TOLERANCE_SEC * 1000
 
 export interface ApiWebhookSecretEnv {
   ENCRYPTION_KEY?: string
@@ -103,6 +104,16 @@ export function isTimestampWithinTolerance(tsSec: number, nowMs: number): boolea
   if (!Number.isFinite(tsSec) || tsSec <= 0) return false
   const nowSec = Math.floor(nowMs / 1000)
   return Math.abs(nowSec - tsSec) <= REPLAY_TOLERANCE_SEC
+}
+
+export function isTimestampMsWithinTolerance(tsMs: number, nowMs = Date.now()): boolean {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return false
+  return Math.abs(nowMs - tsMs) <= REPLAY_TOLERANCE_MS
+}
+
+export async function hashWebhookBodySha256(bodyBytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bodyBytes as BufferSource)
+  return `sha256:${bytesToHex(new Uint8Array(digest))}`
 }
 
 export function newBotWebhookToken(): string {

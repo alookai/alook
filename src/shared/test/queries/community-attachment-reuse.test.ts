@@ -457,5 +457,74 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     expect(await getBotAttachableAttachmentById(fixture.db, pubCatFile.id, "bot-a")).toMatchObject({ id: pubCatFile.id });
     const pubCatFwd = await send("bot-a", "destination", [pubCatFile.id], { authorKind: "bot" });
     expect((await listMessageAttachments(fixture.db, pubCatFwd!.id)).map((r) => r.id)).toEqual([pubCatFile.id]);
+
+    // 4: Bot's OWN uploadScope='bot' attachments posted in private scopes
+    // MUST NOT short-circuit uploaderReadable outward, while unattached & public-channel bot uploads work.
+    const botOwnDm = await upload("att-bot-own-dm", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "owner-dm", [botOwnDm.id], { authorKind: "bot" });
+    const botOwnPrivCh = await upload("att-bot-own-priv", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "priv-ch", [botOwnPrivCh.id], { authorKind: "bot" });
+    const botOwnGdm = await upload("att-bot-own-gdm", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "gdm-1", [botOwnGdm.id], { authorKind: "bot" });
+    const botOwnPubCh = await upload("att-bot-own-pub", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "channel", [botOwnPubCh.id], { authorKind: "bot" });
+    const botOwnFresh = await upload("att-bot-own-fresh", { uploaderId: "bot-a", uploadScope: "bot" });
+
+    // Same-channel reuse of bot's own private attachment still succeeds
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, botOwnDm.id, "bot-a", { targetChannelId: "owner-dm" }),
+    ).toMatchObject({ id: botOwnDm.id });
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, botOwnPrivCh.id, "bot-a", { targetChannelId: "priv-ch" }),
+    ).toMatchObject({ id: botOwnPrivCh.id });
+    // Outward forwarding of bot's own private attachment to public channel, other DM, Page, or external-send MUST fail
+    for (const privOwnId of [botOwnDm.id, botOwnPrivCh.id, botOwnGdm.id]) {
+      expect(await getBotAttachableAttachmentById(fixture.db, privOwnId, "bot-a"), `${privOwnId} external`).toBeNull();
+      const errPub = await send("bot-a", "destination", [privOwnId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(errPub), `${privOwnId} -> destination`).toBe(true);
+      const errOtherDm = await send("bot-a", "other-dm", [privOwnId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(errOtherDm), `${privOwnId} -> other-dm`).toBe(true);
+    }
+    // Unattached fresh bot upload and bot upload posted in normal public server channel remain attachable/forwardable
+    expect(await getBotAttachableAttachmentById(fixture.db, botOwnFresh.id, "bot-a")).toMatchObject({
+      id: botOwnFresh.id,
+    });
+    expect(await getBotAttachableAttachmentById(fixture.db, botOwnPubCh.id, "bot-a")).toMatchObject({
+      id: botOwnPubCh.id,
+    });
+    const pubOwnFwd = await send("bot-a", "destination", [botOwnPubCh.id, botOwnFresh.id], { authorKind: "bot" });
+    expect((await listMessageAttachments(fixture.db, pubOwnFwd!.id)).map((r) => r.id)).toEqual([
+      botOwnPubCh.id,
+      botOwnFresh.id,
+    ]);
+
+    // 5: Owner's work_thread upload posted inside wt-1 cannot leak outward via work_thread or bot scope
+    const wtPosted = await upload("att-wt-posted", { uploaderId: "owner-u", uploadScope: "work_thread" });
+    await send("owner-u", "wt-1", [wtPosted.id], { authorKind: "human", attachmentUploadScope: "work_thread" });
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, wtPosted.id, "owner-u", { ownUploadScope: "work_thread" }),
+    ).toBeNull();
+    const wtLeakErr = await send("owner-u", "destination", [wtPosted.id], {
+      authorKind: "human",
+      attachmentUploadScope: "work_thread",
+    }).catch((e) => e);
+    expect(isMessageAttachmentConflict(wtLeakErr)).toBe(true);
+    expect(await getBotAttachableAttachmentById(fixture.db, ownerWorkThreadUpload.id, "bot-a")).toBeNull();
+
+    // 6: Unscanned inbound IM attachment (uploadScope='im_inbound') is readable by the bot for local download,
+    // but NEVER directly attachable/forwardable to any channel, DM, Page, or external-send
+    const imInbound = await upload("att-im-inbound", {
+      uploaderId: "bot-a",
+      uploadScope: "im_inbound",
+    });
+    expect(await read(imInbound.id, "bot-a")).toMatchObject({ id: imInbound.id });
+    expect(await getBotAttachableAttachmentById(fixture.db, imInbound.id, "bot-a")).toBeNull();
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, imInbound.id, "bot-a", { targetChannelId: "owner-dm" }),
+    ).toBeNull();
+    const imPubErr = await send("bot-a", "destination", [imInbound.id], { authorKind: "bot" }).catch((e) => e);
+    expect(isMessageAttachmentConflict(imPubErr)).toBe(true);
+    const imDmErr = await send("bot-a", "owner-dm", [imInbound.id], { authorKind: "bot" }).catch((e) => e);
+    expect(isMessageAttachmentConflict(imDmErr)).toBe(true);
   });
 });
