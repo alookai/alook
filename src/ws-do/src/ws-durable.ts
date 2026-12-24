@@ -56,7 +56,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private ownedBotRuntime = createOwnedBotRuntimeState()
   private workState = createWorkMachineState()
-  private pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>()
+  private pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout>; startedAt?: number }>()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
   private userAuthAlarm: UserAuthAlarmState = { isUserDo: false }
 

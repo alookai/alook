@@ -983,7 +983,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(res.status).toBe(201)
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: ["feature", "feature.use", "", "api", "server", expect.any(String), "page", "page_upload", "", "", ""],
+      blobs: ["operation", "page.upload", "owner_opted_out", "api", "server", expect.any(String), "page", "page_upload", "ok", "", ""],
     }))
   })
 

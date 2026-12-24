@@ -145,4 +145,26 @@ describe("internal HTTP control plane hardening", () => {
     expect((await handler.fetch(new Request("http://localhost/unknown", { method: "POST", headers: { Authorization: "Bearer wrong-token" } }), env)).status).toBe(401)
     expect((await handler.fetch(new Request("http://localhost/unknown", { method: "POST", headers: { Authorization: "Bearer secret-internal-token" } }), env)).status).toBe(404)
   })
+
+  it("records email.send_otp WAE operation event on success and provider error", async () => {
+    const writeDataPoint = vi.fn()
+    const send = vi.fn().mockResolvedValueOnce({ messageId: "ok" }).mockRejectedValueOnce(new Error("smtp down"))
+    const env = {
+      SEND_EMAIL: { send } as unknown as SendEmail,
+      ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
+    }
+    const req = () => new Request("http://localhost/send/otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to: "u@example.com", subject: "Code", html: "<p>123456</p>" }),
+    })
+
+    expect((await handler.fetch(req(), env)).status).toBe(200)
+    await expect(handler.fetch(req(), env)).rejects.toThrow("smtp down")
+
+    expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
+      ["operation", "email.send_otp", "", "api", "server", "", "otp", "", "ok", "", ""],
+      ["operation", "email.send_otp", "", "api", "server", "", "otp", "", "error", "provider_error", ""],
+    ])
+  })
 })

@@ -1,5 +1,6 @@
 import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, WorkThreadDailyUsageListSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type ProviderQuotaSnapshot, type WorkThreadDailyUsageSnapshot } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { flushDaemonAnalyticsEvents, readMachineSocketAnalyticsDefaults } from "./analytics"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
@@ -182,7 +183,7 @@ const AgentActivityBaseSchema = AgentActivityMessageSchema
   .loose()
 
 const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
-  .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true })
+  .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true, analyticsEvents: true })
   .loose()
 
 export function notifyMachineQuotaUpdated(
@@ -487,11 +488,17 @@ export async function handleMachineTelemetryFrame(
   context: WsDurableContext,
   parsed: unknown,
   identity: CommunityMachineIdentity,
+  ws?: WebSocket,
 ): Promise<boolean> {
   const frameParse = MachineTelemetryBaseSchema.safeParse(parsed)
   if (!frameParse.success) return false
 
   const raw = parsed as Record<string, unknown>
+  flushDaemonAnalyticsEvents(
+    context.env,
+    raw.analyticsEvents,
+    readMachineSocketAnalyticsDefaults(ws, identity),
+  )
   const now = new Date()
   const nowIso = now.toISOString()
   const { validUsageCalendar, allowedUsageDays } = resolveUsageCalendar(

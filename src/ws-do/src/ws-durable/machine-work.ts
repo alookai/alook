@@ -12,6 +12,7 @@ import {
   type WorkStreamPatch,
 } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
+import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { setBoundedMapEntry } from "./bounded-map"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
@@ -807,6 +808,20 @@ export async function handleWorkUplinkFrame(
 
     const isDuplicate = committed ? committed.isDuplicate : false
     const thread = committed ? committed.thread : reconciledLocal!.thread
+    if (!isDuplicate) {
+      recordWsDoAnalyticsEvent(
+        context.env,
+        {
+          kind: "operation",
+          name: "work.turn",
+          surface: frame.localOrigin ? "local_bridge" : "cloud_ws",
+          target: frame.status,
+          outcome: frame.status === "completed" ? "ok" : frame.status === "interrupted" ? "cancelled" : "error",
+          durationMs: frame.durationMs ?? 0,
+        },
+        readMachineSocketAnalyticsDefaults(ws, identity),
+      )
+    }
 
     const localSockets = getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null)
     if (reconciledLocal && !reconciledLocal.alreadyPersisted && reconciledLocal.userMessage) {

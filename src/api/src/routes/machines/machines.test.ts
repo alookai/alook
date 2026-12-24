@@ -476,12 +476,28 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     const reconnectRes = await req.human("POST", "/api/community/machines/m_1/reconnect", { env })
     expect(reconnectRes.status).toBe(409)
 
-    expect(writeDataPoint).toHaveBeenCalledTimes(2)
-    for (const call of writeDataPoint.mock.calls) {
+    const enrollCalls = writeDataPoint.mock.calls.filter(
+      (call) => Array.isArray(call[0]?.blobs) && call[0].blobs[1] === "machine.enroll",
+    )
+    expect(enrollCalls).toHaveLength(2)
+    for (const call of enrollCalls) {
       expect(call[0]).toMatchObject({
         blobs: expect.arrayContaining(["operation", "machine.enroll", "u_owner", "api", "server", "paywall", "free", "error", "machine_limit_reached"]),
       })
     }
+
+    writeDataPoint.mockClear()
+    m.createPairingToken.mockResolvedValueOnce({ tokenId: "tok_pair", expiresAt: "2026-12-25T00:00:00.000Z" })
+    m.createReconnectPairingToken.mockResolvedValueOnce({ tokenId: "tok_rec", expiresAt: "2026-12-25T00:00:00.000Z" })
+    expect((await req.human("POST", "/api/community/machines/pair", { env })).status).toBe(200)
+    expect((await req.human("POST", "/api/community/machines/m_1/reconnect", { env })).status).toBe(200)
+    const okEnroll = writeDataPoint.mock.calls
+      .map((call) => call[0].blobs)
+      .filter((blobs) => blobs[1] === "machine.enroll")
+    expect(okEnroll).toEqual([
+      ["operation", "machine.enroll", "u_owner", "api", "server", expect.any(String), "pair", "", "ok", "", ""],
+      ["operation", "machine.enroll", "u_owner", "api", "server", expect.any(String), "reconnect", "", "ok", "", ""],
+    ])
   })
 
   it("rate-limits POST /machines/pair and POST /machines/:id/discover-models with 429 + Retry-After before DB or WS-DO work", async () => {

@@ -2,6 +2,7 @@ import { nanoid } from "nanoid"
 import { BOT_IM_MAX_ALLOWED_SENDERS, BOT_IM_MAX_ATTACHMENTS, BOT_WEBHOOK_MAX_BODY_BYTES, BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SUMMARY_MAX_LENGTH, MAX_ATTACHMENT_SIZE_BYTES, buildBotImEventLine, buildBotWebhookEventPrompt, createLogger, formatGenericWebhookEvent, formatGitHubWebhookEvent, formatGitLabWebhookEvent, formatLinearWebhookEvent, formatSentryWebhookEvent, formatStandardWebhookEvent, formatStripeWebhookEvent, formatVercelWebhookEvent, isFeishuFamilyProvider, matchesWebhookEventFilter, matchesWebhookPayloadFilter, resolveFeishuRegion, resolveWebhookCoalesceKey, type BotImAttachmentRef, type FormattedWebhookEvent, type StoredBotWebhook } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
+import { recordAnalyticsEvent } from "../analytics"
 import {
   sendFeishuMessage,
   sendSlackMessage,
@@ -427,11 +428,38 @@ async function handleCloudImInbound(
   return respondWithWebhookDispatch(db, env, executionContext, delivery, inserted)
 }
 
+interface WebhookIngestTelemetryContext {
+  ownerUserId: string
+  provider: string
+}
+
 export async function ingestBotWebhook(
   req: Request,
   env: ApiEnv,
   rawToken: string,
   executionContext?: ApiExecutionContextLike,
+): Promise<Response> {
+  const startedAt = Date.now()
+  const telemetry: WebhookIngestTelemetryContext = { ownerUserId: "", provider: "unknown" }
+  const res = await ingestBotWebhookInner(req, env, rawToken, executionContext, telemetry)
+  recordAnalyticsEvent(env, {
+    kind: "operation",
+    name: "webhook.ingest",
+    ...(telemetry.ownerUserId ? { actorId: telemetry.ownerUserId } : {}),
+    surface: telemetry.provider,
+    outcome: res.status >= 400 ? "error" : "ok",
+    ...(res.status >= 400 ? { errorCode: `http_${res.status}` } : {}),
+    durationMs: Date.now() - startedAt,
+  })
+  return res
+}
+
+async function ingestBotWebhookInner(
+  req: Request,
+  env: ApiEnv,
+  rawToken: string,
+  executionContext: ApiExecutionContextLike | undefined,
+  telemetry: WebhookIngestTelemetryContext,
 ): Promise<Response> {
   const token = rawToken.trim()
   if (!token || !token.startsWith("bwh_") || token.length < 16 || token.length > 128) {
@@ -458,6 +486,8 @@ export async function ingestBotWebhook(
   if (!webhook) {
     return errorResponse("webhook not found", 404)
   }
+  telemetry.ownerUserId = webhook.ownerUserId
+  telemetry.provider = webhook.provider
 
   if (webhook.transport === "daemon_poll") {
     return errorResponse("webhook not found", 404)

@@ -21,6 +21,7 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { normalizeAnalyticsPlatform } from "@alook/shared/analytics"
 import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
 import {
   HANDLE_KEY,
@@ -172,6 +173,8 @@ export async function handleReadyFrame(
       remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
       ...(controlHeartbeat ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
+      platform: normalizeAnalyticsPlatform(ready.platform),
+      ...(ready.daemonVersion ? { daemonVersion: ready.daemonVersion } : {}),
     })
   }
   if (!controlHeartbeat) {

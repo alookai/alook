@@ -372,4 +372,47 @@ describe("POST /api/analytics/events and recordAnalyticsEvent", () => {
     expect(writeDataPoint.mock.calls[0]?.[0].blobs[4]).toBe("server")
     expect(writeDataPoint.mock.calls[0]?.[0].blobs[5]).toBeTruthy()
   })
+
+  it("accepts native X-Alook-Client operation/lifecycle events with forced empty actorId and rejects forged browser headers", async () => {
+    const validNative = await req.raw("POST", "/api/analytics/events", {
+      headers: {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: {
+        events: [
+          { kind: "operation", name: "native.boot", actorId: "anon_spoofed", clientType: "desktop", platform: "macos", outcome: "ok", durationMs: 180 },
+          { kind: "lifecycle", name: "native.update", actorId: "usr_spoofed", clientType: "mobile", platform: "ios", outcome: "error", errorCode: "dl_fail" },
+          { kind: "feature", name: "feature.use", clientType: "desktop", platform: "macos" },
+          { kind: "activity", name: "session.active", clientType: "mobile", platform: "android" },
+          { kind: "operation", name: "op.web", clientType: "web", platform: "web" },
+          { kind: "operation", name: "op.srv", clientType: "desktop", platform: "server" },
+        ],
+      },
+    })
+    expect(validNative.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(2)
+    expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
+      ["operation", "native.boot", "", "desktop", "macos", "", "", "", "ok", "", ""],
+      ["lifecycle", "native.update", "", "mobile", "ios", "", "", "", "error", "dl_fail", ""],
+    ])
+
+    writeDataPoint.mockClear()
+    const forgedCases: Array<Record<string, string>> = [
+      { "X-Alook-Client": "native", "Content-Type": "application/json", Cookie: "alook_session=abc" },
+      { "X-Alook-Client": "native", "Content-Type": "application/json", Origin: "https://alook.ai" },
+      { "X-Alook-Client": "native", "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
+      { "X-Alook-Client": "native", "Content-Type": "application/json", Referer: "https://alook.ai/c" },
+      { "X-Alook-Client": "native", "Content-Type": "text/plain" },
+      { "X-Alook-Client": "native" },
+    ]
+    for (const headers of forgedCases) {
+      const res = await req.raw("POST", "/api/analytics/events", {
+        headers,
+        rawBody: JSON.stringify({ events: [{ kind: "operation", name: "native.boot", clientType: "desktop", platform: "macos" }] }),
+      })
+      expect(res.status).toBe(403)
+    }
+    expect(writeDataPoint).not.toHaveBeenCalled()
+  })
 })

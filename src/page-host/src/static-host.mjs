@@ -846,9 +846,40 @@ async function handleContentHost(request, url, env, ctx, origins) {
   return new Response(object.body, { status: 200, headers });
 }
 
+export function recordPageHostAnalytics(env, { name, surface = "", target = "", outcome = "ok", errorCode = "", durationMs = 0 }) {
+  try {
+    const dataset = env?.ANALYTICS;
+    if (!dataset || typeof dataset.writeDataPoint !== "function") return false;
+    const clampedDuration = Number.isFinite(durationMs) && durationMs > 0 ? Math.min(durationMs, 86_400_000) : 0;
+    dataset.writeDataPoint({
+      indexes: [`operation:${name}:api`.slice(0, 96)],
+      blobs: ["operation", name, "", "api", "server", "", surface, target, outcome, errorCode, ""],
+      doubles: [clampedDuration, 1],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleStaticPageHostRequest(request, env, ctx) {
   if (!env?.PAGES_BUCKET) return json({ error: "Page storage unavailable" }, 503);
   const url = new URL(request.url);
+  const startedAt = Date.now();
+  let analyticsOp = null;
+  const finish = (op, surface, res) => {
+    const cacheTarget = (res.headers.get("x-alook-cache") ?? "").toLowerCase();
+    const isError = op === "page_host.import" ? res.status >= 400 : res.status >= 500;
+    recordPageHostAnalytics(env, {
+      name: op,
+      surface,
+      target: cacheTarget,
+      outcome: isError ? "error" : "ok",
+      errorCode: res.status >= 400 ? `http_${res.status}` : "",
+      durationMs: Date.now() - startedAt,
+    });
+    return res;
+  };
   try {
     if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/__health") {
       return json({ ok: true });
@@ -859,17 +890,20 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     const publicShareHost = publicShareHostFromEnv(env);
 
     if (publicShareHost && normalizeHostname(url.hostname) === publicShareHost && url.origin !== appOrigin) {
-      return await handlePublicShareHost(request, url, env, ctx);
+      analyticsOp = { name: "page_host.public_share", surface: "public_share" };
+      return finish(analyticsOp.name, analyticsOp.surface, await handlePublicShareHost(request, url, env, ctx));
     }
 
     if (url.origin !== appOrigin) {
-      return await handleContentHost(request, url, env, ctx, origins);
+      analyticsOp = { name: "page_host.content", surface: "content" };
+      return finish(analyticsOp.name, analyticsOp.surface, await handleContentHost(request, url, env, ctx, origins));
     }
 
     const importMatch = /^\/alook\/import\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (importMatch && request.method === "POST") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
-      return await handleImport(request, env, importMatch[1]);
+      analyticsOp = { name: "page_host.import", surface: "import" };
+      return finish(analyticsOp.name, analyticsOp.surface, await handleImport(request, env, importMatch[1]));
     }
 
     const deleteMatch = /^\/alook\/resources\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
@@ -964,6 +998,15 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
   } catch (error) {
     const status = typeof error?.status === "number" ? error.status : 500;
     const message = status < 500 && error?.message ? error.message : "Page host unavailable";
+    if (analyticsOp) {
+      recordPageHostAnalytics(env, {
+        name: analyticsOp.name,
+        surface: analyticsOp.surface,
+        outcome: "error",
+        errorCode: `http_${status}`,
+        durationMs: Date.now() - startedAt,
+      });
+    }
     return json({ error: message }, status);
   }
 }

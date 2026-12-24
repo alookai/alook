@@ -10,6 +10,7 @@ import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
+import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import {
   DIAGNOSTIC_ALARM_HINT_KEY,
   HANDLE_KEY,
@@ -140,9 +141,22 @@ export async function handleMachineUpdateStatusFrame(
   context: WsDurableContext,
   parsed: unknown,
   identity: CommunityMachineIdentity,
+  ws?: WebSocket,
 ): Promise<void> {
   const input = MachineUpdateStatusFrameSchema.safeParse(parsed)
   if (!input.success) return
+  recordWsDoAnalyticsEvent(
+    context.env,
+    {
+      kind: "operation",
+      name: "daemon.self_update",
+      surface: "self_update",
+      target: input.data.phase,
+      outcome: input.data.phase === "started" ? "ok" : "error",
+      ...(input.data.phase !== "started" ? { errorCode: input.data.code } : {}),
+    },
+    readMachineSocketAnalyticsDefaults(ws, identity),
+  )
   try {
     const db = createDb(context.env.DB)
     const epoch = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
@@ -345,6 +359,20 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     if (now - lastAckAt >= COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS) {
       expiredMachineSocket = true
       expiredSockets.add(ws)
+      recordWsDoAnalyticsEvent(
+        context.env,
+        {
+          kind: "lifecycle",
+          name: "ws.machine_disconnect",
+          actorId: state.userId,
+          clientType: "daemon",
+          platform: state.platform ?? "server",
+          ...(state.daemonVersion ? { appVersion: state.daemonVersion } : {}),
+          surface: "ws_machine",
+          outcome: "timeout",
+          errorCode: "heartbeat_expired",
+        },
+      )
       try { ws.close(1011, "Heartbeat lease expired") } catch { }
       continue
     }

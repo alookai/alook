@@ -29,6 +29,10 @@ inspector_port = 9231
 [[send_email]]
 name = "SEND_EMAIL"
 
+[[analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "alook_analytics"
+
 [[durable_objects.bindings]]
 name = "IMAP_POLLER"
 class_name = "ImapPollerDO"

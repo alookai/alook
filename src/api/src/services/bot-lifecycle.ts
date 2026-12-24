@@ -238,9 +238,10 @@ export async function createBotFromValidatedBody(
   userId: string,
   body: ReturnType<typeof CommunityBotCreateRequestSchema.parse>,
 ): Promise<Response> {
+  const startedAt = Date.now()
   const capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
   if (capacity.ownedCount >= capacity.limit) {
-    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: capacity.plan.id, outcome: "error", errorCode: "bot_limit_reached" })
+    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: capacity.plan.id, outcome: "error", errorCode: "bot_limit_reached", durationMs: Date.now() - startedAt })
     return botLimitReachedResponse(capacity)
   }
 
@@ -282,7 +283,9 @@ export async function createBotFromValidatedBody(
     })
   } catch (error) {
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
-    return botLimitReachedResponse(await queries.productPlan.getBotCapacitySummary(db, userId))
+    const currentCapacity = await queries.productPlan.getBotCapacitySummary(db, userId)
+    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: currentCapacity.plan.id, outcome: "error", errorCode: "bot_limit_reached", durationMs: Date.now() - startedAt })
+    return botLimitReachedResponse(currentCapacity)
   }
 
   const owner = await queries.user.getUserPublic(db, userId)
@@ -309,6 +312,16 @@ export async function createBotFromValidatedBody(
     ],
     { greet: body.greet },
   )
+
+  recordAnalyticsEvent(env, {
+    kind: "operation",
+    name: "bot.create",
+    actorId: userId,
+    surface: "bot_create",
+    target: body.runtime,
+    outcome: "ok",
+    durationMs: Date.now() - startedAt,
+  })
 
   return Response.json(
     {

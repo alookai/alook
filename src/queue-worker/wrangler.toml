@@ -41,6 +41,10 @@ binding = "DB"
 database_id = "1593b87c-d8a8-4cdf-b6c0-c80d94442654"
 database_name = "alook-app"
 
+[[analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "alook_analytics"
+
 # Flush bot-wake and mobile-push deliveries immediately instead of waiting on
 # Cloudflare Queues' default 5s batch window.
 [[queues.consumers]]
@@ -77,6 +81,10 @@ service = "alook-ws-do-staging"
 binding = "DB"
 database_id = "e0740361-1859-494d-8b21-9e0279e549c2"
 database_name = "alook-app-staging"
+
+[[env.staging.analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "alook_analytics_staging"
 
 [[env.staging.queues.consumers]]
 queue = "alook-queue-staging"

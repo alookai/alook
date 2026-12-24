@@ -173,6 +173,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
           )
         }
 
+        const startedAt = Date.now()
         const created = await withD1Retry(
           () =>
             queries.communitySchedule.createScheduleEvent(db, {
@@ -191,6 +192,16 @@ export const scheduleRoutes = new Hono<AppEnv>()
         )
 
         if (!created.ok) {
+          recordAnalyticsEvent(c.env, {
+            kind: "operation",
+            name: "schedule.create",
+            actorId: bot.ownerUserId,
+            surface: "schedule",
+            target: "schedule_create",
+            outcome: "error",
+            errorCode: "schedule_limit_reached",
+            durationMs: Date.now() - startedAt,
+          })
           return Response.json(
             { error: `schedule event limit reached (${SCHEDULE_MAX_EVENTS_PER_OWNER})` },
             { status: 409 },
@@ -201,7 +212,15 @@ export const scheduleRoutes = new Hono<AppEnv>()
           eventId: created.event.id,
           reason: "created",
         })
-        recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "schedule", target: "schedule_create" })
+        recordAnalyticsEvent(c.env, {
+          kind: "operation",
+          name: "schedule.create",
+          actorId: bot.ownerUserId,
+          surface: "schedule",
+          target: "schedule_create",
+          outcome: "ok",
+          durationMs: Date.now() - startedAt,
+        })
 
         const creators = await listHouseholdCreators(db, bot.ownerUserId)
         const [event] = await hydrateScheduleEvents(

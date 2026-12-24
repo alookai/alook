@@ -613,4 +613,23 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(badMsg.ack).toHaveBeenCalledTimes(1)
     expect(goodMsg.ack).toHaveBeenCalledTimes(1)
   })
+
+  it("records queue.consume (ok and retry) and queue.dlq_exhausted WAE operation events", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const okMsg = makeMessage(botWake)
+    const errMsg = makeMessage(mobilePush)
+    mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
+      if (task.kind === "mobile-push") throw new Error("apns 503")
+    })
+
+    await handler.queue({ queue: "alook-queue", messages: [okMsg, errMsg] } as never, analyticsEnv)
+    await handler.queue({ queue: "alook-queue-dlq", messages: [makeMessage(mobilePush)] } as never, analyticsEnv)
+
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[2], c[0].blobs[6], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["queue.consume", "", "bot_wake", "ok", ""],
+      ["queue.consume", "user-1", "mobile_push", "error", "retry"],
+      ["queue.dlq_exhausted", "", "mobile-push", "error", "dlq_exhausted"],
+    ])
+  })
 })

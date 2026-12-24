@@ -285,4 +285,22 @@ describe("server GA4 purchase delivery", () => {
       status: "failed", reason: "collection_http_503",
     }))
   })
+
+  it("emits WAE checkout.complete operation event even when GA4 consent is denied", async () => {
+    const writeDataPoint = vi.fn()
+    mocked.getAnalyticsConsent.mockResolvedValue({ decision: "denied", revision: 2 })
+    await deliverInvoicePurchase(
+      db,
+      stripe,
+      { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset },
+      currentInvoice,
+      "owner",
+    )
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      indexes: ["operation:checkout.complete:api"],
+      blobs: ["operation", "checkout.complete", "owner", "api", "server", expect.any(String), "billing", "studio", "ok", "", ""],
+      doubles: [0, 20],
+    }))
+  })
 })

@@ -1,4 +1,5 @@
 import type { CommunityContract, Logger, UserWsClientKind } from "@alook/shared"
+import type { AnalyticsPlatform } from "@alook/shared/analytics"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
@@ -48,6 +49,8 @@ export type ConnectionState =
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string
     presenceRenewedAt?: number
+    platform?: AnalyticsPlatform
+    daemonVersion?: string
   }
 
 export type UserConnectionState = Extract<ConnectionState, { type: "user" }>
@@ -104,7 +107,7 @@ export interface WsDurableContext {
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly workState?: WorkMachineState
-  readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>
+  readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout>; startedAt?: number }>
   readonly machineIdentityCache?: MachineIdentityCache
   readonly userAuthAlarm?: UserAuthAlarmState
 }

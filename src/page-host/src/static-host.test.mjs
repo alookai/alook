@@ -1361,4 +1361,65 @@ describe("static HTML page host", () => {
       globalThis.caches = prevCaches;
     }
   });
+
+  it("records WAE datapoints with exact 11-blob/2-double parity across import, public share, content, and 5xx paths", async () => {
+    const { recordPageHostAnalytics } = await import("./static-host.mjs");
+    const writeDataPoint = vi.fn();
+    expect(recordPageHostAnalytics(undefined, { name: "page_host.import" })).toBe(false);
+    expect(recordPageHostAnalytics({ ANALYTICS: { writeDataPoint: () => { throw new Error("boom"); } } }, { name: "page_host.import" })).toBe(false);
+    expect(recordPageHostAnalytics({ ANALYTICS: { writeDataPoint } }, {
+      name: "page_host.public_share",
+      surface: "public_share",
+      target: "hit",
+      outcome: "ok",
+      durationMs: 12,
+    })).toBe(true);
+    expect(writeDataPoint).toHaveBeenCalledWith({
+      indexes: ["operation:page_host.public_share:api"],
+      blobs: ["operation", "page_host.public_share", "", "api", "server", "", "public_share", "hit", "ok", "", ""],
+      doubles: [12, 1],
+    });
+
+    writeDataPoint.mockClear();
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket, { ANALYTICS: { writeDataPoint } });
+    const artifactId = "art_wae0123456789";
+    const zipBytes = makeZip([{ name: "index.html", data: "<h1>WAE</h1>" }]);
+
+    const impRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
+          "x-alook-title": "WAE",
+        },
+        body: zipBytes,
+      }),
+      env,
+    );
+    expect(impRes.status).toBe(200);
+
+    const token = "B".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash, title: "WAE" }),
+      }),
+      env,
+    );
+    const pubRes = await handleStaticPageHostRequest(new Request(`https://alook.page/p/${token}`), env);
+    expect(pubRes.status).toBe(200);
+
+    bucket.get = async () => { throw new Error("R2 down"); };
+    const errRes = await handleStaticPageHostRequest(new Request(`https://alook.page/p/${token}`), env);
+    expect(errRes.status).toBe(500);
+
+    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[6], c[0].blobs[7], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+      ["page_host.import", "import", "", "ok", ""],
+      ["page_host.public_share", "public_share", "miss", "ok", ""],
+      ["page_host.public_share", "public_share", "", "error", "http_500"],
+    ]);
+  });
 });

@@ -271,6 +271,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       : body.type === "docs"
         ? registerDocAttachment
         : registerPageArchive
+    const startedAt = Date.now()
     const result = await register(
       db,
       c.env,
@@ -287,7 +288,29 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (result.ok) {
       const label = result.page.type === "docs" ? "Doc" : "Page"
       await emitPageReceipt(c, db, agent, `Created ${label} "${result.page.title}"`)
-      recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: result.page.type, target: "page_upload" })
+      recordAnalyticsEvent(c.env, {
+        kind: "operation",
+        name: "page.upload",
+        actorId: agent.ownerUserId,
+        surface: result.page.type,
+        target: "page_upload",
+        outcome: "ok",
+        durationMs: Date.now() - startedAt,
+      })
+    } else {
+      const errorCode = "code" in result && typeof result.code === "string" && result.code
+        ? result.code.toLowerCase()
+        : `http_${result.status}`
+      recordAnalyticsEvent(c.env, {
+        kind: "operation",
+        name: "page.upload",
+        actorId: agent.ownerUserId,
+        surface: body.type ?? "page",
+        target: "page_upload",
+        outcome: "error",
+        errorCode,
+        durationMs: Date.now() - startedAt,
+      })
     }
     return Response.json(
       result.ok

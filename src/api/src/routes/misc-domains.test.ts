@@ -319,11 +319,25 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
     m.createScheduleEvent.mockResolvedValue({ ok: true, event: storedEvent, latestRun: null })
     m.getUsersByIds.mockResolvedValue([])
 
+    const scheduleWrite = vi.fn()
+    const scheduleEnv = { ...env, ANALYTICS: { writeDataPoint: scheduleWrite } as unknown as AnalyticsEngineDataset }
     expect((await req.bot("POST", "/api/community/schedule/events", {
       bearer: "crk_valid",
       body: { title: "Standup", startAt: "2026-12-20T10:00:00.000Z", timeZone: "UTC", sourceMessageRef: "/Studio#0042/general#1" },
-      env,
+      env: scheduleEnv,
     })).status).toBe(201)
+    m.createScheduleEvent.mockResolvedValueOnce({ ok: false, reason: "limit_reached" })
+    expect((await req.bot("POST", "/api/community/schedule/events", {
+      bearer: "crk_valid",
+      body: { title: "Standup 2", startAt: "2026-12-20T11:00:00.000Z", timeZone: "UTC", sourceMessageRef: "/Studio#0042/general#1" },
+      env: scheduleEnv,
+    })).status).toBe(409)
+    expect(
+      scheduleWrite.mock.calls.map((c) => c[0].blobs).filter((b) => b[1] === "schedule.create"),
+    ).toEqual([
+      ["operation", "schedule.create", "u_owner", "api", "server", expect.any(String), "schedule", "schedule_create", "ok", "", ""],
+      ["operation", "schedule.create", "u_owner", "api", "server", expect.any(String), "schedule", "schedule_create", "error", "schedule_limit_reached", ""],
+    ])
 
     m.getScheduleEventById.mockResolvedValue({ event: storedEvent, latestRun: null })
     expect((await req.bot("GET", "/api/community/schedule/events/ev_1", { bearer: "crk_valid", env })).status).toBe(200)

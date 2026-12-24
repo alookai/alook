@@ -235,11 +235,13 @@ describe("POST /api/webhooks/bot/:token", () => {
   })
 
   it("ignores disabled webhooks and returns 404 for daemon_poll webhooks", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
     mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({ enabled: false }))
     const disabledRes = await app.request(
       `https://alook.ai/api/webhooks/bot/${validToken}`,
       { method: "POST", body: "{}" },
-      env,
+      analyticsEnv,
     )
     expect(disabledRes.status).toBe(200)
     await expect(disabledRes.json()).resolves.toEqual({ ok: true, ignored: "disabled" })
@@ -248,9 +250,17 @@ describe("POST /api/webhooks/bot/:token", () => {
     const pollRes = await app.request(
       `https://alook.ai/api/webhooks/bot/${validToken}`,
       { method: "POST", body: "{}" },
-      env,
+      analyticsEnv,
     )
     expect(pollRes.status).toBe(404)
+
+    const ingestCalls = writeDataPoint.mock.calls
+      .map((call) => call[0].blobs)
+      .filter((blobs) => blobs[1] === "webhook.ingest")
+    expect(ingestCalls).toEqual([
+      ["operation", "webhook.ingest", "owner_1", "api", "server", expect.any(String), "github", "", "ok", "", ""],
+      ["operation", "webhook.ingest", "owner_1", "api", "server", expect.any(String), "github", "", "error", "http_404", ""],
+    ])
   })
 
   it("filters payloads across GitHub, Sentry, Stripe, Linear, and Generic (JSON + plain text) while letting GitHub ping bypass filters", async () => {

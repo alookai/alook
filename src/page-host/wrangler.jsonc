@@ -9,6 +9,9 @@
   "r2_buckets": [
     { "binding": "PAGES_BUCKET", "bucket_name": "alook-community-media" }
   ],
+  "analytics_engine_datasets": [
+    { "binding": "ANALYTICS", "dataset": "alook_analytics" }
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] },
     { "tag": "v2", "deleted_classes": ["ArtifactObject", "SiteHubObject"] }

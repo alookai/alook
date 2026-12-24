@@ -247,9 +247,11 @@ describe("OwnerScheduleDurableObject doNamesCache eviction", () => {
       })
     })
 
+    const writeDataPoint = vi.fn()
     const env = {
       DB: {} as D1Database,
       WS_DO: { idFromName: vi.fn((n: string) => n), get: vi.fn(() => ({ fetch: vi.fn() })) },
+      ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
     } as unknown as Env
     const ctx = {
       storage: {
@@ -267,6 +269,10 @@ describe("OwnerScheduleDurableObject doNamesCache eviction", () => {
       expect(phase1Calls).toBe(1)
       expect(phase2Calls).toBe(2)
       expect(mocks.dispatchBotPrivateInboxEvent).toHaveBeenCalledTimes(1)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      indexes: ["operation:schedule.alarm_fire:api"],
+      blobs: ["operation", "schedule.alarm_fire", "owner-1", "api", "server", "", "schedule", "dispatched", "ok", "", ""],
+    }))
       expect(mocks.dispatchBotPrivateInboxEvent.mock.calls[0]?.[3]).not.toHaveProperty("prefetchedRun")
     } finally {
       mocks.claimDueEventOccurrences.mockReset()
