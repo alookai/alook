@@ -190,6 +190,7 @@ describe("cookie-human-auth middleware", () => {
       { DB: {} as D1Database } as AppEnv["Bindings"],
     )
     expect(noSecret.status).toBe(503)
+    expect(noSecret.headers.get("Retry-After")).toBe("1")
 
     const okRes = await testApp.request(
       "https://alook.ai/api/community/test-cookie",

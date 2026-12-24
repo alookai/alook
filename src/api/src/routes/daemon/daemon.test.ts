@@ -101,6 +101,7 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
 })
 
 import { queries } from "@alook/shared/db"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { app } from "../../app"
 
 const REPORT_ID = "dbr_0123456789abcdef"
@@ -970,19 +971,41 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(unauthRes.status).toBe(401)
   })
 
-  it("hides internal error details on POST /api/community/daemon/activate", async () => {
+  it("hides internal error details on POST /api/community/daemon/activate and returns 503 on retryable D1 failures", async () => {
+    const activateReq = () =>
+      app.request(
+        "https://alook.ai/api/community/daemon/activate",
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer cmt_pairing_token_1234567890", "Content-Type": "application/json" },
+          body: JSON.stringify({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: "a".repeat(64) }),
+        },
+        makeEnv(),
+      )
+
     q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(new Error("SQLITE_CONSTRAINT: secret table internal_tokens"))
-    const res = await app.request(
-      "https://alook.ai/api/community/daemon/activate",
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_pairing_token_1234567890", "Content-Type": "application/json" },
-        body: JSON.stringify({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: "a".repeat(64) }),
-      },
-      makeEnv(),
-    )
+    const res = await activateReq()
     expect(res.status).toBe(500)
     await expect(res.json()).resolves.toEqual({ error: "activate failed" })
     expect(res.headers.get("cache-control")).toBe("private, no-store")
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(
+        makeD1Error("internal_error", {
+          query: 'update "community_machine_session" set "epoch" = ? where "token" = ?',
+          params: ["secret-pairing-token"],
+          causeMessage: "internal error; reference = e_activate_503",
+        }),
+      )
+      const transientRes = await activateReq()
+      expect(transientRes.status).toBe(503)
+      expect(transientRes.headers.get("Retry-After")).toBe("1")
+      const warnText = JSON.stringify(warnSpy.mock.calls[0]?.[0])
+      expect(warnText).toContain("internal error; reference = e_activate_503")
+      expect(warnText).not.toContain("secret-pairing-token")
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })

@@ -1,4 +1,5 @@
-import { WORK_THREAD_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WORK_THREAD_HEADER } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 import {
@@ -539,5 +540,34 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(smallRes.status).toBe(200)
     expect(smallArrayBuffer).toHaveBeenCalledOnce()
     expect(new Uint8Array(await smallRes.arrayBuffer())).toEqual(smallBytes)
+  })
+
+  it("maps retryable D1 failures on download, thumbnail, and preview-token routes to 503 with Retry-After", async () => {
+    const transient = makeD1Error("internal_error")
+    m.getReadableAttachmentById.mockRejectedValueOnce(transient)
+    const dlRes = await humanGet("c1/attachments/att_1")
+    expect(dlRes.status).toBe(503)
+    expect(dlRes.headers.get("Retry-After")).toBe("1")
+
+    m.getReadableAttachmentById.mockRejectedValueOnce(transient)
+    const thumbRes = await humanGet("c1/attachments/att_1/thumbnail")
+    expect(thumbRes.status).toBe(503)
+    expect(thumbRes.headers.get("Retry-After")).toBe("1")
+
+    m.getReadableAttachmentById.mockRejectedValueOnce(transient)
+    const envWithRl = {
+      ...makeEnv(),
+      WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ allowed: true })) } as unknown as Fetcher,
+    }
+    const tokenRes = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token",
+      {
+        method: "POST",
+        headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      },
+      envWithRl,
+    )
+    expect(tokenRes.status).toBe(503)
+    expect(tokenRes.headers.get("Retry-After")).toBe("1")
   })
 })

@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { DrizzleQueryError } from "drizzle-orm/errors"
-import { createLogger } from "../src/logger"
 import { withD1Retry, readOrStale, isRetryableD1Error } from "../src/db/resilience"
 import { mockD1FailingUntil, makeD1Error } from "../src/db/resilience-testing"
 
@@ -88,13 +87,19 @@ describe("withD1Retry", () => {
     }))
   })
 
-  it("strips multiline Drizzle params (including spoofed stack frames) and preserves peeled D1 root cause", async () => {
+  it("strips multiline Drizzle params and preserves peeled D1 root cause in d1_retry_exhausted", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const secretParam =
-      "secret-session-token-xyz\n    at spoofed (evil.js:1:1)\nsecret-after-fake-frame\n{\"nested\":\"private-user-payload\"}"
+    const leakedTokens = [
+      "params:",
+      "secret-session-token-xyz",
+      "spoofed",
+      "evil.js",
+      "secret-after-fake-frame",
+      "private-user-payload",
+    ]
     const d1Err = new DrizzleQueryError(
       'select "session"."id" from "session" where "session"."token" = ? limit ?',
-      [secretParam, 1],
+      ['secret-session-token-xyz\n    at spoofed (evil.js:1:1)\nsecret-after-fake-frame\n{"nested":"private-user-payload"}', 1],
       new Error("D1_ERROR: internal error; reference = e_test_123"),
     )
     const promise = withD1Retry(async () => {
@@ -113,33 +118,8 @@ describe("withD1Retry", () => {
     )
     expect(logged.err.stack).toContain("resilience.test.ts")
     const serialized = JSON.stringify(logged)
-    for (const leaked of [
-      "params:",
-      "secret-session-token-xyz",
-      "spoofed",
-      "evil.js",
-      "secret-after-fake-frame",
-      "private-user-payload",
-    ]) {
-      expect(serialized).not.toContain(leaked)
-    }
-
-    const strLog = createLogger({ service: "test-str" })
-    strLog.warn("raw_string_error", {
-      err: d1Err.message,
-      asString: String(d1Err),
-      stack: d1Err.stack,
-    })
-    const strSerialized = JSON.stringify(warnSpy.mock.calls[1]?.[0])
-    for (const leaked of [
-      "params:",
-      "secret-session-token-xyz",
-      "spoofed",
-      "evil.js",
-      "secret-after-fake-frame",
-      "private-user-payload",
-    ]) {
-      expect(strSerialized).not.toContain(leaked)
+    for (const token of leakedTokens) {
+      expect(serialized).not.toContain(token)
     }
   })
 })

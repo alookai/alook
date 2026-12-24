@@ -1,5 +1,6 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
 import { BUSINESS_SCHEMA_VERSION, WORK_THREAD_HEADER } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -625,5 +626,40 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(dedupRes.status).toBe(200)
     expect(headAttempts).toBe(2)
+
+    // Retryable D1 failure during bot and work-thread attachment uploads returns 503 + Retry-After
+    const okEnv = makeEnv(
+      vi.fn(async (_key: string, _body: unknown, opts?: { sha256?: string }) => ({
+        httpEtag: '"etag-1"',
+        size: 5,
+        checksums: { sha256: opts?.sha256 ? Buffer.from(opts.sha256, "hex") : undefined },
+      })),
+    )
+    q.communityAttachment.createAttachment.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const bot503 = await req.bot("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: makeFileForm("hello", "a.txt", "text/plain"),
+      env: okEnv,
+    })
+    expect(bot503.status).toBe(503)
+    expect(bot503.headers.get("Retry-After")).toBe("1")
+
+    q.communityMachine.findActiveCredentialByBearer.mockResolvedValueOnce({
+      userId: "human_1",
+      machineId: "m_1",
+      credentialId: "cred_1",
+    })
+    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
+      channelId: "wt_1",
+      ownerUserId: "human_1",
+      machineId: "m_1",
+    })
+    q.communityAttachment.createAttachment.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const wt503 = await req.raw("POST", "/api/community/channels/wt_1/attachments", {
+      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
+      rawBody: makeFileForm("hello", "a.txt", "text/plain"),
+      env: okEnv,
+    })
+    expect(wt503.status).toBe(503)
+    expect(wt503.headers.get("Retry-After")).toBe("1")
   })
 })

@@ -20,11 +20,14 @@ const mockAuthenticateAccessCode = vi.fn()
 
 vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("@alook/shared/db", () =>
-  mockSharedDbQueries({
-    session: { getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args) },
-    communityMachine: { findActiveCredentialByBearer: (...args: unknown[]) => mockFindActiveCredentialByBearer(...args) },
-    automation: { authenticateAccessCode: (...args: unknown[]) => mockAuthenticateAccessCode(...args) },
-  }),
+  mockSharedDbQueries(
+    {
+      session: { getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args) },
+      communityMachine: { findActiveCredentialByBearer: (...args: unknown[]) => mockFindActiveCredentialByBearer(...args) },
+      automation: { authenticateAccessCode: (...args: unknown[]) => mockAuthenticateAccessCode(...args) },
+    },
+    { preserveD1Retry: true },
+  ),
 )
 
 import {
@@ -170,36 +173,42 @@ describe("daemon, pairing, and automation auth middleware", () => {
     })
   })
 
-  it("maps retryable D1 errors in requireDaemonAuth to 503 with Retry-After and keeps non-D1 errors as 500", async () => {
+  it("exhausts real withD1Retry in requireDaemonAuth to return 503 with Retry-After and keeps non-D1 errors as 500", async () => {
     const app = buildApp()
     const env = makeEnv()
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.useFakeTimers()
 
     try {
-      mockFindActiveCredentialByBearer.mockRejectedValueOnce(
-        makeD1Error("internal_error", {
-          query: 'select "id" from "community_machine_credential" where "credential_hash" = ?',
-          params: ["secret-cred-hash-999\nline2"],
-          causeMessage: "internal error; reference = e_daemon_503",
-        }),
-      )
-      const transientRes = await app.request(
+      const transientErr = makeD1Error("internal_error", {
+        query: 'select "id" from "community_machine_credential" where "credential_hash" = ?',
+        params: ["secret-cred-hash-999\nline2"],
+        causeMessage: "internal error; reference = e_daemon_503",
+      })
+      mockFindActiveCredentialByBearer.mockRejectedValue(transientErr)
+      const resPromise = app.request(
         "https://alook.ai/api/community/test/daemon",
         { headers: { Authorization: "Bearer cmk_live" } },
         env,
       )
+      await vi.runAllTimersAsync()
+      const transientRes = await resPromise
+
+      expect(mockFindActiveCredentialByBearer).toHaveBeenCalledTimes(4)
       expect(transientRes.status).toBe(503)
       expect(transientRes.headers.get("Retry-After")).toBe("1")
       await expect(transientRes.json()).resolves.toEqual({
         error: "service temporarily unavailable",
       })
-      expect(warnSpy).toHaveBeenCalledOnce()
-      const warnText = JSON.stringify(warnSpy.mock.calls[0]?.[0])
+      const warnText = JSON.stringify(warnSpy.mock.calls.map((c) => c[0]))
+      expect(warnText).toContain("d1_retry_exhausted")
+      expect(warnText).toContain("transient api error")
       expect(warnText).toContain("internal error; reference = e_daemon_503")
       expect(warnText).not.toContain("params:")
       expect(warnText).not.toContain("secret-cred-hash-999")
 
+      mockFindActiveCredentialByBearer.mockReset()
       mockFindActiveCredentialByBearer.mockRejectedValueOnce(new Error("unexpected bug"))
       const bugRes = await app.request(
         "https://alook.ai/api/community/test/daemon",
@@ -210,6 +219,7 @@ describe("daemon, pairing, and automation auth middleware", () => {
       expect(bugRes.headers.get("Retry-After")).toBeNull()
       expect(errorSpy).toHaveBeenCalledOnce()
     } finally {
+      vi.useRealTimers()
       warnSpy.mockRestore()
       errorSpy.mockRestore()
     }
@@ -318,6 +328,15 @@ describe("daemon, pairing, and automation auth middleware", () => {
     )
     expect(unavailable.status).toBe(503)
     expect(cancelSpy).toHaveBeenCalledOnce()
+
+    mockAuthenticateAccessCode.mockRejectedValueOnce(new Error("d1 down"))
+    const dbDownAuto = await app.request(
+      "https://alook.ai/api/community/test/auto",
+      { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
+      env,
+    )
+    expect(dbDownAuto.status).toBe(503)
+    expect(dbDownAuto.headers.get("Retry-After")).toBe("1")
 
     mockAuthenticateAccessCode.mockImplementationOnce(async () => ({
       codeId: "code_1",

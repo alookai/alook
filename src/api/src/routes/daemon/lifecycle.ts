@@ -1,6 +1,6 @@
 import type { AnalyticsPlatform } from "@alook/shared/analytics"
 import { CommunityDaemonActivateRequestSchema, CommunityDaemonEnrollAgentRequestSchema, createLogger, WS_EVENTS, type CommunityDaemonActivateResponse, type CommunityDaemonEnrollAgentResponse, type CommunityMachineCreated } from "@alook/shared"
-import { queries, withD1Retry } from "@alook/shared/db"
+import { isRetryableD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
@@ -136,8 +136,11 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
             return c.json(errorBody, 409)
         }
       }
+      if (isRetryableD1Error(err)) {
+        throw err
+      }
       activateLog.error("activate failed", {
-        err: err instanceof Error ? err.message : String(err),
+        err: err instanceof Error ? err : String(err),
       })
       return c.json({ error: "activate failed" }, 500)
     }

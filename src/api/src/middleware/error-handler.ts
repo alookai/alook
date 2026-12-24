@@ -3,8 +3,9 @@ import {
   createLogger,
   extractErrorCauseMessage,
   stripDrizzleErrorParams,
+  type Logger,
 } from "@alook/shared/logger"
-import type { ErrorHandler, MiddlewareHandler } from "hono"
+import type { Context, ErrorHandler, MiddlewareHandler } from "hono"
 import { HTTPException } from "hono/http-exception"
 import type { AppEnv } from "../types"
 
@@ -58,7 +59,7 @@ export const apiErrorHandler: ErrorHandler<AppEnv> = (err, c) => {
     ...(cause !== undefined ? { cause } : {}),
   }
   if (isRetryableD1Error(err)) {
-    logger.warn("transient d1 api error", logFields)
+    logger.warn("transient api error", logFields)
     return withRequestId(
       c.json({ error: "service temporarily unavailable" }, 503, { "Retry-After": "1" }),
       requestId,
@@ -69,4 +70,16 @@ export const apiErrorHandler: ErrorHandler<AppEnv> = (err, c) => {
     c.json({ error: "internal server error" }, 500),
     requestId,
   )
+}
+
+export function handleRouteInternalError(
+  c: Context<AppEnv>,
+  log: Pick<Logger, "error">,
+  event: string,
+  fields: Record<string, string>,
+  err: unknown,
+): Response {
+  if (isRetryableD1Error(err)) throw err
+  log.error(event, { ...fields, err: err instanceof Error ? err : String(err) })
+  return c.json({ error: "internal error", code: "internal" }, 500)
 }

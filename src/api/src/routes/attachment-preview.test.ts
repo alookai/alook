@@ -1,4 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 import {
@@ -512,5 +513,29 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(res.headers.get("Retry-After")).toBe("17")
     expect(res.headers.get("Cache-Control")).toContain("private, no-store")
     expect(mocks.getReadableAttachmentById).not.toHaveBeenCalled()
+  })
+
+  it("maps retryable D1 failures on preview shim and isolated preview host to 503 with Retry-After and keeps non-retryable errors as 500", async () => {
+    mocks.getReadableAttachmentById.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const shimRes = await app.request(PREVIEW_SHIM_URL, { headers: IFRAME_SAME_ORIGIN }, makeEnv())
+    expect(shimRes.status).toBe(503)
+    expect(shimRes.headers.get("Retry-After")).toBe("1")
+
+    const { token } = signHtmlPreviewToken(SECRET, {
+      attachmentId: "att_1",
+      channelId: "c1",
+      userId: "u1",
+    })
+    const isolatedUrl = `https://preview.alook.page/_att/${encodeURIComponent(token)}`
+
+    mocks.getReadableAttachmentById.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const isolated503 = await fetchIsolated(isolatedUrl, { headers: IFRAME_CROSS_SITE }, makeEnv())
+    expect(isolated503.status).toBe(503)
+    expect(isolated503.headers.get("Retry-After")).toBe("1")
+
+    mocks.getReadableAttachmentById.mockRejectedValueOnce(new Error("unexpected preview boom"))
+    const isolated500 = await fetchIsolated(isolatedUrl, { headers: IFRAME_CROSS_SITE }, makeEnv())
+    expect(isolated500.status).toBe(500)
+    expect(isolated500.headers.get("Retry-After")).toBeNull()
   })
 })

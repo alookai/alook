@@ -15,6 +15,7 @@ export interface LoggerOptions {
 }
 
 const DRIZZLE_PARAMS_RE = /\r?\nparams:[\s\S]*$/
+const MAX_SANITIZE_DEPTH = 4
 
 export function stripDrizzleErrorParams(text: string): string {
   if (!text.includes("Failed query:") || !text.includes("params:")) {
@@ -29,14 +30,16 @@ export function extractErrorCauseMessage(err: unknown): string | undefined {
   let lastText: string | undefined
   const seen = new Set<unknown>([err])
   for (let depth = 0; depth < 8 && cur !== undefined; depth += 1) {
+    if (seen.has(cur)) break
+    seen.add(cur)
     if (typeof cur === "string") {
-      lastText = stripDrizzleErrorParams(cur)
+      const cleaned = stripDrizzleErrorParams(cur)
+      if (cleaned.trim()) lastText = cleaned
       break
     }
     if (cur instanceof Error) {
-      lastText = stripDrizzleErrorParams(cur.message)
-      if (cur.cause === undefined || seen.has(cur.cause)) break
-      seen.add(cur.cause)
+      const cleaned = stripDrizzleErrorParams(cur.message)
+      if (cleaned.trim()) lastText = cleaned
       cur = cur.cause
       continue
     }
@@ -55,7 +58,7 @@ function serializeLoggedError(err: Error): {
   let stack = err.stack
   if (stack) {
     if (message !== rawMessage && stack.includes(rawMessage)) {
-      stack = stack.replace(rawMessage, message)
+      stack = stack.replace(rawMessage, () => message)
     }
     stack = stripDrizzleErrorParams(stack)
   }
@@ -65,6 +68,47 @@ function serializeLoggedError(err: Error): {
     ...(cause !== undefined ? { cause } : {}),
     stack,
   }
+}
+
+function isDrizzleLikeObject(obj: Record<string, unknown>): boolean {
+  return (
+    (typeof obj.query === "string" && "params" in obj)
+    || (typeof obj.message === "string" && obj.message.includes("Failed query:"))
+  )
+}
+
+function sanitizeLogValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth = 0,
+): unknown {
+  if (value instanceof Error) return serializeLoggedError(value)
+  if (typeof value === "string") return stripDrizzleErrorParams(value)
+  if (typeof value !== "object" || value === null) return value
+  if (value instanceof Date || value instanceof RegExp) return value
+  if (seen.has(value)) return "[Circular]"
+  if (depth >= MAX_SANITIZE_DEPTH) return "[MaxDepth]"
+  seen.add(value)
+  if (Array.isArray(value)) {
+    const out = value.map((item) => sanitizeLogValue(item, seen, depth + 1))
+    seen.delete(value)
+    return out
+  }
+  const record = value as Record<string, unknown>
+  const dropParams = isDrizzleLikeObject(record)
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(record)) {
+    if (dropParams && key === "params") continue
+    let propVal: unknown
+    try {
+      propVal = record[key]
+    } catch {
+      continue
+    }
+    out[key] = sanitizeLogValue(propVal, seen, depth + 1)
+  }
+  seen.delete(value)
+  return out
 }
 
 export class Logger {
@@ -128,12 +172,9 @@ export class Logger {
       ts: new Date().toISOString(),
     }
 
+    const seen = new WeakSet<object>()
     for (const [k, v] of Object.entries(entry)) {
-      if (v instanceof Error) {
-        entry[k] = serializeLoggedError(v)
-      } else if (typeof v === "string") {
-        entry[k] = stripDrizzleErrorParams(v)
-      }
+      entry[k] = sanitizeLogValue(v, seen)
     }
 
     const output: string | Record<string, unknown> = this.pretty

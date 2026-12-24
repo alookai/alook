@@ -302,7 +302,7 @@ describe("community contract and Zod v4 validation middleware", () => {
       expect(warnSpy).toHaveBeenCalledOnce()
       expect(errorSpy).not.toHaveBeenCalled()
       const warnLog = warnSpy.mock.calls[0]?.[0] as Record<string, unknown>
-      expect(warnLog.msg).toBe("transient d1 api error")
+      expect(warnLog.msg).toBe("transient api error")
       expect(warnLog.cause).toBe("D1_ERROR: internal error; reference = e_api_503")
       const warnText = JSON.stringify(warnLog)
       expect(warnText).not.toContain("params:")

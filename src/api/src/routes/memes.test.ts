@@ -1,4 +1,5 @@
 import { BUILTIN_MEMES, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { groupAttachments } from "../services/member-dto"
 import type { ApiEnv } from "../types"
@@ -521,6 +522,12 @@ describe("community/memes routes", () => {
     expect(res2.status).toBe(500)
     await ctx2.flush()
     expect(mockR2Delete).not.toHaveBeenCalled()
+
+    // Case 3: Retryable D1 failure surfaces 503 + Retry-After via apiErrorHandler
+    q.communityMeme.listUserMemes.mockRejectedValueOnce(makeD1Error("internal_error"))
+    const res3 = await app.request("https://alook.ai/api/community/memes", { headers: baseHeaders() }, makeEnv())
+    expect(res3.status).toBe(503)
+    expect(res3.headers.get("Retry-After")).toBe("1")
   })
 
   it("rejects oversized meme multipart requests before buffering 25MiB and works via app.request without ExecutionContext", async () => {
