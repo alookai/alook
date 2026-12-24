@@ -21,7 +21,6 @@
     "./community-profile-reads": "./src/community/profile-reads.ts",
     "./community-resources": "./src/community/resources.ts",
     "./community-meme": "./src/community/meme.ts",
-    "./community-work-threads": "./src/community/work-threads.ts",
     "./community-work-turn-embed": "./src/community/work-turn-embed.ts",
     "./lib/sqlite-binary": "./src/lib/sqlite-binary.ts",
     "./schemas": "./src/schemas.ts",
