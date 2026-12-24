@@ -1,4 +1,4 @@
-import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, isWorkThreadApprovalCardType, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
+import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
 import { groupAttachments } from "./member-dto"
@@ -304,15 +304,11 @@ export async function loadCommittedMessageCore(
     throw new Error("committed participant outcome is outside message scope")
   }
 
-  const isWorkThreadApprovalCard =
-    channel.type === "work_thread" && isWorkThreadApprovalCardType(message.type)
   const notificationCandidates = participantCandidates ?? (isLargePublic ? contentUserIds : contentCandidates)
   const candidateNotificationUserIds = uniqueIds(notificationCandidates).filter(
-    (id) => isWorkThreadApprovalCard || id !== message.authorId,
+    (id) => id !== message.authorId,
   )
-  const attentionIds = uniqueIds(rawAttentionUserIds).filter(
-    (id) => isWorkThreadApprovalCard || id !== message.authorId,
-  )
+  const attentionIds = uniqueIds(rawAttentionUserIds).filter((id) => id !== message.authorId)
   const eligibilityUserIds = uniqueIds([...candidateNotificationUserIds, ...attentionIds])
   const notificationUserIds = candidateNotificationUserIds.filter((id) => contentSet.has(id))
 
@@ -531,7 +527,7 @@ export async function hydrateBrowserMessage(
   messageEvent: MessageDeliveryBatch["messageEvent"]
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
-  const canHaveApprovalCards = channel.type === "dm" || channel.type === "work_thread"
+  const canHaveApprovalCards = channel.type === "dm"
   const creationRequestPromise =
     canHaveApprovalCards && message.type === "bot_creation_request"
       ? queries.communityBotCreation

@@ -1663,21 +1663,12 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       ownerUserId: "owner_u",
     })
 
-    // 2e. work_thread: owner replies to own bot_stealth_2 when another bot_stealth is first in contentUserIds
-    //     -> bot_stealth_2 MUST stay kind: "bot" (uses channel.creatorId, never peerRecipientId); missing creatorId fails closed!
+    // 2e. Non-server non-DM broadcast scope always fails closed (masks hidden bots as kind: "human")
     const wtCore = await loadCommittedMessageCore(db, "msg_wt_owner_reply", { joinedParticipantUserIds: [] })
     const wtHydrated = await hydrateBrowserMessage(db, wtCore, BUSINESS_SCHEMA_VERSION)
-    expect(wtHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth_2")).toMatchObject({
-      id: "bot_stealth_2",
-      kind: "bot",
-      ownerUserId: "owner_u",
-    })
-    const wtNoCreatorHydrated = await hydrateBrowserMessage(
-      db,
-      { ...wtCore, channel: { ...wtCore.channel, creatorId: null } },
-      BUSINESS_SCHEMA_VERSION,
-    )
-    expect(wtNoCreatorHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth_2")?.kind).toBe("human")
+    const wtHiddenBot = wtHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth_2")
+    expect(wtHiddenBot).toMatchObject({ id: "bot_stealth_2", kind: "human", aboutMe: "" })
+    expect(wtHiddenBot?.ownerUserId).toBeUndefined()
 
     // Claudette Addendum 2: projectChannelMemberProfiles on a server channel MUST branch on scope.kind === "server" FIRST
     // and fail closed when serverMember is hidden OR missing, even if row.isBot === true!

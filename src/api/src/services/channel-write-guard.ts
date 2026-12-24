@@ -3,7 +3,6 @@ import {
   isMessageBearingSurface,
   isThread,
   isUniqueConstraintError,
-  isWorkThread,
   supportsMessageProperty,
   type CreationTrait,
 } from "@alook/shared"
@@ -54,7 +53,7 @@ export function requireChildSurface(
 export function requirePinnableSurface(
   channelType: string | null | undefined,
 ): ApiWriteGuardResult {
-  if (isDm(channelType) || isWorkThread(channelType)) {
+  if (isDm(channelType)) {
     return { ok: false, status: 400, error: "this surface does not support pinning" }
   }
   if (!isMessageBearingSurface(channelType)) {

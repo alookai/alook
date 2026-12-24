@@ -308,10 +308,10 @@ export async function createThreadForUser(
       error: auth.status === 404 ? "message not found" : auth.error,
     }
   }
-  if (auth.value.surface === "work_thread") {
-    return { ok: false, status: 400, error: "work threads do not support child threads" }
-  }
   const channel = auth.value.channel
+  if (!["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
+    return { ok: false, status: 404, error: "message not found" }
+  }
 
   if (channel.parentChannelId) {
     return {

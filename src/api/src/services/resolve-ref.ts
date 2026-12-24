@@ -8,7 +8,6 @@ import {
   GROUP_SERVER,
   parseNameAndTag,
   parseRef,
-  WORK_SERVER,
   type CommunityChannelResource,
 } from "@alook/shared"
 import { channelRowFromKernelHead, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
@@ -19,6 +18,8 @@ import { guardDmOpen } from "./dm-guard"
 import type { ApiFanoutDeps } from "./fanout"
 import type { ApiMessageTarget } from "./message-create"
 import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess } from "./permissions"
+
+const LIVE_CHANNEL_TYPES = new Set(["text", "forum", "thread", "dm", "group_dm"])
 
 export type ApiTargetResolution =
   | { kind: "channel"; channelId: string; canonicalRef?: string }
@@ -62,9 +63,6 @@ function parseAndValidateChannelRef(
   if (parsed.server === DM_SERVER && parsed.threadRootSeq !== undefined) {
     return { ok: false, status: 404, error: "DM threads are not supported" }
   }
-  if (parsed.server === WORK_SERVER && parsed.threadRootSeq !== undefined) {
-    return { ok: false, status: 404, error: "work thread sub-threads are not supported" }
-  }
   if (parsed.server === GROUP_SERVER && !GROUP_DM_ID_RE.test(parsed.channel)) {
     return { ok: false, status: 400, error: "invalid group ref, expected /.group/<8-char-id>" }
   }
@@ -105,9 +103,13 @@ export async function resolveTargetForMember(
     { route: "community/resolve-ref:kernel-target" },
   )
   if (res.ok) {
+    const resolvedChannel = res.resolved.channel
+    if (!LIVE_CHANNEL_TYPES.has(resolvedChannel.type)) {
+      return { error: 404, message: "channel not found" }
+    }
     return {
       kind: "channel",
-      channelId: res.resolved.channel.id,
+      channelId: resolvedChannel.id,
       ...(res.resolved.canonicalRef ? { canonicalRef: res.resolved.canonicalRef } : {}),
     }
   }
@@ -135,7 +137,6 @@ export async function resolveTargetForMember(
     return { error: 404, message: `no message with seq #${parsed.threadRootSeq} in this channel` }
   }
   if (parsed.server === GROUP_SERVER) return { error: 404, message: "group not found" }
-  if (parsed.server === WORK_SERVER) return { error: 404, message: "work thread not found" }
   return {
     error: 404,
     message: res.error === "server not found" ? "server not found" : `channel not found: ${parsed.channel}`,
@@ -376,16 +377,19 @@ export async function resolveMessageTarget(
       },
     }
   }
-  if (ch.type === "group_dm" || ch.type === "work_thread") {
+  if (ch.type === "group_dm") {
     return {
       ok: true,
       value: {
-        target: { kind: ch.type, channelId: ch.id },
+        target: { kind: "group_dm", channelId: ch.id },
         isDm: false,
-        access: { surface: ch.type, channel: channelRow, ...canSendField },
+        access: { surface: "group_dm", channel: channelRow, ...canSendField },
         ...extraMeta,
       },
     }
+  }
+  if (!LIVE_CHANNEL_TYPES.has(ch.type)) {
+    return { ok: false, status: 404, error: "channel not found" }
   }
   if (intent === "communicate" && !resolved.canWrite) {
     return { ok: false, status: 403, error: "This channel is read-only" }

@@ -1,4 +1,4 @@
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, isDmRef, isGroupDm, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, isDmRef, isGroupDm, isThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { Hono } from "hono"
@@ -88,7 +88,7 @@ async function handleBotChannelMember(
 
   const { channel, isPrivate } = access.value
 
-  if (isGroupDm(channel.type) || isWorkThread(channel.type)) {
+  if (isGroupDm(channel.type)) {
     const groupMembers = await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)
     const members = await createActorEgress(db, botUserId).projectCliGroupMembers(
       groupMembers.map((m) => ({

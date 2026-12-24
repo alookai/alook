@@ -1,4 +1,4 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { ATTACHMENT_REUPLOAD_HINT } from "./attachment-upload"
@@ -16,7 +16,6 @@ export type ApiMessageTarget =
   | { kind: "thread"; channelId: string; parentChannelId: string; serverId: string | null }
   | { kind: "dm"; channelId: string; otherUserId: string }
   | { kind: "group_dm"; channelId: string }
-  | { kind: "work_thread"; channelId: string }
   | { kind: "forum"; channelId: string; serverId: string }
 
 export interface ApiIncomingMessageBody {
@@ -128,7 +127,7 @@ export async function createCommunityMessage(
     expectedSeq?: number
     initialSeq?: number
     attachmentIds?: string[]
-    attachmentUploadScope?: "bot" | "work_thread"
+    attachmentUploadScope?: "bot"
     deferBroadcast?: boolean
     clientNonce?: string
     skipNoncePrecheck?: boolean
@@ -189,13 +188,11 @@ export async function createCommunityMessage(
     beforeWrite ? ((await beforeWrite()) ?? errResult) : errResult
 
   const content = typeof body.content === "string" ? body.content : ""
-  const maxContentLength =
-    target.kind === "work_thread" ? WORK_TURN_PROMPT_MAX_LENGTH : MAX_MESSAGE_CONTENT_LENGTH
-  if (content.length > maxContentLength) {
+  if (content.length > MAX_MESSAGE_CONTENT_LENGTH) {
     return finishEarlyError({
       ok: false,
       status: 400,
-      error: `content must be ≤ ${maxContentLength} characters`,
+      error: `content must be ≤ ${MAX_MESSAGE_CONTENT_LENGTH} characters`,
     })
   }
 
@@ -237,7 +234,6 @@ export async function createCommunityMessage(
   const mentionType: MentionType | undefined =
     explicitMentionedUserIds === undefined
     && !skipMentions
-    && target.kind !== "work_thread"
     && isMentionType(body.mentionType)
       ? body.mentionType
       : undefined
@@ -302,13 +298,12 @@ export async function createCommunityMessage(
   const preReadBlocked = beforeHeavyReads?.()
   if (preReadBlocked) return preReadBlocked
 
-  if (skipMentions || explicitMentionedUserIds !== undefined || target.kind === "work_thread") {
+  if (skipMentions || explicitMentionedUserIds !== undefined) {
     const validated = validateReplyMsg(await resolveReplyLookup())
     if (!validated.ok) return finishEarlyError(validated.result)
     resolvedReplyMsg = validated.msg
     if (
-      target.kind !== "work_thread"
-      && type !== "system"
+      type !== "system"
       && replyToId
       && resolvedReplyMsg?.authorId
       && resolvedReplyMsg.authorId !== authorId
@@ -322,19 +317,17 @@ export async function createCommunityMessage(
         (uid) => uid !== authorId,
       )
       const visibleIds =
-        target.kind === "work_thread"
-          ? new Set(explicitMentionedUserIds.filter((uid) => uid !== authorId))
-          : candidatesToCheck.length > 0
-            ? await withD1Retry(
-                () =>
-                  queries.communityChannel.filterChannelVisibleUserIds(
-                    db,
-                    target.channelId,
-                    candidatesToCheck,
-                  ),
-                { route: "message-handler:filter-visible" },
-              )
-            : new Set<string>()
+        candidatesToCheck.length > 0
+          ? await withD1Retry(
+              () =>
+                queries.communityChannel.filterChannelVisibleUserIds(
+                  db,
+                  target.channelId,
+                  candidatesToCheck,
+                ),
+              { route: "message-handler:filter-visible" },
+            )
+          : new Set<string>()
       for (const uid of explicitMentionedUserIds) {
         if (uid === authorId || !visibleIds.has(uid)) continue
         mentionTargets.add(uid)
@@ -571,7 +564,6 @@ export async function createCommunityMessage(
           preserveReadStateWhenOtherUnread:
             target.kind === "dm"
             || target.kind === "group_dm"
-            || target.kind === "work_thread"
             || !target.serverId
               ? {}
               : { serverId: target.serverId },

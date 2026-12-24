@@ -14,12 +14,11 @@ import {
   REMOTE_TUNNEL_MAX_BYTES,
   REMOTE_TUNNEL_TIMEOUT_MS,
   sameHostForbiddenBody,
-  WORK_THREAD_HEADER,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
-import { requireCommunityActor, requireDaemonAuth } from "../../middleware/auth"
+import { requireCommunityActor } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { getPrimaryDb } from "../../services/db"
 import { withR2Retry } from "../../services/r2-retry"
@@ -185,17 +184,6 @@ async function resolveBotRemoteCaller(c: Context<AppEnv>): Promise<RemoteCallerR
   return { ok: true, ownerUserId: actor.ownerUserId, sourceMachineId: actor.machineId, targetId, agentId: bot.id }
 }
 
-async function resolveWorkRemoteCaller(c: Context<AppEnv>): Promise<RemoteCallerResult> {
-  const daemon = c.get("daemonAuth")!
-  const workThreadId = c.req.header(WORK_THREAD_HEADER)?.trim() ?? ""
-  if (!workThreadId) return { ok: false, response: jsonError(c, 400, "missing X-Work-Thread-Id header", "INVALID_WORK_THREAD") }
-  const thread = await queries.communityWorkThread.getWorkThreadByChannelId(getPrimaryDb(c.env.DB), workThreadId)
-  if (!thread || thread.ownerUserId !== daemon.userId || thread.machineId !== daemon.machineId) {
-    return { ok: false, response: jsonError(c, 404, "work thread not found", "WORK_THREAD_NOT_FOUND") }
-  }
-  return { ok: true, ownerUserId: daemon.userId, sourceMachineId: daemon.machineId, targetId: c.req.param("id")?.trim() ?? "", agentId: `work:${workThreadId}` }
-}
-
 async function mintTransferTicket(c: Context<AppEnv>, input: { ownerUserId: string; sourceMachineId: string; targetId: string }): Promise<Response> {
   if (!c.env.COMMUNITY_MEDIA || !c.env.BETTER_AUTH_SECRET) return jsonError(c, 503, "ephemeral transfer storage unavailable", "TRANSFER_UNAVAILABLE")
   const limit = await checkRateLimit(c.env, "community:transferTicket", input.ownerUserId)
@@ -280,16 +268,8 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
     const caller = await resolveBotRemoteCaller(c)
     return caller.ok ? relayEncryptedTunnel(c, caller) : caller.response
   })
-  .post("/:id/work-tunnel", requireDaemonAuth(), async (c) => {
-    const caller = await resolveWorkRemoteCaller(c)
-    return caller.ok ? relayEncryptedTunnel(c, caller) : caller.response
-  })
   .post("/:id/transfer-ticket", requireCommunityActor(), async (c) => {
     const caller = await resolveBotRemoteCaller(c)
-    return caller.ok ? mintTransferTicket(c, caller) : caller.response
-  })
-  .post("/:id/work-transfer-ticket", requireDaemonAuth(), async (c) => {
-    const caller = await resolveWorkRemoteCaller(c)
     return caller.ok ? mintTransferTicket(c, caller) : caller.response
   })
   .put("/transfer-blobs/:transferId", async (c) => {

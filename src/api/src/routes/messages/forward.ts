@@ -51,14 +51,11 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     if (!targetResolved.ok) {
       return Response.json({ error: targetResolved.error }, { status: targetResolved.status })
     }
-    if (
-      targetResolved.value.target.kind === "forum"
-      || targetResolved.value.target.kind === "work_thread"
-    ) {
+    if (targetResolved.value.target.kind === "forum") {
       return c.json(
         {
           error:
-            "cannot forward directly into a forum or work thread; choose a channel, thread, or direct message",
+            "cannot forward directly into a forum; choose a channel, thread, or direct message",
         },
         400,
       )

@@ -356,27 +356,16 @@ async function resolveFirstNewBoundaryMessage(
   throughSeq: number,
 ) {
   if (channelType === "forum" || afterSeq >= throughSeq) return null
-  return channelType === "work_thread"
-    ? withD1Retry(
-        () =>
-          queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
-            channelId,
-            ownerUserId: viewerId,
-            afterSeq,
-            throughSeq,
-          }),
-        { route: "community/messages:entry-new-target" },
-      )
-    : withD1Retry(
-        () =>
-          queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
-            channelId,
-            viewerId,
-            afterSeq,
-            throughSeq,
-          }),
-        { route: "community/messages:entry-new-target" },
-      )
+  return withD1Retry(
+    () =>
+      queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
+        channelId,
+        viewerId,
+        afterSeq,
+        throughSeq,
+      }),
+    { route: "community/messages:entry-new-target" },
+  )
 }
 
 export async function readCommunityConversationEntry(
@@ -522,7 +511,6 @@ export async function readCommunityConversationEntry(
         ? {
             newBoundary: {
               afterSeq: boundarySeq,
-              isWorkThread: target.access.channel.type === "work_thread",
             },
           }
         : {}),

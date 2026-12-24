@@ -67,12 +67,12 @@ function scopeCacheKey(scope: ActorVisibilityScope): string {
       return `gdm:${scope.viewerId}`
     case "dm":
       return `dm:${scope.viewerId}`
-    case "work_thread":
-      return `work:${scope.viewerId}`
     case "viewer":
       return `viewer:${scope.viewerId}:${scope.alwaysHideNonFriends ? "1" : "0"}`
     case "owner_self":
       return `owner:${scope.ownerUserId}`
+    default:
+      return "bgdm"
   }
 }
 
@@ -543,11 +543,7 @@ export function createActorEgress(db: Database, viewerId: string) {
       const nonDmBroadcastScope = (): ActorVisibilityScope =>
         channel.serverId
           ? { kind: "broadcast_server", serverId: channel.serverId }
-          : channel.type === "work_thread"
-            ? channel.creatorId
-              ? { kind: "work_thread", viewerId: channel.creatorId }
-              : { kind: "broadcast_group_dm" }
-            : { kind: "broadcast_group_dm" }
+          : { kind: "broadcast_group_dm" }
 
       if (
         authorResourceProfile

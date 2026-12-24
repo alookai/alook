@@ -14,7 +14,7 @@ export async function requireBotMessageSurfaceAccess(
   const access = await requireMessageSurfaceAccess(db, channelId, userId)
   if (!access.ok) return access
   if (access.value.surface === "dm") return { ok: true, value: access.value }
-  if (access.value.surface === "group_dm" || access.value.surface === "work_thread") {
+  if (access.value.surface === "group_dm") {
     return { ok: true, value: { surface: "group_dm", channel: access.value.channel, canSend: true } }
   }
   return { ok: true, value: { surface: "channel", channel: access.value.channel } }

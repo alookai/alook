@@ -434,10 +434,10 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
       headers: humanHeaders("tok_owner"),
       body: JSON.stringify({ type: "thread", messageId: "msg_wt_1" }),
     })
-    expect(wtRes.status).toBe(400)
+    expect(wtRes.status).toBe(404)
     expect(budgeted.counters.d1Waves).toBe(2)
     await expect(wtRes.json()).resolves.toMatchObject({
-      error: { code: "invalid_input", message: "work threads do not support child threads" },
+      error: { code: "not_found", message: "message not found" },
     })
 
     budgeted.reset()

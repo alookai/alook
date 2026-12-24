@@ -59,7 +59,6 @@ describe("Messaging Kernel R3 targeted service coverage (resolve-ref, message-di
     })
     expect(await resolveTargetForMember(h.db, "alice", "/.work/nonexistent-wt")).toMatchObject({
       error: 404,
-      message: "work thread not found",
     })
 
     // resolveMessageTarget invalid ref & createDmIfMissing guard failure

@@ -1,4 +1,4 @@
-import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
+import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
 import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -142,8 +142,8 @@ export const channelItemRoutes = new Hono<AppEnv>()
     }
 
     const isGroup = isGroupDm(channel.type)
-    if (isWorkThread(channel.type)) {
-      return c.json({ error: "use /api/work/threads/[id] to update a work thread" }, 400)
+    if (!["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
+      return c.json({ error: "channel not found" }, 404)
     }
     const [body, bodyErr] = await parseJsonBody<{
       name?: unknown

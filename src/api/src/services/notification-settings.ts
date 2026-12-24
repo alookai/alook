@@ -126,7 +126,6 @@ export async function buildChannelNotificationSettingResult(
     ?? (channel.parentChannelId
       ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
       : undefined)
-    ?? (channel.type === "work_thread" ? "mentions" : undefined)
   const rawDefault = channel.serverId
     ? lookup.serverDefaultByServerId?.get(channel.serverId)
     : undefined

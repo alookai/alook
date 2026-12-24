@@ -116,9 +116,9 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
     const body = (await res.json()) as { channels: ChannelListItem[] }
     const refs = body.channels.map((c) => c.ref)
     expect(refs).toEqual([
-      "/Alook#5620/issues/#397", "/.dm/Alice#0001", "/.work/wt_1", "/.group/grp_1", "/Alook#5620/general", "/Alook#5620/issues",
+      "/Alook#5620/issues/#397", "/.dm/Alice#0001", "/.group/grp_1", "/Alook#5620/general", "/Alook#5620/issues",
     ])
-    for (const excluded of ["/Alook#5620/issues/#398", "/Alook#5620/issues/#399", "/.dm/Blocked#0002", "/.dm/Gone#0003"]) {
+    for (const excluded of ["/.work/wt_1", "/Alook#5620/issues/#398", "/Alook#5620/issues/#399", "/.dm/Blocked#0002", "/.dm/Gone#0003"]) {
       expect(refs).not.toContain(excluded)
     }
     expect(body.channels[0]).toMatchObject({

@@ -4,30 +4,23 @@ import type { AppEnv } from "../../types"
 
 const mockGetMachineByIdForUser = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
-const mockGetWorkThreadByChannelId = vi.fn()
 const mockWsDoFetch = vi.fn()
 const mockCheckRateLimit = vi.fn<(...args: unknown[]) => Promise<{ allowed: boolean; retryAfterSec?: number }>>(async () => ({ allowed: true, retryAfterSec: 0 }))
 const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({}))
 const mockGetDb = vi.fn((..._args: unknown[]) => ({}))
 
 let currentActor: Record<string, unknown> | null = null
-let currentDaemonAuth: { userId: string; machineId: string } | null = null
 
 vi.mock("@alook/shared/db", () => ({
   queries: {
     communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
     communityBot: { getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args) },
-    communityWorkThread: { getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args) },
   },
 }))
 vi.mock("../../middleware/auth", () => ({
   requireCommunityActor: () => async (c: any, next: any) => {
     if (!currentActor) return c.json({ error: "unauthorized" }, 401)
     c.set("actor", currentActor); await next()
-  },
-  requireDaemonAuth: () => async (c: any, next: any) => {
-    if (!currentDaemonAuth) return c.json({ error: "unauthorized" }, 401)
-    c.set("daemonAuth", currentDaemonAuth); await next()
   },
 }))
 vi.mock("../../services/db", () => ({
@@ -53,7 +46,7 @@ function makeEnv() {
   return { DB: {} } as any
 }
 
-describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", () => {
+describe("POST /api/community/machines/:id/local-clones/tunnel", () => {
   const postTunnel = (machineId: string, body: unknown = { requestId: "req_1", envelope: SAMPLE_ENV }) =>
     makeApp().fetch(
       new Request(`http://localhost/api/community/machines/${machineId}/local-clones/tunnel`, {
@@ -62,27 +55,9 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
       makeEnv(),
     )
 
-  const postWorkTunnel = (
-    machineId: string,
-    workThreadId?: string,
-    body: unknown = { requestId: "req_wt_1", envelope: SAMPLE_ENV },
-  ) =>
-    makeApp().fetch(
-      new Request(`http://localhost/api/community/machines/${machineId}/work-tunnel`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(workThreadId !== undefined ? { "x-work-thread-id": workThreadId } : {}),
-        },
-        body: JSON.stringify(body),
-      }),
-      makeEnv(),
-    )
-
   beforeEach(() => {
     vi.clearAllMocks()
     currentActor = { kind: "bot", userId: "bot_1", ownerUserId: "owner_1", machineId: "cm_A", isActive: true }
-    currentDaemonAuth = { userId: "owner_1", machineId: "cm_A" }
     mockGetMachineByIdForUser.mockImplementation(async (_db: unknown, _owner: string, id: string) =>
       id === "cm_A"
         ? { id: "cm_A", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_A, hostFingerprint: "a".repeat(64) }) }
@@ -93,7 +68,6 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
             : null,
     )
     mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Elwira", discriminator: "8700", isActive: true, allowRemoteMachines: true, machineId: "cm_A" })
-    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_A" })
     mockWsDoFetch.mockResolvedValue(Response.json({ type: "machine:tunnel_res", requestId: "req_1", status: 200, envelope: SAMPLE_ENV }, { status: 200 }))
   })
 
@@ -175,36 +149,6 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
     })
     expect(forwarded.mainBot).toBeUndefined()
   })
-
-  it("authorizes work-tunnel via daemon auth + bound work thread and enforces owner/same-host isolation", async () => {
-    expect((await postWorkTunnel("cm_B")).status).toBe(400)
-
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce(null)
-    expect((await postWorkTunnel("cm_B", "wt_missing")).status).toBe(404)
-
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "other_owner", machineId: "cm_A" })
-    expect((await postWorkTunnel("cm_B", "wt_1")).status).toBe(404)
-
-    mockGetWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_OTHER" })
-    expect((await postWorkTunnel("cm_B", "wt_1")).status).toBe(404)
-
-    expect((await postWorkTunnel("cm_A", "wt_1")).status).toBe(400)
-    expect((await postWorkTunnel("cm_A2", "wt_1")).status).toBe(400)
-
-    const ok = await postWorkTunnel("cm_B", "wt_1")
-    expect(ok.status).toBe(200)
-    const forwarded = JSON.parse(mockWsDoFetch.mock.calls.at(-1)![2].body)
-    expect(forwarded).toMatchObject({
-      type: "machine:tunnel_req",
-      requestId: "req_wt_1",
-      kind: "rpc",
-      agentId: "work:wt_1",
-      sourceMachineId: "cm_A",
-      sourcePubKey: PUB_A,
-      envelope: SAMPLE_ENV,
-    })
-    expect(forwarded.mainBot).toBeUndefined()
-  })
 })
 
 function makeFakeR2Bucket() {
@@ -254,7 +198,6 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
     vi.clearAllMocks()
     bucket = makeFakeR2Bucket()
     currentActor = { kind: "bot", userId: "bot_1", ownerUserId: "owner_1", machineId: "cm_A", isActive: true }
-    currentDaemonAuth = { userId: "owner_1", machineId: "cm_A" }
     mockGetMachineByIdForUser.mockImplementation(async (_db: unknown, _owner: string, id: string) =>
       id === "cm_A"
         ? { id: "cm_A", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_A, hostFingerprint: "a".repeat(64) }) }
@@ -263,10 +206,9 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
           : null,
     )
     mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Elwira", discriminator: "8700", isActive: true, allowRemoteMachines: true, machineId: "cm_A" })
-    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_A" })
   })
 
-  it("mints bot & work-thread transfer tickets, enforces single-write PUT, delete-on-read GET, and DELETE cleanup", async () => {
+  it("mints bot transfer tickets, enforces single-write PUT, delete-on-read GET, and DELETE cleanup", async () => {
     const app = makeApp()
     const env = makeTransferEnv()
 
@@ -284,16 +226,6 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
     }
     expect(ticket.transferId).toMatch(/^tr_[a-f0-9]{32}$/)
     expect(ticket.maxBytes).toBe(25 * 1024 * 1024)
-
-    // Work-thread ticket works too
-    const wtTicketRes = await app.fetch(
-      new Request("http://localhost/api/community/machines/cm_B/work-transfer-ticket", {
-        method: "POST",
-        headers: { "x-work-thread-id": "wt_1" },
-      }),
-      env,
-    )
-    expect(wtTicketRes.status).toBe(200)
 
     const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 42, 99])
 
