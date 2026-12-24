@@ -17,6 +17,7 @@ export const LANDING_HERO = {
   loggedOutCta: "Get started",
   loggedInCta: "Open Alook",
   downloadCta: "Download Desktop",
+  desktopBenefitNote: "Less setup",
   webCtaLoggedOut: "Use Web",
   webCtaLoggedIn: "Open Web App",
   openSourceLink: "100% Open Source",

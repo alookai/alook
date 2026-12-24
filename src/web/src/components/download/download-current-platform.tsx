@@ -1,10 +1,11 @@
 "use client"
 
-import { ArrowDown, ArrowUpRight } from "lucide-react"
+import { ArrowUpRight } from "lucide-react"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, currentDownloadTargets, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
+import { DesktopPlatformIcon, formatInstallerSizeLabel, InstallerSizeBadge } from "./platform-icon"
 
 // The shared keycap button (ui/Button styles + data-variant for the theme), on a native link.
 const PRIMARY = buttonVariants({ size: "lg" }) + " h-12 px-5 text-sm"
@@ -41,25 +42,29 @@ export function DownloadCurrentPlatform({ installers, initialEnvironment }: { in
   if (choices.length) {
     return (
       <>
-        {choices.map((installer) => (
-          <a
-            key={installer.id}
-            data-variant="default"
-            className={PRIMARY}
-            href={installer.url}
-            onClick={() => trackDesktopDownloadClicked({
-              surface: "download_page",
-              platform: TARGET_PLATFORM_BY_ID[installer.id] ?? "unknown",
-              delivery: "direct_installer",
-            })}
-          >
-            <ArrowDown size={18} aria-hidden="true" />
-            {chooseChip ? (CHIP_CHOICE_LABELS[installer.id] ?? LABELS[installer.id]) : LABELS[installer.id]}
-          </a>
-        ))}
+        {choices.map((installer) => {
+          const platform = TARGET_PLATFORM_BY_ID[installer.id] ?? "unknown"
+          return (
+            <a
+              key={installer.id}
+              data-variant="default"
+              className={PRIMARY}
+              href={installer.url}
+              onClick={() => trackDesktopDownloadClicked({
+                surface: "download_page",
+                platform,
+                delivery: "direct_installer",
+              })}
+            >
+              <DesktopPlatformIcon platform={platform} className="size-4.5" />
+              <span>{chooseChip ? (CHIP_CHOICE_LABELS[installer.id] ?? LABELS[installer.id]) : LABELS[installer.id]}</span>
+              <InstallerSizeBadge sizeLabel={formatInstallerSizeLabel(installer.bytes)} testId="download-current-size" />
+            </a>
+          )
+        })}
       </>
     )
   }
-  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}>Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
-  return <a data-variant="default" className={PRIMARY} href="#desktop"><ArrowDown size={18} aria-hidden="true" />Choose your platform</a>
+  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}><DesktopPlatformIcon platform="ios" className="size-4.5" />Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
+  return <a data-variant="default" className={PRIMARY} href="#desktop"><DesktopPlatformIcon platform="unknown" className="size-4.5" />Choose your platform</a>
 }

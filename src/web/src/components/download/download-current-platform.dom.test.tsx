@@ -186,3 +186,23 @@ it("tracks desktop_download_clicked on primary installer, iOS TestFlight, and pl
     spy.mockRestore()
   }
 })
+
+it("renders the matching platform icon and formatted installer size pill for real release bytes", () => {
+  const sizedInstallers = DOWNLOAD_TARGETS.map((target) => ({
+    id: target.id,
+    version: "0.1.116",
+    bytes: target.id === "windows-exe" ? 5_114_776 : 7_064_055,
+    url: `https://github.com/alookai/alook/releases/download/v0.1.116/${target.id}`,
+  }))
+  const { container, rerender } = render(
+    <DownloadCurrentPlatform installers={sizedInstallers} initialEnvironment={{ platform: "macos", architecture: "arm64" }} />,
+  )
+  expect(container.querySelector('[data-platform-icon="macos"]')).not.toBeNull()
+  expect(screen.getByTestId("download-current-size")).toHaveTextContent("6.7 MB")
+
+  rerender(
+    <DownloadCurrentPlatform installers={sizedInstallers} initialEnvironment={{ platform: "windows", architecture: "x64" }} />,
+  )
+  expect(container.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
+  expect(screen.getByTestId("download-current-size")).toHaveTextContent("4.9 MB")
+})

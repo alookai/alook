@@ -30,6 +30,7 @@ export function HeroSection({
   primaryCtaLabel,
   webCtaLabel,
   secondaryCta,
+  desktopBenefitNote,
   ctaFootnote,
   headlineClassName,
   headlineStyle,
@@ -56,6 +57,7 @@ export function HeroSection({
   primaryCtaLabel?: string;
   webCtaLabel?: string;
   secondaryCta?: HeroSecondaryCta | null;
+  desktopBenefitNote?: ReactNode;
   ctaFootnote?: ReactNode;
   headlineClassName?: string;
   headlineStyle?: CSSProperties;
@@ -116,7 +118,7 @@ export function HeroSection({
     ? (webCtaLabel ?? (isLoggedIn ? "Open Web App" : "Use Web"))
     : (primaryCtaLabel ?? (isLoggedIn ? "Open app" : "Get started"));
   const appEntranceIcon = primaryCtaMode === "download" ? (
-    <Globe className="size-4 shrink-0" aria-hidden="true" />
+    <Globe className="size-3.5 shrink-0" aria-hidden="true" />
   ) : (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
@@ -124,6 +126,9 @@ export function HeroSection({
       <line x1="15" y1="12" x2="3" y2="12" />
     </svg>
   );
+  const appEntranceClassName = primaryCtaMode === "download"
+    ? "inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+    : cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName);
   const appEntranceCta = isLoggedIn ? (
     <a
       href="/c/me"
@@ -131,10 +136,11 @@ export function HeroSection({
       onClick={() => trackLandingCtaClicked({ cta_name: "open_app" })}
       data-variant={appEntranceVariant}
       data-testid={primaryCtaMode === "download" ? "hero-web-cta" : undefined}
-      className={cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName)}
+      className={appEntranceClassName}
     >
       {appEntranceIcon}
-      {appEntranceLabel}
+      <span className="leading-none">{appEntranceLabel}</span>
+      {primaryCtaMode === "download" && <span aria-hidden="true" className="text-xs leading-none opacity-70">↗</span>}
     </a>
   ) : (
     <DocumentNavigationLink
@@ -143,10 +149,11 @@ export function HeroSection({
       onClick={event => trackLandingCtaClicked({ cta_name: "get_started" }, event)}
       data-variant={appEntranceVariant}
       data-testid={primaryCtaMode === "download" ? "hero-web-cta" : undefined}
-      className={cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName)}
+      className={appEntranceClassName}
     >
       {appEntranceIcon}
-      {appEntranceLabel}
+      <span className="leading-none">{appEntranceLabel}</span>
+      {primaryCtaMode === "download" && <span aria-hidden="true" className="text-xs leading-none opacity-70">↗</span>}
     </DocumentNavigationLink>
   );
 
@@ -292,15 +299,31 @@ export function HeroSection({
         {/* CTA */}
         <div className="hero-ctas mt-8 shrink-0 flex flex-wrap items-center justify-center gap-3">
           {primaryCtaMode === "download" ? (
-            <>
-              <HeroDownloadCta
-                fallbackLabel={primaryCtaLabel ?? "Download Desktop"}
-                highlight={highlightPrimaryCta}
-                className={ctaSizingClassName}
-                {...primaryHoverHandlers}
-              />
+            <div
+              className={cn(
+                "flex flex-col items-center gap-2 sm:flex-row sm:gap-3",
+                desktopBenefitNote ? "sm:items-end" : "sm:items-center",
+              )}
+            >
+              <div className="inline-flex flex-col items-center gap-1.5">
+                {desktopBenefitNote && (
+                  <p
+                    data-testid="hero-desktop-benefit-note"
+                    className="px-1 text-center text-xs font-medium leading-none tracking-tight"
+                    style={{ color: "var(--landing-text-muted)" }}
+                  >
+                    {desktopBenefitNote}
+                  </p>
+                )}
+                <HeroDownloadCta
+                  fallbackLabel={primaryCtaLabel ?? "Download Desktop"}
+                  highlight={highlightPrimaryCta}
+                  className={ctaSizingClassName}
+                  {...primaryHoverHandlers}
+                />
+              </div>
               {appEntranceCta}
-            </>
+            </div>
           ) : (
             <>
               {appEntranceCta}

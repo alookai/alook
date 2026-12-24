@@ -145,7 +145,7 @@ describe("resolveWebDesktopDownloadAction", () => {
       openInNewTab: false,
       primaryLabel: "Download for Windows",
       specLabel: "Windows · x64 · v0.1.95",
-      platformIcon: "monitor",
+      platformIcon: "windows",
       showAllPlatforms: true,
     })
 
@@ -231,7 +231,7 @@ describe("resolveWebDesktopDownloadAction", () => {
       openInNewTab: true,
       primaryLabel: "Download for Windows",
       specLabel: "Windows",
-      platformIcon: "monitor",
+      platformIcon: "windows",
       showAllPlatforms: true,
     })
 
