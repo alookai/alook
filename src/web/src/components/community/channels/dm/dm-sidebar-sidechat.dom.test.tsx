@@ -568,3 +568,302 @@ describe("DmSidebar virtualizer re-measures expanded rows after order changes", 
     }
   })
 })
+
+describe("PR #2699 R2 P1 regressions (cold-load chevron, active-DM unread, ghost pruning, concurrent/aborted open)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("renders the expand chevron on cold load when dm.hasSidechats is true with 0 live clones and 0 cached child threads (P1 #13)", async () => {
+    const { registry, queryClient } = createOwnedBotRegistry({
+      clones: [],
+      persistedThreads: [],
+    })
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input)
+      if (url.includes("/api/community/channels/dm_alli/threads")) {
+        return contractJsonResponse({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          channelId: "dm_alli",
+          channel: {
+            id: "dm_alli",
+            type: "dm",
+            serverId: null,
+            categoryId: null,
+            name: null,
+            topic: "",
+            parentChannelId: null,
+            parentMessageId: null,
+            creatorId: null,
+            position: 0,
+            archived: false,
+            createdAt: "2026-12-25T00:00:00.000Z",
+            lastMessageAt: "2026-12-25T01:00:00.000Z",
+            messageCount: 1,
+          },
+          threads: [{
+            id: "ch_cold_hist",
+            type: "thread",
+            serverId: null,
+            categoryId: null,
+            name: "Yesterday's cold sidechat",
+            topic: "",
+            parentChannelId: "dm_alli",
+            parentMessageId: "msg_op_cold",
+            creatorId: "u_owner",
+            position: 0,
+            archived: false,
+            createdAt: "2026-12-24T10:00:00.000Z",
+            lastMessageAt: "2026-12-24T12:00:00.000Z",
+            messageCount: 3,
+          }],
+          page: { hasMore: false, nextCursor: null },
+          included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+        })
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+
+    const view = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[{ ...botDmRow, hasSidechats: true }]}
+            activeDm={null}
+            onPickDm={vi.fn()}
+            onShowFriends={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    const toggle = view.getByTestId(tid.dmBotTasksToggle("bot_alli"))
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(toggle)
+
+    await waitFor(() => {
+      expect(view.getByTestId(tid.dmBotTasksRow("ch_cold_hist"))).toHaveTextContent("Yesterday's cold sidechat")
+    })
+    assertZeroCloneTerminology(view.container)
+  })
+
+  it("keeps the collapsed bot row unread dot visible even while viewing the bot's main DM (P1 #14)", () => {
+    const { registry, queryClient } = createOwnedBotRegistry({
+      clones: [],
+      persistedThreads: [{ id: "ch_unread_sc", name: "Unread sidechat", unread: true }],
+    })
+
+    const view = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[{ ...botDmRow, unread: false }]}
+            activeDm="dm_alli"
+            onPickDm={vi.fn()}
+            onShowFriends={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    const parentRow = view.getByTestId(tid.dmRow("dm_alli"))
+    expect(parentRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+
+    fireEvent.click(view.getByTestId(tid.dmBotTasksToggle("bot_alli")))
+    expect(parentRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()
+    expect(view.getByTestId(tid.dmBotTasksRow("ch_unread_sc")).querySelector('[data-slot="dm-bot-sidechat-unread"]')).not.toBeNull()
+  })
+
+  it("prunes deleted or archived ghost sidechats when GET /threads returns hasMore: false (P1 #17)", async () => {
+    const { registry, queryClient } = createOwnedBotRegistry({
+      clones: [],
+      persistedThreads: [
+        { id: "ch_alive", name: "Still active" },
+        { id: "ch_deleted_ghost", name: "Deleted elsewhere" },
+      ],
+    })
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input)
+      if (url.includes("/api/community/channels/dm_alli/threads")) {
+        return contractJsonResponse({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          channelId: "dm_alli",
+          channel: {
+            id: "dm_alli",
+            type: "dm",
+            serverId: null,
+            categoryId: null,
+            name: null,
+            topic: "",
+            parentChannelId: null,
+            parentMessageId: null,
+            creatorId: null,
+            position: 0,
+            archived: false,
+            createdAt: "2026-12-25T00:00:00.000Z",
+            lastMessageAt: "2026-12-25T01:00:00.000Z",
+            messageCount: 1,
+          },
+          threads: [{
+            id: "ch_alive",
+            type: "thread",
+            serverId: null,
+            categoryId: null,
+            name: "Still active",
+            topic: "",
+            parentChannelId: "dm_alli",
+            parentMessageId: "msg_op_alive",
+            creatorId: "u_owner",
+            position: 0,
+            archived: false,
+            createdAt: "2026-12-25T00:00:00.000Z",
+            lastMessageAt: "2026-12-25T01:00:00.000Z",
+            messageCount: 1,
+          }],
+          page: { hasMore: false, nextCursor: null },
+          included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+        })
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+
+    const view = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[botDmRow]}
+            activeDm={null}
+            onPickDm={vi.fn()}
+            onShowFriends={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(view.getByTestId(tid.dmBotTasksToggle("bot_alli")))
+    await waitFor(() => {
+      expect(view.queryByTestId(tid.dmBotTasksRow("ch_deleted_ghost"))).toBeNull()
+    })
+    expect(view.getByTestId(tid.dmBotTasksRow("ch_alive"))).toBeInTheDocument()
+  })
+
+  it("tracks concurrent pending sidechat keys independently and cancels navigation when unmounting or switching route mid-POST (P1 #18)", async () => {
+    const taskA: BotCloneSummary = {
+      id: "c_task_a",
+      purpose: "Task A",
+      status: "idle",
+      createdAt: "2026-12-25T01:00:00.000Z",
+      dmChannelId: null,
+    }
+    const taskB: BotCloneSummary = {
+      id: "c_task_b",
+      purpose: "Task B",
+      status: "idle",
+      createdAt: "2026-12-25T01:01:00.000Z",
+      dmChannelId: null,
+    }
+    const { registry, queryClient } = createOwnedBotRegistry({ clones: [taskA, taskB] })
+    const resolvers: Array<{ signal?: AbortSignal | null; resolve: (res: Response) => void }> = []
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+    fetchMock.mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input)
+      if (url.includes("/api/community/bots/bot_alli/sidechats")) {
+        return new Promise<Response>((resolve) => {
+          resolvers.push({ signal: init?.signal, resolve })
+        })
+      }
+      return Promise.resolve(contractJsonResponse({
+        contractVersion: BUSINESS_SCHEMA_VERSION,
+        channelId: "dm_alli",
+        channel: {
+          id: "dm_alli",
+          type: "dm",
+          serverId: null,
+          categoryId: null,
+          name: null,
+          topic: "",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: null,
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-25T00:00:00.000Z",
+          lastMessageAt: "2026-12-25T01:00:00.000Z",
+          messageCount: 1,
+        },
+        threads: [],
+        page: { hasMore: false, nextCursor: null },
+        included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+      }))
+    })
+
+    const onPickDm = vi.fn()
+    const view = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[botDmRow]}
+            activeDm="dm_alli"
+            onPickDm={onPickDm}
+            onShowFriends={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(view.getByTestId(tid.dmBotTasksToggle("bot_alli")))
+    const btnA = view.getByTestId(tid.dmBotTasksRow("c_task_a")) as HTMLButtonElement
+    const btnB = view.getByTestId(tid.dmBotTasksRow("c_task_b")) as HTMLButtonElement
+    fireEvent.click(btnA)
+    fireEvent.click(btnB)
+
+    await waitFor(() => {
+      expect(resolvers).toHaveLength(2)
+      expect(btnA).toBeDisabled()
+      expect(btnB).toBeDisabled()
+    })
+
+    // Switching activeDm mid-flight aborts in-flight POSTs and prevents navigation hijack.
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[botDmRow]}
+            activeDm="dm_other"
+            onPickDm={onPickDm}
+            onShowFriends={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+    expect(resolvers[0]!.signal?.aborted).toBe(true)
+    expect(resolvers[1]!.signal?.aborted).toBe(true)
+
+    await act(async () => {
+      resolvers[0]!.resolve(contractJsonResponse({
+        channelId: "ch_sc_a",
+        channelRef: "/.dm/Alli#6011/#10",
+        parentChannelId: "dm_alli",
+        parentMessageId: "msg_op_a",
+        openerSeq: 10,
+        name: "Task A",
+        cloneId: "c_task_a",
+        machineOnline: true,
+      }))
+      resolvers[1]!.resolve(contractJsonResponse({
+        channelId: "ch_sc_b",
+        channelRef: "/.dm/Alli#6011/#11",
+        parentChannelId: "dm_alli",
+        parentMessageId: "msg_op_b",
+        openerSeq: 11,
+        name: "Task B",
+        cloneId: "c_task_b",
+        machineOnline: true,
+      }))
+    })
+    expect(onPickDm).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+})

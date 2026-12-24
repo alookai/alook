@@ -40,6 +40,7 @@ export function DmSidebarBotTasksFolder({
   fallbackModelLabel = null,
   activeSidechatId = null,
   pendingItemKey = null,
+  pendingItemKeys,
   onOpenSidechat,
   testIds,
   className,
@@ -53,6 +54,7 @@ export function DmSidebarBotTasksFolder({
   fallbackModelLabel?: string | null
   activeSidechatId?: string | null
   pendingItemKey?: string | null
+  pendingItemKeys?: ReadonlySet<string>
   onOpenSidechat?: (item: BotSidechatItem) => void
   testIds?: {
     folder: string
@@ -95,7 +97,7 @@ export function DmSidebarBotTasksFolder({
         <ul data-slot="dm-bot-tasks-list" className={styles.list}>
           {visibleItems.map((item) => {
             const working = item.status === "working"
-            const isPending = pendingItemKey === item.key
+            const isPending = Boolean(pendingItemKeys?.has(item.key) || pendingItemKey === item.key)
             const isActive = Boolean(activeSidechatId && item.channelId === activeSidechatId)
             const showUnread = item.unread && !isActive
             const isLiveBacked = Boolean(item.cloneId)

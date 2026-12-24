@@ -627,7 +627,16 @@ export function publishCommunityForumFeed(queryClient: QueryClient, forumChannel
         participantCount: participantCountByChannelId.get(thread.id) ?? 0,
       }, registry.collections.channels.get(thread.id))
     })
-    upsertRows(registry, "channels", rows)
+    if (input.channel.type === "dm" && !input.page.hasMore) {
+      replaceRows(
+        registry,
+        "channels",
+        rows,
+        (row) => row.serverId === null && row.type === "thread" && row.parentChannelId === forumChannelId,
+      )
+    } else {
+      upsertRows(registry, "channels", rows)
+    }
     ingestResourceProfiles(registry, input.included.profiles, proof)
     void publishCommunityEmbeddedMessages(queryClient, { entries: input.included.messages.map((message) => ({ channelId: message.channelId, message })), profiles: input.included.profiles, proof })
     if (input.channel.serverId) void publishCommunityMembersSnapshot(queryClient, input.channel.serverId, input.included.members.flatMap(member => member.memberId === null || member.role === null ? [] : [{ id: member.memberId, userId: member.userId, role: member.role }]), proof)

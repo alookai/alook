@@ -28,6 +28,7 @@ import {
   InboxIdentityBadge,
   InboxServerCardIdentity,
   resolveInboxChannelLocation,
+  resolveInboxDirectCardMeta,
   resolveInboxDmCardMeta,
   useInboxCardDirectory,
   type InboxCardDirectory,
@@ -759,22 +760,21 @@ function UnreadsTab({
       const card = todo.m.decisionCard
       if (!card) return null
       const channel = directory.channels.get(todo.channelId)
+      const parentChannel = todo.parentChannelId ? directory.channels.get(todo.parentChannelId) : undefined
       const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
       const peer = peersByChannel.get(todo.parentChannelId ?? todo.channelId)
-      const isGroupDmThread = !todo.serverId && Boolean(todo.parentChannelId || channel?.type === "thread")
-      const isGroupDm = !todo.serverId && (isGroupDmThread || peer?.kind === "group_dm" || channel?.type === "group_dm")
-      const channelName = isGroupDmThread
-        ? (channel?.name ?? todo.channel)
-        : (peer?.name ?? channel?.name ?? todo.channel)
+      const directMeta = !todo.serverId
+        ? resolveInboxDirectCardMeta({
+            channel, parentChannel, peer, parentChannelId: todo.parentChannelId,
+            fallbackChannelName: todo.channel, fallbackServerName: todo.server })
+        : null
+      const isGroupDm = Boolean(directMeta?.isGroupDm)
+      const channelName = todo.serverId ? (channel?.name ?? todo.channel) : directMeta!.name
       const serverName = server?.name ?? todo.server
       const location = todo.serverId ? resolveInboxChannelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
       const context = todo.serverId
         ? (location ? `${serverName} › ${location}` : serverName)
-        : isGroupDmThread
-          ? (peer?.name ?? (todo.server || "Group chat"))
-          : isGroupDm
-            ? "Group chat"
-            : "Direct Messages"
+        : directMeta!.context
       const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
       const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
       const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""

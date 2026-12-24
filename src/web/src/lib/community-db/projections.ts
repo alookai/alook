@@ -567,6 +567,7 @@ export function useChildChannelsByParentId(parentChannelId: string | null | unde
   const { data } = useCollectionQuery("channels", ({ row }) => eq(row.parentChannelId, parentChannelId ?? ""), enabled && !!parentChannelId, ["by-parent", parentChannelId ?? ""])
   return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
 }
+export function useDmChildThreadRows(enabled = true): readonly ChannelRow[] { return useCollectionQuery("channels", ({ row }) => and(isNull(row.serverId), eq(row.type, "thread")), enabled, ["dm-threads"]).data ?? [] }
 
 export function useChannelsByIds(channelIds: readonly string[], enabled = true): ReadonlyMap<string, ChannelRow> {
   const stableIds = useStableIds(channelIds) ?? []

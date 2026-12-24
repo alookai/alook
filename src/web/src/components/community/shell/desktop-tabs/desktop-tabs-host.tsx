@@ -132,8 +132,24 @@ export function DesktopTabsHost({
         const channel = channelsById.get(parsed.entity.dmId)
         const dmMeta = dmMetaById.get(parsed.entity.dmId)
         if (channel?.type === "thread") {
-          kind = "thread"
-          title = channel.name || title
+          const parentChannel = channel.parentChannelId ? channelsById.get(channel.parentChannelId) : undefined
+          const parentDmMeta = channel.parentChannelId ? dmMetaById.get(channel.parentChannelId) : undefined
+          const isDmSidechat = parentDmMeta?.dmKind === "dm" || parentChannel?.type === "dm"
+          if (isDmSidechat) {
+            const botName = parentDmMeta?.name || title
+            const customTopic = channel.name?.trim() || ""
+            kind = "dm"
+            dmKind = "dm"
+            title = customTopic && customTopic.toLowerCase() !== "sidechat"
+              ? `${botName} · ${customTopic}`
+              : botName
+            avatarUrl = parentDmMeta?.avatarUrl ?? null
+            avatarName = parentDmMeta?.avatarName ?? botName
+            avatarSeed = parentDmMeta?.avatarSeed
+          } else {
+            kind = "thread"
+            title = channel.name || title
+          }
         } else {
           kind = "dm"
           title = dmMeta?.name || channel?.name || title

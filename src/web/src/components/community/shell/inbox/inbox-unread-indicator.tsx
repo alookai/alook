@@ -165,6 +165,52 @@ export function resolveInboxDmCardMeta(
   return { isDmThread, isDirectThread, isGroupDm, name }
 }
 
+export function resolveInboxDirectCardMeta({
+  channel,
+  parentChannel,
+  peer,
+  parentChannelId,
+  fallbackChannelName,
+  fallbackServerName,
+}: {
+  channel?: { type?: string; name?: string | null; parentChannelId?: string | null }
+  parentChannel?: { type?: string; name?: string | null }
+  peer?: { kind?: "dm" | "group_dm"; name?: string }
+  parentChannelId?: string | null
+  fallbackChannelName?: string
+  fallbackServerName?: string
+}) {
+  const resolvedParentId = parentChannelId ?? channel?.parentChannelId ?? undefined
+  const isDirectThread = Boolean(resolvedParentId || channel?.type === "thread")
+  const isDmThread = isDirectThread && (peer?.kind === "dm" || parentChannel?.type === "dm")
+  const isGroupDmThread = isDirectThread && !isDmThread
+  const kind = isDmThread
+    ? "dm_thread"
+    : isGroupDmThread
+      ? "group_dm_thread"
+      : (peer?.kind === "group_dm" || channel?.type === "group_dm")
+        ? "group_dm"
+        : "dm"
+  const parentName = peer?.name
+    ?? (isGroupDmThread ? (parentChannel?.name ?? (fallbackServerName || "Group chat")) : undefined)
+    ?? (isDmThread ? (fallbackServerName || "Direct Messages") : undefined)
+    ?? channel?.name
+    ?? fallbackChannelName
+    ?? ""
+  const threadName = channel?.name ?? fallbackChannelName ?? ""
+  const meta = resolveInboxDmCardMeta(parentName, {
+    kind,
+    parentChannelId: resolvedParentId,
+    threadName,
+  })
+  const context = isGroupDmThread
+    ? (peer?.name ?? parentChannel?.name ?? (fallbackServerName || "Group chat"))
+    : meta.isGroupDm
+      ? "Group chat"
+      : "Direct Messages"
+  return { ...meta, isGroupDmThread, parentName, context }
+}
+
 export function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers, showJumpCue }: {
   name: string
   avatar: string

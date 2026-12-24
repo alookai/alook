@@ -445,14 +445,16 @@ export function useShellInboxController({
     const seq = marked.m.seq
     const seqQuery = seq != null ? `?seq=${seq}` : ""
     const href = marked.serverId ? `${channelHref(marked.serverId, marked.channelId)}${seqQuery}` : `/c/me/${marked.channelId}${seqQuery}`
+    const cachedChannel = !marked.serverId ? getCommunityDbRegistry(queryClient)?.collections.channels.get(marked.channelId) : undefined
+    const isDirectThread = !marked.serverId && Boolean(marked.parentChannelId || cachedChannel?.type === "thread")
     pushDirectJump(href, {
       channelId: marked.channelId,
       ...(marked.serverId ? { serverId: marked.serverId } : {}),
       scopeKind: marked.serverId ? "channel" : "dm",
       ...(seq != null ? { anchorSeq: seq } : {}),
-      ...(!marked.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+      ...(!marked.serverId ? { expectedSurfaceKind: isDirectThread ? "thread" as const : "dm" as const } : {}),
     })
-  }, [pushDirectJump])
+  }, [pushDirectJump, queryClient])
 
   const openReplyTarget = useCallback((target: InboxReplyJumpTarget) => {
     cancelDeferredJump({ rollback: false })
@@ -465,6 +467,8 @@ export function useShellInboxController({
       const href = target.serverId
         ? `${channelHref(target.serverId, target.channelId)}${seqQuery}`
         : `/c/me/${target.channelId}${seqQuery}`
+      const cachedChannel = !target.serverId ? getCommunityDbRegistry(queryClient)?.collections.channels.get(target.channelId) : undefined
+      const isDirectThread = !target.serverId && cachedChannel?.type === "thread"
       const warmup = () => {
         void startConversationNavigationWarmup(queryClient, {
           href,
@@ -473,7 +477,7 @@ export function useShellInboxController({
           ...(target.serverId ? { serverId: target.serverId } : {}),
           scopeKind: target.serverId ? "channel" : "dm",
           ...(seq != null ? { anchorSeq: seq } : {}),
-          ...(!target.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+          ...(!target.serverId ? { expectedSurfaceKind: isDirectThread ? "thread" as const : "dm" as const } : {}),
         })
       }
       return { href, warmup }
@@ -549,14 +553,16 @@ export function useShellInboxController({
     const seq = todo.m.seq
     const seqQuery = seq != null ? `?seq=${seq}` : ""
     const href = todo.serverId ? `${channelHref(todo.serverId, todo.channelId)}${seqQuery}` : `/c/me/${todo.channelId}${seqQuery}`
+    const cachedChannel = !todo.serverId ? getCommunityDbRegistry(queryClient)?.collections.channels.get(todo.channelId) : undefined
+    const isDirectThread = !todo.serverId && Boolean(todo.parentChannelId || cachedChannel?.type === "thread")
     pushDirectJump(href, {
       channelId: todo.channelId,
       ...(todo.serverId ? { serverId: todo.serverId } : {}),
       scopeKind: todo.serverId ? "channel" : "dm",
       ...(seq != null ? { anchorSeq: seq } : {}),
-      ...(!todo.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+      ...(!todo.serverId ? { expectedSurfaceKind: isDirectThread ? "thread" as const : "dm" as const } : {}),
     })
-  }, [pushDirectJump])
+  }, [pushDirectJump, queryClient])
 
   const submitTodo = useCallback((todo: InboxTodo, content: string, nonce: string) => (
     submitInboxDecisionCard.mutateAsync({

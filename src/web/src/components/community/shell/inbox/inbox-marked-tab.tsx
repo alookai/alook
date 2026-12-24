@@ -23,6 +23,7 @@ import {
   InboxIdentityBadge,
   InboxServerCardIdentity,
   resolveInboxChannelLocation,
+  resolveInboxDirectCardMeta,
 } from "./inbox-unread-indicator"
 import type { useCanonicalCategoriesById, useCanonicalServersById, useChannelsByIds, useDmProjection } from "@/lib/community-db/projections"
 import styles from "./community-inbox-popover.module.css"
@@ -73,12 +74,13 @@ function MarkedDeckCard({
     onSaveOffset: onScrollOffsetChange,
   })
   const channel = directory.channels.get(mk.channelId)
+  const parentChannel = mk.parentChannelId ? directory.channels.get(mk.parentChannelId) : undefined
   const server = mk.serverId ? directory.servers.get(mk.serverId) : undefined
-  const isGroupDmThread = !mk.serverId && Boolean(mk.parentChannelId || channel?.type === "thread")
-  const isGroupDm = !mk.serverId && (isGroupDmThread || peer?.kind === "group_dm" || channel?.type === "group_dm")
-  const name = isGroupDmThread
-    ? `${peer?.name ?? (mk.server || "Group chat")} · ${channel?.name ?? mk.channel}`
-    : (peer?.name ?? channel?.name ?? mk.channel)
+  const directMeta = !mk.serverId
+    ? resolveInboxDirectCardMeta({ channel, parentChannel, peer, parentChannelId: mk.parentChannelId, fallbackChannelName: mk.channel, fallbackServerName: mk.server })
+    : null
+  const isGroupDm = Boolean(directMeta?.isGroupDm)
+  const name = mk.serverId ? (channel?.name ?? mk.channel) : directMeta!.name
   const open = onOpenMarked ? () => onOpenMarked(mk) : undefined
   const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
   const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm

@@ -681,4 +681,164 @@ describe("desktop system notification activation bridge", () => {
     )).toBeNull()
   })
 
+  it("formats cached 1:1 DM sidechats with Bot name + topic (never Group chat) and 0 metadata fetches (P1 #15)", async () => {
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    registry.collections.channels.utils.writeBatch(() => {
+      registry.collections.channels.utils.writeUpsert({
+        id: "dm_alli",
+        serverId: null,
+        categoryId: null,
+        name: null,
+        type: "dm",
+        topic: "",
+        position: 0,
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: null,
+        messageCount: 1,
+        archived: false,
+        muted: false,
+        lastMessageAt: "2026-12-25T00:00:00.000Z",
+        createdAt: "2026-12-25T00:00:00.000Z",
+        tags: [],
+        pending: false,
+      })
+      registry.collections.channels.utils.writeUpsert({
+        id: "ch_sc_titled",
+        serverId: null,
+        categoryId: null,
+        name: "Fix OAuth callback race",
+        type: "thread",
+        topic: "",
+        position: 0,
+        parentChannelId: "dm_alli",
+        parentMessageId: "op_sc_1",
+        creatorId: "viewer_1",
+        messageCount: 2,
+        archived: false,
+        muted: false,
+        lastMessageAt: "2026-12-25T00:01:00.000Z",
+        createdAt: "2026-12-25T00:01:00.000Z",
+        tags: [],
+        pending: false,
+      })
+      registry.collections.channels.utils.writeUpsert({
+        id: "ch_sc_default",
+        serverId: null,
+        categoryId: null,
+        name: "Sidechat",
+        type: "thread",
+        topic: "",
+        position: 0,
+        parentChannelId: "dm_alli",
+        parentMessageId: "op_sc_2",
+        creatorId: "viewer_1",
+        messageCount: 2,
+        archived: false,
+        muted: false,
+        lastMessageAt: "2026-12-25T00:02:00.000Z",
+        createdAt: "2026-12-25T00:02:00.000Z",
+        tags: [],
+        pending: false,
+      })
+    })
+    channelMetadataMocks.fetch.mockReset()
+    const titledCandidate = await resolveDesktopSystemNotificationCandidate(
+      {
+        type: "community:message.create",
+        channelId: "ch_sc_titled",
+        parentChannelId: "dm_alli",
+        message: { ...create.message, authorId: "bot_alli", authorName: "Alli", content: "Ready to verify" },
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "ch_sc_titled" },
+      "viewer_1",
+      queryClient,
+    )
+    expect(titledCandidate).toEqual({
+      viewerUserId: "viewer_1",
+      title: "Alli · Fix OAuth callback race",
+      body: "Ready to verify",
+      target: { kind: "dm", channelId: "ch_sc_titled", messageId: "message_1", seq: 7 },
+    })
+
+    const untitledCandidate = await resolveDesktopSystemNotificationCandidate(
+      {
+        type: "community:message.create",
+        channelId: "ch_sc_default",
+        parentChannelId: "dm_alli",
+        message: { ...create.message, authorId: "bot_alli", authorName: "Alli", content: "Ping" },
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "ch_sc_default" },
+      "viewer_1",
+      queryClient,
+    )
+    expect(untitledCandidate?.title).toBe("Alli")
+    expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
+  })
+
+  it("fetches only child metadata once (never refetches parent DM) for an uncached DM sidechat (P1 #15)", async () => {
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    const parentDm = {
+      id: "dm_alli",
+      serverId: null,
+      categoryId: null,
+      name: null,
+      type: "dm" as const,
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T00:00:00.000Z",
+      createdAt: "2026-12-25T00:00:00.000Z",
+    }
+    const childThread = {
+      id: "ch_sc_uncached",
+      serverId: null,
+      categoryId: null,
+      name: "Release notes",
+      type: "thread" as const,
+      topic: "",
+      position: 0,
+      parentChannelId: "dm_alli",
+      parentMessageId: "op_sc_3",
+      creatorId: "viewer_1",
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T00:03:00.000Z",
+      createdAt: "2026-12-25T00:03:00.000Z",
+    }
+    channelMetadataMocks.fetch.mockReset()
+    channelMetadataMocks.fetch.mockImplementationOnce(async () => {
+      const entry = conversationEntryFromChannel(childThread, "viewer_1")
+      return { ...entry, parent: parentDm }
+    })
+
+    const candidate = await resolveDesktopSystemNotificationCandidate(
+      {
+        type: "community:message.create",
+        channelId: "ch_sc_uncached",
+        parentChannelId: "dm_alli",
+        message: { ...create.message, authorId: "bot_alli", authorName: "Alli", content: "Draft done" },
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "ch_sc_uncached" },
+      "viewer_1",
+      queryClient,
+    )
+
+    expect(candidate).toEqual({
+      viewerUserId: "viewer_1",
+      title: "Alli · Release notes",
+      body: "Draft done",
+      target: { kind: "dm", channelId: "ch_sc_uncached", messageId: "message_1", seq: 7 },
+    })
+    expect(channelMetadataMocks.fetch).toHaveBeenCalledTimes(1)
+    expect(channelMetadataMocks.fetch.mock.calls[0]?.[0]).toContain("/channels/ch_sc_uncached/")
+    expect(registry.collections.channels.get("dm_alli")?.type).toBe("dm")
+  })
+
 })

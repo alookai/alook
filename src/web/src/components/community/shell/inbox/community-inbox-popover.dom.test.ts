@@ -2493,6 +2493,100 @@ describe("InboxPopover inline reply in Unreads", () => {
     }
   })
 
+  it("renders DM sidechat Todo (decision card) and Marked cards with Bot Avatar + Bot Name + topic instead of GroupDmAvatar (P1 #16)", () => {
+    mocks.profiles.set("bot-alli", {
+      id: "bot-alli",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: "A",
+      avatarVersion: 1,
+      kind: "bot",
+    })
+    mocks.dms = [{
+      id: "dm_alli",
+      userId: "bot-alli",
+      kind: "dm",
+      peerKind: "bot",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: "A",
+      avatarVersion: 1,
+      status: "online",
+      preview: "",
+    }]
+    mocks.channels.set("dm_alli", { id: "dm_alli", type: "dm", name: null })
+    mocks.channels.set("ch_sc_inbox_2", { id: "ch_sc_inbox_2", type: "thread", name: "Fix OAuth callback race", parentChannelId: "dm_alli" })
+
+    const todoCard = makeDecisionCard("Ship patch?", "Confirm deploy", [
+      { id: "yes", label: "Ship", recommended: true },
+      { id: "wait", label: "Wait" },
+    ])
+    const todoView = renderPopoverWithQuery({
+      todos: [{
+        id: "todo_sc_1",
+        messageId: "m_todo_sc_1",
+        channelId: "ch_sc_inbox_2",
+        parentChannelId: "dm_alli",
+        serverId: null,
+        server: "",
+        channel: "Fix OAuth callback race",
+        m: {
+          id: "m_todo_sc_1",
+          type: "question",
+          seq: 5,
+          authorId: "bot-alli",
+          authorName: "Alli",
+          createdAt: "2026-12-25T03:00:00.000Z",
+          content: "Ship patch?",
+          decisionCard: todoCard,
+        },
+      }],
+      hasProjectedUnreads: true,
+      onOpenTodo: vi.fn(),
+    })
+    try {
+      const card = todoView.getByTestId(tid.inboxTodoCard("m_todo_sc_1"))
+      const openBtn = todoView.getByTestId(tid.inboxTodoOpen("m_todo_sc_1"))
+      expect(openBtn).toHaveTextContent("Alli · Fix OAuth callback race")
+      expect(openBtn).toHaveTextContent("Direct Messages")
+      expect(openBtn.textContent).not.toContain("Group chat")
+      expect(card.querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
+    } finally {
+      todoView.unmount()
+    }
+
+    const markedView = renderPopoverWithQuery({
+      activeTab: "marked",
+      marked: [{
+        id: "mk_sc_1",
+        channelId: "ch_sc_inbox_2",
+        parentChannelId: "dm_alli",
+        serverId: null,
+        server: "",
+        channel: "Fix OAuth callback race",
+        markedAt: "2026-12-25T03:05:00.000Z",
+        m: {
+          id: "m_mk_sc_1",
+          type: "chat",
+          seq: 6,
+          authorId: "bot-alli",
+          authorName: "Alli",
+          createdAt: "2026-12-25T03:02:00.000Z",
+          content: "Saved sidechat summary",
+        },
+      }],
+      onOpenMarked: vi.fn(),
+    })
+    try {
+      const card = markedView.getByTestId(tid.inboxMarkedCard("mk_sc_1"))
+      expect(card).toHaveTextContent("Alli · Fix OAuth callback race")
+      expect(card.textContent).not.toContain("Group chat")
+      expect(card.querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
+    } finally {
+      markedView.unmount()
+    }
+  })
+
   it("ignores optional unreadWorkThreads prop without rendering work-thread cards or inflating unread counts", () => {
     const view = renderPopover({
       unreadWorkThreads: [{

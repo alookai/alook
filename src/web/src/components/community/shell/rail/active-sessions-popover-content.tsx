@@ -32,6 +32,7 @@ type ActiveSessionsPopoverBodyProps = {
   onOpenBot?: (botId: string) => void
   onOpenSidechat?: (botId: string, item: BotSidechatItem) => void
   pendingSidechatKey?: string | null
+  pendingSidechatKeys?: ReadonlySet<string>
 }
 
 function InlineModelIcon({ provider }: { provider?: string | null }) {
@@ -54,12 +55,14 @@ function ActiveSessionsLiveList({
   onOpenBot,
   onOpenSidechat,
   pendingSidechatKey,
+  pendingSidechatKeys,
 }: {
   snapshot: ActiveSessionsSnapshot
   onClose?: () => void
   onOpenBot?: (botId: string) => void
   onOpenSidechat?: (botId: string, item: BotSidechatItem) => void
   pendingSidechatKey?: string | null
+  pendingSidechatKeys?: ReadonlySet<string>
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
@@ -179,6 +182,7 @@ function ActiveSessionsLiveList({
                           fallbackModelProvider={group.modelProvider}
                           fallbackModelLabel={group.modelLabel}
                           pendingItemKey={pendingSidechatKey}
+                          pendingItemKeys={pendingSidechatKeys}
                           onOpenSidechat={onOpenSidechat ? (item) => onOpenSidechat(group.botId, item) : undefined}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
                         />
@@ -203,6 +207,7 @@ function ActiveSessionsPopoverBodyView({
   onOpenBot,
   onOpenSidechat,
   pendingSidechatKey,
+  pendingSidechatKeys,
 }: ActiveSessionsPopoverBodyProps) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -238,6 +243,7 @@ function ActiveSessionsPopoverBodyView({
         onOpenBot={onOpenBot}
         onOpenSidechat={onOpenSidechat}
         pendingSidechatKey={pendingSidechatKey}
+        pendingSidechatKeys={pendingSidechatKeys}
       />
     </div>
   )
@@ -253,7 +259,7 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
     registry?.runtime.ui.get().uiHandlers.navigatePath?.(dmHref(channelId))
     onClose?.()
   }, [onClose, registry])
-  const { openSidechat, pendingItemKey } = useOpenBotSidechat({ onNavigate: navigateToSidechat })
+  const { openSidechat, pendingItemKeys } = useOpenBotSidechat({ onNavigate: navigateToSidechat })
   const handleOpenSidechat = useCallback((botId: string, item: BotSidechatItem) => {
     if (onOpenSidechatProp) {
       onOpenSidechatProp(botId, item)
@@ -280,7 +286,8 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
       {...props}
       onOpenBot={openBot}
       onOpenSidechat={handleOpenSidechat}
-      pendingSidechatKey={props.pendingSidechatKey ?? pendingItemKey}
+      pendingSidechatKey={props.pendingSidechatKey}
+      pendingSidechatKeys={props.pendingSidechatKeys ?? pendingItemKeys}
     />
   )
 }
