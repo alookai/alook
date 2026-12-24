@@ -1,6 +1,7 @@
 import { type SQLWrapper, aliasedTable, and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
+import { runBatchDynamic } from "../../batch"
 import { user } from "../../schema"
 import { communityMessage } from "../../community-schema"
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk"
@@ -223,6 +224,18 @@ export async function getBotWebhookById(
   return rows[0] ? mapWebhookRow(rows[0]) : null
 }
 
+function buildBotWebhooksByIdsQuery(db: Database, ownerUserId: string, uniqueIds: readonly string[]) {
+  return db
+    .select()
+    .from(communityBotWebhook)
+    .where(and(
+      uniqueIds.length === 1
+        ? eq(communityBotWebhook.id, uniqueIds[0]!)
+        : inArray(communityBotWebhook.id, jsonTextSet(db, uniqueIds)),
+      sql`+${communityBotWebhook.ownerUserId} = ${ownerUserId}`,
+    ))
+}
+
 export async function getBotWebhooksByIds(
   db: Database,
   ownerUserId: string,
@@ -231,18 +244,33 @@ export async function getBotWebhooksByIds(
   const uniqueIds = [...new Set(webhookIds.filter((id) => id.length > 0))]
   const out = new Map<string, StoredBotWebhook>()
   if (uniqueIds.length === 0) return out
-  const rows = await db
-    .select()
-    .from(communityBotWebhook)
-    .where(
-      and(
-        uniqueIds.length === 1
-          ? eq(communityBotWebhook.id, uniqueIds[0]!)
-          : inArray(communityBotWebhook.id, jsonTextSet(db, uniqueIds)),
-        sql`+${communityBotWebhook.ownerUserId} = ${ownerUserId}`,
-      ),
-    )
-  for (const row of rows) out.set(row.id, mapWebhookRow(row))
+  for (const row of await buildBotWebhooksByIdsQuery(db, ownerUserId, uniqueIds)) {
+    out.set(row.id, mapWebhookRow(row))
+  }
+  return out
+}
+
+// Returns bot webhooks keyed by `${ownerUserId}\0${botUserId}\0${webhookId}` across owners in chunk-50 batches.
+export async function getBotWebhooksForOwners(
+  db: Database,
+  idsByOwner: ReadonlyMap<string, ReadonlySet<string> | readonly string[]>,
+): Promise<Map<string, StoredBotWebhook>> {
+  const entries = [...idsByOwner.entries()]
+    .map(([o, ids]) => [o, [...new Set([...ids].filter(Boolean))]] as const)
+    .filter(([, ids]) => ids.length > 0)
+  const out = new Map<string, StoredBotWebhook>()
+  for (const slice of chunk(entries, 50)) {
+    const raw = (await runBatchDynamic(
+      db,
+      slice.map(([o, ids]) => buildBotWebhooksByIdsQuery(db, o, ids)),
+    )) as Array<Awaited<ReturnType<typeof buildBotWebhooksByIdsQuery>>>
+    slice.forEach(([o], i) => {
+      for (const row of raw[i] ?? []) {
+        const wh = mapWebhookRow(row)
+        out.set(`${o}\0${wh.botUserId}\0${wh.id}`, wh)
+      }
+    })
+  }
   return out
 }
 
