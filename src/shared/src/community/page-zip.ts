@@ -3,6 +3,9 @@ import * as zlib from "node:zlib";
 const LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const CENTRAL_DIR_HEADER_SIG = 0x02014b50;
 const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
+const ZIP64_EOCD_LOCATOR_SIG = 0x07064b50;
+const DATA_DESCRIPTOR_SIG = 0x08074b50;
+const EOCD_SIG_BYTES = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
 const UTF8_FLAG = 0x0800;
 
 const nativeCrc32 =
@@ -117,26 +120,100 @@ export interface InspectedZipEntry {
   localOffset: number;
 }
 
+export function findCanonicalZipEocd(buf: Buffer): number {
+  if (buf.length < 22) return -1;
+  const minOffset = Math.max(0, buf.length - 22 - 65535);
+  for (let i = buf.length - 22; i >= minOffset; i -= 1) {
+    if (buf.readUInt32LE(i) === END_OF_CENTRAL_DIR_SIG && i + 22 + buf.readUInt16LE(i + 20) === buf.length) return i;
+  }
+  return -1;
+}
+
+export function matchZipDataDescriptor(
+  buf: Buffer,
+  offset: number,
+  limit: number,
+  crc: number,
+  comp: number,
+  uncomp: number,
+): number {
+  const match = (pos: number): number => {
+    if (
+      pos + 20 <= limit
+      && buf.readUInt32LE(pos) === crc
+      && buf.readUInt32LE(pos + 4) === comp
+      && buf.readUInt32LE(pos + 8) === 0
+      && buf.readUInt32LE(pos + 12) === uncomp
+      && buf.readUInt32LE(pos + 16) === 0
+    ) return 20;
+    if (
+      pos + 12 <= limit
+      && buf.readUInt32LE(pos) === crc
+      && buf.readUInt32LE(pos + 4) === comp
+      && buf.readUInt32LE(pos + 8) === uncomp
+    ) return 12;
+    return 0;
+  };
+  if (offset + 4 <= limit && buf.readUInt32LE(offset) === DATA_DESCRIPTOR_SIG) {
+    const len = match(offset + 4);
+    if (len > 0) return len + 4;
+  }
+  return match(offset);
+}
+
+export function validateZipLocalRanges(
+  ranges: Array<readonly [number, number]>,
+  expectedEnd: number,
+  requireZeroStart = true,
+): string | null {
+  if (ranges.length === 0) return null;
+  ranges.sort((a, b) => a[0] - b[0]);
+  if (requireZeroStart && ranges[0]![0] !== 0) return "Unreferenced prefix before ZIP local file records";
+  for (let i = 1; i < ranges.length; i += 1) {
+    const prevEnd = ranges[i - 1]![1];
+    const curStart = ranges[i]![0];
+    if (curStart < prevEnd) return "Overlapping ZIP local file records";
+    if (curStart > prevEnd) return "Unreferenced gap between ZIP local file records";
+  }
+  if (ranges[ranges.length - 1]![1] !== expectedEnd) return "Unreferenced gap before ZIP central directory";
+  return null;
+}
+
 export function readPageZipEntries(bytes: Uint8Array): { top: string | null; files: InspectedZipEntry[] } {
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let eocdOffset = -1;
-  const minOffset = Math.max(0, buf.length - 22 - 65535);
-  for (let i = buf.length - 22; i >= minOffset; i--) {
-    if (buf.readUInt32LE(i) === END_OF_CENTRAL_DIR_SIG) {
-      eocdOffset = i;
-      break;
-    }
-  }
+  const eocdOffset = findCanonicalZipEocd(buf);
   if (eocdOffset < 0) throw new Error("Invalid Page ZIP archive");
+  if (buf.indexOf(EOCD_SIG_BYTES, eocdOffset + 4) !== -1) {
+    throw new Error("Ambiguous ZIP end of central directory");
+  }
+  const diskNum = buf.readUInt16LE(eocdOffset + 4);
+  const cdStartDisk = buf.readUInt16LE(eocdOffset + 6);
+  const diskEntries = buf.readUInt16LE(eocdOffset + 8);
   const count = buf.readUInt16LE(eocdOffset + 10);
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
   const cdOffset = buf.readUInt32LE(eocdOffset + 16);
-  if (cdOffset > eocdOffset) throw new Error("Corrupt ZIP central directory");
+  if (
+    (eocdOffset >= 20 && buf.readUInt32LE(eocdOffset - 20) === ZIP64_EOCD_LOCATOR_SIG)
+    || count === 0xffff
+    || cdSize === 0xffffffff
+    || cdOffset === 0xffffffff
+  ) {
+    throw new Error("ZIP64 archives are not supported");
+  }
+  if (diskNum !== 0 || cdStartDisk !== 0 || diskEntries !== count) {
+    throw new Error("Multi-disk ZIP archives are not supported");
+  }
+  if (cdOffset + cdSize !== eocdOffset || (count === 0 && eocdOffset !== 0)) {
+    throw new Error("Corrupt ZIP central directory");
+  }
   const rawEntries: Array<{ rawName: string; entry: Omit<InspectedZipEntry, "path"> }> = [];
+  const localRanges: Array<readonly [number, number]> = [];
   let cursor = cdOffset;
   for (let i = 0; i < count; i++) {
-    if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== CENTRAL_DIR_HEADER_SIG) {
+    if (cursor + 46 > eocdOffset || buf.readUInt32LE(cursor) !== CENTRAL_DIR_HEADER_SIG) {
       throw new Error("Corrupt ZIP central directory");
     }
+    const flags = buf.readUInt16LE(cursor + 8);
     const method = buf.readUInt16LE(cursor + 10);
     const checksum = buf.readUInt32LE(cursor + 16);
     const compressedSize = buf.readUInt32LE(cursor + 20);
@@ -146,13 +223,36 @@ export function readPageZipEntries(bytes: Uint8Array): { top: string | null; fil
     const commentLen = buf.readUInt16LE(cursor + 32);
     const extAttr = buf.readUInt32LE(cursor + 38);
     const localOffset = buf.readUInt32LE(cursor + 42);
-    if (cursor + 46 + nameLen + extraLen + commentLen > buf.length) throw new Error("Truncated ZIP central directory");
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
+      throw new Error("ZIP64 entries are not supported");
+    }
+    if (cursor + 46 + nameLen + extraLen + commentLen > eocdOffset) throw new Error("Truncated ZIP central directory");
     const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
     cursor += 46 + nameLen + extraLen + commentLen;
+    if (localOffset + 30 > cdOffset || buf.readUInt32LE(localOffset) !== LOCAL_FILE_HEADER_SIG) {
+      throw new Error("Corrupt ZIP local header");
+    }
+    const localFlags = buf.readUInt16LE(localOffset + 6);
+    if (((flags | localFlags) & 0x0041) !== 0) {
+      throw new Error("Encrypted ZIP entries are not supported");
+    }
+    if (buf.readUInt16LE(localOffset + 8) !== method) {
+      throw new Error("ZIP local and central directory compression method mismatch");
+    }
+    const dataStart = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > cdOffset) throw new Error("Truncated ZIP entry");
+    const ddLen = ((flags | localFlags) & 0x08) !== 0
+      ? matchZipDataDescriptor(buf, dataEnd, cdOffset, checksum, compressedSize, uncompressedSize)
+      : 0;
+    localRanges.push([localOffset, dataEnd + ddLen]);
     if (((extAttr >>> 16) & 0o170000) === 0o120000) throw new Error(`ZIP symlink entries are not allowed: ${rawName}`);
     if (rawName.endsWith("/")) continue;
     rawEntries.push({ rawName, entry: { method, compressedSize, uncompressedSize, crc32: checksum, localOffset } });
   }
+  if (cursor !== eocdOffset) throw new Error("Corrupt ZIP central directory");
+  const rangeError = validateZipLocalRanges(localRanges, cdOffset);
+  if (rangeError) throw new Error(rangeError);
   const topCandidates = new Set(rawEntries.map((e) => (e.rawName.includes("/") ? e.rawName.split("/")[0]! : "")));
   const firstTop = [...topCandidates][0] ?? "";
   const top = topCandidates.size === 1 && firstTop !== "" && !firstTop.startsWith(".") ? firstTop : null;

@@ -164,6 +164,185 @@ describe("zip validator & unpacker", () => {
       vi.resetModules();
     }
   });
+
+  it("rejects dual-EOCD, gaps, overlaps, and trailing bytes while allowing DD and nested stored ZIPs", () => {
+    const makeLocal = (name, payload, opts = {}) => {
+      const method = opts.method ?? 0;
+      const flags = opts.flags ?? (1 << 11);
+      const nameBuf = Buffer.from(name, "utf8");
+      const raw = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+      const packed = method === 8 ? deflateRawSync(raw) : raw;
+      const crc = crc32(raw);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(flags, 6);
+      local.writeUInt16LE(method, 8);
+      local.writeUInt32LE(opts.zeroLocalSizes ? 0 : crc, 14);
+      local.writeUInt32LE(opts.zeroLocalSizes ? 0 : packed.length, 18);
+      local.writeUInt32LE(opts.zeroLocalSizes ? 0 : raw.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      return {
+        record: Buffer.concat([local, nameBuf, packed]),
+        nameBuf,
+        method,
+        flags,
+        crc,
+        packedLen: packed.length,
+        size: raw.length,
+      };
+    };
+    const makeCd = (entry, localOffset) => {
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(entry.flags, 8);
+      cd.writeUInt16LE(entry.method, 10);
+      cd.writeUInt32LE(entry.crc, 16);
+      cd.writeUInt32LE(entry.packedLen, 20);
+      cd.writeUInt32LE(entry.size, 24);
+      cd.writeUInt16LE(entry.nameBuf.length, 28);
+      cd.writeUInt32LE(localOffset, 42);
+      return Buffer.concat([cd, entry.nameBuf]);
+    };
+    const makeEocd = (count, cdSize, cdOffset, comment = Buffer.alloc(0)) => {
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(count, 8);
+      eocd.writeUInt16LE(count, 10);
+      eocd.writeUInt32LE(cdSize, 12);
+      eocd.writeUInt32LE(cdOffset, 16);
+      eocd.writeUInt16LE(comment.length, 20);
+      return Buffer.concat([eocd, comment]);
+    };
+
+    // Exact dual-EOCD differential ZIP
+    const clean = makeLocal("page/index.html", "<h1>Clean</h1>", { method: 0 });
+    const secret = makeLocal("page/index.html", `${"x".repeat(64)}ceo@dual-eocd.example`, { method: 8 });
+    const offsetA = clean.record.length;
+    const offsetB = offsetA + secret.record.length;
+    const secretCd = makeCd(secret, offsetA);
+    const offsetC = offsetB + secretCd.length;
+    const cleanCd = makeCd(clean, 0);
+    const eocd2 = makeEocd(1, secretCd.length, offsetB);
+    const eocd1 = makeEocd(1, cleanCd.length, offsetC, Buffer.concat([eocd2, Buffer.from([0x20])]));
+    const dualEocd = Buffer.concat([clean.record, secret.record, secretCd, cleanCd, eocd1]);
+    expect(() => unpackStaticPageZip(dualEocd)).toThrow(StaticZipError);
+
+    // Secondary EOCD signature inside archive comment
+    const commentSig = Buffer.concat([
+      clean.record,
+      cleanCd,
+      makeEocd(1, cleanCd.length, clean.record.length, Buffer.from([0x50, 0x4b, 0x05, 0x06])),
+    ]);
+    expect(() => unpackStaticPageZip(commentSig)).toThrow(StaticZipError);
+
+    // Trailing byte after EOCD
+    const trailing = Buffer.concat([makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]), Buffer.from([0x20])]);
+    expect(() => unpackStaticPageZip(trailing)).toThrow(StaticZipError);
+
+    // Unreferenced gap before CD, unreferenced gap after CD, unreferenced prefix, and overlapping records
+    const gapBeforeCd = Buffer.concat([clean.record, secret.record, cleanCd, makeEocd(1, cleanCd.length, offsetB)]);
+    expect(() => unpackStaticPageZip(gapBeforeCd)).toThrow(StaticZipError);
+    const gapAfterCd = Buffer.concat([
+      clean.record,
+      cleanCd,
+      Buffer.from("GAP!"),
+      makeEocd(1, cleanCd.length, clean.record.length),
+    ]);
+    expect(() => unpackStaticPageZip(gapAfterCd)).toThrow(StaticZipError);
+    const prefixZip = Buffer.concat([
+      Buffer.from("PREF"),
+      clean.record,
+      makeCd(clean, 4),
+      makeEocd(1, cleanCd.length, 4 + clean.record.length),
+    ]);
+    expect(() => unpackStaticPageZip(prefixZip)).toThrow(StaticZipError);
+    const overlapSecond = makeLocal("page/a.txt", "a");
+    const overlapCd = Buffer.concat([makeCd(clean, 0), makeCd(overlapSecond, 0)]);
+    const overlapZip = Buffer.concat([clean.record, overlapCd, makeEocd(2, overlapCd.length, clean.record.length)]);
+    expect(() => unpackStaticPageZip(overlapZip)).toThrow(StaticZipError);
+
+    // ZIP64 locator/sentinels, multi-disk, corrupt local header, method mismatch, and bounds errors rejected
+    const zip64Locator = Buffer.alloc(20);
+    zip64Locator.writeUInt32LE(0x07064b50, 0);
+    expect(() => unpackStaticPageZip(
+      Buffer.concat([clean.record, cleanCd, zip64Locator, makeEocd(1, cleanCd.length, clean.record.length)]),
+    )).toThrow(StaticZipError);
+    const multiDisk = Buffer.from(makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]));
+    multiDisk.writeUInt16LE(1, multiDisk.length - 18);
+    expect(() => unpackStaticPageZip(multiDisk)).toThrow(StaticZipError);
+    const zip64Entry = Buffer.from(makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]));
+    const cdPos = zip64Entry.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    zip64Entry.writeUInt32LE(0xffffffff, cdPos + 20);
+    expect(() => unpackStaticPageZip(zip64Entry)).toThrow(StaticZipError);
+    const badLocalSig = Buffer.from(makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]));
+    badLocalSig.writeUInt32LE(0xdeadbeef, 0);
+    expect(() => unpackStaticPageZip(badLocalSig)).toThrow(StaticZipError);
+    const methodMismatch = Buffer.from(makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]));
+    methodMismatch.writeUInt16LE(8, 8);
+    expect(() => unpackStaticPageZip(methodMismatch)).toThrow(StaticZipError);
+    const badBounds = Buffer.from(makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]));
+    badBounds.writeUInt16LE(999, 28);
+    expect(() => unpackStaticPageZip(badBounds)).toThrow(StaticZipError);
+
+    // Legitimate bit-3 data-descriptor ZIPs (16B signed, 12B unsigned, 24B/20B ZIP64) pass, while bogus DD fails
+    const dir = makeLocal("site/", Buffer.alloc(0), { method: 0 });
+    const streamed = makeLocal("site/index.html", "<h1>Streamed</h1>", {
+      method: 8,
+      flags: 0x0808,
+      zeroLocalSizes: true,
+    });
+    const makeDd = (kind) => {
+      if (kind === "bogus") return Buffer.from("BOGUS_DATA_DESC!");
+      const signed = kind === "sig16" || kind === "sig24";
+      const is64 = kind === "sig24" || kind === "raw20";
+      const b = Buffer.alloc((signed ? 4 : 0) + (is64 ? 20 : 12));
+      const o = signed ? 4 : 0;
+      if (signed) b.writeUInt32LE(0x08074b50, 0);
+      b.writeUInt32LE(streamed.crc, o);
+      if (is64) {
+        b.writeBigUInt64LE(BigInt(streamed.packedLen), o + 4);
+        b.writeBigUInt64LE(BigInt(streamed.size), o + 12);
+      } else {
+        b.writeUInt32LE(streamed.packedLen, o + 4);
+        b.writeUInt32LE(streamed.size, o + 8);
+      }
+      return b;
+    };
+    for (const kind of ["sig16", "raw12", "sig24", "raw20"]) {
+      const dd = makeDd(kind);
+      const streamCd = Buffer.concat([makeCd(dir, 0), makeCd(streamed, dir.record.length)]);
+      const streamZip = Buffer.concat([
+        dir.record,
+        streamed.record,
+        dd,
+        streamCd,
+        makeEocd(2, streamCd.length, dir.record.length + streamed.record.length + dd.length),
+      ]);
+      const unpackedStream = unpackStaticPageZip(streamZip);
+      expect(Buffer.from(unpackedStream.files.get("index.html")).toString("utf8")).toBe("<h1>Streamed</h1>");
+    }
+    const bogusDd = makeDd("bogus");
+    const bogusStreamCd = Buffer.concat([makeCd(dir, 0), makeCd(streamed, dir.record.length)]);
+    expect(() => unpackStaticPageZip(Buffer.concat([
+      dir.record,
+      streamed.record,
+      bogusDd,
+      bogusStreamCd,
+      makeEocd(2, bogusStreamCd.length, dir.record.length + streamed.record.length + bogusDd.length),
+    ]))).toThrow(StaticZipError);
+
+    // Legitimate nested stored .zip inside a ZIP passes cleanly
+    const innerZip = makeZip([{ name: "inner.txt", data: "hello" }]);
+    const nestedOuter = makeZip([
+      { name: "site/index.html", data: "<h1>Host</h1>", deflate: true },
+      { name: "site/bundle.zip", data: innerZip, deflate: false },
+    ]);
+    const unpackedNested = unpackStaticPageZip(nestedOuter);
+    expect(Buffer.from(unpackedNested.files.get("bundle.zip")).equals(innerZip)).toBe(true);
+  });
 });
 
 describe("static HTML page host", () => {

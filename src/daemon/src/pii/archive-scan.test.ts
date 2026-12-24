@@ -301,7 +301,7 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     });
     await expectPiiErrorCode(
       filterPiiAttachmentUploadRequest(makeMultipartRequest("slack.zip", zipWithSlack, "application/zip"), botId, store),
-      "PII_BLOCKED",
+      "PII_ARCHIVE_UNSCANNABLE",
     );
 
     const gzWithFname = buildGzipWithHeaderFields(cleanPayload, { fname: "fname@secret-gz.example" });
@@ -1269,5 +1269,207 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
         "PII_ARCHIVE_UNSCANNABLE",
       );
     }
+  });
+
+  it("blocks dual-EOCD, unreferenced gaps, and overlaps while allowing DD and nested stored ZIPs", async () => {
+    const store = createStore();
+    const makeLocal = (
+      name: string,
+      payload: Buffer,
+      opts: { method?: 0 | 8; flags?: number; zeroLocalSizes?: boolean } = {},
+    ) => {
+      const method = opts.method ?? 0;
+      const flags = opts.flags ?? 0;
+      const nameBytes = Buffer.from(name, "utf8");
+      const compressed = method === 8 ? deflateRawSync(payload) : payload;
+      const crc = crc32(payload);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(flags, 6);
+      local.writeUInt16LE(method, 8);
+      local.writeUInt32LE(opts.zeroLocalSizes ? 0 : crc, 14);
+      local.writeUInt32LE(opts.zeroLocalSizes ? 0 : compressed.byteLength, 18);
+      local.writeUInt32LE(opts.zeroLocalSizes ? 0 : payload.byteLength, 22);
+      local.writeUInt16LE(nameBytes.byteLength, 26);
+      return {
+        record: Buffer.concat([local, nameBytes, compressed]),
+        nameBytes,
+        method,
+        flags,
+        crc,
+        compressedLen: compressed.byteLength,
+        uncompressedLen: payload.byteLength,
+      };
+    };
+    const makeCd = (
+      entry: ReturnType<typeof makeLocal>,
+      localOffset: number,
+    ) => {
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(entry.flags, 8);
+      cd.writeUInt16LE(entry.method, 10);
+      cd.writeUInt32LE(entry.crc, 16);
+      cd.writeUInt32LE(entry.compressedLen, 20);
+      cd.writeUInt32LE(entry.uncompressedLen, 24);
+      cd.writeUInt16LE(entry.nameBytes.byteLength, 28);
+      cd.writeUInt32LE(localOffset, 42);
+      return Buffer.concat([cd, entry.nameBytes]);
+    };
+    const makeEocd = (count: number, cdSize: number, cdOffset: number, comment = Buffer.alloc(0)) => {
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(count, 8);
+      eocd.writeUInt16LE(count, 10);
+      eocd.writeUInt32LE(cdSize, 12);
+      eocd.writeUInt32LE(cdOffset, 16);
+      eocd.writeUInt16LE(comment.byteLength, 20);
+      return Buffer.concat([eocd, comment]);
+    };
+
+    // 1. Exact dual-EOCD differential ZIP: [clean @ 0] + [deflated secret @ A] + [secret CD @ B]
+    //    + [clean CD @ C] + [EOCD #1 -> C, commentLen=23] + [EOCD #2 -> B, commentLen=0] + [0x20]
+    const cleanEntry = makeLocal("page/index.html", Buffer.from("<h1>Clean page</h1>"), { method: 0 });
+    const secretBody = Buffer.from(
+      `${"<div>padding for raw deflate compression </div>\n".repeat(16)}<p>ceo@dual-eocd.example</p>`,
+    );
+    const secretEntry = makeLocal("page/index.html", secretBody, { method: 8 });
+    const offsetA = cleanEntry.record.byteLength;
+    const offsetB = offsetA + secretEntry.record.byteLength;
+    const secretCd = makeCd(secretEntry, offsetA);
+    const offsetC = offsetB + secretCd.byteLength;
+    const cleanCd = makeCd(cleanEntry, 0);
+    const eocd2 = makeEocd(1, secretCd.byteLength, offsetB);
+    const eocd1 = makeEocd(1, cleanCd.byteLength, offsetC, Buffer.concat([eocd2, Buffer.from([0x20])]));
+    const dualEocdZip = Buffer.concat([cleanEntry.record, secretEntry.record, secretCd, cleanCd, eocd1]);
+    expect(dualEocdZip.toString("latin1")).not.toContain("ceo@dual-eocd.example");
+    const scanZip = (name: string, bytes: Buffer) =>
+      filterPiiAttachmentUploadRequest(makeMultipartRequest(name, bytes, "application/zip"), botId, store);
+
+    await expectPiiErrorCode(scanZip("dual.zip", dualEocdZip), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 2. Single-EOCD ZIP with hidden deflated secret in unreferenced gap between local record and CD
+    const gapBeforeCd = Buffer.concat([
+      cleanEntry.record,
+      secretEntry.record,
+      cleanCd,
+      makeEocd(1, cleanCd.byteLength, offsetB),
+    ]);
+    await expectPiiErrorCode(scanZip("gap-cd.zip", gapBeforeCd), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 3. Unreferenced gap between two local records, gap after CD, overlap, and EOCD signature in comment
+    const secondClean = makeLocal("page/app.js", Buffer.from("console.log(1);"), { method: 0 });
+    const gapBetweenLocals = Buffer.concat([
+      cleanEntry.record,
+      Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+      secondClean.record,
+      makeCd(cleanEntry, 0),
+      makeCd(secondClean, cleanEntry.record.byteLength + 4),
+      makeEocd(
+        2,
+        makeCd(cleanEntry, 0).byteLength + makeCd(secondClean, 0).byteLength,
+        cleanEntry.record.byteLength + 4 + secondClean.record.byteLength,
+      ),
+    ]);
+    await expectPiiErrorCode(scanZip("gap-mid.zip", gapBetweenLocals), "PII_ARCHIVE_UNSCANNABLE");
+
+    const gapAfterCd = Buffer.concat([
+      cleanEntry.record,
+      cleanCd,
+      Buffer.from("TAIL"),
+      makeEocd(1, cleanCd.byteLength, cleanEntry.record.byteLength),
+    ]);
+    await expectPiiErrorCode(scanZip("gap-eocd.zip", gapAfterCd), "PII_ARCHIVE_UNSCANNABLE");
+
+    const overlapCd = Buffer.concat([makeCd(cleanEntry, 0), makeCd(cleanEntry, 0)]);
+    const overlappingZip = Buffer.concat([
+      cleanEntry.record,
+      overlapCd,
+      makeEocd(2, overlapCd.byteLength, cleanEntry.record.byteLength),
+    ]);
+    await expectPiiErrorCode(scanZip("overlap.zip", overlappingZip), "PII_ARCHIVE_UNSCANNABLE");
+
+    const commentSigZip = Buffer.concat([
+      cleanEntry.record,
+      cleanCd,
+      makeEocd(1, cleanCd.byteLength, cleanEntry.record.byteLength, Buffer.from([0x50, 0x4b, 0x05, 0x06])),
+    ]);
+    await expectPiiErrorCode(scanZip("comment-sig.zip", commentSigZip), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 4. Legitimate data-descriptor (bit 3) ZIPs: 16B signed, 12B unsigned, 24B ZIP64 signed, 20B ZIP64 unsigned
+    const buildDd = (
+      kind: "sig16" | "raw12" | "sig24" | "raw20" | "bogus",
+      crcVal: number,
+      comp: number,
+      uncomp: number,
+    ) => {
+      if (kind === "bogus") return Buffer.from("NOT_A_VALID_DD!!");
+      const signed = kind === "sig16" || kind === "sig24";
+      const is64 = kind === "sig24" || kind === "raw20";
+      const b = Buffer.alloc((signed ? 4 : 0) + (is64 ? 20 : 12));
+      const o = signed ? 4 : 0;
+      if (signed) b.writeUInt32LE(0x08074b50, 0);
+      b.writeUInt32LE(crcVal, o);
+      if (is64) {
+        b.writeBigUInt64LE(BigInt(comp), o + 4);
+        b.writeBigUInt64LE(BigInt(uncomp), o + 12);
+      } else {
+        b.writeUInt32LE(comp, o + 4);
+        b.writeUInt32LE(uncomp, o + 8);
+      }
+      return b;
+    };
+    const buildDataDescZip = (ddKind: "sig16" | "raw12" | "sig24" | "raw20" | "bogus") => {
+      const dirEntry = makeLocal("page/", Buffer.alloc(0), { method: 0 });
+      const fileEntry = makeLocal("page/index.html", Buffer.from("<h1>Streamed report</h1>".repeat(4)), {
+        method: 8,
+        flags: 0x0008,
+        zeroLocalSizes: true,
+      });
+      const dd = buildDd(ddKind, fileEntry.crc, fileEntry.compressedLen, fileEntry.uncompressedLen);
+      const fileOffset = dirEntry.record.byteLength;
+      const cdOffset = fileOffset + fileEntry.record.byteLength + dd.byteLength;
+      const cd = Buffer.concat([makeCd(dirEntry, 0), makeCd(fileEntry, fileOffset)]);
+      return Buffer.concat([dirEntry.record, fileEntry.record, dd, cd, makeEocd(2, cd.byteLength, cdOffset)]);
+    };
+    for (const kind of ["sig16", "raw12", "sig24", "raw20"] as const) {
+      await expect(
+        filterPiiAttachmentUploadRequest(
+          makeMultipartRequest(`stream-${kind}.zip`, buildDataDescZip(kind), "application/zip"),
+          botId,
+          store,
+        ),
+      ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    }
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("stream-bogus.zip", buildDataDescZip("bogus"), "application/zip"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // 5. Benign nested stored .zip inside a ZIP passes cleanly (its inner EOCD is before outer EOCD)
+    const cleanInnerZip = Buffer.from(
+      createPageZip([{ path: "hello.txt", data: new TextEncoder().encode("clean inner") }], "inner"),
+    );
+    const outerStoredEntry = makeLocal("assets/nested.zip", cleanInnerZip, { method: 0 });
+    const outerStoredCd = makeCd(outerStoredEntry, 0);
+    const outerStoredZip = Buffer.concat([
+      outerStoredEntry.record,
+      outerStoredCd,
+      makeEocd(1, outerStoredCd.byteLength, outerStoredEntry.record.byteLength),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("nested-stored.zip", outerStoredZip, "application/zip"),
+        botId,
+        store,
+      ),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
   });
 });
