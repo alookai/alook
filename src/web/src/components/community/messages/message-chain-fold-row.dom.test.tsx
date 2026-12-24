@@ -387,4 +387,48 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     })
     expect(plain.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
   })
+
+  it("memoizes MessageChainFoldRow across fresh participants/replyTo/memberIds references and rerenders on value changes", () => {
+    const onToggleGroup = vi.fn()
+    const onJumpTo = vi.fn()
+    const onOpenFoldSettings = vi.fn()
+    const makeProps = (overrides: Partial<React.ComponentProps<typeof MessageChainFoldRow>> = {}) => ({
+      count: 3,
+      expanded: false,
+      groupId: "g-1",
+      memberIds: ["m1", "m2", "m3"],
+      participants: [
+        { id: "u-a", name: "Alex", avatar: "A" },
+        { id: "u-b", name: "Sam", avatar: "S" },
+      ],
+      replyTo: { id: "r-1", authorId: "u-me", authorName: "Maya", authorAvatar: "M", text: "Root prompt" },
+      onToggleGroup,
+      onJumpTo,
+      onOpenFoldSettings,
+      ...overrides,
+    })
+
+    const view = render(<MessageChainFoldRow {...makeProps()} />)
+    const buttonBefore = view.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!
+
+    // Fresh array/object references with identical values -> memo bails out, DOM stays untouched
+    view.rerender(<MessageChainFoldRow {...makeProps()} />)
+    expect(view.container.querySelector(`[data-testid="${tid.messageChainFold}"]`)).toBe(buttonBefore)
+    expect(buttonBefore.textContent).toContain("3 hidden messages")
+
+    // Changing count, participant name, replyTo text, or memberIds forces a clean rerender
+    view.rerender(<MessageChainFoldRow {...makeProps({ count: 4 })} />)
+    expect(view.container.querySelector(`[data-testid="${tid.messageChainFold}"]`)?.textContent).toContain("4 hidden messages")
+
+    view.rerender(<MessageChainFoldRow {...makeProps({ participants: [{ id: "u-a", name: "Alex", avatar: "A" }] })} />)
+    expect(view.container.querySelectorAll('[data-slot="avatar"]')).toHaveLength(2) // replyTo avatar + 1 participant
+
+    view.rerender(<MessageChainFoldRow {...makeProps({ replyTo: { id: "r-1", authorId: "u-me", authorName: "Maya", authorAvatar: "M", text: "Updated root" } })} />)
+    expect(view.container.textContent).toContain("Updated root")
+
+    view.rerender(<MessageChainFoldRow {...makeProps({ memberIds: ["m1", "m2", "m9"], expanded: true })} />)
+    fireEvent.click(view.container.querySelector(`[data-testid="${tid.messageChainFold}"]`)!)
+    expect(onToggleGroup).toHaveBeenCalledWith("g-1", ["m1", "m2", "m9"])
+    view.unmount()
+  })
 })

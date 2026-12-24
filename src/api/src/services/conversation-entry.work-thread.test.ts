@@ -717,4 +717,90 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     })
     expect(CommunityConversationEntryReadSchema.parse(nextResult.entry)).toEqual(nextResult.entry)
   })
+
+  it("includes pinnedMessageIds for server channels in batched and fallback entry reads and omits them for work_thread and forum channels", async () => {
+    const store = createMigratedDb()
+    openDbs.push(store)
+    const stamp = "2026-11-04T00:10:00.000Z"
+
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?)',
+      )
+      .run("viewer", "viewer@example.test", "Viewer", "0001", stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_server (id,name,discriminator,owner_id,created_at) VALUES ('srv-pins','Pin Server','0002','viewer',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_server_member (id,server_id,user_id,role,joined_at) VALUES ('sm-pins-v','srv-pins','viewer','owner',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,last_seq,last_visible_seq,created_at,creator_id) VALUES ('ch-pins','srv-pins','general','text','',0,0,2,2,2,?,'viewer'), ('ch-forum-pins','srv-pins','forum','forum','',1,0,0,0,0,?,'viewer'), ('wt-no-pins',NULL,'work','work_thread','',0,0,0,0,0,?,'viewer')",
+      )
+      .run(stamp, stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('mp-1','viewer','Pinned root','default','ch-pins',1,?), ('mp-2','viewer','Latest reply','default','ch-pins',2,?)",
+      )
+      .run(stamp, "2026-11-04T00:10:01.000Z")
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_pin (id,channel_id,message_id,pinned_by,created_at) VALUES ('pin-1','ch-pins','mp-1','viewer',?)",
+      )
+      .run(stamp)
+
+    const resolved = await resolveMessageTarget(store.db, "viewer", { id: "ch-pins" }, "human")
+    if (!resolved.ok) throw new Error(JSON.stringify(resolved))
+
+    const batched = await readCommunityConversationEntry(store.db, {
+      viewerId: "viewer",
+      target: resolved.value,
+      window: parseCommunityMessageWindow(new URLSearchParams()),
+      preferTail: true,
+    })
+    if (!batched.ok) throw new Error(JSON.stringify(batched))
+    expect(batched.entry.pinnedMessageIds).toEqual(["mp-1"])
+    expect(CommunityConversationEntryReadSchema.parse(batched.entry)).toEqual(batched.entry)
+
+    // Hide `select` on the single `canEntryBatch` probe so execution enters the real non-batched fallback calling `listPinnedMessageIds`.
+    let hidSelectCheck = false
+    const fallbackDb = new Proxy(store.db, {
+      get(target, prop, receiver) {
+        if (prop === "select" && !hidSelectCheck) {
+          hidSelectCheck = true
+          return undefined
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    }) as typeof store.db
+    const fallback = await readCommunityConversationEntry(fallbackDb, {
+      viewerId: "viewer",
+      target: resolved.value,
+      window: parseCommunityMessageWindow(new URLSearchParams()),
+      preferTail: true,
+    })
+    if (!fallback.ok) throw new Error(JSON.stringify(fallback))
+    expect(hidSelectCheck).toBe(true)
+    expect(fallback.entry.pinnedMessageIds).toEqual(["mp-1"])
+    expect(CommunityConversationEntryReadSchema.parse(fallback.entry)).toEqual(fallback.entry)
+
+    // Forum and work_thread entries must omit pinnedMessageIds
+    for (const channelId of ["ch-forum-pins", "wt-no-pins"] as const) {
+      const target = await resolveMessageTarget(store.db, "viewer", { id: channelId }, "human")
+      if (!target.ok) throw new Error(JSON.stringify(target))
+      const res = await readCommunityConversationEntry(store.db, {
+        viewerId: "viewer",
+        target: target.value,
+        window: parseCommunityMessageWindow(new URLSearchParams()),
+        preferTail: true,
+      })
+      if (!res.ok) throw new Error(JSON.stringify(res))
+      expect(res.entry.pinnedMessageIds).toBeUndefined()
+    }
+  })
 })

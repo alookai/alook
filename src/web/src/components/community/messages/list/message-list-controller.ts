@@ -176,7 +176,14 @@ export function useMessageListController({
   } = useRememberedFoldGroups(rememberedMessageChainGroups, scopeKey, null, true)
   const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
     pinFoldRowAnchorRef.current?.(`message-chain-fold:${groupId}`)
-    setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: null })
+    setRevealState((prev) => (
+      prev.scopeKey === scopeKey
+      && prev.targetRevealProp === targetRevealId
+      && prev.dismissedProp
+      && prev.jumpedTargetId === null
+        ? prev
+        : { scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: null }
+    ))
     toggleMessageChainGroupRaw(groupId, memberIds)
   }, [scopeKey, targetRevealId, toggleMessageChainGroupRaw])
   const messageChainFoldConfig = useMemo(
@@ -672,6 +679,7 @@ export function useMessageListController({
   return {
     scopeKey,
     items,
+    itemsRef,
     isLoading,
     initialPosition,
     jumped,

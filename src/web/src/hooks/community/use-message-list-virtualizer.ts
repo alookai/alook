@@ -9,7 +9,11 @@ import {
   type Virtualizer,
 } from "@tanstack/react-virtual"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
-import { resolveItemCacheKey as defaultResolveItemCacheKey } from "@/lib/community/messages/message-list-height-key"
+import {
+  computeWarmTailRowLimit,
+  isFlatItemLayoutEquivalent,
+  resolveItemCacheKey as defaultResolveItemCacheKey,
+} from "@/lib/community/messages/message-list-height-key"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElementWithStatus,
@@ -69,41 +73,6 @@ export type UseMessageListVirtualizerOptions = {
 
 function areStringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index])
-}
-
-function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
-  if (prev === next) return true
-  if (prev.kind !== next.kind || prev.key !== next.key) return false
-  switch (prev.kind) {
-    case "message":
-      return next.kind === "message"
-        && prev.m === next.m
-        && prev.chainRole === next.chainRole
-        && Boolean(prev.hasBotTask) === Boolean(next.hasBotTask)
-        && prev.paddingTop === next.paddingTop
-        && prev.paddingBottom === next.paddingBottom
-    case "leading":
-      return next.kind === "leading"
-        && Boolean(prev.hidden) === Boolean(next.hidden)
-        && (prev.leadingState ?? (prev.hidden ? "hidden" : "hero")) === (next.leadingState ?? (next.hidden ? "hidden" : "hero"))
-    case "trailing":
-      return next.kind === "trailing"
-    case "divider":
-      return next.kind === "divider" && prev.dateLabel === next.dateLabel && prev.newDivider === next.newDivider
-    case "private_event":
-      return next.kind === "private_event" && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-    case "private_event_fold":
-      return next.kind === "private_event_fold" && prev.count === next.count && prev.expanded === next.expanded
-        && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-    case "bot_error_fold":
-      return next.kind === "bot_error_fold" && prev.count === next.count && prev.expanded === next.expanded
-        && prev.collapseAll === next.collapseAll && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-    case "message_chain_fold":
-      return next.kind === "message_chain_fold" && prev.count === next.count && prev.expanded === next.expanded
-        && prev.participants.length === next.participants.length
-        && prev.replyTo?.id === next.replyTo?.id && prev.replyTo?.text === next.replyTo?.text
-        && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
-  }
 }
 
 export type UseMessageListVirtualizerResult = {
@@ -587,9 +556,16 @@ export function useMessageListVirtualizer({
     [getScrollElement],
   )
 
+  const warmTailRowLimit = useMemo(() => {
+    if (!(hasWarmTailCache || coldDesktopSwitchOnMount) || warmSwitchOverscanReady) return null
+    return computeWarmTailRowLimit(items, scopeObserved.rect.height, (item) =>
+      heightCache.resolveItemSize(scopeKey, item, viewportWidthBucket),
+    )
+  }, [coldDesktopSwitchOnMount, hasWarmTailCache, heightCache, items, scopeKey, scopeObserved.rect.height, viewportWidthBucket, warmSwitchOverscanReady])
+
   const frameRowLimit = (coldDesktopSwitchOnMount ? hasExplicitJumpTarget : hasInitialPositionTarget)
     ? null
-    : (compactInitialRowLimit ?? ((hasWarmTailCache || coldDesktopSwitchOnMount) && !warmSwitchOverscanReady ? 5 : null))
+    : (compactInitialRowLimit ?? warmTailRowLimit)
   const rangeExtractor = useCallback(
     (range: Range) => {
       let base: number[]
@@ -630,19 +606,21 @@ export function useMessageListVirtualizer({
     [frameRowLimit, pinnedIndexes],
   )
 
-  const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
+  const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>, defer = true) => {
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
-      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true, totalSize: nextTotalSize })
+      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer, totalSize: nextTotalSize })
     }
   }, [])
 
   const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
     flushPendingMeasured()
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
-    flushTotalSizeNotification(instance)
+    flushTotalSizeNotification(instance, scrollBridgeControlRef.current?.getMode() !== "following")
   }, [flushPendingMeasured, flushTotalSizeNotification])
+
+  const mountMeasuredInCommitRef = useRef<WeakSet<HTMLElement> | null>(null)
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
@@ -688,6 +666,7 @@ export function useMessageListVirtualizer({
 
   useLayoutEffect(() => {
     isCommittingRowsRef.current = false
+    mountMeasuredInCommitRef.current = null
     const pendingNodes = pendingMountNodesRef.current
     if (pendingNodes.length > 0) {
       pendingMountNodesRef.current = []
@@ -758,6 +737,7 @@ export function useMessageListVirtualizer({
         connected.push(node)
       }
       if (connected.length > 0) {
+        mountMeasuredInCommitRef.current = new WeakSet(connected)
         applyPremeasuredBatch(virtualizer, connected, {
           sizes: premeasuredSizes,
           estimated: estimatedNodes.size > 0 ? estimatedNodes : undefined,
@@ -862,6 +842,8 @@ export function useMessageListVirtualizer({
       if (!nextItemKeys.has(prevKey)) virtualizer.itemSizeCache.delete(prevKey)
     }
 
+    const justMeasured = mountMeasuredInCommitRef.current
+    mountMeasuredInCommitRef.current = null
     const candidateNodes: Array<{ node: HTMLElement; index: number; key: string | number | bigint; item: FlatItem }> = []
     const mountedCandidateKeys = new Set<string>()
     for (let i = 0; i < connectedNodes.length; i += 1) {
@@ -871,6 +853,10 @@ export function useMessageListVirtualizer({
       const item = items[index]!
       const key = virtualizer.options.getItemKey(index)
       if (virtualizer.elementsCache.get(key) !== node) continue
+      if (justMeasured?.has(node)) {
+        mountedCandidateKeys.add(item.key)
+        continue
+      }
       const prevItem = prevItemsByKey.get(item.key)
       // Newly mounted rows (!prevItem) were already handled by the mount batch
       // effect above; this pass only re-measures existing rows whose layout inputs changed.

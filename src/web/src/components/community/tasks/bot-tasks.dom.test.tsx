@@ -1871,4 +1871,59 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(anonView.container.querySelector('[data-task-group="blocked"]')).not.toBeNull()
     anonView.unmount()
   })
+
+  it("renders TaskStatusGlyph only on each bot's latest note event and never spins historical or stale running notes", () => {
+    const task = makeTask({
+      id: "m_latest_glyph",
+      status: "blocked",
+      blockedBy: [{ id: "u_1", name: "Lin" }],
+      participants: [
+        { botId: "b_mira", botName: "Mira", status: "blocked", latestNote: "Waiting on visual sign-off", blockedBy: [{ id: "u_1", name: "Lin" }], createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:20:00.000Z" },
+        { botId: "b_sam", botName: "Sam", status: "done", latestNote: "Verified", createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:15:00.000Z" },
+        { botId: "b_alex", botName: "Alex", status: "running", latestNote: "Profiling", createdAt: "2026-12-22T01:04:00.000Z", updatedAt: "2026-12-22T01:18:00.000Z" },
+      ],
+    })
+    const events: BotTaskEvent[] = [
+      { id: "ev_m1", botId: "b_mira", botName: "Mira", kind: "marked", note: "Started work", createdAt: "2026-12-22T01:00:00.000Z" },
+      { id: "ev_s1", botId: "b_sam", botName: "Sam", kind: "marked", note: "Started checks", createdAt: "2026-12-22T01:02:00.000Z" },
+      { id: "ev_a1", botId: "b_alex", botName: "Alex", kind: "marked", note: "Started profiling", createdAt: "2026-12-22T01:04:00.000Z" },
+      { id: "ev_m2", botId: "b_mira", botName: "Mira", kind: "progress", note: "Halfway through", createdAt: "2026-12-22T01:10:00.000Z" },
+      { id: "ev_m3", botId: "b_mira", botName: "Mira", kind: "resumed", note: "Resumed after rebase", createdAt: "2026-12-22T01:12:00.000Z" },
+      { id: "ev_s2", botId: "b_sam", botName: "Sam", kind: "done", note: "Checks green", createdAt: "2026-12-22T01:15:00.000Z" },
+      { id: "ev_a2", botId: "b_alex", botName: "Alex", kind: "progress", note: "Still profiling", createdAt: "2026-12-22T01:18:00.000Z" },
+      { id: "ev_m4", botId: "b_mira", botName: "Mira", kind: "blocked", note: "Waiting on visual sign-off", blockedBy: [{ id: "u_1", name: "Lin" }], createdAt: "2026-12-22T01:20:00.000Z" },
+    ]
+    const view = render(<TaskDetailView task={task} events={events} />)
+
+    const glyphFor = (id: string) =>
+      view.getByTestId(`task-event-${id}`).querySelector("[data-task-status-glyph]")?.getAttribute("data-task-status-glyph") ?? null
+
+    // Historical marked/progress/resumed events render zero status glyphs (zero spinners)
+    expect(glyphFor("ev_m1")).toBeNull()
+    expect(glyphFor("ev_m2")).toBeNull()
+    expect(glyphFor("ev_m3")).toBeNull()
+    expect(glyphFor("ev_s1")).toBeNull()
+    expect(glyphFor("ev_a1")).toBeNull()
+
+    // Only each bot's latest event shows its current status glyph
+    expect(glyphFor("ev_s2")).toBe("done")
+    expect(glyphFor("ev_a2")).toBe("running")
+    expect(glyphFor("ev_m4")).toBe("blocked")
+    view.unmount()
+
+    // Stale latest progress event for a bot whose participant status is already blocked must NOT spin
+    const staleTask = makeTask({
+      id: "m_stale_running",
+      status: "blocked",
+      participants: [{ botId: "b_mira", botName: "Mira", status: "blocked", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z" }],
+    })
+    const staleView = render(
+      <TaskDetailView
+        task={staleTask}
+        events={[{ id: "ev_stale", botId: "b_mira", botName: "Mira", kind: "progress", note: "Old progress", createdAt: "2026-12-22T01:05:00.000Z" }]}
+      />,
+    )
+    expect(staleView.getByTestId("task-event-ev_stale").querySelector("[data-task-status-glyph]")).toBeNull()
+    staleView.unmount()
+  })
 })

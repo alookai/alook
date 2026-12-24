@@ -1422,7 +1422,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
 
     try {
       const view = render(renderSwitch(scopeA, itemsA, false))
-      // Frame 0 on warm tail channel A caps to 5 rows.
+      // Frame 0 on warm tail channel A (no fold pills) caps to 5 rows.
       expect(latestRows.length).toBeLessThanOrEqual(5)
 
       // Switching to jump-target channel B must NOT truncate frame 0 to 5 rows.
@@ -2465,6 +2465,77 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       cancelSpy.mockRestore()
       if (prevDescriptor) Object.defineProperty(window, "innerWidth", prevDescriptor)
       else Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 })
+    }
+  })
+
+  it("budgets compact fold-pill tail rows up to 14 to fill viewport and notifies total size synchronously while following", () => {
+    const scopeKey = "test:fold-pill-budget-and-sync-following"
+    const compactItems: FlatItem[] = Array.from({ length: 20 }, (_, i) =>
+      i % 2 === 0
+        ? {
+            kind: "message_chain_fold" as const,
+            key: `message-chain-fold:g-${i}`,
+            groupId: `g-${i}`,
+            count: 3,
+            expanded: false,
+            memberIds: [`m-${i}-1`, `m-${i}-2`, `m-${i}-3`],
+            hiddenMessageIds: [`m-${i}-1`, `m-${i}-2`, `m-${i}-3`],
+            participants: [{ id: "u-a", name: "Alex" }],
+          }
+        : makeMessageItem(`m-${i}`, i + 1),
+    )
+    const adapter: HeightCacheAdapter = {
+      normalizeViewportWidthBucket: () => 800,
+      recordMeasuredItemSize: () => {},
+      resolveItemSize: () => 66,
+      resolveItemCacheKey: (item) => item.key,
+      getCachedItemSize: () => 66,
+      getInitialObservedScrollRect: () => ({ width: 800, height: 960, exact: true }),
+      recordObservedScrollRect: () => {},
+    }
+    const raf = installMockRaf()
+    const notifyCalls: Array<{ defer: boolean; totalSize: number }> = []
+    let mode: "following" | "detached" = "following"
+    const control: ScrollBridgeControl = {
+      ...createMockScrollBridgeControl(),
+      getMode: () => mode,
+      notifyTotalSizeChanged: (payload) => { notifyCalls.push({ defer: Boolean(payload?.defer), totalSize: payload?.totalSize ?? 0 }) },
+    }
+    let latestRows: number[] = []
+    let virtualizerRef: VirtualizerInstance | null = null
+    try {
+      const view = render(
+        <VirtualListHarness
+          items={compactItems}
+          scopeKey={scopeKey}
+          heightCache={adapter}
+          scrollBridgeControl={control}
+          deferWarmScrollAttach={false}
+          setupScroller={(node) => setFixedClientSize(node, 800, 960)}
+          scrollerStyle={{ overflow: "auto", height: 960, width: 800 }}
+          renderRows={false}
+          onRowsLayout={(rows) => { latestRows = rows }}
+          onVirtualizer={(v) => { virtualizerRef = v }}
+        />,
+      )
+      // 960 / 66 = 14.54 -> capped cleanly at 14 tail rows on Frame 0
+      expect(latestRows.length).toBe(14)
+
+      notifyCalls.length = 0
+      act(() => {
+        virtualizerRef!.resizeItem(19, 132)
+      })
+      expect(notifyCalls.some((c) => c.defer === false)).toBe(true)
+
+      notifyCalls.length = 0
+      mode = "detached"
+      act(() => {
+        virtualizerRef!.resizeItem(18, 120)
+      })
+      expect(notifyCalls.some((c) => c.defer === true)).toBe(true)
+      view.unmount()
+    } finally {
+      raf.restore()
     }
   })
 })

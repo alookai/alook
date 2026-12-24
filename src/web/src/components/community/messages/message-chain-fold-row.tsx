@@ -86,6 +86,75 @@ function ChainRootReplyHeader({
   )
 }
 
+type MessageChainFoldRowProps = {
+  count: number
+  expanded: boolean
+  participants: readonly MessageChainParticipant[]
+  replyTo?: MessageChainReplyTarget
+  avatarSize?: number
+  groupId: string
+  memberIds?: readonly string[]
+  onToggleGroup: (groupId: string, memberIds?: readonly string[]) => void
+  onJumpTo?: (id: string) => void
+  onOpenFoldSettings?: () => void
+}
+
+function areParticipantsEqual(
+  prev: readonly MessageChainParticipant[],
+  next: readonly MessageChainParticipant[],
+): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]!
+    const b = next[i]!
+    if (a.id !== b.id || a.name !== b.name || a.avatar !== b.avatar) return false
+  }
+  return true
+}
+
+function areReplyTargetsEqual(
+  prev: MessageChainReplyTarget | undefined,
+  next: MessageChainReplyTarget | undefined,
+): boolean {
+  if (prev === next) return true
+  if (!prev || !next) return false
+  return prev.id === next.id
+    && prev.authorId === next.authorId
+    && prev.authorName === next.authorName
+    && prev.authorAvatar === next.authorAvatar
+    && prev.text === next.text
+    && prev.deleted === next.deleted
+}
+
+function areMemberIdsEqual(
+  prev: readonly string[] | undefined,
+  next: readonly string[] | undefined,
+): boolean {
+  if (prev === next) return true
+  if (!prev || !next || prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i] !== next[i]) return false
+  }
+  return true
+}
+
+function areMessageChainFoldRowPropsEqual(
+  prev: MessageChainFoldRowProps,
+  next: MessageChainFoldRowProps,
+): boolean {
+  return prev.count === next.count
+    && prev.expanded === next.expanded
+    && prev.avatarSize === next.avatarSize
+    && prev.groupId === next.groupId
+    && prev.onToggleGroup === next.onToggleGroup
+    && prev.onJumpTo === next.onJumpTo
+    && prev.onOpenFoldSettings === next.onOpenFoldSettings
+    && areParticipantsEqual(prev.participants, next.participants)
+    && areReplyTargetsEqual(prev.replyTo, next.replyTo)
+    && areMemberIdsEqual(prev.memberIds, next.memberIds)
+}
+
 export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   count,
   expanded,
@@ -97,18 +166,7 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   onToggleGroup,
   onJumpTo,
   onOpenFoldSettings,
-}: {
-  count: number
-  expanded: boolean
-  participants: readonly MessageChainParticipant[]
-  replyTo?: MessageChainReplyTarget
-  avatarSize?: number
-  groupId: string
-  memberIds?: readonly string[]
-  onToggleGroup: (groupId: string, memberIds?: readonly string[]) => void
-  onJumpTo?: (id: string) => void
-  onOpenFoldSettings?: () => void
-}) {
+}: MessageChainFoldRowProps) {
   const primaryLabel = expanded
     ? (count === 1 ? "Hide 1 message" : `Hide ${count} messages`)
     : (count === 1 ? "1 hidden message" : `${count} hidden messages`)
@@ -203,4 +261,4 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
       </div>
     </div>
   )
-})
+}, areMessageChainFoldRowPropsEqual)

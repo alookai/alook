@@ -883,3 +883,21 @@ export type ResolvedConversationScrollProps = ConversationScrollInput & {
   tailPaddingEnd: number
   viewportInsetEnd: number
 }
+
+export function createInitialUiSnapshot(committedEntry: object | null | undefined, committedScopeKey: string | undefined): UiSnapshot {
+  return {
+    committedEntry,
+    committedScopeKey,
+    positionOutcome: "pending",
+    readReady: false,
+    resumeValidated: true,
+    olderPaginationPending: false,
+    newerPaginationPending: false,
+    stateRevision: 0,
+    requestRevision: 0,
+    mode: "following",
+    pendingReadReady: false,
+    positionedTarget: null,
+    olderFillRetired: false,
+  }
+}

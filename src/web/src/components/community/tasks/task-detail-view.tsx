@@ -50,6 +50,7 @@ const EMPTY_MEMBERS: Member[] = []
 const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
   blocked: "blocked",
   marked: "running",
+  progress: "running",
   resumed: "running",
   done: "done",
 }
@@ -221,6 +222,18 @@ export function TaskDetailView({
     () => buildTaskDetailTimeline(hasMoreOlder ? null : sourceMessage, replies, events),
     [events, hasMoreOlder, replies, sourceMessage],
   )
+  const latestEventIdByBot = useMemo(() => {
+    const latest = new Map<string, string>()
+    for (const item of timeline) {
+      if (item.kind === "event") latest.set(item.event.botId, item.event.id)
+    }
+    return latest
+  }, [timeline])
+  const participantStatusByBot = useMemo(() => {
+    const statuses = new Map<string, BotTaskStatus>()
+    for (const participant of task.participants) statuses.set(participant.botId, participant.status)
+    return statuses
+  }, [task.participants])
   const pill = taskChannelPillMeta(task, serverName)
   const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
   const composerRef = useRef<ComposerHandle>(null)
@@ -498,7 +511,12 @@ export function TaskDetailView({
                     />
                   )
                 }
-                const glyph = EVENT_GLYPH[item.event.kind]
+                const isLatestForBot = latestEventIdByBot.get(item.event.botId) === item.event.id
+                const currentBotStatus = participantStatusByBot.get(item.event.botId)
+                const rawGlyph = EVENT_GLYPH[item.event.kind]
+                const suppressStaleRunning = rawGlyph === "running"
+                  && (currentBotStatus ? currentBotStatus !== "running" : task.status !== "running")
+                const glyph = isLatestForBot && rawGlyph && !suppressStaleRunning ? rawGlyph : undefined
                 const cleanEventNote = item.event.note?.trim()
                   ? formatTaskPreviewText(item.event.note)
                   : null

@@ -413,6 +413,7 @@ export async function readCommunityConversationEntry(
   let openerProfiles: CommunityResourceProfile[] = []
   let parent: ReturnType<typeof communityChannelResourceFromStorage> | undefined
   let threadPinnedAt: string | null | undefined
+  let pinnedMessageIds: string[] | undefined
 
   if (canEntryBatch) {
     const mode =
@@ -427,6 +428,7 @@ export async function readCommunityConversationEntry(
       !archivedPost && channel.parentChannelId && channel.parentMessageId,
     )
     const needsThreadPin = channel.type === "thread" && Boolean(channel.serverId)
+    const needsPinnedMessageIds = Boolean(channel.serverId && channel.type !== "forum")
     const dmPeerId = target.access.surface === "dm" ? target.access.dm.otherUserId : undefined
 
     const [core, resolvedCanSend, resolvedParent] = await Promise.all([
@@ -446,6 +448,7 @@ export async function readCommunityConversationEntry(
               : {}),
             ...(archivedPost ? { archivedOpenerId: archivedPost.opener.id } : {}),
             ...(needsThreadPin ? { includeThreadPin: true } : {}),
+            ...(needsPinnedMessageIds ? { includePinnedMessageIds: true } : {}),
             ...(dmPeerId ? { peerUserId: dmPeerId } : {}),
           }),
         { route: "community/messages:entry-core" },
@@ -467,6 +470,7 @@ export async function readCommunityConversationEntry(
     canSend = resolvedCanSend
     parent = resolvedParent
     threadPinnedAt = core.threadPinnedAt
+    pinnedMessageIds = core.pinnedMessageIds
     if (dmPeerId) {
       if (core.peerProfile) profileReader.seed([core.peerProfile])
       peer = formatPeerProfile(viewerId, core.peerProfile ?? undefined)
@@ -650,6 +654,7 @@ export async function readCommunityConversationEntry(
       openerResult,
       fallbackParent,
       fallbackThreadPinnedAt,
+      fallbackPinnedMessageIds,
     ] = await Promise.all([
       readEntryWindow(db, input, readProfiles),
       canSendFromAccess !== undefined
@@ -671,6 +676,12 @@ export async function readCommunityConversationEntry(
       channel.type === "thread" && channel.serverId
         ? queries.communityThreadPin.getThreadPin(db, viewerId, channelId)
         : Promise.resolve(undefined),
+      channel.serverId && channel.type !== "forum" && typeof queries.communityPin?.listPinnedMessageIds === "function"
+        ? withD1Retry(
+            () => queries.communityPin.listPinnedMessageIds(db, channelId),
+            { route: "community/messages:entry-pins" },
+          )
+        : Promise.resolve(undefined),
     ])
     if (!fallbackRead.ok) return fallbackRead
     read = fallbackRead
@@ -680,6 +691,7 @@ export async function readCommunityConversationEntry(
     openerProfiles = openerResult?.openerProfiles ?? []
     parent = fallbackParent
     threadPinnedAt = fallbackThreadPinnedAt
+    pinnedMessageIds = fallbackPinnedMessageIds
   }
   if (!read.ok) return read
   if (archivedPost && opener) {
@@ -746,6 +758,7 @@ export async function readCommunityConversationEntry(
           }
         : {}),
       ...(parent ? { parent } : {}),
+      ...(pinnedMessageIds !== undefined ? { pinnedMessageIds } : {}),
       readState: read.readState,
       readStateRevision: read.revision,
       newBoundary: read.newBoundary,

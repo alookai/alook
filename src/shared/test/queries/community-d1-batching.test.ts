@@ -8,6 +8,7 @@ import {
   communityChannelPin,
   communityMessageAttachment,
   communityMessageTag,
+  communityPin,
   communityReaction,
   communityReadStateRevision,
   communityUserProfile,
@@ -40,6 +41,7 @@ import {
 } from "../../src/db/queries/community/channel";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
 import { listMessagesAround } from "../../src/db/queries/community/message";
+import { listPinnedMessageIds } from "../../src/db/queries/community/pin";
 import { setChannelLevel } from "../../src/db/queries/community/notification-setting";
 import {
   listPinnedSidebarThreadsInServer,
@@ -397,13 +399,21 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     expect(archived.opener?.id).toBe("fm-1");
     expect(archived.tags).toEqual([FORUM_ARCHIVE_TAG]);
 
-    // Mode: tail (with & without tag) + opener + pin + peerProfile
+    // Seed channel pins and verify listPinnedMessageIds + batchReadEntryCore(includePinnedMessageIds)
+    await db.insert(communityPin).values([
+      { channelId: "th-1", messageId: "m-2", pinnedBy: "alice", createdAt: t2 },
+    ]);
+    expect(await listPinnedMessageIds(db, "th-1")).toEqual(["m-2"]);
+    expect(await listPinnedMessageIds(db, "ch-empty-pins")).toEqual([]);
+
+    // Mode: tail (with & without tag) + opener + pin + pinnedMessageIds + peerProfile
     const tailCore = await batchReadEntryCore(db, {
       viewerId: "alice",
       channelId: "th-1",
       mode: { kind: "tail", limit: 10 },
       opener: { parentChannelId: "ch-forum", parentMessageId: "fm-1" },
       includeThreadPin: true,
+      includePinnedMessageIds: true,
       peerUserId: "bob",
     });
     expect(tailCore.revision).toBe(7);
@@ -411,6 +421,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     expect(tailCore.tailRows?.map((r) => r.id)).toEqual(["m-3", "m-2", "m-1"]);
     expect(tailCore.openerRow?.id).toBe("fm-1");
     expect(tailCore.threadPinnedAt).toBe(t2);
+    expect(tailCore.pinnedMessageIds).toEqual(["m-2"]);
     expect(tailCore.peerProfile?.id).toBe("bob");
 
     const taggedTail = await batchReadEntryCore(db, {

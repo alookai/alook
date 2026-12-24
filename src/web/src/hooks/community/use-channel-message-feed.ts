@@ -77,6 +77,7 @@ export function useChannelMessageFeed({
     threadsError: threadsQuery.isError,
     retryThreads: threadsQuery.refetch,
     pinned: pinsQuery.pins,
+    pinnedIds: pinsQuery.pinnedIds,
     pinnedKnown: pinsQuery.data !== undefined,
     pinnedLoading: pinsQuery.data === undefined && !pinsQuery.isError || pinsQuery.canonicalPending,
     pinnedError: pinsQuery.isError,

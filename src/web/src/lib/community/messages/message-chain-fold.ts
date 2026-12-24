@@ -78,10 +78,12 @@ function resolveRootByMessageId(
     if (m.replyTo?.id && m.replyTo.id !== m.id) parentById.set(m.id, m.replyTo.id)
   }
   const rootById = new Map<string, string>()
+  const path: string[] = []
+  const visited = new Set<string>()
   for (const startId of parentById.keys()) {
-    if (!isOtherById.get(startId)) continue
-    const path: string[] = []
-    const visited = new Set<string>()
+    if (!isOtherById.get(startId) || rootById.has(startId)) continue
+    path.length = 0
+    visited.clear()
     let cur: string | undefined = startId
     while (cur && !rootById.has(cur) && !visited.has(cur)) {
       visited.add(cur)
@@ -92,7 +94,8 @@ function resolveRootByMessageId(
       cur = parent
     }
     const root = (cur && rootById.get(cur)) ?? cur ?? startId
-    for (const id of path) {
+    for (let i = 0; i < path.length; i += 1) {
+      const id = path[i]!
       if (isOtherById.get(id)) rootById.set(id, root)
     }
   }

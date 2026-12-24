@@ -157,28 +157,70 @@ export const computeTimelineMaxTicks = (railHeight: number) =>
 export function sampleTimelineAnchors(
   anchors: readonly TimelineAnchor[],
   railHeight: number,
-  activeId: string | null,
-  pinnedId: string | null,
 ): TimelineAnchor[] {
   const maxTicks = computeTimelineMaxTicks(railHeight)
   const count = anchors.length
   if (count <= maxTicks) return anchors as TimelineAnchor[]
-  const selected = new Set<number>()
-  for (let i = 0; i < maxTicks; i += 1) selected.add(Math.round((i * (count - 1)) / (maxTicks - 1)))
-  const pinned = new Set<number>([0, count - 1])
-  for (const id of [activeId, pinnedId]) {
-    const idx = id ? anchors.findIndex((a) => a.id === id) : -1
-    if (idx < 0) continue
-    pinned.add(idx)
-    if (selected.has(idx)) continue
-    let replace = -1
-    let best = Infinity
-    for (const c of selected) {
-      const dist = Math.abs(c - idx)
-      if (!pinned.has(c) && dist < best) { best = dist; replace = c }
-    }
-    if (replace >= 0) selected.delete(replace)
-    selected.add(idx)
+
+  const selected = new Set<number>([0, count - 1])
+  const taskIndices: number[] = []
+  for (let i = 1; i < count - 1; i += 1) {
+    if (anchors[i]!.botTask) taskIndices.push(i)
   }
+  taskIndices.sort((a, b) => {
+    const taskA = anchors[a]!.botTask!
+    const taskB = anchors[b]!.botTask!
+    const priorityDelta = BOT_TASK_PRIORITY[taskB.status] - BOT_TASK_PRIORITY[taskA.status]
+    if (priorityDelta !== 0) return priorityDelta
+    return anchors[b]!.orderIndex - anchors[a]!.orderIndex
+  })
+  for (let i = 0; i < taskIndices.length && selected.size < maxTicks; i += 1) {
+    selected.add(taskIndices[i]!)
+  }
+
+  while (selected.size < maxTicks) {
+    const chosen = [...selected].sort((a, b) => a - b)
+    let bestStart = -1
+    let bestEnd = -1
+    let bestGap = 1
+    for (let i = 0; i < chosen.length - 1; i += 1) {
+      const gap = chosen[i + 1]! - chosen[i]!
+      if (gap > bestGap) {
+        bestGap = gap
+        bestStart = chosen[i]!
+        bestEnd = chosen[i + 1]!
+      }
+    }
+    if (bestStart < 0) break
+    selected.add(Math.floor((bestStart + bestEnd) / 2))
+  }
+
   return [...selected].sort((a, b) => a - b).map((idx) => anchors[idx]!)
+}
+
+export function resolveSampledActiveAnchorId(
+  allAnchors: readonly TimelineAnchor[],
+  sampledAnchors: readonly TimelineAnchor[],
+  rawActiveId: string | null,
+): string | null {
+  if (sampledAnchors.length === 0) return null
+  if (!rawActiveId) return sampledAnchors.at(-1)!.id
+  for (let i = 0; i < sampledAnchors.length; i += 1) {
+    if (sampledAnchors[i]!.id === rawActiveId) return rawActiveId
+  }
+  const rawAnchor = allAnchors.find((a) => a.id === rawActiveId)
+  if (!rawAnchor) return sampledAnchors.at(-1)!.id
+  let lo = 0
+  let hi = sampledAnchors.length - 1
+  let best = 0
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    if (sampledAnchors[mid]!.orderIndex <= rawAnchor.orderIndex) {
+      best = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return sampledAnchors[best]!.id
 }
