@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.118",
+    "date": "2026-12-25",
+    "summary": "Full Workbench Retirement, macOS Startup Fix, Redesigned Tasks Dock, and Security Hardening",
+    "highlightCount": 4
+  },
+  {
     "version": "v0.1.117",
     "date": "2026-12-24",
     "summary": "Desktop Linux ARM64 & macOS Computer Use Setup, Split Tasks/Bots Dock, On-Hold Tasks, and Full-Stack D1 Batching",

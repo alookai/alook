@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.118",
+    "date": "2026-12-25",
+    "summary": "Full Workbench Retirement, macOS Startup Fix, Redesigned Tasks Dock, and Security Hardening",
+    "highlights": [
+      "Completed retirement of legacy Workbench across Web, Desktop, Daemon, CLI, WebSocket, API, and shared packages while preserving redirects from `/c/me/threads` and `/c/work` to `/c/me/bots` and aligning the public landing shell.",
+      "Fixed macOS Desktop startup prewarm lockouts on non-POSIX or slow interactive login shells with staged environment fallback, bounded pipe draining, safe managed-runtime fallback, and finer boot telemetry.",
+      "Redesigned the Tasks and Live rail cards with a 5x5 LED Tasks glyph, added symmetric `holdBy` actors on held marks, disabled homepage scroll-snap on mobile/touch viewports, and synced latest model pricing.",
+      "Hardened security across remote tunnel auth, outbound PII metadata scanning, author-scoped nonces, attachment forwarding, Slack media auth, webhook replay guards, Gmail RFC 5322 parsing, and canonical ZIP validation."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.118"
+  },
+  {
     "version": "v0.1.117",
     "date": "2026-12-24",
     "summary": "Desktop Linux ARM64 & macOS Computer Use Setup, Split Tasks/Bots Dock, On-Hold Tasks, and Full-Stack D1 Batching",
