@@ -136,6 +136,7 @@ pub(crate) fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static st
 #[derive(Debug)]
 pub(crate) struct DaemonOutput {
     pub(crate) success: bool,
+    pub(crate) exit_code: Option<i32>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
 }
@@ -234,6 +235,7 @@ fn run_process_with_timeout(
     let stderr = stderr.join().map_err(|_| "stderr reader failed")?;
     Ok(DaemonOutput {
         success: status.is_some_and(|status| status.success()),
+        exit_code: status.and_then(|status| status.code()),
         stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
         stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
     })
@@ -747,6 +749,7 @@ pub(crate) fn spawn_detached_managed_process_detailed(
     let stderr = stderr.join().map_err(|_| post_err("stderr reader failed".into()))?;
     Ok(DaemonOutput {
         success: status.is_some_and(|s| s.success()),
+        exit_code: status.and_then(|s| s.code()),
         stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
         stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
     })
