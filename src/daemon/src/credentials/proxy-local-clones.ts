@@ -11,7 +11,12 @@ import {
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
-import { authorizeProxyRequest, formatPolicyDenialBody } from "./bot-policy.js";
+import {
+  authorizeCapability,
+  authorizeProxyRequest,
+  formatPolicyDenialBody,
+  singleBoundCloudChannelId,
+} from "./bot-policy.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import { readIdentityJsonBuffer, writeJson } from "./proxy-body-helpers.js";
@@ -26,7 +31,9 @@ const REMOTE_CLONES_RETIRED_HINT =
 export { isLocalBeaconSyntax };
 
 export function localAlignmentActorKey(reg: InternalRegistration): string {
-  return reg.clone ? `${reg.agentId}::clone:${reg.clone.cloneHandle.toLowerCase()}` : reg.agentId;
+  if (reg.clone) return `${reg.agentId}::clone:${reg.clone.cloneHandle.toLowerCase()}`;
+  if (reg.policy.writeScope.kind === "allowlist") return `${reg.agentId}::scoped:${reg.launchId}`;
+  return reg.agentId;
 }
 
 function parsePosInt(raw: string | number | null | undefined): number | undefined | null {
@@ -407,6 +414,7 @@ export async function dispatchLocalInboxPull(params: {
   const { req, res, reg, clonesService, pullSendAlignmentGuard, parsed } = params;
   const sender = reg.clone ? { isMain: false, cloneHandle: reg.clone.cloneHandle } : { isMain: true };
   let ack = parsed?.ack;
+  let ackPulled = false;
   let max = parsed?.max;
   let maxInvalid = parsed?.maxInvalid === true;
 
@@ -414,6 +422,7 @@ export async function dispatchLocalInboxPull(params: {
     const bodyObj = await readStrictJsonObject(req, res);
     if (!bodyObj) return true;
     ack = typeof bodyObj.ack === "string" ? bodyObj.ack : undefined;
+    ackPulled = bodyObj.ackPulled === true;
     if (bodyObj.max !== undefined) {
       const m = parsePosInt(bodyObj.max as number);
       if (m === null) maxInvalid = true;
@@ -424,7 +433,10 @@ export async function dispatchLocalInboxPull(params: {
   let threadSeq: number | undefined;
   let effectiveAck = ack;
 
-  const routeLocalAckOnly = !reg.clone || Boolean(reg.clone.ownerDmChannelId);
+  const routeLocalAckOnly =
+    reg.policy.writeScope.kind === "all" || Boolean(singleBoundCloudChannelId(reg.policy));
+  const localClonesAllowed =
+    reg.policy.writeScope.kind === "all" || reg.policy.writeScope.localClones;
   if (routeLocalAckOnly) {
     if (!ack) return false;
     const hasOwnLocalBeacon = Boolean(clonesService?.hasLocalBeacon(reg.agentId, sender, ack));
@@ -459,6 +471,31 @@ export async function dispatchLocalInboxPull(params: {
     }
   }
 
+  const canWrite = reg.policy.capabilities.has("chat:write");
+  if (parsed === undefined && (ack || ackPulled)) {
+    const writeDecision = authorizeCapability(reg.policy, "chat:write");
+    if (!writeDecision.allowed) {
+      writeJson(res, writeDecision.status, formatPolicyDenialBody(writeDecision));
+      return true;
+    }
+  }
+  if (!localClonesAllowed) {
+    const scopeDecision = authorizeProxyRequest(reg.policy, {
+      requiredCapability: "chat:read",
+      scopeTargetKind: "local_clones_body",
+    });
+    const denied = scopeDecision.allowed
+      ? {
+          allowed: false as const,
+          status: 403 as const,
+          code: "scope_denied" as const,
+          error: "local clones inbox pull is outside allowed write scope",
+        }
+      : scopeDecision;
+    writeJson(res, denied.status, formatPolicyDenialBody(denied));
+    return true;
+  }
+
   if (maxInvalid) {
     writeJson(res, 400, { error: "max must be a positive integer", code: "invalid_max" });
     return true;
@@ -475,8 +512,9 @@ export async function dispatchLocalInboxPull(params: {
       ack: effectiveAck,
       max,
       ...(threadSeq !== undefined ? { threadSeq } : {}),
+      ...(canWrite ? {} : { readOnly: true }),
     });
-    if (pulled.messages.length > 0) {
+    if (canWrite && pulled.messages.length > 0) {
       pullSendAlignmentGuard.recordInboxPull(actorKey, { messages: pulled.messages as never });
     }
     writeJson(res, 200, {

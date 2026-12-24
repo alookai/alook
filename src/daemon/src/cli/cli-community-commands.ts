@@ -349,7 +349,7 @@ export function registerCommunityCommands(program: Command): void {
   const jsonAction = createJsonAction(program);
 
   const inbox = silentCommand(program, "inbox", "pull unread messages across channels and advance read waterlines (pull)");
-  silentCommand(inbox, "pull", "fetch unread messages from all channels and advance read waterlines (read-only in Work Threads until --ack)")
+  silentCommand(inbox, "pull", "fetch unread messages and advance read waterlines (scoped to /.local/clones + bound sidechat for clones)")
     .option("--max <n>", "max messages to return")
     .option("--ack <id|ref>", "acknowledge a delivery/pull beacon id (e.g. a7f2) or mark a specific channel/message ref read (e.g. /demo#1234/general)")
     .addHelpText(
@@ -360,7 +360,7 @@ export function registerCommunityCommands(program: Command): void {
         "  - Pass --ack <id> when staying silent on an inline delivery beacon (newer beacons ack older ones).",
         "  - Run on `channel not aligned` (with --ack <id> if unacked) and read new messages before deciding what to send.",
         "  - Never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
-        "  - In Local Clone Mode, `inbox pull` advances only local `/.local/clones` waterlines and never affects cloud waterlines.",
+        "  - In Local Clone Mode, `inbox pull` covers `/.local/clones` (plus any bound Owner Sidechat) with beacons isolated from the main bot.",
         "",
         "Examples:",
         "  alook inbox pull --ack a7f2",
@@ -492,16 +492,16 @@ export function registerCommunityCommands(program: Command): void {
   silentCommand(
     channel,
     "rename",
-    "rename an existing side thread in a text channel (/<server>/<channel>/#N) or temporary group chat (/.group/<id>/#N); forum posts keep their opening post title and cannot be renamed",
+    "rename an existing side thread in a text channel (/<server>/<channel>/#N), temporary group chat (/.group/<id>/#N), or DM sidechat (/.dm/<peer>/#N); forum posts keep their opening post title and cannot be renamed",
   )
-    .option("--channel <ref>", "side thread ref (e.g. /demo#1234/general/#10 or /.group/<id>/#5)")
+    .option("--channel <ref>", "side thread ref (e.g. /demo#1234/general/#10, /.group/<id>/#5, or /.dm/alice#0001/#3)")
     .option("--name <name>", `short topic name (1-${MAX_CHANNEL_NAME_LENGTH} characters)`)
     .addHelpText(
       "after",
       [
         "",
         "Notes:",
-        "  - Only `/#N` side threads in text channels or temporary group chats can be renamed.",
+        "  - Only `/#N` side threads in text channels, temporary group chats, or DM sidechats can be renamed.",
         "  - Forum posts already carry their title from the opening post and are rejected.",
         "",
         "Examples:",

@@ -98,6 +98,11 @@ export const CLONE_DENY: readonly BotCapability[] = [
   "external:comms",
 ];
 
+export const LOCAL_ONLY_CLONE_DENY: readonly BotCapability[] = [
+  ...CLONE_DENY,
+  "artifact:write",
+];
+
 export function normalizeChannelRef(raw: string): string | null {
   const lower = raw.trim().toLowerCase();
   if (!lower) return null;
@@ -110,7 +115,11 @@ export function normalizeChannelRef(raw: string): string | null {
   }
 }
 
-export function isOwnerDmSidechatRef(raw: string): boolean {
+function normalizePeerHandle(raw: string): string {
+  return raw.trim().replace(/^@+/, "").toLowerCase();
+}
+
+export function isDmSidechatRefSyntax(raw: string): boolean {
   const lower = raw.trim().toLowerCase();
   if (!lower) return false;
   try {
@@ -119,6 +128,41 @@ export function isOwnerDmSidechatRef(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isOwnerDmSidechatRef(raw: string, ownerHandle: string | null | undefined): boolean {
+  if (!ownerHandle) return false;
+  const expectedPeer = normalizePeerHandle(ownerHandle);
+  if (!expectedPeer) return false;
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return false;
+  try {
+    const parsed = parseRef(lower);
+    return (
+      parsed.server === ".dm"
+      && parsed.threadRootSeq !== undefined
+      && parsed.seq === undefined
+      && normalizePeerHandle(parsed.channel) === expectedPeer
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isCursorInWriteScope(
+  policy: BotPolicy,
+  cursor: { channel: string; channelId?: string | null },
+): boolean {
+  if (policy.writeScope.kind === "all") return true;
+  const scope = policy.writeScope;
+  const normalized = normalizeChannelRef(cursor.channel);
+  if (!normalized || isLocalRef(cursor.channel) || !scope.cloudChannelRefs.has(normalized)) {
+    return false;
+  }
+  if (cursor.channelId) {
+    return scope.cloudChannelIds.has(cursor.channelId.trim());
+  }
+  return true;
 }
 
 export function normalizeChannelRefOrLower(raw: string): string {
@@ -217,7 +261,7 @@ export function policyFromCapabilities(
 
 export function localOnlyClonePolicy(parent: BotPolicy = MAIN_BOT_POLICY): BotPolicy {
   return attenuatePolicy(parent, {
-    deny: CLONE_DENY,
+    deny: LOCAL_ONLY_CLONE_DENY,
     writeScope: {
       kind: "allowlist",
       localClones: true,
@@ -252,8 +296,12 @@ export function bindOwnerDmScope(
   ownerDmRef: string,
   parent: BotPolicy = MAIN_BOT_POLICY,
 ): BotPolicy {
+  const inheritedCaps = new Set<BotCapability>(policy.capabilities);
+  if (parent.capabilities.has("artifact:write")) {
+    inheritedCaps.add("artifact:write");
+  }
   const capBoundedParent = attenuatePolicy(parent, {
-    allow: [...policy.capabilities],
+    allow: [...inheritedCaps],
     deny: CLONE_DENY,
   });
   const preserveLocalClones =

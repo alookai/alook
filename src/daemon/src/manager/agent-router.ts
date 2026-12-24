@@ -419,7 +419,7 @@ export class AgentRouter {
           latestSeq: cmd.unreadNotice.latestSeq,
         });
         try {
-          if (cmd.unreadNotice.channelId && this.opts.routeWakeToClone) {
+          if (this.opts.routeWakeToClone) {
             const routedToClone = await this.opts.routeWakeToClone(cmd);
             if (routedToClone) {
               await this.opts.channel.reportWakeAck?.({
@@ -429,7 +429,7 @@ export class AgentRouter {
               });
               this.log.info("agent:wake routed to bound clone", {
                 agentId: cmd.agentId,
-                channelId: cmd.unreadNotice.channelId,
+                channelId: cmd.unreadNotice.channelId ?? null,
                 latestSeq: cmd.unreadNotice.latestSeq,
               });
               return;

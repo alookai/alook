@@ -14,6 +14,7 @@ import type { CloneOrigin, CredentialBroker, VoucherRegistration } from "../cred
 import {
   attachCloneSidechatInHost,
   SidechatCoordinator,
+  wakeCloneForOwnerDmInHost,
   type SidechatAttachInput,
   type SidechatAttachResult,
 } from "./sidechat.js";
@@ -111,6 +112,7 @@ export interface OpenCloneSessionInput {
 export interface MainAgentCloneContext {
   handle: string;
   name: string;
+  ownerHandle?: string;
   runnerKey?: string;
   capabilities?: readonly string[];
   online: boolean;
@@ -134,6 +136,7 @@ export interface LocalCloneRuntimeOptions {
   deliverToMain: (agentId: string, message: AgentMsg, batchMeta?: MainWakeBatchMeta) => boolean | void | Promise<boolean | void>;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
+  onCloudSidechatWakeAdmitted?: (agentId: string, channelId: string, channelRef: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
@@ -267,6 +270,8 @@ export class LocalCloneRuntime {
       postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       wakeClone: (agentId, cloneHandle) => this.wakeClone(agentId, cloneHandle),
+      clearCloneWake: (agentId, handle, channelId) => this.sidechat.clearCloneWake(agentId, handle, channelId),
+      softDeleteClone: (agentId, handleRaw) => this.deleteClone(agentId, handleRaw),
       hardDeleteClone: (agentId, handleRaw) => this.hardDeleteClone(agentId, handleRaw),
       purgeExpiredDeletedClones: (now, agentId) => this.purgeExpiredDeletedClones(now, agentId),
       cleanupPurgedAgentClones: (agentId, handles, hasRemaining) =>
@@ -371,44 +376,41 @@ export class LocalCloneRuntime {
     return this.sidechat.awaitPendingAttach(botId, channelId);
   }
 
-  attachSidechat(input: SidechatAttachInput, options?: { alreadyQueued?: boolean }): Promise<SidechatAttachResult> {
-    const run = () => attachCloneSidechatInHost(
-      {
-        store: this.store,
-        broker: this.opts.broker,
-        isClosing: () => this.closing,
-        resolveMainHandle: (agentId) => this.opts.resolveMainAgent(agentId)?.handle ?? null,
-        purgeAndExpire: (agentId) => {
-          this.purgeExpiredDeletedClones(Date.now(), agentId);
-          this.expireInactiveClones(agentId);
-        },
-        armGcTimer: (agentId, handle) => this.armGcTimer(agentId, handle),
-        recoverClone: (agentId, handle) => this.recoverClone(agentId, handle),
-        onClonesChanged: this.opts.onClonesChanged,
-        postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
-          this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
+  private resolveOwnerHandle(agentId: string): string | null {
+    const main = this.opts.resolveMainAgent(agentId);
+    const clean = (main?.ownerHandle ?? main?.hostConfig?.ownerHandle)?.trim().replace(/^@+/, "");
+    return clean || null;
+  }
+
+  private buildSidechatHost() {
+    return {
+      store: this.store,
+      broker: this.opts.broker,
+      sidechat: this.sidechat,
+      isClosing: () => this.closing,
+      resolveMainHandle: (agentId: string) => this.opts.resolveMainAgent(agentId)?.handle ?? null,
+      resolveOwnerHandle: (agentId: string) => this.resolveOwnerHandle(agentId),
+      purgeAndExpire: (agentId: string) => {
+        this.purgeExpiredDeletedClones(Date.now(), agentId);
+        this.expireInactiveClones(agentId);
       },
-      input,
-    );
+      armGcTimer: (agentId: string, handle: string) => this.armGcTimer(agentId, handle),
+      recoverClone: (agentId: string, handle: string) => this.recoverClone(agentId, handle),
+      onClonesChanged: this.opts.onClonesChanged,
+      onCloudSidechatWakeAdmitted: this.opts.onCloudSidechatWakeAdmitted,
+      wakeClone: (agentId: string, handle: string) => this.wakeClone(agentId, handle),
+      postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) =>
+        this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
+    };
+  }
+
+  attachSidechat(input: SidechatAttachInput, options?: { alreadyQueued?: boolean }): Promise<SidechatAttachResult> {
+    const run = () => attachCloneSidechatInHost(this.buildSidechatHost(), input);
     return options?.alreadyQueued ? run() : this.sidechat.queueAttach(input.botId, input.channelId, run);
   }
 
-  wakeCloneForOwnerDm(
-    agentId: string,
-    channelId: string,
-    notice: { channel: string; latestSeq: number },
-  ): boolean {
-    if (this.closing) return false;
-    const clone = this.store.resolveCloneByOwnerDmChannelId(agentId, channelId);
-    if (!clone) return false;
-    this.sidechat.enqueueCloudWake(agentId, clone.handle, {
-      channelId,
-      channel: notice.channel,
-      latestSeq: notice.latestSeq,
-    });
-    this.store.touchCloneActivity(agentId, clone.handle);
-    this.wakeClone(agentId, clone.handle);
-    return true;
+  wakeCloneForOwnerDm(agentId: string, channelId: string, notice: { channel: string; latestSeq: number }): boolean {
+    return wakeCloneForOwnerDmInHost(this.buildSidechatHost(), agentId, channelId, notice);
   }
 
   activeBackendId(agentId: string): BuiltinBackendId | null {
@@ -578,7 +580,7 @@ export class LocalCloneRuntime {
         createdAt: record.createdAt,
         ...(record.ownerDmChannelId ? { ownerDmChannelId: record.ownerDmChannelId } : {}),
         ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
-        ...(record.origin ? { origin: record.origin } : {}),
+        origin: record.origin ?? "bot",
       };
     });
   }
@@ -589,7 +591,10 @@ export class LocalCloneRuntime {
     mode: "soft_delete" | "hard_delete",
   ): Promise<{ handle: string; deletedAtMs: number }> {
     const clean = normalizeHandle(handleRaw);
-    if (clean) this.sidechat.clearCloneWake(agentId, clean);
+    if (clean) {
+      const existing = this.store.getClone(agentId, clean);
+      this.sidechat.clearCloneWake(agentId, clean, existing?.ownerDmChannelId);
+    }
     return removeCloneInHost(this.lifecycleHost, agentId, handleRaw, mode);
   }
 
@@ -811,7 +816,7 @@ export class LocalCloneRuntime {
   pullInbox(
     agentId: string,
     sender: { isMain: boolean; cloneHandle?: string },
-    options: { ack?: string; max?: number; threadSeq?: number | null } = {},
+    options: { ack?: string; max?: number; threadSeq?: number | null; readOnly?: boolean } = {},
   ) {
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
@@ -827,6 +832,7 @@ export class LocalCloneRuntime {
       ack: options.ack,
       max: options.max,
       ...(options.threadSeq !== undefined ? { threadSeq: options.threadSeq } : {}),
+      ...(options.readOnly ? { readOnly: true } : {}),
     });
   }
 
@@ -868,7 +874,7 @@ export class LocalCloneRuntime {
       const persisted = this.store.getClone(agentId, cloneHandle);
       if (!persisted) return;
       if (this.isCloneExpired(persisted)) {
-        void this.hardDeleteClone(agentId, persisted.handle).catch(() => {});
+        void this.expireClone(agentId, persisted).catch(() => {});
         return;
       }
       void launchCloneSession(this.lifecycleHost, {
@@ -884,7 +890,7 @@ export class LocalCloneRuntime {
       const persisted = this.store.getClone(agentId, entry.handle);
       if (!persisted) return;
       if (this.isCloneExpired(persisted)) {
-        void this.hardDeleteClone(agentId, persisted.handle).catch(() => {});
+        void this.expireClone(agentId, persisted).catch(() => {});
         return;
       }
     }
@@ -936,6 +942,12 @@ export class LocalCloneRuntime {
     return expiryAt !== null && now >= expiryAt;
   }
 
+  private expireClone(agentId: string, clone: LocalCloneRecord): Promise<unknown> {
+    return clone.ownerDmChannelId
+      ? this.deleteClone(agentId, clone.handle)
+      : this.hardDeleteClone(agentId, clone.handle);
+  }
+
   private handleCloneIdle(entry: ActiveCloneEntry): void {
     if (this.closing || entry.stopping || entry.busy) return;
     if (entry.pendingAccountRollover) {
@@ -947,7 +959,7 @@ export class LocalCloneRuntime {
     const current = this.store.getClone(entry.agentId, entry.handle);
     if (!current) return;
     if (this.isCloneExpired(current)) {
-      void this.hardDeleteClone(entry.agentId, current.handle).catch(() => {});
+      void this.expireClone(entry.agentId, current).catch(() => {});
       return;
     }
     this.armGcTimer(entry.agentId, current.handle);

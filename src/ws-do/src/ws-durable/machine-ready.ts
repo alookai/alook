@@ -152,6 +152,8 @@ export async function handleReadyFrame(
   const providerQuotas = quotaParse.success ? quotaParse.data : []
   const controlHeartbeat = ready.capabilities.includes(CONTROL_HEARTBEAT_CAPABILITY)
   const state = ws.deserializeAttachment() as import("./internal").ConnectionState
+  const isSteadyStateReady =
+    state?.type === "community-machine" && state.controlHeartbeat === true
   if (
     state?.type === "community-machine" &&
     state.authenticated &&
@@ -347,7 +349,7 @@ export async function handleReadyFrame(
             botId: bot.id,
             online: true,
             state: isRunning ? "working" : "idle",
-            preserveExistingClones: isRunning,
+            preserveExistingClones: isSteadyStateReady,
             preserveOnlineState: isRunning,
           }
         }),

@@ -21,9 +21,14 @@ afterEach(async () => {
   }
 });
 
-function createFakeCloneSession() {
+function createFakeCloneSession(opts: {
+  onSend?: (input: { text: string; steer?: boolean }) => Promise<{ delivered?: boolean } | void>;
+} = {}) {
   const sent: Array<{ text: string; steer?: boolean }> = [];
   const listeners = new Set<(event: unknown) => void>();
+  const emit = (event: unknown) => {
+    for (const cb of [...listeners]) cb(event);
+  };
   const session: CloneManagedSession = {
     backendId: "codex-cli",
     configuredModel: "gpt-5.4",
@@ -34,10 +39,11 @@ function createFakeCloneSession() {
     },
     send: async (input) => {
       sent.push(input);
+      return await opts.onSend?.(input);
     },
     close: async () => {},
   };
-  return { session, sent };
+  return { session, sent, emit };
 }
 
 describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent:wake routing", () => {
@@ -64,14 +70,17 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     const changedAgents: string[] = [];
     const mainWakes: string[] = [];
 
-    const makeRuntime = () => new LocalCloneRuntime({
+    let currentOwnerHandle = "gus#1813";
+    const makeRuntime = (extraOpts: { inactivityDeleteMs?: number } = {}) => new LocalCloneRuntime({
       stateDir,
       broker,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
+      ...(extraOpts.inactivityDeleteMs !== undefined ? { inactivityDeleteMs: extraOpts.inactivityDeleteMs } : {}),
       resolveMainAgent: () => ({
         handle: "Maia#6751",
         name: "Maia",
+        ownerHandle: currentOwnerHandle,
         runnerKey: "rk_main",
         capabilities: [...MAIN_BOT_CAPABILITIES],
         online: true,
@@ -107,8 +116,17 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     expect(rt1.store.resolveCloneById("bot_1", expectedOpaqueId)?.handle).toBe(created.handle);
     expect(matchCloneRecordById("bot_1", [created], "")).toBeNull();
     expect(matchCloneRecordById("bot_1", [created], created.handle)?.handle).toBe(created.handle);
+    // P2 #4: listActiveClones defaults legacy origin to "bot"
+    expect(rt1.listActiveClones("bot_1")[0]?.origin).toBe("bot");
+    // C4: attachSidechat rejects blank fields, non-DM refs, and DM refs belonging to non-owner peers
     await expect(
       rt1.attachSidechat({ botId: "bot_1", channelId: "  ", channelRef: "/.dm/gus#1813/#1" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_sidechat_attach" });
+    await expect(
+      rt1.attachSidechat({ botId: "bot_1", channelId: "ch_bad_peer", channelRef: "/.dm/stranger#9999/#1" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_sidechat_attach" });
+    await expect(
+      rt1.attachSidechat({ botId: "bot_1", channelId: "ch_bad_srv", channelRef: "/demo#1234/general/#1" }),
     ).rejects.toMatchObject({ status: 400, code: "invalid_sidechat_attach" });
 
     expect(rt1.hasUnreadForClone("bot_1", created.handle)).toBe(false);
@@ -152,6 +170,19 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       body: JSON.stringify({ channel: "/.dm/gus#1813/#42", content: { text: "after bind" } }),
     });
     expect(afterBind.status).toBe(200);
+
+    // P2 #1: Owner handle rename refreshes store + active voucher ownerDmRef on wakeCloneForOwnerDm
+    currentOwnerHandle = "gus_renamed#1813";
+    expect(rt1.wakeCloneForOwnerDm("bot_1", "ch_dm_42", { channel: "/.dm/gus_renamed#1813/#42", latestSeq: 1 })).toBe(true);
+    expect(rt1.store.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_42")?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#42");
+    const afterRename = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${liveVoucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/.dm/gus_renamed#1813/#42", content: { text: "after rename" } }),
+    });
+    expect(afterRename.status).toBe(200);
+    currentOwnerHandle = "gus#1813";
+    expect(rt1.wakeCloneForOwnerDm("bot_1", "ch_dm_42", { channel: "/.dm/gus#1813/#42", latestSeq: 2 })).toBe(true);
 
     // 3. Owner clicked "New sidechat" (attachSidechat without cloneId) -> creates origin:"owner" + notifies main bot!
     const ownerAttached = await rt1.attachSidechat({
@@ -282,14 +313,19 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     });
     const cloneSessions = new Map<string, ReturnType<typeof createFakeCloneSession>>();
     const mainWakes: string[] = [];
+    const sleepMessagesObserved: string[] = [];
     const runtime = new LocalCloneRuntime({
       stateDir: path.join(tmpDir, "clones-state"),
       broker,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
+      onCloudSidechatWakeAdmitted: (_agentId, _channelId, channelRef) => {
+        sleepMessagesObserved.push(channelRef);
+      },
       resolveMainAgent: () => ({
         handle: "Maia#6751",
         name: "Maia",
+        ownerHandle: "gus#1813",
         runnerKey: "rk_ws",
         capabilities: [...MAIN_BOT_CAPABILITIES],
         online: true,
@@ -335,7 +371,7 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       },
       shouldBypassWakeCoordinator: (cmd) =>
         Boolean(
-          isOwnerDmSidechatRef(cmd.unreadNotice.channel)
+          isOwnerDmSidechatRef(cmd.unreadNotice.channel, "gus#1813")
           || (cmd.unreadNotice.channelId && runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
         ),
     });
@@ -401,7 +437,10 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       } as never,
       channel,
       machineService: undefined as never,
-      botSync: { ensureBotEnrolled } as never,
+      botSync: {
+        ensureBotEnrolled,
+        getBot: () => ({ name: "Maia", discriminator: "6751", ownerName: "gus", ownerDiscriminator: "1813" }),
+      } as never,
       telemetry: {
         dailyTokenUsage: { timeZone: "UTC" },
         providerQuotaSnapshots: () => [],
@@ -560,7 +599,54 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     await vi.waitFor(() => expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_offline_88")?.handle).toBe(offlineClone.handle));
     expect(mainManagerDeliver).toHaveBeenCalledTimes(1);
 
-    // 7. Errors during sidechat.attach are caught & logged cleanly without crashing the daemon
+    // 7. C6: Duplicate/stale latestSeq wakes are suppressed by watermark & advancing wakes observe selfSleepScheduler
+    const admittedBeforeDup = sleepMessagesObserved.length;
+    const sentBeforeDup = cloneSessions.get(offlineClone.handle)?.sent.length ?? 0;
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_dup_88",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#88",
+        channelId: "ch_offline_88",
+        latestSeq: 5,
+      },
+    });
+    expect(sleepMessagesObserved.length).toBe(admittedBeforeDup);
+    expect(cloneSessions.get(offlineClone.handle)?.sent.length).toBe(sentBeforeDup);
+
+    // 8. C4 & C8: Verified owner DM sidechat without channelId never wakes main bot; non-owner DM thread never spawns owner sidechat
+    const mainBeforeGuard = mainManagerDeliver.mock.calls.length;
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_no_cid",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#91",
+        latestSeq: 1,
+      },
+    });
+    expect(mainManagerDeliver).toHaveBeenCalledTimes(mainBeforeGuard);
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_stranger_92")).toBeNull();
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_stranger_92",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/stranger#9999/#92",
+        channelId: "ch_stranger_92",
+        latestSeq: 1,
+      },
+    });
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_stranger_92")).toBeNull();
+
+    // 9. Errors during sidechat.attach are caught & logged cleanly without crashing the daemon
     ensureBotEnrolled.mockRejectedValueOnce(new Error("enroll failed"));
     const errAccepted = await channel.ingestCommand({
       type: "sidechat.attach",
@@ -572,5 +658,303 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     });
     expect(errAccepted).toBe(true);
     await vi.waitFor(() => expect(warnLog).toHaveBeenCalled());
+  });
+
+  it("C5 + P2 #2: preserves pendingCloudWake across async turn_failed, stale-resume session_closed, steer_returned, and flushGen mismatch, and soft-deletes expired sidechat clones", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-sidechat-c5-"));
+    const mainWorkdir = path.join(tmpDir, "main-wd");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: path.join(tmpDir, "vouchers"),
+    });
+    const sessions: Array<ReturnType<typeof createFakeCloneSession>> = [];
+    let holdNextSteer: (() => void) | null = null;
+    let holdNextNonSteerReject: ((err: Error) => void) | null = null;
+    let armNextNonSteerHold = false;
+    const runtime = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones-state"),
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      sendRetryBaseMs: 10,
+      inactivityDeleteMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        runnerKey: "rk_c5",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => {
+        const fake = createFakeCloneSession({
+          onSend: async (input) => {
+            if (input.steer && holdNextSteer) {
+              await new Promise<void>((r) => {
+                const prev = holdNextSteer!;
+                holdNextSteer = () => {
+                  prev();
+                  r();
+                };
+              });
+            }
+            if (!input.steer && armNextNonSteerHold) {
+              armNextNonSteerHold = false;
+              await new Promise<void>((_res, rej) => {
+                holdNextNonSteerReject = rej;
+              });
+            }
+          },
+        });
+        sessions.push(fake);
+        return fake.session;
+      },
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => {
+      await runtime.closeAll();
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const attached = await runtime.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_c5_1",
+      channelRef: "/.dm/gus#1813/#101",
+      title: "Async recovery",
+      origin: "owner",
+    });
+
+    // 1. Pre-start async turn_failed restores pendingCloudWake and retries automatically;
+    //    P1 #2: after retry pops seq #1, admittedSeqs is re-advanced so duplicate seq #1 is suppressed!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 1 })).toBe(true);
+    await vi.waitFor(() => expect(sessions).toHaveLength(1));
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "turn_failed", reason: "transient upstream 503" });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2));
+    expect(sessions[0]!.sent[1]!.text).toContain("latest #1");
+    sessions[0]!.emit({ type: "session_started", externalSessionId: "ext_sid_1" });
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    // Duplicate seq #1 after rollback+retry MUST be suppressed (0 extra sends)!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 1 })).toBe(true);
+    expect(sessions[0]!.sent).toHaveLength(2);
+
+    // 2. Active turn + accepted steer cloudWake -> async steer_returned restores & re-delivers on turn_completed;
+    //    P2 #2: next turn's turn_started clears prior turn's committedSteerReverts so an old accepted steer is never replayed!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 2 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(3));
+    sessions[0]!.emit({ type: "turn_started" });
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 3 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(4));
+    expect(sessions[0]!.sent[3]!.steer).toBe(true);
+    sessions[0]!.emit({ type: "steer_returned" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(5));
+    expect(sessions[0]!.sent[4]!.text).toContain("latest #3");
+    sessions[0]!.emit({ type: "turn_started" });
+    // Accept a second steer (#3b) that never returns, then complete turn & run next turn -> turn_started clears old revert!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 4 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(6));
+    expect(sessions[0]!.sent[5]!.steer).toBe(true);
+    // Let the steer send() promise settle so its revert closure is committed before turn_completed
+    await new Promise((r) => setTimeout(r, 10));
+    sessions[0]!.emit({ type: "turn_completed" });
+    // Next turn starts (#4b -> seq #5) -> clears prior turn's committedSteerReverts!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 5 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(7));
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    // Spurious steer_returned after the next turn MUST NOT replay seq #4!
+    sessions[0]!.emit({ type: "steer_returned" });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(sessions[0]!.sent).toHaveLength(7);
+
+    // 3. In-flight steer whose flushGen is bumped by turn_failed restores pendingCloudWake
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 6 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(8));
+    sessions[0]!.emit({ type: "turn_started" });
+    holdNextSteer = () => {};
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 7 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(9));
+    sessions[0]!.emit({ type: "turn_failed", reason: "mid-turn error" });
+    const releaseSteer = holdNextSteer!;
+    holdNextSteer = null;
+    releaseSteer();
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(10));
+    expect(sessions[0]!.sent[9]!.text).toContain("latest #7");
+    sessions[0]!.emit({ type: "turn_started" });
+
+    // 4. P1 #3b: hibernateAgentClones colliding with an in-flight steer rolls back pendingSteerCloudWake + watermark!
+    holdNextSteer = () => {};
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 8 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(11));
+    const hibP = runtime.hibernateAgentClones("bot_1");
+    const releaseHibSteer = holdNextSteer!;
+    holdNextSteer = null;
+    releaseHibSteer();
+    await hibP;
+    // Re-waking with seq #8 (or triggering flush) MUST NOT be lost or stuck behind watermark!
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 8 })).toBe(true);
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    expect(sessions[1]!.sent[0]!.text).toContain("latest #8");
+
+    // 5. Stale-resume session_closed restores pendingCloudWake and delivers on fresh fallback session
+    sessions[1]!.emit({ type: "session_closed", reason: "stale session", code: "resume_failed" });
+    await vi.waitFor(() => expect(sessions).toHaveLength(3));
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
+    expect(sessions[2]!.sent[0]!.text).toContain("latest #8");
+    sessions[2]!.emit({ type: "session_started", externalSessionId: "ext_sid_2" });
+    sessions[2]!.emit({ type: "turn_started" });
+    sessions[2]!.emit({ type: "turn_completed" });
+
+    // 5b. P1 #3a: stale non-steer send() rejection after turn_failed already started flush #2
+    //     MUST NOT clobber flush #2's pendingCloudWake!
+    armNextNonSteerHold = true;
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_c5_1", { channel: "/.dm/gus#1813/#101", latestSeq: 9 })).toBe(true);
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(2));
+    // Flush #1 is still pending in send(); emit turn_failed -> bumps flushGen, rolls back seq #9, schedules flush #2!
+    sessions[2]!.emit({ type: "turn_failed", reason: "early disconnect" });
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(3));
+    expect(sessions[2]!.sent[2]!.text).toContain("latest #9");
+    // Now flush #1's stale send() rejects! Must NOT clobber flush #2's pendingCloudWake (seq #9).
+    const rejectStaleFlush1 = holdNextNonSteerReject!;
+    holdNextNonSteerReject = null;
+    rejectStaleFlush1(new Error("late transport error from flush #1"));
+    await new Promise((r) => setTimeout(r, 10));
+    // Prove flush #2 STILL owns seq #9: if flush #2 now hits turn_failed, seq #9 is rolled back & retried!
+    sessions[2]!.emit({ type: "turn_failed", reason: "flush #2 retry" });
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(4));
+    expect(sessions[2]!.sent[3]!.text).toContain("latest #9");
+    sessions[2]!.emit({ type: "turn_started" });
+    sessions[2]!.emit({ type: "turn_completed" });
+
+    // 6. P1 #5 + P2 #1 + P2 #5:
+    //    - handleCloneIdle when expired soft-deletes Sidechat clone (NOT hard-deletes)
+    //    - hibernated expiry clears SidechatCoordinator watermark
+    //    - attachSidechat recovers cleanly by falling back to main backend if override backend became unhealthy!
+    const overrideStateDir = path.join(tmpDir, "clones-override-state");
+    let overrideBackendHealthy = true;
+    const makeRuntimes = () => [
+      { id: "claude", status: overrideBackendHealthy ? ("healthy" as const) : ("unhealthy" as const), lastError: "uninstalled" },
+      { id: "codex-cli", status: "healthy" as const },
+    ];
+    const machineReader = {
+      listRuntimes: makeRuntimes,
+      getRuntime: (id: string) => makeRuntimes().find((r) => r.id === id),
+    };
+    const expSessions: Array<ReturnType<typeof createFakeCloneSession>> = [];
+    const expRt = new LocalCloneRuntime({
+      stateDir: overrideStateDir,
+      broker,
+      machineService: machineReader,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      inactivityDeleteMs: 120,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        backendId: "codex-cli",
+        runnerKey: "rk_c5",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => {
+        const fake = createFakeCloneSession();
+        expSessions.push(fake);
+        return fake.session;
+      },
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => { await expRt.closeAll(); });
+
+    const sidechatIdle = await expRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_idle_exp",
+      channelRef: "/.dm/gus#1813/#202",
+      title: "Idle expiry test",
+      origin: "owner",
+    });
+    expect(expRt.wakeCloneForOwnerDm("bot_1", "ch_idle_exp", { channel: "/.dm/gus#1813/#202", latestSeq: 10 })).toBe(true);
+    await vi.waitFor(() => expect(expSessions).toHaveLength(1));
+    expSessions[0]!.emit({ type: "turn_started" });
+    // Let inactivity window elapse while busy, then complete turn -> handleCloneIdle MUST soft-delete (NOT hard-delete)!
+    await new Promise((r) => setTimeout(r, 150));
+    expSessions[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(expRt.listActiveClones("bot_1")).toEqual([]));
+    expect(expRt.listDeletedClones("bot_1").some((c) => c.handle === sidechatIdle.handle)).toBe(true);
+
+    // Hibernated sidechat expiry (expireInactiveAgentClones !entry branch) soft-deletes AND clears watermark (P2 #1)!
+    const hibSidechat = await expRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_hib_exp",
+      channelRef: "/.dm/gus#1813/#204",
+      title: "Hibernated expiry test",
+      origin: "owner",
+    });
+    expect(expRt.wakeCloneForOwnerDm("bot_1", "ch_hib_exp", { channel: "/.dm/gus#1813/#204", latestSeq: 7 })).toBe(true);
+    await expRt.hibernateAgentClones("bot_1");
+    await new Promise((r) => setTimeout(r, 150));
+    expect(expRt.listActiveClones("bot_1")).toEqual([]);
+    expect(expRt.listDeletedClones("bot_1").some((c) => c.handle === hibSidechat.handle)).toBe(true);
+    // Re-attaching after hibernated expiry admits seq <= 7 cleanly because watermark was cleared!
+    await expRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_hib_exp",
+      channelRef: "/.dm/gus#1813/#204",
+      origin: "owner",
+    });
+    const sessionsBeforeReAdmit = expSessions.length;
+    expect(expRt.wakeCloneForOwnerDm("bot_1", "ch_hib_exp", { channel: "/.dm/gus#1813/#204", latestSeq: 7 })).toBe(true);
+    await vi.waitFor(() => expect(expSessions.length).toBeGreaterThan(sessionsBeforeReAdmit));
+
+    // Override backend becomes unhealthy after soft-delete -> attachSidechat falls back to spawning on main backend!
+    const overrideRt = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones-override-fb-state"),
+      broker,
+      machineService: machineReader,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      inactivityDeleteMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        backendId: "codex-cli",
+        runnerKey: "rk_c5",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async () => createFakeCloneSession().session,
+      deliverToMain: () => true,
+    });
+    cleanups.push(async () => { await overrideRt.closeAll(); });
+    const customOverride = await overrideRt.createClone("bot_1", "Override sidechat", { backend: "claude" });
+    await overrideRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_override_fb",
+      channelRef: "/.dm/gus#1813/#203",
+      cloneId: computeOpaqueCloneId("bot_1", customOverride.handle),
+      origin: "bot",
+    });
+    await overrideRt.deleteClone("bot_1", customOverride.handle);
+    overrideBackendHealthy = false;
+    const recoveredOrFallback = await overrideRt.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_override_fb",
+      channelRef: "/.dm/gus#1813/#203",
+      title: "Override fallback",
+      origin: "owner",
+    });
+    expect(recoveredOrFallback.created).toBe(true);
+    expect(recoveredOrFallback.handle).not.toBe(customOverride.handle);
+    expect(overrideRt.resolveCloneByOwnerDmChannelId("bot_1", "ch_override_fb")?.handle).toBe(recoveredOrFallback.handle);
   });
 });

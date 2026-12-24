@@ -945,14 +945,14 @@ export class LocalClonesStore {
   pullInbox(
     agentId: string,
     memberHandle: string,
-    options: { isMain: boolean; ack?: string; max?: number; threadSeq?: number | null },
+    options: { isMain: boolean; ack?: string; max?: number; threadSeq?: number | null; readOnly?: boolean },
   ): LocalInboxPullResult {
     const state = this.getOrLoadAgent(agentId);
     const mKey = memberKey(memberHandle, options.isMain);
-    const beaconApplied = typeof options.ack === "string" && options.ack.trim().length > 0
+    const readOnly = options.readOnly === true;
+    const beaconApplied = !readOnly && typeof options.ack === "string" && options.ack.trim().length > 0
       ? this.ackBeacon(agentId, memberHandle, options.ack, options.isMain)
       : null;
-
     const allUnread = this.collectUnreadEntries(state, memberHandle, options.isMain, true);
     const unread = options.threadSeq !== undefined
       ? allUnread.filter((entry) => entry.threadSeq === options.threadSeq)
@@ -961,16 +961,16 @@ export class LocalClonesStore {
     const batch = unread.slice(0, limit);
     const appliedByChannel = new Map<string, number>();
     for (const c of beaconApplied ?? []) setMaxSeq(appliedByChannel, c.channel, c.seq);
-
     const channelBase = this.channelBaseFor(agentId);
-    for (const entry of batch) {
-      const cKey = cursorKey(mKey, entry.threadSeq);
-      setMaxSeq(state.cursors, cKey, entry.seq);
-      setMaxSeq(state.deliveredSeqs, cKey, entry.seq);
-      setMaxSeq(appliedByChannel, formatLocalChannelRef(entry.threadSeq, channelBase), entry.seq);
+    if (!readOnly) {
+      for (const entry of batch) {
+        const cKey = cursorKey(mKey, entry.threadSeq);
+        setMaxSeq(state.cursors, cKey, entry.seq);
+        setMaxSeq(state.deliveredSeqs, cKey, entry.seq);
+        setMaxSeq(appliedByChannel, formatLocalChannelRef(entry.threadSeq, channelBase), entry.seq);
+      }
+      pruneSatisfiedBeaconsInMap(state.beacons, state.cursors, mKey);
     }
-    pruneSatisfiedBeaconsInMap(state.beacons, state.cursors, mKey);
-
     return {
       messages: readEntriesFromFile(state.filePath, batch).map((row) => toWireMessage(row, channelBase)),
       hasMore: unread.length > limit,

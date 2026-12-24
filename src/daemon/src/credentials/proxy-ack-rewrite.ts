@@ -11,6 +11,11 @@ import {
   type PiiProxy,
 } from "../pii/proxy.js";
 import type { Cursor } from "../server/contract.js";
+import {
+  authorizeCapability,
+  formatPolicyDenialBody,
+  isCursorInWriteScope,
+} from "./bot-policy.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import { localAlignmentActorKey } from "./proxy-local-clones.js";
 import {
@@ -98,12 +103,16 @@ export async function prepareRequestBodyAndAckState(params: {
   const sentAckChannelIdByRef = new Map<string, string | null>();
   const actorKey = localAlignmentActorKey(reg);
   const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
-    const canRead = reg.policy.capabilities.has("chat:read");
-    if (typeof rawAck !== "string" || !ackBeacons || !canRead) return;
+    const canExpandAck =
+      reg.policy.capabilities.has("chat:read") && reg.policy.capabilities.has("chat:write");
+    if (typeof rawAck !== "string" || !ackBeacons || !canExpandAck) return;
     const resolved = ackBeacons.resolveCumulativeCursors(actorKey, rawAck);
     if (!resolved) return;
+    const scopedCursors = reg.policy.writeScope.kind === "allowlist"
+      ? resolved.cursors.filter((cursor) => isCursorInWriteScope(reg.policy, cursor))
+      : resolved.cursors;
     const cappedCursors = capUpstreamAckCursors(
-      resolved.cursors,
+      scopedCursors,
       isCommunitySend ? filteredSendChannel : undefined,
     );
     if (cappedCursors.length > 0) {
@@ -214,10 +223,22 @@ export async function prepareRequestBodyAndAckState(params: {
       if (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)) {
         const bodyObj = parsedBody as Record<string, unknown>;
         if (isCommunityInboxPull && bodyObj.ackPulled === true) {
+          const writeDecision = authorizeCapability(reg.policy, "chat:write");
+          if (!writeDecision.allowed) {
+            writeJson(res, writeDecision.status, formatPolicyDenialBody(writeDecision));
+            return { handled: true };
+          }
           requestAckPulled = true;
         }
         if (isCommunityInboxPull) {
-          if (typeof bodyObj.ack === "string" && bodyObj.ack.trim()) rawPullAck = bodyObj.ack.trim();
+          if (typeof bodyObj.ack === "string" && bodyObj.ack.trim()) {
+            const writeDecision = authorizeCapability(reg.policy, "chat:write");
+            if (!writeDecision.allowed) {
+              writeJson(res, writeDecision.status, formatPolicyDenialBody(writeDecision));
+              return { handled: true };
+            }
+            rawPullAck = bodyObj.ack.trim();
+          }
           if (bodyObj.max !== undefined) {
             if (typeof bodyObj.max === "number" && Number.isSafeInteger(bodyObj.max) && bodyObj.max >= 1) {
               pullMax = bodyObj.max;

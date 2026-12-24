@@ -173,10 +173,10 @@ export async function startCredentialProxy(
 
   const observeOutboundSendResponse = (
     res: http.ServerResponse,
-    reg: { agentId: string; clone?: unknown },
+    reg: { agentId: string; policy: BotPolicy },
     matched: MatchedProxyRoute,
   ): void => {
-    if (!options.onOutboundMessageSent || reg.clone) return;
+    if (!options.onOutboundMessageSent || reg.policy.writeScope.kind !== "all") return;
     if (!OUTBOUND_SYNC_ROUTE_IDS.has(matched.spec.id)) return;
     res.once("finish", () => {
       if (!res.destroyed && res.statusCode >= 200 && res.statusCode < 300) {
@@ -508,8 +508,9 @@ export async function startCredentialProxy(
       const observer = matched.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
-      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone);
-      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone);
+      const isMainScope = reg.policy.writeScope.kind === "all";
+      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && isMainScope);
+      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && isMainScope);
       let inboxPullObservationToken: unknown;
       if (shouldTrackInboxPullStart) {
         try {
@@ -522,7 +523,7 @@ export async function startCredentialProxy(
           });
         }
       }
-      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+      if (isMainScope) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       if (matched.spec.id === "channels.messages.send") {
         const alignmentActorKey = localAlignmentActorKey(reg);
@@ -586,11 +587,16 @@ export async function startCredentialProxy(
         wakeIngress,
         recordLocalWakeError,
         pullSendAlignmentGuard,
-        onPull: reg.clone ? undefined : onPull,
-        onPullSettled: reg.clone ? undefined : onPullSettled,
+        onPull: isMainScope ? onPull : undefined,
+        onPullSettled: isMainScope ? onPullSettled : undefined,
         pendingPullObservations,
         reportInboxPullObservationError,
-        ...(isInboxPull && clonesService && (reg.policy.writeScope.kind === "all" || Boolean(boundCloudChannelId))
+        ...(isInboxPull
+          && clonesService
+          && (isMainScope
+            || (Boolean(boundCloudChannelId)
+              && reg.policy.writeScope.kind === "allowlist"
+              && reg.policy.writeScope.localClones))
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {
@@ -606,7 +612,10 @@ export async function startCredentialProxy(
                       ? { messages: [], hasMore: true, ackApplied: [] }
                       : null;
                   }
-                  const pulled = clonesService.pullInbox(reg.agentId, sender, { max: remaining });
+                  const pulled = clonesService.pullInbox(reg.agentId, sender, {
+                    max: remaining,
+                    ...(reg.policy.capabilities.has("chat:write") ? {} : { readOnly: true }),
+                  });
                   return pulled.messages.length > 0
                     ? { messages: pulled.messages, hasMore: pulled.hasMore, ackApplied: pulled.ackApplied }
                     : null;

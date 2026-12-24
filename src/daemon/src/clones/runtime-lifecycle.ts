@@ -7,6 +7,7 @@ import {
   armEntryIdleTimer,
   clearEntryTimers,
   handleCloneSessionEvent,
+  rollbackPendingCloudWake,
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
@@ -57,6 +58,8 @@ export interface CloneLifecycleHost {
   wakeMainBot: (agentId: string, mainHandle: string) => void;
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
+  clearCloneWake?: (agentId: string, handle: string, channelId?: string) => void;
+  softDeleteClone: (agentId: string, handleRaw: string) => Promise<unknown>;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
   purgeExpiredDeletedClones?: (now: number, agentId: string) => string[];
   cleanupPurgedAgentClones?: (agentId: string, handles: readonly string[], hasRemainingClones: boolean) => void;
@@ -228,6 +231,8 @@ export async function launchCloneSession(
       idleTimer: null,
       stuckTurnTimer: null,
       pendingCommit: null,
+      pendingCloudWake: null,
+      pendingSteerCloudWake: null,
     };
     host.entries.set(key, entry);
     if (host.inFlightStarts.get(key) === inFlight) host.inFlightStarts.delete(key);
@@ -310,6 +315,12 @@ export function teardownCloneEntry(
   entry.workingSince = null;
   entry.flushGen += 1;
   entry.pendingCommit = null;
+  if (isHibernate) {
+    rollbackPendingCloudWake(host.eventHost, entry, { includeSteer: true });
+  } else {
+    entry.pendingCloudWake = null;
+    entry.pendingSteerCloudWake = null;
+  }
   clearEntryTimers(entry);
   if (host.entries.get(key) === entry) host.entries.delete(key);
   if (isHardDelete) {
@@ -399,7 +410,11 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
       armCloneGcTimer(host, agentId, latest.handle);
       return;
     }
-    void host.hardDeleteClone(agentId, latest.handle).catch(() => {});
+    if (latest.ownerDmChannelId) {
+      void host.softDeleteClone(agentId, latest.handle).catch(() => {});
+    } else {
+      void host.hardDeleteClone(agentId, latest.handle).catch(() => {});
+    }
   }, safeDelayMs);
   timer.unref?.();
   host.gcTimers.set(key, timer);
@@ -418,7 +433,15 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     const expiryAt = computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs);
     if (expiryAt === null || now < expiryAt) continue;
     host.clearGcTimer(key);
-    if (entry) {
+    if (clone.ownerDmChannelId) {
+      if (entry) {
+        void host.softDeleteClone(agentId, clone.handle).catch(() => {});
+      } else {
+        host.clearCloneWake?.(agentId, clone.handle, clone.ownerDmChannelId);
+        host.store.softDeleteClone(agentId, clone.handle, now);
+        host.broker.revokeClone(agentId, clone.handle);
+      }
+    } else if (entry) {
       void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     } else {
       host.store.deleteClone(agentId, clone.handle);
