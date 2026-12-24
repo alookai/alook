@@ -2,7 +2,6 @@ import { useMemo, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn, waitFor } from "storybook/test"
 import { http, HttpResponse } from "msw"
-import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { fixtureMachine } from "../../preview/machine-fixture"
 import { readHandlers } from "../../preview/read-handlers"
@@ -22,10 +21,8 @@ import { ProfileCard } from "@/components/community/social/profile-card"
 import { tid } from "@/lib/community/testids"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
-import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
-import { MessageHeader } from "@/components/community/channels/message-header"
 import { Avatar } from "@/components/community/community-avatar"
 import { DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS, DEMO_DMS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import type { InboxPinnedDm } from "@/lib/community/models/inbox"
@@ -61,7 +58,7 @@ export function ShellPreview({
   initialInboxTab = "unreads",
   inboxScenario = "default",
 }: {
-  mode: "home" | "server" | "workbench"
+  mode: "home" | "server"
   themeMode?: "light" | "dark"
   breakpoint?: Breakpoint
   homeUnreadCount?: number
@@ -221,7 +218,7 @@ export function ShellPreview({
       onShowPrivacy={fn()}
       friendRequestCount={1}
     />
-  ) : mode === "server" ? (
+  ) : (
     <ChannelSidebarTreeOwner
       scopeKey="storybook:inbox-dock-server"
       categories={DEMO_CHANNELS["demo-studio"] ?? []}
@@ -241,8 +238,6 @@ export function ShellPreview({
       onReorderCategories={fn()}
       onReorderChannels={fn()}
     />
-  ) : (
-    <WorkThreadsSidebar activeChannelId="wt-1" onSelectThread={fn()} />
   )
 
   const activeDmObj = dms.find((dm) => dm.id === activeDm) ?? dms[0]!
@@ -250,12 +245,8 @@ export function ShellPreview({
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       {mode === "home" ? (
         <DmHeader dm={activeDmObj} notifLevel="All Messages" onSetNotifLevel={fn()} />
-      ) : mode === "server" ? (
-        <ChannelHeader channel="design-system" kind="text" rightPanel={null} onToggle={fn()} />
       ) : (
-        <MessageHeader
-          identity={<span className="truncate text-sm font-semibold text-foreground">Refactor ServerRail unread projection</span>}
-        />
+        <ChannelHeader channel="design-system" kind="text" rightPanel={null} onToggle={fn()} />
       )}
       <div className="flex-1 space-y-5 overflow-hidden px-5 py-5">
         {SAMPLE_MAIN_MESSAGES.map((msg) => (
@@ -291,7 +282,7 @@ export function ShellPreview({
             servers={servers}
             folders={[]}
             activeServerId={mode === "server" ? "demo-studio" : ""}
-            view={mode === "home" ? "dm" : mode === "workbench" ? "threads" : "server"}
+            view={mode === "home" ? "dm" : "server"}
             homeUnread={homeUnreadCount > 0}
             homeUnreadCount={homeUnreadCount}
             bottomInset={clearancePx}
@@ -308,7 +299,6 @@ export function ShellPreview({
               </>
             )}
             onHome={fn()}
-            onThreads={fn()}
             onServer={fn()}
             onServerNavigate={fn()}
           />
@@ -372,58 +362,6 @@ export function ShellPreview({
   )
 }
 
-const WORK_PROJECTS: WorkProjectSummary[] = [
-  {
-    id: "proj-alook",
-    machineId: "mach-1",
-    name: "alook",
-    cwd: "/workspace/alook",
-    gitBranch: "feat/rail-dm-unread-inbox",
-    defaultRuntime: "claude",
-    defaultModel: "claude-sonnet-4-6",
-    defaultEffort: "medium",
-    createdAt: "2026-12-12T08:00:00.000Z",
-    updatedAt: "2026-12-14T09:00:00.000Z",
-  },
-]
-
-const WORK_THREADS: WorkThreadSummary[] = [
-  {
-    channelId: "wt-1",
-    title: "Refactor ServerRail unread projection",
-    projectId: "proj-alook",
-    machineId: "mach-1",
-    cwd: "/workspace/alook",
-    gitBranch: "feat/rail-dm-unread-inbox",
-    runtime: "claude",
-    model: "claude-sonnet-4-6",
-    effort: "medium",
-    status: "idle",
-    activeTurnId: null,
-    lastError: null,
-    lastMessageAt: "2026-12-14T09:12:00.000Z",
-    createdAt: "2026-12-14T08:40:00.000Z",
-    updatedAt: "2026-12-14T09:12:00.000Z",
-  },
-  {
-    channelId: "wt-2",
-    title: "Audit inline Inbox contrast",
-    projectId: null,
-    machineId: "mach-1",
-    cwd: "/workspace/alook",
-    gitBranch: null,
-    runtime: "codex",
-    model: "gpt-5.3-codex",
-    effort: "high",
-    status: "idle",
-    activeTurnId: null,
-    lastError: null,
-    lastMessageAt: "2026-12-14T08:55:00.000Z",
-    createdAt: "2026-12-14T08:20:00.000Z",
-    updatedAt: "2026-12-14T08:55:00.000Z",
-  },
-]
-
 const meta = {
   title: "Web/Business/InboxDockAndRailUnread",
   component: ShellPreview,
@@ -434,8 +372,6 @@ const meta = {
     msw: {
       handlers: [
         ...readHandlers,
-        http.get("/api/work/projects", () => HttpResponse.json({ projects: WORK_PROJECTS })),
-        http.get("/api/work/threads", () => HttpResponse.json({ threads: WORK_THREADS })),
         http.get("/api/community/machines", () => HttpResponse.json({
           machines: [{ ...fixtureMachine, id: "mach-1", displayName: "MacBook Pro" }],
         })),

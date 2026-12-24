@@ -325,7 +325,6 @@ function TaskBoardScene({
               homeUnreadCount={3}
               bottomInset={clearancePx}
               onHome={fn()}
-              onThreads={fn()}
               onServer={fn()}
               onServerNavigate={fn()}
               footer={(

@@ -1649,14 +1649,9 @@
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
   "src/web/src/components/community/onboarding-tiles/workbench-help-gallery.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-concept-explainer-gallery--workbench-help-dialog",
-        "region": "How Workbench works dialog with 3 animated pure-GPU explainer slides"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/settings/account-deletion-flow.tsx": {
     "kind": "composition",
@@ -2666,10 +2661,6 @@
       {
         "story": "web-business-shell-details--inbox-unreads-desktop",
         "region": "Inert zero-TipTap static composer shell on non-active Inbox deck cards matching the live InboxReplyComposer and InboxInlineReply footers."
-      },
-      {
-        "story": "web-business-shell-details--workbench-unreads-desktop",
-        "region": "Inert zero-TipTap static composer shell on non-active Workbench and DM Inbox deck cards."
       }
     ],
     "reason": "Rendered inside InboxPopover deck cards for non-active and preview-only cards so swiping never flashes a blank gray placeholder bar."

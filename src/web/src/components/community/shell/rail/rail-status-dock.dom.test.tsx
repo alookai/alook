@@ -330,7 +330,6 @@ describe("RailStatusDock & RailLowerMenu", () => {
           activeServerId="srv-1"
           view="server"
           onHome={vi.fn()}
-          onThreads={vi.fn()}
           onServer={vi.fn()}
           footer={<RailStatusDock />}
           renderLowerSection={(content) => <RailLowerMenu>{content}</RailLowerMenu>}
@@ -533,7 +532,6 @@ describe("RailStatusDock & RailLowerMenu", () => {
         activeServerId="srv-1"
         view="server"
         onHome={vi.fn()}
-        onThreads={vi.fn()}
         onServer={vi.fn()}
         footer={<RailStatusDock />}
         renderLowerSection={(content) => <RailLowerMenu>{content}</RailLowerMenu>}
