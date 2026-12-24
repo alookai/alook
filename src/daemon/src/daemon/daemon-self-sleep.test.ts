@@ -145,11 +145,7 @@ describe("DaemonSelfSleepScheduler", () => {
     scheduler.observeCloneActivity("clone_1", true);
     expect(timers[0]?.cancelled).toBe(true);
 
-    scheduler.observeWorkThreadActivity("ch_work_1", true);
     scheduler.observeCloneActivity("clone_1", false);
-    expect(timers).toHaveLength(1);
-
-    scheduler.observeWorkThreadActivity("ch_work_1", false);
     expect(timers).toHaveLength(2);
     timers[1]?.callback();
     expect(onSleep).toHaveBeenCalledOnce();

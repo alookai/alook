@@ -188,7 +188,7 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
       registerDaemonWsHandlers({
         opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_B" },
         channel: { onCommand: (cb: any) => { listeners.push(cb); }, onWakeDesiredAdvance: () => {}, onOpen: () => {}, reportMachineTunnelRes: (f: any) => { responses.push(f); return true; } } as any,
-        imConnectorManager: {} as any, workThreads: {} as any, localPiiStore: { hasEnabledFilters: () => false } as any,
+        imConnectorManager: {} as any, localPiiStore: { hasEnabledFilters: () => false } as any,
         inboxAckBeacons: new InboxAckBeaconStore(), selfMachineId: "cm_B", e2eeKey: kB,
         ...(stores ? { peerKeyPinStore: stores.pinStore, replayGuard: stores.replayGuard } : {}),
         selfSleepScheduler: null,

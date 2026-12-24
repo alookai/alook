@@ -7,7 +7,6 @@ import {
   type HostMachineTelemetry,
   type PiiResultFrame,
 } from "@alook/shared";
-import type { WorkUplinkFrame } from "@alook/shared/community-cli-contract";
 import type {
   HostControlChannel,
   HostCommand,
@@ -153,7 +152,6 @@ type OutboundFrame =
   | PiiResultFrame
   | ImStatusFrame
   | MachineUpdateStatusFrame
-  | WorkUplinkFrame
   | MachineTunnelResFrame
   | SessionErrorFrame;
 
@@ -162,8 +160,6 @@ type ResyncProvider = () => {
   sessions: AgentSessionReport[];
   activities?: HostAgentActivity[] | Promise<HostAgentActivity[]>;
 };
-type WorkReconcileFrame = Extract<WorkUplinkFrame, { type: "work:reconcile" }>;
-type WorkReconcileProvider = () => WorkReconcileFrame | null;
 
 function describeErr(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -186,10 +182,8 @@ export class WsControlChannel implements HostControlChannel {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private auditRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly pendingWorkTurnDone: Array<Extract<WorkUplinkFrame, { type: "work:turn_done" }>> = [];
   private pongDeadline = 0;
   private resyncProvider: ResyncProvider | null = null;
-  private workReconcileProvider: WorkReconcileProvider | null = null;
   private readonly pendingBotAuditEvents = new Map<string, HostBotAuditEventFrame>();
   private readonly log: Logger;
   private readonly wakeCoordinator = new WakeCoordinator();
@@ -225,7 +219,6 @@ export class WsControlChannel implements HostControlChannel {
     this.closedByUser = true;
     this.identityVerifyEpoch += 1;
     this.consecutiveAuth401s = 0;
-    this.pendingWorkTurnDone.length = 0;
     this.clearReconnect();
     this.clearHeartbeat();
     this.clearAuditRetry();
@@ -358,10 +351,6 @@ export class WsControlChannel implements HostControlChannel {
     this.resyncProvider = provider;
   }
 
-  onWorkReconcile(provider: WorkReconcileProvider): void {
-    this.workReconcileProvider = provider;
-  }
-
   /**
    * Register a side-effect hook fired every time the channel opens and
    * completes its resync — including the FIRST open, not just reconnects. Used
@@ -470,14 +459,6 @@ export class WsControlChannel implements HostControlChannel {
 
   reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean {
     return this.sendFrame(frame);
-  }
-
-  reportWorkFrame(frame: WorkUplinkFrame): void {
-    if (this.pendingWorkTurnDone.length === 0 && this.sendFrame(frame)) return;
-    if (frame.type === "work:turn_done" && !this.closedByUser && !this.authRejected) {
-      if (this.pendingWorkTurnDone.length >= 64) this.pendingWorkTurnDone.shift();
-      this.pendingWorkTurnDone.push(frame);
-    }
   }
 
   reportRuntimeModels(frame: HostRuntimeModelsFrame): void {
@@ -599,18 +580,6 @@ export class WsControlChannel implements HostControlChannel {
         // Hooks are fire-and-forget; a hook failure must not block resync.
       }
     }
-    while (this.ownsSocket(socket) && this.pendingWorkTurnDone.length > 0) {
-      if (!this.sendFrame(this.pendingWorkTurnDone[0]!)) break;
-      this.pendingWorkTurnDone.shift();
-    }
-    if (this.ownsSocket(socket) && this.pendingWorkTurnDone.length === 0 && this.workReconcileProvider) {
-      try {
-        const frame = this.workReconcileProvider();
-        if (frame) this.sendFrame(frame);
-      } catch (err) {
-        this.log.warn("work reconcile provider failed", { err: describeErr(err) });
-      }
-    }
   }
 
   private ownsSocket(socket: WebSocketLike): boolean {
@@ -698,7 +667,6 @@ export class WsControlChannel implements HostControlChannel {
         }
         if (outcome === "unauthorized") {
           this.authRejected = true;
-          this.pendingWorkTurnDone.length = 0;
           this.clearReconnect();
           this.clearHeartbeat();
           this.clearAuditRetry();
@@ -731,7 +699,6 @@ export class WsControlChannel implements HostControlChannel {
 
     if (frame.type === "error" && frame.code === "AUTH_REJECTED") {
       this.authRejected = true;
-      this.pendingWorkTurnDone.length = 0;
       const reason = frame.reason === "machine_deleted" ? "machine_deleted" : undefined;
       const deletedBotIds = reason && Array.isArray(frame.deletedBotIds)
         ? frame.deletedBotIds.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)

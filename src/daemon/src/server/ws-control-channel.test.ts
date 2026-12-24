@@ -1010,58 +1010,6 @@ describe("WsControlChannel — logging", () => {
     expect(ws.terminated).toBe(true);
   });
 
-  it("flushes buffered work:turn_done BEFORE emitting work:reconcile and skips reconcile if flush fails mid-send", () => {
-    const { ch, sockets } = makeChannel();
-    ch.onResync(EMPTY_RESYNC);
-    ch.onWorkReconcile(() => ({
-      type: "work:reconcile",
-      activeTurns: [],
-      warmChannelIds: ["ch_warm"],
-    }));
-
-    // Buffer a turn_done while disconnected.
-    ch.reportWorkFrame({
-      type: "work:turn_done",
-      channelId: "ch_done",
-      turnId: "t_done",
-      status: "completed",
-      blocks: [{ kind: "text", text: "ok" }],
-      finalText: "ok",
-    });
-
-    ch.connect();
-    sockets[0].emit("open");
-    const frames = sockets[0].frames();
-    const doneIdx = frames.findIndex((f) => f.type === "work:turn_done" && f.turnId === "t_done");
-    const reconcileIdx = frames.findIndex((f) => f.type === "work:reconcile");
-    expect(doneIdx).toBeGreaterThan(-1);
-    expect(reconcileIdx).toBeGreaterThan(doneIdx);
-
-    // If flushing buffered work:turn_done throws, work:reconcile MUST NOT be emitted before it commits.
-    sockets[0].emit("close");
-    ch.reportWorkFrame({
-      type: "work:turn_done",
-      channelId: "ch_fail_flush",
-      turnId: "t_fail",
-      status: "completed",
-      blocks: [],
-      finalText: "",
-    });
-    const reconcileSpy = vi.fn(() => ({ type: "work:reconcile" as const, activeTurns: [] }));
-    ch.onWorkReconcile(reconcileSpy);
-    ch.connect();
-    const flakySocket = sockets[1]!;
-    const origSend = flakySocket.send.bind(flakySocket);
-    flakySocket.send = (data: string) => {
-      if (data.includes('"work:turn_done"')) throw new Error("socket broken");
-      origSend(data);
-    };
-    flakySocket.emit("open");
-    expect(reconcileSpy).not.toHaveBeenCalled();
-    expect(flakySocket.frames().some((f) => f.type === "work:reconcile")).toBe(false);
-    ch.close();
-  });
-
   it("threads optional machine_deleted reason and deletedBotIds on AUTH_REJECTED", () => {
     const seen: unknown[] = [];
     const { ch, ws } = openChannel({ onAuthRejected: (info) => { seen.push(info); } });

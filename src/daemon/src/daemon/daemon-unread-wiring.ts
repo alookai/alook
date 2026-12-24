@@ -39,7 +39,6 @@ import type { PiiStore } from "../pii/store.js";
 import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
-import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
@@ -72,7 +71,6 @@ export interface DaemonLocalServicesDeps {
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getChannel: () => WsControlChannel | null;
-  getWorkThreads?: () => WorkThreadManager | null;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -145,7 +143,6 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     },
     getWakeCounters: () => deps.getChannel()?.getLocalWakeCounters() ?? { localWin: 0, wsWin: 0, localErr: 0 },
     recordLocalWakeError: () => deps.getChannel()?.recordLocalWakeError(),
-    ...(deps.getWorkThreads ? { getWorkThreads: deps.getWorkThreads } : {}),
   };
 }
 
@@ -157,7 +154,6 @@ export interface DaemonCredentialProxyCallbacksDeps {
   log: Logger;
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
-  getWorkThreads?: () => WorkThreadManager | null;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
   computerController?: ComputerProxyController;
   emitBotAuditEvent: EmitBotAuditEventFn;
@@ -199,12 +195,6 @@ export function createDaemonCredentialProxyOptions(
     },
     onInboxPullObservationError: ({ agentId, reason, contentEncoding }) => {
       deps.log.warn("inbox pull timeline observation failed", { agentId, reason, contentEncoding });
-    },
-    onWorkThreadAttachmentUploaded: (channelId, attachmentId) => {
-      deps.getWorkThreads?.()?.recordTurnAttachment(channelId, attachmentId);
-    },
-    onWorkThreadAttachmentsConsumed: (channelId, attachmentIds) => {
-      deps.getWorkThreads?.()?.consumeTurnAttachments(channelId, attachmentIds);
     },
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.

@@ -53,10 +53,6 @@ export class DaemonSelfSleepScheduler {
     this.observeAgentActivity(`clone:${cloneKey}`, active);
   }
 
-  observeWorkThreadActivity(channelId: string, active: boolean): void {
-    this.observeAgentActivity(`work:${channelId}`, active);
-  }
-
   setHasActiveSchedules(active: boolean): void {
     if (this.stopped) return;
     if (this.hasActiveSchedules === active) return;
