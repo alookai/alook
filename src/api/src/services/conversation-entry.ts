@@ -329,30 +329,14 @@ async function readEntryWindow(
       error: "New snapshot exceeds the conversation receipt",
     }
   }
-  const newTarget =
-    target.access.channel.type === "forum" || boundarySeq >= result.page.latestSeq
-      ? null
-      : target.access.channel.type === "work_thread"
-        ? await withD1Retry(
-            () =>
-              queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
-                channelId,
-                ownerUserId: viewerId,
-                afterSeq: boundarySeq,
-                throughSeq: result.page.latestSeq,
-              }),
-            { route: "community/messages:entry-new-target" },
-          )
-        : await withD1Retry(
-            () =>
-              queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
-                channelId,
-                viewerId,
-                afterSeq: boundarySeq,
-                throughSeq: result.page.latestSeq,
-              }),
-            { route: "community/messages:entry-new-target" },
-          )
+  const newTarget = await resolveFirstNewBoundaryMessage(
+    db,
+    target.access.channel.type,
+    channelId,
+    viewerId,
+    boundarySeq,
+    result.page.latestSeq,
+  )
   return {
     ok: true as const,
     page: result.page,
@@ -361,6 +345,38 @@ async function readEntryWindow(
     newBoundary: { afterSeq: boundarySeq, target: newTarget },
     selection,
   }
+}
+
+async function resolveFirstNewBoundaryMessage(
+  db: Database,
+  channelType: string,
+  channelId: string,
+  viewerId: string,
+  afterSeq: number,
+  throughSeq: number,
+) {
+  if (channelType === "forum" || afterSeq >= throughSeq) return null
+  return channelType === "work_thread"
+    ? withD1Retry(
+        () =>
+          queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
+            channelId,
+            ownerUserId: viewerId,
+            afterSeq,
+            throughSeq,
+          }),
+        { route: "community/messages:entry-new-target" },
+      )
+    : withD1Retry(
+        () =>
+          queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
+            channelId,
+            viewerId,
+            afterSeq,
+            throughSeq,
+          }),
+        { route: "community/messages:entry-new-target" },
+      )
 }
 
 export async function readCommunityConversationEntry(
@@ -415,6 +431,21 @@ export async function readCommunityConversationEntry(
   let threadPinnedAt: string | null | undefined
   let pinnedMessageIds: string[] | undefined
 
+  const resolveCanSendPromise = () =>
+    canSendFromAccess !== undefined
+      ? Promise.resolve(canSendFromAccess)
+      : target.access.surface === "dm"
+        ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
+        : target.access.surface === "channel" && target.access.channel.serverId
+          ? canCommunicateInServerChannel(db, target.access.channel, viewerId)
+          : Promise.resolve(true)
+  const resolveParentPromise = () =>
+    parentFromAccess !== undefined
+      ? Promise.resolve(parentFromAccess)
+      : channel.parentChannelId
+        ? readParent(db, viewerId, channel.parentChannelId)
+        : Promise.resolve(undefined)
+
   if (canEntryBatch) {
     const mode =
       preferTail && !hasExplicitAnchor
@@ -453,18 +484,8 @@ export async function readCommunityConversationEntry(
           }),
         { route: "community/messages:entry-core" },
       ),
-      canSendFromAccess !== undefined
-        ? Promise.resolve(canSendFromAccess)
-        : target.access.surface === "dm"
-          ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
-          : target.access.surface === "channel" && target.access.channel.serverId
-            ? canCommunicateInServerChannel(db, target.access.channel, viewerId)
-            : Promise.resolve(true),
-      parentFromAccess !== undefined
-        ? Promise.resolve(parentFromAccess)
-        : channel.parentChannelId
-          ? readParent(db, viewerId, channel.parentChannelId)
-          : Promise.resolve(undefined),
+      resolveCanSendPromise(),
+      resolveParentPromise(),
     ])
 
     canSend = resolvedCanSend
@@ -577,27 +598,14 @@ export async function readCommunityConversationEntry(
           ? result.newBoundaryTarget && result.newBoundaryTarget.seq <= result.page.latestSeq
             ? result.newBoundaryTarget
             : null
-          : target.access.channel.type === "work_thread"
-            ? await withD1Retry(
-                () =>
-                  queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
-                    channelId,
-                    ownerUserId: viewerId,
-                    afterSeq: boundarySeq,
-                    throughSeq: result.page.latestSeq,
-                  }),
-                { route: "community/messages:entry-new-target" },
-              )
-            : await withD1Retry(
-                () =>
-                  queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
-                    channelId,
-                    viewerId,
-                    afterSeq: boundarySeq,
-                    throughSeq: result.page.latestSeq,
-                  }),
-                { route: "community/messages:entry-new-target" },
-              )
+          : await resolveFirstNewBoundaryMessage(
+              db,
+              target.access.channel.type,
+              channelId,
+              viewerId,
+              boundarySeq,
+              result.page.latestSeq,
+            )
     read = {
       ok: true,
       page: result.page,
@@ -657,22 +665,12 @@ export async function readCommunityConversationEntry(
       fallbackPinnedMessageIds,
     ] = await Promise.all([
       readEntryWindow(db, input, readProfiles),
-      canSendFromAccess !== undefined
-        ? Promise.resolve(canSendFromAccess)
-        : target.access.surface === "dm"
-          ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
-          : target.access.surface === "channel" && target.access.channel.serverId
-            ? canCommunicateInServerChannel(db, target.access.channel, viewerId)
-            : Promise.resolve(true),
+      resolveCanSendPromise(),
       target.access.surface === "dm"
         ? readPeer(viewerId, target.access.dm.otherUserId, readProfiles)
         : Promise.resolve(null),
       loadOpenerWithProfiles(),
-      parentFromAccess !== undefined
-        ? Promise.resolve(parentFromAccess)
-        : channel.parentChannelId
-          ? readParent(db, viewerId, channel.parentChannelId)
-          : Promise.resolve(undefined),
+      resolveParentPromise(),
       channel.type === "thread" && channel.serverId
         ? queries.communityThreadPin.getThreadPin(db, viewerId, channelId)
         : Promise.resolve(undefined),

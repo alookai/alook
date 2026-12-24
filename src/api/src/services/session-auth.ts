@@ -1,5 +1,6 @@
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
+import { bytesToBase64Url } from "./native-oauth"
 
 const log = createLogger({ service: "api-session-auth" })
 
@@ -40,14 +41,6 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
   cachedKeySecret = secret
   cachedHmacKey = key
   return key
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte)
-  }
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "")
 }
 
 async function sessionTokenHashHex(sessionToken: string): Promise<string> {

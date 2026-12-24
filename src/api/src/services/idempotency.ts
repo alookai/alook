@@ -1,5 +1,6 @@
 import { createLogger, readBoundedTextRequest } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { sha256Hex } from "./native-oauth"
 
 const log = createLogger({ service: "api-idempotency" })
 
@@ -7,12 +8,6 @@ const IDEMPOTENCY_KEY_HEADER = "idempotency-key"
 export const API_IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed"
 const VALID_IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/
 const DEFAULT_IDEMPOTENCY_MAX_BODY_BYTES = 256 * 1024
-
-async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value)
-  const digest = await crypto.subtle.digest("SHA-256", bytes)
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
 
 function buildIdempotencyScopeKey(input: {
   userId: string

@@ -2,14 +2,7 @@ import { createRequire } from "node:module";
 import { realpathSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveCommandOnPath } from "./probe.js";
-
-function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
-  }
-  return undefined;
-}
+import { readEnvCaseInsensitive } from "./utils.js";
 
 export function installationLocations(options?: {
   env?: NodeJS.ProcessEnv;

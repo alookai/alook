@@ -2,6 +2,7 @@ import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { resolveCommandOnPath, type ProbeDeps } from "../../internal/probe.js";
+import { readEnvCaseInsensitive } from "../../internal/utils.js";
 
 interface CodexCommandDeps extends ProbeDeps {
   readonly applicationsDirectory?: string;
@@ -38,14 +39,6 @@ function isRunnableFile(candidate: string, platform: NodeJS.Platform): boolean {
   } catch {
     return false;
   }
-}
-
-function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
-  }
-  return undefined;
 }
 
 function parseMsixVersionTuple(dirName: string): number[] {

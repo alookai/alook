@@ -2,11 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
-
-function isReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-}
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 
 type TrackedAnimation = {
   animation: Animation
@@ -94,7 +90,7 @@ export function useSurfaceContinuityMotion({
         ? -1
         : 1
 
-    const reduced = isReducedMotion()
+    const reduced = prefersReducedMotion()
     const animation = reduced
       ? element.animate(
           [{ opacity: 0.9 }, { opacity: 1 }],
@@ -127,7 +123,7 @@ export function animateExpandReveal(
   }: { offsetY?: number; durationMs?: number; easing?: string } = {},
 ): Animation | null {
   if (!element || typeof element.animate !== "function") return null
-  const reduced = isReducedMotion()
+  const reduced = prefersReducedMotion()
   return reduced
     ? element.animate(
         [{ opacity: 0.85 }, { opacity: 1 }],
@@ -176,7 +172,7 @@ export function useExpandRevealMotion({
     const element = ref.current
     const animation = animateExpandReveal(element, { offsetY, durationMs, easing })
     if (!animation) return
-    trackAnimation(activeAnimationRef, animation, element ?? undefined, isReducedMotion() ? "opacity" : "transform, opacity")
+    trackAnimation(activeAnimationRef, animation, element ?? undefined, prefersReducedMotion() ? "opacity" : "transform, opacity")
   }, [durationMs, easing, enabled, offsetY, open, ref])
 
   useEffect(() => () => {
@@ -258,7 +254,7 @@ export function useSkeletonRevealMotion({
     const element = ref.current
     if (!element || typeof element.animate !== "function") return
 
-    const reduced = isReducedMotion()
+    const reduced = prefersReducedMotion()
     const animation = element.animate(
       [{ opacity: 0 }, { opacity: 1 }],
       { duration: reduced ? 100 : durationMs, easing: "ease-out" },
@@ -465,7 +461,7 @@ export function useComposerHeightMotion({
     }
 
     const fromHeight = activeAnimationRef.current ? base.offsetHeight : prev.height + borderY
-    if (Math.abs(toHeight - fromHeight) < 2 || isReducedMotion() || typeof base.animate !== "function") {
+    if (Math.abs(toHeight - fromHeight) < 2 || prefersReducedMotion() || typeof base.animate !== "function") {
       stopComposerMorph(activeAnimationRef, slot, base, clip, `${toHeight}px`)
       return
     }

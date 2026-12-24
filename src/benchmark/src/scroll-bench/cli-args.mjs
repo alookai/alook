@@ -3,6 +3,7 @@ import {
   ROUTE_BENCH_SEED_FLAG_SPEC,
   ROUTE_BENCH_TEARDOWN_FLAG_SPEC,
   assertBoundedInt,
+  parseBudgetOverrides,
 } from '../route-bench/cli-args.mjs'
 import {
   SCROLL_BENCH_BOUNDS,
@@ -71,18 +72,7 @@ export function validateScrollBenchRunOptions(rawOptions = {}) {
   const requireTicker = rawOptions.requireTicker === true
   const testPagination = rawOptions.testPagination === true
   const enforceBudget = rawOptions.enforceBudget === true
-  let budgetOverrides = null
-  if (rawOptions.budget !== undefined && rawOptions.budget !== null) {
-    if (typeof rawOptions.budget === 'object') {
-      budgetOverrides = rawOptions.budget
-    } else if (typeof rawOptions.budget === 'string' && rawOptions.budget.trim()) {
-      try {
-        budgetOverrides = JSON.parse(rawOptions.budget)
-      } catch (err) {
-        throw new Error(`Invalid --budget JSON: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-  }
+  const budgetOverrides = parseBudgetOverrides(rawOptions.budget)
 
   return {
     ...rawOptions,

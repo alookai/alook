@@ -239,96 +239,68 @@ async function enrichMessages(
       ? queries.communityMessageTag.listTagsForMessages(db, messageIds)
       : Promise.resolve([])
 
+  const sidecarPromise = Promise.all([
+    approvalMessageIds.length > 0
+      ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, approvalMessageIds, userId)
+      : Promise.resolve(new Map()),
+    hydrateApprovalCards && creationMessageIds.length > 0
+      ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, creationMessageIds, userId)
+      : Promise.resolve(new Map()),
+    hydrateApprovalCards && serverSetupMessageIds.length > 0
+      ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, serverSetupMessageIds, userId)
+      : Promise.resolve(new Map()),
+    hydrateApprovalCards && botTriggerMessageIds.length > 0
+      ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(db, botTriggerMessageIds, userId)
+      : Promise.resolve(new Map()),
+    questionMessageIds.length > 0
+      ? queries.communityMessage
+          .listReplierUserIdsByReplyTargets(db, scope.channelId, questionMessageIds)
+          .then((found) => {
+            const complete = new Map<string, string[]>()
+            for (const id of questionMessageIds) complete.set(id, found.get(id) ?? [])
+            return complete
+          })
+      : Promise.resolve(new Map<string, string[]>()),
+    questionMessageIds.length > 0
+      ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionMessageIds)
+      : Promise.resolve(undefined),
+  ])
+
   if (canEntryBatch || canBatch) {
-    const [
-      batched,
-      approvalMap,
-      botCreationMap,
-      serverSetupMap,
-      botTriggerMap,
-      respondedMap,
-      dismissedSet,
-    ] = await Promise.all([
-      canEntryBatch
-        ? withD1Retry(
-            () =>
-              queries.communityBatchEntryReads.batchEnrichEntryMessages(db, {
-                channelId: scope.channelId,
-                viewerId: userId,
-                messageIds,
-                replyToIds,
-                includeChildChannels: !isDm && !isWorkThread,
-                childChannelType: scope.isForum ? "thread" : null,
-                initialProfileIds,
-                serverId: scope.serverId ?? null,
-                channelType: scope.channelType ?? null,
-                ...(scope.prefetchedLatestSeq !== undefined
-                  ? { prefetchedLatestSeq: scope.prefetchedLatestSeq }
-                  : {}),
+    const baseBatchInput = {
+      channelId: scope.channelId,
+      viewerId: userId,
+      messageIds,
+      replyToIds,
+      includeChildChannels: !isDm && !isWorkThread,
+      childChannelType: scope.isForum ? "thread" : null,
+      initialProfileIds,
+      serverId: scope.serverId ?? null,
+      channelType: scope.channelType ?? null,
+      ...(scope.prefetchedLatestSeq !== undefined ? { prefetchedLatestSeq: scope.prefetchedLatestSeq } : {}),
+    }
+    const [batched, sidecars] = await Promise.all([
+      withD1Retry(
+        () =>
+          canEntryBatch
+            ? queries.communityBatchEntryReads.batchEnrichEntryMessages(db, {
+                ...baseBatchInput,
                 ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
                 ...(entryOptions?.newBoundary ? { newBoundary: entryOptions.newBoundary } : {}),
-              }),
-            { route: "community/messages:batch-enrich" },
-          )
-        : withD1Retry(
-            () =>
-              queries.communityBatchReads.batchEnrichChannelMessages(db, {
-                channelId: scope.channelId,
-                viewerId: userId,
-                messageIds,
-                replyToIds,
-                includeChildChannels: !isDm && !isWorkThread,
-                childChannelType: scope.isForum ? "thread" : null,
-                initialProfileIds,
-                serverId: scope.serverId ?? null,
-                channelType: scope.channelType ?? null,
-                ...(scope.prefetchedLatestSeq !== undefined
-                  ? { prefetchedLatestSeq: scope.prefetchedLatestSeq }
-                  : {}),
-              }),
-            { route: "community/messages:batch-enrich" },
-          ),
-      approvalMessageIds.length > 0
-        ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, approvalMessageIds, userId)
-        : Promise.resolve(new Map()),
-      hydrateApprovalCards && creationMessageIds.length > 0
-        ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(
-            db,
-            creationMessageIds,
-            userId,
-          )
-        : Promise.resolve(new Map()),
-      hydrateApprovalCards && serverSetupMessageIds.length > 0
-        ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(
-            db,
-            serverSetupMessageIds,
-            userId,
-          )
-        : Promise.resolve(new Map()),
-      hydrateApprovalCards && botTriggerMessageIds.length > 0
-        ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(
-            db,
-            botTriggerMessageIds,
-            userId,
-          )
-        : Promise.resolve(new Map()),
-      questionMessageIds.length > 0
-        ? queries.communityMessage
-            .listReplierUserIdsByReplyTargets(db, scope.channelId, questionMessageIds)
-            .then((found) => {
-              const complete = new Map<string, string[]>()
-              for (const id of questionMessageIds) complete.set(id, found.get(id) ?? [])
-              return complete
-            })
-        : Promise.resolve(new Map<string, string[]>()),
-      questionMessageIds.length > 0
-        ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(
-            db,
-            userId,
-            questionMessageIds,
-          )
-        : Promise.resolve(undefined),
+              })
+            : queries.communityBatchReads.batchEnrichChannelMessages(db, baseBatchInput),
+        { route: "community/messages:batch-enrich" },
+      ),
+      sidecarPromise,
     ])
+    ;[
+      approvalByMessageId,
+      botCreationByMessageId,
+      serverSetupByMessageId,
+      botTriggerByMessageId,
+      respondedUserIdsByMessageId,
+      dismissedQuestionMessageIds,
+    ] = sidecars
     childChannels = batched.childChannels
     latestSeq = items.reduce(
       (max, item) => (typeof item.seq === "number" && item.seq > max ? item.seq : max),
@@ -348,12 +320,6 @@ async function enrichMessages(
     if (entryOptions?.seedProfiles && initialProfiles.length > 0) {
       entryOptions.seedProfiles(initialProfiles)
     }
-    approvalByMessageId = approvalMap
-    botCreationByMessageId = botCreationMap
-    serverSetupByMessageId = serverSetupMap
-    botTriggerByMessageId = botTriggerMap
-    respondedUserIdsByMessageId = respondedMap
-    dismissedQuestionMessageIds = dismissedSet
     contextForChannel = await loadApiMessageContext(
       db,
       userId,
@@ -370,17 +336,8 @@ async function enrichMessages(
       },
     )
   } else {
-    ;[
-      contextForChannel,
-      childChannels,
-      latestSeq,
-      approvalByMessageId,
-      botCreationByMessageId,
-      serverSetupByMessageId,
-      botTriggerByMessageId,
-      respondedUserIdsByMessageId,
-      dismissedQuestionMessageIds,
-    ] = await Promise.all([
+    let sidecars: Awaited<typeof sidecarPromise>
+    ;[contextForChannel, childChannels, latestSeq, sidecars] = await Promise.all([
       loadApiMessageContext(
         db,
         userId,
@@ -399,60 +356,20 @@ async function enrichMessages(
       ),
       !isDm && !isWorkThread
         ? scope.isForum
-          ? queries.communityChannel.listChildChannelsByParentMessageIds(
-              db,
-              scope.channelId,
-              messageIds,
-            )
-          : queries.communityChannel.listChildChannelsByParentMessageIds(
-              db,
-              scope.channelId,
-              messageIds,
-              null,
-            )
+          ? queries.communityChannel.listChildChannelsByParentMessageIds(db, scope.channelId, messageIds)
+          : queries.communityChannel.listChildChannelsByParentMessageIds(db, scope.channelId, messageIds, null)
         : Promise.resolve([]),
       queries.communityMessage.getLatestMessageSeq(db, { channelId: scope.channelId }),
-      approvalMessageIds.length > 0
-        ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, approvalMessageIds, userId)
-        : Promise.resolve(new Map()),
-      hydrateApprovalCards && creationMessageIds.length > 0
-        ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(
-            db,
-            creationMessageIds,
-            userId,
-          )
-        : Promise.resolve(new Map()),
-      hydrateApprovalCards && serverSetupMessageIds.length > 0
-        ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(
-            db,
-            serverSetupMessageIds,
-            userId,
-          )
-        : Promise.resolve(new Map()),
-      hydrateApprovalCards && botTriggerMessageIds.length > 0
-        ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(
-            db,
-            botTriggerMessageIds,
-            userId,
-          )
-        : Promise.resolve(new Map()),
-      questionMessageIds.length > 0
-        ? queries.communityMessage
-            .listReplierUserIdsByReplyTargets(db, scope.channelId, questionMessageIds)
-            .then((found) => {
-              const complete = new Map<string, string[]>()
-              for (const id of questionMessageIds) complete.set(id, found.get(id) ?? [])
-              return complete
-            })
-        : Promise.resolve(new Map<string, string[]>()),
-      questionMessageIds.length > 0
-        ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(
-            db,
-            userId,
-            questionMessageIds,
-          )
-        : Promise.resolve(undefined),
+      sidecarPromise,
     ])
+    ;[
+      approvalByMessageId,
+      botCreationByMessageId,
+      serverSetupByMessageId,
+      botTriggerByMessageId,
+      respondedUserIdsByMessageId,
+      dismissedQuestionMessageIds,
+    ] = sidecars
   }
 
   const context = contextForChannel(scope.channelId)

@@ -10,7 +10,7 @@ import {
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
-  broadcastDeliveriesSafe,
+  broadcastReadStateRevisions,
   broadcastToUserSafe,
   fanOutDroppedBotState,
   fanOutToChannel,
@@ -342,17 +342,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
           { isPrivate: access.value.isPrivate, creatorId: channel.creatorId ?? null },
         )
       if (revisions.length > 0) {
-        await broadcastDeliveriesSafe(
-          fanoutDeps,
-          revisions.map((revision) => ({
-            userId: revision.userId,
-            event: {
-              type: WS_EVENTS.READ_STATE_ADVANCED,
-              revision: revision.revision,
-              inboxChanged: true,
-            },
-          })),
-        )
+        await broadcastReadStateRevisions(fanoutDeps, revisions)
       }
     }
 
@@ -485,17 +475,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       cleanupScratch: true,
     })
 
-    await broadcastDeliveriesSafe(
-      fanoutDeps,
-      result.readStateRevisions.map((revision) => ({
-        userId: revision.userId,
-        event: {
-          type: WS_EVENTS.READ_STATE_ADVANCED,
-          revision: revision.revision,
-          inboxChanged: true,
-        },
-      })),
-    )
+    await broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
 
     const event = {
       type: WS_EVENTS.CHANNEL_DELETE,

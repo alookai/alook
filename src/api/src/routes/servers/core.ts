@@ -6,7 +6,7 @@ import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../mid
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
-  broadcastDeliveriesSafe,
+  broadcastReadStateRevisions,
   fanoutServerMemberRemoval,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -290,17 +290,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
           serverId,
         )
       if (revisions.length > 0) {
-        await broadcastDeliveriesSafe(
-          fanoutDeps,
-          revisions.map((revision) => ({
-            userId: revision.userId,
-            event: {
-              type: WS_EVENTS.READ_STATE_ADVANCED,
-              revision: revision.revision,
-              inboxChanged: true,
-            },
-          })),
-        )
+        await broadcastReadStateRevisions(fanoutDeps, revisions)
       }
     }
 
@@ -337,17 +327,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     if (!result.deleted) return c.json({ error: "server not found" }, 404)
 
     const fanoutDeps = makeFanoutDeps(c, db)
-    await broadcastDeliveriesSafe(
-      fanoutDeps,
-      result.readStateRevisions.map((revision) => ({
-        userId: revision.userId,
-        event: {
-          type: WS_EVENTS.READ_STATE_ADVANCED,
-          revision: revision.revision,
-          inboxChanged: true,
-        },
-      })),
-    )
+    await broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
 
     const mediaKeys =
       result.iconKey && isOwnedServerIconKey(result.iconKey, serverId) ? [result.iconKey] : []

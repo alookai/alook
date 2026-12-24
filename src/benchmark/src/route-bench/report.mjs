@@ -1,16 +1,7 @@
-import { finiteNumbers, summarizeMetric } from './attribution-sanitize.mjs'
+import { finiteNumbers, fmtNum, fmtPair, summarizeMetric } from './attribution-sanitize.mjs'
 import { buildRouteBenchAttribution, renderAttributionMarkdown } from './attribution-report.mjs'
 import { summarizeSwitchNetwork } from './browser-observer.mjs'
 import { ROUTE_BENCH_BUDGETS, ROUTE_BENCH_MODES, ROUTE_TYPES } from './constants.mjs'
-
-function fmtPair(dist, decimals = 1) {
-  if (!dist || dist.n === 0 || !Number.isFinite(dist.p50) || !Number.isFinite(dist.p95)) return 'n/a'
-  return `${dist.p50.toFixed(decimals)} / ${dist.p95.toFixed(decimals)}`
-}
-
-function fmtNum(value, decimals = 1) {
-  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(decimals) : 'n/a'
-}
 
 function resolveSampleNetwork(sample) {
   if (

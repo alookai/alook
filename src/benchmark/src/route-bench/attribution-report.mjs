@@ -1,23 +1,8 @@
-import { normalizeApiEndpoint, round2, sanitizeAttributionText } from './attribution-sanitize.mjs'
+import { fmtNum, fmtPair, fmtSigned as fmtDelta, normalizeApiEndpoint, round2, sanitizeAttributionText } from './attribution-sanitize.mjs'
 import { ROUTE_TYPES } from './constants.mjs'
 import { DOM_REGION_NAMES, summarizeMemoryAndDomRetention } from './dom-memory.mjs'
 import { aggregateLoafAttribution } from './loaf-attribution.mjs'
 import { summarizeApiAttribution } from './server-timing.mjs'
-
-function fmtPair(dist, decimals = 1) {
-  if (!dist || dist.n === 0 || !Number.isFinite(dist.p50) || !Number.isFinite(dist.p95)) return 'n/a'
-  return `${dist.p50.toFixed(decimals)} / ${dist.p95.toFixed(decimals)}`
-}
-
-function fmtNum(value, decimals = 1) {
-  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(decimals) : 'n/a'
-}
-
-function fmtDelta(value, decimals = 1) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a'
-  const prefix = value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(decimals)}`
-}
 
 function escapeMdCell(value, fallback = 'n/a') {
   const clean = sanitizeAttributionText(String(value ?? ''), { maxLength: 140 })

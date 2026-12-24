@@ -1,4 +1,4 @@
-import { round2 } from '../route-bench/attribution-sanitize.mjs'
+import { fmtNum, fmtSigned, round2 } from '../route-bench/attribution-sanitize.mjs'
 import { SCROLL_BENCH_BUDGETS, SCROLL_BENCH_LEGS } from './constants.mjs'
 import { summarizeDistributionWithP99 } from './frame-metrics.mjs'
 import { CPU_BUCKET_NAMES } from './profiler.mjs'
@@ -13,15 +13,6 @@ export const SCROLL_BENCH_ATTRIBUTION_LIMITS = Object.freeze([
   'Timed sweeps deliberately remain inside a bounded non-evicting window (<= 5 pages, hasMoreNewer === false, mode === "scroll") so <NumberTicker> remains mounted; deep-history pagination/eviction (> 8 pages, mode === "jump") is out of scope.',
   'Production Staging JS chunks are minified; V8 CPU frames outside recognizable library/runtime symbols are reported explicitly under unclassified-minified with chunk:line:col coordinates for offline source-map symbolication.',
 ])
-
-function fmtNum(val, decimals = 1) {
-  return typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : 'n/a'
-}
-
-function fmtSigned(val, decimals = 1) {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return 'n/a'
-  return `${val > 0 ? '+' : ''}${val.toFixed(decimals)}`
-}
 
 function fmtTriplet(dist, decimals = 1) {
   if (!dist || dist.n === 0) return 'n/a'
