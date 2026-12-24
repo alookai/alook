@@ -187,10 +187,8 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     ) {
       return true;
     }
-    if (peerMachineAuthReady || !remoteBotAuthReady) {
-      await refreshRemoteBotAuth();
-    }
-    return peerMachineAuthReady ? allowedPeerMachineIds.has(machineId) : remoteBotAuthReady;
+    await refreshRemoteBotAuth();
+    return peerMachineAuthReady && allowedPeerMachineIds.has(machineId);
   }
 
   const listMyBotsHttp = async (includeInactive = false): Promise<DaemonBot[]> =>

@@ -684,7 +684,7 @@ describe("work_threads local-machine custom PII inheritance", () => {
     expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(false);
   });
 
-  it("isolates corrupt inherited bot configs with warn log and fails closed on disk before getActiveBotIds is ready", async () => {
+  it("fails closed on corrupt inherited active bot configs with warn log while isolating inactive/deleted dirs", async () => {
     const { store, path } = create();
     await store.local("bot_good", {
       action: "add",
@@ -709,18 +709,27 @@ describe("work_threads local-machine custom PII inheritance", () => {
     });
     stores.push(scoped);
 
-    // Before botSync is ready (undefined), work_threads fails closed by scanning on-disk bots while isolating corrupt ones
+    // Before botSync is ready (undefined), corrupt on-disk bot config fails closed instead of silently dropping rules
     const unreadyRev = scoped.policyRevision("work_threads");
-    expect(await scoped.filter("work_threads", "GOOD_SECRET")).toBe(true);
-    expect(await scoped.filter("work_threads", "STALE_SECRET")).toBe(true);
+    await expect(scoped.filter("work_threads", "GOOD_SECRET")).rejects.toMatchObject({
+      code: "PII_CONFIG_UNAVAILABLE",
+    });
     expect(warnings).toContainEqual({
       message: "pii_inherited_bot_config_unavailable",
       fields: { botId: "bot_corrupt", code: "PII_CONFIG_UNAVAILABLE" },
     });
 
-    // Once active bots are ready, policyRevision flips and narrows strictly to active bots (still isolating corrupt dirs)
+    // Once active bots include bot_corrupt, work_threads still fails closed (never silently drops bot_corrupt rules)
     activeIds = ["bot_good", "bot_corrupt"];
     expect(scoped.policyRevision("work_threads")).not.toBe(unreadyRev);
+    await expect(scoped.filter("work_threads", "GOOD_SECRET")).rejects.toMatchObject({
+      code: "PII_CONFIG_UNAVAILABLE",
+    });
+    // Independent per-bot evaluation for bot_good remains unaffected
+    expect(await scoped.filter("bot_good", "GOOD_SECRET")).toBe(true);
+
+    // Once active bots exclude corrupt/stale dirs, work_threads narrows cleanly to active bots
+    activeIds = ["bot_good"];
     expect(await scoped.filter("work_threads", "GOOD_SECRET")).toBe(true);
     expect(await scoped.filter("work_threads", "STALE_SECRET")).toBe(false);
   });

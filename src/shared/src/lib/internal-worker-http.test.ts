@@ -42,19 +42,35 @@ describe("guardInternalWorkerHttpRequest", () => {
     expect(res?.status).toBe(401)
   })
 
-  it("allows matching Bearer token and skips token check when internalToken is unset or blank", async () => {
+  it("allows matching Bearer token, skips check only when unset without requireToken, and fails closed on blank or required missing tokens", async () => {
     expect(await guardInternalWorkerHttpRequest(new Request("http://internal/rpc", {
       method: "POST",
       headers: { Authorization: "Bearer secret-token", "Content-Type": "application/json" },
       body: "{}",
     }), { internalToken: "secret-token", requireJson: true })).toBeNull()
 
-    for (const internalToken of [undefined, "", "   "]) {
-      expect(await guardInternalWorkerHttpRequest(new Request("http://internal/rpc", {
+    expect(await guardInternalWorkerHttpRequest(new Request("http://internal/rpc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }), { internalToken: undefined, requireJson: true })).toBeNull()
+
+    for (const internalToken of ["", "   "]) {
+      const res = await guardInternalWorkerHttpRequest(new Request("http://internal/rpc", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { Authorization: "Bearer any-token", "Content-Type": "application/json" },
         body: "{}",
-      }), { internalToken, requireJson: true })).toBeNull()
+      }), { internalToken, requireJson: true })
+      expect(res?.status).toBe(401)
+    }
+
+    for (const internalToken of [undefined, "", "   "]) {
+      const res = await guardInternalWorkerHttpRequest(new Request("http://internal/rpc", {
+        method: "POST",
+        headers: { Authorization: "Bearer any-token", "Content-Type": "application/json" },
+        body: "{}",
+      }), { internalToken, requireJson: true, requireToken: true })
+      expect(res?.status).toBe(401)
     }
   })
 

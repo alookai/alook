@@ -13,6 +13,7 @@ import {
   type TunnelReplayGuard,
 } from "../clones/e2ee-trust.js";
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
+import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
 import { checkTextsForPii, logPiiFailure, writePiiError, type PiiLogSink, type PiiProxy } from "../pii/proxy.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
@@ -55,12 +56,32 @@ import {
 
 const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
 const MAX_ACTORS = 8;
-const WORK_AGENT_ID_RE = /^work:[A-Za-z0-9_-]{1,128}$/;
 
-function resolveRemoteTunnelPiiSubjects(piiProxy: PiiProxy, agentId: string, isWork: boolean): string[] {
-  if (isWork || !agentId || agentId === WORK_THREADS_PII_ID) return [WORK_THREADS_PII_ID];
+function resolveRemoteTunnelPiiSubjects(piiProxy: PiiProxy, agentId: string): string[] {
+  if (!agentId || agentId === WORK_THREADS_PII_ID) return [WORK_THREADS_PII_ID];
   if (piiProxy.hasConfiguredPipeline && !piiProxy.hasConfiguredPipeline(agentId)) return [WORK_THREADS_PII_ID];
   return [WORK_THREADS_PII_ID, agentId];
+}
+
+async function scanLocalPiiResponse(
+  body: unknown,
+  piiProxy: PiiProxy | undefined,
+  agentId: string,
+  route: string,
+  log?: PiiLogSink,
+  onPiiError?: (error: unknown) => void,
+): Promise<ComputerHttpResult | null> {
+  if (!piiProxy) return null;
+  const texts = collectComputerPiiTexts(body);
+  if (texts.length === 0) return null;
+  try {
+    await checkTextsForPii(piiProxy, agentId, texts);
+    return null;
+  } catch (err) {
+    logPiiFailure(err, { botId: agentId, route, log });
+    onPiiError?.(err);
+    return errorToHttpResult(err instanceof PiiError ? err : new PiiError("PII_UNAVAILABLE"));
+  }
 }
 
 async function checkRemoteTunnelPiiTexts(piiProxy: PiiProxy, subjectIds: readonly string[], texts: readonly string[]): Promise<void> {
@@ -438,6 +459,9 @@ async function handleRemoteBinaryTransfer(params: {
 }): Promise<ComputerHttpResult> {
   const { mode, remoteMachineId, stepParams, reg, remoteTunnel, piiProxy, fetchBlob } = params;
   const op = mode === "pull" ? "readFile" : "writeFile";
+  const route = `local.computer.file_${mode}`;
+  const checkResp = async (result: ComputerHttpResult): Promise<ComputerHttpResult> =>
+    (await scanLocalPiiResponse(result.body, piiProxy, reg.agentId, route, params.log, params.onPiiError)) ?? result;
   const common = validateRemoteTransferCommon(op, stepParams, params.serverBaseUrl);
   if (!common.ok) return common.result;
 
@@ -458,7 +482,7 @@ async function handleRemoteBinaryTransfer(params: {
     });
     if (rpcRes.status !== 200) {
       void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
-      return normalizeTransferRpcError(rpcRes, "remote file pull failed", remoteMachineId);
+      return checkResp(normalizeTransferRpcError(rpcRes, "remote file pull failed", remoteMachineId));
     }
     const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
     if (!s || typeof s.path !== "string" || typeof s.bytes !== "number" || !Number.isInteger(s.bytes) || s.bytes < 0 || typeof s.sha256 !== "string") {
@@ -478,10 +502,21 @@ async function handleRemoteBinaryTransfer(params: {
           fetchBlob,
         );
       }
+      if (piiProxy) {
+        await checkTextsForPii(piiProxy, reg.agentId, [s.path]);
+        await scanAttachmentForPii(piiProxy, reg.agentId, {
+          bytes: plaintext,
+          filename: sanitizeTransferFilename(s.path),
+        });
+      }
       const written = await atomicWriteBinaryFile(stepParams.saveTo, plaintext, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(s.path), mkdirp: common.mkdirp, defaultMode: 0o600 });
       return { status: 200, body: { success: { path: s.path, savedTo: written.path, bytes: written.bytesWritten, sha256: s.sha256 } } };
     } catch (err) {
       void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      if (err instanceof PiiError) {
+        logPiiFailure(err, { botId: reg.agentId, route: "local.computer.file_pull", log: params.log });
+        params.onPiiError?.(err);
+      }
       return errorToHttpResult(err);
     }
   }
@@ -524,10 +559,20 @@ async function handleRemoteBinaryTransfer(params: {
     });
     if (rpcRes.status !== 200) {
       if (uploaded) void deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
-      return normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId);
+      return checkResp(normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId));
     }
     const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
-    return { status: 200, body: { success: { path: typeof s?.path === "string" ? s.path : common.remotePath, fromPath: src.path, bytesWritten: src.bytes.byteLength, sha256: src.sha256 } } };
+    return checkResp({
+      status: 200,
+      body: {
+        success: {
+          path: typeof s?.path === "string" ? s.path : common.remotePath,
+          fromPath: src.path,
+          bytesWritten: src.bytes.byteLength,
+          sha256: src.sha256,
+        },
+      },
+    });
   } catch (err) {
     if (uploaded) void deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
     return errorToHttpResult(err);
@@ -657,6 +702,18 @@ export async function handleLocalComputerRoute(
       }
       return;
     }
+    const piiBlocked = await scanLocalPiiResponse(
+      out.body, deps.piiProxy, reg.agentId, "local.computer.remote_response", deps.log, deps.onPiiError,
+    );
+    if (piiBlocked) {
+      if (screenshotDownload && deps.serverBaseUrl) {
+        void deleteTransferBlobBestEffort(
+          deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob,
+        );
+      }
+      if (!res.destroyed && !res.writableEnded) writeJson(res, piiBlocked.status, piiBlocked.body);
+      return;
+    }
     if (out.status === 200) {
       try {
         await materializeRemoteScreenshotsAsync(out.body, {
@@ -719,44 +776,36 @@ export async function handleRemoteComputerTunnelReq(
   if (!isValidLocalMachineId(cmd.sourceMachineId)) {
     return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
   }
-  const isWork = cmd.agentId.startsWith("work:");
-  if (isWork) {
-    if (!WORK_AGENT_ID_RE.test(cmd.agentId)) {
-      return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid work thread tunnel id");
-    }
-    if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
-      deps.logWarn?.("rejected unauthorized Workbench remote computer tunnel RPC", {
-        agentId: cmd.agentId,
-        sourceMachineId: cmd.sourceMachineId,
-      });
-      return tunnelErrFrame(
-        cmd.requestId,
-        403,
-        "REMOTE_MACHINE_FORBIDDEN",
-        "Source machine is not authorized for Workbench remote execution.",
-      );
-    }
-  } else {
-    const allowed = deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false;
-    if (!allowed) {
-      deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
-        agentId: cmd.agentId,
-        sourceMachineId: cmd.sourceMachineId,
-      });
-      return tunnelErrFrame(
-        cmd.requestId,
-        403,
-        "REMOTE_BOT_FORBIDDEN",
-        "Remote machine access is not enabled for this bot on this machine.",
-      );
-    }
+  const isRetiredWork = cmd.agentId.startsWith("work:");
+  const allowed = !isRetiredWork && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
+  if (!allowed) {
+    deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
+      agentId: cmd.agentId,
+      sourceMachineId: cmd.sourceMachineId,
+    });
+    return tunnelErrFrame(
+      cmd.requestId,
+      403,
+      "REMOTE_BOT_FORBIDDEN",
+      "Remote machine access is not enabled for this bot on this machine.",
+    );
+  }
+  if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
+    deps.logWarn?.("rejected unauthorized peer machine remote computer tunnel RPC", {
+      agentId: cmd.agentId,
+      sourceMachineId: cmd.sourceMachineId,
+    });
+    return tunnelErrFrame(
+      cmd.requestId,
+      403,
+      "REMOTE_MACHINE_FORBIDDEN",
+      "Source machine is not authorized for remote execution.",
+    );
   }
   const { peerKeyPinStore, replayGuard } = deps;
   if (!peerKeyPinStore || !replayGuard) return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
-  const pinAgentId = isWork ? WORK_THREADS_PII_ID : cmd.agentId;
-  const singleHost = !isWork;
   try {
-    if (!peerKeyPinStore.check(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost).ok) {
+    if (!peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
       deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", { agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId });
       return tunnelErrFrame(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
     }
@@ -773,11 +822,11 @@ export async function handleRemoteComputerTunnelReq(
     e2eeKey: deps.e2eeKey,
     replayGuard,
     handle: async (inner) => {
-      peerKeyPinStore.pin(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost);
+      peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
       if (!isPlainObject(inner)) {
         return { status: 400, body: { error: "unsupported remote tunnel payload", code: "unsupported_operation" } };
       }
-      const piiSubjects = deps.piiProxy ? resolveRemoteTunnelPiiSubjects(deps.piiProxy, cmd.agentId, isWork) : [];
+      const piiSubjects = deps.piiProxy ? resolveRemoteTunnelPiiSubjects(deps.piiProxy, cmd.agentId) : [];
 
       if (inner.kind === "file_pull") {
         const spec = parseBlobSpec(inner.transfer, "upload");

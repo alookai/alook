@@ -22,12 +22,17 @@ export async function guardInternalWorkerHttpRequest(
   options: {
     internalToken?: string
     requireJson?: boolean
+    requireToken?: boolean
   } = {},
 ): Promise<Response | null> {
   if (request.headers.has("Origin")) {
     return new Response("Forbidden", { status: 403 })
   }
+  const hasTokenOption = options.internalToken !== undefined
   const expectedToken = options.internalToken?.trim()
+  if ((options.requireToken || hasTokenOption) && !expectedToken) {
+    return new Response("Unauthorized", { status: 401 })
+  }
   if (expectedToken) {
     const auth = request.headers.get("Authorization") ?? ""
     const provided = auth.startsWith("Bearer ") ? auth.slice(7).trim() : ""

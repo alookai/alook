@@ -163,7 +163,7 @@ export class PiiStore {
           botId,
           code: err instanceof PiiError ? err.code : "PII_CONFIG_UNAVAILABLE",
         });
-        continue;
+        throw err;
       }
       for (const p of botPipeline.plugins) {
         if (!p.enabled || isUnmodifiedBuiltin(p) || seenSources.has(p.source)) continue;
