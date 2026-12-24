@@ -1,5 +1,5 @@
 /* ── Task Status Tokens & Badge (Technostalgia backlit amber focal > calm emerald > quiet muted) ── */
-.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip {
+.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph {
   --tb-amber: #d97706;
   --tb-ink: #231404;
   --tb-border: #d97706;
@@ -10,9 +10,9 @@
   --tb-dot-bg: #f59e0b;
   --tb-dot-shadow: 0 0 0 2px rgb(245 158 11 / 0.28);
 }
-:global(.alook-tn[data-tn-mode="dark"]) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip),
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip),
-:global(.dark) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip) {
+:global(.alook-tn[data-tn-mode="dark"]) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph),
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph),
+:global(.dark) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip, .taskRailGlyph) {
   --tb-amber: #fbbf24;
   --tb-ink: #1c1002;
   --tb-border: #fcd34d;

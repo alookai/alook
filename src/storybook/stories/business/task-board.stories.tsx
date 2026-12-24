@@ -5,8 +5,7 @@ import { AccountFixtures } from "../../preview/business-fixtures"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
-import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
-import type { ActiveSessionsComboCard } from "@/components/community/tasks/combo-card-deck"
+import { RailLowerMenuView, RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
@@ -58,7 +57,7 @@ const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
   workbenchGroups: [
     {
       projectKey: "proj-alook", projectName: "alook",
-      threads: [{ channelId: "wt-combo", title: "Merge Bot Tasks overview into Combo popover", modelProvider: "claude", modelLabel: "claude-opus-4-6" }],
+      threads: [{ channelId: "wt-combo", title: "Split Bot Tasks and Live sessions into rail dock", modelProvider: "claude", modelLabel: "claude-opus-4-6" }],
     },
   ],
 }
@@ -261,19 +260,34 @@ function DesktopChannelPaneContent({
   )
 }
 
+const OVERFLOW_SERVERS = Array.from({ length: 15 }, (_, idx) => ({
+  id: idx < DEMO_SERVERS.length ? DEMO_SERVERS[idx]!.id : `demo-extra-${idx + 1}`,
+  name: idx < DEMO_SERVERS.length ? DEMO_SERVERS[idx]!.name : `Workspace ${idx + 1}`,
+  initial: idx < DEMO_SERVERS.length ? DEMO_SERVERS[idx]!.initial : `W${idx + 1}`,
+  active: idx === 0,
+  unread: idx === 1,
+  mentions: idx === 1 ? 2 : 0,
+}))
+
 function TaskBoardScene({
   breakpoint = "desktop", themeMode = "light", snapshot = LIVE_SNAPSHOT,
-  initialComboOpen = false, initialCard = "live", initialTaskId = null,
+  initialComboOpen = false, initialTasksOpen = false, initialTaskId = null,
+  overflowRail = false,
 }: {
   breakpoint?: "desktop" | "mobile"; themeMode?: "light" | "dark"; snapshot?: ActiveSessionsSnapshot
-  initialComboOpen?: boolean; initialCard?: ActiveSessionsComboCard; initialTaskId?: string | null
+  initialComboOpen?: boolean; initialTasksOpen?: boolean; initialTaskId?: string | null
+  overflowRail?: boolean
 }) {
   const [activeChannel, setActiveChannel] = useState("demo-design-review")
+  const [showCombo, setShowCombo] = useState(true)
+  const [showTasks, setShowTasks] = useState(true)
   const [mobileTaskId, setMobileTaskId] = useState<string | null>(breakpoint === "mobile" ? initialTaskId : null)
   const openPaneTaskRef = useRef<((task: BotTask) => void) | null>(null)
   const shellThemeScope = useMemo(() => createThemeScope({ scopeId: `storybook-tb-${breakpoint}-${themeMode}`, packId: "technostalgia", mode: themeMode }), [breakpoint, themeMode])
   const clearancePx = resolveCommunityUserBarClearancePx(breakpoint)
-  const servers = DEMO_SERVERS.map((s, i) => ({ ...s, active: i === 0, unread: i === 1, mentions: i === 1 ? 2 : 0 }))
+  const servers = overflowRail
+    ? OVERFLOW_SERVERS
+    : DEMO_SERVERS.map((s, i) => ({ ...s, active: i === 0, unread: i === 1, mentions: i === 1 ? 2 : 0 }))
 
   const handleSelectTask = useCallback((task: BotTask) => {
     if (breakpoint === "mobile") setMobileTaskId(task.messageId)
@@ -286,9 +300,40 @@ function TaskBoardScene({
         <CommunityShellLayout
           breakpoint={breakpoint} surface="list" shellThemeScope={shellThemeScope} userBarClearancePx={clearancePx}
           rail={(
-            <ServerRail servers={servers} folders={[]} activeServerId="demo-studio" view="server" homeUnread homeUnreadCount={3} bottomInset={clearancePx} onHome={fn()} onThreads={fn()} onServer={fn()} onServerNavigate={fn()} footer={(
-              <ActiveSessionsRailCounterView snapshot={snapshot} initialOpen={initialComboOpen} tasks={ALL_BOTS_TASKS} initialCard={initialCard} onSelectTask={handleSelectTask} />
-            )} />
+            <ServerRail
+              servers={servers}
+              folders={[]}
+              activeServerId="demo-studio"
+              view="server"
+              homeUnread
+              homeUnreadCount={3}
+              bottomInset={clearancePx}
+              onHome={fn()}
+              onThreads={fn()}
+              onServer={fn()}
+              onServerNavigate={fn()}
+              footer={(
+                <RailStatusDockView
+                  snapshot={snapshot}
+                  tasks={ALL_BOTS_TASKS}
+                  showCombo={showCombo}
+                  showTasks={showTasks}
+                  initialComboOpen={initialComboOpen}
+                  initialTasksOpen={initialTasksOpen}
+                  onSelectTask={handleSelectTask}
+                />
+              )}
+              renderLowerSection={(content) => (
+                <RailLowerMenuView
+                  showCombo={showCombo}
+                  showTasks={showTasks}
+                  onToggleCombo={setShowCombo}
+                  onToggleTasks={setShowTasks}
+                >
+                  {content}
+                </RailLowerMenuView>
+              )}
+            />
           )}
           sidebar={<ChannelSidebarTreeOwner scopeKey={`storybook:tb-${breakpoint}-${themeMode}`} categories={DEMO_CHANNELS["demo-studio"] ?? []} serverName="Studio" activeChannel={activeChannel} setActiveChannel={setActiveChannel} isAdmin currentUserId="tb-maya" serverId="demo-studio" onOpenSettings={fn()} onCreateChannel={fn()} onCreateCategory={fn()} onDeleteChannel={fn()} onDeleteCategory={fn()} onUpdateCategory={fn()} onRenameChannel={fn()} onReorderCategories={fn()} onReorderChannels={fn()} />}
           main={breakpoint === "desktop" ? (
@@ -320,12 +365,12 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopComboAndSidePanelLight: Story = {
-  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: true, initialCard: "live", initialTaskId: "msg-header-audit" },
+  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: true, initialTasksOpen: false, initialTaskId: "msg-header-audit" },
   render: (args) => <TaskBoardScene {...args} />,
 }
 export const DesktopSidePanelTabDark: Story = {
   globals: { theme: "dark" },
-  args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: false, initialCard: "live", initialTaskId: "msg-header-audit" },
+  args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: false, initialTasksOpen: false, initialTaskId: "msg-header-audit" },
   render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
@@ -335,15 +380,15 @@ export const DesktopSidePanelTabDark: Story = {
   },
 }
 export const DesktopIdleTasksLight: Story = {
-  render: () => <TaskBoardScene breakpoint="desktop" themeMode="light" snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialComboOpen initialCard="tasks" />,
+  render: () => <TaskBoardScene breakpoint="desktop" themeMode="light" snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialTasksOpen />,
 }
 export const DesktopTasksCardLight: Story = {
-  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: true, initialCard: "tasks", initialTaskId: null },
+  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
 }
 export const DesktopTasksCardDark: Story = {
   globals: { theme: "dark" },
-  args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: true, initialCard: "tasks", initialTaskId: null },
+  args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
@@ -353,12 +398,40 @@ export const DesktopTasksCardDark: Story = {
   },
 }
 export const MobileTasksCardLight: Story = {
-  args: { breakpoint: "mobile", themeMode: "light", initialComboOpen: true, initialCard: "tasks", initialTaskId: null },
+  args: { breakpoint: "mobile", themeMode: "light", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
+}
+export const DesktopOverflowingRailLight: Story = {
+  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: false, initialTasksOpen: false, initialTaskId: null, overflowRail: true },
+  render: (args) => <TaskBoardScene {...args} />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const scroll = canvasElement.querySelector<HTMLElement>('[data-testid="community-server-rail-scroll"]')
+      const add = canvasElement.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')
+      const lower = canvasElement.querySelector<HTMLElement>('[data-testid="community-server-rail-lower-section"]')
+      const dock = canvasElement.querySelector<HTMLElement>('[data-testid="community-server-rail-status-dock"]')
+      const bots = canvasElement.querySelector<HTMLElement>('[data-testid="community-server-rail-active-sessions"]')
+      const tasks = canvasElement.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks"]')
+      const userBar = canvasElement.querySelector<HTMLElement>('[data-alook="user-bar"]')
+      await expect(scroll).not.toBeNull()
+      await expect(add).not.toBeNull()
+      await expect(lower).not.toBeNull()
+      await expect(dock).not.toBeNull()
+      await expect(bots).not.toBeNull()
+      await expect(tasks).not.toBeNull()
+      await expect(userBar).not.toBeNull()
+      await expect(scroll!.scrollHeight).toBeGreaterThan(scroll!.clientHeight)
+      const userBarTop = userBar!.getBoundingClientRect().top
+      await expect(lower!.getBoundingClientRect().height).toBeGreaterThanOrEqual(80)
+      await expect(add!.getBoundingClientRect().bottom).toBeLessThanOrEqual(dock!.getBoundingClientRect().top + 1)
+      await expect(bots!.getBoundingClientRect().bottom).toBeLessThanOrEqual(userBarTop)
+      await expect(tasks!.getBoundingClientRect().bottom).toBeLessThanOrEqual(userBarTop)
+    })
+  },
 }
 export const MobileTaskSheetDark: Story = {
   globals: { theme: "dark" },
-  args: { breakpoint: "mobile", themeMode: "dark", initialComboOpen: false, initialCard: "tasks", initialTaskId: "msg-header-audit" },
+  args: { breakpoint: "mobile", themeMode: "dark", initialComboOpen: false, initialTasksOpen: false, initialTaskId: "msg-header-audit" },
   render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {

@@ -95,8 +95,10 @@ describe("shell chrome synchronization contract", () => {
         expect(hasJsxProp(rail, "footer"), `${surface.name} <ServerRail> is missing footer (ActiveSessions counter)`).toBe(true)
       }
       expect(
-        imports.has("ActiveSessionsRailCounter") || imports.has("ActiveSessionsRailCounterView"),
-        `${surface.name} must mount ActiveSessionsRailCounter or ActiveSessionsRailCounterView`,
+        imports.has("RailStatusDock")
+        || imports.has("ActiveSessionsRailCounter")
+        || imports.has("ActiveSessionsRailCounterView"),
+        `${surface.name} must mount RailStatusDock, ActiveSessionsRailCounter, or ActiveSessionsRailCounterView`,
       ).toBe(true)
 
       const userBars = collectJsxByName(sf, "UserBar")

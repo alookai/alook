@@ -24,7 +24,7 @@ import {
   type BotTask,
   type BotTaskOverviewGroupKey,
 } from "@/lib/community/models/bot-task"
-import { tid } from "@/lib/community/testids"
+import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
 import { cn } from "@/lib/utils"
 import { BotAvatarStack, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
@@ -218,8 +218,6 @@ type BotTasksOverviewProps = {
   viewerUserId?: string | null
   showClose?: boolean
   onClose?: () => void
-  hideActions?: boolean
-  stacked?: boolean
   className?: string
 }
 
@@ -229,8 +227,6 @@ export function BotTasksOverview({
   viewerUserId,
   showClose = false,
   onClose,
-  hideActions = false,
-  stacked = false,
   className,
 }: BotTasksOverviewProps) {
   const contextViewerId = useOptionalCurrentUserId()
@@ -270,12 +266,12 @@ export function BotTasksOverview({
       )}
     >
       <header
-        data-slot="combo-card-header"
+        data-slot="bot-tasks-overview-header"
         className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11"
       >
         <div className="flex min-w-0 items-baseline gap-2">
           <h3
-            data-slot="active-sessions-section-heading"
+            data-slot="bot-tasks-overview-heading"
             className="shrink-0 text-sm font-semibold tracking-tight text-foreground"
           >
             Tasks
@@ -291,14 +287,11 @@ export function BotTasksOverview({
             type="button"
             variant="ghost"
             size="icon-sm"
-            data-slot="active-sessions-close"
-            data-testid={tid.serverRailActiveSessionsClose}
+            data-slot="bot-tasks-overview-close"
+            data-testid={RAIL_DOCK_TID.tasksClose}
             aria-label="Close tasks"
             tooltip="Close"
-            className={cn(
-              "relative isolate size-7 shrink-0 rounded-lg text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none max-sm:after:-inset-2",
-              hideActions && "pointer-events-none opacity-0",
-            )}
+            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
             onClick={onClose}
           >
             <X className="size-3.5" />
@@ -308,12 +301,9 @@ export function BotTasksOverview({
 
       <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
         <ScrollAreaViewport
-          data-slot="combo-card-scroll"
+          data-slot="bot-tasks-overview-scroll"
           aria-label="Bot tasks"
-          className={cn(
-            "h-full w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4",
-            !stacked && "max-h-[min(29rem,calc(100dvh-11rem))]",
-          )}
+          className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
         >
           <ScrollAreaContent className="flex flex-col p-2">
             {activeTasks.length === 0 ? (

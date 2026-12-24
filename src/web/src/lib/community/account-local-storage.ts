@@ -60,6 +60,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "community:desktopOnboardingCompleted:",
   "community:inboxTriageMuted:",
   "community:messageChainFold:",
+  "community:railDock:",
   "community:dmMentionGroupMuted:",
   "community:railGentleRemindersDismissed:",
   "c-composer-draft:",

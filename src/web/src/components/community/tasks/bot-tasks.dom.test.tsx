@@ -10,6 +10,7 @@ import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/an
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { DesktopPaneContext, DesktopPaneItemContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
+import { TasksRailTriggerView } from "@/components/community/shell/rail/tasks-rail-trigger"
 import { useBotTaskDetail, useBotTasks, useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
@@ -410,7 +411,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       // Empty sections never render (only blocked_by_you + running -> no "Blocked" group)
       view.rerender(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[blockedByMeSole, MULTI_BOT_TASKS[1]!]} onSelectTask={onSelect} showClose onClose={onClose} hideActions />
+          <BotTasksOverview tasks={[blockedByMeSole, MULTI_BOT_TASKS[1]!]} onSelectTask={onSelect} showClose onClose={onClose} />
         </CurrentUserProvider>,
       )
       const twoGroups = [...view.container.querySelectorAll('[data-slot="overview-status-group"]')]
@@ -668,73 +669,45 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(groupView.queryByTestId("mock-composer")).toBeNull()
   })
 
-  it("supports Combo 2-card deck swap (click, keyboard, touch), back-card inert/aria-hidden, done-only non-stacking, and idle trigger", async () => {
+  it("splits Live active sessions and Tasks into independent standalone popovers without deck stacking", async () => {
     const onSelect = vi.fn()
-    const stacked = render(
-      <ActiveSessionsRailCounterView snapshot={LIVE_SNAPSHOT} initialOpen tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} />,
+    const liveView = render(
+      <ActiveSessionsRailCounterView snapshot={LIVE_SNAPSHOT} initialOpen />,
     )
-    await waitFor(() => expect(stacked.getByTestId("combo-card-deck")).toBeTruthy())
-    expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("live")
-    // Live header omits any green status dot and matches Tasks header baseline + gap-2 spacing
-    const liveHeader = stacked.getByTestId("combo-card-live").querySelector('[data-slot="combo-card-header"]') as HTMLElement
-    const tasksHeader = stacked.getByTestId("combo-card-tasks").querySelector('[data-slot="combo-card-header"]') as HTMLElement
+    const liveHeader = await waitFor(() => {
+      const el = liveView.getByTestId("community-server-rail-active-sessions-popover")
+        .querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')
+      expect(el).toBeTruthy()
+      return el!
+    })
     expect(liveHeader.querySelector('[class*="status-online"]')).toBeNull()
     expect(liveHeader.querySelector(".rounded-full")).toBeNull()
-    const liveTitleGroup = liveHeader.querySelector('[data-slot="active-sessions-section-heading"]')?.parentElement as HTMLElement
-    const tasksTitleGroup = tasksHeader.querySelector('[data-slot="active-sessions-section-heading"]')?.parentElement as HTMLElement
-    expect(liveTitleGroup.className).toContain("items-baseline")
-    expect(liveTitleGroup.className).toContain("gap-2")
-    expect(liveTitleGroup.className).not.toContain("items-center")
+    expect(liveHeader.textContent).toContain("Live")
+    expect(liveView.queryByTestId("bot-tasks-overview")).toBeNull()
+    liveView.unmount()
+
+    const tasksView = render(
+      <TasksRailTriggerView tasks={MULTI_BOT_TASKS} viewerUserId="owner_1" initialOpen onSelectTask={onSelect} />,
+    )
+    await waitFor(() => expect(tasksView.getByTestId("bot-tasks-overview")).toBeTruthy())
+    const tasksHeader = tasksView.getByTestId("bot-tasks-overview").querySelector('[data-slot="bot-tasks-overview-header"]') as HTMLElement
+    const tasksTitleGroup = tasksHeader.querySelector('[data-slot="bot-tasks-overview-heading"]')?.parentElement as HTMLElement
     expect(tasksTitleGroup.className).toContain("items-baseline")
     expect(tasksTitleGroup.className).toContain("gap-2")
-    const tasksBackContent = stacked.getByTestId("combo-card-tasks").firstElementChild as HTMLElement
-    expect(tasksBackContent.getAttribute("aria-hidden")).toBe("true")
-    expect(tasksBackContent.hasAttribute("inert")).toBe(true)
-
-    fireEvent.click(stacked.getByTestId("combo-deck-peek-tasks"))
-    expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("tasks")
-    fireEvent.keyDown(stacked.getByTestId("combo-card-deck"), { key: "ArrowLeft" })
-    expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("live")
-
-    const deck = stacked.getByTestId("combo-card-deck")
-    const viewport = deck.querySelector("[data-slot='combo-card-deck-viewport']") as HTMLElement
-    const setPointerCapture = vi.fn()
-    viewport.setPointerCapture = setPointerCapture
-    viewport.releasePointerCapture = vi.fn()
-    viewport.hasPointerCapture = () => true
-
-    // Vertical scroll yields immediately (pan-y, zero setPointerCapture)
-    fireEvent.pointerDown(viewport, { pointerId: 4, isPrimary: true, pointerType: "touch", clientX: 100, clientY: 100 })
-    fireEvent.pointerMove(viewport, { pointerId: 4, isPrimary: true, pointerType: "touch", clientX: 102, clientY: 140 })
-    fireEvent.pointerUp(viewport, { pointerId: 4, isPrimary: true, pointerType: "touch", clientX: 102, clientY: 140 })
-    expect(setPointerCapture).not.toHaveBeenCalled()
-    expect(viewport.getAttribute("data-deck-phase")).toBe("idle")
-
-    // Drag left past threshold -> settling -> transitionend completes commit without unused data-deck-dir
-    Object.defineProperty(viewport, "clientWidth", { value: 340, configurable: true })
-    fireEvent.pointerDown(viewport, { pointerId: 6, isPrimary: true, pointerType: "touch", clientX: 220, clientY: 100 })
-    fireEvent.pointerMove(viewport, { pointerId: 6, isPrimary: true, pointerType: "touch", clientX: 110, clientY: 102 })
-    expect(viewport.getAttribute("data-deck-phase")).toBe("dragging")
-    expect(viewport.getAttribute("data-deck-dir")).toBeNull()
-    fireEvent.pointerUp(viewport, { pointerId: 6, isPrimary: true, pointerType: "touch", clientX: 110, clientY: 102 })
-    const incomingSlot = viewport.querySelector('[data-deck-slot="1"]') as HTMLElement
-    const trEv = new Event("transitionend", { bubbles: true })
-    Object.defineProperty(trEv, "propertyName", { value: "transform" })
-    act(() => { incomingSlot.dispatchEvent(trEv) })
-    expect(deck.getAttribute("data-front-card")).toBe("tasks")
-    stacked.unmount()
+    expect(tasksView.getByTestId("community-server-rail-tasks").getAttribute("data-tasks-state")).toBe("blocked")
+    tasksView.unmount()
 
     const doneOnly = render(
-      <ActiveSessionsRailCounterView snapshot={LIVE_SNAPSHOT} initialOpen tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />,
+      <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />,
     )
-    await waitFor(() => expect(doneOnly.queryByTestId("combo-card-deck")).toBeNull())
+    expect(doneOnly.queryByTestId("community-server-rail-tasks")).toBeNull()
     doneOnly.unmount()
 
-    const idle = render(
-      <ActiveSessionsRailCounterView snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialOpen tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} />,
+    const idleLive = render(
+      <ActiveSessionsRailCounterView snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialOpen />,
     )
-    await waitFor(() => expect(idle.getByTestId("bot-tasks-overview")).toBeTruthy())
-    expect(idle.queryByTestId("combo-card-deck")).toBeNull()
+    expect(idleLive.queryByTestId("community-server-rail-active-sessions")).toBeNull()
+    idleLive.unmount()
   })
 
   it("gates useBotTasks on WS hasBotTasks, supports useBotTaskDetail newest-first infinite pagination, and invalidates open forum/thread details on WS events", async () => {
@@ -999,22 +972,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await act(async () => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
   })
 
-  it("keeps Combo deck animations strictly GPU-composited, overflow-visible on mobile (no swipe clip), and isolated from public pill CSS", () => {
+  it("keeps task pill CSS free of deck keyframes and prevents task-annotated messages from folding into chains", () => {
     const dir = dirname(fileURLToPath(import.meta.url))
-    const deckCss = readFileSync(resolve(dir, "combo-deck.module.css"), "utf8")
-    expect(deckCss).not.toMatch(/overflow-x:\s*clip/)
-    expect(deckCss).toMatch(/\.comboDeckStage[\s\S]*?overflow:\s*visible;/)
-    const keyframes = deckCss.match(/@keyframes[\s\S]*?\}/g) ?? []
-    expect(keyframes.length).toBeGreaterThanOrEqual(1)
-    for (const block of keyframes) {
-      expect(block).not.toMatch(/\b(width|height|top|left|right|bottom|inset|box-shadow|filter)\s*:/i)
-      expect(block).not.toMatch(/var\(--/)
-    }
-    const transitions = deckCss.match(/transition\s*:[^;]+;/g) ?? []
-    expect(transitions.length).toBeGreaterThanOrEqual(2)
-    for (const rule of transitions) {
-      expect(rule).not.toMatch(/\b(width|height|top|left|right|bottom|inset|box-shadow|filter)\b/i)
-    }
     const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
     expect(pillCss).not.toContain("comboDeck")
     expect(pillCss).not.toContain("@keyframes")

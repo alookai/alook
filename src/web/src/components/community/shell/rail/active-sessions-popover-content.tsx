@@ -1,7 +1,6 @@
 "use client"
 
 import {
-  useCallback,
   useRef,
   useState,
 } from "react"
@@ -11,9 +10,6 @@ import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { DmSidebarBotTasksFolder } from "@/components/community/channels/dm/dm-sidebar-bot-tasks"
-import { BotTasksOverview } from "@/components/community/tasks/bot-tasks-overview"
-import { ComboCardDeck, type ActiveSessionsComboCard } from "@/components/community/tasks/combo-card-deck"
-import { countOpenBotTasks, type BotTask } from "@/lib/community/models/bot-task"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
@@ -35,19 +31,11 @@ type ActiveSessionsPopoverBodyProps = {
   onClose?: () => void
   onOpenBot?: (botId: string) => void
   onOpenThread?: (channelId: string) => void
-  tasks?: readonly BotTask[]
-  initialCard?: ActiveSessionsComboCard
-  onSelectTask?: (task: BotTask) => void
 }
 
-const SectionHeading = ({ title, showClose, onClose }: { title: string; showClose?: boolean; onClose?: () => void }) => (
+const SectionHeading = ({ title }: { title: string }) => (
   <div className="flex min-h-7 items-center justify-between gap-2 px-2">
-    <h3 data-slot="active-sessions-section-heading" className="text-xs font-semibold text-muted-foreground/80">{title}</h3>
-    {showClose && onClose && (
-      <IconButton type="button" variant="ghost" size="icon-sm" data-slot="active-sessions-close" data-testid={tid.serverRailActiveSessionsClose} aria-label="Close active sessions" tooltip="Close" className="rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6" onClick={onClose}>
-        <X className="size-3.5" />
-      </IconButton>
-    )}
+    <h4 data-slot="active-sessions-section-heading" className="text-xs font-semibold text-muted-foreground/80">{title}</h4>
   </div>
 )
 
@@ -67,18 +55,14 @@ function InlineModelIcon({ provider }: { provider?: string | null }) {
 
 function ActiveSessionsLiveList({
   snapshot,
-  showClose = false,
   onClose,
   onOpenBot,
   onOpenThread,
-  stacked = false,
 }: {
   snapshot: ActiveSessionsSnapshot
-  showClose?: boolean
   onClose?: () => void
   onOpenBot?: (botId: string) => void
   onOpenThread?: (channelId: string) => void
-  stacked?: boolean
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
@@ -89,17 +73,14 @@ function ActiveSessionsLiveList({
   return (
     <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
       <ScrollAreaViewport
-        data-slot="combo-card-scroll"
+        data-slot="active-sessions-scroll"
         aria-label="Active sessions"
-        className={cn(
-          "h-full w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4",
-          !stacked && "max-h-[min(32rem,calc(100dvh-7.5rem))]",
-        )}
+        className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
       >
         <ScrollAreaContent className="flex flex-col p-2">
           {hasBots && (
             <section aria-label="Bots" className="flex flex-col">
-              {!stacked && <SectionHeading title="Bots" showClose={showClose} onClose={onClose} />}
+              <SectionHeading title="Bots" />
               <ul className="flex flex-col">
                 {snapshot.botGroups.map((group) => {
                   const hasTasks = group.tasks.length > 0
@@ -214,7 +195,7 @@ function ActiveSessionsLiveList({
 
           {snapshot.workbenchGroups.length > 0 && (
             <section aria-label="Workbench" className={cn("flex flex-col", hasBots && "mt-1.5 border-t border-border/50 pt-1.5")}>
-              <SectionHeading title="Workbench" showClose={!hasBots && showClose} onClose={onClose} />
+              <SectionHeading title="Workbench" />
               <ul className="flex flex-col">
                 {snapshot.workbenchGroups.map((project) => {
                   const key = `proj:${project.projectKey}`
@@ -287,48 +268,47 @@ function ActiveSessionsLiveList({
 }
 
 function ActiveSessionsPopoverBodyView({
-  snapshot, showClose = false, onClose, onOpenBot, onOpenThread,
-  tasks, initialCard, onSelectTask,
+  snapshot,
+  showClose = false,
+  onClose,
+  onOpenBot,
+  onOpenThread,
 }: ActiveSessionsPopoverBodyProps) {
-  const hasRunning = snapshot.total > 0
-  const hasOpenTasks = countOpenBotTasks(tasks) > 0
-  const openTask = useCallback((task: BotTask) => { onSelectTask?.(task); onClose?.() }, [onClose, onSelectTask])
-
-  if (!hasOpenTasks) {
-    return <ActiveSessionsLiveList snapshot={snapshot} showClose={showClose} onClose={onClose} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
-  }
-  if (!hasRunning && tasks) {
-    return <BotTasksOverview tasks={tasks} onSelectTask={openTask} showClose={showClose} onClose={onClose} />
-  }
-
   return (
-    <ComboCardDeck
-      initialCard={initialCard ?? "live"}
-      renderLive={(liveRole) => (
-        <>
-          <header data-slot="combo-card-header" className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold tracking-tight text-foreground">Live</h3>
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{formatActiveSessionsCount(snapshot.total)}</span>
-            </div>
-            {showClose && onClose && (
-              <IconButton
-                type="button" variant="ghost" size="icon-sm"
-                data-slot="active-sessions-close" data-testid={tid.serverRailActiveSessionsClose} aria-label="Close active sessions" tooltip="Close"
-                className={cn("relative isolate size-7 shrink-0 rounded-lg text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none max-sm:after:-inset-2", liveRole === "back" && "pointer-events-none opacity-0")}
-                onClick={onClose}
-              >
-                <X className="size-3.5" />
-              </IconButton>
-            )}
-          </header>
-          <ActiveSessionsLiveList snapshot={snapshot} showClose={false} onClose={onClose} onOpenBot={onOpenBot} onOpenThread={onOpenThread} stacked />
-        </>
-      )}
-      renderTasks={(tasksRole) => (
-        <BotTasksOverview tasks={tasks!} onSelectTask={openTask} showClose={showClose} onClose={onClose} hideActions={tasksRole === "back"} stacked />
-      )}
-    />
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <header
+        data-slot="active-sessions-live-header"
+        className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11"
+      >
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h3 className="shrink-0 text-sm font-semibold tracking-tight text-foreground">Live</h3>
+          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+            {formatActiveSessionsCount(snapshot.total)}
+          </span>
+        </div>
+        {showClose && onClose && (
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-slot="active-sessions-close"
+            data-testid={tid.serverRailActiveSessionsClose}
+            aria-label="Close active sessions"
+            tooltip="Close"
+            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
+            onClick={onClose}
+          >
+            <X className="size-3.5" />
+          </IconButton>
+        )}
+      </header>
+      <ActiveSessionsLiveList
+        snapshot={snapshot}
+        onClose={onClose}
+        onOpenBot={onOpenBot}
+        onOpenThread={onOpenThread}
+      />
+    </div>
   )
 }
 

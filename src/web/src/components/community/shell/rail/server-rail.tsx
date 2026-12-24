@@ -40,7 +40,7 @@ import { RailFolder } from "./rail-folder"
 import { RailMegaFolderChildren } from "./rail-mega-folder-children"
 import { ServerRailDragPreview } from "./server-rail-drag-preview"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { RailIndicator } from "./rail-indicator"
+import { RailIndicator, ServerRailActiveTab } from "./rail-indicator"
 import {
   cloneRailState,
   commitRailInstruction,
@@ -82,35 +82,13 @@ function preloadMeRoutesBundle(): void {
   void import("../community-me-routes-bundle").catch(() => undefined)
 }
 
-
-function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {
-  return (
-    <div
-      aria-hidden="true"
-      data-slot="community-server-rail-active-tab"
-      data-animate={geometry.animate ? "true" : undefined}
-      data-folder-transition={geometry.folderTransition ? "true" : undefined}
-      data-flush-top={geometry.flushTop && geometry.visible ? "true" : undefined}
-      className="alook-rail-active-tab"
-      style={{
-        left: `${geometry.left}px`,
-        height: `${geometry.height}px`,
-        transform: `translateY(${geometry.top}px)`,
-        opacity: geometry.visible ? 1 : 0,
-      }}
-    >
-      <span className="alook-rail-active-tab-scoop" data-corner="top" />
-      <span className="alook-rail-active-tab-scoop" data-corner="bottom" />
-    </div>
-  )
-}
-
 function ServerRailFrame({
   home,
   threads,
   items,
   add,
   footer,
+  renderLowerSection,
   bottomInset,
   navRef,
   viewportRootRef,
@@ -127,6 +105,7 @@ function ServerRailFrame({
   items: ReactNode
   add?: ReactNode
   footer?: ReactNode
+  renderLowerSection?: (content: ReactNode) => ReactNode
   bottomInset?: number
   navRef?: Ref<HTMLElement>
   viewportRootRef?: Ref<HTMLDivElement>
@@ -141,6 +120,18 @@ function ServerRailFrame({
   const bottomInsetStyle = bottomInset === undefined
     ? undefined
     : ({ "--community-rail-bottom-inset": `${bottomInset}px` } as CSSProperties)
+  const footerNode = footer ? (
+    <div
+      data-slot="community-server-rail-footer"
+      className="relative z-1 flex w-full shrink-0 flex-col items-center gap-1.5 pt-2 empty:hidden"
+      style={{
+        ...bottomInsetStyle,
+        paddingBottom: "calc(var(--community-rail-bottom-inset, 0px) + 0.5rem)",
+      }}
+    >
+      {footer}
+    </div>
+  ) : null
   return (
     <nav
       ref={navRef}
@@ -159,7 +150,7 @@ function ServerRailFrame({
       <ScrollAreaRoot
         ref={viewportRootRef}
         data-slot="community-server-rail-viewport"
-        className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
+        className={`relative z-1 flex min-h-0 w-full flex-col items-center ${renderLowerSection ? "shrink" : "flex-1"}`}
       >
         <div
           data-slot="community-server-rail-fade-layer"
@@ -179,7 +170,9 @@ function ServerRailFrame({
             ref={addRef}
             data-slot="community-server-rail-add"
             data-folder-motion={folderMotionActive ? "true" : undefined}
-            className={`flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset,0px)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
+            className={renderLowerSection
+              ? `flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-2`
+              : `flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset,0px)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
             style={bottomInsetStyle}
           >
             {add}
@@ -187,18 +180,19 @@ function ServerRailFrame({
         )}
       </ScrollAreaRoot>
 
-      {footer && (
-        <div
-          data-slot="community-server-rail-footer"
-          className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2 pt-2 empty:hidden"
-          style={{
-            ...bottomInsetStyle,
-            paddingBottom: "calc(var(--community-rail-bottom-inset, 0px) + 0.5rem)",
-          }}
-        >
-          {footer}
-        </div>
-      )}
+      {renderLowerSection ? (
+        renderLowerSection(
+          <div
+            className="flex w-full flex-1 flex-col items-center justify-end"
+            style={{
+              ...bottomInsetStyle,
+              minHeight: "calc(var(--community-rail-bottom-inset, 0px) + 2.75rem)",
+            }}
+          >
+            {footerNode}
+          </div>,
+        )
+      ) : footerNode}
       {children}
     </nav>
   )
@@ -223,6 +217,7 @@ function ServerRailContent({
   workbenchNeedsInputCount = 0,
   bottomInset,
   footer,
+  renderLowerSection,
   onHome,
   onThreads,
   onServer,
@@ -251,6 +246,7 @@ function ServerRailContent({
   workbenchNeedsInputCount?: number
   bottomInset?: number
   footer?: ReactNode
+  renderLowerSection?: (content: ReactNode) => ReactNode
   onHome: () => void
   onThreads?: () => void
   onServer?: () => void
@@ -880,6 +876,7 @@ function ServerRailContent({
       threads={threads}
       items={items}
       footer={serverListPending ? undefined : footer}
+      renderLowerSection={serverListPending ? undefined : renderLowerSection}
       bottomInset={bottomInset}
       navRef={navRef}
       viewportRootRef={viewportRootRef}
