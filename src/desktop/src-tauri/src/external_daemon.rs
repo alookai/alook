@@ -278,7 +278,9 @@ fn is_managed_or_desktop_shim(cand: &Path, managed_root: Option<&Path>) -> bool 
 }
 fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> ExternalDaemonProbeOutcome {
     let Some(path_val) = path_env_value(env).filter(|v| !v.trim().is_empty()) else {
-        return ExternalDaemonProbeOutcome::Unavailable { reason: "Shell PATH is unavailable for external Alook CLI lookup.".into() };
+        return ExternalDaemonProbeOutcome::Unavailable {
+            reason: "shell_path_missing: Shell PATH is unavailable for external Alook CLI lookup.".into(),
+        };
     };
     let bin_names: &[&str] = if cfg!(windows) { &["alook-daemon.cmd", "alook-daemon"] } else { &["alook-daemon"] };
     let probe_env = minimal_probe_env(env);
@@ -304,7 +306,13 @@ fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[
             }
         }
     }
-    if found_candidate { ExternalDaemonProbeOutcome::Unavailable { reason: "Installed external Alook CLI could not be verified or timed out.".into() } } else { ExternalDaemonProbeOutcome::Absent }
+    if found_candidate {
+        ExternalDaemonProbeOutcome::Unavailable {
+            reason: "external_cli_probe_failed: Installed external Alook CLI could not be verified.".into(),
+        }
+    } else {
+        ExternalDaemonProbeOutcome::Absent
+    }
 }
 
 #[cfg(test)]
@@ -630,6 +638,43 @@ mod tests {
                 "node_bin must not keep verbatim prefix: {}",
                 node_bin.display()
             );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unavailable_outcomes_emit_classified_zero_pii_reason_prefixes() {
+        let missing_path = resolve_external_daemon_outcome_in(None, &[("HOME".into(), "/tmp".into())]);
+        match missing_path {
+            ExternalDaemonProbeOutcome::Unavailable { reason } => {
+                assert!(
+                    reason.starts_with("shell_path_missing:"),
+                    "expected shell_path_missing prefix, got: {reason}"
+                );
+            }
+            other => panic!("expected Unavailable for missing PATH, got: {other:?}"),
+        }
+
+        let root = make_temp_dir("broken-ext-prefix");
+        let managed = root.join("managed");
+        let bin_dir = root.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let broken_name = if cfg!(windows) { "alook-daemon.cmd" } else { "alook-daemon" };
+        fs::write(bin_dir.join(broken_name), "not a valid package shim").unwrap();
+        let env = vec![("PATH".to_string(), bin_dir.to_string_lossy().into_owned())];
+        let outcome = resolve_external_daemon_outcome_internal(Some(&managed), &env, true);
+        match outcome {
+            ExternalDaemonProbeOutcome::Unavailable { reason } => {
+                assert!(
+                    reason.starts_with("external_cli_probe_failed:"),
+                    "expected external_cli_probe_failed prefix, got: {reason}"
+                );
+                assert!(
+                    !reason.to_ascii_lowercase().contains("timed out"),
+                    "probe failure reason must not contain misleading timeout substring: {reason}"
+                );
+            }
+            other => panic!("expected Unavailable for broken candidate, got: {other:?}"),
         }
         let _ = fs::remove_dir_all(&root);
     }
