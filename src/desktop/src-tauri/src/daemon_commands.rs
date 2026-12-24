@@ -16,6 +16,27 @@ use command_group::CommandGroup;
 const PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[cfg(desktop)]
+const STAGE2_PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
+
+#[cfg(desktop)]
+const PIPE_DRAIN_AFTER_EXIT_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[cfg(desktop)]
+const MAX_CAPTURED_PIPE_BYTES: usize = 1024 * 1024 + 1;
+
+#[cfg(desktop)]
+const MAX_ETC_PATHS_FILE_BYTES: u64 = 16 * 1024;
+
+#[cfg(desktop)]
+const MAX_ETC_PATHS_D_FILES: usize = 64;
+
+#[cfg(desktop)]
+const MAX_FALLBACK_PATH_ENTRIES: usize = 128;
+
+#[cfg(desktop)]
+const SHELL_ENV_TIMEOUT_SENTINEL: &str = "__alook_shell_env_timeout__";
+
+#[cfg(desktop)]
 const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Single source of truth for native daemon start/pair timeout (aligned below Web's 75s ceiling).
@@ -145,19 +166,50 @@ pub(crate) struct DaemonOutput {
 const PIPE_JOIN_AFTER_KILL_TIMEOUT: Duration = Duration::from_millis(300);
 
 #[cfg(desktop)]
-fn join_pipe_bounded(handle: std::thread::JoinHandle<Vec<u8>>, budget: Duration) {
-    let deadline = Instant::now() + budget;
-    while !handle.is_finished() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
-    if handle.is_finished() { let _ = handle.join(); }
+struct CapturedPipe {
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    handle: std::thread::JoinHandle<()>,
 }
 
 #[cfg(desktop)]
-fn read_process_pipe<R: Read + Send + 'static>(pipe: R) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.take(1024 * 1024 + 1).read_to_end(&mut bytes);
-        bytes
-    })
+fn join_pipe_bounded(handle: std::thread::JoinHandle<()>, budget: Duration) {
+    let deadline = Instant::now() + budget;
+    while !handle.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+
+#[cfg(desktop)]
+fn snapshot_pipe_bytes(buf: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> Vec<u8> {
+    buf.lock().map(|guard| guard.clone()).unwrap_or_default()
+}
+
+#[cfg(desktop)]
+fn read_process_pipe<R: Read + Send + 'static>(mut pipe: R) -> CapturedPipe {
+    let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let buf_clone = std::sync::Arc::clone(&buf);
+    let handle = std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        let mut total = 0usize;
+        while total < MAX_CAPTURED_PIPE_BYTES {
+            let max_read = (MAX_CAPTURED_PIPE_BYTES - total).min(chunk.len());
+            match pipe.read(&mut chunk[..max_read]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Ok(mut guard) = buf_clone.lock() {
+                        guard.extend_from_slice(&chunk[..n]);
+                    }
+                    total += n;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    CapturedPipe { buf, handle }
 }
 
 #[cfg(desktop)]
@@ -214,30 +266,47 @@ fn run_process_with_timeout(
     let deadline = Instant::now() + timeout;
 
     let mut status = None;
+    let mut exit_drain_deadline: Option<Instant> = None;
     loop {
         if status.is_none() {
             status = child.try_wait().map_err(|error| error.to_string())?;
+            if status.is_some() {
+                exit_drain_deadline = Some(Instant::now() + PIPE_DRAIN_AFTER_EXIT_TIMEOUT);
+            }
         }
-        if status.is_some() && stdout.is_finished() && stderr.is_finished() {
+        if status.is_some() && stdout.handle.is_finished() && stderr.handle.is_finished() {
             break;
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if now >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            join_pipe_bounded(stdout, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            join_pipe_bounded(stderr, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
             return Err(timeout_message);
+        }
+        if let Some(drain_deadline) = exit_drain_deadline {
+            if now >= drain_deadline {
+                // Child exited cleanly, but a leaked or setsid grandchild still holds stdout/stderr open.
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let stdout = stdout.join().map_err(|_| "stdout reader failed")?;
-    let stderr = stderr.join().map_err(|_| "stderr reader failed")?;
+    let stdout_buf = stdout.buf;
+    let stderr_buf = stderr.buf;
+    join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    let stdout_bytes = snapshot_pipe_bytes(&stdout_buf);
+    let stderr_bytes = snapshot_pipe_bytes(&stderr_buf);
     Ok(DaemonOutput {
         success: status.is_some_and(|status| status.success()),
         exit_code: status.and_then(|status| status.code()),
-        stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
-        stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+        stdout: String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
     })
 }
 
@@ -330,7 +399,60 @@ fn valid_shell_path(value: &str) -> bool {
 }
 
 #[cfg(desktop)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ShellEnvResolution {
+    Full(Vec<(String, String)>),
+    Degraded {
+        env: Vec<(String, String)>,
+        reason: String,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+#[cfg(desktop)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnixShellFamily {
+    Posix,
+    Fish,
+    Other,
+}
+
+#[cfg(desktop)]
+fn classify_unix_shell(shell_path: &str) -> UnixShellFamily {
+    let basename = PathBuf::from(shell_path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match basename.as_str() {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" => UnixShellFamily::Posix,
+        "fish" => UnixShellFamily::Fish,
+        _ => UnixShellFamily::Other,
+    }
+}
+
+#[cfg(desktop)]
+fn default_unix_shell() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "/bin/zsh"
+    } else {
+        "/bin/sh"
+    }
+}
+
+#[cfg(desktop)]
 fn shell_environment_command_for(environment: Vec<(String, String)>, is_windows: bool) -> Command {
+    shell_environment_command_for_mode(environment, is_windows, true)
+}
+
+#[cfg(desktop)]
+fn shell_environment_command_for_mode(
+    environment: Vec<(String, String)>,
+    is_windows: bool,
+    interactive: bool,
+) -> Command {
     let allowed = [
         "HOME",
         "USER",
@@ -405,27 +527,265 @@ fn shell_environment_command_for(environment: Vec<(String, String)>, is_windows:
             .find(|(key, value)| key == "SHELL" && valid_shell_path(value))
             .map(|(_, value)| value.clone())
             .unwrap_or_else(|| "/bin/sh".to_string());
-        command = Command::new(shell);
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            let name = PathBuf::from(command.get_program())
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            command.arg0(format!("-{name}"));
-        }
+        let family = classify_unix_shell(&shell);
+        command = Command::new(&shell);
         command
             .env_clear()
             .envs(baseline)
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
-        command.args([
-            "-ic",
-            "printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0",
-        ]);
+        if family == UnixShellFamily::Fish {
+            let script = "/usr/bin/printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0";
+            if interactive {
+                command.args(["-l", "-i", "-c", script]);
+            } else {
+                command.args(["-l", "-c", script]);
+            }
+        } else {
+            #[cfg(unix)]
+            if interactive {
+                use std::os::unix::process::CommandExt;
+                let name = PathBuf::from(command.get_program())
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                command.arg0(format!("-{name}"));
+            }
+            command.args([
+                if interactive { "-ic" } else { "-lc" },
+                "printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0",
+            ]);
+        }
     }
     command
+}
+
+#[cfg(desktop)]
+fn read_bounded_paths_file(path: &std::path::Path) -> Vec<String> {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Vec::new();
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > MAX_ETC_PATHS_FILE_BYTES {
+        return Vec::new();
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut raw = Vec::new();
+    if file.take(MAX_ETC_PATHS_FILE_BYTES + 1).read_to_end(&mut raw).is_err()
+        || raw.len() as u64 > MAX_ETC_PATHS_FILE_BYTES
+    {
+        return Vec::new();
+    }
+    let Ok(text) = String::from_utf8(raw) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| {
+            !line.contains(['\0', '\r', '\n']) && std::path::Path::new(line).is_absolute()
+        })
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[cfg(desktop)]
+fn synthesize_unix_fallback_environment_with_paths(
+    base_env: &[(String, String)],
+    etc_paths_file: Option<&std::path::Path>,
+    etc_paths_dir: Option<&std::path::Path>,
+) -> Option<Vec<(String, String)>> {
+    let home = base_env
+        .iter()
+        .find(|(key, value)| key == "HOME" && !value.trim().is_empty())
+        .map(|(_, value)| value.trim().to_string())?;
+    let mut entries: Vec<PathBuf> = Vec::new();
+    let mut push_path = |candidate: PathBuf| {
+        if entries.len() >= MAX_FALLBACK_PATH_ENTRIES {
+            return;
+        }
+        let Some(raw) = candidate.to_str() else {
+            return;
+        };
+        if raw.is_empty()
+            || raw.contains(['\0', '\r', '\n', ':'])
+            || !candidate.is_absolute()
+            || entries.iter().any(|existing| existing == &candidate)
+        {
+            return;
+        }
+        entries.push(candidate);
+    };
+
+    if let Some(existing_path) = base_env
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| value.as_str())
+    {
+        for dir in std::env::split_paths(existing_path) {
+            push_path(dir);
+        }
+    }
+
+    if let Some(paths_file) = etc_paths_file {
+        for line in read_bounded_paths_file(paths_file) {
+            push_path(PathBuf::from(line));
+        }
+    }
+
+    if let Some(paths_dir) = etc_paths_dir {
+        if let Ok(dir_meta) = std::fs::symlink_metadata(paths_dir) {
+            if !dir_meta.file_type().is_symlink() && dir_meta.file_type().is_dir() {
+                if let Ok(read_dir) = std::fs::read_dir(paths_dir) {
+                    let mut files: Vec<PathBuf> = read_dir
+                        .filter_map(|entry| entry.ok().map(|e| e.path()))
+                        .collect();
+                    files.sort();
+                    for file_path in files.into_iter().take(MAX_ETC_PATHS_D_FILES) {
+                        for line in read_bounded_paths_file(&file_path) {
+                            push_path(PathBuf::from(line));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for standard in [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ] {
+        push_path(PathBuf::from(standard));
+    }
+
+    if valid_shell_path(&home) {
+        let home_path = PathBuf::from(&home);
+        for rel in [
+            ".local/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".fnm/current/bin",
+            ".local/share/mise/shims",
+            ".asdf/shims",
+        ] {
+            push_path(home_path.join(rel));
+        }
+    }
+
+    let joined = std::env::join_paths(&entries).ok()?;
+    let joined_str = joined.to_str()?;
+    let valid_path = parse_shell_path(joined_str)?;
+    let mut env: Vec<(String, String)> = base_env
+        .iter()
+        .filter(|(key, _)| key != "PATH")
+        .cloned()
+        .collect();
+    env.push(("PATH".to_string(), valid_path));
+    Some(env)
+}
+
+#[cfg(desktop)]
+async fn run_shell_probe_command(
+    command: Command,
+    timeout: Duration,
+    is_windows: bool,
+) -> Result<Vec<(String, String)>, &'static str> {
+    let output = run_process(command, timeout, SHELL_ENV_TIMEOUT_SENTINEL.to_string())
+        .await
+        .map_err(|err| {
+            if err == SHELL_ENV_TIMEOUT_SENTINEL {
+                "shell_env_timeout"
+            } else {
+                "shell_env_spawn_failed"
+            }
+        })?;
+    if !output.success {
+        return Err("shell_env_exit_nonzero");
+    }
+    parse_shell_environment(&output.stdout, is_windows).map_err(|_| "shell_env_parse_failed")
+}
+
+#[cfg(desktop)]
+async fn resolve_unix_environment_detailed_with(
+    base_env: Vec<(String, String)>,
+    user_shell: String,
+    system_fallback_shell: &str,
+    stage1_timeout: Duration,
+    stage2_timeout: Duration,
+    etc_paths_file: Option<PathBuf>,
+    etc_paths_dir: Option<PathBuf>,
+) -> ShellEnvResolution {
+    let with_shell = |env: &[(String, String)], shell: &str| {
+        let mut next: Vec<(String, String)> = env
+            .iter()
+            .filter(|(key, _)| key != "SHELL")
+            .cloned()
+            .collect();
+        next.push(("SHELL".to_string(), shell.to_string()));
+        next
+    };
+
+    let family = classify_unix_shell(&user_shell);
+    let stage1_reason: &'static str = if family == UnixShellFamily::Other {
+        "shell_env_non_posix_shell"
+    } else {
+        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), false, true);
+        match run_shell_probe_command(cmd, stage1_timeout, false).await {
+            Ok(env) => return ShellEnvResolution::Full(env),
+            Err(reason) => reason,
+        }
+    };
+
+    if matches!(family, UnixShellFamily::Posix | UnixShellFamily::Fish) {
+        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), false, false);
+        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout, false).await {
+            return ShellEnvResolution::Degraded {
+                env,
+                reason: stage1_reason.to_string(),
+            };
+        }
+    }
+
+    if user_shell != system_fallback_shell {
+        let cmd = shell_environment_command_for_mode(
+            with_shell(&base_env, system_fallback_shell),
+            false,
+            false,
+        );
+        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout, false).await {
+            return ShellEnvResolution::Degraded {
+                env,
+                reason: stage1_reason.to_string(),
+            };
+        }
+    }
+
+    let synthesized = tauri::async_runtime::spawn_blocking(move || {
+        synthesize_unix_fallback_environment_with_paths(
+            &base_env,
+            etc_paths_file.as_deref(),
+            etc_paths_dir.as_deref(),
+        )
+    })
+    .await
+    .ok()
+    .flatten();
+
+    match synthesized {
+        Some(env) => ShellEnvResolution::Degraded {
+            env,
+            reason: stage1_reason.to_string(),
+        },
+        None => ShellEnvResolution::Unavailable {
+            reason: stage1_reason.to_string(),
+        },
+    }
 }
 
 #[cfg(desktop)]
@@ -467,32 +827,54 @@ async fn configured_login_shell(environment: &[(String, String)]) -> Result<Stri
 }
 
 #[cfg(desktop)]
-pub(crate) async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
-    let failure =
-        "Couldn't read your shell environment. Check your setup and try again.".to_string();
-    let mut environment: Vec<_> = std::env::vars().collect();
-    if !cfg!(windows)
-        && !environment
-            .iter()
-            .any(|(key, value)| key == "SHELL" && valid_shell_path(value))
-    {
-        let shell = configured_login_shell(&environment)
-            .await
-            .map_err(|_| failure.clone())?;
-        environment.retain(|(key, _)| key != "SHELL");
-        environment.push(("SHELL".to_string(), shell));
+pub(crate) async fn resolve_environment_detailed() -> ShellEnvResolution {
+    let environment: Vec<_> = std::env::vars().collect();
+    if cfg!(windows) {
+        let cmd = shell_environment_command_for(environment, true);
+        return match run_shell_probe_command(cmd, PATH_DISCOVERY_TIMEOUT, true).await {
+            Ok(env) => ShellEnvResolution::Full(env),
+            Err(reason) => ShellEnvResolution::Unavailable {
+                reason: reason.to_string(),
+            },
+        };
     }
-    let output = run_process(
-        shell_environment_command_for(environment, cfg!(windows)),
+
+    let shell = match environment
+        .iter()
+        .find(|(key, value)| key == "SHELL" && valid_shell_path(value))
+        .map(|(_, value)| value.clone())
+    {
+        Some(shell) => shell,
+        None => configured_login_shell(&environment)
+            .await
+            .unwrap_or_else(|_| default_unix_shell().to_string()),
+    };
+    let (etc_paths_file, etc_paths_dir) = if cfg!(target_os = "macos") {
+        (
+            Some(PathBuf::from("/etc/paths")),
+            Some(PathBuf::from("/etc/paths.d")),
+        )
+    } else {
+        (None, None)
+    };
+    resolve_unix_environment_detailed_with(
+        environment,
+        shell,
+        default_unix_shell(),
         PATH_DISCOVERY_TIMEOUT,
-        failure.clone(),
+        STAGE2_PATH_DISCOVERY_TIMEOUT,
+        etc_paths_file,
+        etc_paths_dir,
     )
     .await
-    .map_err(|_| failure.clone())?;
-    if !output.success {
-        return Err(failure);
+}
+
+#[cfg(desktop)]
+pub(crate) async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
+    match resolve_environment_detailed().await {
+        ShellEnvResolution::Full(env) | ShellEnvResolution::Degraded { env, .. } => Ok(env),
+        ShellEnvResolution::Unavailable { reason } => Err(reason),
     }
-    parse_shell_environment(&output.stdout, cfg!(windows))
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
@@ -730,30 +1112,44 @@ pub(crate) fn spawn_detached_managed_process_detailed(
     let deadline = Instant::now() + timeout;
 
     let mut status = None;
+    let mut exit_drain_deadline: Option<Instant> = None;
     loop {
         if status.is_none() {
             status = child.try_wait().map_err(|error| post_err(error.to_string()))?;
+            if status.is_some() {
+                exit_drain_deadline = Some(Instant::now() + PIPE_DRAIN_AFTER_EXIT_TIMEOUT);
+            }
         }
-        if status.is_some() && stdout.is_finished() && stderr.is_finished() {
+        if status.is_some() && stdout.handle.is_finished() && stderr.handle.is_finished() {
             break;
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if now >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            join_pipe_bounded(stdout, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            join_pipe_bounded(stderr, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
             return Err(post_err(timeout_message));
+        }
+        if let Some(drain_deadline) = exit_drain_deadline {
+            if now >= drain_deadline {
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let stdout = stdout.join().map_err(|_| post_err("stdout reader failed".into()))?;
-    let stderr = stderr.join().map_err(|_| post_err("stderr reader failed".into()))?;
+    let stdout_buf = stdout.buf;
+    let stderr_buf = stderr.buf;
+    join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    let stdout_bytes = snapshot_pipe_bytes(&stdout_buf);
+    let stderr_bytes = snapshot_pipe_bytes(&stderr_buf);
     Ok(DaemonOutput {
         success: status.is_some_and(|s| s.success()),
         exit_code: status.and_then(|s| s.code()),
-        stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
-        stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+        stdout: String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
     })
 }
 
@@ -1979,5 +2375,198 @@ mod tests {
         assert!(failed.get("bootTiming").is_none());
         assert_eq!(failed["failureStage"], "runtime_launch");
         assert_eq!(failed["credentialDelivered"], true);
+    }
+
+    #[test]
+    fn unix_shell_family_classification_and_fish_command_construction() {
+        for posix in ["/bin/sh", "/bin/bash", "/bin/zsh", "/usr/bin/dash", "/bin/ksh", "/usr/local/bin/mksh", "/bin/ash"] {
+            assert_eq!(classify_unix_shell(posix), UnixShellFamily::Posix, "{posix}");
+        }
+        assert_eq!(classify_unix_shell("/opt/homebrew/bin/fish"), UnixShellFamily::Fish);
+        for other in ["/opt/homebrew/bin/nu", "/usr/local/bin/elvish", "/bin/csh", "/bin/tcsh", "/usr/local/bin/pwsh"] {
+            assert_eq!(classify_unix_shell(other), UnixShellFamily::Other, "{other}");
+        }
+
+        let fish_i = shell_environment_command_for_mode(
+            vec![("SHELL".into(), "/opt/homebrew/bin/fish".into())],
+            false,
+            true,
+        );
+        let fish_i_args: Vec<_> = fish_i.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(fish_i_args[..3], ["-l", "-i", "-c"]);
+        assert!(fish_i_args[3].starts_with("/usr/bin/printf '__ALOOK_ENV_V1__\\000'"));
+
+        let fish_ni = shell_environment_command_for_mode(
+            vec![("SHELL".into(), "/opt/homebrew/bin/fish".into())],
+            false,
+            false,
+        );
+        let fish_ni_args: Vec<_> = fish_ni.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(fish_ni_args[..2], ["-l", "-c"]);
+        assert!(fish_ni_args[2].starts_with("/usr/bin/printf '__ALOOK_ENV_V1__\\000'"));
+
+        let zsh_ni = shell_environment_command_for_mode(
+            vec![("SHELL".into(), "/bin/zsh".into())],
+            false,
+            false,
+        );
+        let zsh_ni_args: Vec<_> = zsh_ni.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(zsh_ni_args[0], "-lc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exited_shell_with_leaked_grandchild_returns_captured_stdout_within_drain_grace() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "(sleep 5) & printf 'captured-before-leak\\n'; exit 0"]);
+        let started = Instant::now();
+        let output = run_process_with_timeout(
+            command,
+            Duration::from_secs(4),
+            "process timed out".to_string(),
+        )
+        .expect("exited child with leaked background grandchild should return captured output");
+        assert!(output.success);
+        assert_eq!(output.exit_code, Some(0));
+        assert_eq!(output.stdout, "captured-before-leak");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "expected prompt post-exit drain, elapsed={:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staged_unix_shell_env_fallback_recovers_across_stage2_and_bounded_stage3() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let root = std::env::temp_dir().join(format!(
+            "alook-staged-shell-env-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let write_exec = |name: &str, body: &str| {
+            let p = root.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+
+        // 1. POSIX shell whose interactive (-ic) mode fails non-zero, but non-interactive (-lc) succeeds.
+        let broken_ic_sh = write_exec(
+            "bash",
+            "#!/bin/sh\nif [ \"$1\" = \"-ic\" ]; then exit 2; fi\nprintf '__ALOOK_ENV_V1__\\000PATH=/usr/local/bin:/usr/bin:/bin\\000HOME=/tmp\\000'\n",
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let res_exit = rt.block_on(resolve_unix_environment_detailed_with(
+            vec![("HOME".into(), root.to_string_lossy().into_owned())],
+            broken_ic_sh.to_string_lossy().into_owned(),
+            "/nonexistent/system/sh",
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            None,
+            None,
+        ));
+        match res_exit {
+            ShellEnvResolution::Degraded { env, reason } => {
+                assert_eq!(reason, "shell_env_exit_nonzero");
+                assert!(env.iter().any(|(k, v)| k == "PATH" && v.contains("/usr/local/bin")));
+            }
+            other => panic!("expected Degraded(shell_env_exit_nonzero), got {other:?}"),
+        }
+
+        // 2. POSIX shell whose interactive (-ic) mode times out, rescued by Stage 2 (-lc).
+        let slow_ic_zsh = write_exec(
+            "zsh",
+            "#!/bin/sh\nif [ \"$1\" = \"-ic\" ]; then sleep 2; fi\nprintf '__ALOOK_ENV_V1__\\000PATH=/opt/homebrew/bin:/usr/bin:/bin\\000HOME=/tmp\\000'\n",
+        );
+        let res_timeout = rt.block_on(resolve_unix_environment_detailed_with(
+            vec![("HOME".into(), root.to_string_lossy().into_owned())],
+            slow_ic_zsh.to_string_lossy().into_owned(),
+            "/nonexistent/system/sh",
+            Duration::from_millis(120),
+            Duration::from_secs(2),
+            None,
+            None,
+        ));
+        match res_timeout {
+            ShellEnvResolution::Degraded { env, reason } => {
+                assert_eq!(reason, "shell_env_timeout");
+                assert!(env.iter().any(|(k, v)| k == "PATH" && v.contains("/opt/homebrew/bin")));
+            }
+            other => panic!("expected Degraded(shell_env_timeout), got {other:?}"),
+        }
+
+        // 3. Non-POSIX shell (nu) skips Stage 1 with shell_env_non_posix_shell and rescues via system fallback shell.
+        let system_sh = write_exec(
+            "sh",
+            "#!/bin/sh\nprintf '__ALOOK_ENV_V1__\\000PATH=/usr/bin:/bin\\000HOME=/tmp\\000'\n",
+        );
+        let res_non_posix = rt.block_on(resolve_unix_environment_detailed_with(
+            vec![("HOME".into(), root.to_string_lossy().into_owned())],
+            "/opt/homebrew/bin/nu".to_string(),
+            &system_sh.to_string_lossy(),
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            None,
+            None,
+        ));
+        match res_non_posix {
+            ShellEnvResolution::Degraded { env, reason } => {
+                assert_eq!(reason, "shell_env_non_posix_shell");
+                assert!(env.iter().any(|(k, v)| k == "PATH" && v.contains("/usr/bin")));
+            }
+            other => panic!("expected Degraded(shell_env_non_posix_shell), got {other:?}"),
+        }
+
+        // 4. Both Stage 1 & Stage 2 fail -> Stage 3 reads regular /etc/paths + /etc/paths.d/* (rejecting symlinks & >16 KiB files).
+        let etc_paths = root.join("etc_paths");
+        std::fs::write(&etc_paths, "# comment\n/custom/etc/bin\nrelative/ignored\n").unwrap();
+        let etc_paths_d = root.join("etc_paths.d");
+        std::fs::create_dir_all(&etc_paths_d).unwrap();
+        std::fs::write(etc_paths_d.join("10-good"), "/custom/d/bin\n").unwrap();
+        let outside = root.join("outside_paths");
+        std::fs::write(&outside, "/evil/symlink/bin\n").unwrap();
+        symlink(&outside, etc_paths_d.join("20-symlink")).unwrap();
+        std::fs::write(
+            etc_paths_d.join("30-oversized"),
+            format!("/oversized/bin\n{}", "a".repeat((MAX_ETC_PATHS_FILE_BYTES as usize) + 64)),
+        )
+        .unwrap();
+
+        let res_stage3 = rt.block_on(resolve_unix_environment_detailed_with(
+            vec![("HOME".into(), root.to_string_lossy().into_owned())],
+            "/nonexistent/zsh".to_string(),
+            "/nonexistent/sh",
+            Duration::from_millis(200),
+            Duration::from_millis(200),
+            Some(etc_paths.clone()),
+            Some(etc_paths_d.clone()),
+        ));
+        match res_stage3 {
+            ShellEnvResolution::Degraded { env, reason } => {
+                assert_eq!(reason, "shell_env_spawn_failed");
+                let path_val = env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()).unwrap();
+                assert!(path_val.contains("/custom/etc/bin"), "got: {path_val}");
+                assert!(path_val.contains("/custom/d/bin"), "got: {path_val}");
+                assert!(path_val.contains("/opt/homebrew/bin"), "got: {path_val}");
+                assert!(path_val.contains(&root.join(".local/bin").to_string_lossy().into_owned()));
+                assert!(!path_val.contains("relative/ignored"));
+                assert!(!path_val.contains("/evil/symlink/bin"));
+                assert!(!path_val.contains("/oversized/bin"));
+            }
+            other => panic!("expected Degraded Stage 3 fallback, got {other:?}"),
+        }
+
+        // 5. Missing HOME causes Stage 3 synthesis to fail cleanly with Unavailable.
+        assert!(synthesize_unix_fallback_environment_with_paths(&[], Some(&etc_paths), Some(&etc_paths_d)).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

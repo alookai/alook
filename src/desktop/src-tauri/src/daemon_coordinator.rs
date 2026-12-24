@@ -1,7 +1,8 @@
 use crate::current_listener::CurrentListener;
 use crate::daemon_commands::{
-    daemon_failure_message, resolve_environment, spawn_detached_managed_process,
-    spawn_detached_managed_process_detailed, DaemonRuntimeCapability,
+    daemon_failure_message, resolve_environment, resolve_environment_detailed,
+    spawn_detached_managed_process, spawn_detached_managed_process_detailed,
+    DaemonRuntimeCapability, ShellEnvResolution,
 };
 use crate::daemon_local_machines::{
     discover_local_daemons_in, is_process_alive, LocalDaemonDiscoveryOutcome,
@@ -374,6 +375,8 @@ pub(crate) enum NativeBootFailureStage {
     DaemonStart,
     CurrentPointer,
     CacheResolve,
+    ShellEnv,
+    ExternalProbe,
     CliShim,
     StartupReceipt,
 }
@@ -389,6 +392,8 @@ impl NativeBootFailureStage {
             Self::DaemonStart => "daemon_start_failed",
             Self::CurrentPointer => "current_pointer",
             Self::CacheResolve => "cache_resolve",
+            Self::ShellEnv => "shell_env",
+            Self::ExternalProbe => "external_probe",
             Self::CliShim => "cli_shim",
             Self::StartupReceipt => "startup_receipt",
         }
@@ -500,9 +505,13 @@ fn select_failed_download_host_url(
 pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
     let lower = raw_error.to_ascii_lowercase();
     for reason in [
-        "corrupt_current_json", "symlink_rejected", "io_error", "below_security_floor",
-        "missing_node", "missing_slot", "shim_install_failed", "receipt_invalid_json",
-        "receipt_unreadable", "receipt_missing", "receipt_phase_pending",
+        "corrupt_current_json", "symlink_rejected", "non_regular_file", "io_error",
+        "below_security_floor", "missing_node", "missing_slot", "shim_install_failed",
+        "receipt_invalid_json", "receipt_unreadable", "receipt_missing", "receipt_phase_pending",
+        "shell_env_timeout", "shell_env_spawn_failed", "shell_env_exit_nonzero",
+        "shell_env_parse_failed", "shell_env_non_posix_shell", "shell_lookup_failed",
+        "shell_path_missing", "external_cli_probe_failed", "managed_root_unavailable",
+        "runtime_probe_join_error",
     ] {
         if lower.contains(reason) { return reason; }
     }
@@ -703,24 +712,46 @@ async fn blocking_opt<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 
     tauri::async_runtime::spawn_blocking(f).await.ok().flatten()
 }
 
-async fn resolve_runtime_for_prewarm(managed_root: Option<PathBuf>) -> DaemonRuntimeResolution {
+async fn resolve_runtime_for_prewarm(
+    managed_root: Option<PathBuf>,
+) -> (DaemonRuntimeResolution, Option<String>) {
     let data_dir = resolve_daemon_data_dir();
-    let env_res = resolve_environment().await;
+    let env_probe = resolve_environment_detailed().await;
+    let degraded_reason = match &env_probe {
+        ShellEnvResolution::Degraded { reason, .. } => Some(reason.clone()),
+        _ => None,
+    };
     let active_owner = active_account_user_id();
-    tauri::async_runtime::spawn_blocking(move || {
-        resolve_daemon_runtime_in_with_context(
+    let resolution = tauri::async_runtime::spawn_blocking(move || {
+        resolve_daemon_runtime_in_with_env_probe(
             managed_root.as_deref(),
-            env_res.as_deref().map_err(String::as_str),
+            &env_probe,
             protected_external_or_legacy_flags(data_dir.as_deref(), active_owner.as_deref()),
         )
     })
     .await
-    .unwrap_or_else(|e| DaemonRuntimeResolution::Unavailable { reason: format!("runtime probe join error: {e}") })
+    .unwrap_or_else(|e| DaemonRuntimeResolution::Unavailable {
+        reason: format!("runtime_probe_join_error: {e}"),
+    });
+    (resolution, degraded_reason)
 }
 
 fn startup_prewarm_unavailable_stage(reason: &str) -> NativeBootFailureStage {
-    if reason.starts_with("corrupt_current_json:") || reason.contains("symlink_rejected") {
+    let lower = reason.to_ascii_lowercase();
+    if lower.starts_with("corrupt_current_json:")
+        || lower.contains("symlink_rejected")
+        || lower.contains("non_regular_file")
+    {
         NativeBootFailureStage::CurrentPointer
+    } else if lower.contains("shell_env_")
+        || lower.contains("shell_lookup_failed")
+        || lower.contains("shell_path_missing")
+        || lower.contains("shell path is unavailable")
+        || lower.contains("could not resolve shell path")
+    {
+        NativeBootFailureStage::ShellEnv
+    } else if lower.contains("external_cli_probe_failed") {
+        NativeBootFailureStage::ExternalProbe
     } else {
         NativeBootFailureStage::CacheResolve
     }
@@ -748,8 +779,29 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
 
     tauri::async_runtime::spawn(async move {
         let Some(state) = app.try_state::<DaemonCoordinatorState>() else { return };
+        let started = Instant::now();
         let managed_root = resolve_default_managed_root();
-        match resolve_runtime_for_prewarm(managed_root.clone()).await {
+        let (resolution, degraded_reason) = resolve_runtime_for_prewarm(managed_root.clone()).await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if let Some(reason) = degraded_reason.as_deref() {
+            if matches!(
+                resolution,
+                DaemonRuntimeResolution::VerifiedExternal(_)
+                    | DaemonRuntimeResolution::VerifiedManaged(_)
+                    | DaemonRuntimeResolution::NeedsInstall
+            ) {
+                crate::native_telemetry::report_analytics_event(
+                    "operation",
+                    "native.runtime_boot",
+                    "shell_env_fallback",
+                    "prewarm",
+                    "ok",
+                    Some(classify_boot_error_reason(reason)),
+                    Some(elapsed_ms),
+                );
+            }
+        }
+        match resolution {
             DaemonRuntimeResolution::VerifiedExternal(_)
             | DaemonRuntimeResolution::RunningProtectedExternal => {
                 state.publish_boot(DesktopRuntimeBootSnapshot::ready())
@@ -762,8 +814,13 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
                 if let Some(root) = managed_root { let _ = ensure_managed_runtime_ready(&root, Some(&state)).await; }
             }
             DaemonRuntimeResolution::Unavailable { reason } => {
-                BootTelemetryContext::new("startup_prewarm", "foreground", startup_prewarm_unavailable_stage(&reason), 0)
-                    .report(Some(&state), &reason);
+                BootTelemetryContext::new(
+                    "startup_prewarm",
+                    "foreground",
+                    startup_prewarm_unavailable_stage(&reason),
+                    elapsed_ms,
+                )
+                .report(Some(&state), &reason);
                 state.publish_boot(DesktopRuntimeBootSnapshot::error("Couldn't finish setup. Check your connection and try again."));
             }
         }
@@ -1948,38 +2005,88 @@ fn protected_external_or_legacy_flags(
     })
 }
 
-pub(crate) fn resolve_daemon_runtime_in_with_context(
-    managed_root: Option<&Path>, env: Result<&[(String, String)], &str>, (has_any_protected, has_running_protected): (bool, bool),
+pub(crate) fn resolve_daemon_runtime_in_with_env_probe(
+    managed_root: Option<&Path>,
+    env_probe: &ShellEnvResolution,
+    (has_any_protected, has_running_protected): (bool, bool),
 ) -> DaemonRuntimeResolution {
-    let external_outcome = match env {
-        Ok(entries) => resolve_external_daemon_outcome_in(managed_root, entries),
-        Err(err) => ExternalDaemonProbeOutcome::Unavailable { reason: format!("Could not resolve shell PATH for external CLI: {err}") },
+    let (external_outcome, degraded_reason) = match env_probe {
+        ShellEnvResolution::Full(entries) => {
+            (resolve_external_daemon_outcome_in(managed_root, entries), None)
+        }
+        ShellEnvResolution::Degraded { env, reason } => (
+            resolve_external_daemon_outcome_in(managed_root, env),
+            Some(reason.as_str()),
+        ),
+        ShellEnvResolution::Unavailable { reason } => (
+            ExternalDaemonProbeOutcome::Unavailable {
+                reason: format!("Could not resolve shell PATH for external CLI: {reason}"),
+            },
+            None,
+        ),
     };
     if let ExternalDaemonProbeOutcome::Verified(ext) = external_outcome {
         return DaemonRuntimeResolution::VerifiedExternal(ext);
     }
-    if has_any_protected {
-        if let ExternalDaemonProbeOutcome::Unavailable { reason } = external_outcome {
-            return DaemonRuntimeResolution::Unavailable { reason };
+    if let ExternalDaemonProbeOutcome::Unavailable { ref reason } = external_outcome {
+        if degraded_reason.is_some() || has_any_protected {
+            return DaemonRuntimeResolution::Unavailable {
+                reason: reason.clone(),
+            };
         }
     }
+    if degraded_reason.is_some() && has_any_protected {
+        return DaemonRuntimeResolution::Unavailable {
+            reason: format!(
+                "Could not resolve shell PATH for external CLI: {}",
+                degraded_reason.unwrap_or("shell_env_unknown")
+            ),
+        };
+    }
     let Some(root) = managed_root else {
-        return DaemonRuntimeResolution::Unavailable { reason: "Alook managed runtime folder is unavailable.".into() };
+        return DaemonRuntimeResolution::Unavailable {
+            reason: "managed_root_unavailable: Alook managed runtime folder is unavailable.".into(),
+        };
     };
     match read_managed_current_pointer_classified(root) {
         Ok(ManagedCurrentPointerRead::Valid(_)) => {
-            if let Some(managed) = resolve_existing_managed_launch(root) { return DaemonRuntimeResolution::VerifiedManaged(managed); }
+            if let Some(managed) = resolve_existing_managed_launch(root) {
+                return DaemonRuntimeResolution::VerifiedManaged(managed);
+            }
         }
         Ok(ManagedCurrentPointerRead::Missing) => {}
-        Ok(ManagedCurrentPointerRead::Corrupt(r)) => return DaemonRuntimeResolution::Unavailable { reason: format!("corrupt_current_json: {r}") },
+        Ok(ManagedCurrentPointerRead::Corrupt(r)) => {
+            return DaemonRuntimeResolution::Unavailable {
+                reason: format!("corrupt_current_json: {r}"),
+            };
+        }
         Err(reason) => return DaemonRuntimeResolution::Unavailable { reason },
     }
     match external_outcome {
-        ExternalDaemonProbeOutcome::Unavailable { reason } => DaemonRuntimeResolution::Unavailable { reason },
-        ExternalDaemonProbeOutcome::Absent if has_running_protected => DaemonRuntimeResolution::RunningProtectedExternal,
+        ExternalDaemonProbeOutcome::Unavailable { reason } => {
+            DaemonRuntimeResolution::Unavailable { reason }
+        }
+        ExternalDaemonProbeOutcome::Absent if has_running_protected => {
+            DaemonRuntimeResolution::RunningProtectedExternal
+        }
         ExternalDaemonProbeOutcome::Absent => DaemonRuntimeResolution::NeedsInstall,
         ExternalDaemonProbeOutcome::Verified(ext) => DaemonRuntimeResolution::VerifiedExternal(ext),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_daemon_runtime_in_with_context(
+    managed_root: Option<&Path>,
+    env: Result<&[(String, String)], &str>,
+    protected: (bool, bool),
+) -> DaemonRuntimeResolution {
+    let probe = match env {
+        Ok(entries) => ShellEnvResolution::Full(entries.to_vec()),
+        Err(reason) => ShellEnvResolution::Unavailable {
+            reason: reason.to_string(),
+        },
+    };
+    resolve_daemon_runtime_in_with_env_probe(managed_root, &probe, protected)
 }
 
 #[cfg(test)]
@@ -1990,11 +2097,20 @@ pub(crate) fn resolve_daemon_runtime_in(
 }
 
 pub(crate) async fn resolve_daemon_runtime_capability() -> DaemonRuntimeCapability {
-    let (managed_root, env_res) = (resolve_default_managed_root(), resolve_environment().await);
+    let (managed_root, env_probe) = (
+        resolve_default_managed_root(),
+        resolve_environment_detailed().await,
+    );
     tauri::async_runtime::spawn_blocking(move || {
-        resolve_daemon_runtime_in_with_context(managed_root.as_deref(), env_res.as_deref().map_err(String::as_str), (false, false)).to_capability()
-    }).await
-        .unwrap_or(DaemonRuntimeCapability { available: false, reason: Some("Could not check Alook local runtime.".into()), node_version: None })
+        resolve_daemon_runtime_in_with_env_probe(managed_root.as_deref(), &env_probe, (false, false))
+            .to_capability()
+    })
+    .await
+    .unwrap_or(DaemonRuntimeCapability {
+        available: false,
+        reason: Some("Could not check Alook local runtime.".into()),
+        node_version: None,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2439,13 +2555,20 @@ pub(crate) async fn run_daemon_command_external_first(
     let is_existing_non_managed = matches!(target_mode, DaemonLaunchTargetMode::ExistingMachine { ref install_source } if install_source.as_deref() != Some("managed"));
     if !is_explicit_managed {
         let managed_root = resolve_default_managed_root();
-        let raw_env = match resolve_environment().await {
-            Ok(env) => env,
-            Err(err) => return Err(DaemonLaunchFailure::new(DaemonLaunchFailureStage::PreLaunchExternal, false, format!("Could not resolve shell PATH for external CLI: {err}"))),
+        let (raw_env, degraded_reason) = match resolve_environment_detailed().await {
+            ShellEnvResolution::Full(env) => (env, None),
+            ShellEnvResolution::Degraded { env, reason } => (env, Some(reason)),
+            ShellEnvResolution::Unavailable { reason } => {
+                return Err(DaemonLaunchFailure::new(
+                    DaemonLaunchFailureStage::PreLaunchExternal,
+                    false,
+                    format!("Could not resolve shell PATH for external CLI: {reason}"),
+                ));
+            }
         };
         let (root_c, env_c) = (managed_root.clone(), raw_env.clone());
         match tauri::async_runtime::spawn_blocking(move || resolve_external_daemon_outcome_in(root_c.as_deref(), &env_c)).await
-            .unwrap_or_else(|e| ExternalDaemonProbeOutcome::Unavailable { reason: e.to_string() })
+            .unwrap_or_else(|e| ExternalDaemonProbeOutcome::Unavailable { reason: format!("runtime_probe_join_error: {e}") })
         {
             ExternalDaemonProbeOutcome::Verified(ext) => {
                 match run_external_daemon_command_once(&ext, &raw_env, extra_args, stdin_payload.clone(), data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await {
@@ -2457,7 +2580,29 @@ pub(crate) async fn run_daemon_command_external_first(
             ExternalDaemonProbeOutcome::Unavailable { reason } => {
                 return Err(DaemonLaunchFailure::new(DaemonLaunchFailureStage::PreLaunchExternal, false, reason));
             }
-            ExternalDaemonProbeOutcome::Absent => {}
+            ExternalDaemonProbeOutcome::Absent => {
+                if let Some(reason) = degraded_reason {
+                    let data_dir_c = data_dir.to_path_buf();
+                    let expected_owner_c = expected_owner.map(ToString::to_string);
+                    let has_protected = is_existing_non_managed
+                        || tauri::async_runtime::spawn_blocking(move || {
+                            protected_external_or_legacy_flags(
+                                Some(&data_dir_c),
+                                expected_owner_c.as_deref(),
+                            )
+                            .0
+                        })
+                        .await
+                        .unwrap_or(true);
+                    if has_protected {
+                        return Err(DaemonLaunchFailure::new(
+                            DaemonLaunchFailureStage::PreLaunchExternal,
+                            false,
+                            format!("Could not resolve shell PATH for external CLI: {reason}"),
+                        ));
+                    }
+                }
+            }
         }
     }
     run_managed_daemon_command(extra_args, stdin_payload, data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await
@@ -2592,8 +2737,10 @@ pub async fn desktop_runtime_boot_retry(
     if matches!(current.phase, DesktopRuntimeBootPhase::Downloading | DesktopRuntimeBootPhase::Verifying) {
         return Ok(current);
     }
+    let started = Instant::now();
     let managed_root = resolve_default_managed_root();
-    match resolve_runtime_for_prewarm(managed_root.clone()).await {
+    let (resolution, _degraded_reason) = resolve_runtime_for_prewarm(managed_root.clone()).await;
+    match resolution {
         DaemonRuntimeResolution::VerifiedExternal(_)
         | DaemonRuntimeResolution::VerifiedManaged(_)
         | DaemonRuntimeResolution::RunningProtectedExternal => {
@@ -2601,7 +2748,15 @@ pub async fn desktop_runtime_boot_retry(
             coordinator.publish_boot(ready.clone());
             return Ok(ready);
         }
-        DaemonRuntimeResolution::Unavailable { .. } => {
+        DaemonRuntimeResolution::Unavailable { reason } => {
+            let _attempt = coordinator.begin_next_boot_attempt();
+            BootTelemetryContext::new(
+                "boot_retry",
+                "foreground",
+                startup_prewarm_unavailable_stage(&reason),
+                started.elapsed().as_millis() as u64,
+            )
+            .report(Some(&coordinator), &reason);
             let failed = DesktopRuntimeBootSnapshot::error("Couldn't finish setup. Check your connection and try again.");
             coordinator.publish_boot(failed.clone());
             return Ok(failed);
@@ -4111,7 +4266,7 @@ mod tests {
         );
         assert_eq!(
             startup_prewarm_unavailable_stage("Shell PATH is unavailable for external Alook CLI lookup."),
-            NativeBootFailureStage::CacheResolve
+            NativeBootFailureStage::ShellEnv
         );
         assert_ne!(
             startup_prewarm_unavailable_stage("managed_root_unavailable"),
@@ -4224,5 +4379,120 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn degraded_shell_env_matrix_allows_fresh_managed_install_while_protecting_external_machines() {
+        let managed_empty = make_temp_dir("degraded-managed-empty");
+        let managed_corrupt = make_temp_dir("degraded-managed-corrupt");
+        fs::write(managed_corrupt.join("current.json"), "{not-valid-json").unwrap();
+        let empty_path_dir = make_temp_dir("degraded-empty-path");
+        let fallback_env = vec![
+            ("HOME".to_string(), managed_empty.to_string_lossy().into_owned()),
+            ("PATH".to_string(), empty_path_dir.to_string_lossy().into_owned()),
+        ];
+
+        let degraded = ShellEnvResolution::Degraded {
+            env: fallback_env.clone(),
+            reason: "shell_env_timeout".to_string(),
+        };
+
+        // 1. Fresh user (no protected external/legacy, no current.json) under Degraded -> NeedsInstall!
+        assert!(matches!(
+            resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded, (false, false)),
+            DaemonRuntimeResolution::NeedsInstall
+        ));
+
+        // 2. Corrupt current.json under Degraded -> Unavailable(corrupt_current_json).
+        match resolve_daemon_runtime_in_with_env_probe(Some(&managed_corrupt), &degraded, (false, false)) {
+            DaemonRuntimeResolution::Unavailable { reason } => {
+                assert!(reason.starts_with("corrupt_current_json:"), "got: {reason}");
+            }
+            other => panic!("expected Unavailable for corrupt current.json, got: {other:?}"),
+        }
+
+        // 3. Protected stopped/running external machine under Degraded + Absent -> Unavailable (never hijacks!).
+        match resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded, (true, false)) {
+            DaemonRuntimeResolution::Unavailable { reason } => {
+                assert!(reason.contains("shell_env_timeout"), "got: {reason}");
+                assert_eq!(startup_prewarm_unavailable_stage(&reason), NativeBootFailureStage::ShellEnv);
+                assert_eq!(classify_boot_error_reason(&reason), "shell_env_timeout");
+            }
+            other => panic!("expected Unavailable protecting stopped external under Degraded, got: {other:?}"),
+        }
+
+        // 4. Degraded with missing PATH -> Unavailable(shell_path_missing), never silently installs.
+        let degraded_no_path = ShellEnvResolution::Degraded {
+            env: vec![("HOME".to_string(), managed_empty.to_string_lossy().into_owned())],
+            reason: "shell_env_exit_nonzero".to_string(),
+        };
+        match resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded_no_path, (false, false)) {
+            DaemonRuntimeResolution::Unavailable { reason } => {
+                assert!(reason.starts_with("shell_path_missing:"), "got: {reason}");
+                assert_eq!(startup_prewarm_unavailable_stage(&reason), NativeBootFailureStage::ShellEnv);
+                assert_eq!(classify_boot_error_reason(&reason), "shell_path_missing");
+            }
+            other => panic!("expected Unavailable for missing PATH, got: {other:?}"),
+        }
+
+        // 5. Missing managed_root under Degraded -> managed_root_unavailable.
+        match resolve_daemon_runtime_in_with_env_probe(None, &degraded, (false, false)) {
+            DaemonRuntimeResolution::Unavailable { reason } => {
+                assert!(reason.starts_with("managed_root_unavailable:"), "got: {reason}");
+                assert_eq!(startup_prewarm_unavailable_stage(&reason), NativeBootFailureStage::CacheResolve);
+                assert_eq!(classify_boot_error_reason(&reason), "managed_root_unavailable");
+            }
+            other => panic!("expected Unavailable for missing managed_root, got: {other:?}"),
+        }
+
+        // 6. Unavailable env with no cached managed runtime stays Unavailable.
+        let unavailable_env = ShellEnvResolution::Unavailable {
+            reason: "shell_env_spawn_failed".to_string(),
+        };
+        match resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &unavailable_env, (false, false)) {
+            DaemonRuntimeResolution::Unavailable { reason } => {
+                assert!(reason.contains("shell_env_spawn_failed"), "got: {reason}");
+                assert_eq!(startup_prewarm_unavailable_stage(&reason), NativeBootFailureStage::ShellEnv);
+                assert_eq!(classify_boot_error_reason(&reason), "shell_env_spawn_failed");
+            }
+            other => panic!("expected Unavailable when env is Unavailable, got: {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&managed_empty);
+        let _ = fs::remove_dir_all(&managed_corrupt);
+        let _ = fs::remove_dir_all(&empty_path_dir);
+    }
+
+    #[test]
+    fn boot_failure_stage_reason_classification_and_retry_attempt_dedup() {
+        let cases = [
+            ("corrupt_current_json: invalid json", NativeBootFailureStage::CurrentPointer, "corrupt_current_json"),
+            ("symlink_rejected: /tmp/current.json", NativeBootFailureStage::CurrentPointer, "symlink_rejected"),
+            ("non_regular_file: /tmp/current.json", NativeBootFailureStage::CurrentPointer, "non_regular_file"),
+            ("Could not resolve shell PATH for external CLI: shell_env_timeout", NativeBootFailureStage::ShellEnv, "shell_env_timeout"),
+            ("Could not resolve shell PATH for external CLI: shell_env_spawn_failed", NativeBootFailureStage::ShellEnv, "shell_env_spawn_failed"),
+            ("Could not resolve shell PATH for external CLI: shell_env_exit_nonzero", NativeBootFailureStage::ShellEnv, "shell_env_exit_nonzero"),
+            ("Could not resolve shell PATH for external CLI: shell_env_parse_failed", NativeBootFailureStage::ShellEnv, "shell_env_parse_failed"),
+            ("Could not resolve shell PATH for external CLI: shell_env_non_posix_shell", NativeBootFailureStage::ShellEnv, "shell_env_non_posix_shell"),
+            ("shell_lookup_failed: no login shell", NativeBootFailureStage::ShellEnv, "shell_lookup_failed"),
+            ("shell_path_missing: Shell PATH is unavailable for external Alook CLI lookup.", NativeBootFailureStage::ShellEnv, "shell_path_missing"),
+            ("external_cli_probe_failed: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "external_cli_probe_failed"),
+            ("managed_root_unavailable: Alook managed runtime folder is unavailable.", NativeBootFailureStage::CacheResolve, "managed_root_unavailable"),
+            ("runtime_probe_join_error: task panicked", NativeBootFailureStage::CacheResolve, "runtime_probe_join_error"),
+            ("io_error: permission denied", NativeBootFailureStage::CacheResolve, "io_error"),
+        ];
+        for (raw, expected_stage, expected_reason) in cases {
+            assert_eq!(startup_prewarm_unavailable_stage(raw), expected_stage, "stage mismatch for {raw}");
+            assert_eq!(classify_boot_error_reason(raw), expected_reason, "reason mismatch for {raw}");
+        }
+        assert_eq!(NativeBootFailureStage::ShellEnv.as_code(), "shell_env");
+        assert_eq!(NativeBootFailureStage::ExternalProbe.as_code(), "external_probe");
+
+        // Retry path must bump attempt so repeated Unavailable telemetry is never dedup-suppressed.
+        let coordinator = DaemonCoordinatorState::default();
+        assert_eq!(coordinator.claim_boot_telemetry_key("shell_env", "shell_env_timeout"), Some(1));
+        assert_eq!(coordinator.claim_boot_telemetry_key("shell_env", "shell_env_timeout"), None);
+        assert_eq!(coordinator.begin_next_boot_attempt(), 2);
+        assert_eq!(coordinator.claim_boot_telemetry_key("shell_env", "shell_env_timeout"), Some(2));
     }
 }
