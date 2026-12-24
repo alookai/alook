@@ -7259,44 +7259,24 @@
     "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
   },
   "src/web/src/components/community/work/work-running-bars.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--turn-blocks-and-indicators",
-        "region": "WorkRunningBars sm and md live activity indicators"
-      }
-    ],
-    "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/messages/message-rich-blocks-lazy.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-work-threads--turn-blocks-and-indicators",
-        "region": "Preloadable lazy loader wrapper for WorkTurnBlocks and BotTriggerRequestCard"
-      }
-    ],
-    "reason": "Thin dynamic-import wrapper around WorkTurnBlocks and BotTriggerRequestCard with no standalone UI surface."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Thin dynamic-import wrapper around rich message blocks with no standalone UI surface."
   },
   "src/web/src/components/community/work/work-turn-blocks.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--turn-blocks-and-indicators",
-        "region": "WorkTurnBlocks reasoning, compact tool-call group, and final text"
-      }
-    ],
-    "reason": "The authored story mounts WorkTurnBlocks directly with reasoning, grouped tool calls, diff preview, command output, and final text."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-thread-runtime-bar.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--runtime-bar-and-dialog",
-        "region": "WorkThreadRuntimeBar runtime, model, effort, and stop controls"
-      }
-    ],
-    "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/tasks/bot-tasks-overview.tsx": {
     "kind": "composition",
@@ -7367,74 +7347,39 @@
     "reason": "Shared 3-state status badge, glyph, and stacked bot avatar primitives rendered across BotTasksOverview, MessageTaskPill, Timeline rail, and TaskDetailView."
   },
   "src/web/src/components/community/work/add-work-project-dialog.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--runtime-bar-and-dialog",
-        "region": "AddWorkProjectDialog modal trigger and folder validation form"
-      }
-    ],
-    "reason": "The authored story mounts AddWorkProjectDialog directly inside AccountFixtures."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-pending-input-card.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--pending-input-and-queue",
-        "region": "WorkPendingInputCard approval, question, and plan waiting-for-input cards"
-      }
-    ],
-    "reason": "The authored story mounts WorkPendingInputCard directly in approval, question, and plan modes inside AccountFixtures."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-queued-prompts-strip.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--pending-input-and-queue",
-        "region": "WorkQueuedPromptsList numbered queued follow-up prompts with dequeue actions"
-      }
-    ],
-    "reason": "The authored story mounts WorkQueuedPromptsList directly inside AccountFixtures with sample queued prompts."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-threads-sidebar-rows.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-work-threads--threads-sidebar",
-        "region": "ThreadRow and ProjectGroup rows rendered inside WorkThreadsSidebar"
-      }
-    ],
-    "reason": "WorkThreadsSidebar renders ThreadRow and ProjectGroup directly inside the ThreadsSidebar story."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-threads-sidebar-sections.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-work-threads--threads-sidebar",
-        "region": "Working, Pinned, Projects, Scratch, and Archived section header and drop-zone rows inside WorkThreadsSidebar"
-      }
-    ],
-    "reason": "WorkThreadsSidebar renders section header and drop-zone rows from work-threads-sidebar-sections directly inside the ThreadsSidebar story."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-work-threads--threads-sidebar",
-        "region": "WorkThreadsSidebarVirtualList virtualized rows rendered inside WorkThreadsSidebar"
-      }
-    ],
-    "reason": "WorkThreadsSidebar renders WorkThreadsSidebarVirtualList directly inside the ThreadsSidebar story."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-threads-sidebar.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-work-threads--threads-sidebar",
-        "region": "WorkThreadsSidebar grouped project folders, scratch section, and running thread rows"
-      }
-    ],
-    "reason": "The authored story mounts WorkThreadsSidebar directly inside AccountFixtures with mocked projects and threads."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-thread-chrome.tsx": {
     "kind": "environment",
@@ -7452,14 +7397,9 @@
     "reason": "Live-store-subscribed footer trays, header waiting badge, and pending/live turn row helpers rendered inside WorkThreadView; their underlying WorkPendingInputCard, WorkQueuedPromptsStrip, and WorkTurnBlocks render directly in Work Threads stories."
   },
   "src/web/src/components/community/work/work-thread-hero.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-work-threads--rail-threads-workbench",
-        "region": "Shared Workbench thread hero, frameless inline title input, and optimistic Turn 1 stream rendered inside WorkThreadView and WorkDraftThreadView"
-      }
-    ],
-    "reason": "Shared hero, frameless inline title rename input, and optimistic first-message stream composed inside WorkThreadView, WorkThreadHeader, and WorkDraftThreadView."
+    "kind": "nonvisual",
+    "examples": [],
+    "reason": "Retired Workbench component pending G2b-2b deletion."
   },
   "src/web/src/components/community/work/work-draft-thread-view.tsx": {
     "kind": "environment",

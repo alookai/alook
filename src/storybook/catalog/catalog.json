@@ -5483,14 +5483,9 @@
         "LazyEmailSendApprovalCard",
         "LazyWorkTurnBlocks"
       ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-work-threads--turn-blocks-and-indicators",
-          "region": "Preloadable lazy loader wrapper for WorkTurnBlocks and BotTriggerRequestCard"
-        }
-      ],
-      "reason": "Thin dynamic-import wrapper around WorkTurnBlocks and BotTriggerRequestCard with no standalone UI surface."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Thin dynamic-import wrapper around rich message blocks with no standalone UI surface."
     },
     {
       "source": "src/web/src/components/community/messages/message-route.tsx",
@@ -8186,14 +8181,9 @@
       "candidates": [
         "AddWorkProjectDialog"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--runtime-bar-and-dialog",
-          "region": "AddWorkProjectDialog modal trigger and folder validation form"
-        }
-      ],
-      "reason": "The authored story mounts AddWorkProjectDialog directly inside AccountFixtures."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/me-work-threads-route.tsx",
@@ -8223,14 +8213,9 @@
         "WorkPendingInputBody",
         "WorkPendingInputCard"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--pending-input-and-queue",
-          "region": "WorkPendingInputCard approval, question, and plan waiting-for-input cards"
-        }
-      ],
-      "reason": "The authored story mounts WorkPendingInputCard directly in approval, question, and plan modes inside AccountFixtures."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-queued-prompts-strip.tsx",
@@ -8238,14 +8223,9 @@
       "candidates": [
         "WorkQueuedPromptsList"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--pending-input-and-queue",
-          "region": "WorkQueuedPromptsList numbered queued follow-up prompts with dequeue actions"
-        }
-      ],
-      "reason": "The authored story mounts WorkQueuedPromptsList directly inside AccountFixtures with sample queued prompts."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-running-bars.tsx",
@@ -8254,14 +8234,9 @@
         "WorkMachineLabel",
         "WorkRunningBars"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--turn-blocks-and-indicators",
-          "region": "WorkRunningBars sm and md live activity indicators"
-        }
-      ],
-      "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-thread-chrome.tsx",
@@ -8284,14 +8259,9 @@
         "WorkThreadFramelessTitleInput",
         "WorkThreadHero"
       ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-work-threads--rail-threads-workbench",
-          "region": "Shared Workbench thread hero, frameless inline title input, and optimistic Turn 1 stream rendered inside WorkThreadView and WorkDraftThreadView"
-        }
-      ],
-      "reason": "Shared hero, frameless inline title rename input, and optimistic first-message stream composed inside WorkThreadView, WorkThreadHeader, and WorkDraftThreadView."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-thread-runtime-bar.tsx",
@@ -8299,14 +8269,9 @@
       "candidates": [
         "WorkThreadRuntimeBar"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--runtime-bar-and-dialog",
-          "region": "WorkThreadRuntimeBar runtime, model, effort, and stop controls"
-        }
-      ],
-      "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-thread-view-sections.tsx",
@@ -8352,14 +8317,9 @@
         "WorkSidebarDragBinding",
         "WorkSidebarDropBinding"
       ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-work-threads--threads-sidebar",
-          "region": "ThreadRow and ProjectGroup rows rendered inside WorkThreadsSidebar"
-        }
-      ],
-      "reason": "WorkThreadsSidebar renders ThreadRow and ProjectGroup directly inside the ThreadsSidebar story."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-threads-sidebar-sections.tsx",
@@ -8373,14 +8333,9 @@
         "ScratchSectionHeaderRow",
         "WorkingSectionHeaderRow"
       ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-work-threads--threads-sidebar",
-          "region": "Working, Pinned, Projects, Scratch, and Archived section header and drop-zone rows inside WorkThreadsSidebar"
-        }
-      ],
-      "reason": "WorkThreadsSidebar renders section header and drop-zone rows from work-threads-sidebar-sections directly inside the ThreadsSidebar story."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx",
@@ -8388,14 +8343,9 @@
       "candidates": [
         "WorkThreadsSidebarVirtualList"
       ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-work-threads--threads-sidebar",
-          "region": "WorkThreadsSidebarVirtualList virtualized rows rendered inside WorkThreadsSidebar"
-        }
-      ],
-      "reason": "WorkThreadsSidebar renders WorkThreadsSidebarVirtualList directly inside the ThreadsSidebar story."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-threads-sidebar.tsx",
@@ -8406,14 +8356,9 @@
         "WorkThreadsSidebarViewBody",
         "WorkbenchHelpGallery"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--threads-sidebar",
-          "region": "WorkThreadsSidebar grouped project folders, scratch section, and running thread rows"
-        }
-      ],
-      "reason": "The authored story mounts WorkThreadsSidebar directly inside AccountFixtures with mocked projects and threads."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/community/work/work-turn-blocks.tsx",
@@ -8426,14 +8371,9 @@
         "WorkTurnBlocks",
         "WorkTurnTraceFold"
       ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-work-threads--turn-blocks-and-indicators",
-          "region": "WorkTurnBlocks reasoning, compact tool-call group, and final text"
-        }
-      ],
-      "reason": "The authored story mounts WorkTurnBlocks directly with reasoning, grouped tool calls, diff preview, command output, and final text."
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Retired Workbench component pending G2b-2b deletion."
     },
     {
       "source": "src/web/src/components/compare/compare-detail-view.tsx",
@@ -14885,72 +14825,6 @@
       "title": "Web/Business/Web Desktop Download Prompt",
       "name": "Web Mobile Welcome",
       "source": "src/storybook/stories/business/web-desktop-download-prompt.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--turn-blocks-and-indicators",
-      "title": "Web/Business/Work Threads",
-      "name": "Turn Blocks And Indicators",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--runtime-bar-and-dialog",
-      "title": "Web/Business/Work Threads",
-      "name": "Runtime Bar And Dialog",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--threads-sidebar",
-      "title": "Web/Business/Work Threads",
-      "name": "Threads Sidebar",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--rail-threads-workbench",
-      "title": "Web/Business/Work Threads",
-      "name": "Rail Threads Workbench",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--pending-input-and-queue",
-      "title": "Web/Business/Work Threads",
-      "name": "Pending Input And Queue",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--workbench-spacing-and-errors",
-      "title": "Web/Business/Work Threads",
-      "name": "Workbench Spacing And Errors",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--runtime-picker-agent-switch",
-      "title": "Web/Business/Work Threads",
-      "name": "Runtime Picker Agent Switch",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--zero-machine-empty-state",
-      "title": "Web/Business/Work Threads",
-      "name": "Zero Machine Empty State",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--new-thread-hero-keycap",
-      "title": "Web/Business/Work Threads",
-      "name": "New Thread Hero Keycap",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--live-working-header-showcase",
-      "title": "Web/Business/Work Threads",
-      "name": "Live Working Header Showcase",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
-    },
-    {
-      "id": "web-business-work-threads--draft-mobile-keyboard-showcase",
-      "title": "Web/Business/Work Threads",
-      "name": "Draft Mobile Keyboard Showcase",
-      "source": "src/storybook/stories/business/work-threads.stories.tsx"
     },
     {
       "id": "catalog-source-catalog--browse",
