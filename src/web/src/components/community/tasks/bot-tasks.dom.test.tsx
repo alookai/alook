@@ -21,10 +21,12 @@ import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import {
   buildTaskDetailTimeline,
   formatTaskBlockerLabel,
+  formatTaskBlockerTooltip,
   formatTaskLocationLabel,
   formatTaskPlainText,
   formatTaskPreviewText,
-  groupTasksByBot,
+  groupTasksByPriority,
+  isTaskBlockedByViewer,
   taskChannelPillMeta,
   type BotTask,
   type BotTaskEvent,
@@ -193,18 +195,64 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(formatTaskBlockerLabel([])).toBe("")
     expect(formatTaskBlockerLabel([{ name: "Gus" }])).toBe("Gus")
     expect(formatTaskBlockerLabel([{ name: "Gus" }, { name: "Jordan" }])).toBe("Gus +1")
-    const botGrouped = groupTasksByBot([
-      {
-        ...MULTI_BOT_TASKS[0]!,
-        blockedBy: [{ id: "u1", name: "Gus" }],
-        participants: [
-          { ...MULTI_BOT_TASKS[0]!.participants[0]!, blockedBy: [{ id: "u1", name: "Gus" }] },
-          { botId: "b2", botName: "Sam", status: "running", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:02:00.000Z" },
-        ],
-      },
+    expect(formatTaskBlockerTooltip([])).toBeUndefined()
+    expect(formatTaskBlockerTooltip([{ name: "Jordan" }, { name: "Maya" }])).toBe("Waiting on Jordan, Maya")
+    expect(formatTaskBlockerTooltip([{ name: "Jordan" }], "Also waiting on")).toBe("Also waiting on Jordan")
+
+    const viewerBlockedSole = makeTask({
+      id: "p_you_1",
+      status: "blocked",
+      blockedBy: [{ id: "viewer_1", name: "Viewer" }],
+      updatedAt: "2026-12-22T01:02:00.000Z",
+    })
+    const viewerBlockedCo = makeTask({
+      id: "p_you_2",
+      status: "blocked",
+      blockedBy: [{ id: "other_1", name: "Jordan" }, { id: "viewer_1", name: "Viewer" }],
+      updatedAt: "2026-12-22T01:05:00.000Z",
+    })
+    const otherBlocked = makeTask({
+      id: "p_other",
+      status: "blocked",
+      blockedBy: [{ id: "other_1", name: "Jordan" }],
+      updatedAt: "2026-12-22T01:06:00.000Z",
+    })
+    const runningTask = makeTask({
+      id: "p_run",
+      status: "running",
+      updatedAt: "2026-12-22T01:07:00.000Z",
+    })
+    const doneTask = makeTask({
+      id: "p_done",
+      status: "done",
+      blockedBy: [{ id: "viewer_1", name: "Viewer" }],
+      updatedAt: "2026-12-22T01:08:00.000Z",
+    })
+    expect(isTaskBlockedByViewer(viewerBlockedSole, "viewer_1")).toBe(true)
+    expect(isTaskBlockedByViewer(viewerBlockedCo, "viewer_1")).toBe(true)
+    expect(isTaskBlockedByViewer(otherBlocked, "viewer_1")).toBe(false)
+    expect(isTaskBlockedByViewer(runningTask, "viewer_1")).toBe(false)
+    expect(isTaskBlockedByViewer(doneTask, "viewer_1")).toBe(false)
+    expect(isTaskBlockedByViewer(viewerBlockedSole, null)).toBe(false)
+
+    const priorityGroups = groupTasksByPriority(
+      [runningTask, doneTask, viewerBlockedSole, otherBlocked, viewerBlockedCo],
+      "viewer_1",
+    )
+    expect(priorityGroups.map((g) => [g.key, g.tasks.map((t) => t.id)])).toEqual([
+      ["blocked_by_you", ["p_you_2", "p_you_1"]],
+      ["blocked", ["p_other"]],
+      ["running", ["p_run"]],
     ])
-    expect(botGrouped.find((g) => g.botId === "b1")?.activeTasks[0]?.blockedBy).toEqual([{ id: "u1", name: "Gus" }])
-    expect(botGrouped.find((g) => g.botId === "b2")?.activeTasks[0]?.blockedBy).toBeUndefined()
+    const noViewerGroups = groupTasksByPriority(
+      [runningTask, doneTask, viewerBlockedSole, otherBlocked, viewerBlockedCo],
+      null,
+    )
+    expect(noViewerGroups.map((g) => [g.key, g.tasks.map((t) => t.id)])).toEqual([
+      ["blocked_by_you", []],
+      ["blocked", ["p_other", "p_you_2", "p_you_1"]],
+      ["running", ["p_run"]],
+    ])
 
     // P2: work_thread/group_dm/dm checked BEFORE generic channelName
     expect(taskChannelPillMeta({ channelName: "Custom Work", channelType: "work_thread", participants: [] }))
@@ -230,50 +278,163 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(timeline.map((i) => i.id)).toEqual(["msg:src", "ev:e1", "msg:r_a", "msg:r_b"])
   })
 
-  it("renders redesigned Status|Bot Tabs header (zero filter menu), omits Running sub-header when 0 blocked, cleans titles across Status & Bot views, and handles empty state", () => {
+  it("renders single priority-ordered list (Blocked by you -> Blocked -> Running) without By Bot tabs, trims redundant waiting-on text, and emits click telemetry", async () => {
     const onSelect = vi.fn()
     const onClose = vi.fn()
-    const view = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} showClose onClose={onClose} />)
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    const prevSendBeacon = navigator.sendBeacon
+    Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
+    resetAnalyticsFoundationForTests()
 
-    expect(view.getByLabelText("Close tasks")).toBeTruthy()
-    expect(view.queryByTestId("tasks-filter-trigger")).toBeNull()
-    expect(view.getByTestId("overview-groupby-status")).toBeTruthy()
-    expect(view.getByTestId("overview-groupby-bot")).toBeTruthy()
-    // Done tasks are omitted from Combo Tasks card
-    expect(view.queryByTestId("overview-task-row-m3")).toBeNull()
-    // Zero nested buttons inside task row
-    expect(view.getByTestId("overview-task-row-m1").querySelectorAll("button")).toHaveLength(0)
-    // Title & note stripped of #NNNN and leading participant mentions
-    expect(view.getByTestId("overview-task-row-m1").textContent).not.toContain("#6011")
-    expect(view.getByTestId("overview-task-row-m1").textContent).not.toContain("#1813")
-    expect(view.getByTestId("overview-task-row-m1").textContent).toContain("Tighten mobile header spec")
+    try {
+      const blockedByMeSole = makeTask({
+        id: "m_you_sole",
+        status: "blocked",
+        title: "@Mira#1003 Fix mobile card swipe",
+        latestNote: "Waiting for sign-off",
+        blockedBy: [{ id: "owner_1", name: "Owner" }],
+        participants: [
+          { botId: "b1", botName: "Mira", status: "blocked", latestNote: "Waiting for sign-off", blockedBy: [{ id: "owner_1", name: "Owner" }], updatedAt: "2026-12-22T01:09:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
+        ],
+        updatedAt: "2026-12-22T01:09:00.000Z",
+      })
+      const blockedByMeCo = makeTask({
+        id: "m_you_co",
+        status: "blocked",
+        title: "Sync desktop release notes",
+        latestNote: "Need signing review",
+        blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "u_jordan", name: "Jordan" }],
+        updatedAt: "2026-12-22T01:08:00.000Z",
+      })
+      const blockedByOther = makeTask({
+        id: "m_other_blk",
+        status: "blocked",
+        title: "Audit database read budget",
+        latestNote: "Waiting on credentials",
+        blockedBy: [{ id: "u_jordan", name: "Jordan" }],
+        updatedAt: "2026-12-22T01:07:00.000Z",
+      })
+      const allPriorityTasks = [
+        blockedByMeSole,
+        blockedByMeCo,
+        blockedByOther,
+        ...MULTI_BOT_TASKS.slice(1),
+      ]
+      const view = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={allPriorityTasks} onSelectTask={onSelect} showClose onClose={onClose} />
+        </CurrentUserProvider>,
+      )
 
-    // Running has 6 items -> Show 1 more expands cleanly
-    fireEvent.click(view.getByTestId("overview-show-more-running"))
-    expect(view.getByTestId("overview-task-row-r0")).toBeTruthy()
+      expect(view.getByLabelText("Close tasks")).toBeTruthy()
+      expect(view.queryByTestId("tasks-filter-trigger")).toBeNull()
+      expect(view.queryByTestId("overview-groupby-status")).toBeNull()
+      expect(view.queryByTestId("overview-groupby-bot")).toBeNull()
+      expect(view.container.querySelector('[data-slot="tasks-groupby-tabs"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="overview-bot-group"]')).toBeNull()
+      // Done tasks are omitted from Combo Tasks card
+      expect(view.queryByTestId("overview-task-row-m3")).toBeNull()
 
-    // Switch to Bot tab -> unique testids per (task, bot) and ALL participating bot mentions stripped from title
-    fireEvent.click(view.getByTestId("overview-groupby-bot"))
-    expect(view.getByTestId("bot-tasks-overview").getAttribute("data-group-by")).toBe("bot")
-    expect(view.getByTestId("overview-task-row-m1-b1").textContent).toContain("Tighten mobile header spec")
-    expect(view.getByTestId("overview-task-row-m1-b1").textContent).not.toContain("@Sam")
-    fireEvent.click(view.getByTestId("overview-task-row-m1-b1"))
-    expect(onSelect).toHaveBeenCalled()
+      // Strict non-overlapping priority order: Blocked by you -> Blocked -> Running
+      const groups = [...view.container.querySelectorAll('[data-slot="overview-status-group"]')]
+      expect(groups.map((g) => g.getAttribute("data-task-group"))).toEqual([
+        "blocked_by_you",
+        "blocked",
+        "running",
+      ])
+      expect(groups[0]!.textContent).toContain("Blocked by you")
+      expect(groups[1]!.textContent).toContain("Blocked")
+      expect(groups[2]!.textContent).toContain("Running")
 
-    // Switch back to Status tab with 0 blocked tasks -> omits redundant "Running" sub-header ("Say it once")
-    fireEvent.click(view.getByTestId("overview-groupby-status"))
-    const runningOnly = [makeTask({ id: "solo", title: "Solo bot task", latestNote: null, channelType: "group_dm", channelName: "Release Ops", serverId: null })]
-    view.rerender(<BotTasksOverview tasks={runningOnly} onSelectTask={onSelect} showClose onClose={onClose} />)
-    expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Working…")
-    expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Group / Release Ops")
-    expect(view.queryByText("Running")).toBeNull()
+      // Sole-viewer blocker hides redundant "Waiting on [You]"
+      const soleRow = view.getByTestId("overview-task-row-m_you_sole")
+      expect(soleRow.getAttribute("data-blocked-by-you")).toBe("true")
+      expect(soleRow.querySelector('[data-slot="overview-task-waiting-on"]')).toBeNull()
+      expect(soleRow.querySelectorAll("button")).toHaveLength(0)
+      expect(soleRow.textContent).not.toContain("#1003")
+      expect(soleRow.textContent).toContain("Fix mobile card swipe")
 
-    // Done-only & empty state
-    const doneOnlyEmpty = render(<BotTasksOverview tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />)
-    expect(doneOnlyEmpty.getByText(/When a bot takes something on/i)).toBeTruthy()
-    doneOnlyEmpty.unmount()
-    const empty = render(<BotTasksOverview tasks={[]} onSelectTask={onSelect} />)
-    expect(empty.getByText(/When a bot takes something on/i)).toBeTruthy()
+      // Co-blocked viewer row shows "Also waiting on <co-blocker>" without repeating viewer
+      const coRow = view.getByTestId("overview-task-row-m_you_co")
+      const coWaiting = coRow.querySelector('[data-slot="overview-task-waiting-on"]') as HTMLElement
+      expect(coWaiting).not.toBeNull()
+      expect(coWaiting.textContent).toContain("Also waiting on")
+      expect(coWaiting.textContent).toContain("Jordan")
+      expect(coWaiting.textContent).not.toContain("Owner")
+      expect(coWaiting.getAttribute("title")).toBe("Also waiting on Jordan")
+
+      // Other-blocked row keeps "Waiting on <blocker>"
+      const otherRow = view.getByTestId("overview-task-row-m_other_blk")
+      expect(otherRow.getAttribute("data-blocked-by-you")).toBeNull()
+      const otherWaiting = otherRow.querySelector('[data-slot="overview-task-waiting-on"]') as HTMLElement
+      expect(otherWaiting.textContent).toContain("Waiting on")
+      expect(otherWaiting.textContent).toContain("Jordan")
+      expect(otherWaiting.getAttribute("title")).toBe("Waiting on Jordan")
+
+      // Running has 6 items -> Show 1 more expands cleanly
+      fireEvent.click(view.getByTestId("overview-show-more-running"))
+      expect(view.getByTestId("overview-task-row-r0")).toBeTruthy()
+
+      // Clicking rows across all 3 priority buckets emits click telemetry with target = groupKey & zero PII
+      fireEvent.click(soleRow)
+      fireEvent.click(otherRow)
+      fireEvent.click(view.getByTestId("overview-task-row-r0"))
+      expect(onSelect).toHaveBeenCalledTimes(3)
+      flushAnalyticsEvents()
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+        events: Array<Record<string, unknown>>
+      }
+      const clickEvents = payload.events.filter((e) => e.name === "tasks_overview.open_task")
+      expect(clickEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
+        { kind: "interaction", surface: "tasks_card", target: "blocked_by_you" },
+        { kind: "interaction", surface: "tasks_card", target: "blocked" },
+        { kind: "interaction", surface: "tasks_card", target: "running" },
+      ])
+      for (const ev of clickEvents) {
+        expect(JSON.stringify(ev)).not.toContain("m_you_sole")
+        expect(JSON.stringify(ev)).not.toContain("owner_1")
+      }
+
+      // Opt-out privacy cookie suppresses interaction telemetry cleanly
+      sendBeacon.mockClear()
+      document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+      try {
+        fireEvent.click(soleRow)
+        flushAnalyticsEvents()
+        expect(sendBeacon).not.toHaveBeenCalled()
+      } finally {
+        document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
+      }
+
+      // Empty sections never render (only blocked_by_you + running -> no "Blocked" group)
+      view.rerender(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[blockedByMeSole, MULTI_BOT_TASKS[1]!]} onSelectTask={onSelect} showClose onClose={onClose} hideActions />
+        </CurrentUserProvider>,
+      )
+      const twoGroups = [...view.container.querySelectorAll('[data-slot="overview-status-group"]')]
+      expect(twoGroups.map((g) => g.getAttribute("data-task-group"))).toEqual(["blocked_by_you", "running"])
+
+      // 0 blocked tasks -> omits redundant "Running" sub-header ("Say it once")
+      const runningOnly = [makeTask({ id: "solo", title: "Solo bot task", latestNote: null, channelType: "group_dm", channelName: "Release Ops", serverId: null })]
+      view.rerender(<BotTasksOverview tasks={runningOnly} onSelectTask={onSelect} showClose onClose={onClose} />)
+      expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Working…")
+      expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Group / Release Ops")
+      expect(view.queryByText("Running")).toBeNull()
+
+      // Done-only & empty state
+      const doneOnlyEmpty = render(<BotTasksOverview tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />)
+      expect(doneOnlyEmpty.getByText(/When a bot takes something on/i)).toBeTruthy()
+      doneOnlyEmpty.unmount()
+      const empty = render(<BotTasksOverview tasks={[]} onSelectTask={onSelect} />)
+      expect(empty.getByText(/When a bot takes something on/i)).toBeTruthy()
+      empty.unmount()
+      view.unmount()
+    } finally {
+      resetAnalyticsFoundationForTests()
+      Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
+    }
   })
 
   it("renders MessageTaskPill and redesigned TaskDetailView (real accepted Composer, replyTo selection/cancel, newest-first Load older & scroll anchor)", () => {
@@ -1654,7 +1815,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     view.unmount()
   })
 
-  it("truncates long MessageTaskPill blocker labels with full tooltip (P1-3, P2-6), keeps TaskWaitingOn tooltip/truncate on header & events (P2-4), and isolates multi-bot blockers in groupTasksByBot (P2-5)", () => {
+  it("truncates long MessageTaskPill blocker labels with full tooltip, keeps TaskWaitingOn tooltip/truncate on header & events, and partitions viewer blockers fail-closed", () => {
     const blockers = [
       { id: "u_1", name: "Alexandria Montgomery-Smythe" },
       { id: "u_2", name: "Jordan" },
@@ -1692,30 +1853,22 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(eventWaiting.querySelector("span.truncate")?.textContent).toBe("Alexandria Montgomery-Smythe +2")
     detail.unmount()
 
-    // P2-5: multi-bot task never misattributes Bot B's aggregate task.blockedBy onto Bot A when Bot A has no own blockedBy
-    const multiBotTask = makeTask({
-      id: "m_multi_block",
+    // Co-blocked task with viewer goes strictly to blocked_by_you (zero duplicate in blocked) and explicit viewerUserId prop overrides context
+    const coBlocked = makeTask({
+      id: "m_co_block",
       status: "blocked",
-      blockedBy: [{ id: "u_2", name: "Jordan" }],
-      participants: [
-        { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Legacy block without blockedBy", updatedAt: "2026-12-22T01:04:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
-        { botId: "b2", botName: "Sam", status: "blocked", latestNote: "Waiting on Jordan", blockedBy: [{ id: "u_2", name: "Jordan" }], updatedAt: "2026-12-22T01:05:00.000Z", createdAt: "2026-12-22T01:01:00.000Z" },
-      ],
+      blockedBy: [{ id: "u_2", name: "Jordan" }, { id: "u_1", name: "Alex" }],
     })
-    const groupedMulti = groupTasksByBot([multiBotTask])
-    expect(groupedMulti.find((g) => g.botId === "b1")?.activeTasks[0]?.blockedBy).toBeUndefined()
-    expect(groupedMulti.find((g) => g.botId === "b2")?.activeTasks[0]?.blockedBy).toEqual([{ id: "u_2", name: "Jordan" }])
+    const viewerView = render(<BotTasksOverview tasks={[coBlocked]} viewerUserId="u_1" onSelectTask={vi.fn()} />)
+    expect(viewerView.container.querySelectorAll('[data-slot="overview-task-row"]')).toHaveLength(1)
+    expect(viewerView.getByTestId("overview-task-row-m_co_block").getAttribute("data-blocked-by-you")).toBe("true")
+    expect(viewerView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Also waiting on")
+    viewerView.unmount()
 
-    // Single-bot legacy task still falls back to aggregate task.blockedBy
-    const singleBotLegacy = makeTask({
-      id: "m_single_legacy",
-      status: "blocked",
-      blockedBy: [{ id: "u_2", name: "Jordan" }],
-      participants: [
-        { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Waiting", updatedAt: "2026-12-22T01:05:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
-      ],
-    })
-    const groupedSingle = groupTasksByBot([singleBotLegacy])
-    expect(groupedSingle[0]?.activeTasks[0]?.blockedBy).toEqual([{ id: "u_2", name: "Jordan" }])
+    // Without viewerUserId, blocked tasks fail closed into Blocked (never Blocked by you)
+    const anonView = render(<BotTasksOverview tasks={[coBlocked]} onSelectTask={vi.fn()} />)
+    expect(anonView.container.querySelector('[data-task-group="blocked_by_you"]')).toBeNull()
+    expect(anonView.container.querySelector('[data-task-group="blocked"]')).not.toBeNull()
+    anonView.unmount()
   })
 })

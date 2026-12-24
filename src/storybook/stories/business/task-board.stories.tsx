@@ -88,53 +88,63 @@ const CHANNEL_MESSAGES: Msg[] = [
   },
 ]
 
-const BLOCKER_GUS = { id: "tb-maya", name: "Gus", avatar: "avatar:beam:Maya" }
+const BLOCKER_VIEWER = { id: "demo-gus", name: "Lin", avatar: "/landing/people/lin.webp" }
 const BLOCKER_JORDAN = { id: "tb-jordan", name: "Jordan", avatar: "avatar:beam:Jordan" }
+const BLOCKER_MAYA = { id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya" }
 
 const ALL_BOTS_TASKS: BotTask[] = [
   {
-    id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "gus-uiux",
-    serverId: "demo-studio", serverName: "Alook", messageSeq: 41,
-    title: "@Alli#6011 @Cecilia#7971 Fix **`Tasks` card** mobile swipe clipping and `TaskDetail` optimistic send",
-    status: "blocked", latestNote: "Need sign-off on `blockedBy` placement across Tasks card, Detail header, and in-chat pill",
-    blockedBy: [BLOCKER_GUS],
+    id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "design-review",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 41,
+    title: "Fix **`Tasks` card** swipe clipping",
+    status: "blocked", latestNote: "Need visual sign-off on `Blocked by you` section",
+    blockedBy: [BLOCKER_VIEWER],
     createdAt: ago(26), updatedAt: ago(3),
     participants: [
-      { botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "blocked", latestNote: "Need sign-off on `blockedBy` placement across Tasks card, Detail header, and in-chat pill", blockedBy: [BLOCKER_GUS], createdAt: ago(26), updatedAt: ago(3) },
-      { botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", status: "done", latestNote: "Verified 390px `scrollWidth === 390` (0px overflow)", createdAt: ago(22), updatedAt: ago(9) },
+      { botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", status: "blocked", latestNote: "Need visual sign-off on `Blocked by you` section", blockedBy: [BLOCKER_VIEWER], createdAt: ago(26), updatedAt: ago(3) },
+      { botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "done", latestNote: "Verified 390px `scrollWidth === 390` (0px overflow)", createdAt: ago(22), updatedAt: ago(9) },
     ],
   },
   {
-    id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "gus-board",
-    serverId: "demo-memodb", serverName: "MemoDB", messageSeq: 40,
-    title: "@gus#1813 @Claudette#5211 Sync **`v0.1.112`** desktop release notes and [Playwright report](https://alook.ai/ci)",
-    status: "blocked", latestNote: "Waiting for final macOS signing check and release-note approval before tagging",
-    blockedBy: [BLOCKER_GUS, BLOCKER_JORDAN],
+    id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "release-ops",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 40,
+    title: "Sync **`v0.1.112`** desktop release notes",
+    status: "blocked", latestNote: "Waiting on macOS signing check before tagging",
+    blockedBy: [BLOCKER_VIEWER, BLOCKER_JORDAN],
     createdAt: ago(34), updatedAt: ago(6),
-    participants: [{ botId: "tb-alex", botName: "Claudette", botAvatar: "avatar:beam:Alex", status: "blocked", latestNote: "Waiting for final macOS signing check and release-note approval before tagging", blockedBy: [BLOCKER_GUS, BLOCKER_JORDAN], createdAt: ago(34), updatedAt: ago(6) }],
+    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "blocked", latestNote: "Waiting on macOS signing check before tagging", blockedBy: [BLOCKER_VIEWER, BLOCKER_JORDAN], createdAt: ago(34), updatedAt: ago(6) }],
+  },
+  {
+    id: "msg-api-quota", messageId: "msg-api-quota", channelId: "demo-design-review", channelName: "backend-perf",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 37,
+    title: "Audit database read budget on tasks API",
+    status: "blocked", latestNote: "Need staging read-replica credentials for benchmark",
+    blockedBy: [BLOCKER_JORDAN, BLOCKER_MAYA],
+    createdAt: ago(45), updatedAt: ago(11),
+    participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "blocked", latestNote: "Need staging read-replica credentials for benchmark", blockedBy: [BLOCKER_JORDAN, BLOCKER_MAYA], createdAt: ago(45), updatedAt: ago(11) }],
   },
   {
     id: "msg-standup", messageId: "msg-standup", channelId: "demo-design-review", channelName: "ops-alerts",
-    serverId: "demo-studio", serverName: "Alook", messageSeq: 38,
-    title: "hello@genztech.blog upgrade to monthly plan @Cecilia#7971",
-    status: "running", latestNote: "Waiting for Stripe webhook confirmation before updating subscription state",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 38,
+    title: "Upgrade acme.dev to monthly plan",
+    status: "running", latestNote: "Confirming Stripe webhook before updating plan",
     createdAt: ago(58), updatedAt: ago(14),
-    participants: [{ botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Waiting for Stripe webhook confirmation before updating subscription state", createdAt: ago(58), updatedAt: ago(14) }],
+    participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Confirming Stripe webhook before updating plan", createdAt: ago(58), updatedAt: ago(14) }],
   },
   {
     id: "msg-empty-state", messageId: "msg-empty-state", channelId: "demo-design-review", channelName: "design-review",
-    serverId: "demo-studio", serverName: "Alook", messageSeq: 39, title: "Simplify onboarding empty-state copy",
+    serverId: "demo-studio", serverName: "Studio", messageSeq: 39, title: "Simplify onboarding empty-state copy",
     status: "done", latestNote: "Merged cleanly after light & dark review",
     createdAt: ago(130), updatedAt: ago(96),
-    participants: [{ botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "done", latestNote: "Merged cleanly after light & dark review", createdAt: ago(130), updatedAt: ago(96) }],
+    participants: [{ botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", status: "done", latestNote: "Merged cleanly after light & dark review", createdAt: ago(130), updatedAt: ago(96) }],
   },
 ]
 
 const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
   "msg-header-audit": [
-    { id: "e-alli-1", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "marked", note: "Started redesigning `BotTasksOverview` card and `TaskDetailView` header to match `DESIGN.md` 8/16px spacing.", createdAt: ago(25) },
-    { id: "e-sam-2", botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
-    { id: "e-alli-3", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "blocked", note: "Need sign-off on `blockedBy` placement across Tasks card, Detail header, and in-chat pill", blockedBy: [BLOCKER_GUS], createdAt: ago(3) },
+    { id: "e-alli-1", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Started redesigning `BotTasksOverview` card and `TaskDetailView` header to match `DESIGN.md` 8/16px spacing.", createdAt: ago(25) },
+    { id: "e-sam-2", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
+    { id: "e-alli-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "blocked", note: "Need visual sign-off on `Blocked by you` section", blockedBy: [BLOCKER_VIEWER], createdAt: ago(3) },
   ],
 }
 
@@ -324,6 +334,25 @@ export const DesktopSidePanelTabDark: Story = {
 }
 export const DesktopIdleTasksLight: Story = {
   render: () => <TaskBoardScene breakpoint="desktop" themeMode="light" snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialComboOpen initialCard="tasks" />,
+}
+export const DesktopTasksCardLight: Story = {
+  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: true, initialCard: "tasks", initialTaskId: null },
+  render: (args) => <TaskBoardScene {...args} />,
+}
+export const DesktopTasksCardDark: Story = {
+  globals: { theme: "dark" },
+  args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: true, initialCard: "tasks", initialTaskId: null },
+  render: (args) => <TaskBoardScene {...args} />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
+      await expect(document.querySelector('[data-task-group="blocked_by_you"]')).not.toBeNull()
+    })
+  },
+}
+export const MobileTasksCardLight: Story = {
+  args: { breakpoint: "mobile", themeMode: "light", initialComboOpen: true, initialCard: "tasks", initialTaskId: null },
+  render: (args) => <TaskBoardScene {...args} />,
 }
 export const MobileTaskSheetDark: Story = {
   globals: { theme: "dark" },

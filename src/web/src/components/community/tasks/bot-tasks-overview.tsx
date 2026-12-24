@@ -2,9 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react"
 import { X } from "@/components/icons/lucide"
-import { Avatar } from "@/components/community/community-avatar"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
-import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
 import {
   ScrollAreaContent,
@@ -13,25 +11,30 @@ import {
   ScrollBar,
 } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
-import { avatarInitial } from "@/lib/community/media/avatar"
 import {
   formatTaskBotLabel,
   formatTaskLocationLabel,
   formatTaskPreviewText,
   formatTaskTitle,
-  groupTasksByBot,
-  groupTasksByStatus,
+  groupTasksByPriority,
   type BotTask,
-  type TaskOverviewGroupBy,
+  type BotTaskOverviewGroupKey,
 } from "@/lib/community/models/bot-task"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
+import { BotAvatarStack, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const MAX_VISIBLE_ROWS = 5
+
+const OVERVIEW_GROUP_LABELS: Record<BotTaskOverviewGroupKey, string> = {
+  blocked_by_you: "Blocked by you",
+  blocked: "Blocked",
+  running: "Running",
+}
 
 function compactTime(iso: string): string {
   return formatRelativeTime(iso).replace(" ago", "")
@@ -39,49 +42,49 @@ function compactTime(iso: string): string {
 
 type FlatTaskRowProps = {
   task: BotTask
+  groupKey: BotTaskOverviewGroupKey
+  viewerUserId?: string | null
   serverName?: string | null
-  testIdSuffix?: string
-  showBotMeta: boolean
-  titleParticipantNames?: readonly string[]
   onSelect: () => void
 }
 
 function FlatTaskRow({
   task,
+  groupKey,
+  viewerUserId,
   serverName,
-  testIdSuffix,
-  showBotMeta,
-  titleParticipantNames,
   onSelect,
 }: FlatTaskRowProps) {
+  const isBlockedByYou = groupKey === "blocked_by_you"
   const isBlocked = task.status === "blocked"
-  const cleanTitle = useMemo(
-    () => formatTaskTitle(task, titleParticipantNames),
-    [task, titleParticipantNames],
-  )
+  const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
   const cleanNote = useMemo(
     () => (task.latestNote?.trim() ? formatTaskPreviewText(task.latestNote) : null),
     [task.latestNote],
   )
   const location = useMemo(() => formatTaskLocationLabel(task, serverName), [serverName, task])
-  const botNames = showBotMeta ? formatTaskBotLabel(task.participants) || null : null
+  const botNames = formatTaskBotLabel(task.participants) || null
+  const waitingOnBlockers = useMemo(() => {
+    if (!isBlocked) return undefined
+    if (!isBlockedByYou) return task.blockedBy
+    return task.blockedBy?.filter((b) => b.id !== viewerUserId)
+  }, [isBlocked, isBlockedByYou, task.blockedBy, viewerUserId])
 
   return (
     <button
       type="button"
       data-slot="overview-task-row"
-      data-testid={
-        testIdSuffix
-          ? `overview-task-row-${task.id}-${testIdSuffix}`
-          : `overview-task-row-${task.id}`
-      }
+      data-testid={`overview-task-row-${task.id}`}
       data-task-status={task.status}
+      data-blocked-by-you={isBlockedByYou ? "true" : undefined}
       onClick={onSelect}
       className={cn(
-        "flex min-h-11 w-full min-w-0 cursor-pointer flex-col rounded-xl px-3 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        isBlocked
-          ? "bg-warning/10 hover:bg-warning/15 active:bg-warning/20 dark:bg-warning/12 dark:hover:bg-warning/18 dark:active:bg-warning/22"
-          : "hover:bg-accent/55 active:bg-accent/80",
+        "flex min-h-11 w-full min-w-0 cursor-pointer flex-col rounded-xl px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        isBlockedByYou
+          ? "bg-warning/12 ring-1 ring-inset ring-warning/25 hover:bg-warning/18 active:bg-warning/22 dark:bg-warning/14 dark:ring-warning/30 dark:hover:bg-warning/20 dark:active:bg-warning/24"
+          : isBlocked
+            ? "bg-muted/55 ring-1 ring-inset ring-border/45 hover:bg-accent/55 active:bg-accent/80 dark:bg-muted/80 dark:ring-border/70 dark:hover:bg-accent/55 dark:active:bg-accent/80"
+            : "hover:bg-accent/55 active:bg-accent/80",
       )}
     >
       <div className="flex w-full min-w-0 items-center justify-between gap-2 text-xs">
@@ -89,7 +92,7 @@ function FlatTaskRow({
           {botNames && (
             <>
               <BotAvatarStack participants={task.participants} size={18} />
-              <span className="max-w-24 min-w-0 shrink truncate font-medium text-foreground/85 sm:max-w-32">
+              <span className="max-w-28 min-w-0 shrink truncate font-medium text-foreground/85 sm:max-w-36">
                 {botNames}
               </span>
               <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
@@ -99,16 +102,13 @@ function FlatTaskRow({
             {location}
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {isBlocked ? (
-            <Badge
-              variant="ghost"
-              data-slot="overview-task-blocked-badge"
-              className="h-5 gap-1.5 bg-warning/15 px-2 text-xs font-medium text-warning hover:bg-warning/15 dark:bg-warning/20 dark:hover:bg-warning/20"
-            >
-              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
-              <span>Blocked</span>
-            </Badge>
+            <TaskStatusGlyph
+              status="blocked"
+              size="sm"
+              className={isBlockedByYou ? undefined : "opacity-75"}
+            />
           ) : (
             <TaskStatusGlyph status="running" size="sm" />
           )}
@@ -122,13 +122,13 @@ function FlatTaskRow({
         </div>
       </div>
 
-      <div className="mt-2 line-clamp-2 w-full min-w-0 wrap-anywhere text-sm font-semibold leading-snug text-foreground">
+      <div className="mt-1.5 line-clamp-2 w-full min-w-0 wrap-anywhere text-sm font-semibold leading-snug text-foreground">
         <InlineMarkdown text={cleanTitle} />
       </div>
 
       <p
         className={cn(
-          "mt-1 line-clamp-2 w-full min-w-0 wrap-anywhere text-xs leading-relaxed",
+          "mt-0.5 line-clamp-2 w-full min-w-0 wrap-anywhere text-xs leading-relaxed",
           isBlocked
             ? "text-foreground/80"
             : cleanNote
@@ -141,10 +141,11 @@ function FlatTaskRow({
 
       {isBlocked && (
         <TaskWaitingOn
-          blockers={task.blockedBy}
+          blockers={waitingOnBlockers}
+          prefix={isBlockedByYou ? "Also waiting on" : "Waiting on"}
           dataSlot="overview-task-waiting-on"
           avatarSize={14}
-          className="mt-2 flex w-full text-xs text-muted-foreground"
+          className="mt-1.5 flex w-full text-xs text-muted-foreground"
           nameClassName="text-foreground/85"
         />
       )}
@@ -154,24 +155,20 @@ function FlatTaskRow({
 
 type TaskRowsListProps = {
   tasks: readonly BotTask[]
+  groupKey: BotTaskOverviewGroupKey
+  viewerUserId?: string | null
   serverNameFor: (task: BotTask) => string | undefined
-  participantNamesFor?: (task: BotTask) => readonly string[] | undefined
-  groupKey: string
-  testIdSuffix?: string
   expanded: boolean
-  showBotMeta: boolean
-  onToggleShowAll: (key: string) => void
+  onToggleShowAll: (key: BotTaskOverviewGroupKey) => void
   onSelectTask: (task: BotTask) => void
 }
 
 function TaskRowsList({
   tasks,
-  serverNameFor,
-  participantNamesFor,
   groupKey,
-  testIdSuffix,
+  viewerUserId,
+  serverNameFor,
   expanded,
-  showBotMeta,
   onToggleShowAll,
   onSelectTask,
 }: TaskRowsListProps) {
@@ -186,11 +183,18 @@ function TaskRowsList({
           )}
           <FlatTaskRow
             task={t}
+            groupKey={groupKey}
+            viewerUserId={viewerUserId}
             serverName={serverNameFor(t)}
-            titleParticipantNames={participantNamesFor?.(t)}
-            testIdSuffix={testIdSuffix}
-            showBotMeta={showBotMeta}
-            onSelect={() => onSelectTask(t)}
+            onSelect={() => {
+              trackAnalyticsEvent({
+                kind: "interaction",
+                name: "tasks_overview.open_task",
+                surface: "tasks_card",
+                target: groupKey,
+              })
+              onSelectTask(t)
+            }}
           />
         </Fragment>
       ))}
@@ -211,6 +215,7 @@ function TaskRowsList({
 type BotTasksOverviewProps = {
   tasks: readonly BotTask[]
   onSelectTask: (task: BotTask) => void
+  viewerUserId?: string | null
   showClose?: boolean
   onClose?: () => void
   hideActions?: boolean
@@ -221,45 +226,37 @@ type BotTasksOverviewProps = {
 export function BotTasksOverview({
   tasks,
   onSelectTask,
+  viewerUserId,
   showClose = false,
   onClose,
   hideActions = false,
   stacked = false,
   className,
 }: BotTasksOverviewProps) {
-  const [groupBy, setGroupBy] = useState<TaskOverviewGroupBy>("status")
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const contextViewerId = useOptionalCurrentUserId()
+  const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<BotTaskOverviewGroupKey>>(
+    () => new Set(),
+  )
   const serversById = useCanonicalServersById()
   const serverNameFor = (task: BotTask) =>
     (task.serverId ? serversById.get(task.serverId)?.name : undefined)
     ?? task.serverName
     ?? undefined
   const activeTasks = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks])
-  const participantNamesById = useMemo(
-    () => new Map(activeTasks.map((t) => [t.id, t.participants.map((p) => p.botName)])),
-    [activeTasks],
-  )
   const hasBlocked = useMemo(
     () => activeTasks.some((t) => t.status === "blocked"),
     [activeTasks],
   )
-  const nonEmptyStatusGroups = useMemo(
-    () =>
-      groupBy === "status"
-        ? groupTasksByStatus(activeTasks).filter((g) => g.tasks.length > 0)
-        : [],
-    [activeTasks, groupBy],
-  )
-  const botGroups = useMemo(
-    () => (groupBy === "bot" ? groupTasksByBot(activeTasks) : []),
-    [activeTasks, groupBy],
+  const nonEmptyGroups = useMemo(
+    () => groupTasksByPriority(activeTasks, resolvedViewerId).filter((g) => g.tasks.length > 0),
+    [activeTasks, resolvedViewerId],
   )
 
-  const toggleGroupExpanded = (key: string) =>
+  const expandGroup = (key: BotTaskOverviewGroupKey) =>
     setExpandedGroups((prev) => {
       const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+      next.add(key)
       return next
     })
 
@@ -267,7 +264,6 @@ export function BotTasksOverview({
     <div
       data-slot="bot-tasks-overview"
       data-testid="bot-tasks-overview"
-      data-group-by={groupBy}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
         className,
@@ -290,52 +286,24 @@ export function BotTasksOverview({
             </span>
           )}
         </div>
-        <div
-          className={cn(
-            "isolate flex shrink-0 items-center gap-2 transition-opacity duration-180 motion-reduce:transition-none",
-            hideActions && "pointer-events-none opacity-0",
-          )}
-        >
-          {activeTasks.length > 0 && (
-            <Tabs
-              value={groupBy}
-              onValueChange={(v) => {
-                if (v === "status" || v === "bot") setGroupBy(v)
-              }}
-            >
-              <TabsList
-                data-slot="tasks-groupby-tabs"
-                className="relative p-0.5 group-data-horizontal/tabs:h-7 max-sm:overflow-visible"
-              >
-                {(["status", "bot"] as const).map((tab) => (
-                  <TabsTrigger
-                    key={tab}
-                    value={tab}
-                    data-testid={`overview-groupby-${tab}`}
-                    className="relative px-2 py-0.5 text-xs max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-2 max-sm:before:content-['']"
-                  >
-                    {tab === "status" ? "Status" : "Bot"}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          )}
-          {showClose && onClose && (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-slot="active-sessions-close"
-              data-testid={tid.serverRailActiveSessionsClose}
-              aria-label="Close tasks"
-              tooltip="Close"
-              className="relative size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2"
-              onClick={onClose}
-            >
-              <X className="size-3.5" />
-            </IconButton>
-          )}
-        </div>
+        {showClose && onClose && (
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-slot="active-sessions-close"
+            data-testid={tid.serverRailActiveSessionsClose}
+            aria-label="Close tasks"
+            tooltip="Close"
+            className={cn(
+              "relative isolate size-7 shrink-0 rounded-lg text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none max-sm:after:-inset-2",
+              hideActions && "pointer-events-none opacity-0",
+            )}
+            onClick={onClose}
+          >
+            <X className="size-3.5" />
+          </IconButton>
+        )}
       </header>
 
       <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
@@ -357,85 +325,62 @@ export function BotTasksOverview({
                   When a bot takes something on, it shows up here.
                 </p>
               </div>
-            ) : groupBy === "status" ? (
+            ) : (
               <div className="flex flex-col">
-                {nonEmptyStatusGroups.map((group, index) => {
-                  const meta = TASK_STATUS_META[group.status]
+                {nonEmptyGroups.map((group, index) => {
+                  const label = OVERVIEW_GROUP_LABELS[group.key]
+                  const isBlockedByYouGroup = group.key === "blocked_by_you"
                   return (
                     <section
-                      key={group.status}
+                      key={group.key}
                       data-slot="overview-status-group"
-                      data-task-group={group.status}
-                      aria-label={meta.label}
+                      data-task-group={group.key}
+                      aria-label={label}
                       className="flex flex-col"
                     >
                       {hasBlocked && (
                         <div
                           className={cn(
-                            "mb-2 flex items-center justify-between px-3 text-xs font-medium text-muted-foreground",
+                            "mb-2 flex items-center justify-between px-3 text-xs",
+                            isBlockedByYouGroup
+                              ? "font-semibold text-warning"
+                              : "font-medium text-muted-foreground",
                             index === 0 ? "mt-1" : "mt-4",
                           )}
                         >
-                          <span>{meta.label}</span>
-                          <span className="font-mono text-xs tabular-nums text-muted-foreground/80">
+                          <span className="inline-flex items-center gap-1.5">
+                            {isBlockedByYouGroup && (
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full bg-warning"
+                              />
+                            )}
+                            <span>{label}</span>
+                          </span>
+                          <span
+                            className={cn(
+                              "font-mono text-xs tabular-nums",
+                              isBlockedByYouGroup
+                                ? "font-medium text-warning/85"
+                                : "text-muted-foreground/80",
+                            )}
+                          >
                             {group.tasks.length}
                           </span>
                         </div>
                       )}
                       <TaskRowsList
                         tasks={group.tasks}
+                        groupKey={group.key}
+                        viewerUserId={resolvedViewerId}
                         serverNameFor={serverNameFor}
-                        groupKey={group.status}
-                        expanded={expandedGroups.has(group.status)}
-                        showBotMeta
-                        onToggleShowAll={toggleGroupExpanded}
+                        expanded={expandedGroups.has(group.key)}
+                        onToggleShowAll={expandGroup}
                         onSelectTask={onSelectTask}
                       />
                     </section>
                   )
                 })}
-              </div>
-            ) : (
-              <div className="flex flex-col">
-                {botGroups.map((bg, index) => (
-                  <section
-                    key={bg.botId}
-                    data-slot="overview-bot-group"
-                    data-bot-group={bg.botId}
-                    aria-label={bg.botName}
-                    className="flex flex-col"
-                  >
-                    <div
-                      className={cn(
-                        "mb-2 flex items-center gap-2 px-3",
-                        index === 0 ? "mt-1" : "mt-4",
-                      )}
-                    >
-                      <Avatar
-                        label={bg.botAvatar || avatarInitial(bg.botName)}
-                        seed={bg.botId}
-                        size={20}
-                      />
-                      <span className="min-w-0 truncate text-xs font-semibold text-foreground">
-                        {bg.botName}
-                      </span>
-                      <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                        {bg.activeTasks.length}
-                      </span>
-                    </div>
-                    <TaskRowsList
-                      tasks={bg.activeTasks}
-                      serverNameFor={serverNameFor}
-                      participantNamesFor={(t) => participantNamesById.get(t.id)}
-                      groupKey={`bot:${bg.botId}`}
-                      testIdSuffix={bg.botId}
-                      expanded={expandedGroups.has(`bot:${bg.botId}`)}
-                      showBotMeta={false}
-                      onToggleShowAll={toggleGroupExpanded}
-                      onSelectTask={onSelectTask}
-                    />
-                  </section>
-                ))}
               </div>
             )}
           </ScrollAreaContent>
