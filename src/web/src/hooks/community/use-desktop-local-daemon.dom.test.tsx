@@ -1624,21 +1624,118 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     expect(callText).not.toContain("u_alice")
     view.unmount()
 
-    // Missing/unknown installSource NEVER proves external and stays on downloading boot screen.
+    // Verified-owner early bridge with omitted/null installSource passes through under both downloading and error phases.
+    for (const nativePhase of ["downloading", "error"] as const) {
+      for (const installSource of [undefined, null] as const) {
+        resetDesktopRuntimeBootForTest()
+        resetDesktopLocalDaemonForTest()
+        mocks.reportClientError.mockClear()
+        mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+          if (cmd === "desktop_runtime_boot_listen") {
+            return {
+              registrationId: 1,
+              snapshot: nativePhase === "error"
+                ? { phase: "error", downloadedBytes: 0, totalBytes: null, currentAsset: null, errorMessage: "Setup failed", retryable: true }
+                : { phase: "downloading", downloadedBytes: 2048, totalBytes: 10000, currentAsset: "runtime", errorMessage: null, retryable: false },
+            }
+          }
+          if (cmd === "daemon_local_machines") return []
+          return undefined
+        })
+        mocks.refreshLocalBridgeStatus.mockResolvedValue({
+          available: true,
+          machineId: "cm_legacyext01",
+          ownerUserId: "u_alice",
+          ...(installSource === null ? { installSource: null } : {}),
+        })
+        const passView = renderBootHarness()
+        await waitFor(() => {
+          expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+          expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+          expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+        })
+        passView.unmount()
+      }
+    }
+
+    // Managed, managed-slot, unknown/empty installSource, and foreign owner NEVER pass through early.
+    const blockedCases = [
+      { ownerUserId: "u_alice", installSource: "managed" },
+      { ownerUserId: "u_alice", installSource: "managed-slot" },
+      { ownerUserId: "u_alice", installSource: "unknown" },
+      { ownerUserId: "u_alice", installSource: "" },
+      { ownerUserId: "u_bob", installSource: undefined },
+    ] as const
+    for (const blocked of blockedCases) {
+      resetDesktopRuntimeBootForTest()
+      resetDesktopLocalDaemonForTest()
+      mocks.reportClientError.mockClear()
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") {
+          return {
+            registrationId: 1,
+            snapshot: { phase: "downloading", downloadedBytes: 2048, totalBytes: 10000, currentAsset: "runtime", errorMessage: null, retryable: false },
+          }
+        }
+        if (cmd === "daemon_local_machines") return []
+        return undefined
+      })
+      mocks.refreshLocalBridgeStatus.mockResolvedValue({
+        available: true,
+        machineId: "cm_blocked01",
+        ownerUserId: blocked.ownerUserId,
+        ...(blocked.installSource !== undefined ? { installSource: blocked.installSource } : {}),
+      })
+      const blockedView = renderBootHarness()
+      await waitFor(() => {
+        expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+        expect(screen.getByTestId("phase")).toHaveTextContent("downloading")
+      })
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+      blockedView.unmount()
+    }
+  })
+
+  it("treats Tauri v2 release ACL rejections as outdated shell and enters non-blocking incompatible_shell", async () => {
+    for (const aclError of [
+      "Command desktop_runtime_boot_listen not allowed by ACL",
+      "Command desktop_runtime_boot_status not allowed by ACL",
+      "Command desktop_set_active_account not allowed by ACL",
+      "Command not allowed on any window",
+    ]) {
+      expect(isOutdatedNativeError(new Error(aclError))).toBe(true)
+      expect(isOutdatedNativeError(aclError)).toBe(true)
+    }
+
     resetDesktopRuntimeBootForTest()
     resetDesktopLocalDaemonForTest()
-    mocks.reportClientError.mockClear()
-    mocks.refreshLocalBridgeStatus.mockResolvedValue({
-      available: true,
-      machineId: "cm_unknown01",
-      ownerUserId: "u_alice",
+    mocks.accountSyncOutdated.current = false
+    mocks.syncedAccount.current = null
+    mocks.syncDesktopActiveAccount.mockImplementation(async () => {
+      mocks.accountSyncOutdated.current = isOutdatedNativeError(
+        new Error("Command desktop_set_active_account not allowed by ACL"),
+      )
+      mocks.syncedAccount.current = null
     })
-    renderBootHarness()
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") {
+        throw new Error("Command desktop_runtime_boot_listen not allowed by ACL")
+      }
+      if (cmd === "desktop_runtime_boot_status") {
+        throw new Error("Command desktop_runtime_boot_status not allowed by ACL")
+      }
+      if (cmd === "daemon_local_machines") return []
+      throw new Error(`Command ${cmd} not allowed by ACL`)
+    })
+
+    const aclView = renderBootHarness()
     await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("downloading")
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("incompatible_shell")
     })
-    expect(mocks.reportClientError).not.toHaveBeenCalled()
+    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+    aclView.unmount()
   })
 
   it("aligns LOCAL_BOOT_STEP_TIMEOUT_MS strictly above Rust DAEMON_PAIR_TIMEOUT (75s > 60s)", () => {
@@ -2141,6 +2238,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       available: true,
       machineId: "cm_local00001",
       ownerUserId: "u_alice",
+      installSource: "managed-slot",
     })
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") {

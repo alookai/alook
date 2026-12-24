@@ -706,6 +706,14 @@ async fn resolve_runtime_for_prewarm(managed_root: Option<PathBuf>) -> DaemonRun
     .unwrap_or_else(|e| DaemonRuntimeResolution::Unavailable { reason: format!("runtime probe join error: {e}") })
 }
 
+fn startup_prewarm_unavailable_stage(reason: &str) -> NativeBootFailureStage {
+    if reason.starts_with("corrupt_current_json:") || reason.contains("symlink_rejected") {
+        NativeBootFailureStage::CurrentPointer
+    } else {
+        NativeBootFailureStage::CacheResolve
+    }
+}
+
 /// Immediately pre-warm the managed Node 22 + connector slot in the background on Desktop launch
 /// so downloads start before the WebView even finishes hydrating.
 pub fn spawn_startup_prewarm(app: AppHandle) {
@@ -730,7 +738,10 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
         let Some(state) = app.try_state::<DaemonCoordinatorState>() else { return };
         let managed_root = resolve_default_managed_root();
         match resolve_runtime_for_prewarm(managed_root.clone()).await {
-            DaemonRuntimeResolution::VerifiedExternal(_) => state.publish_boot(DesktopRuntimeBootSnapshot::ready()),
+            DaemonRuntimeResolution::VerifiedExternal(_)
+            | DaemonRuntimeResolution::RunningProtectedExternal => {
+                state.publish_boot(DesktopRuntimeBootSnapshot::ready())
+            }
             DaemonRuntimeResolution::VerifiedManaged(_) => {
                 state.publish_boot(DesktopRuntimeBootSnapshot::ready());
                 if let Some(root) = managed_root { spawn_background_slot_upgrade_check(root, state.provision_lock()); }
@@ -739,7 +750,7 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
                 if let Some(root) = managed_root { let _ = ensure_managed_runtime_ready(&root, Some(&state)).await; }
             }
             DaemonRuntimeResolution::Unavailable { reason } => {
-                BootTelemetryContext::new("startup_prewarm", "foreground", NativeBootFailureStage::ManifestFetch, 0)
+                BootTelemetryContext::new("startup_prewarm", "foreground", startup_prewarm_unavailable_stage(&reason), 0)
                     .report(Some(&state), &reason);
                 state.publish_boot(DesktopRuntimeBootSnapshot::error("Couldn't finish setup. Check your connection and try again."));
             }
@@ -1764,7 +1775,10 @@ fn protected_external_or_legacy_flags(
     };
     d.machines.iter().fold((false, false), |(any, running), m| {
         let matches = match active_owner {
-            Some(owner) => m.owner_user_id.as_deref() == Some(owner) && m.install_source.as_deref() != Some("managed"),
+            Some(owner) => {
+                m.owner_user_id.as_deref() == Some(owner)
+                    && !matches!(m.install_source.as_deref(), Some("managed" | "managed-slot"))
+            }
             None => m.install_source.as_deref() == Some("external") || (m.install_source.is_none() && m.running),
         };
         (any || matches, running || (matches && m.running))
@@ -1799,9 +1813,7 @@ pub(crate) fn resolve_daemon_runtime_in_with_context(
     }
     match external_outcome {
         ExternalDaemonProbeOutcome::Unavailable { reason } => DaemonRuntimeResolution::Unavailable { reason },
-        ExternalDaemonProbeOutcome::Absent if has_running_protected => DaemonRuntimeResolution::Unavailable {
-            reason: "Running external or legacy local daemon detected for active account; skipping managed runtime install.".into(),
-        },
+        ExternalDaemonProbeOutcome::Absent if has_running_protected => DaemonRuntimeResolution::RunningProtectedExternal,
         ExternalDaemonProbeOutcome::Absent => DaemonRuntimeResolution::NeedsInstall,
         ExternalDaemonProbeOutcome::Verified(ext) => DaemonRuntimeResolution::VerifiedExternal(ext),
     }
@@ -2427,7 +2439,9 @@ pub async fn desktop_runtime_boot_retry(
     }
     let managed_root = resolve_default_managed_root();
     match resolve_runtime_for_prewarm(managed_root.clone()).await {
-        DaemonRuntimeResolution::VerifiedExternal(_) | DaemonRuntimeResolution::VerifiedManaged(_) => {
+        DaemonRuntimeResolution::VerifiedExternal(_)
+        | DaemonRuntimeResolution::VerifiedManaged(_)
+        | DaemonRuntimeResolution::RunningProtectedExternal => {
             let ready = DesktopRuntimeBootSnapshot::ready();
             coordinator.publish_boot(ready.clone());
             return Ok(ready);
@@ -2806,7 +2820,7 @@ mod tests {
         ));
         assert!(matches!(
             resolve_daemon_runtime_in_with_context(Some(&empty_managed), Ok(&clean_empty_env), (true, true)),
-            DaemonRuntimeResolution::Unavailable { .. }
+            DaemonRuntimeResolution::RunningProtectedExternal
         ));
         // Stopped external/legacy machine with genuinely Absent external CLI recovers cleanly via NeedsInstall.
         assert!(matches!(
@@ -3900,10 +3914,10 @@ mod tests {
             resolve_daemon_runtime_in_with_context(Some(&managed), Ok(&clean_env), (true, false)),
             DaemonRuntimeResolution::VerifiedManaged(_)
         ));
-        // 2. Absent + running external/legacy: blocks NeedsInstall when uncached.
+        // 2. Absent + running external/legacy: resolves to RunningProtectedExternal (Ready without downloading).
         assert!(matches!(
             resolve_daemon_runtime_in_with_context(Some(&empty_managed), Ok(&clean_env), (true, true)),
-            DaemonRuntimeResolution::Unavailable { .. }
+            DaemonRuntimeResolution::RunningProtectedExternal
         ));
         // 3. Unavailable / env timeout + stopped external/legacy: blocks silent managed hijack even when cached!
         assert!(matches!(
@@ -3919,9 +3933,39 @@ mod tests {
             resolve_daemon_runtime_in_with_context(Some(&managed), Err("shell timeout"), (false, false)),
             DaemonRuntimeResolution::VerifiedManaged(_)
         ));
+
+        // Managed-slot records must NOT be treated as external/legacy machines.
+        let managed_only_dir = make_temp_dir("acct-guard-managed-slot");
+        let managed_only_daemons = managed_only_dir.join("daemons");
+        fs::create_dir_all(&managed_only_daemons).unwrap();
+        fs::write(
+            managed_only_daemons.join("cm_mslot01.credential.json"),
+            format!(r#"{{"schemaVersion":1,"credential":"cmk_m","machineId":"cm_mslot01","ownerUserId":"u_alice","serverUrl":"{server_url}","wsUrl":"{ws_url}","installSource":"managed-slot"}}"#),
+        )
+        .unwrap();
+        assert_eq!(protected_external_or_legacy_flags(Some(&managed_only_dir), Some("u_alice")), (false, false));
+
+        // startup_prewarm_unavailable_stage never misclassifies local/pointer failures as ManifestFetch.
+        assert_eq!(
+            startup_prewarm_unavailable_stage("corrupt_current_json: invalid json"),
+            NativeBootFailureStage::CurrentPointer
+        );
+        assert_eq!(
+            startup_prewarm_unavailable_stage("symlink_rejected: /tmp/current.json"),
+            NativeBootFailureStage::CurrentPointer
+        );
+        assert_eq!(
+            startup_prewarm_unavailable_stage("Shell PATH is unavailable for external Alook CLI lookup."),
+            NativeBootFailureStage::CacheResolve
+        );
+        assert_ne!(
+            startup_prewarm_unavailable_stage("managed_root_unavailable"),
+            NativeBootFailureStage::ManifestFetch
+        );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&managed);
         let _ = fs::remove_dir_all(&empty_managed);
         let _ = fs::remove_dir_all(&empty_path_dir);
+        let _ = fs::remove_dir_all(&managed_only_dir);
     }
 }

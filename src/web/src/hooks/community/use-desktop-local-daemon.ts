@@ -32,6 +32,7 @@ import {
   confirmLocalMachineDeletedOnPrimary,
   isBridgeVerifiedForMachine,
   isBrowserOffline,
+  isEarlyBridgePassThroughInstallSource,
   isExternalBridgeInstallSource,
   makeGenericBootErrorStage,
   makeOfflineBootErrorStage,
@@ -289,7 +290,7 @@ export function useDesktopRuntimeBoot({
         if (!nativeReady) {
           const earlyBridge = await refreshLocalBridgeStatus().catch(() => null)
           if (isStepCancelled()) return
-          if (isBridgeVerifiedForMachine(earlyBridge, accountId) && isExternalBridgeInstallSource(earlyBridge.installSource)) {
+          if (isBridgeVerifiedForMachine(earlyBridge, accountId) && isEarlyBridgePassThroughInstallSource(earlyBridge.installSource)) {
             reportExternalReuseOnce(earlyBridge.machineId, Date.now() - checkStartedAt)
             commitStage({ kind: "connected", machineId: earlyBridge.machineId })
             void discoverLocalDaemonMachines()
