@@ -1,8 +1,8 @@
 import {
   and,
+  asc,
   desc,
   eq,
-  getTableColumns,
   gte,
   inArray,
   isNotNull,
@@ -23,7 +23,7 @@ import {
   communityMessageAttachment,
   communityMessageMark,
 } from "../../community-schema";
-import { communityBotBinding, communityMachine } from "../../community-machine-schema";
+import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
@@ -212,7 +212,7 @@ const eventCols = {
   ...botProfileCols,
 };
 
-const replyCols = {
+const messageAuthorCoreCols = {
   id: communityMessage.id,
   channelId: communityMessage.channelId,
   authorId: communityMessage.authorId,
@@ -224,10 +224,14 @@ const replyCols = {
   embeds: communityMessage.embeds,
   deletedAt: communityMessage.deletedAt,
   createdAt: communityMessage.createdAt,
-  hasAttachments: sql<string | null>`${communityMessageAttachment.messageId}`.as("has_attachments"),
   authorName: sql<string>`${user.name}`.as("author_name"),
   authorImage: sql<string | null>`${user.image}`.as("author_image"),
   authorAvatarVersion: sql<number | null>`${user.avatarVersion}`.as("author_avatar_version"),
+};
+
+const replyCols = {
+  ...messageAuthorCoreCols,
+  hasAttachments: sql<string | null>`${communityMessageAttachment.messageId}`.as("has_attachments"),
 };
 
 type TaskReplyRow = {
@@ -466,25 +470,9 @@ export async function getOwnerBotTaskDetailPreflight(
       })
       .from(user)
       .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
-      .innerJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
       .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerUserId), isNull(user.deletedAt))),
     db
-      .select({
-        id: communityMessage.id,
-        channelId: communityMessage.channelId,
-        authorId: communityMessage.authorId,
-        content: communityMessage.content,
-        type: communityMessage.type,
-        seq: communityMessage.seq,
-        replyToId: communityMessage.replyToId,
-        clientNonce: communityMessage.clientNonce,
-        embeds: communityMessage.embeds,
-        deletedAt: communityMessage.deletedAt,
-        createdAt: communityMessage.createdAt,
-        authorName: sql<string>`${user.name}`.as("author_name"),
-        authorImage: sql<string | null>`${user.image}`.as("author_image"),
-        authorAvatarVersion: sql<number>`${user.avatarVersion}`.as("author_avatar_version"),
-      })
+      .select(messageAuthorCoreCols)
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id))
       .where(eq(communityMessage.id, messageId))
@@ -719,18 +707,24 @@ export async function getOwnerBotTaskDetailData(
   const sourceAttachmentSlot = plan.add(
     db
       .select({
-        ...getTableColumns(communityAttachment),
-        uploaderOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("uploader_owner_user_id"),
+        id: communityAttachment.id,
         messageId: communityMessageAttachment.messageId,
-        position: communityMessageAttachment.position,
+        filename: communityAttachment.filename,
+        r2Key: communityAttachment.r2Key,
+        thumbnailR2Key: communityAttachment.thumbnailR2Key,
+        contentType: communityAttachment.contentType,
+        size: communityAttachment.size,
+        width: communityAttachment.width,
+        height: communityAttachment.height,
+        displayMode: communityAttachment.displayMode,
       })
       .from(communityMessageAttachment)
       .crossJoin(communityAttachment)
-      .leftJoin(user, and(eq(user.id, communityAttachment.uploaderId), isNull(user.deletedAt)))
       .where(and(
         eq(communityMessageAttachment.messageId, opts.messageId),
         eq(communityAttachment.id, communityMessageAttachment.attachmentId),
-      )),
+      ))
+      .orderBy(asc(communityMessageAttachment.position)),
   );
   const sourceReplyToSlot = plan.addIf(
     Boolean(opts.sourceReplyToId),
@@ -741,7 +735,6 @@ export async function getOwnerBotTaskDetailData(
           channelId: communityMessage.channelId,
           authorId: communityMessage.authorId,
           content: communityMessage.content,
-          deletedAt: communityMessage.deletedAt,
           authorName: sql<string>`${user.name}`.as("author_name"),
         })
         .from(communityMessage)
@@ -749,6 +742,7 @@ export async function getOwnerBotTaskDetailData(
         .where(and(
           eq(communityMessage.id, opts.sourceReplyToId!),
           eq(communityMessage.channelId, opts.channelId),
+          isNull(communityMessage.deletedAt),
         ))
         .limit(1),
     [],
@@ -781,9 +775,7 @@ export async function getOwnerBotTaskDetailData(
     ownerDoneRows.length > 0 && !doneEvents.some((e) => e.id === ownerDoneRows[0]!.id)
       ? [...doneEvents, ownerDoneRows[0]!]
       : doneEvents;
-  const sourceAttachments = sourceAttachmentRows
-    .map((r) => ({ ...r, targetId: opts.channelId }))
-    .sort((a, b) => a.position - b.position || (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
+  const sourceAttachments = sourceAttachmentRows.map((r) => ({ ...r, targetId: opts.channelId }));
 
   return {
     activeMarks,

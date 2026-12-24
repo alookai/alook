@@ -114,15 +114,17 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     // Private channel task (u-owner is NOT a member of cat-priv channel)
     insertMessage.run("msg-priv", "ch-priv", "u-peer-vis", "Private task", null, "2026-12-23T09:00:00.000Z", 1)
 
-    // 1. Single-bot task with source attachment AND source replyToId (no reply attachments, no blockers)
+    // 1. Single-bot task with 2 ordered source attachments AND source replyToId (no reply attachments, no blockers)
     insertMessage.run("msg-quoted", "ch-pub", "u-owner", "Quoted context", null, "2026-12-23T09:00:00.000Z", 1)
     insertMessage.run("msg-solo", "ch-pub", "u-owner", "Solo task with spec", "msg-quoted", "2026-12-23T09:01:00.000Z", 2)
     sqlite.prepare(
       `INSERT INTO community_attachment (id, uploader_id, r2_key, filename, content_type, size, width, height, created_at)
-       VALUES ('att-solo', 'u-owner', 'k/solo.png', 'solo.png', 'image/png', 1024, 200, 100, ?)`,
-    ).run(nowIso)
+       VALUES
+         ('att-solo-1', 'u-owner', 'k/solo-1.png', 'solo-1.png', 'image/png', 1024, 200, 100, ?),
+         ('att-solo', 'u-owner', 'k/solo.png', 'solo.png', 'image/png', 1024, 200, 100, ?)`,
+    ).run(nowIso, nowIso)
     sqlite.prepare(
-      `INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('msg-solo', 'att-solo', 0)`,
+      `INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('msg-solo', 'att-solo-1', 1), ('msg-solo', 'att-solo', 0)`,
     ).run()
     insertMark.run("mk-solo", "b-own", "ch-pub", "msg-solo", "Working", 1, 0, null, "2026-12-23T09:01:10.000Z", "2026-12-23T09:01:10.000Z")
     insertEvent.run("ev-solo-1", "u-owner", "b-own", "ch-pub", "msg-solo", "marked", "Working", null, "2026-12-23T09:01:10.000Z")
@@ -152,6 +154,12 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     insertEvent.run("ev-h-hid-2", "u-peer-hid", "b-peer-hid", "ch-pub", "msg-hmb", "progress", "Stealth 2", null, "2026-12-23T09:23:00.000Z")
     insertEvent.run("ev-h-hid-3", "u-peer-hid", "b-peer-hid", "ch-pub", "msg-hmb", "blocked", "Stealth 3", '["u-secret-blocker"]', "2026-12-23T09:24:00.000Z")
 
+    // 4. Multi-bot task where ONLY a visible peer is blocked on a distinct user (exercises delta blocker hydration)
+    insertMessage.run("msg-peer-blk", "ch-pub", "u-owner", "Peer-only blocker task", null, "2026-12-23T09:30:00.000Z", 6)
+    insertMark.run("mk-pb-own", "b-own", "ch-pub", "msg-peer-blk", "Own running", 1, 0, null, "2026-12-23T09:30:10.000Z", "2026-12-23T09:30:10.000Z")
+    insertMark.run("mk-pb-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "Blocked on PeerVisOwner", 0, 1, '["u-peer-vis"]', "2026-12-23T09:30:20.000Z", "2026-12-23T09:30:20.000Z")
+    insertEvent.run("ev-pb-1", "u-peer-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "blocked", "Blocked on PeerVisOwner", '["u-peer-vis"]', "2026-12-23T09:30:20.000Z")
+
     budgeted = createBudgetedD1(sqlite)
     env = {
       DB: budgeted.d1,
@@ -177,12 +185,14 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
       events: Array<{ id: string }>
     }
     expect(body.sourceMessage.id).toBe("msg-solo")
-    expect(body.sourceMessage.attachments?.map((a) => a.id)).toEqual(["att-solo"])
+    expect(body.sourceMessage.attachments?.map((a) => a.id)).toEqual(["att-solo", "att-solo-1"])
     expect(body.sourceMessage.replyTo).toMatchObject({ id: "msg-quoted", text: "Quoted context" })
     expect(body.events.map((e) => e.id)).toEqual(["ev-solo-1"])
 
-    // Wave 0: auth | Wave 1: preflight batch | Wave 2: detail batch (with sourceAttachments + sourceReplyTo)
+    // Wave 0: auth | Wave 1: preflight batch (3 SQL) | Wave 2: detail batch (10 SQL incl. sourceAttachments + sourceReplyTo)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
+    expect(budgeted.counters.d1Batches).toBe(2)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(14)
     expect(budgeted.counters.withSessionModes).toEqual(["first-primary", "first-primary"])
   })
 
@@ -202,6 +212,8 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
 
     // Wave 0: auth | Wave 1: preflight | Wave 2: detail | Wave 3: Promise.all([resolvePeers, hydrateReplies, resolveOwnedBlockers])
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Batches).toBe(2)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(16)
   })
 
   it("historical pagination (?before=) routes data reads to first-unconstrained replica", async () => {
@@ -216,6 +228,8 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     // Auth middleware uses first-primary; route data queries use first-unconstrained for ?before=
     expect(budgeted.counters.withSessionModes).toEqual(["first-primary", "first-unconstrained"])
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Batches).toBe(2)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(16)
   })
 
   it("Hide My Bots fail-closed isolation with hasMoreEvents + hiddenPeerBotIds > 0 completes in <= 5 waves with zero leakage", async () => {
@@ -241,12 +255,31 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
 
     // Wave 0: auth | Wave 1: preflight | Wave 2: detail | Wave 3: resolvePeers | Wave 4: listBotTaskEventsPage
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.d1Batches).toBe(2)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(15)
+  })
+
+  it("visible-peer-only blocker resolves via delta lookup after peer visibility gate", async () => {
+    const res = await callApi("/api/community/bots/tasks/msg-peer-blk")
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      task: { status: string; blockedBy?: Array<{ id: string; name: string }> }
+      events: Array<{ id: string; blockedBy?: Array<{ id: string }> }>
+    }
+    expect(body.task.status).toBe("blocked")
+    expect(body.task.blockedBy).toEqual([expect.objectContaining({ id: "u-peer-vis", name: "PeerVisOwner" })])
+    expect(body.events[0]?.blockedBy?.map((b) => b.id)).toEqual(["u-peer-vis"])
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.d1Batches).toBe(2)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(15)
   })
 
   it("unauthorized private channel request returns 404 in <= 2 waves (preflight only, zero detail queries)", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-priv")
     expect(res.status).toBe(404)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+    expect(budgeted.counters.d1Batches).toBe(1)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(4)
     expect(budgeted.counters.sqlLog.some((sql) => sql.includes("community_bot_task_event"))).toBe(false)
   })
 })

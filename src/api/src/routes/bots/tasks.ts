@@ -660,14 +660,12 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       [sourceMessage.id, toReplyPreview(sourceMessage, sourceAuthor.name)],
       ...allReplies.map((r) => [r.id, toReplyPreview(r, r.authorName)] as const),
     ])
-    if (detailData.sourceReplyTo && detailData.sourceReplyTo.deletedAt === null) {
+    if (detailData.sourceReplyTo) {
       replyPreviewById.set(
         detailData.sourceReplyTo.id,
         toReplyPreview(detailData.sourceReplyTo, detailData.sourceReplyTo.authorName),
       )
     }
-    const sourceAttachmentsPrefetched = Array.isArray(detailData.sourceAttachments)
-    const sourceReplyToPrefetched = detailData.sourceReplyTo !== undefined
     const threadChannelId = detailData.threadChannelId ?? null
     const replyLookupChannels =
       threadChannelId && threadChannelId !== sourceMessage.channelId
@@ -738,13 +736,10 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const hydrateFor = (
       pageRawReplies: ReadonlyArray<(typeof allReplies)[number]>,
     ): Promise<[AttachmentRows, HydratedReplyRows]> => {
-      const attachmentMessageIds = [
-        ...(!sourceAttachmentsPrefetched && detailData.sourceHasAttachments !== false ? [sourceMessage.id] : []),
-        ...pageRawReplies.filter((r) => r.hasAttachments !== false).map((r) => r.id),
-      ]
+      const attachmentMessageIds = pageRawReplies.filter((r) => r.hasAttachments !== false).map((r) => r.id)
       const missingReplyIds = [
         ...new Set(
-          [...(sourceReplyToPrefetched ? [] : [sourceMessage]), ...pageRawReplies]
+          pageRawReplies
             .map((m) => m.replyToId)
             .filter((id): id is string => Boolean(id && !replyPreviewById.has(id))),
         ),
@@ -765,7 +760,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       )
     }
 
-    // Owned-only slice is a guaranteed superset of final pageRawReplies (visible peers only push replies down),
+    // Owned-only slice is a guaranteed superset of final pageRawReplies under steady state,
     // letting peer visibility, reply hydration, and owned blocker hydration execute in 1 parallel wave.
     const ownedSlice = slicePage((botId) => botById.get(botId))
     const ownedActiveMarks = detailData.activeMarks.filter((m) => botById.has(m.botId))
@@ -795,8 +790,15 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const visibleActiveMarks = detailData.activeMarks.filter((m) => Boolean(resolveBot(m.botId)))
     const missingBlockerIds = [...collectDetailBlockerIds(sliced.pageEvents, visibleActiveMarks)]
       .filter((id) => !ownedBlockerIds.has(id))
-    if (missingBlockerIds.length > 0) {
-      const extraBlockers = await resolveBlockerMap(db, missingBlockerIds)
+    const ownedReplyIds = new Set(ownedSlice.pageRawReplies.map((r) => r.id))
+    const extraReplies = sliced.pageRawReplies.filter((r) => !ownedReplyIds.has(r.id))
+    if (missingBlockerIds.length > 0 || extraReplies.length > 0) {
+      const [[extraAttRows, extraReplyTargets], extraBlockers] = await Promise.all([
+        hydrateFor(extraReplies),
+        resolveBlockerMap(db, missingBlockerIds),
+      ])
+      attachmentRows.push(...extraAttRows)
+      hydratedReplyTargets.push(...extraReplyTargets)
       for (const [id, meta] of extraBlockers) blockerById.set(id, meta)
     }
 
@@ -834,11 +836,10 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       return blockedBy.length > 0 ? { ...ev, blockedBy } : ev
     })
 
-    const attachmentsByMessage = groupAttachments(
-      sourceAttachmentsPrefetched
-        ? [...(detailData.sourceAttachments ?? []), ...attachmentRows]
-        : attachmentRows,
-    )
+    const attachmentsByMessage = groupAttachments([
+      ...(detailData.sourceAttachments ?? []),
+      ...attachmentRows,
+    ])
     for (const target of hydratedReplyTargets) {
       if (target.deletedAt === null) {
         replyPreviewById.set(target.id, toReplyPreview(target, target.authorName))

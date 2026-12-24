@@ -82,6 +82,35 @@ function shouldSkipRedundantOverlayDispatch(
   return true
 }
 
+const TASK_REPLY_CHAIN_MAX_DEPTH = 50
+const MAX_DELETED_REPLY_TOMBSTONES = 100
+const deletedTaskReplyIdsByClient = new WeakMap<
+  CommunityWsHandlerContext["queryClient"],
+  Map<string, Set<string>>
+>()
+
+function recordDeletedTaskReplyId(
+  queryClient: CommunityWsHandlerContext["queryClient"],
+  taskMessageId: string,
+  deletedMessageId: string,
+) {
+  let byTask = deletedTaskReplyIdsByClient.get(queryClient)
+  if (!byTask) {
+    byTask = new Map()
+    deletedTaskReplyIdsByClient.set(queryClient, byTask)
+  }
+  let ids = byTask.get(taskMessageId)
+  if (!ids) {
+    ids = new Set()
+    byTask.set(taskMessageId, ids)
+  }
+  ids.add(deletedMessageId)
+  if (ids.size > MAX_DELETED_REPLY_TOMBSTONES) {
+    const oldest = ids.values().next().value
+    if (oldest !== undefined) ids.delete(oldest)
+  }
+}
+
 function pruneDeletedMessageFromOpenBotTaskDetails(
   queryClient: CommunityWsHandlerContext["queryClient"],
   deletedMessageId: string,
@@ -100,6 +129,7 @@ function pruneDeletedMessageFromOpenBotTaskDetails(
       })
       if (changed && typeof query.queryKey[2] === "string") {
         prunedTaskIds.add(query.queryKey[2])
+        recordDeletedTaskReplyId(queryClient, query.queryKey[2], deletedMessageId)
       }
       return changed ? { ...prev, pages: nextPages } : prev
     })
@@ -114,6 +144,7 @@ type BotTaskDetailChannelEvent =
 
 type CachedTaskDetailReply = {
   id: string
+  channelId?: string | null
   replyToId?: string | null
   replyTo?: { id?: string | null } | null
 }
@@ -130,16 +161,28 @@ type CachedTaskDetailPage = {
 function matchesReplyChain(
   replyToId: string,
   taskMessageId: string,
+  taskChannelId: string,
   pages: readonly CachedTaskDetailPage[],
+  deletedReplyIds: ReadonlySet<string> | undefined,
   messages: { get: (id: string) => { replyToId?: string | null } | undefined } | undefined,
 ): boolean {
-  const loadedReplyIds = new Set<string>()
+  const knownChainIds = new Set<string>(deletedReplyIds)
   for (const page of pages) {
-    for (const r of page.replies ?? []) loadedReplyIds.add(r.id)
+    for (const r of page.replies ?? []) {
+      knownChainIds.add(r.id)
+      // Preserve parent-channel links across pre-deleted intermediate replies even without collections.messages.
+      if (!r.channelId || r.channelId === taskChannelId) {
+        if (r.replyToId) knownChainIds.add(r.replyToId)
+        if (r.replyTo?.id) knownChainIds.add(r.replyTo.id)
+      }
+    }
   }
+  const visited = new Set<string>()
   let cursor: string | null | undefined = replyToId
-  for (let hop = 0; hop < 8 && cursor; hop += 1) {
-    if (cursor === taskMessageId || loadedReplyIds.has(cursor)) return true
+  for (let hop = 0; hop < TASK_REPLY_CHAIN_MAX_DEPTH && cursor; hop += 1) {
+    if (cursor === taskMessageId || knownChainIds.has(cursor)) return true
+    if (visited.has(cursor)) return false
+    visited.add(cursor)
     cursor = messages?.get(cursor)?.replyToId
   }
   return false
@@ -173,6 +216,10 @@ function invalidateOpenChannelBotTaskDetails(
   }
   const registry = getCommunityDbRegistry(queryClient)
   const parentMsgId = registry?.collections.channels.get(event.channelId)?.parentMessageId
+  const deletedByTask = deletedTaskReplyIdsByClient.get(queryClient)
+  const eventMsgReplyToId = event.kind === "create"
+    ? event.replyToId
+    : registry?.collections.messages.get(event.messageId)?.replyToId
   for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
     if (query.queryKey.length !== 3 || query.getObserversCount() === 0) continue
     const raw = query.state.data as (CachedTaskDetailPage & { pages?: CachedTaskDetailPage[] }) | undefined
@@ -190,10 +237,21 @@ function invalidateOpenChannelBotTaskDetails(
     }
     if (detail.task.channelId !== event.channelId) continue
 
+    const taskDeletedReplies = deletedByTask?.get(detail.task.messageId)
     if (event.kind === "create") {
       if (!event.replyToId) continue
       const hasUnloadedOlder = Boolean(pages[pages.length - 1]?.hasMoreOlder)
-      if (hasUnloadedOlder || matchesReplyChain(event.replyToId, detail.task.messageId, pages, registry?.collections.messages)) {
+      if (
+        hasUnloadedOlder
+        || matchesReplyChain(
+          event.replyToId,
+          detail.task.messageId,
+          detail.task.channelId,
+          pages,
+          taskDeletedReplies,
+          registry?.collections.messages,
+        )
+      ) {
         scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
       }
       continue
@@ -202,6 +260,17 @@ function invalidateOpenChannelBotTaskDetails(
     if (
       (event.kind === "delete" && event.prunedTaskIds?.has(detail.task.messageId))
       || matchesLoadedTaskMessage(event.messageId, detail, pages)
+      || (
+        Boolean(eventMsgReplyToId)
+        && matchesReplyChain(
+          eventMsgReplyToId!,
+          detail.task.messageId,
+          detail.task.channelId,
+          pages,
+          taskDeletedReplies,
+          registry?.collections.messages,
+        )
+      )
     ) {
       scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
     }

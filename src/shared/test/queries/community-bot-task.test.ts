@@ -292,9 +292,13 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(detail.threadChannelId).toBe("th_pub")
     expect(detail.sourceHasAttachments).toBe(false)
 
-    // Attachment existence probe returns true ONLY for messages that actually have attachments
+    // Attachment rows are returned ordered by position (SQL uq_message_attachment_position, 0 JS sort)
     sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run("att_src", "u_owner", "k/src.png", "src.png", "2026-12-20T01:00:00.000Z")
+      .run("att_src_1", "u_owner", "k/src1.png", "src1.png", "2026-12-20T01:00:00.000Z")
+    sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run("att_src", "u_owner", "k/src.png", "src.png", "2026-12-20T01:01:00.000Z")
+    sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 1)")
+      .run("m_pub", "att_src_1")
     sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)")
       .run("m_pub", "att_src")
     sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)")
@@ -312,7 +316,13 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
         targetId: "ch_pub",
         filename: "src.png",
         r2Key: "k/src.png",
-        position: 0,
+      }),
+      expect.objectContaining({
+        id: "att_src_1",
+        messageId: "m_pub",
+        targetId: "ch_pub",
+        filename: "src1.png",
+        r2Key: "k/src1.png",
       }),
     ])
     expect(detailWithAtt.sourceReplyTo).toBeNull()
@@ -330,9 +340,16 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       channelId: "ch_pub",
       authorId: "u_owner",
       content: "Ship task board",
-      deletedAt: null,
       authorName: "Owner",
     })
+    // Soft-deleted sourceReplyToId is filtered out directly in SQL
+    const detailWithDeletedSourceReply = await getOwnerBotTaskDetailData(db, {
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_reply_after_deleted",
+      channelId: "ch_pub",
+      sourceReplyToId: "m_reply_deleted",
+    })
+    expect(detailWithDeletedSourceReply.sourceReplyTo).toBeNull()
 
     const doneDetail = await getOwnerBotTaskDetailData(db, { botIds: ["b_sam"], messageId: "m_done", channelId: "ch_pub" })
     expect(doneDetail.threadReplies).toEqual([])
@@ -869,6 +886,11 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     const preflightAuthPlan = explainFor("k_ch_id")
     expect(preflightAuthPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(preflightAuthPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+    const preflightBotsPlan = explainFor("community_bot_binding")
+    expect(preflightBotsPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(preflightBotsPlan.some((r) => r.detail.includes("community_machine"))).toBe(false)
+    const preflightMsgPlan = explainFor("author_avatar_version")
+    expect(preflightMsgPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
 
     // Unauthorized caller on private channel is rejected by kernel evaluator using preflight authRow
     sqlite.prepare("DELETE FROM community_channel_member WHERE id = 'cm_unatt_o'").run()
@@ -882,7 +904,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(preflightMissing.sourceMessage).toBeNull()
     expect(preflightMissing.authRow).toBeUndefined()
 
-    // Source attachment hydration query uses index seek with 0 SCAN / 0 TEMP B-TREE
+    // Source attachment hydration & sourceReplyTo preview use index seeks with 0 SCAN / 0 TEMP B-TREE
     captured.length = 0
     await getOwnerBotTaskDetailData(db, {
       ownerUserId: "u_owner",
@@ -891,8 +913,14 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       channelId: "ch_pub",
       sourceReplyToId: "m_done",
     })
-    const sourceAttPlan = explainFor("uploader_owner_user_id")
+    const sourceAttPlan = explainFor("display_mode")
+    expect(sourceAttPlan.some((r) => r.detail.includes("community_message_attachment") && r.detail.includes("message_id=?"))).toBe(true)
     expect(sourceAttPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(sourceAttPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+    const sourceReplyToEntry = captured.find((q) => q.sql.includes("author_name") && q.sql.includes("limit ?") && !q.sql.includes("has_attachments"))
+    expect(sourceReplyToEntry).toBeDefined()
+    const sourceReplyToPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sourceReplyToEntry!.sql}`).all(...sourceReplyToEntry!.params) as Array<{ detail: string }>
+    expect(sourceReplyToPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(sourceReplyToPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
   })
 })
