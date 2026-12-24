@@ -5,23 +5,22 @@ import {
   clearAccountLocalStorage,
 } from "./account-local-storage"
 import {
-  bindDesktopOnboardingSetupTurnId,
-  cancelDesktopOnboardingSetupTurn,
-  clearDesktopOnboardingSetupTurns,
-  completeDesktopOnboardingSetupReply,
   DESKTOP_ONBOARDING_COMPLETED_PREFIX,
-  DESKTOP_ONBOARDING_SETUP_PROMPT,
+  DesktopOnboardingButlerError,
+  MANUAL_BUTLER_BIO,
+  MANUAL_BUTLER_WAKE_PROMPT,
   desktopOnboardingCompletedKey,
   extractHealthyDesktopAgents,
   formatDesktopAgentLabel,
+  initializeDesktopOnboardingButler,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
-  registerDesktopOnboardingSetupTurn,
   resolveDesktopOnboardingConnectErrorCode,
   resolveDesktopOnboardingConnectProgress,
   resolveDesktopOnboardingConnectStage,
   trackDesktopOnboardingEvent,
 } from "./desktop-onboarding"
+import { randomBotName } from "./bots/bot-random-name"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
 
 describe("desktop-onboarding storage and prompt", () => {
@@ -52,10 +51,12 @@ describe("desktop-onboarding storage and prompt", () => {
     vi.unstubAllGlobals()
   })
 
-  it("matches the approved first-turn setup prompt verbatim", () => {
-    expect(DESKTOP_ONBOARDING_SETUP_PROMPT).toBe(
-      "I'm new to Alook. Briefly explain what Alook can do for me and what we can set up together right here, then ask one quick question to get started.",
-    )
+  it("restores pre-#2233 butler bio, wake prompt, and capitalized randomBotName helper", () => {
+    expect(MANUAL_BUTLER_BIO).toContain("Your personal Alook butler")
+    expect(MANUAL_BUTLER_WAKE_PROMPT).toContain("I just set you up as my first Alook butler.")
+    const name = randomBotName()
+    expect(name.length).toBeGreaterThan(0)
+    expect(name[0]).toBe(name[0]!.toUpperCase())
   })
 
   it("isolates completion state per account, fails closed on empty id, and clears on logout/switch", () => {
@@ -218,9 +219,115 @@ describe("resolveDesktopOnboardingConnectProgress and stage", () => {
   })
 })
 
+describe("initializeDesktopOnboardingButler", () => {
+  it("reuses created.dmId directly with greet:false, allowRemoteMachines:true, and idempotent wake nonce", async () => {
+    const checkpoints: Array<{ botId?: string; dmChannelId?: string }> = []
+    const createBot = vi.fn().mockResolvedValue({ bot: { id: "bot_1" }, dmId: "dm_1" })
+    const openDm = vi.fn()
+    const sendWake = vi.fn().mockResolvedValue({ message: { id: "msg_1" } })
+
+    const res = await initializeDesktopOnboardingButler({
+      machineId: "cm_1",
+      runtime: "claude",
+      model: null,
+      onCheckpoint: (cp) => checkpoints.push(cp),
+      createBot,
+      openDm,
+      sendWake,
+    })
+
+    expect(res).toEqual({ botId: "bot_1", dmChannelId: "dm_1" })
+    expect(createBot).toHaveBeenCalledWith(expect.objectContaining({
+      description: MANUAL_BUTLER_BIO,
+      machineId: "cm_1",
+      runtime: "claude",
+      allowRemoteMachines: true,
+      greet: false,
+      image: expect.stringMatching(/^avatar:beam:/),
+    }))
+    expect(createBot.mock.calls[0]![0]).not.toHaveProperty("model")
+    expect(openDm).not.toHaveBeenCalled()
+    expect(sendWake).toHaveBeenCalledWith("dm_1", {
+      content: MANUAL_BUTLER_WAKE_PROMPT,
+      nonce: "onboard-butler-wake:bot_1",
+    })
+    expect(checkpoints).toEqual([{ botId: "bot_1", dmChannelId: "dm_1" }])
+  })
+
+  it("falls back to openDm when created.dmId is null, resumes from checkpoint on Step 3 retry, and aborts cleanly", async () => {
+    let saved: { botId?: string; dmChannelId?: string } = {}
+    const createBot = vi.fn().mockResolvedValue({ bot: { id: "bot_2" }, dmId: null })
+    const openDm = vi.fn().mockResolvedValue("dm_fallback")
+    const sendWake = vi.fn()
+      .mockRejectedValueOnce(new Error("wake 503"))
+      .mockResolvedValueOnce({ message: { id: "msg_2" } })
+
+    await expect(
+      initializeDesktopOnboardingButler({
+        machineId: "cm_2",
+        runtime: "opencode",
+        model: "openai/gpt-5",
+        checkpoint: saved,
+        onCheckpoint: (cp) => { saved = cp },
+        createBot,
+        openDm,
+        sendWake,
+      }),
+    ).rejects.toMatchObject({ name: "DesktopOnboardingButlerError", step: "send_wake" })
+
+    expect(createBot).toHaveBeenCalledWith(expect.objectContaining({ model: "openai/gpt-5" }))
+    expect(saved).toEqual({ botId: "bot_2", dmChannelId: "dm_fallback" })
+
+    const retryRes = await initializeDesktopOnboardingButler({
+      machineId: "cm_2",
+      runtime: "opencode",
+      model: "openai/gpt-5",
+      checkpoint: saved,
+      onCheckpoint: (cp) => { saved = cp },
+      createBot,
+      openDm,
+      sendWake,
+    })
+    expect(retryRes).toEqual({ botId: "bot_2", dmChannelId: "dm_fallback" })
+    expect(createBot).toHaveBeenCalledTimes(1)
+    expect(openDm).toHaveBeenCalledTimes(1)
+    expect(sendWake).toHaveBeenCalledTimes(2)
+    expect(sendWake).toHaveBeenLastCalledWith("dm_fallback", {
+      content: MANUAL_BUTLER_WAKE_PROMPT,
+      nonce: "onboard-butler-wake:bot_2",
+    })
+
+    // Step 2 openDm error wraps with step: "open_dm"
+    await expect(
+      initializeDesktopOnboardingButler({
+        machineId: "cm_3",
+        runtime: "claude",
+        checkpoint: { botId: "bot_3" },
+        createBot: vi.fn(),
+        openDm: vi.fn().mockRejectedValue(new Error("dm boom")),
+        sendWake: vi.fn(),
+      }),
+    ).rejects.toBeInstanceOf(DesktopOnboardingButlerError)
+
+    // Aborted mid-flight returns null without throwing
+    let aborted = false
+    const abortRes = await initializeDesktopOnboardingButler({
+      machineId: "cm_4",
+      runtime: "claude",
+      createBot: vi.fn().mockImplementation(async () => {
+        aborted = true
+        return { bot: { id: "bot_4" }, dmId: "dm_4" }
+      }),
+      openDm: vi.fn(),
+      sendWake: vi.fn(),
+      isAborted: () => aborted,
+    })
+    expect(abortRes).toBeNull()
+  })
+})
+
 describe("desktop-onboarding WAE funnel signals", () => {
   afterEach(() => {
-    clearDesktopOnboardingSetupTurns()
     vi.restoreAllMocks()
   })
 
@@ -244,7 +351,7 @@ describe("desktop-onboarding WAE funnel signals", () => {
     expect(resolveDesktopOnboardingConnectErrorCode({ ...base, connectSilentError: "aborted" })).toBe("launch_failed")
   })
 
-  it("emits lifecycle desktop.onboarding events, sanitizes invalid runtime slugs, and tracks setup_reply idempotently", () => {
+  it("emits lifecycle desktop.onboarding events and sanitizes invalid runtime slugs", () => {
     const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
 
     trackDesktopOnboardingEvent({ stage: "setup_prompt", outcome: "ok", target: "INVALID SLUG!!", durationMs: 42 })
@@ -258,57 +365,5 @@ describe("desktop-onboarding WAE funnel signals", () => {
       durationMs: 42,
       value: undefined,
     })
-
-    // Empty channelId is ignored; bounded LRU evicts oldest when > 8 pending
-    registerDesktopOnboardingSetupTurn("", "claude")
-    for (let i = 0; i < 9; i++) registerDesktopOnboardingSetupTurn(`ch-${i}`, "claude", Date.now())
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-0", turnId: "t0", status: "completed" })).toBe(false)
-    clearDesktopOnboardingSetupTurns()
-
-    // Turn ID mismatch guard + consume-once semantics across local & cloud paths
-    const startedAt = Date.now() - 1200
-    registerDesktopOnboardingSetupTurn("ch-welcome", "Claude", startedAt)
-    bindDesktopOnboardingSetupTurnId("ch-welcome", "turn-1")
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: undefined, status: "completed" })).toBe(false)
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: "turn-other", status: "completed" })).toBe(false)
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: "turn-1", status: "completed", durationMs: 950 })).toBe(true)
-    expect(trackSpy).toHaveBeenLastCalledWith({
-      kind: "lifecycle",
-      name: "desktop.onboarding",
-      surface: "setup_reply",
-      target: "claude",
-      outcome: "ok",
-      errorCode: undefined,
-      durationMs: 950,
-      value: undefined,
-    })
-    // Second completion for same turn is a no-op
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: "turn-1", status: "completed" })).toBe(false)
-
-    // Failed & cancelled outcomes + cancel + TTL expiry
-    registerDesktopOnboardingSetupTurn("ch-fail", "codex", Date.now() - 500)
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-fail", turnId: "t-f", status: "failed" })).toBe(true)
-    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
-      surface: "setup_reply",
-      target: "codex",
-      outcome: "error",
-      errorCode: "turn_failed",
-    }))
-
-    registerDesktopOnboardingSetupTurn("ch-cancel", "opencode", Date.now() - 500)
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-cancel", turnId: "t-c", status: "interrupted" })).toBe(true)
-    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
-      surface: "setup_reply",
-      target: "opencode",
-      outcome: "cancelled",
-      errorCode: "turn_interrupted",
-    }))
-
-    registerDesktopOnboardingSetupTurn("ch-aborted", "claude")
-    cancelDesktopOnboardingSetupTurn("ch-aborted")
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-aborted", turnId: "t-a", status: "completed" })).toBe(false)
-
-    registerDesktopOnboardingSetupTurn("ch-expired", "claude", Date.now() - 11 * 60_000)
-    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-expired", turnId: "t-e", status: "completed" })).toBe(false)
   })
 })

@@ -26,10 +26,6 @@ import {
   recordPersistedTurn,
   recordServerUpdatedAt,
 } from "@/lib/community/work/work-event-state"
-import {
-  clearDesktopOnboardingSetupTurns,
-  completeDesktopOnboardingSetupReply,
-} from "@/lib/community/desktop-onboarding"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import {
   clearReportedWorkRuntimeErrors,
@@ -639,11 +635,6 @@ export function handleWorkThreadUpdated(
   }
   if (merged.status === "failed" && completedTurnId) {
     finishWorkTurnTelemetry(completedTurnId, "failed", "cloud_ws")
-    completeDesktopOnboardingSetupReply({
-      channelId: thread.channelId,
-      turnId: completedTurnId,
-      status: "failed",
-    })
   }
   if (liveTurn?.terminal && (!completedTurnId || liveTurn.turnId === completedTurnId)) {
     if (isEmptyLocalTerminalTurn(liveTurn) || hasPersistedWorkTurnMessage(queryClient, thread.channelId, liveTurn.turnId)) {
@@ -742,7 +733,6 @@ export function ensureWorkLifecycleHooksRegistered(): void {
   registerWorkLifecycleHooks("work-events", {
     onResetAccount: (queryClient) => {
       clearWorkUndoAction()
-      clearDesktopOnboardingSetupTurns()
       clearReportedWorkRuntimeErrors()
       if (queryClient) clearWorkEventClientState(queryClient)
       resetWorkStreamStore()
@@ -760,11 +750,6 @@ export function ensureWorkLifecycleHooksRegistered(): void {
           })
         }
         finishWorkTurnTelemetry(workTurn.turnId, workTurn.status, "cloud_ws")
-        completeDesktopOnboardingSetupReply({
-          channelId: payload.channelId,
-          turnId: workTurn.turnId,
-          status: workTurn.status,
-        })
         markWorkThreadTurnPersisted(queryClient, payload.channelId, workTurn.turnId, payload.createdAt)
       }
     },

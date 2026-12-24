@@ -529,50 +529,6 @@ describe("workStreamStore (Route B)", () => {
     expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
   })
 
-  it("reports desktop onboarding setup_reply once from applyLocalWorkTurnDone including empty failed turns", async () => {
-    const onboarding = await import("@/lib/community/desktop-onboarding")
-    const analytics = await import("@/lib/analytics-foundation")
-    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-    try {
-      onboarding.registerDesktopOnboardingSetupTurn("ch_onb_ok", "claude")
-      onboarding.bindDesktopOnboardingSetupTurnId("ch_onb_ok", "t_onb_1")
-      applyLocalWorkTurnDone("ch_onb_ok", {
-        turnId: "t_onb_1",
-        status: "completed",
-        blocks: [{ kind: "text", text: "Hello!" }],
-        finalText: "Hello!",
-        durationMs: 800,
-      })
-      expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
-        kind: "lifecycle",
-        name: "desktop.onboarding",
-        surface: "setup_reply",
-        target: "claude",
-        outcome: "ok",
-        durationMs: 800,
-      }))
-
-      // Empty hidden failed turn still records setup_reply error
-      onboarding.registerDesktopOnboardingSetupTurn("ch_onb_fail", "codex")
-      applyLocalWorkTurnDone("ch_onb_fail", {
-        turnId: "t_onb_fail",
-        status: "failed",
-        blocks: [],
-        finalText: "",
-        error: "boom",
-      })
-      expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
-        surface: "setup_reply",
-        target: "codex",
-        outcome: "error",
-        errorCode: "turn_failed",
-      }))
-    } finally {
-      onboarding.clearDesktopOnboardingSetupTurns()
-      trackSpy.mockRestore()
-    }
-  })
-
   it("tracks work.turn TTFT and terminal outcomes once per turn across local_bridge and cloud_ws with bounded eviction", async () => {
     const analytics = await import("@/lib/analytics-foundation")
     const streamMod = await import("./work-stream")

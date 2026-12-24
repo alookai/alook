@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { serializeBeamSeed, parseBeamSeed } from "./seed-url"
+import { serializeBeamSeed, parseBeamSeed, randomBeamAvatar } from "./seed-url"
 
 describe("seed-url", () => {
   it("round-trips seed → url → seed", () => {
@@ -22,5 +22,13 @@ describe("seed-url", () => {
 
   it("returns null for an empty seed after the prefix", () => {
     expect(parseBeamSeed("avatar:beam:")).toBeNull()
+  })
+
+  it("generates unique avatar:beam:<uuid> seeds with randomBeamAvatar", () => {
+    const first = randomBeamAvatar()
+    const second = randomBeamAvatar()
+    expect(first).toMatch(/^avatar:beam:[0-9a-f-]+$/i)
+    expect(parseBeamSeed(first)).toBeTruthy()
+    expect(second).not.toBe(first)
   })
 })

@@ -3,31 +3,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { isPresenceOnline, requiresExplicitModel } from "@alook/shared"
+import { useCreateBot } from "@/hooks/community/use-bots"
 import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
-import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useOnboardingAccountEligibility } from "@/hooks/community/use-onboarding-account-eligibility"
-import { sendWorkTurnLocalFirst, type SendWorkTurnResult } from "@/hooks/community/use-work-local-win"
-import { useCreateWorkThread } from "@/hooks/community/use-work-threads"
-import { getErrorMessage, toastApiError } from "@/lib/api/client"
-import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import type { CommunityDbRegistry } from "@/lib/community-db/collections"
+import { apiFetch, getErrorMessage, toastApiError } from "@/lib/api/client"
 import { hasOtherOpenDialogInDocument } from "@/lib/community/active-dialog"
 import {
-  bindDesktopOnboardingSetupTurnId,
-  cancelDesktopOnboardingSetupTurn,
   DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC,
-  DESKTOP_ONBOARDING_SETUP_PROMPT,
+  DesktopOnboardingButlerError,
   extractHealthyDesktopAgents,
+  initializeDesktopOnboardingButler,
   markDesktopOnboardingCompleted,
-  registerDesktopOnboardingSetupTurn,
   resolveDesktopOnboardingConnectErrorCode,
   resolveDesktopOnboardingConnectProgress,
   resolveDesktopOnboardingConnectStage,
   trackDesktopOnboardingEvent,
   useDesktopOnboardingCompleted,
   type DesktopOnboardingAgent,
+  type DesktopOnboardingButlerCheckpoint,
   type DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
 import {
@@ -35,13 +30,11 @@ import {
   getLocalDaemonStateSnapshot,
   subscribeLocalDaemonState,
 } from "@/lib/community/desktop-local-daemon"
-import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
-import { workThreadHref } from "@/lib/community/navigation/community-route"
-import { setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import { useCommunityHistoryRouter } from "@/lib/community/navigation/navigation"
 import { refreshLocalBridgeStatus } from "@/lib/community/notifications/desktop-local-bridge"
+import { communityKeys } from "@/lib/query-keys"
 import { useAcceptedMachinePairing, useUiHandlers } from "@/stores/community"
-import { startOptimisticWorkLiveTurn } from "@/stores/community/work-stream"
 
 export const DESKTOP_ONBOARDING_DIALOG_MARKER = "desktop-onboarding-dialog"
 const DESKTOP_DIALOG_MARKERS = [DESKTOP_ONBOARDING_DIALOG_MARKER] as const
@@ -49,27 +42,9 @@ const DESKTOP_DIALOG_MARKERS = [DESKTOP_ONBOARDING_DIALOG_MARKER] as const
 export function useDesktopOnboarding({
   accountId,
   hasActiveShellOverlay,
-  rememberRuntimeDefaults,
-  settleOptimisticLiveTurn,
-  rollbackOptimisticSend,
 }: {
   accountId: string
   hasActiveShellOverlay: boolean
-  rememberRuntimeDefaults: (
-    projectId: string | null,
-    defaults: { runtime: string; model: string | null; effort: null },
-  ) => void
-  settleOptimisticLiveTurn: (
-    channelId: string,
-    optimisticTurnId: string,
-    res: SendWorkTurnResult,
-  ) => void
-  rollbackOptimisticSend: (
-    registry: CommunityDbRegistry | null,
-    channelId: string,
-    clientNonce: string | null,
-    optimisticTurnId: string | null,
-  ) => void
 }) {
   const completed = useDesktopOnboardingCompleted(accountId)
   const [sessionStarted, setSessionStarted] = useState(false)
@@ -84,13 +59,15 @@ export function useDesktopOnboarding({
   const [connectElapsedSec, setConnectElapsedSec] = useState(0)
 
   const queryClient = useQueryClient()
-  const currentUser = useCurrentUser()
-  const registry = useOptionalCommunityDbRegistry()
   const router = useCommunityHistoryRouter()
   const uiHandlers = useUiHandlers()
   const origin = useCommunityMutationOrigin()
   const acceptedPairing = useAcceptedMachinePairing()
-  const createThread = useCreateWorkThread()
+  const createBot = useCreateBot()
+  const butlerCheckpointRef = useRef<{
+    key: string
+    checkpoint: DesktopOnboardingButlerCheckpoint
+  } | null>(null)
 
   const localDaemonState = useSyncExternalStore(
     subscribeLocalDaemonState,
@@ -222,7 +199,8 @@ export function useDesktopOnboarding({
     connectSuccessLoggedRef.current = false
     connectErrorLoggedRef.current = null
     agentsLoggedRef.current = null
-  }, [sessionActive])
+    butlerCheckpointRef.current = null
+  }, [accountId, sessionActive])
 
   const runConnect = useCallback(async (options?: { capabilityAvailable?: boolean }) => {
     const capabilityAvailable = options?.capabilityAvailable ?? Boolean(runtimeCapability?.available)
@@ -419,106 +397,100 @@ export function useDesktopOnboarding({
       setStartingAgentId(agent.id)
       setLaunchAgentError(null)
       const startedAtMs = Date.now()
+      const currentSignal = source.signal
       const model = requiresExplicitModel(agent.id) ? (agent.defaultModelId ?? null) : null
-      let targetChannelId: string | null = null
-      let clientNonce: string | null = null
-      let optimisticTurnId: string | null = null
-      let navigated = false
+      const checkpointKey = `${accountId}:${connectedMachine.id}:${agent.id}`
+      const initialCheckpoint =
+        butlerCheckpointRef.current?.key === checkpointKey
+          ? butlerCheckpointRef.current.checkpoint
+          : {}
 
       try {
-        const { thread } = await createThread.mutateAsync({
-          projectId: null,
+        const result = await initializeDesktopOnboardingButler({
           machineId: connectedMachine.id,
-          cwd: null,
-          title: "Welcome to Alook",
           runtime: agent.id,
           model,
-          effort: null,
-        })
-        targetChannelId = thread.channelId
-        rememberRuntimeDefaults(null, {
-          runtime: agent.id,
-          model,
-          effort: null,
-        })
-
-        clientNonce = crypto.randomUUID()
-        optimisticTurnId = `opt-${clientNonce}`
-        if (registry?.runtime) {
-          acceptMessageIntent(
-            registry.runtime,
-            { kind: "dm", id: targetChannelId },
-            {
-              content: DESKTOP_ONBOARDING_SETUP_PROMPT,
-              author: {
-                id: currentUser.id,
-                name: currentUser.name,
-                avatar: currentUser.avatar ?? "",
+          checkpoint: initialCheckpoint,
+          onCheckpoint: (next) => {
+            butlerCheckpointRef.current = { key: checkpointKey, checkpoint: next }
+          },
+          createBot: (input) => createBot.mutateAsync(input),
+          openDm: async (botId) => {
+            const createdDm = await apiFetch<{ conversation?: { id?: string } }>(
+              "/api/community/channels",
+              {
+                method: "POST",
+                body: JSON.stringify({ type: "dm", userId: botId }),
+                signal: currentSignal,
               },
-              nonce: clientNonce,
-            },
-          )
-        }
-        startOptimisticWorkLiveTurn(targetChannelId, optimisticTurnId, {
-          sessionPhase: "reading",
-          optimisticPending: true,
+            )
+            return createdDm.conversation?.id ?? null
+          },
+          sendWake: (dmChannelId, payload) =>
+            apiFetch(`/api/community/channels/${encodeURIComponent(dmChannelId)}/messages`, {
+              method: "POST",
+              body: JSON.stringify(payload),
+              signal: currentSignal,
+            }),
+          isAborted: () => currentSignal.aborted,
         })
+        if (!result || currentSignal.aborted) {
+          setStartingAgentId(null)
+          return
+        }
 
-        setLastWorkThreadId(targetChannelId)
+        butlerCheckpointRef.current = null
+        void queryClient
+          .invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
+          .catch(() => undefined)
         markDesktopOnboardingCompleted(accountId)
         setSessionStarted(false)
         setStartingAgentId(null)
+        trackDesktopOnboardingEvent({
+          stage: "setup_prompt",
+          target: agent.id,
+          outcome: "ok",
+          durationMs: Math.max(0, Date.now() - startedAtMs),
+        })
 
-        const href = workThreadHref(targetChannelId)
-        navigated = true
+        const href = dmHref(result.dmChannelId)
         if (uiHandlers.replacePath) uiHandlers.replacePath(href)
         else router.replace(href)
-
-        registerDesktopOnboardingSetupTurn(targetChannelId, agent.id, startedAtMs)
-        const res = await sendWorkTurnLocalFirst(
-          queryClient,
-          {
-            channelId: targetChannelId,
-            content: DESKTOP_ONBOARDING_SETUP_PROMPT,
-            clientNonce,
-            runtime: agent.id,
-            model,
-            effort: null,
-          },
-          currentUser.id,
-        )
-        bindDesktopOnboardingSetupTurnId(targetChannelId, res.turnId)
-        trackDesktopOnboardingEvent({ stage: "setup_prompt", target: agent.id, outcome: "ok", durationMs: Math.max(0, Date.now() - startedAtMs) })
-        settleOptimisticLiveTurn(targetChannelId, optimisticTurnId, res)
       } catch (err) {
-        const elapsedMs = Math.max(0, Date.now() - startedAtMs)
-        if (navigated && targetChannelId) {
-          cancelDesktopOnboardingSetupTurn(targetChannelId)
-          trackDesktopOnboardingEvent({ stage: "setup_prompt", target: agent.id, outcome: "error", errorCode: "send_failed", durationMs: elapsedMs })
-          rollbackOptimisticSend(registry, targetChannelId, clientNonce, optimisticTurnId)
-          toastApiError(err, "Failed to send setup prompt")
+        if (currentSignal.aborted) {
+          setStartingAgentId(null)
           return
         }
-        trackDesktopOnboardingEvent({ stage: "setup_prompt", target: agent.id, outcome: "error", errorCode: "create_thread_failed", durationMs: elapsedMs })
+        const elapsedMs = Math.max(0, Date.now() - startedAtMs)
+        const cause = err instanceof DesktopOnboardingButlerError ? err.causeError : err
+        const errorCode =
+          err instanceof DesktopOnboardingButlerError
+            ? err.step === "create_bot"
+              ? "create_bot_failed"
+              : err.step === "open_dm"
+                ? "open_dm_failed"
+                : "send_failed"
+            : "create_bot_failed"
+        trackDesktopOnboardingEvent({
+          stage: "setup_prompt",
+          target: agent.id,
+          outcome: "error",
+          errorCode,
+          durationMs: elapsedMs,
+        })
         setStartingAgentId(null)
-        const message = getErrorMessage(err, "Couldn't start this agent. Try again.")
+        const message = getErrorMessage(cause, "Couldn't start this agent. Try again.")
         setLaunchAgentError(message)
-        toastApiError(err, "Couldn't start this agent")
+        toastApiError(cause, "Couldn't start this agent")
       }
     },
     [
       accountId,
       connectedMachine,
-      createThread,
-      currentUser.avatar,
-      currentUser.id,
-      currentUser.name,
+      createBot,
       queryClient,
-      registry,
-      rememberRuntimeDefaults,
-      rollbackOptimisticSend,
       router,
-      settleOptimisticLiveTurn,
+      source.signal,
       startingAgentId,
       uiHandlers,
     ],

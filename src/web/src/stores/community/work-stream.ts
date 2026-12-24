@@ -13,7 +13,6 @@ import {
   type WorkTurnTerminalStatus,
 } from "@alook/shared"
 import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { completeDesktopOnboardingSetupReply } from "@/lib/community/desktop-onboarding"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
 
 type BufferedStreamPatch = {
@@ -591,12 +590,6 @@ export function applyLocalWorkTurnDone(
 ): void {
   if (!frame.turnId || isWorkTurnFinalized(frame.turnId)) return
   finishWorkTurnTelemetry(frame.turnId, frame.status, "local_bridge")
-  completeDesktopOnboardingSetupReply({
-    channelId,
-    turnId: frame.turnId,
-    status: frame.status,
-    durationMs: frame.durationMs,
-  })
   if (
     isHiddenWorkTurn({
       status: frame.status,

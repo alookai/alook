@@ -18,3 +18,7 @@ export function parseBeamSeed(url: string | null | undefined): string | null {
   const seed = url.slice(BEAM_PREFIX.length)
   return seed.length > 0 ? seed : null
 }
+
+export function randomBeamAvatar(): string {
+  return serializeBeamSeed(crypto.randomUUID())
+}
