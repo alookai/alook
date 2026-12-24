@@ -1,4 +1,4 @@
-import { isValidCommunityUserTarget, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import { assertNever, isValidCommunityUserTarget, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
@@ -24,9 +24,17 @@ export function filterPresenceSnapshotBots(input: {
   botStatuses: readonly BotSnapshotStatusEntry[]
   mode: PresenceSnapshotBotFilterMode
 }): { scopeUserIds: string[]; botStatuses: BotSnapshotStatusEntry[] } {
-  const isRevealed = (id: string) =>
-    id !== input.viewerId
-    && (input.mode.kind === "pre_filtered_server" || input.mode.revealedBotIds.has(id))
+  const isRevealed = (id: string): boolean => {
+    if (id === input.viewerId) return false
+    switch (input.mode.kind) {
+      case "pre_filtered_server":
+        return true
+      case "direct_allowlist":
+        return input.mode.revealedBotIds.has(id)
+      default:
+        return assertNever(input.mode, "PresenceSnapshotBotFilterMode")
+    }
+  }
   const scopeUserIds: string[] = []
   for (const id of input.candidateBotIds) {
     if (isRevealed(id)) scopeUserIds.push(id)

@@ -1,10 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
-import { createLogger, WS_EVENTS, type HostCommand } from "@alook/shared"
+import { assertNever, createLogger, WS_EVENTS, type HostCommand } from "@alook/shared"
 import {
   dispatchBotPrivateInboxEventsBatch,
   resyncBotPrivateInboxForBots,
   type BotAuditWakeBroadcastEvent,
+  type DispatchPrivateInboxResult,
 } from "@alook/shared/bot-private-inbox-dispatch"
 import { notifyUserDOBatch } from "./ws-durable/user-broadcast-batch"
 import { recordWsDoAnalyticsEvent } from "./ws-durable/analytics"
@@ -17,6 +18,36 @@ const RESYNC_RUN_BATCH_LIMIT = 50
 
 type ScheduleChangeReason = "created" | "updated" | "deleted" | "run_updated"
 type ScheduleChange = { ownerUserId: string; eventId: string; reason: ScheduleChangeReason }
+type AlarmOutcome = "dispatched" | "skipped" | "blocked_access" | "pending" | "error"
+
+function toAnalyticsOutcome(outcome: AlarmOutcome): "ok" | "cancelled" | "error" {
+  switch (outcome) {
+    case "dispatched":
+      return "ok"
+    case "skipped":
+      return "cancelled"
+    case "blocked_access":
+    case "pending":
+    case "error":
+      return "error"
+    default:
+      return assertNever(outcome, "schedule.alarm_fire")
+  }
+}
+
+function toAlarmOutcome(outcome: DispatchPrivateInboxResult["outcome"]): AlarmOutcome {
+  switch (outcome) {
+    case "dispatched":
+    case "blocked_access":
+    case "pending":
+      return outcome
+    case "failed":
+    case "ignored":
+      return "skipped"
+    default:
+      return assertNever(outcome, "schedule.dispatch_outcome")
+  }
+}
 
 export class OwnerScheduleDurableObject extends DurableObject<Env> {
   private readonly inFlightRuns = new Set<string>()
@@ -222,16 +253,17 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     ownerUserId: string,
     scheduledAtMs: number,
     nowMs: number,
-    outcome: string,
+    outcome: AlarmOutcome,
   ): void {
+    const analyticsOutcome = toAnalyticsOutcome(outcome)
     recordWsDoAnalyticsEvent(this.env, {
       kind: "operation",
       name: "schedule.alarm_fire",
       actorId: ownerUserId,
       surface: "schedule",
       target: outcome,
-      outcome: outcome === "dispatched" ? "ok" : outcome === "skipped" ? "cancelled" : "error",
-      ...(outcome !== "dispatched" && outcome !== "skipped" ? { errorCode: outcome } : {}),
+      outcome: analyticsOutcome,
+      ...(analyticsOutcome === "error" ? { errorCode: outcome } : {}),
       durationMs: Math.max(0, nowMs - scheduledAtMs),
     })
   }
@@ -327,11 +359,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
             const scheduledAtMs = scheduledAtByEventId.get(ev.id)
             if (scheduledAtMs !== undefined) {
               scheduledAtByEventId.delete(ev.id)
-              const normalized =
-                outcome === "dispatched" || outcome === "blocked_access" || outcome === "pending"
-                  ? outcome
-                  : "skipped"
-              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, normalized)
+              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, toAlarmOutcome(outcome))
             }
           },
         },

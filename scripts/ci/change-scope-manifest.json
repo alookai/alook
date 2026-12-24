@@ -716,6 +716,16 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/agents-doc-contract.test.ts",
+      "prefixes": [
+        "src/shared/package.json",
+        "src/web/package.json",
+        "src/api/package.json",
+        "src/ws-do/package.json",
+        "src/daemon/package.json"
+      ]
+    },
+    {
       "file": "scripts/ci/release/android-toolchain.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"
