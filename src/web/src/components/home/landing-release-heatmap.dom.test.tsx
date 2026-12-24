@@ -5,6 +5,7 @@ import {
   LandingReleaseSection,
   buildReleaseHeatmapWindow,
 } from "./landing-release-section"
+import heatmapStyles from "./landing-release-heatmap.module.css"
 
 const { trackLandingCtaClicked } = vi.hoisted(() => ({
   trackLandingCtaClicked: vi.fn(),
@@ -88,13 +89,18 @@ describe("30-day release heatmap and slide-in section", () => {
     const featured = screen.getByTestId("landing-release-featured")
     expect(featured).toHaveAttribute("href", "/download")
     expect(featured).toHaveAttribute("data-variant", "outline")
-    expect(screen.getByTestId("landing-release-explore-more")).toHaveAttribute("href", "/changelog")
+    const exploreMore = screen.getByTestId("landing-release-explore-more")
+    expect(exploreMore).toHaveAttribute("href", "/changelog")
+    expect(exploreMore.parentElement?.parentElement).toHaveClass(heatmapStyles.sectionGrid)
 
     const cta = screen.getByTestId("landing-release-cta")
     expect(section).toHaveTextContent("We use Alook to ship Alook — and we ship a lot.")
     expect(cta).toHaveTextContent("Ship with Alook")
     expect(cta).toHaveAttribute("href", "/sign-in")
     expect(cta).toHaveAttribute("data-variant", "default")
+    expect(cta).toHaveAttribute("data-size", "lg")
+    expect(cta.parentElement).toHaveClass(heatmapStyles.ctaWrap)
+    expect("cta" in heatmapStyles).toBe(false)
     expect(section.querySelectorAll('[data-variant="default"]')).toHaveLength(1)
   })
 

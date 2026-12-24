@@ -164,6 +164,7 @@ describe("standalone interactive second screen", () => {
       expect(releaseCta).not.toBeNull()
       expect(releaseCta?.getAttribute("href")).toBe("/sign-in")
       expect(releaseCta?.getAttribute("data-variant")).toBe("default")
+      expect(releaseCta?.getAttribute("data-size")).toBe("lg")
       expect(releaseCta?.textContent).toContain("Ship with Alook")
       expect(releaseSection!.textContent).toContain("We use Alook to ship Alook — and we ship a lot.")
       expect(releaseSection!.querySelectorAll("a a")).toHaveLength(0)
