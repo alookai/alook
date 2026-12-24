@@ -800,7 +800,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopPromise = Promise.resolve().then(async () => {
         try {
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
-          try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { await accountLoginManager.cancelAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           const teardownResults = await Promise.allSettled([
