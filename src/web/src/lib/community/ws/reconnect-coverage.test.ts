@@ -126,6 +126,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   channelPermissions: () => communityKeys.channelPermissions("ch_focus"),
   threadParticipants: () => communityKeys.threadParticipants("ch_focus"),
   pins: () => communityKeys.pins("ch_focus"),
+  pinnedIdsSeed: () => communityKeys.pinnedIdsSeed("ch_focus"),
   serverFollowingBots: () => communityKeys.serverFollowingBots("srv_b"),
   dmFollowingBots: () => communityKeys.dmFollowingBots(),
   threads: () => communityKeys.threads("ch_focus"),

@@ -656,13 +656,19 @@ function policyExecutors(
       const focusedChannelIdSet = new Set(channelIds)
       const inactiveCachedPinChannelIds = new Set<string>()
       for (const key of queryKeys) {
-        if (isChannelScopedQueryKey(key, "pins") && !focusedChannelIdSet.has(key[2])) {
+        if ((isChannelScopedQueryKey(key, "pins") || isChannelScopedQueryKey(key, "pinned-ids-seed")) && !focusedChannelIdSet.has(key[2])) {
           inactiveCachedPinChannelIds.add(key[2])
         }
       }
       const tasks = [
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), refetchType: "active" })),
-        ...[...inactiveCachedPinChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), exact: true, refetchType: "none" })),
+        ...channelIds.flatMap((channelId) => [
+          queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), refetchType: "active" }),
+          queryClient.invalidateQueries({ queryKey: communityKeys.pinnedIdsSeed(channelId), exact: true, refetchType: "none" }),
+        ]),
+        ...[...inactiveCachedPinChannelIds].flatMap((channelId) => [
+          queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), exact: true, refetchType: "none" }),
+          queryClient.invalidateQueries({ queryKey: communityKeys.pinnedIdsSeed(channelId), exact: true, refetchType: "none" }),
+        ]),
       ]
       if (tasks.length === 0) return
       const settled = await Promise.allSettled(tasks)
