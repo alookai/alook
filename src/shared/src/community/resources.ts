@@ -9,7 +9,31 @@ import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
-import { isWorkThreadOwnerUnreadCandidate } from "./work-threads"
+import { hasWorkTurnEmbed } from "./work-turn-embed"
+
+const LEGACY_WORK_THREAD_APPROVAL_TYPES = new Set([
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
+])
+
+function isLegacyWorkThreadOwnerUnreadCandidate(message: {
+  type?: string | null
+  authorRole?: string | null
+  botCreation?: unknown
+  serverSetup?: unknown
+  botTrigger?: unknown
+  embeds?: readonly unknown[]
+}): boolean {
+  if (message.type === "system") return false
+  if (message.authorRole === "work_agent") return true
+  if (typeof message.type === "string" && LEGACY_WORK_THREAD_APPROVAL_TYPES.has(message.type)) return true
+  if (message.botCreation != null || message.serverSetup != null || message.botTrigger != null) return true
+  if (hasWorkTurnEmbed(message.embeds)) return true
+  return Array.isArray(message.embeds) && message.embeds.some(
+    (embed) => typeof embed === "object" && embed !== null && (embed as { kind?: unknown }).kind === "bot_trigger_request",
+  )
+}
 
 const id = z.string().min(1)
 const nullableId = id.nullable()
@@ -361,7 +385,7 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
     const message = entry.messages.find(message => message.id === target.id)
     const allowedWorkThreadAssistantTarget =
       entry.channel.type === "work_thread"
-      && (message ? isWorkThreadOwnerUnreadCandidate(message) : true)
+      && (message ? isLegacyWorkThreadOwnerUnreadCandidate(message) : true)
     if (entry.channel.type === "forum" || target.channelId !== entry.channelId
       || (target.authorId === entry.viewerId && !allowedWorkThreadAssistantTarget)
       || target.seq <= entry.newBoundary.afterSeq || target.seq > entry.page.latestSeq

@@ -103,19 +103,15 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(64)
+    expect(eventTypes).toHaveLength(62)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
   })
 
-  it("assigns reconnect policies to every active event and keeps ignored work events policy-free", () => {
-    for (const [type, entry] of Object.entries(communityWsRegistry)) {
-      if (type === "community:work.stream" || type === "community:work_thread.updated") {
-        expect(entry.reconnectPolicies).toEqual([])
-      } else {
-        expect(entry.reconnectPolicies.length).toBeGreaterThan(0)
-      }
+  it("assigns reconnect policies to every active event", () => {
+    for (const entry of Object.values(communityWsRegistry)) {
+      expect(entry.reconnectPolicies.length).toBeGreaterThan(0)
     }
   })
 
@@ -277,15 +273,14 @@ describe("community WebSocket registry", () => {
     expect(ambiguousContext.unreadBumpEvidence?.get(bump)).toBeUndefined()
   })
 
-  it("ignores community:work.stream and community:work_thread.updated without loading ./work-events or discovering updates, and drops runningWorkThreads in handleBotRuntimeSnapshot", async () => {
+  it("drops runningWorkThreads in handleBotRuntimeSnapshot without loading ./work-events or discovering updates", async () => {
     vi.resetModules()
     const loadWorkEventsSpy = vi.fn(() => {
       throw new Error("work-events must not be loaded by ws/registry")
     })
     vi.doMock("./work-events", loadWorkEventsSpy)
     try {
-      const [freshRegistry, lifecycle, collections, actualPresence] = await Promise.all([
-        import("./registry"),
+      const [lifecycle, collections, actualPresence] = await Promise.all([
         import("@/lib/business-schema-lifecycle"),
         import("@/lib/community-db/collections"),
         vi.importActual<typeof import("./presence-machine-events")>("./presence-machine-events"),
@@ -295,22 +290,6 @@ describe("community WebSocket registry", () => {
       const unregister = collections.registerCommunityDbRegistry(db)
       const discover = vi.spyOn(lifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
       try {
-        const ctx = {
-          ...dispatchContext(queryClient),
-          communityStore: db.runtime.ui,
-          wsStore: db.runtime.ws,
-          messageStreamStore: db.runtime.messageStream,
-        }
-        const streamRes = freshRegistry.dispatchCommunityWsEvent(
-          communityWsEventFixtures["community:work.stream"],
-          ctx,
-        )
-        const updatedRes = freshRegistry.dispatchCommunityWsEvent(
-          communityWsEventFixtures["community:work_thread.updated"],
-          ctx,
-        )
-        expect(streamRes).toBeUndefined()
-        expect(updatedRes).toBeUndefined()
         expect(loadWorkEventsSpy).not.toHaveBeenCalled()
         expect(discover).not.toHaveBeenCalled()
 

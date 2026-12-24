@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import * as embed from "../src/community/work-turn-embed";
-import * as workThreads from "../src/community/work-threads";
 import * as sharedBarrel from "../src/index";
 
 describe("community-work-turn-embed", () => {
@@ -63,7 +62,7 @@ describe("community-work-turn-embed", () => {
     ).toBe(false);
   });
 
-  it("re-exports identical schema references through work-threads and the shared barrel", () => {
+  it("re-exports identical schema references through the shared barrel", () => {
     const schemaNames = [
       "WorkSessionUsageSchema",
       "WorkTurnTerminalStatusSchema",
@@ -78,58 +77,7 @@ describe("community-work-turn-embed", () => {
     ] as const;
 
     for (const name of schemaNames) {
-      expect(workThreads[name]).toBe(embed[name]);
       expect(sharedBarrel[name]).toBe(embed[name]);
     }
-  });
-
-  it("validates SendWorkTurnSchema retryMessageId compatibility with empty content and send mode only", () => {
-    expect(
-      workThreads.SendWorkTurnSchema.parse({
-        retryMessageId: "msg_user_1",
-      }),
-    ).toEqual({
-      content: "",
-      retryMessageId: "msg_user_1",
-    });
-
-    expect(
-      workThreads.SendWorkTurnSchema.parse({
-        content: "",
-        mode: "send",
-        retryMessageId: "  msg_user_2  ",
-        turnId: "wt_retry_1234",
-        localDispatched: true,
-      }),
-    ).toMatchObject({
-      content: "",
-      mode: "send",
-      retryMessageId: "msg_user_2",
-      turnId: "wt_retry_1234",
-      localDispatched: true,
-    });
-
-    expect(
-      workThreads.SendWorkTurnSchema.safeParse({
-        content: "retry",
-        mode: "steer",
-        retryMessageId: "msg_user_1",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      workThreads.SendWorkTurnSchema.safeParse({
-        content: "retry",
-        mode: "queue",
-        retryMessageId: "msg_user_1",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      workThreads.SendWorkTurnSchema.safeParse({
-        content: "retry",
-        retryMessageId: "   ",
-      }).success,
-    ).toBe(false);
   });
 });

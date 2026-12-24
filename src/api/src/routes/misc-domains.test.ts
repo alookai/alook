@@ -1,5 +1,7 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../test/messaging-kernel-v2/legacy-route-mock"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WORK_THREAD_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+
+const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 import {

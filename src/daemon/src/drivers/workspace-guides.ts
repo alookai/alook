@@ -1,15 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
+import { join } from "node:path";
 import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import { readBoundedRegularFileUtf8 } from "../util/security.js";
 
 const MANAGED_GUIDE_MAX_BYTES = 128 * 1024;
 
 export const ALOOK_RICH_FORMAT_GUIDE_FILENAME = "alook-rich-format.md";
-export const ALOOK_INLINE_HTML_GUIDE_FILENAME = "alook-inline-html.md";
-export const ALOOK_WORK_THREAD_GUIDE_FILENAME = "alook-work-thread.md";
 export const ALOOK_DOC_GUIDE_FILENAME = "alook-doc.md";
 export const ALOOK_LOCAL_CLONES_GUIDE_FILENAME = "alook-local-clones.md";
 export const ALOOK_MEMORY_GUIDE_FILENAME = "alook-memory.md";
@@ -91,15 +88,6 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "    - Read/update the same `<= 64 KiB` JSON state from CLI via `$ALOOK_CLI page state get --id <page_id>` and `$ALOOK_CLI page state set --id <page_id> --base-version <n> (--patch '<json>' | --file <path> | --stdin) [--replace]` (browser-only live sync, 0 bot wakes; on `409 STATE_VERSION_CONFLICT`, merge `current` and retry with `current.version`).",
   "- **Manage**: `$ALOOK_CLI page list` / `$ALOOK_CLI page delete --id <page_id>`.",
   "  - `page delete` permanently destroys the hosted files and unlinks all cards; deleting a message removes only that link.",
-  "",
-].join("\n");
-
-export const ALOOK_INLINE_HTML_GUIDE_CONTENT = [
-  "# Alook Inline HTML Guide",
-  "",
-  "Use this guide whenever you author an inline HTML preview in an Alook Work Thread. Upload the `.html` file with `$ALOOK_CLI message attachment upload --file <path>.html` (it attaches automatically to your reply), then embed it using the returned attachment ID.",
-  "",
-  INLINE_HTML_PREVIEW_RULES,
   "",
 ].join("\n");
 
@@ -402,20 +390,6 @@ function removeLegacyManagedGuide(workingDirectory: string): boolean {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
     throw error;
   }
-}
-
-export function syncWorkThreadInlineHtmlGuide(guidesDir: string): string {
-  mkdirSync(guidesDir, { recursive: true });
-  const target = resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME);
-  syncManagedFile(target, ALOOK_INLINE_HTML_GUIDE_CONTENT);
-  return target;
-}
-
-export function syncWorkThreadGuide(guidesDir: string): string {
-  mkdirSync(guidesDir, { recursive: true });
-  const target = resolve(guidesDir, ALOOK_WORK_THREAD_GUIDE_FILENAME);
-  syncManagedFile(target, WORK_THREAD_CLI_GUIDE_CONTENT);
-  return target;
 }
 
 export function syncWorkspaceGuides(workingDirectory: string): boolean {

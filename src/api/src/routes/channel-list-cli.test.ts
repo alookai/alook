@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
-import { FORUM_ARCHIVE_TAG, WORK_THREAD_HEADER, type ChannelListItem, type CommunityCliChannelGroup } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, type ChannelListItem, type CommunityCliChannelGroup } from "@alook/shared"
+
+const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import type { ApiEnv } from "../types"

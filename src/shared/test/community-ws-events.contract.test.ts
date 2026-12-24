@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 64-event inventory", () => {
-    expect(names).toHaveLength(64)
+  it("locks the exact 62-event inventory", () => {
+    expect(names).toHaveLength(62)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -341,9 +341,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // pre-reload v25/v26 browser tabs harmlessly drop 5-pool events until reload, and purely additive
 // optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived},
 // m.authorRole) are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
+// Removing retired zero-producer events (community:work.stream, community:work_thread.updated) after all
+// WS-DO/API emitters were retired in N3 is similarly rolling-safe without bumping v26.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "d526ef43c075cd73f3e3f48eb42864c12a618a7e66225c275cf7d92c95648f33",
+  fingerprint: "ee9245cc0e7a090142b312e67c673d48d3aa907ef24c66715c9b57a2259e22b2",
 } as const
 
 function assertCommunityWsContractLock(

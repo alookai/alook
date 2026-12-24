@@ -423,8 +423,6 @@ export type {
   CommunityBotFollowUpdate,
   CommunityBotTaskUpdate,
   CommunityBotImStatus,
-  CommunityWorkStream,
-  CommunityWorkThreadUpdated,
   CommunityWsEvent,
   CommunityBrowserEventEnvelope,
   CommunityBrowserEventFailureReason,
@@ -753,7 +751,7 @@ export * from "./community/state-machines";
 export type {
   StoredBotWebhook,
 } from "./db/queries/community/bot-webhook";
-export * from "./community/work-threads";
+export * from "./community/work-turn-embed";
 export type { WorkProjectRow, WorkThreadMetaRow } from "./db/work-threads-schema";
 export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/community/read-state";
 export { mapWithConcurrency, pipelineBounded, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";

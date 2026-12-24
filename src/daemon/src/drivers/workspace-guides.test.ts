@@ -1,25 +1,19 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
 import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
-  ALOOK_INLINE_HTML_GUIDE_CONTENT,
-  ALOOK_INLINE_HTML_GUIDE_FILENAME,
   ALOOK_LOCAL_CLONES_GUIDE_CONTENT,
   ALOOK_LOCAL_CLONES_GUIDE_FILENAME,
   ALOOK_MEMORY_GUIDE_CONTENT,
   ALOOK_MEMORY_GUIDE_FILENAME,
   ALOOK_RICH_FORMAT_GUIDE_CONTENT,
   ALOOK_RICH_FORMAT_GUIDE_FILENAME,
-  ALOOK_WORK_THREAD_GUIDE_FILENAME,
   LEGACY_ALOOK_PAGE_GUIDE_CONTENT,
   LEGACY_ALOOK_PAGE_GUIDE_FILENAME,
-  syncWorkThreadGuide,
-  syncWorkThreadInlineHtmlGuide,
   syncWorkspaceGuides,
 } from "./workspace-guides.js";
 
@@ -144,37 +138,8 @@ describe("syncWorkspaceGuides", () => {
     }
   });
 
-  it("shares canonical INLINE_HTML_PREVIEW_RULES across rich-format and work-thread guides and syncs alook-inline-html.md", () => {
+  it("includes canonical INLINE_HTML_PREVIEW_RULES in rich-format guide", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(INLINE_HTML_PREVIEW_RULES);
-    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).toContain(INLINE_HTML_PREVIEW_RULES);
-    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("--ask");
-    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("Alook Page");
-    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("Alook Doc");
-    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("--attachment");
-
-    const dir = mkdtempSync(join(tmpdir(), "alook-inline-html-guide-"));
-    try {
-      const guidesDir = join(dir, "nested", "guides");
-      const target = syncWorkThreadInlineHtmlGuide(guidesDir);
-      expect(isAbsolute(target)).toBe(true);
-      expect(target).toBe(resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME));
-      expect(readFileSync(target, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
-
-      writeFileSync(target, "stale inline html guide", "utf8");
-      expect(syncWorkThreadInlineHtmlGuide(guidesDir)).toBe(target);
-      expect(readFileSync(target, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
-
-      const workGuideTarget = syncWorkThreadGuide(guidesDir);
-      expect(isAbsolute(workGuideTarget)).toBe(true);
-      expect(workGuideTarget).toBe(resolve(guidesDir, ALOOK_WORK_THREAD_GUIDE_FILENAME));
-      expect(readFileSync(workGuideTarget, "utf8")).toBe(WORK_THREAD_CLI_GUIDE_CONTENT);
-
-      writeFileSync(workGuideTarget, "stale work thread guide", "utf8");
-      expect(syncWorkThreadGuide(guidesDir)).toBe(workGuideTarget);
-      expect(readFileSync(workGuideTarget, "utf8")).toBe(WORK_THREAD_CLI_GUIDE_CONTENT);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 
   it("places the 4-surface Choosing the right surface decision guide up front in alook-rich-format.md without duplication", () => {

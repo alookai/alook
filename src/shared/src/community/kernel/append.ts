@@ -3,11 +3,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
-import {
-  hasWorkTurnEmbed,
-  isWorkThreadApprovalCardType,
-  WORK_TURN_NONCE_PREFIX,
-} from "../work-threads";
+import { hasWorkTurnEmbed } from "../work-turn-embed";
 import { isStoredChannelType, type StoredChannelType } from "../../lib/community-roles";
 import type { Database } from "../../db";
 import { runAtomicBatch } from "../../db/batch";
@@ -73,6 +69,17 @@ function serializeMentionIds(
   return ids.length > 0 ? JSON.stringify(ids) : null;
 }
 
+const WORK_TURN_NONCE_PREFIX = "srv:work-turn:";
+const APPROVAL_CARD_TYPES = new Set([
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
+]);
+
+function isApprovalCardType(type: string | null | undefined): boolean {
+  return typeof type === "string" && APPROVAL_CARD_TYPES.has(type);
+}
+
 function isWorkTurnEmbed(embeds: string | null | undefined): boolean {
   if (!embeds || !embeds.includes('"work_turn"')) return false;
   try {
@@ -91,7 +98,7 @@ function inferAuthorRole(
   if (cmd.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) return "work_agent";
   if (
     channelType === "work_thread"
-    && (isWorkThreadApprovalCardType(cmd.type) || isWorkTurnEmbed(cmd.embeds))
+    && (isApprovalCardType(cmd.type) || isWorkTurnEmbed(cmd.embeds))
   ) {
     return "work_agent";
   }
@@ -106,7 +113,7 @@ function isSilentNoReplyWorkTurn(
   attachmentCount: number,
 ): boolean {
   if (channelType !== "work_thread" || authorRole !== "work_agent") return false;
-  if (isWorkThreadApprovalCardType(msgType) || msgType === DECISION_CARD_MESSAGE_TYPE || attachmentCount > 0) {
+  if (isApprovalCardType(msgType) || msgType === DECISION_CARD_MESSAGE_TYPE || attachmentCount > 0) {
     return false;
   }
   const trimmed = content.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
@@ -452,7 +459,7 @@ async function commitAppendBatch(
   ) {
     const includeSelfInWorkThread =
       caps.supportsWorkAgentRole &&
-      (authorRole === "work_agent" || isWorkThreadApprovalCardType(msgType));
+      (authorRole === "work_agent" || isApprovalCardType(msgType));
     statements.push(
       db
         .update(accountChannelCursor)

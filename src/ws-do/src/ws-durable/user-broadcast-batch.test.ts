@@ -93,11 +93,10 @@ describe("user-broadcast-batch", () => {
     } as unknown as WsDurableContext
 
     const payloads = Array.from({ length: 50 }, (_, i) => ({
-      type: WS_EVENTS.WORK_STREAM,
-      channelId: "wt_1",
-      turnId: "turn_1",
-      streamSeq: i + 1,
-      patch: { op: "text_delta", blockIndex: 0, text: `chunk-${i + 1}` },
+      type: WS_EVENTS.PAGE_STATE_UPDATED,
+      pageId: "page_1",
+      version: i + 1,
+      updatedAt: "2026-12-20T00:00:00.000Z",
     }))
 
     const ok = await notifyUserDOBatch(context, "u_owner", payloads)
@@ -105,8 +104,8 @@ describe("user-broadcast-batch", () => {
     expect(stubFetch).toHaveBeenCalledTimes(1)
     expect(authorizeCommunityDeliveryEvents).toHaveBeenCalledTimes(1)
     expect(deliveredFrames).toHaveLength(50)
-    const seqs = deliveredFrames.map((raw) => (JSON.parse(raw) as { streamSeq: number }).streamSeq)
-    expect(seqs).toEqual(Array.from({ length: 50 }, (_, i) => i + 1))
+    const versions = deliveredFrames.map((raw) => (JSON.parse(raw) as { version: number }).version)
+    expect(versions).toEqual(Array.from({ length: 50 }, (_, i) => i + 1))
   })
 
   it("filters per-event via real filterDeliverableCommunityContent in handleUserFetch without dropping readable or control events", async () => {

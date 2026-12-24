@@ -22,12 +22,6 @@ import {
   CommunityServerResourceSchema,
   CommunityThreadsReadSchema,
 } from "./resources"
-import {
-  isWorkThreadApprovalCardType,
-  isWorkThreadOwnerUnreadCandidate,
-  isWorkThreadUnreadTarget,
-  WORK_THREAD_APPROVAL_CARD_TYPES,
-} from "./work-threads"
 
 const timestamp = "2026-12-11T12:00:00.000Z"
 
@@ -478,36 +472,6 @@ describe("work_thread owner unread candidates and newBoundary.target validation"
     profiles: targetAuthorId === "u1" ? [baseProfile] : [baseProfile, peerProfile],
     page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 },
     surfaceReceipt: { channelId: channel.id, surfaceKind: channel.type === "work_thread" ? "work_thread" as const : "channel" as const },
-  })
-
-  it("validates shared approval card helpers and owner unread candidate shapes including direct raw type", () => {
-    expect(WORK_THREAD_APPROVAL_CARD_TYPES).toEqual([
-      "bot_creation_request",
-      "server_setup_request",
-      "bot_trigger_request",
-    ])
-    for (const type of WORK_THREAD_APPROVAL_CARD_TYPES) {
-      expect(isWorkThreadApprovalCardType(type)).toBe(true)
-      expect(isWorkThreadOwnerUnreadCandidate({ type })).toBe(true)
-      expect(isWorkThreadUnreadTarget({ authorId: "u1", type, content: "" }, "u1")).toBe(true)
-    }
-    expect(isWorkThreadApprovalCardType("chat")).toBe(false)
-    expect(isWorkThreadApprovalCardType(null)).toBe(false)
-    expect(isWorkThreadOwnerUnreadCandidate({ type: "system", authorRole: "work_agent" })).toBe(false)
-    expect(isWorkThreadOwnerUnreadCandidate({ type: "chat", authorRole: "work_agent" })).toBe(true)
-    expect(isWorkThreadOwnerUnreadCandidate({ type: "chat", embeds: [sampleEmailTriggerEmbed] })).toBe(true)
-    expect(isWorkThreadOwnerUnreadCandidate({ type: "chat", authorRole: "member" })).toBe(false)
-
-    // SQL/JS parity on NO_REPLY, empty, attachments, system, deleted, and invited peer messages
-    expect(isWorkThreadUnreadTarget({ authorId: "u1", type: "chat", authorRole: "work_agent", content: " NO_REPLY\r\n" }, "u1")).toBe(false)
-    expect(isWorkThreadUnreadTarget({ authorId: "u1", type: "chat", authorRole: "work_agent", content: "`NO_REPLY`\n", embeds: [{ kind: "work_turn" }] }, "u1")).toBe(false)
-    expect(isWorkThreadUnreadTarget({ authorId: "u1", type: "chat", authorRole: "work_agent", content: "   ", embeds: [] }, "u1")).toBe(false)
-    expect(isWorkThreadUnreadTarget({ authorId: "u1", type: "chat", authorRole: "work_agent", content: "", attachments: [{ id: "a1" }] }, "u1")).toBe(true)
-    expect(isWorkThreadUnreadTarget({ authorId: "u1", type: "question", authorRole: "work_agent", content: "" }, "u1")).toBe(true)
-    expect(isWorkThreadUnreadTarget({ authorId: "bot-peer", type: "chat", content: "NO_REPLY" }, "u1")).toBe(true)
-    expect(isWorkThreadUnreadTarget({ authorId: "bot-peer", type: "chat", content: "   " }, "u1")).toBe(false)
-    expect(isWorkThreadUnreadTarget({ authorId: "bot-peer", type: "system", content: "Joined" }, "u1")).toBe(false)
-    expect(isWorkThreadUnreadTarget({ authorId: "bot-peer", type: "chat", content: "Deleted", deletedAt: timestamp }, "u1")).toBe(false)
   })
 
   it.each([

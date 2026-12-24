@@ -3,7 +3,6 @@ import {
   CommunityReadStateResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema,
   CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityResourceProfileSchema,
 } from "./resources"
-import { WorkThreadStatusSchema } from "./work-threads"
 
 const id = z.string().min(1)
 
@@ -113,7 +112,7 @@ export const AttentionIncludedWorkThreadSchema = z.strictObject({
   projectId: id.nullable(),
   machineId: id.nullable(),
   title: z.string(),
-  status: WorkThreadStatusSchema,
+  status: z.enum(["idle", "running", "waiting_input", "failed"]),
   lastMessageAt: z.string().nullable(),
   lastUnreadSeq: z.number().int().nonnegative(),
   unreadCount: z.number().int().nonnegative(),
