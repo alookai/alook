@@ -5,6 +5,7 @@
     "targets": ["app", "dmg"],
     "macOS": {
       "minimumSystemVersion": "11.0",
+      "infoPlist": "Info.macos.plist",
       "signingIdentity": "-",
       "hardenedRuntime": true,
       "dmg": {

@@ -32,9 +32,12 @@ function escapeXml(value) {
     .replaceAll("'", "&apos;");
 }
 
-function buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile }) {
+function buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile, iconName }) {
   const iconEntry = iconFile
     ? `  <key>CFBundleIconFile</key>\n  <string>${escapeXml(iconFile)}</string>\n`
+    : "";
+  const iconNameEntry = iconName
+    ? `  <key>CFBundleIconName</key>\n  <string>${escapeXml(iconName)}</string>\n`
     : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,7 +49,7 @@ function buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile }) {
   <string>${escapeXml(bundleName)}</string>
   <key>CFBundleExecutable</key>
   <string>${escapeXml(bundleName)}</string>
-${iconEntry}  <key>CFBundleIdentifier</key>
+${iconEntry}${iconNameEntry}  <key>CFBundleIdentifier</key>
   <string>${escapeXml(bundleId)}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
@@ -96,6 +99,12 @@ const appBundleArg = readFlag(argv, "--app-bundle");
 const hasIconFlag = argv.includes("--icon");
 const iconIdx = argv.indexOf("--icon");
 const iconArg = hasIconFlag ? argv[iconIdx + 1] : undefined;
+const hasAssetsCarFlag = argv.includes("--assets-car");
+const assetsCarIdx = argv.indexOf("--assets-car");
+const assetsCarArg = hasAssetsCarFlag ? argv[assetsCarIdx + 1] : undefined;
+const hasIconNameFlag = argv.includes("--icon-name");
+const iconNameIdx = argv.indexOf("--icon-name");
+const iconNameArg = hasIconNameFlag ? argv[iconNameIdx + 1] : undefined;
 const outArg = readFlag(argv, "--out");
 if (hasIconFlag) {
   if (!iconArg || iconArg.startsWith("-")) {
@@ -104,6 +113,24 @@ if (hasIconFlag) {
   }
   if (!appBundleArg) {
     console.error("--icon requires --app-bundle.");
+    process.exit(1);
+  }
+}
+if (hasAssetsCarFlag !== hasIconNameFlag) {
+  console.error("--assets-car and --icon-name must be provided together.");
+  process.exit(1);
+}
+if (hasAssetsCarFlag) {
+  if (!assetsCarArg || assetsCarArg.startsWith("-")) {
+    console.error("--assets-car requires a non-empty file path.");
+    process.exit(1);
+  }
+  if (!iconNameArg || iconNameArg.startsWith("-")) {
+    console.error("--icon-name requires a non-empty icon name.");
+    process.exit(1);
+  }
+  if (!appBundleArg) {
+    console.error("--assets-car and --icon-name require --app-bundle.");
     process.exit(1);
   }
 }
@@ -118,6 +145,20 @@ if (iconSrcPath) {
   }
   if (!validIcon) {
     console.error(`Icon file must exist and be non-empty: ${iconSrcPath}`);
+    process.exit(1);
+  }
+}
+const assetsCarSrcPath = hasAssetsCarFlag ? resolve(assetsCarArg) : null;
+if (assetsCarSrcPath) {
+  let validCar = false;
+  try {
+    const st = statSync(assetsCarSrcPath);
+    validCar = st.isFile() && st.size > 0;
+  } catch {
+    validCar = false;
+  }
+  if (!validCar) {
+    console.error(`Asset catalog must exist and be non-empty: ${assetsCarSrcPath}`);
     process.exit(1);
   }
 }
@@ -140,6 +181,7 @@ try {
     const resourcesDir = join(contentsDir, "Resources");
     rmSync(join(contentsDir, "_CodeSignature"), { recursive: true, force: true });
     rmSync(join(resourcesDir, "icon.icns"), { force: true });
+    rmSync(join(resourcesDir, "Assets.car"), { force: true });
     mkdirSync(macosDir, { recursive: true });
     let iconFile;
     if (iconSrcPath) {
@@ -147,8 +189,14 @@ try {
       mkdirSync(resourcesDir, { recursive: true });
       copyFileSync(iconSrcPath, join(resourcesDir, iconFile));
     }
+    let iconName;
+    if (assetsCarSrcPath) {
+      iconName = iconNameArg;
+      mkdirSync(resourcesDir, { recursive: true });
+      copyFileSync(assetsCarSrcPath, join(resourcesDir, "Assets.car"));
+    }
     binaryOutPath = join(macosDir, bundleName);
-    const plist = buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile });
+    const plist = buildInfoPlist({ bundleId, bundleName, bundleVersion, iconFile, iconName });
     writeFileSync(join(contentsDir, "Info.plist"), plist, "utf8");
   } else {
     binaryOutPath = outArg ? resolve(outArg) : resolve(packageRoot, "assets/macos/alook-computer-macos");

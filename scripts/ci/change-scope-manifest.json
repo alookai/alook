@@ -1051,6 +1051,12 @@
       ]
     },
     {
+      "file": "scripts/ci/release/compile-macos-icon.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/verify-android-project.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"

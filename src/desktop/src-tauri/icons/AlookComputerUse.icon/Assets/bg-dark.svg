@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+
+  <defs>
+    <linearGradient id="base1d" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1C26"/>
+      <stop offset="100%" stop-color="#18151C"/>
+    </linearGradient>
+    <radialGradient id="b1d_teal" cx="16%" cy="20%" r="58%">
+      <stop offset="0%" stop-color="#45ADA8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#45ADA8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="b1d_orange" cx="82%" cy="78%" r="60%">
+      <stop offset="0%" stop-color="#FF9915" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FF9915" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="b1d_coral" cx="76%" cy="22%" r="52%">
+      <stop offset="0%" stop-color="#FE4365" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#FE4365" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#base1d)"/>
+  <rect width="1024" height="1024" fill="url(#b1d_teal)"/>
+  <rect width="1024" height="1024" fill="url(#b1d_coral)"/>
+  <rect width="1024" height="1024" fill="url(#b1d_orange)"/>
+
+</svg>

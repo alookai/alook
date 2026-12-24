@@ -1651,6 +1651,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "native-oauth-mobile",
         "workflow-contract",
       ),
+      "scripts/ci/release/compile-macos-icon.test.ts",
       "scripts/ci/release/verify-windows-pe-imports.test.ts",
     ].sort())
     expect(result.ui.specs).toEqual([])
@@ -1676,6 +1677,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "native-oauth-mobile",
         "workflow-contract",
       ),
+      "scripts/ci/release/compile-macos-icon.test.ts",
       "scripts/ci/release/verify-windows-pe-imports.test.ts",
     ].sort())
 
