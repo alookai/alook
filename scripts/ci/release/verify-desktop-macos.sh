@@ -83,7 +83,7 @@ assert_app() {
   local helper_app="$app_path/Contents/Helpers/Alook Computer Use.app"
   [[ -d "$helper_app" ]] || { echo "$label is missing Helpers/Alook Computer Use.app" >&2; return 1; }
   codesign --verify --deep --strict --verbose=2 "$helper_app"
-  local helper_sig helper_id helper_exec helper_ver helper_ui helper_archs helper_ent
+  local helper_sig helper_id helper_exec helper_ver helper_ui helper_icon helper_archs helper_ent
   helper_sig=$(codesign -dvvv "$helper_app" 2>&1)
   grep -Fq "Identifier=ai.alook.computer-use" <<<"$helper_sig"
   grep -Fq "TeamIdentifier=${EXPECTED_TEAM_ID}" <<<"$helper_sig"
@@ -105,6 +105,16 @@ assert_app() {
   [[ "$helper_ver" == "$EXPECTED_VERSION" ]]
   helper_ui=$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$helper_app/Contents/Info.plist")
   [[ "$helper_ui" == "true" ]]
+  helper_icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$helper_app/Contents/Info.plist")
+  [[ "$helper_icon" == "icon.icns" ]] || {
+    echo "$label computer helper must set CFBundleIconFile=icon.icns, got: $helper_icon" >&2
+    return 1
+  }
+  local helper_icon_path="$helper_app/Contents/Resources/$helper_icon"
+  [[ -f "$helper_icon_path" && ! -L "$helper_icon_path" && -s "$helper_icon_path" ]] || {
+    echo "$label computer helper is missing regular non-empty Contents/Resources/$helper_icon" >&2
+    return 1
+  }
   helper_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$helper_app/Contents/Info.plist")
   [[ -x "$helper_app/Contents/MacOS/$helper_exec" ]]
   helper_archs=$(lipo -archs "$helper_app/Contents/MacOS/$helper_exec")

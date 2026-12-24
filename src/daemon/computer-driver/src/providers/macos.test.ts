@@ -564,7 +564,49 @@ describe("macOS live Swift helper integration", () => {
     const buildScript = join(pkgRoot, "scripts", "build-macos-helper.mjs");
     const bundleDir = makeTempDir("macos-app-bundle-live-");
     const appPath = join(bundleDir, "Test Computer Use.app");
+    const iconFixturePath = join(bundleDir, "fixture.icns");
+    const iconBytes = Buffer.from("icns\0\0\0\x08", "latin1");
+    writeFileSync(iconFixturePath, iconBytes);
+    const emptyIconPath = join(bundleDir, "empty.icns");
+    writeFileSync(emptyIconPath, Buffer.alloc(0));
 
+    // Rejects invalid --icon usage before compilation.
+    for (const badArgs of [
+      ["--icon", iconFixturePath],
+      ["--app-bundle", appPath, "--icon"],
+      ["--app-bundle", appPath, "--icon", ""],
+      ["--app-bundle", appPath, "--icon", "--bundle-id", "com.example.x"],
+      ["--app-bundle", appPath, "--icon", emptyIconPath],
+      ["--app-bundle", appPath, "--icon", join(bundleDir, "missing.icns")],
+    ]) {
+      expect(() =>
+        execFileSync(process.execPath, [buildScript, ...badArgs], { stdio: "pipe", timeout: 10_000 }),
+      ).toThrow();
+    }
+
+    execFileSync(
+      process.execPath,
+      [
+        buildScript,
+        "--app-bundle", appPath,
+        "--bundle-id", "com.example.test-computer-use",
+        "--bundle-name", "Test Computer Use",
+        "--bundle-version", "0.1.0",
+        "--icon", iconFixturePath,
+      ],
+      { stdio: "pipe", timeout: 90_000 },
+    );
+
+    const plist = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
+    expect(plist).toContain("com.example.test-computer-use");
+    expect(plist).toContain("<key>LSUIElement</key>");
+    expect(plist).toContain("<key>CFBundleIconFile</key>");
+    expect(plist).toContain("<string>icon.icns</string>");
+    const bundledIconPath = join(appPath, "Contents", "Resources", "icon.icns");
+    expect(existsSync(bundledIconPath)).toBe(true);
+    expect(readFileSync(bundledIconPath)).toEqual(iconBytes);
+
+    // Rebuilding the same bundle without --icon removes stale icon.icns and omits CFBundleIconFile.
     execFileSync(
       process.execPath,
       [
@@ -576,10 +618,9 @@ describe("macOS live Swift helper integration", () => {
       ],
       { stdio: "pipe", timeout: 90_000 },
     );
-
-    const plist = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
-    expect(plist).toContain("com.example.test-computer-use");
-    expect(plist).toContain("<key>LSUIElement</key>");
+    const plistWithoutIcon = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
+    expect(plistWithoutIcon).not.toContain("CFBundleIconFile");
+    expect(existsSync(bundledIconPath)).toBe(false);
 
     const provider = createMacosComputerProvider({
       helperPaths: { macos: appPath },
@@ -810,6 +851,12 @@ let blockedOtherDisplay = OnScreenWindowEntry(windowId: 95, pid: 2000, ownerName
 
 let shotBlocked1p = checkWindowCaptureOwner(name: "1Password", bundleId: "com.1password.1password", format: "png")
 let shotBlockedSec = checkWindowCaptureOwner(name: "SecurityAgent", bundleId: "com.apple.SecurityAgent", format: "png")
+let permState = HelperState()
+func reqResult(_ json: String) -> String {
+  let resp = processRequestLine(json, state: permState)
+  if (resp["ok"] as? Bool) == true { return "ok" }
+  return (resp["code"] as? String) ?? "missing"
+}
 
 let results: [String: String] = [
   "oobLow": codeOf { try validatePointerHitTest(at: CGPoint(x: 99, y: 250), targetPid: 1000, targetWindowId: 42, targetBounds: winBounds, entries: [targetEntry]) },
@@ -847,6 +894,12 @@ let results: [String: String] = [
   "shotBlocked1pCode": (shotBlocked1p?["code"] as? String) ?? "missing",
   "shotBlockedSecCode": (shotBlockedSec?["code"] as? String) ?? "missing",
   "shotBlocked1pPath": (shotBlocked1p?["path"] as? String) ?? "missing",
+  "permNoPrompt": reqResult("{\\"op\\":\\"permissions\\"}"),
+  "permNullPrompt": reqResult("{\\"op\\":\\"permissions\\",\\"params\\":{\\"prompt\\":null}}"),
+  "permEmptyPrompt": reqResult("{\\"op\\":\\"permissions\\",\\"params\\":{\\"prompt\\":\\"\\"}}"),
+  "permBogusPrompt": reqResult("{\\"op\\":\\"permissions\\",\\"params\\":{\\"prompt\\":\\"bogus\\"}}"),
+  "permNumPrompt": reqResult("{\\"op\\":\\"permissions\\",\\"params\\":{\\"prompt\\":123}}"),
+  "permBoolPrompt": reqResult("{\\"op\\":\\"permissions\\",\\"params\\":{\\"prompt\\":true}}"),
 ]
 
 let data = try! JSONSerialization.data(withJSONObject: results, options: [])
@@ -916,6 +969,12 @@ print(String(data: data, encoding: .utf8)!)
       shotBlocked1pCode: "app_blocked",
       shotBlockedSecCode: "security_prompt_blocked",
       shotBlocked1pPath: "",
+      permNoPrompt: "ok",
+      permNullPrompt: "ok",
+      permEmptyPrompt: "invalid_argument",
+      permBogusPrompt: "invalid_argument",
+      permNumPrompt: "invalid_argument",
+      permBoolPrompt: "invalid_argument",
     });
   });
 });

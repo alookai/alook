@@ -13,6 +13,7 @@ const root = resolve(dir, "../../../")
 export default mergeConfig(shared, defineConfig({
   resolve: {
     alias: {
+      "@alook/shared/child-env": resolve(root, "src/shared/src/lib/child-env.ts"),
       "@alook/shared/community-cli-contract": resolve(root, "src/shared/src/community/cli-contract.ts"),
       "@alook/shared/community-local-clones-ref": resolve(root, "src/shared/src/community/local-clones-ref.ts"),
       "@alook/shared/email-trigger-contract": resolve(root, "src/shared/src/contracts/email-trigger-contract.ts"),

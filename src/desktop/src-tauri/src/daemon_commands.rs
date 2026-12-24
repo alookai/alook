@@ -496,21 +496,22 @@ pub(crate) async fn resolve_environment() -> Result<Vec<(String, String)>, Strin
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
-fn verify_no_symlink_segments(
+pub(crate) fn verify_no_symlink_segments(
     base: &std::path::Path,
     segments: &[&str],
     require_exec: bool,
+    allow_root: bool,
 ) -> Option<PathBuf> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     extern "C" {
         fn geteuid() -> u32;
     }
     let euid = unsafe { geteuid() };
+    let uid_ok = |uid: u32| uid == euid || (allow_root && uid == 0);
     let base_meta = std::fs::symlink_metadata(base).ok()?;
-    let base_uid = base_meta.uid();
     if base_meta.file_type().is_symlink()
         || !base_meta.file_type().is_dir()
-        || (base_uid != 0 && base_uid != euid)
+        || !uid_ok(base_meta.uid())
     {
         return None;
     }
@@ -518,8 +519,7 @@ fn verify_no_symlink_segments(
     for (idx, seg) in segments.iter().enumerate() {
         cur.push(seg);
         let meta = std::fs::symlink_metadata(&cur).ok()?;
-        let uid = meta.uid();
-        if meta.file_type().is_symlink() || (uid != 0 && uid != euid) {
+        if meta.file_type().is_symlink() || !uid_ok(meta.uid()) {
             return None;
         }
         if idx + 1 < segments.len() {
@@ -597,6 +597,7 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
         contents_dir,
         &["Helpers", "Alook Computer Use.app", "Contents", "Info.plist"],
         false,
+        true,
     )?;
     let helper_bin = verify_no_symlink_segments(
         contents_dir,
@@ -607,6 +608,7 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
             "MacOS",
             "Alook Computer Use",
         ],
+        true,
         true,
     )?;
     let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("").trim();
@@ -776,12 +778,9 @@ pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, St
         .iter()
         .any(|(key, value)| key == "ALOOK_COMPUTER_MACOS_HELPER" && !value.trim().is_empty())
     {
-        let helper = tauri::async_runtime::spawn_blocking(|| {
-            std::env::current_exe()
-                .ok()
-                .as_deref()
-                .and_then(resolve_bundled_computer_helper)
-        })
+        let helper = tauri::async_runtime::spawn_blocking(
+            crate::computer_permissions::resolve_computer_helper,
+        )
         .await
         .ok()
         .flatten();

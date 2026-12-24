@@ -788,10 +788,28 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   return res
 }
 
+private func parsePermissionPrompt(_ params: [String: Any]) throws -> String? {
+  guard let raw = params["prompt"], !(raw is NSNull) else { return nil }
+  guard let str = raw as? String, str == "accessibility" || str == "screen_recording" else {
+    throw HelperError("invalid_argument", "\"prompt\" must be \"accessibility\" or \"screen_recording\".")
+  }
+  return str
+}
+
 private func handleOp(_ op: String, params: [String: Any], state: HelperState) throws -> Any {
   switch op {
   case "permissions":
-    let ax = AXIsProcessTrusted(); let sc = CGPreflightScreenCaptureAccess()
+    let prompt = try parsePermissionPrompt(params)
+    let ax: Bool
+    if prompt == "accessibility" {
+      let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+      ax = AXIsProcessTrustedWithOptions(opts)
+    } else {
+      ax = AXIsProcessTrusted()
+    }
+    let sc = (prompt == "screen_recording")
+      ? CGRequestScreenCaptureAccess()
+      : CGPreflightScreenCaptureAccess()
     var axItem: [String: Any] = ["id": "accessibility", "granted": ax, "status": ax ? "granted" : "denied"]
     if !ax { axItem["hint"] = "Grant Accessibility permission in System Settings -> Privacy & Security -> Accessibility." }
     var scItem: [String: Any] = ["id": "screenshots", "granted": sc, "status": sc ? "granted" : "denied"]

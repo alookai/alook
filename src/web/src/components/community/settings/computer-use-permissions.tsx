@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { ExternalLink, RefreshCw, RotateCcw } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,6 +31,7 @@ function PermissionStepRow({
   state,
   title,
   description,
+  hint,
   granted,
   opening,
   disabled,
@@ -38,7 +40,8 @@ function PermissionStepRow({
   step: number
   state: StepNumberState
   title: string
-  description: string
+  description: ReactNode
+  hint?: ReactNode
   granted: boolean
   opening: boolean
   disabled: boolean
@@ -56,6 +59,7 @@ function PermissionStepRow({
             {granted ? <GrantedTag /> : null}
           </div>
           <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+          {hint}
         </div>
         {!granted ? (
           <Button
@@ -94,6 +98,7 @@ export function ComputerUsePermissions({
     resetting,
     error,
     notice,
+    showAxResetHint,
     refresh,
     openSystemSettings,
     confirmReset,
@@ -103,10 +108,22 @@ export function ComputerUsePermissions({
   const scGranted = status?.screenRecording === "granted"
   const allGranted = axGranted && scGranted
   const targetAppName = status?.helperBundled === false ? "Alook" : "Alook Computer Use"
+  const resetDialogDescription =
+    `Clears saved macOS permissions for ${targetAppName} so you can grant them fresh`
+    + " in System Settings. Helpful if macOS stopped recognizing permissions after an app update."
 
   const step1State: StepNumberState = axGranted ? "done" : "active"
   const step2State: StepNumberState = scGranted ? "done" : axGranted ? "active" : "pending"
   const step3State: StepNumberState = allGranted ? "done" : "pending"
+
+  const returnHint: ReactNode = allGranted
+    ? "Both macOS permissions are active. Your assistant can interact with desktop apps when you ask."
+    : (
+      <>
+        Turn on <span className="font-medium text-foreground">{targetAppName}</span> in System Settings,
+        then switch back here — status updates automatically.
+      </>
+    )
 
   return (
     <>
@@ -115,7 +132,7 @@ export function ComputerUsePermissions({
         open={resetOpen}
         onOpenChange={(open) => { if (!open && !resetting) setResetOpen(false) }}
         title="Reset Computer Use permissions?"
-        description={`Clears saved macOS permissions for ${targetAppName} so you can grant them fresh in System Settings. Helpful if macOS stopped recognizing permissions after an app update.`}
+        description={resetDialogDescription}
         cancelLabel="Cancel"
         confirmLabel="Reset permissions"
         loadingLabel="Resetting…"
@@ -148,20 +165,43 @@ export function ComputerUsePermissions({
               step={1}
               state={step1State}
               title="Allow Accessibility"
-              description="Lets your assistant read window structure, click buttons, and type when you ask."
+              description={(
+                <>
+                  Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
+                  assistant can read window structure, click buttons, and type when you ask.
+                </>
+              )}
+              hint={showAxResetHint && !axGranted ? (
+                <p
+                  role="status"
+                  className={
+                    "mt-1.5 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-1.5 "
+                    + "text-xs leading-5 text-foreground/90"
+                  }
+                >
+                  Already turned on in System Settings? Click{" "}
+                  <span className="font-medium text-foreground">Reset permissions</span> below to clear
+                  an old macOS entry, then turn it on again.
+                </p>
+              ) : null}
               granted={axGranted}
               opening={openingKey === "accessibility"}
-              disabled={resetting}
+              disabled={resetting || openingKey !== null}
               onOpenSettings={() => { void openSystemSettings("accessibility") }}
             />
             <PermissionStepRow
               step={2}
               state={step2State}
               title="Allow Screen Recording"
-              description="Lets your assistant capture window screenshots to see what is on screen."
+              description={(
+                <>
+                  Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
+                  assistant can capture window screenshots to see what is on screen.
+                </>
+              )}
               granted={scGranted}
               opening={openingKey === "screen_recording"}
-              disabled={resetting}
+              disabled={resetting || openingKey !== null}
               onOpenSettings={() => { void openSystemSettings("screen_recording") }}
             />
             <li className="flex items-start gap-3">
@@ -172,15 +212,7 @@ export function ComputerUsePermissions({
                 <h2 className="text-sm font-medium leading-6 text-foreground">
                   {allGranted ? "Ready to use" : "Return to Alook"}
                 </h2>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {allGranted
-                    ? "Both macOS permissions are active. Your assistant can interact with desktop apps when you ask."
-                    : (
-                      <>
-                        Turn on <span className="font-medium text-foreground">{targetAppName}</span> in System Settings, then switch back here — status updates automatically.
-                      </>
-                    )}
-                </p>
+                <p className="text-xs leading-5 text-muted-foreground">{returnHint}</p>
               </div>
             </li>
           </ol>
@@ -219,7 +251,7 @@ export function ComputerUsePermissions({
             variant="ghost"
             size="sm"
             className="gap-1.5 text-muted-foreground hover:text-destructive"
-            disabled={loading || resetting}
+            disabled={loading || resetting || openingKey !== null}
             onClick={() => setResetOpen(true)}
           >
             <RotateCcw className="size-3.5" aria-hidden="true" />
