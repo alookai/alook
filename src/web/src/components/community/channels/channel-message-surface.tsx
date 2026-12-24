@@ -166,6 +166,7 @@ export function ChannelMessageSurfaceShell({
   autoFocusComposer,
   deferEditorMount,
   draftKey,
+  composerPlaceholder,
   embedded = false,
   secondary,
   deferColdSwitchMount,
@@ -190,6 +191,7 @@ export function ChannelMessageSurfaceShell({
   autoFocusComposer: boolean
   deferEditorMount: boolean
   draftKey: string
+  composerPlaceholder?: string
   secondary?: boolean
   passContextSheetType?: boolean
 }) {
@@ -282,6 +284,7 @@ export function ChannelMessageSurfaceShell({
                   ref={mentionInsertion.composerRef}
                   channel={channelName}
                   context={isThread ? "thread" : "channel"}
+                  placeholder={composerPlaceholder}
                   members={orderedComposerMembers}
                   mentionCandidates={composerMentionCandidates}
                   channelRefCandidates={channelRefCandidates}

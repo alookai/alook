@@ -8,13 +8,13 @@ import { resolveCommunityModulePlan } from "./community-route"
 import { parsePositiveSeqParam } from "../messages/messages"
 import { systemNotificationHref } from "../notifications/system-notification-route"
 
-function isGroupDmSideThreadRow(
+function isDirectSideThreadRow(
   registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
   channel: { type: string; serverId: string | null; parentChannelId?: string | null },
 ) {
   if (channel.type !== "thread" || channel.serverId !== null || !channel.parentChannelId) return false
   const parent = registry.collections.channels.get(channel.parentChannelId)
-  return !parent || parent.type === "group_dm"
+  return !parent || parent.type === "group_dm" || parent.type === "dm"
 }
 
 function cachedNavigationTarget(queryClient: QueryClient, href: string) {
@@ -26,7 +26,7 @@ function cachedNavigationTarget(queryClient: QueryClient, href: string) {
   const serverId = main.kind === "dm" ? null : main.serverId
   const channel = registry.collections.channels.get(channelId)
   const isDmRouteChannel = channel
-    ? channel.type === "dm" || channel.type === "group_dm" || isGroupDmSideThreadRow(registry, channel)
+    ? channel.type === "dm" || channel.type === "group_dm" || isDirectSideThreadRow(registry, channel)
     : false
   if (!channel || channel.pending || channel.archived || (channel.serverId ?? null) !== serverId
     || (main.kind === "dm") !== isDmRouteChannel
@@ -45,7 +45,7 @@ export function cachedConversationNavigationHref(
   if (registry?.accountId !== viewerUserId || registry.sessionViewer() !== viewerUserId) return
   const channel = registry.collections.channels.get(channelId)
   if (!channel) return
-  const isDirectRoute = channel.type === "dm" || channel.type === "group_dm" || isGroupDmSideThreadRow(registry, channel)
+  const isDirectRoute = channel.type === "dm" || channel.type === "group_dm" || isDirectSideThreadRow(registry, channel)
   const href = isDirectRoute && channel.serverId === null
     ? systemNotificationHref({ kind: "dm", channelId, seq })
     : !isDirectRoute && channel.serverId

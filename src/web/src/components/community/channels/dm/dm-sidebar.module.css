@@ -28,7 +28,9 @@
 .slot,
 .unreadSlot,
 .workingSlot,
-.chevronSpacer {
+.chevronSpacer,
+.actionsSpacerSingle,
+.actionsSpacerDual {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -39,12 +41,19 @@
 .unreadSlot { width: 14px; }
 .workingSlot { width: 18px; }
 .chevronSpacer { width: 24px; }
+.actionsSpacerSingle { width: 24px; }
+.actionsSpacerDual { width: 50px; }
 .chevronButton { width: 24px; height: 24px; }
+.actionButton { width: 24px; height: 24px; }
+.actionsOverlay { gap: 2px; }
 
 @media (min-width: 640px) {
   .slot { width: 18px; }
   .chevronSpacer { width: 16px; }
+  .actionsSpacerSingle { width: 22px; }
+  .actionsSpacerDual { width: 42px; }
   .chevronButton { width: 18px; height: 24px; }
+  .actionButton { width: 22px; height: 24px; }
 }
 
 /* Progressive narrow-sidebar hiding: working count + Pin (+ group avatars) hide first,

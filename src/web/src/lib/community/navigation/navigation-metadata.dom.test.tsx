@@ -14,6 +14,7 @@ import { retireCommunityChannelReading, publishCommunityLiveSnapshot, captureCom
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { useDmMessages } from "@/hooks/community/use-messages"
 import { cachedConversationNavigationHref, prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
+import { assessConversationScope } from "@/lib/community/navigation/conversation-entry"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 const load = vi.hoisted(() => vi.fn())
@@ -264,6 +265,35 @@ describe("native navigation warming and DM consumer mounting", () => {
     await prepareNavigationMetadata(owner.client, "/c/me/c1")
     expect(load).toHaveBeenCalledTimes(2)
     view.unmount()
+  })
+
+  it("qualifies and caches direct DM sidechat threads whose parent channel has type 'dm'", async () => {
+    const owner = await createCommunityQueryOwner()
+    const base = dmConversationEntryFixture()
+    const dmParent = { ...base.channel, id: "dm_parent", type: "dm" as const, serverId: null, parentChannelId: null, parentMessageId: null }
+    const sidechatEntry = {
+      ...base,
+      channelId: "sc_1",
+      channel: {
+        ...base.channel,
+        id: "sc_1",
+        type: "thread" as const,
+        name: "Sidechat",
+        serverId: null,
+        parentChannelId: "dm_parent",
+        parentMessageId: "opener_1",
+      },
+      parent: dmParent,
+      peer: null,
+      access: { ...base.access, channelId: "sc_1" },
+      surfaceReceipt: { channelId: "sc_1", surfaceKind: "thread" as const },
+      readState: { ...base.readState, channelId: "sc_1" },
+      messages: base.messages.map((m) => ({ ...m, channelId: "sc_1" })),
+    }
+    await seedConversationEntry(owner.client, sidechatEntry)
+    expect(assessConversationScope(owner.client, { channelId: "sc_1", serverId: null }).reason).toBe("qualified")
+    expect(cachedConversationNavigationHref(owner.client, "viewer", "sc_1")).toBe("/c/me/sc_1")
+    expect(load).not.toHaveBeenCalled()
   })
 
 })

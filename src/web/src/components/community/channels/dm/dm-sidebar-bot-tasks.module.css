@@ -12,30 +12,82 @@
   margin-bottom: 10px;
 }
 
-.list {
+.bay {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 2px;
   margin-left: calc(var(--dm-bot-task-indent) - var(--dm-bot-task-well-pad-x));
   margin-right: var(--dm-bot-task-px);
-  padding: 6px var(--dm-bot-task-well-pad-x);
+  padding: 4px;
   border-radius: 8px;
   background: color-mix(in oklab, var(--foreground) 3.4%, transparent);
 }
 
-:global(.dark) .list,
-:global([data-theme-mode="dark"]) .list,
-:global([data-tn-mode="dark"]) .list {
+:global(.dark) .bay,
+:global([data-theme-mode="dark"]) .bay,
+:global([data-tn-mode="dark"]) .bay {
   background: color-mix(in oklab, var(--foreground) 4.4%, transparent);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rowItem {
+  display: flex;
+  min-width: 0;
 }
 
 .row {
   display: flex;
-  min-height: 20px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
   align-items: flex-start;
   gap: var(--dm-bot-task-row-gap);
-  padding: 0;
+  padding: 4px;
+  border: 0;
   border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+
+.rowInteractive {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.rowInteractive:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+.rowInteractive:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.rowActive {
+  --dm-bot-active-meta: color-mix(in oklab, var(--foreground) 74%, var(--muted-foreground));
+  --dm-bot-active-meta-idle: 0.9;
+  --dm-bot-active-meta-icon: color-mix(in oklab, var(--foreground) 86%, transparent);
+  background: var(--sidebar-accent);
+  color: var(--foreground);
+}
+
+:global(.dark) .rowActive,
+:global([data-theme-mode="dark"]) .rowActive,
+:global([data-tn-mode="dark"]) .rowActive {
+  --dm-bot-active-meta: color-mix(in oklab, var(--foreground) 86%, var(--muted-foreground));
+  --dm-bot-active-meta-idle: 0.96;
+  --dm-bot-active-meta-icon: var(--foreground);
 }
 
 .indicator {
@@ -62,8 +114,16 @@
   gap: 1.5px;
 }
 
+.titleRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
 .purpose {
   min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -75,11 +135,29 @@
 }
 
 .purposeWorking {
-  color: color-mix(in oklab, var(--foreground) 80%, var(--muted-foreground));
+  color: color-mix(in oklab, var(--foreground) 84%, var(--muted-foreground));
 }
 
 .purposeIdle {
-  color: color-mix(in oklab, var(--muted-foreground) 82%, transparent);
+  color: color-mix(in oklab, var(--muted-foreground) 85%, transparent);
+}
+
+.purposeActive {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.purposeUnread {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.unreadDot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--primary);
 }
 
 .meta {
@@ -123,6 +201,19 @@
   white-space: nowrap;
 }
 
+.rowActive .meta {
+  color: var(--dm-bot-active-meta);
+}
+
+.rowActive .metaIdle {
+  opacity: var(--dm-bot-active-meta-idle);
+}
+
+.rowActive .metaIcon {
+  opacity: 0.92;
+  color: var(--dm-bot-active-meta-icon);
+}
+
 .showMore {
   align-self: flex-start;
   margin-top: 4px;
@@ -130,7 +221,10 @@
     var(--dm-bot-task-indent) + var(--dm-bot-task-indicator) + var(--dm-bot-task-row-gap)
   );
   padding: 2px 0;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
   font-family: var(--font-sans);
   font-size: 0.6875rem;
   font-weight: 500;
@@ -140,11 +234,48 @@
   transition: color 150ms ease-out;
 }
 
-.showMore:hover {
-  color: var(--foreground);
-}
-
 .showMore:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rowInteractive:hover:not(:disabled):not(.rowActive) {
+    background: color-mix(in oklab, var(--sidebar-accent) 62%, transparent);
+    color: var(--foreground);
+  }
+
+  .rowInteractive:hover:not(:disabled):not(.rowActive) .purpose {
+    color: var(--foreground);
+  }
+
+  .showMore:hover {
+    color: var(--foreground);
+  }
+}
+
+@media (max-width: 639px) {
+  .bay,
+  .list {
+    gap: 0;
+  }
+
+  .rowInteractive {
+    min-height: 44px;
+    align-items: center;
+    padding: 6px;
+  }
+
+  .showMore {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rowInteractive,
+  .showMore {
+    transition: none;
+  }
 }

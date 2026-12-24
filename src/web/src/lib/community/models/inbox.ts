@@ -166,7 +166,7 @@ export type UnreadDm = {
   // The DM's channel id (a DM is a channel now). Kept as the row's stable key
   // and the value passed to `onOpenDm` / the `/c/me/:id` route.
   channelId: string
-  kind?: "dm" | "group_dm" | "group_dm_thread"
+  kind?: "dm" | "group_dm" | "dm_thread" | "group_dm_thread"
   parentChannelId?: string
   threadName?: string
   otherUserId: string

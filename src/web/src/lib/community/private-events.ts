@@ -172,7 +172,7 @@ function classifySystemEventIcon(
   content: string,
   systemKind?: Msg["systemKind"],
 ): SystemEventIconKind {
-  if (systemKind === "thread") return "thread"
+  if (systemKind === "thread" || /^Started sidechat\b/i.test(content)) return "thread"
   if (/^Created the group/i.test(content)) return "users"
   if (/^Removed | left the group/i.test(content) && !/^Removed \S+ on \//i.test(content)) {
     return "user-minus"

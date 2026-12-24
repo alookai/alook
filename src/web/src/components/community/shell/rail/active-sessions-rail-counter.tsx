@@ -17,6 +17,7 @@ import {
   type ActiveSessionsHeatTier,
   type ActiveSessionsSnapshot,
 } from "@/lib/community/rail/active-sessions-model"
+import type { BotSidechatItem } from "@/lib/community/bots/bot-sidechats"
 import { tid } from "@/lib/community/testids"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
@@ -314,6 +315,7 @@ export function ActiveSessionsRailCounterView({
   closeSignal = 0,
   onOpen,
   onOpenBot,
+  onOpenSidechat,
 }: {
   snapshot: ActiveSessionsSnapshot
   initialOpen?: boolean
@@ -322,6 +324,7 @@ export function ActiveSessionsRailCounterView({
   closeSignal?: number
   onOpen?: () => void
   onOpenBot?: (botId: string) => void
+  onOpenSidechat?: (botId: string, item: BotSidechatItem) => void
 }) {
   const preload = useCallback(() => { void LazyPopoverBody.preload().catch(() => undefined) }, [])
 
@@ -377,6 +380,7 @@ export function ActiveSessionsRailCounterView({
           showClose={pinned && !isMobile}
           onClose={close}
           onOpenBot={onOpenBot}
+          onOpenSidechat={onOpenSidechat}
         />
       )}
     />

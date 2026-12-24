@@ -80,7 +80,7 @@ export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
-  leadingIcon, badge, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
+  leadingIcon, badge, secondaryTopic, allowFreeformRename, allowEmptyRename = true, renameValue, renameTitle, renamePlaceholder, renameAriaLabel, noServerDefaultNotif,
   titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
 }: {
   channel: string
@@ -105,9 +105,13 @@ export function ChannelHeader({
   leaveDisabledReason?: string
   leadingIcon?: ReactNode
   badge?: ReactNode
+  secondaryTopic?: { value: string; placeholder?: string }
   allowFreeformRename?: boolean
+  allowEmptyRename?: boolean
   renameValue?: string
   renameTitle?: string
+  renamePlaceholder?: string
+  renameAriaLabel?: string
   noServerDefaultNotif?: boolean
   server?: { id: string; name: string; icon: string | null }
   mobileBack?: () => void
@@ -182,8 +186,37 @@ export function ChannelHeader({
     <>
       {server && <ServerCrumb id={server.id} name={server.name} icon={server.icon} className="ml-1" />}
       {resolvedLeadingIcon}
-      {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>{kind === "thread" ? <InlineMarkdown text={channel} /> : channel}</span>
-        : <MessageHeaderTitlePlaceholder state={titleState} />}
+      {titleState === "ready" ? (
+        secondaryTopic ? (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span data-slot="channel-header-title" className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>
+              {channel}
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-sm text-muted-foreground">·</span>
+            {canRename && onRename ? (
+              <button
+                type="button"
+                data-slot="channel-header-topic"
+                onClick={() => setRenameOpen(true)}
+                title={secondaryTopic.value || secondaryTopic.placeholder}
+                className="min-w-0 truncate rounded px-1 py-0.5 -my-0.5 text-sm font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {secondaryTopic.value || secondaryTopic.placeholder}
+              </button>
+            ) : (
+              <span
+                data-slot="channel-header-topic"
+                title={secondaryTopic.value || secondaryTopic.placeholder}
+                className="min-w-0 truncate text-sm font-normal text-muted-foreground"
+              >
+                {secondaryTopic.value || secondaryTopic.placeholder}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>{kind === "thread" ? <InlineMarkdown text={channel} /> : channel}</span>
+        )
+      ) : <MessageHeaderTitlePlaceholder state={titleState} />}
       {badge}
       {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
         className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
@@ -194,7 +227,7 @@ export function ChannelHeader({
           <IconButton
             variant="ghost"
             size="icon-sm"
-            data-testid={allowFreeformRename ? tid.groupDmHeaderRename : undefined}
+            data-testid={allowFreeformRename && !secondaryTopic ? tid.groupDmHeaderRename : undefined}
             onClick={() => setRenameOpen(true)}
             className={`text-muted-foreground hover:text-foreground ${mobileBack ? "hidden sm:inline-flex" : ""}`}
             tooltip="Rename"
@@ -207,7 +240,10 @@ export function ChannelHeader({
             label={renameValue ?? channel}
             onRename={onRename}
             freeform={allowFreeformRename}
+            allowEmpty={allowEmptyRename}
             dialogTitle={renameTitle}
+            placeholder={renamePlaceholder}
+            ariaLabel={renameAriaLabel}
           />
         </span>
       )}
@@ -526,14 +562,20 @@ function HeaderRenameDialog({
   label,
   onRename,
   freeform = false,
+  allowEmpty = true,
   dialogTitle,
+  placeholder,
+  ariaLabel,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   label: string
   onRename: (name: string) => void | Promise<void>
   freeform?: boolean
+  allowEmpty?: boolean
   dialogTitle?: string
+  placeholder?: string
+  ariaLabel?: string
 }) {
   const [draft, setDraft] = useAtom(useCreateAtom(label))
   const [saving, setSaving] = useState(false)
@@ -546,7 +588,9 @@ function HeaderRenameDialog({
   }, [label, open, setDraft])
   const draftPreview = previewSlug(draft)
   const trimmedDraft = draft.trim()
-  const validDraft = freeform ? trimmedDraft.length <= 64 : Boolean(draftPreview.slug)
+  const validDraft = freeform
+    ? (allowEmpty ? trimmedDraft.length <= 64 : trimmedDraft.length > 0 && trimmedDraft.length <= 64)
+    : Boolean(draftPreview.slug)
   const dirty = trimmedDraft !== label
   const save = async () => {
     if (savingRef.current) return
@@ -587,8 +631,8 @@ function HeaderRenameDialog({
             maxLength={freeform ? 64 : undefined}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
-            placeholder={freeform ? "Group name (optional)" : "thread-name"}
-            aria-label={freeform ? "Group name" : "Thread name"}
+            placeholder={placeholder ?? (freeform ? "Group name (optional)" : "thread-name")}
+            aria-label={ariaLabel ?? (freeform ? "Group name" : "Thread name")}
             className="h-10"
             autoFocus
           />

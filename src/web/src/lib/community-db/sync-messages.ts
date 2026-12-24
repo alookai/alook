@@ -165,7 +165,7 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
       continue
     }
     const parent = readCommunityCollectionRow(registry, "channels", resource.channelId)
-    if (!parent || parent.pending || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm")) continue
+    if (!parent || parent.pending || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm" && parent.type !== "dm")) continue
     if (registry.runtime.ws.actions.isChannelAccessRevoked(thread.id, parent.serverId, parent.id)) continue
     threads.set(thread.id, canonicalChannelRow({
       id: thread.id,

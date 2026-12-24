@@ -527,16 +527,16 @@ export function useShellInboxController({
 
   const openDm = useCallback((dm: UnreadDm) => {
     const dmId = dm.channelId
-    const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
+    const isDirectThread = dm.kind === "dm_thread" || dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
     pushProjected(
       inboxDmRowTarget(dm),
       `/c/me/${dmId}`,
       {
         channelId: dmId,
         scopeKind: "dm",
-        expectedSurfaceKind: isGroupDmThread ? "thread" : "dm",
+        expectedSurfaceKind: isDirectThread ? "thread" : "dm",
       },
-      isGroupDmThread
+      isDirectThread
         ? undefined
         : () => {
             const summary = dmSummaryFromInbox(dm)

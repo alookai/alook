@@ -157,6 +157,11 @@ export function useVirtualizerOrderMeasure<TScrollElement extends Element, TItem
   useLayoutEffect(() => {
     if (prevOrderKeyRef.current !== null && prevOrderKeyRef.current !== orderKey) {
       virtualizer.measure()
+      for (const node of virtualizer.elementsCache.values()) {
+        if (node.isConnected) {
+          virtualizer.measureElement(node)
+        }
+      }
     }
     prevOrderKeyRef.current = orderKey
   }, [orderKey, virtualizer])

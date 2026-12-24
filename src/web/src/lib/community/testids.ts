@@ -364,6 +364,7 @@ export const tid = {
   dmBotTasksFolder: (id: string) => `community-dm-bot-tasks-folder-${id}`,
   dmBotTasksRow: (id: string) => `community-dm-bot-tasks-row-${id}`,
   dmBotTasksShowMore: (id: string) => `community-dm-bot-tasks-show-more-${id}`,
+  dmBotSidechatNew: (id: string) => `community-dm-bot-sidechat-new-${id}`,
   statusPill: "community-status-pill",
   inviteToken: "community-invite-token",
   inviteCopy: "community-invite-copy",

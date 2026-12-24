@@ -28,6 +28,7 @@ import {
   InboxIdentityBadge,
   InboxServerCardIdentity,
   resolveInboxChannelLocation,
+  resolveInboxDmCardMeta,
   useInboxCardDirectory,
   type InboxCardDirectory,
 } from "./inbox-unread-indicator"
@@ -656,25 +657,24 @@ function UnreadsTab({
     const mentionsOnlyExtra = item.mentionsOnly ? { mentionsOnly: true } : undefined
     const spec = entry.kind === "dm" ? (() => {
       const { dm } = entry
-      const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
-      const isGroupDm = dm.kind === "group_dm" || isGroupDmThread
+      const isGroupDm = dm.kind === "group_dm" || dm.kind === "group_dm_thread" || (Boolean(dm.parentChannelId) && dm.kind !== "dm_thread")
       const peer = isGroupDm ? peersByChannel.get(dm.parentChannelId ?? dm.channelId) : undefined
       const profile = isGroupDm ? null : readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
       const parentName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
-      const name = isGroupDmThread ? `${parentName} · ${dm.threadName || "Thread"}` : parentName
+      const { isDmThread, isDirectThread, name } = resolveInboxDmCardMeta(parentName, dm)
       return {
         name,
-        channelType: (isGroupDmThread ? "thread" : isGroupDm ? "group_dm" : "dm") as CommunityChannelResource["type"],
+        channelType: (isDirectThread ? "thread" : isGroupDm ? "group_dm" : "dm") as CommunityChannelResource["type"],
         mentionContext: (isGroupDm ? "channel" : "dm") as MentionContext,
         identityTestId: tid.inboxUnreadDm(dm.channelId),
         identityHref: dmHref(dm.channelId),
         onOpen: () => onOpenDm?.(dm),
         messageExtra: { continuation: !isGroupDm, ...mentionsOnlyExtra },
-        replyPlaceholder: isGroupDm ? `Reply in ${name}…` : `Reply to ${name}…`,
+        replyPlaceholder: isGroupDm ? `Reply in ${name}…` : `Reply to ${parentName}…`,
         canReply: true,
         identity: (
           <InboxDmCardIdentity name={name} avatar={profile?.avatar ?? dm.otherUserAvatar} userId={dm.otherUserId}
-            discriminator={profile?.discriminator} groupMembers={isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined} showJumpCue />
+            discriminator={isDmThread ? undefined : profile?.discriminator} groupMembers={isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined} showJumpCue />
         ),
       }
     })() : entry.kind === "channel" ? (() => {

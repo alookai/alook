@@ -2447,6 +2447,52 @@ describe("InboxPopover inline reply in Unreads", () => {
     }
   })
 
+  it("renders a DM sidechat unread card with Bot Avatar + Bot Name + custom topic (no GroupDmAvatar or #) and jumps directly to dmHref(sidechatId)", () => {
+    mocks.profiles.set("bot-alli", {
+      id: "bot-alli",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: "A",
+      avatarVersion: 1,
+      kind: "bot",
+    })
+    const onOpenDm = vi.fn()
+    const titledSidechat: UnreadDm = {
+      channelId: "ch_sc_inbox_1",
+      kind: "dm_thread",
+      parentChannelId: "dm_alli",
+      threadName: "Fix OAuth callback race",
+      otherUserId: "bot-alli",
+      otherUserName: "Alli",
+      otherUserDiscriminator: "6011",
+      otherUserAvatar: "A",
+      otherUserAvatarVersion: 1,
+      lastMessageAt: "2026-12-25T03:00:00.000Z",
+      lastUnreadSeq: 4,
+      unreadCount: 2,
+    }
+    const view = renderPopoverWithQuery({
+      unreadDms: [titledSidechat],
+      hasProjectedUnreads: true,
+      onOpenDm,
+    })
+    try {
+      const card = view.getByTestId(tid.inboxUnreadCard("ch_sc_inbox_1"))
+      const identity = view.getByTestId(tid.inboxUnreadDm("ch_sc_inbox_1"))
+      expect(identity).toHaveAttribute("href", "/c/me/ch_sc_inbox_1")
+      expect(identity).toHaveTextContent("Alli · Fix OAuth callback race")
+      expect(card.textContent?.toLowerCase()).not.toContain("clone")
+      expect(card.textContent).not.toContain("Unknown group")
+      // Uses single Bot Avatar rather than GroupDmAvatar
+      expect(identity.querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
+
+      fireEvent.click(identity)
+      expect(onOpenDm).toHaveBeenCalledWith(titledSidechat)
+    } finally {
+      view.unmount()
+    }
+  })
+
   it("ignores optional unreadWorkThreads prop without rendering work-thread cards or inflating unread counts", () => {
     const view = renderPopover({
       unreadWorkThreads: [{

@@ -55,6 +55,7 @@ function collectionConversation(
     if (channel?.type === "thread" || create.parentChannelId) {
       const parentId = channel?.parentChannelId ?? create.parentChannelId
       const parent = parentId ? registry.collections.channels.get(parentId) : undefined
+      if (parent?.type === "dm") return null
       return {
         conversationKind: "group_dm_thread",
         channelName: channel?.name,

@@ -10,6 +10,7 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ingestDms } from "@/lib/community-db/sync"
+import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
 
 function RouteUi({ children }: PropsWithChildren) {
   const runtime = useCommunityRuntime()
@@ -24,12 +25,28 @@ function render(node: React.ReactNode) {
 
 const mocks = vi.hoisted(() => ({
   realMetadata: false,
-  verification: { status: "pending", identityKnown: false, retrying: false, retry: vi.fn(), denialCode: undefined as import("@/lib/errors").CommunityApiError["code"] | undefined },
+  verification: {
+    status: "pending",
+    identityKnown: false,
+    retrying: false,
+    retry: vi.fn(),
+    denialCode: undefined as import("@/lib/errors").CommunityApiError["code"] | undefined,
+    data: undefined as Record<string, unknown> | undefined,
+  },
   breakpoint: "desktop",
   last: "dm-a",
   cold: false,
   dmLoading: false,
   replace: vi.fn(), clear: vi.fn(), purge: vi.fn(), cancel: vi.fn(), consume: vi.fn(),
+  toast: vi.fn(),
+  threadSurfaceProps: null as null | Record<string, unknown>,
+  memberViewCanLeave: true,
+}))
+vi.mock("sonner", () => ({
+  toast: Object.assign(
+    (...args: unknown[]) => mocks.toast(...args),
+    { error: vi.fn() },
+  ),
 }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer" }) }))
@@ -38,6 +55,48 @@ vi.mock("@/hooks/community/use-channel-metadata", async importOriginal => {
   const actual=await importOriginal<typeof import("@/hooks/community/use-channel-metadata")>()
   return {...actual,useChannelMetadata:(...args:Parameters<typeof actual.useChannelMetadata>)=>mocks.realMetadata ? actual.useChannelMetadata(...args) : mocks.verification}
 })
+vi.mock("@/hooks/community/use-group-dm-thread-route", () => ({
+  useGroupDmThreadRouteLifecycle: () => ({ anchorSeq: null }),
+}))
+vi.mock("@/hooks/community/use-server-panels", () => ({
+  useChannelPresence: () => undefined,
+}))
+vi.mock("@/hooks/community/use-notification-settings", () => ({
+  useNotificationSettings: () => ({ channel: {}, server: {} }),
+}))
+vi.mock("@/hooks/community/mutations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/community/mutations")>()),
+  useSetChannelNotif: () => ({ mutate: vi.fn() }),
+}))
+vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
+  useCrossServerChannelRefCandidates: () => ({
+    channelRefCandidates: [],
+    channelRefCandidateSource: { loading: false, failed: false },
+    onChannelRefIntent: vi.fn(),
+  }),
+}))
+vi.mock("@/components/community/members/channel-member-view-model", () => ({
+  useChannelMemberViewModel: () => ({
+    composerMembers: [],
+    composerMentionCandidates: undefined,
+    memberPanelProps: {},
+    manageMembersDialog: null,
+    resolveUserName: () => "Viewer",
+    canShowLeaveChannel: mocks.memberViewCanLeave,
+    onLeaveChannel: mocks.memberViewCanLeave ? vi.fn(async () => {}) : undefined,
+  }),
+}))
+vi.mock("../thread-channel-surface", () => ({
+  ThreadChannelSurface: (props: Record<string, unknown>) => {
+    mocks.threadSurfaceProps = props
+    return React.createElement("div", {
+      "data-testid": `thread-surface-${String(props.channelId)}`,
+      "data-dm-sidechat": String(Boolean(props.isDmSidechat)),
+      "data-can-leave": String(Boolean(props.canShowLeaveChannel)),
+      "data-can-rename": String(Boolean(props.canRenameThread)),
+    })
+  },
+}))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(), useCommunityStore: { getState: () => ({ uiHandlers: { cancelPendingNavigation: mocks.cancel } }) } }))
 vi.mock("@/lib/community-db/sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/sync")>(), purgeCommunityChannel: mocks.purge }))
 vi.mock("@/lib/community/navigation/last-me-location", () => ({ ME_ROOT: "/c/me", getLastMeLeaf: () => mocks.last, clearLastMeLocation: () => { mocks.clear(); mocks.last = "" } }))
@@ -73,6 +132,7 @@ afterEach(()=>vi.unstubAllGlobals())
 beforeEach(() => {
   mocks.realMetadata=false
   mocks.verification.denialCode=undefined
+  mocks.verification.data=undefined
   mocks.verification.status = "pending"
   mocks.verification.identityKnown = false
   mocks.verification.retrying = false
@@ -80,7 +140,9 @@ beforeEach(() => {
   mocks.last = "dm-a"
   mocks.cold = false
   mocks.dmLoading = false
-  for (const callback of [mocks.replace, mocks.clear, mocks.purge, mocks.cancel, mocks.consume, mocks.verification.retry]) callback.mockClear()
+  mocks.threadSurfaceProps = null
+  mocks.memberViewCanLeave = true
+  for (const callback of [mocks.replace, mocks.clear, mocks.purge, mocks.cancel, mocks.consume, mocks.verification.retry, mocks.toast]) callback.mockClear()
 })
 
 describe("DM target main owns identity, retry and fallback", () => {
@@ -261,4 +323,169 @@ it("forwards ?seq=N from targetHref into real DM metadata verification as anchor
     view.unmount()
     await registry.queryClient.cancelQueries()
   }
+})
+
+describe("DM sidechat thread surface and access-denied copy", () => {
+  it("renders a DM sidechat via ThreadChannelSurface with Bot sidechatPeer, Leave hidden, rename enabled, and neutral denied toast", async () => {
+    const owner = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    await act(async () => {
+      writeCommunityCollectionChanges(owner, "profiles", [{
+        id: "bot-alli",
+        name: "Alli",
+        discriminator: "6011",
+        avatar: null,
+        avatarVersion: 1,
+        kind: "bot",
+        ownerUserId: "viewer",
+        presence: "online",
+      }])
+      writeCommunityCollectionChanges(owner, "channelMemberships", [
+        { id: "dm-bot-1:viewer:access", channelId: "dm-bot-1", userId: "viewer", relation: "access", source: "explicit" },
+        { id: "dm-bot-1:bot-alli:access", channelId: "dm-bot-1", userId: "bot-alli", relation: "access", source: "explicit" },
+      ])
+      writeCommunityCollectionChanges(owner, "channels", [
+        {
+          id: "dm-bot-1",
+          type: "dm",
+          serverId: null,
+          categoryId: null,
+          name: null,
+          topic: "",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: null,
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-25T00:00:00.000Z",
+          lastMessageAt: "2026-12-25T01:00:00.000Z",
+          messageCount: 1,
+          muted: false,
+          tags: [],
+          pending: false,
+        },
+        {
+          id: "th-sidechat-1",
+          type: "thread",
+          serverId: null,
+          categoryId: null,
+          name: "Release prep",
+          topic: "",
+          parentChannelId: "dm-bot-1",
+          parentMessageId: "op-1",
+          creatorId: "other-actor",
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-25T00:10:00.000Z",
+          lastMessageAt: "2026-12-25T01:05:00.000Z",
+          messageCount: 2,
+          muted: false,
+          tags: [],
+          pending: false,
+        },
+      ])
+    })
+
+    mocks.verification.status = "readable"
+    mocks.verification.identityKnown = true
+    mocks.verification.data = {
+      id: "th-sidechat-1",
+      type: "thread",
+      serverId: null,
+      parentChannelId: "dm-bot-1",
+      parentMessageId: "op-1",
+      creatorId: "other-actor",
+      name: "Release prep",
+    }
+
+    const view = render(React.createElement(DmRoute, { dmId: "th-sidechat-1" }))
+    const surface = screen.getByTestId("thread-surface-th-sidechat-1")
+    expect(surface).toHaveAttribute("data-dm-sidechat", "true")
+    expect(surface).toHaveAttribute("data-can-leave", "false")
+    expect(surface).toHaveAttribute("data-can-rename", "true")
+    expect(mocks.threadSurfaceProps?.onLeaveChannel).toBeUndefined()
+    expect(mocks.threadSurfaceProps?.sidechatPeer).toMatchObject({
+      userId: "bot-alli",
+      name: "Alli",
+    })
+
+    // Access revoked -> neutral conversation toast (never "group chat" or "clone")
+    mocks.verification.status = "denied"
+    mocks.verification.identityKnown = false
+    mocks.verification.data = undefined
+    view.rerender(React.createElement(DmRoute, { dmId: "th-sidechat-1" }))
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith("You no longer have access to this conversation.")
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me")
+    view.unmount()
+  })
+
+  it("preserves Group DM thread Leave action and group-chat denied toast", async () => {
+    const owner = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    await act(async () => {
+      writeCommunityCollectionChanges(owner, "channels", [
+        {
+          id: "gdm-1",
+          type: "group_dm",
+          serverId: null,
+          categoryId: null,
+          name: "Launch Crew",
+          topic: "",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "alice",
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-25T00:00:00.000Z",
+          lastMessageAt: "2026-12-25T01:00:00.000Z",
+          messageCount: 1,
+          muted: false,
+          tags: [],
+          pending: false,
+        },
+        {
+          id: "th-gdm-9",
+          type: "thread",
+          serverId: null,
+          categoryId: null,
+          name: "Group topic",
+          topic: "",
+          parentChannelId: "gdm-1",
+          parentMessageId: "op-9",
+          creatorId: "alice",
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-25T00:10:00.000Z",
+          lastMessageAt: "2026-12-25T01:05:00.000Z",
+          messageCount: 2,
+          muted: false,
+          tags: [],
+          pending: false,
+        },
+      ])
+    })
+
+    mocks.verification.status = "readable"
+    mocks.verification.identityKnown = true
+    mocks.verification.data = {
+      id: "th-gdm-9",
+      type: "thread",
+      serverId: null,
+      parentChannelId: "gdm-1",
+      parentMessageId: "op-9",
+      creatorId: "alice",
+      name: "Group topic",
+    }
+
+    const view = render(React.createElement(DmRoute, { dmId: "th-gdm-9" }))
+    const surface = screen.getByTestId("thread-surface-th-gdm-9")
+    expect(surface).toHaveAttribute("data-dm-sidechat", "false")
+    expect(surface).toHaveAttribute("data-can-leave", "true")
+    expect(surface).toHaveAttribute("data-can-rename", "false")
+
+    mocks.verification.status = "denied"
+    mocks.verification.identityKnown = false
+    mocks.verification.data = undefined
+    view.rerender(React.createElement(DmRoute, { dmId: "th-gdm-9" }))
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith("You no longer have access to this group chat.")
+    view.unmount()
+  })
 })

@@ -465,7 +465,9 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
       .filter((channel) => channel.type === "dm" || channel.type === "group_dm")
       .flatMap((channel): DM[] => {
         const lastUnreadSeq = dmAttention.lastUnreadSeqByChannelId.get(channel.id)
-        const unread = dmAttention.unreadChannelIds.has(channel.id)
+        const unread = channel.type === "group_dm"
+          ? dmAttention.unreadChannelIds.has(channel.id)
+          : dmAttention.directUnreadChannelIds.has(channel.id)
         if (channel.type === "group_dm") {
           const accessUsers = accessUsersByChannelId.get(channel.id) ?? []
           const previewIds = channel.memberPreviewIds && channel.memberPreviewIds.length > 0

@@ -148,6 +148,23 @@ export function InboxServerCardIdentity({ server, name, kind, location, showJump
   )
 }
 
+export function resolveInboxDmCardMeta(
+  parentName: string,
+  dm: { kind?: string; parentChannelId?: string; threadName?: string },
+) {
+  const isDmThread = dm.kind === "dm_thread"
+  const isGroupDmThread = dm.kind === "group_dm_thread" || (Boolean(dm.parentChannelId) && !isDmThread)
+  const isDirectThread = isDmThread || isGroupDmThread
+  const isGroupDm = dm.kind === "group_dm" || isGroupDmThread
+  const customTopic = dm.threadName?.trim() || ""
+  const name = isGroupDmThread
+    ? `${parentName} · ${customTopic || "Thread"}`
+    : isDmThread
+      ? (customTopic && customTopic.toLowerCase() !== "sidechat" ? `${parentName} · ${customTopic}` : parentName)
+      : parentName
+  return { isDmThread, isDirectThread, isGroupDm, name }
+}
+
 export function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers, showJumpCue }: {
   name: string
   avatar: string

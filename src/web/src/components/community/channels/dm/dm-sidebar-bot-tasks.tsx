@@ -1,8 +1,12 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import {
+  botSidechatItemFromLiveTask,
+  type BotSidechatItem,
+} from "@/lib/community/bots/bot-sidechats"
 import {
   formatSessionModelLabel,
   resolveKnownRuntimeLogoProvider,
@@ -29,34 +33,52 @@ function BotTaskStatusIndicator({ working }: { working: boolean }) {
 export function DmSidebarBotTasksFolder({
   botId,
   tasks,
+  sidechats,
   expanded,
   defaultShowAll = false,
   fallbackModelProvider = null,
   fallbackModelLabel = null,
+  activeSidechatId = null,
+  pendingItemKey = null,
+  onOpenSidechat,
   testIds,
   className,
 }: {
   botId: string
-  tasks: readonly BotCloneSummary[]
+  tasks?: readonly BotCloneSummary[]
+  sidechats?: readonly BotSidechatItem[]
   expanded: boolean
   defaultShowAll?: boolean
   fallbackModelProvider?: string | null
   fallbackModelLabel?: string | null
+  activeSidechatId?: string | null
+  pendingItemKey?: string | null
+  onOpenSidechat?: (item: BotSidechatItem) => void
   testIds?: {
     folder: string
-    row: (taskId: string) => string
+    row: (rowId: string) => string
     showMore: string
   }
   className?: string
 }) {
   const [showAll, setShowAll] = useState(defaultShowAll)
-  if (!expanded || tasks.length === 0) return null
+  const items = useMemo<readonly BotSidechatItem[]>(
+    () => sidechats ?? (tasks ? tasks.map((task) => botSidechatItemFromLiveTask(task)) : []),
+    [sidechats, tasks],
+  )
+  if (!expanded || items.length === 0) return null
 
   const folderId = testIds?.folder ?? tid.dmBotTasksFolder(botId)
-  const hasOverflow = tasks.length > DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT
-  const visibleTasks = showAll || !hasOverflow
-    ? tasks
-    : tasks.slice(0, DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT)
+  const hasOverflow = items.length > DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT
+  const activeHiddenInOverflow = Boolean(
+    activeSidechatId
+    && hasOverflow
+    && !showAll
+    && items.slice(DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT).some((item) => item.channelId === activeSidechatId),
+  )
+  const visibleItems = showAll || !hasOverflow || activeHiddenInOverflow
+    ? items
+    : items.slice(0, DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT)
   const parentProvider = resolveKnownRuntimeLogoProvider(fallbackModelProvider)
   const parentDisplayModel = formatSessionModelLabel(fallbackModelProvider, fallbackModelLabel)
 
@@ -66,78 +88,134 @@ export function DmSidebarBotTasksFolder({
       data-slot="dm-bot-tasks-folder"
       data-testid={folderId}
       role="region"
-      aria-label="Parallel tasks"
+      aria-label="Sidechats"
       className={cn(styles.folder, className)}
     >
-      <ul data-slot="dm-bot-tasks-list" className={styles.list}>
-        {visibleTasks.map((task) => {
-          const working = task.status === "working"
-          const { modelProvider, displayModelLabel, modelTitle } = resolveTaskModelDisplay(
-            task,
-            fallbackModelProvider,
-            fallbackModelLabel,
-          )
-          const isCrossModel = Boolean(
-            (parentProvider && modelProvider && modelProvider !== parentProvider)
-            || (parentDisplayModel && displayModelLabel && displayModelLabel !== parentDisplayModel),
-          )
-          return (
-            <li
-              key={task.id}
-              data-slot="dm-bot-tasks-row"
-              data-task-status={task.status}
-              data-testid={testIds ? testIds.row(task.id) : tid.dmBotTasksRow(task.id)}
-              title={`${working ? "Working" : "Idle"} — ${task.purpose}`}
-              className={styles.row}
-            >
-              <span aria-hidden="true" className={styles.indicator}>
-                <BotTaskStatusIndicator working={working} />
-              </span>
-              <span className="sr-only">{working ? "Working:" : "Idle:"}</span>
-              <div className={styles.body}>
-                <span
-                  data-slot="dm-bot-tasks-purpose"
-                  className={cn(
-                    styles.purpose,
-                    working ? styles.purposeWorking : styles.purposeIdle,
-                  )}
-                >
-                  {task.purpose}
+      <div className={styles.bay}>
+        <ul data-slot="dm-bot-tasks-list" className={styles.list}>
+          {visibleItems.map((item) => {
+            const working = item.status === "working"
+            const isPending = pendingItemKey === item.key
+            const isActive = Boolean(activeSidechatId && item.channelId === activeSidechatId)
+            const showUnread = item.unread && !isActive
+            const isLiveBacked = Boolean(item.cloneId)
+            const { modelProvider, displayModelLabel, modelTitle } = isLiveBacked
+              ? resolveTaskModelDisplay(
+                  { backend: item.backend, model: item.model },
+                  fallbackModelProvider,
+                  fallbackModelLabel,
+                )
+              : { modelProvider: null, displayModelLabel: null, modelTitle: undefined }
+            const isCrossModel = Boolean(
+              (parentProvider && modelProvider && modelProvider !== parentProvider)
+              || (parentDisplayModel && displayModelLabel && displayModelLabel !== parentDisplayModel),
+            )
+            const rowTestId = testIds ? testIds.row(item.rowId) : tid.dmBotTasksRow(item.rowId)
+            const rowTitle = `${working ? "Working" : "Idle"} — ${item.title}`
+
+            const rowBody = (
+              <>
+                <span aria-hidden="true" className={styles.indicator}>
+                  <BotTaskStatusIndicator working={working || isPending} />
                 </span>
-                {(modelProvider || displayModelLabel) && (
-                  <span
-                    data-slot="dm-bot-task-meta"
-                    data-cross-model={isCrossModel ? "true" : undefined}
-                    title={modelTitle}
-                    className={cn(
-                      styles.meta,
-                      isCrossModel && styles.metaCrossModel,
-                      !working && styles.metaIdle,
-                    )}
-                  >
-                    {modelProvider && (
+                <span className="sr-only">{working ? "Working:" : "Idle:"}</span>
+                <span className={styles.body}>
+                  <span className={styles.titleRow}>
+                    <span
+                      data-slot="dm-bot-tasks-purpose"
+                      className={cn(
+                        styles.purpose,
+                        isActive
+                          ? styles.purposeActive
+                          : showUnread
+                            ? styles.purposeUnread
+                            : working
+                              ? styles.purposeWorking
+                              : styles.purposeIdle,
+                      )}
+                    >
+                      {item.title}
+                    </span>
+                    {showUnread && (
                       <span
-                        data-slot="dm-bot-task-model-icon"
-                        data-provider={modelProvider}
-                        aria-hidden="true"
-                        className={styles.metaIcon}
-                      >
-                        <ProviderLogo provider={modelProvider} className="size-2.75 shrink-0" />
-                      </span>
-                    )}
-                    {displayModelLabel && (
-                      <span data-slot="dm-bot-task-model-label" className={styles.metaLabel}>
-                        {displayModelLabel}
-                      </span>
+                        data-slot="dm-bot-sidechat-unread"
+                        aria-label="Unread"
+                        className={styles.unreadDot}
+                      />
                     )}
                   </span>
+                  {(modelProvider || displayModelLabel) && (
+                    <span
+                      data-slot="dm-bot-task-meta"
+                      data-cross-model={isCrossModel ? "true" : undefined}
+                      title={modelTitle}
+                      className={cn(
+                        styles.meta,
+                        isCrossModel && styles.metaCrossModel,
+                        !working && styles.metaIdle,
+                      )}
+                    >
+                      {modelProvider && (
+                        <span
+                          data-slot="dm-bot-task-model-icon"
+                          data-provider={modelProvider}
+                          aria-hidden="true"
+                          className={styles.metaIcon}
+                        >
+                          <ProviderLogo provider={modelProvider} className="size-2.75 shrink-0" />
+                        </span>
+                      )}
+                      {displayModelLabel && (
+                        <span data-slot="dm-bot-task-model-label" className={styles.metaLabel}>
+                          {displayModelLabel}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </span>
+              </>
+            )
+
+            return (
+              <li key={item.key} className={styles.rowItem}>
+                {onOpenSidechat ? (
+                  <button
+                    type="button"
+                    data-slot="dm-bot-tasks-row"
+                    data-task-status={item.status}
+                    data-active={isActive ? "true" : undefined}
+                    aria-current={isActive ? "page" : undefined}
+                    aria-busy={isPending || undefined}
+                    data-testid={rowTestId}
+                    title={rowTitle}
+                    disabled={isPending}
+                    onClick={() => onOpenSidechat(item)}
+                    className={cn(
+                      styles.row,
+                      styles.rowInteractive,
+                      isActive && styles.rowActive,
+                    )}
+                  >
+                    {rowBody}
+                  </button>
+                ) : (
+                  <div
+                    data-slot="dm-bot-tasks-row"
+                    data-task-status={item.status}
+                    data-active={isActive ? "true" : undefined}
+                    data-testid={rowTestId}
+                    title={rowTitle}
+                    className={cn(styles.row, isActive && styles.rowActive)}
+                  >
+                    {rowBody}
+                  </div>
                 )}
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-      {hasOverflow && (
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+      {hasOverflow && !activeHiddenInOverflow && (
         <button
           type="button"
           data-slot="dm-bot-tasks-show-more"

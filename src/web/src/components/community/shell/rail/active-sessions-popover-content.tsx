@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  useCallback,
   useRef,
   useState,
 } from "react"
@@ -13,8 +14,10 @@ import { DmSidebarBotTasksFolder } from "@/components/community/channels/dm/dm-s
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
+import { useOpenBotSidechat } from "@/hooks/community/use-bot-sidechats"
 import { toastApiError } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import type { BotSidechatItem } from "@/lib/community/bots/bot-sidechats"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { formatSessionModelLabel } from "@/lib/community/bots/model-logo-provider"
 import { dmHref } from "@/lib/community/navigation/community-route"
@@ -27,6 +30,8 @@ type ActiveSessionsPopoverBodyProps = {
   showClose?: boolean
   onClose?: () => void
   onOpenBot?: (botId: string) => void
+  onOpenSidechat?: (botId: string, item: BotSidechatItem) => void
+  pendingSidechatKey?: string | null
 }
 
 function InlineModelIcon({ provider }: { provider?: string | null }) {
@@ -47,10 +52,14 @@ function ActiveSessionsLiveList({
   snapshot,
   onClose,
   onOpenBot,
+  onOpenSidechat,
+  pendingSidechatKey,
 }: {
   snapshot: ActiveSessionsSnapshot
   onClose?: () => void
   onOpenBot?: (botId: string) => void
+  onOpenSidechat?: (botId: string, item: BotSidechatItem) => void
+  pendingSidechatKey?: string | null
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
@@ -151,7 +160,7 @@ function ActiveSessionsLiveList({
                             size="icon-sm"
                             data-slot="dm-bot-tasks-toggle"
                             data-testid={tid.serverRailActiveSessionsBotTasksToggle(group.botId)}
-                            tooltip={isExpanded ? "Collapse tasks" : "Expand tasks"}
+                            tooltip={isExpanded ? "Collapse sidechats" : "Expand sidechats"}
                             aria-expanded={isExpanded}
                             aria-controls={isExpanded ? folderId : undefined}
                             className="relative z-10 ml-2 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
@@ -169,6 +178,8 @@ function ActiveSessionsLiveList({
                           defaultShowAll
                           fallbackModelProvider={group.modelProvider}
                           fallbackModelLabel={group.modelLabel}
+                          pendingItemKey={pendingSidechatKey}
+                          onOpenSidechat={onOpenSidechat ? (item) => onOpenSidechat(group.botId, item) : undefined}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
                         />
                       )}
@@ -190,6 +201,8 @@ function ActiveSessionsPopoverBodyView({
   showClose = false,
   onClose,
   onOpenBot,
+  onOpenSidechat,
+  pendingSidechatKey,
 }: ActiveSessionsPopoverBodyProps) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -223,6 +236,8 @@ function ActiveSessionsPopoverBodyView({
         snapshot={snapshot}
         onClose={onClose}
         onOpenBot={onOpenBot}
+        onOpenSidechat={onOpenSidechat}
+        pendingSidechatKey={pendingSidechatKey}
       />
     </div>
   )
@@ -233,6 +248,20 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
   const registry = useOptionalCommunityDbRegistry()
   const createOrGetDm = useCreateOrGetDm()
   const openingBotRef = useRef(false)
+  const { onClose, onOpenSidechat: onOpenSidechatProp } = props
+  const navigateToSidechat = useCallback((channelId: string) => {
+    registry?.runtime.ui.get().uiHandlers.navigatePath?.(dmHref(channelId))
+    onClose?.()
+  }, [onClose, registry])
+  const { openSidechat, pendingItemKey } = useOpenBotSidechat({ onNavigate: navigateToSidechat })
+  const handleOpenSidechat = useCallback((botId: string, item: BotSidechatItem) => {
+    if (onOpenSidechatProp) {
+      onOpenSidechatProp(botId, item)
+      onClose?.()
+      return
+    }
+    void openSidechat(botId, item)
+  }, [onClose, onOpenSidechatProp, openSidechat])
   const openBot = (botId: string) => {
     if (props.onOpenBot) { props.onOpenBot(botId); return }
     const nav = registry?.runtime.ui.get().uiHandlers.navigatePath
@@ -246,7 +275,14 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
       .catch((error) => toastApiError(error, "Failed to open bot DM"))
       .finally(() => { openingBotRef.current = false })
   }
-  return <ActiveSessionsPopoverBodyView {...props} onOpenBot={openBot} />
+  return (
+    <ActiveSessionsPopoverBodyView
+      {...props}
+      onOpenBot={openBot}
+      onOpenSidechat={handleOpenSidechat}
+      pendingSidechatKey={props.pendingSidechatKey ?? pendingItemKey}
+    />
+  )
 }
 
 export function ActiveSessionsPopoverBody({ live = false, ...props }: ActiveSessionsPopoverBodyProps & { live?: boolean }) {

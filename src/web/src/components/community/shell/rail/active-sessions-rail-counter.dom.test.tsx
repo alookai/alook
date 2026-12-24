@@ -1375,4 +1375,71 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(ceciliaRow.className).toContain("py-1.5")
     expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).toBeNull()
   })
+
+  it("opens materialized sidechats directly and lazily materializes unmaterialized tasks when clicked from the live popover, closing the popover cleanly", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mocks.registry = {
+      accountId: "u-owner",
+      runtime: {
+        ws: createCommunityWsStore("u-owner"),
+        ui: {
+          get: () => ({ uiHandlers: { navigatePath: mocks.navigatePath } }),
+          actions: { setCurrentChannelId: mocks.setCurrentChannelId },
+        },
+      },
+    }
+    mocks.apiFetchSpy.mockResolvedValueOnce({
+      channelId: "ch_lazy_1",
+      channelRef: "/.dm/Alli#6011/#4",
+      parentChannelId: "dm_alli",
+      parentMessageId: "msg_4",
+      openerSeq: 4,
+      name: "Lazy task from live card",
+      cloneId: "task-lazy",
+      machineOnline: true,
+    })
+
+    const snap = makeSnapshot({
+      botGroups: [{
+        botId: "bot-alli",
+        name: "Alli",
+        avatar: "A",
+        isWorking: true,
+        tasks: [
+          makeTask({ id: "task-ready", purpose: "Already open sidechat", dmChannelId: "ch_ready_1" }),
+          makeTask({ id: "task-lazy", purpose: "Lazy task from live card", dmChannelId: null }),
+        ],
+      }],
+    })
+
+    const onClose = vi.fn()
+    const { ActiveSessionsPopoverBody } = await import("./active-sessions-popover-content")
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <ActiveSessionsPopoverBody snapshot={snap} live onClose={onClose} />
+      </QueryClientProvider>,
+    )
+
+    // 1. Already materialized task navigates directly without POST and closes popover
+    fireEvent.click(view.getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-ready")))
+    expect(mocks.navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/ch_ready_1")
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
+
+    // 2. Unmaterialized task POSTs to /api/community/bots/:botId/sidechats, navigates, and closes popover
+    fireEvent.click(view.getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-lazy")))
+    await waitFor(() => {
+      expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/ch_lazy_1")
+    })
+    expect(mocks.apiFetchSpy).toHaveBeenCalledOnce()
+    expect(mocks.apiFetchSpy).toHaveBeenCalledWith(
+      "/api/community/bots/bot-alli/sidechats",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ cloneId: "task-lazy", title: "Lazy task from live card" }),
+      }),
+    )
+    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(view.container.textContent?.toLowerCase()).not.toContain("clone")
+  })
 })
