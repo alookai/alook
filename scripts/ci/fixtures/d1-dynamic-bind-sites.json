@@ -177,9 +177,6 @@
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:4"
   },
   {
-    "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:5"
-  },
-  {
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:toAgentMessages:inArray:1"
   },
   {

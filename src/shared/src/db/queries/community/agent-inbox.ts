@@ -74,6 +74,7 @@ import {
 } from "./notification-eligibility";
 import {
   formatAgentSender,
+  queryDmPeerHandlesByChannel,
   resolveAgentReplyRefs,
   resolveUnreadNoticeChannel,
   resolveUnreadNoticeChannelsBatch,
@@ -209,26 +210,10 @@ async function resolveScopeRefs(
   const uniq = (vals: Array<string | null | undefined>) => [
     ...new Set(vals.filter((x): x is string => Boolean(x))),
   ];
-  const [dmPeers, fetchedParents, servers, parentMsgs] = await Promise.all([
-    chunkedQuery(
-      channels.filter((c) => c.type === "dm").map((c) => c.id),
-      (ids) =>
-        db
-          .select({
-            channelId: communityChannelMember.channelId,
-            name: user.name,
-            discriminator: user.discriminator,
-          })
-          .from(communityChannelMember)
-          .innerJoin(user, eq(user.id, communityChannelMember.userId))
-          .where(
-            and(
-              inArray(communityChannelMember.channelId, ids),
-              eq(communityChannelMember.relation, "access"),
-              ne(communityChannelMember.userId, viewerId),
-            ),
-          ),
-      "community/agent-inbox:dm-peers",
+  const [peerByDm, fetchedParents, servers, parentMsgs] = await Promise.all([
+    withD1Retry(
+      () => queryDmPeerHandlesByChannel(db, channels.filter((c) => c.type === "dm").map((c) => c.id), viewerId),
+      { route: "community/agent-inbox:dm-peers" },
     ),
     chunkedQuery(
       uniq(channels.map((c) => c.parentChannelId)).filter((id) => !knownById.has(id)),
@@ -259,22 +244,38 @@ async function resolveScopeRefs(
     ),
   ]);
 
-  const peerByDm = new Map<string, string>();
-  for (const row of dmPeers) {
-    if (!peerByDm.has(row.channelId)) peerByDm.set(row.channelId, formatHandle(row.name, row.discriminator));
-  }
   const parentById = new Map(knownById);
   for (const c of fetchedParents) parentById.set(c.id, c);
+  const dmParentIdsToFetch = uniq(
+    channels.map((c) => {
+      const parent = c.parentChannelId ? parentById.get(c.parentChannelId) : undefined;
+      return parent?.type === "dm" && !peerByDm.has(parent.id) ? parent.id : null;
+    }),
+  );
+  if (dmParentIdsToFetch.length > 0) {
+    const extraDmPeers = await withD1Retry(
+      () => queryDmPeerHandlesByChannel(db, dmParentIdsToFetch, viewerId),
+      { route: "community/agent-inbox:dm-parent-peers" },
+    );
+    for (const [id, handle] of extraDmPeers) if (!peerByDm.has(id)) peerByDm.set(id, handle);
+  }
   const serverHandleById = new Map(servers.map((s) => [s.id, formatHandle(s.name, s.discriminator)]));
   const parentSeqById = new Map(parentMsgs.map((m) => [m.id, m.seq]));
 
   const out = new Map<string, PrefetchedScopeInfo>();
   for (const ch of channels) {
-    const peerSegment = ch.type === "dm" ? peerByDm.get(ch.id) : undefined;
-    if (ch.type === "dm" && !peerSegment) throw new Error("DM peer identity unavailable");
+    const parent = ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined;
+    const peerSegment = ch.type === "dm"
+      ? peerByDm.get(ch.id)
+      : parent?.type === "dm"
+        ? peerByDm.get(parent.id)
+        : undefined;
+    if ((ch.type === "dm" || parent?.type === "dm") && !peerSegment) {
+      throw new Error("DM peer identity unavailable");
+    }
     const info = buildScopeInfo(ch, {
       peerSegment,
-      parent: ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined,
+      parent,
       rootSeq: ch.parentMessageId ? parentSeqById.get(ch.parentMessageId) : undefined,
       serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
     });
@@ -433,9 +434,11 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
       const parent = discovery.channelById.get(ch.parentChannelId);
       const rootSeq = discovery.parentMessageSeqByThreadId.get(id);
       if (parent && rootSeq !== undefined) {
+        const dmPeer = parent.type === "dm" ? discovery.dmPeerByChannelId.get(parent.id) : undefined;
         const info = buildScopeInfo(ch, {
           parent: { id: parent.id, name: parent.name, type: parent.type },
           rootSeq,
+          peerSegment: dmPeer ? formatHandle(dmPeer.otherUserName, dmPeer.otherUserDiscriminator) : undefined,
           serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
         });
         if (info) prefetchedScopeRefs.set(id, info);

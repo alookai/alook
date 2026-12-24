@@ -169,7 +169,8 @@ async function enrichMessages(
 }> {
   const isDm = scope.isDm === true
   const isWorkThread = scope.isWorkThread === true
-  const hydrateApprovalCards = isDm || isWorkThread
+  const isDirectSideThread = scope.channelType === "thread" && !scope.serverId
+  const hydrateApprovalCards = isDm || isWorkThread || isDirectSideThread
   const messageIds = items.map((m) => m.id)
   const approvalMessageIds = isDm
     ? items.filter((message) => Boolean(message.friendshipId)).map((message) => message.id)

@@ -342,8 +342,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived},
 // m.authorRole) are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 26,
-  fingerprint: "d526ef43c075cd73f3e3f48eb42864c12a618a7e66225c275cf7d92c95648f33",
+  version: 27,
+  fingerprint: "663e6ec3ec0c4b406aceecb68b2fe78e9cf89f9c70e86966fba1105f7fe02c25",
 } as const
 
 function assertCommunityWsContractLock(

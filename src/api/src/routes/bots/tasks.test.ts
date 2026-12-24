@@ -1,3 +1,4 @@
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -676,7 +677,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // Bot-token rejection: human-only endpoint rejects bot runner keys (401) even with valid contract header
     expect((await req.bot("GET", "/api/community/bots/tasks", {
       env,
-      headers: { "X-Alook-Community-Contract": "26" },
+      headers: { "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION) },
     })).status).toBe(401)
 
     // Detail: 404 when deleted/missing

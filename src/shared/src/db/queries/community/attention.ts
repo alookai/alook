@@ -214,17 +214,18 @@ export async function getAccountAttentionProjectionWithChannels(
       level: resolveEffectiveNotificationLevel(notificationSettings, ch),
     })),
   ]);
-  const groupDmThreadParentById = new Map<string, string>();
-  const groupDmThreadBuckets = partitionBuckets(
-    discovery.candidateGroupDmThreads.flatMap((ch) => {
+  const directThreadParentById = new Map<string, string>();
+  const directThreadBuckets = partitionBuckets(
+    [...discovery.candidateGroupDmThreads, ...(discovery.candidateDmThreads ?? [])].flatMap((ch) => {
       if (!ch.parentChannelId) return [];
-      groupDmThreadParentById.set(ch.id, ch.parentChannelId);
+      directThreadParentById.set(ch.id, ch.parentChannelId);
       return [{ id: ch.id, level: resolveEffectiveNotificationLevel(notificationSettings, ch) }];
     }),
   );
   const candidateThreadIds = [
     ...discovery.candidateServerThreads.map((c) => c.id),
     ...discovery.candidateGroupDmThreads.map((c) => c.id),
+    ...(discovery.candidateDmThreads ?? []).map((c) => c.id),
   ];
 
   const w3 = createBatchPlan();
@@ -250,9 +251,9 @@ export async function getAccountAttentionProjectionWithChannels(
     (ids, mode) => buildHomeUnreadQuery(db, userId, ids, mode),
     mapHomeUnreadRows,
   );
-  const readGroupDmThreadUnread = addUnreadBucketSlots(
+  const readDirectThreadUnread = addUnreadBucketSlots(
     w3,
-    groupDmThreadBuckets,
+    directThreadBuckets,
     (ids, mode) => buildHomeUnreadQuery(db, userId, ids, mode, { unarchivedOnly: true }),
     mapHomeUnreadRows,
   );
@@ -311,10 +312,12 @@ export async function getAccountAttentionProjectionWithChannels(
     return peer ? [{ ...peer, ...r }] : [];
   });
   const groupDmRows = r3 ? readGroupDmUnread(r3) : [];
-  const groupDmThreadRows = (r3 ? readGroupDmThreadUnread(r3) : []).flatMap((r) => {
-    const parentChannelId = groupDmThreadParentById.get(r.channelId);
+  const directThreadRows = (r3 ? readDirectThreadUnread(r3) : []).flatMap((r) => {
+    const parentChannelId = directThreadParentById.get(r.channelId);
     return parentChannelId ? [{ ...r, parentChannelId }] : [];
   });
+  const groupDmThreadRows = directThreadRows.filter((r) => groupDmIdSet.has(r.parentChannelId));
+  const dmThreadRows = directThreadRows.filter((r) => readableDmIdSet.has(r.parentChannelId));
   const rescopedMentions =
     needsMentionRescope && r3
       ? (() => {
@@ -399,6 +402,9 @@ export async function getAccountAttentionProjectionWithChannels(
   for (const r of groupDmThreadRows) {
     addScope(r.channelId, null, r.parentChannelId, r.lastUnreadSeq, r.unreadCount, r.ordinaryUnread !== false, true);
   }
+  for (const r of dmThreadRows) {
+    addScope(r.channelId, null, r.parentChannelId, r.lastUnreadSeq, r.unreadCount, r.ordinaryUnread !== false, false);
+  }
   for (const r of mentionScopeRows) {
     if (!scopesById.has(r.channelId)) {
       scopesById.set(r.channelId, {
@@ -455,16 +461,24 @@ export async function getAccountAttentionProjectionWithChannels(
     ...new Set(preliminaryScopes.flatMap((s) => (s.parentChannelId ? [s.channelId] : []))),
   ].filter((id) => !preloadedOpenerSet.has(id));
   const unreadDmIdSet = new Set(dmRows.map((r) => r.channelId));
-  const extraQuestionDmRows = [
-    ...new Set(
-      assignedQuestions.flatMap((r) =>
-        readableDmIdSet.has(r.channelId) && !unreadDmIdSet.has(r.channelId) ? [r.channelId] : [],
-      ),
-    ),
-  ].flatMap((id) => {
-    const peer = discovery.dmPeerByChannelId.get(id);
-    return peer ? [peer] : [];
-  });
+  const extraIncludedDmRows = [
+    ...new Set([
+      ...dmThreadRows.map((r) => r.parentChannelId),
+      ...assignedQuestions.flatMap((r) => {
+        const dmId = readableDmIdSet.has(r.channelId)
+          ? r.channelId
+          : r.parentChannelId && readableDmIdSet.has(r.parentChannelId)
+            ? r.parentChannelId
+            : null;
+        return dmId ? [dmId] : [];
+      }),
+    ]),
+  ]
+    .filter((id) => !unreadDmIdSet.has(id))
+    .flatMap((id) => {
+      const peer = discovery.dmPeerByChannelId.get(id);
+      return peer ? [peer] : [];
+    });
   const questionServerChannelIds = [
     ...new Set(
       assignedQuestions.flatMap((r) =>
@@ -491,7 +505,7 @@ export async function getAccountAttentionProjectionWithChannels(
       ),
       ...questionServerChannelIds,
       ...dmRows.map((r) => r.channelId),
-      ...extraQuestionDmRows.map((r) => r.channelId),
+      ...extraIncludedDmRows.map((r) => r.channelId),
     ]),
   ];
   const uncachedChannelIds = preliminaryChannelIds.filter((id) => !discovery.channelById.has(id));
@@ -632,7 +646,7 @@ export async function getAccountAttentionProjectionWithChannels(
   });
   const includedDms = [
     ...dmRows.map((r) => toIncludedDm(r, r.lastUnreadSeq)),
-    ...extraQuestionDmRows.map((r) => toIncludedDm(r, 0)),
+    ...extraIncludedDmRows.map((r) => toIncludedDm(r, 0)),
   ];
   const dmOwnerById = new Map(includedDms.map((d) => [d.id, d]));
   const groupUnreadById = new Map(groupDmRows.map((r) => [r.channelId, r]));
@@ -660,7 +674,7 @@ export async function getAccountAttentionProjectionWithChannels(
             ch.serverId === null
             && ch.type === "thread"
             && ch.parentChannelId !== null
-            && groupDmOwnerById.has(ch.parentChannelId)
+            && (groupDmOwnerById.has(ch.parentChannelId) || dmOwnerById.has(ch.parentChannelId))
           )
         ),
     );
@@ -772,7 +786,7 @@ export async function getAccountAttentionProjectionWithChannels(
   for (const r of eligibleQuestions) {
     addProfile(r.authorId, r.authorName, r.authorDiscriminator, r.authorImage, r.authorAvatarVersion);
   }
-  for (const r of [...dmRows, ...extraQuestionDmRows]) {
+  for (const r of [...dmRows, ...extraIncludedDmRows]) {
     addProfile(r.otherUserId, r.otherUserName, r.otherUserDiscriminator, r.otherUserImage, r.otherUserAvatarVersion);
   }
   for (const s of groupDmSummaries) {

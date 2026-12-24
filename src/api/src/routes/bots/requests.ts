@@ -26,6 +26,7 @@ import {
   parseValidatedJsonBody,
   requireBotActor,
   requireBotOrWorkThreadActor,
+  resolveApprovalTargetChannel,
 } from "../route-helpers"
 
 function pickTriggerCredentials(body: {
@@ -103,14 +104,21 @@ export const botsRequestRoutes = new Hono<AppEnv>()
     }
 
     const db = getPrimaryDb(c.env.DB)
+    const targetResolution = await resolveApprovalTargetChannel(
+      db,
+      actor,
+      parsed.data.targetChannelId,
+    )
+    if (!targetResolution.ok) return targetResolution.response
+    const { targetChannelId, isSidechat, sidechatRef } = targetResolution
     try {
-      const result = workThreadId
+      const result = targetChannelId
         ? await queries.communityBotCreation.submitCreationRequest(
             db,
             actor.ownerUserId,
             actor.userId,
             parsed.data,
-            { targetChannelId: workThreadId },
+            { targetChannelId },
           )
         : await queries.communityBotCreation.submitCreationRequest(
             db,
@@ -121,7 +129,9 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = workThreadId ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
+      const owner = workThreadId || sidechatRef
+        ? null
+        : await queries.user.getUserPublic(db, actor.ownerUserId)
       return c.json(
         {
           kind: "bot_creation_request",
@@ -129,10 +139,12 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           status: result.row.status,
           count: result.row.bots.length,
           cardMessageId: result.row.messageId,
-          dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
+          dmRef: sidechatRef ?? (owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null),
           hint: workThreadId
             ? "Your owner must approve this request in the work thread before any bots are created."
-            : "Your owner must approve this request in DM before any bots are created.",
+            : isSidechat
+              ? "Your owner must approve this request in the sidechat before any bots are created."
+              : "Your owner must approve this request in DM before any bots are created.",
         },
         result.isNew ? 201 : 200,
       )

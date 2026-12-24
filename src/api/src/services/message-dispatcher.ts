@@ -93,10 +93,13 @@ async function buildWakeCommandsForCandidates(
   }
   const attentionSet = new Set(core.attentionIds)
 
+  const isViewerRelativeDmScope =
+    core.channel.type === "dm"
+    || (core.channel.type === "thread" && !core.channel.serverId && Boolean(core.channel.parentChannelId))
   let sharedChannelRef: Awaited<
     ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>
   > = null
-  if (core.channel.type !== "dm") {
+  if (!isViewerRelativeDmScope) {
     const outcome: SharedChannelRefOutcome = prefetchedChannelRefPromise
       ? await prefetchedChannelRefPromise
       : await withD1Retry(
@@ -130,8 +133,8 @@ async function buildWakeCommandsForCandidates(
 
   for (const candidate of candidates) {
     let channelRef = sharedChannelRef
-    if (core.channel.type === "dm") {
-      if (core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
+    if (isViewerRelativeDmScope) {
+      if (core.channel.type === "dm" && core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
         channelRef = formatCanonicalRef({
           type: "dm",
           peerSegment: formatHandle(core.authorResourceProfile.name, core.authorResourceProfile.discriminator),
@@ -290,7 +293,13 @@ function createCommittedMessageDispatchHandle(
   const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
   const sharedChannelRefPromise = corePromise.then(
     (core): Promise<SharedChannelRefOutcome | null> | null => {
-      if (core.channel.type === "dm" || core.notificationUserIds.length === 0) return null
+      if (
+        core.channel.type === "dm"
+        || (core.channel.type === "thread" && !core.channel.serverId && Boolean(core.channel.parentChannelId))
+        || core.notificationUserIds.length === 0
+      ) {
+        return null
+      }
       if (committed?.channelRef) {
         return Promise.resolve({ ok: true, ref: committed.channelRef })
       }

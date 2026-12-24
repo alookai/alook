@@ -512,6 +512,9 @@ export const BotCloneSummarySchema = z.strictObject({
   workingSince: z.string().min(1).max(64).nullable().optional(),
   backend: z.string().min(1).max(64).nullable().optional(),
   model: z.string().min(1).max(128).nullable().optional(),
+  dmChannelId: z.string().min(1).max(128).nullable().optional(),
+  dmChannelRef: z.string().min(1).max(256).nullable().optional(),
+  origin: z.enum(["bot", "owner"]).optional(),
 })
 export type BotCloneSummary = z.infer<typeof BotCloneSummarySchema>
 

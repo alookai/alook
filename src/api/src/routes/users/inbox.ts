@@ -10,7 +10,10 @@ import {
   WS_EVENTS,
   type AgentAttachmentRef,
 } from "@alook/shared"
-import { discoverVisibleChannelIdsForUser } from "@alook/shared/messaging-kernel"
+import {
+  discoverVisibleChannelIdsForUser,
+  resolveAndAuthorize,
+} from "@alook/shared/messaging-kernel"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { flattenError } from "zod"
@@ -386,6 +389,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
 
       const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
       const maxBytes = parsed.data.maxBytes
+      const targetChannelId = parsed.data.channelId
       const preAckCursors = parsed.data.ackCursors ?? []
       // Work threads read the owner's unread without clearing red dots until explicit --ack.
       const ackPulled = !isWorkThread && parsed.data.ackPulled === true
@@ -393,39 +397,113 @@ export const usersInboxRoutes = new Hono<AppEnv>()
 
       const preAckChangedChannelIds = isWorkThread ? new Set<string>() : undefined
       const prefetchedUsers = new Map<string, { id: string; name: string; discriminator: string }>()
-      const [preAckResult, pulled] = await Promise.all([
-        preAckCursors.length > 0
-          ? applyBotAckCursors(db, botUserId, preAckCursors, {
-              isolateTransientErrors: true,
-              callerKind: isWorkThread ? "human" : "bot",
-              ...(fanoutDeps
-                ? { syncOwnerReadState: { fanoutDeps, changedChannelIds: preAckChangedChannelIds } }
-                : {}),
-            })
-          : Promise.resolve(null),
-        withD1Retry(
-          () => queries.communityAgentInbox.discoverAgentInboxPull(db, botUserId),
-          { route: "community/users/me/inbox/pull:discovery" },
-        ),
-      ])
-      if (preAckResult) {
-        await emitWorkThreadAckReceipt(
-          makeDispatchDeps(c, db),
-          actor,
-          preAckResult.applied,
-          preAckChangedChannelIds,
+      let preAckResult: Awaited<ReturnType<typeof applyBotAckCursors>> | null = null
+      let markedCount = 0
+      let allIds: string[] = []
+      let mentionsIds: string[] = []
+      let resolvedChannels = new Map<string, queries.communityAgentInbox.PrefetchedScopeChannel>()
+      let prefetchedScopeRefs = new Map<string, queries.communityAgentInbox.PrefetchedScopeInfo>()
+
+      if (targetChannelId) {
+        const auth = await withD1Retry(
+          () => resolveAndAuthorize(db, { kind: "channel_id", channelId: targetChannelId, accountId: botUserId }),
+          { route: "community/users/me/inbox/pull:target-auth" },
         )
+        if (!auth.ok) {
+          return c.json({ error: auth.error }, auth.status)
+        }
+        const ch = auth.resolved.channel
+        if (preAckCursors.length > 0) {
+          preAckResult = await applyBotAckCursors(db, botUserId, preAckCursors, {
+            isolateTransientErrors: true,
+            callerKind: isWorkThread ? "human" : "bot",
+            ...(fanoutDeps
+              ? { syncOwnerReadState: { fanoutDeps, changedChannelIds: preAckChangedChannelIds } }
+              : {}),
+          })
+          await emitWorkThreadAckReceipt(
+            makeDispatchDeps(c, db),
+            actor,
+            preAckResult.applied,
+            preAckChangedChannelIds,
+          )
+        }
+        if (!ch.archived) {
+          resolvedChannels.set(ch.id, {
+            id: ch.id,
+            name: ch.name,
+            type: ch.type,
+            serverId: ch.serverId,
+            parentChannelId: ch.parentChannelId,
+            parentMessageId: ch.parentMessageId,
+          })
+          if (auth.resolved.parentChannel) {
+            const p = auth.resolved.parentChannel
+            resolvedChannels.set(p.id, {
+              id: p.id,
+              name: p.name,
+              type: p.type,
+              serverId: p.serverId,
+              parentChannelId: p.parentChannelId,
+              parentMessageId: p.parentMessageId,
+            })
+          }
+          const settings = await withD1Retry(
+            () =>
+              queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+                db,
+                botUserId,
+                { includeServerDefaults: true },
+              ),
+            { route: "community/users/me/inbox/pull:target-settings" },
+          )
+          const level = queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(
+            settings,
+            ch,
+          )
+          if (level === "all") allIds = [ch.id]
+          else if (level === "mentions") mentionsIds = [ch.id]
+        }
+      } else {
+        const [ackRes, pulled] = await Promise.all([
+          preAckCursors.length > 0
+            ? applyBotAckCursors(db, botUserId, preAckCursors, {
+                isolateTransientErrors: true,
+                callerKind: isWorkThread ? "human" : "bot",
+                ...(fanoutDeps
+                  ? { syncOwnerReadState: { fanoutDeps, changedChannelIds: preAckChangedChannelIds } }
+                  : {}),
+              })
+            : Promise.resolve(null),
+          withD1Retry(
+            () => queries.communityAgentInbox.discoverAgentInboxPull(db, botUserId),
+            { route: "community/users/me/inbox/pull:discovery" },
+          ),
+        ])
+        preAckResult = ackRes
+        if (preAckResult) {
+          await emitWorkThreadAckReceipt(
+            makeDispatchDeps(c, db),
+            actor,
+            preAckResult.applied,
+            preAckChangedChannelIds,
+          )
+        }
+        markedCount = pulled.markedCount
+        allIds = pulled.allIds
+        mentionsIds = pulled.mentionsIds
+        resolvedChannels = pulled.resolvedChannels
+        prefetchedScopeRefs = pulled.prefetchedScopeRefs
       }
-      const { markedCount, resolvedChannels, prefetchedScopeRefs } = pulled
       const rows =
-        pulled.allIds.length === 0 && pulled.mentionsIds.length === 0
+        allIds.length === 0 && mentionsIds.length === 0
           ? []
           : await withD1Retry(
               () =>
                 queries.communityAgentInbox.listUnreadMessagesForAgent(db, botUserId, {
                   max: max + 1,
-                  prefetchedAllIds: pulled.allIds,
-                  prefetchedMentionsIds: pulled.mentionsIds,
+                  prefetchedAllIds: allIds,
+                  prefetchedMentionsIds: mentionsIds,
                   resolvedChannels,
                   prefetchedUsers,
                 }),

@@ -25,6 +25,7 @@ import { jsonTextSet } from "../json-set";
 import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
+import { queryDmPeerHandlesByChannel } from "./agent-notice-ref";
 import { CHANNEL_COLUMNS } from "./channel";
 import {
   buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
@@ -843,6 +844,13 @@ export async function resolveChannelRefsBatch(
     }
   }
 
+  const extraDmParentIds = [...new Set([...parentChannelById.values()].filter((p) => p.type === "dm" && !dmPeerByChannel.has(p.id)).map((p) => p.id))];
+  if (extraDmParentIds.length > 0) {
+    for (const [id, handle] of await queryDmPeerHandlesByChannel(db, extraDmParentIds, viewerId)) {
+      if (!dmPeerByChannel.has(id)) dmPeerByChannel.set(id, handle);
+    }
+  }
+
   for (const ch of list) {
     if (out.has(ch.id)) continue;
     const storedType = (ch.type ?? "text") as StoredChannelType;
@@ -859,6 +867,13 @@ export async function resolveChannelRefsBatch(
       if (!parent || rootSeq === undefined) continue;
       if (parent.type === "group_dm") {
         const ref = formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq });
+        if (ref) out.set(ch.id, ref);
+        continue;
+      }
+      if (parent.type === "dm") {
+        const peerSegment = dmPeerByChannel.get(parent.id);
+        if (!peerSegment) continue;
+        const ref = formatCanonicalRef({ type: "thread", peerSegment, rootSeq });
         if (ref) out.set(ch.id, ref);
         continue;
       }

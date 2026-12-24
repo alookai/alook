@@ -21,7 +21,7 @@ import {
   type ServerSetupStoredSpec,
   type ServerSetupSubmit,
 } from "../../../community/server-setup"
-import { createOrGetDM } from "./dm"
+import { createOrGetDM, getDMBetween } from "./dm"
 import { createMessage } from "./message"
 import { formatHandle, parseNameAndTag } from "../../../lib/discriminator"
 import { slugify } from "../../../lib/slugify"
@@ -294,11 +294,25 @@ export async function submitServerSetupRequest(
 
   let targetChannelId: string
   if (options?.targetChannelId) {
-    const ch = await db.select({ id: communityChannel.id }).from(communityChannel).where(
-      and(eq(communityChannel.id, options.targetChannelId), eq(communityChannel.type, "work_thread"), eq(communityChannel.creatorId, ownerId)),
-    ).limit(1)
-    if (!ch[0]) throw new ServerSetupError("CHANNEL_NOT_FOUND", "Work thread not found", 404)
-    targetChannelId = ch[0].id
+    const [chRows, ownerDm] = await Promise.all([
+      db.select({ id: communityChannel.id, type: communityChannel.type, creatorId: communityChannel.creatorId, parentChannelId: communityChannel.parentChannelId, archived: communityChannel.archived })
+        .from(communityChannel)
+        .where(eq(communityChannel.id, options.targetChannelId))
+        .limit(1),
+      requesterId !== ownerId ? getDMBetween(db, ownerId, requesterId) : Promise.resolve(null),
+    ])
+    const candidate = chRows[0]
+    const isOwnerWorkThread = candidate?.type === "work_thread" && candidate.creatorId === ownerId
+    const isOwnerDmSidechat = Boolean(
+      ownerDm
+      && candidate?.type === "thread"
+      && candidate.parentChannelId === ownerDm.id
+      && !candidate.archived,
+    )
+    if (!isOwnerWorkThread && !isOwnerDmSidechat) {
+      throw new ServerSetupError("INVALID_TARGET_CHANNEL", "Target channel is not an active sidechat thread", 403)
+    }
+    targetChannelId = candidate!.id
   } else {
     targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
   }

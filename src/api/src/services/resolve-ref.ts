@@ -59,9 +59,6 @@ function parseAndValidateChannelRef(
       error: "channel ref must not pin a specific message (#N) — use a separate seq field",
     }
   }
-  if (parsed.server === DM_SERVER && parsed.threadRootSeq !== undefined) {
-    return { ok: false, status: 404, error: "DM threads are not supported" }
-  }
   if (parsed.server === WORK_SERVER && parsed.threadRootSeq !== undefined) {
     return { ok: false, status: 404, error: "work thread sub-threads are not supported" }
   }
@@ -81,7 +78,7 @@ export async function resolveTargetForMember(
   if (!checked.ok) return { error: checked.status, message: checked.error }
   const { parsed } = checked
 
-  if (parsed.server === DM_SERVER) {
+  if (parsed.server === DM_SERVER && parsed.threadRootSeq === undefined) {
     const handle = parseNameAndTag(parsed.channel)
     if (!handle) return { error: 400, message: "invalid DM handle, expected name#0042" }
     const peer = await queries.user.getUserByNameAndDiscriminator(db, handle.name, handle.discriminator)
@@ -134,6 +131,7 @@ export async function resolveTargetForMember(
   if (res.error === "root message not found") {
     return { error: 404, message: `no message with seq #${parsed.threadRootSeq} in this channel` }
   }
+  if (parsed.server === DM_SERVER) return { error: 404, message: "thread not found" }
   if (parsed.server === GROUP_SERVER) return { error: 404, message: "group not found" }
   if (parsed.server === WORK_SERVER) return { error: 404, message: "work thread not found" }
   return {
@@ -294,10 +292,12 @@ export async function resolveMessageTarget(
   if (!kernelRes.ok && descriptor.ref !== undefined && parsedRef !== undefined) {
     const canCreateThread =
       kernelRes.code === "thread_not_found"
+      && parsedRef.server !== DM_SERVER
       && Boolean(descriptor.createThreadIfMissing && descriptor.fanoutDeps)
     const canCreateDm =
       kernelRes.code === "not_found"
       && parsedRef.server === DM_SERVER
+      && parsedRef.threadRootSeq === undefined
       && Boolean(descriptor.createDmIfMissing)
     if (canCreateThread || canCreateDm) {
       const created = await resolveTargetForMember(db, userId, descriptor.ref, {

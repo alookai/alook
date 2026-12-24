@@ -47,6 +47,9 @@ async function sanitizeCloneSnapshots(
       ...(clone.workingSince !== undefined ? { workingSince: clone.workingSince } : {}),
       ...(clone.backend !== undefined ? { backend: clone.backend } : {}),
       ...(clone.model !== undefined ? { model: clone.model } : {}),
+      ...(clone.dmChannelId !== undefined ? { dmChannelId: clone.dmChannelId } : {}),
+      ...(clone.dmChannelRef !== undefined ? { dmChannelRef: clone.dmChannelRef } : {}),
+      ...(clone.origin !== undefined ? { origin: clone.origin } : {}),
     })),
   )
 }
