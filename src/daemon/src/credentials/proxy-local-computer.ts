@@ -512,7 +512,7 @@ async function handleRemoteBinaryTransfer(params: {
       const written = await atomicWriteBinaryFile(stepParams.saveTo, plaintext, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(s.path), mkdirp: common.mkdirp, defaultMode: 0o600 });
       return { status: 200, body: { success: { path: s.path, savedTo: written.path, bytes: written.bytesWritten, sha256: s.sha256 } } };
     } catch (err) {
-      void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
       if (err instanceof PiiError) {
         logPiiFailure(err, { botId: reg.agentId, route: "local.computer.file_pull", log: params.log });
         params.onPiiError?.(err);
@@ -707,7 +707,7 @@ export async function handleLocalComputerRoute(
     );
     if (piiBlocked) {
       if (screenshotDownload && deps.serverBaseUrl) {
-        void deleteTransferBlobBestEffort(
+        await deleteTransferBlobBestEffort(
           deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob,
         );
       }
