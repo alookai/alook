@@ -1,6 +1,10 @@
 import { useEffect, type ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { http } from "msw"
 import { expect, fn, waitFor } from "storybook/test"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
+import { communityJson } from "../../preview/community-response"
+import { previewNetworkHandlers } from "../../preview/network"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CommunityPreviewNavigation } from "../../../web/src/components/community/shell/community-preview-navigation"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
@@ -438,12 +442,46 @@ async function assertDmSidebarNarrowCleanup(canvasElement: HTMLElement, dark: bo
   }
 }
 
+const NARROW_DM_IDS = new Set(NARROW_DMS.map((dm) => dm.id))
+
+const NARROW_MSW_HANDLERS = [
+  http.get("*/api/community/channels/:channelId/threads", ({ params }) => {
+    const channelId = String(params.channelId ?? "")
+    if (!NARROW_DM_IDS.has(channelId)) return
+    return communityJson({
+      contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+      channelId,
+      channel: {
+        id: channelId,
+        type: "dm",
+        serverId: null,
+        categoryId: null,
+        name: null,
+        topic: "",
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: null,
+        position: 0,
+        archived: false,
+        createdAt: minsAgo(120),
+        lastMessageAt: minsAgo(5),
+        messageCount: 1,
+      },
+      threads: [],
+      included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+      page: { nextCursor: null, hasMore: false },
+    })
+  }),
+  ...previewNetworkHandlers,
+]
+
 const meta = {
   title: "Web/Business/SidebarNarrowPolish",
   component: DmSidebarNarrowCleanupPanel,
   tags: ["ai-generated"],
   parameters: {
     layout: "fullscreen",
+    msw: { handlers: NARROW_MSW_HANDLERS },
   },
 } satisfies Meta<typeof DmSidebarNarrowCleanupPanel>
 

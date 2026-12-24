@@ -887,7 +887,7 @@ test("@update-gate @update-webkit real previous published release upgrades clean
       }).catch(() => {})
     }
   } else {
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await page.evaluate(() => window.dispatchEvent(new Event("focus"))).catch(() => {})
   }
 
   await expect(webBuild(page)).toHaveAttribute("content", gate.to.mainBuildId, { timeout: 30_000 })

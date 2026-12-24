@@ -307,7 +307,7 @@ export function DmRoute({
   const dmReady = blocked || verification.identityKnown || knownDm || verification.status === "readable"
 
   if (dmReady && isGroupDmThread && parentGroupDmId) {
-    const threadName = routeChannel?.name ?? verification.data?.name ?? "Thread"
+    const threadName = routeChannel?.name ?? verification.data?.name ?? (isDmSidechat ? "" : "Thread")
     const parentMessageId = routeChannel?.parentMessageId ?? verification.data?.parentMessageId ?? null
     const creatorId = routeChannel?.creatorId ?? verification.data?.creatorId ?? null
     const threadPane = (

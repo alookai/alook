@@ -1,18 +1,22 @@
 "use client"
 
-import { useCallback, useContext, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import type { BotCloneSummary } from "@alook/shared"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import {
-  useCanonicalChannelsById,
   useChildChannelsByParentId,
   useDmAttentionScopes,
+  useDmChildThreadRows,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
+import {
+  assertCommunityLiveSnapshotTokenCurrent,
+  captureCommunityLiveSnapshotToken,
+} from "@/lib/community-db/sync"
 import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
 import {
   createBotSidechat,
@@ -21,6 +25,7 @@ import {
   type BotSidechatItem,
 } from "@/lib/community/bots/bot-sidechats"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
+import { isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityOnlineAccount } from "./community-origin"
 import { threadsQueryFn } from "./use-channel-panels"
@@ -28,19 +33,20 @@ import { threadsQueryFn } from "./use-channel-panels"
 const SIDECHAT_OFFLINE_TOAST = "Sidechat created — your bot will reply once it comes online."
 
 const EMPTY_PARENT_IDS: ReadonlySet<string> = new Set()
+const EMPTY_PENDING_KEYS: ReadonlySet<string> = new Set()
 
 export function useDmChildThreadParentIds(enabled = true): ReadonlySet<string> {
-  const channels = useCanonicalChannelsById()
+  const rows = useDmChildThreadRows(enabled)
   return useMemo(() => {
-    if (!enabled || channels.size === 0) return EMPTY_PARENT_IDS
+    if (!enabled || rows.length === 0) return EMPTY_PARENT_IDS
     const parents = new Set<string>()
-    for (const row of channels.values()) {
-      if (row.serverId === null && row.type === "thread" && !row.archived && row.parentChannelId) {
+    for (const row of rows) {
+      if (!row.archived && row.parentChannelId) {
         parents.add(row.parentChannelId)
       }
     }
     return parents.size > 0 ? parents : EMPTY_PARENT_IDS
-  }, [channels, enabled])
+  }, [rows, enabled])
 }
 
 export function useBotSidechatsThreadsQuery(dmChannelId: string | null, enabled: boolean) {
@@ -146,20 +152,65 @@ function seedCreatedSidechatInCommunityDb(
 
 export function useOpenBotSidechat({
   onNavigate,
+  activeRouteKey,
 }: {
   onNavigate: (channelId: string) => void
+  activeRouteKey?: string | null
 }): {
   openSidechat: (botId: string, item: BotSidechatItem) => Promise<void>
   createNewSidechat: (botId: string, title?: string) => Promise<void>
-  pendingItemKey: string | null
+  pendingItemKeys: ReadonlySet<string>
   creatingNew: boolean
 } {
   const queryClient = useContext(QueryClientContext)
   const registry = useOptionalCommunityDbRegistry()
-  const [pendingItemKey, setPendingItemKey] = useState<string | null>(null)
+  const [pendingItemKeys, setPendingItemKeys] = useState<ReadonlySet<string>>(EMPTY_PENDING_KEYS)
   const [creatingNew, setCreatingNew] = useState(false)
   const inFlightKeysRef = useRef(new Set<string>())
   const creatingRef = useRef(false)
+  const mountedRef = useRef(true)
+  const generationRef = useRef(0)
+  const controllersRef = useRef(new Set<AbortController>())
+  const prevRouteKeyRef = useRef(activeRouteKey)
+
+  const abortAllInFlight = useCallback(() => {
+    generationRef.current += 1
+    for (const controller of controllersRef.current) {
+      controller.abort()
+    }
+    controllersRef.current.clear()
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      abortAllInFlight()
+    }
+  }, [abortAllInFlight])
+
+  useEffect(() => {
+    if (prevRouteKeyRef.current !== activeRouteKey) {
+      prevRouteKeyRef.current = activeRouteKey
+      abortAllInFlight()
+    }
+  }, [abortAllInFlight, activeRouteKey])
+
+  const isSnapshotStillCurrent = useCallback((
+    gen: number,
+    signal: AbortSignal,
+    token: ReturnType<typeof captureCommunityLiveSnapshotToken> | null,
+  ): boolean => {
+    if (!mountedRef.current || signal.aborted || generationRef.current !== gen) return false
+    if (queryClient && token) {
+      try {
+        assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
+      } catch {
+        return false
+      }
+    }
+    return true
+  }, [queryClient])
 
   const navigateToChannel = useCallback((channelId: string) => {
     startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: channelId })
@@ -180,6 +231,15 @@ export function useOpenBotSidechat({
     navigateToChannel(res.channelId)
   }, [navigateToChannel, queryClient, registry])
 
+  const captureSnapshotToken = useCallback(() => {
+    if (!queryClient || !registry?.accountId) return null
+    try {
+      return captureCommunityLiveSnapshotToken(queryClient)
+    } catch {
+      return null
+    }
+  }, [queryClient, registry])
+
   const openSidechat = useCallback(async (botId: string, item: BotSidechatItem) => {
     if (item.channelId) {
       navigateToChannel(item.channelId)
@@ -187,40 +247,66 @@ export function useOpenBotSidechat({
     }
     if (inFlightKeysRef.current.has(item.key)) return
     inFlightKeysRef.current.add(item.key)
-    setPendingItemKey(item.key)
+    setPendingItemKeys(new Set(inFlightKeysRef.current))
+    const controller = new AbortController()
+    controllersRef.current.add(controller)
+    const gen = generationRef.current
+    const token = captureSnapshotToken()
     try {
-      const res = await createBotSidechat(botId, {
-        ...(item.cloneId ? { cloneId: item.cloneId } : {}),
-        ...(item.title ? { title: item.title } : {}),
-      })
+      const res = await createBotSidechat(
+        botId,
+        {
+          ...(item.cloneId ? { cloneId: item.cloneId } : {}),
+          ...(item.title ? { title: item.title } : {}),
+        },
+        { signal: controller.signal },
+      )
+      if (!isSnapshotStillCurrent(gen, controller.signal, token)) return
       finalizeCreated(res)
     } catch (error) {
+      if (isAbortError(error) || !isSnapshotStillCurrent(gen, controller.signal, token)) return
       toastApiError(error, "Failed to open sidechat")
     } finally {
+      controllersRef.current.delete(controller)
       inFlightKeysRef.current.delete(item.key)
-      setPendingItemKey((current) => (current === item.key ? null : current))
+      if (mountedRef.current) {
+        setPendingItemKeys(inFlightKeysRef.current.size > 0 ? new Set(inFlightKeysRef.current) : EMPTY_PENDING_KEYS)
+      }
     }
-  }, [finalizeCreated, navigateToChannel])
+  }, [captureSnapshotToken, finalizeCreated, isSnapshotStillCurrent, navigateToChannel])
 
   const createNewSidechat = useCallback(async (botId: string, title?: string) => {
     if (creatingRef.current) return
     creatingRef.current = true
     setCreatingNew(true)
+    const controller = new AbortController()
+    controllersRef.current.add(controller)
+    const gen = generationRef.current
+    const token = captureSnapshotToken()
     try {
-      const res = await createBotSidechat(botId, title ? { title } : {})
+      const res = await createBotSidechat(
+        botId,
+        title ? { title } : {},
+        { signal: controller.signal },
+      )
+      if (!isSnapshotStillCurrent(gen, controller.signal, token)) return
       finalizeCreated(res)
     } catch (error) {
+      if (isAbortError(error) || !isSnapshotStillCurrent(gen, controller.signal, token)) return
       toastApiError(error, "Failed to create sidechat")
     } finally {
+      controllersRef.current.delete(controller)
       creatingRef.current = false
-      setCreatingNew(false)
+      if (mountedRef.current) {
+        setCreatingNew(false)
+      }
     }
-  }, [finalizeCreated])
+  }, [captureSnapshotToken, finalizeCreated, isSnapshotStillCurrent])
 
   return {
     openSidechat,
     createNewSidechat,
-    pendingItemKey,
+    pendingItemKeys,
     creatingNew,
   }
 }

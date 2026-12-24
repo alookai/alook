@@ -74,14 +74,16 @@ function DmSidebarBotSidechatsPanel({
   liveTasks,
   botRuntime,
   activeSidechatId,
-  onPickDm,
+  openSidechat,
+  pendingItemKeys,
 }: {
   dmChannelId: string
   botId: string
   liveTasks: readonly BotCloneSummary[]
   botRuntime: string | null
   activeSidechatId: string | null
-  onPickDm: (id: string) => void
+  openSidechat: (botId: string, item: BotSidechatItem) => Promise<void>
+  pendingItemKeys: ReadonlySet<string>
 }) {
   const queryClient = useContext(QueryClientContext)
   const botModelMeta = useCachedOwnedBotModelMeta(botId, botRuntime)
@@ -90,10 +92,6 @@ function DmSidebarBotSidechatsPanel({
     liveTasks,
     enabled: true,
   })
-  const {
-    openSidechat,
-    pendingItemKey,
-  } = useOpenBotSidechat({ onNavigate: onPickDm })
   const handleOpenSidechat = useCallback(
     (item: BotSidechatItem) => { void openSidechat(botId, item) },
     [botId, openSidechat],
@@ -109,7 +107,7 @@ function DmSidebarBotSidechatsPanel({
         fallbackModelProvider={botModelMeta.modelProvider}
         fallbackModelLabel={botModelMeta.modelLabel}
         activeSidechatId={activeSidechatId}
-        pendingItemKey={pendingItemKey}
+        pendingItemKeys={pendingItemKeys}
         onOpenSidechat={handleOpenSidechat}
       />
     </>
@@ -168,17 +166,24 @@ const DmSidebarRow = memo(function DmSidebarRow({
     || hasKnownChildThreads
     || hasUnreadChildThreads
     || activeIsChildOfThisDm
+    || Boolean(dm.hasSidechats)
   )
   const [tasksExpanded, setTasksExpanded] = useState(false)
   const [collapsedForActiveId, setCollapsedForActiveId] = useState<string | null>(null)
   const isTasksExpanded = canExpandTasks
     && (tasksExpanded || (activeIsChildOfThisDm && collapsedForActiveId !== activeDm))
+  const collapsedChildUnread = !isTasksExpanded && hasUnreadInactiveChild
   const unread = selectUnreadPresentation({
-    accountUnread: dm.unread === true || (!isTasksExpanded && hasUnreadInactiveChild),
-    active,
+    accountUnread: dm.unread === true || collapsedChildUnread,
+    active: active && !collapsedChildUnread,
     suppressed: !isGroup && isBlocked,
   })
-  const { createNewSidechat, creatingNew } = useOpenBotSidechat({ onNavigate: onPickDm })
+  const {
+    openSidechat,
+    createNewSidechat,
+    pendingItemKeys,
+    creatingNew,
+  } = useOpenBotSidechat({ onNavigate: onPickDm, activeRouteKey: activeDm })
 
   const rowHeader = (
     <div className={cn(styles.row, "group/dm-row relative flex w-full items-center")}>
@@ -320,7 +325,8 @@ const DmSidebarRow = memo(function DmSidebarRow({
       liveTasks={botBadgeState.tasks}
       botRuntime={botBadgeState.botRuntime}
       activeSidechatId={activeDm && activeDm !== dm.id ? activeDm : null}
-      onPickDm={onPickDm}
+      openSidechat={openSidechat}
+      pendingItemKeys={pendingItemKeys}
     />
   ) : null
 

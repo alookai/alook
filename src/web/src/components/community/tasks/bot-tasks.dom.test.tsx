@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
@@ -995,7 +996,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           viewerUserIdRef: { current: "owner_1" },
           matchesFocus: () => false,
           projection: {} as never,
-          contract: 26,
+          contract: BUSINESS_SCHEMA_VERSION,
         } as never,
       )
       handleMessageDelete({ type: "community:message.delete", channelId: "th_post", messageId: "r_x", seq: 43, deletedAt: "2026-12-22T01:14:00.000Z", lastMessageAt: null }, { queryClient: client } as never)

@@ -189,7 +189,7 @@ export function ChannelHeader({
       {titleState === "ready" ? (
         secondaryTopic ? (
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <span data-slot="channel-header-title" className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>
+            <span data-slot="channel-header-title" className="shrink-0 py-0.5 -my-0.5 text-base font-semibold" title={channel}>
               {channel}
             </span>
             <span aria-hidden="true" className="shrink-0 text-sm text-muted-foreground">·</span>
