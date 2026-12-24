@@ -1420,6 +1420,8 @@ jobs:
         run: cargo build --locked --target x86_64-pc-windows-msvc -p alook-cli-shim
       - name: Build desktop binary for WebView2 smoke
         run: cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop
+      - name: Verify Windows PE imports (static VC runtime)
+        run: node ../../../scripts/ci/release/verify-windows-pe-imports.mjs target/x86_64-pc-windows-msvc/debug/alook-cli-shim.exe target/x86_64-pc-windows-msvc/debug/alook-desktop.exe
       - name: Download Desktop web upgrade bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

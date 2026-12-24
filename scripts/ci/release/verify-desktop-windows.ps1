@@ -121,6 +121,13 @@ function Assert-EmbeddedMainExecutable {
             throw "$Label must contain exactly one embedded alook-cli-shim.exe (found $($shims.Count))"
         }
         Assert-Authenticode -Path $shims[0].FullName -Label "$Label embedded alook-cli-shim.exe"
+
+        $global:LASTEXITCODE = 0
+        & node (Join-Path $repositoryRoot "scripts\ci\release\verify-windows-pe-imports.mjs") `
+            $executables[0].FullName $shims[0].FullName
+        if ($global:LASTEXITCODE -ne 0) {
+            throw "Windows PE import verification failed for $Label embedded binaries"
+        }
     } finally {
         Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
