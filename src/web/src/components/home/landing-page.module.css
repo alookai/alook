@@ -1555,8 +1555,8 @@ main.page > .footer {
 @media (max-width: 639px) {
   .page :global(.hero-section .hero-content) {
     flex: 1 1 auto;
+    min-height: 100vh;
     min-height: 100dvh;
-    min-height: 100lvh;
     max-height: none;
     justify-content: flex-start;
     padding-top: max(18px, env(safe-area-inset-top), 2.5svh);
@@ -1663,9 +1663,9 @@ main.page > .footer {
 @media (max-width: 639px) {
   .page :global(.hero-section) {
     height: auto;
-    min-height: 100dvh;
+    min-height: 100vh;
     min-height: 100lvh;
-    align-items: stretch;
+    align-items: flex-start;
     padding-bottom: 0;
   }
 

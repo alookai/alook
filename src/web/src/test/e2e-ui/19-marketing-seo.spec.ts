@@ -802,9 +802,9 @@ test("homepage mobile hero fills viewport without overlapping intro, typewriter,
   for (const viewport of [{ width: 390, height: 844 }, { width: 430, height: 932 }]) {
     await page.setViewportSize(viewport)
     await page.goto("/")
-    await page.waitForSelector('[data-testid="landing-hero"]')
+    await page.waitForSelector(".hero-section")
     const g = await page.evaluate(() => {
-      const hero = document.querySelector('[data-testid="landing-hero"]')!
+      const hero = document.querySelector(".hero-section")!
       const box = (el: Element | null) => el?.getBoundingClientRect() ?? null
       const heroB = box(hero)!
       const introB = box(hero.querySelector(".hero-intro"))!

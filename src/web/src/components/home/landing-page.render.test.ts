@@ -226,10 +226,11 @@ describe("standalone interactive second screen", () => {
     const cueCss = readFileSync(fileURLToPath(new URL("./hero-scroll-cue.module.css", import.meta.url)), "utf8")
     const desktopHeroIdx = landingCss.indexOf(".page :global(.hero-section) {\n  height: 100svh;\n  min-height: 100svh;")
     const mobileHeroIdx = landingCss.indexOf(
-      ".page :global(.hero-section) {\n    height: auto;\n    min-height: 100dvh;\n    min-height: 100lvh;",
+      ".page :global(.hero-section) {\n    height: auto;\n    min-height: 100vh;\n    min-height: 100lvh;",
     )
     expect(desktopHeroIdx).toBeGreaterThan(-1)
     expect(mobileHeroIdx).toBeGreaterThan(desktopHeroIdx)
+    expect(landingCss).toContain("flex: 1 1 auto;\n    min-height: 100vh;\n    min-height: 100dvh;")
     expect(landingCss).not.toContain("translateY(-12%)")
     expect(landingCss).not.toContain("calc(100svh - 120px)")
     expect(landingCss).toContain("height: auto !important;\n    flex: 1 1 auto;\n    container-type: normal;")
