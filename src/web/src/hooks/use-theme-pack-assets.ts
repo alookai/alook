@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useSyncExternalStore } from "react"
-import type { ThemePackId } from "@/lib/theme/registry"
+import type { ThemePackId } from "@/lib/theme/registry-core"
 import {
   ensureThemePackLoaded,
   getLoadedThemePackBundle,

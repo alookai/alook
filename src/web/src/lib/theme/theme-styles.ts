@@ -1,6 +1,6 @@
 "use client"
 
-import type { ThemePackId } from "./registry"
+import type { ThemePackId } from "./registry-core"
 import {
   getLoadedThemePackBundle,
   isThemePackLoaded,

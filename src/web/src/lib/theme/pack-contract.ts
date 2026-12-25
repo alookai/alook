@@ -8,7 +8,20 @@ import {
   type ServerThemeSurfaceConfig,
   type ServerThemeTokenOverrides,
 } from "@alook/shared/server-theme"
-import { getThemePack, type ThemeMode, type ThemePackId } from "./registry"
+import {
+  DEFAULT_THEME_PACK_ID,
+  getThemePack,
+  type ThemeMode,
+  type ThemePackId,
+} from "./registry"
+import {
+  DEFAULT_PERSONAL_PRESET_ID,
+  DEFAULT_PERSONAL_STYLE_PACK,
+  PERSONAL_PRESET_ATTR,
+  PERSONAL_STYLE_ATTR,
+  type PersonalPalettePresetId,
+  type PersonalStylePack,
+} from "./personal-appearance-constants"
 import { getLoadedThemePackBodyClass, isThemePackLoaded } from "./pack-registry-runtime"
 
 export const THEME_SCOPE_MODE_ATTR = "data-theme-mode"
@@ -20,8 +33,23 @@ const SURFACE_ONLY_PALETTE_TOKENS: ReadonlySet<string> = new Set([
   "--sidebar",
   "--card",
   "--muted",
+  "--border",
+  "--input",
+  "--app-frame",
+  "--settings-frame",
   "--surface-base",
   "--surface-raised",
+  "--surface-recessed",
+  "--tn-paper",
+  "--tn-paper-raised",
+  "--tn-body",
+  "--tn-body-top",
+  "--tn-plastic",
+  "--tn-plastic-top",
+  "--tn-plastic-side",
+  "--tn-recessed-background",
+  "--tn-line",
+  "--tn-hair",
   "--foreground",
   "--muted-foreground",
 ])
@@ -38,6 +66,8 @@ export interface ResolvedThemeScope {
   readonly scopeId: string
   readonly packId: ThemePackId
   readonly mode: ThemeMode
+  readonly stylePack?: PersonalStylePack
+  readonly preset?: PersonalPalettePresetId
   readonly className: string
   readonly inlineStyle?: Readonly<Record<string, string>>
   readonly revisionKey: string
@@ -168,6 +198,8 @@ export function createThemeScope({
   scopeId,
   packId,
   mode,
+  stylePack = DEFAULT_PERSONAL_STYLE_PACK,
+  preset = DEFAULT_PERSONAL_PRESET_ID,
   inlineStyle,
   degradedToAccentOnly,
   sourcePackId,
@@ -175,12 +207,19 @@ export function createThemeScope({
   scopeId: string
   packId: ThemePackId
   mode: ThemeMode
+  stylePack?: PersonalStylePack
+  preset?: PersonalPalettePresetId
   inlineStyle?: Readonly<Record<string, string>>
   degradedToAccentOnly?: boolean
   sourcePackId?: ThemePackId
 }): ResolvedThemeScope {
   const loaded = isThemePackLoaded(packId)
-  const className = getLoadedThemePackBodyClass(packId)
+  const effectiveStylePack: PersonalStylePack =
+    packId === DEFAULT_THEME_PACK_ID ? stylePack : DEFAULT_PERSONAL_STYLE_PACK
+  const className =
+    packId === DEFAULT_THEME_PACK_ID && effectiveStylePack === "clean-warm"
+      ? ""
+      : getLoadedThemePackBodyClass(packId)
   const effectiveInlineStyle = loaded
     ? inlineStyle
     : {
@@ -199,9 +238,11 @@ export function createThemeScope({
     scopeId,
     packId,
     mode,
+    stylePack: effectiveStylePack,
+    preset,
     className,
     inlineStyle: effectiveInlineStyle,
-    revisionKey: `${scopeId}:${packId}:${mode}:${loaded ? "ready" : "loading"}${degradedSuffix}:${styleSignature}`,
+    revisionKey: `${scopeId}:${packId}:${mode}:${effectiveStylePack}:${preset}:${loaded ? "ready" : "loading"}${degradedSuffix}:${styleSignature}`,
     ...(degradedToAccentOnly !== undefined ? { degradedToAccentOnly } : {}),
     ...(sourcePackId !== undefined ? { sourcePackId } : {}),
   }
@@ -211,6 +252,8 @@ export function getThemeScopeDomProps(scope: ResolvedThemeScope): {
   className: string
   style?: CSSProperties
   "data-alook-theme": ThemePackId
+  "data-alook-style": PersonalStylePack
+  "data-alook-preset": PersonalPalettePresetId
   "data-theme-mode": ThemeMode
   "data-color-mode": ThemeMode
   "data-tn-mode": ThemeMode
@@ -219,6 +262,8 @@ export function getThemeScopeDomProps(scope: ResolvedThemeScope): {
     className: scope.className,
     style: scope.inlineStyle ? (scope.inlineStyle as CSSProperties) : undefined,
     "data-alook-theme": scope.packId,
+    [PERSONAL_STYLE_ATTR]: scope.stylePack ?? DEFAULT_PERSONAL_STYLE_PACK,
+    [PERSONAL_PRESET_ATTR]: scope.preset ?? DEFAULT_PERSONAL_PRESET_ID,
     "data-theme-mode": scope.mode,
     "data-color-mode": scope.mode,
     "data-tn-mode": scope.mode,

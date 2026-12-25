@@ -33,6 +33,19 @@ import {
   usePortalContainer,
 } from "./portal-container"
 import {
+  CLEAN_WARM_STARTUP_BACKGROUND,
+  DEFAULT_PERSONAL_PRESET_ID,
+  DEFAULT_PERSONAL_STYLE_PACK,
+  PERSONAL_PRESET_ATTR,
+  PERSONAL_STYLE_ATTR,
+  usePersonalAppearance,
+  type GlobalServerThemePolicy,
+  type PersonalPalettePresetId,
+  type PersonalStylePack,
+} from "./personal-appearance"
+import { compilePersonalPresetInlineStyle } from "./personal-appearance-compiler"
+import { TECHNOSTALGIA_THEME_CLASS } from "@/components/brand/technostalgia"
+import {
   THEME_PORTAL_HOST_ATTR,
   THEME_SCOPE_MODE_ATTR,
   compilePaletteInlineStyle,
@@ -45,6 +58,22 @@ import { useEnsureThemePack, useThemePackLoadVersion } from "@/hooks/use-theme-p
 
 const SERVER_THEME_MODE_OVERRIDES_STORAGE_KEY = "alook-server-theme-mode-overrides"
 const SERVER_THEME_OPT_OUTS_STORAGE_KEY = "alook-server-theme-opt-outs"
+const BOOTSTRAP_PALETTE_VAR_RE =
+  /^--(primary(-foreground)?|ring|link|accent|sidebar(-accent)?|surface-(selected|base|raised|recessed)|tn-(blue(-top|-side|-tint)?|neon|paper(-raised)?|body(-top)?|plastic(-top|-side)?|recessed-background|line|hair)|background|card|muted(-foreground)?|foreground|border|input|app-frame|settings-frame)$/
+
+let personalRootSyncMountCount = 0
+
+function clearRootBootstrapPaletteVars(
+  root: HTMLElement,
+  keepVars?: Readonly<Record<string, string>>,
+) {
+  for (let i = root.style.length - 1; i >= 0; i -= 1) {
+    const prop = root.style.item(i)
+    if (BOOTSTRAP_PALETTE_VAR_RE.test(prop) && (!keepVars || !(prop in keepVars))) {
+      root.style.removeProperty(prop)
+    }
+  }
+}
 
 type ServerModeOverrideMap = Readonly<Record<string, ServerThemeMode>>
 type ServerOptOutMap = Readonly<Record<string, true>>
@@ -235,37 +264,106 @@ function parseQueryServerTheme(search: string): ServerThemeConfig | null {
 
 export { createThemeScope }
 
+export function resolveEffectiveServerThemePolicy(
+  globalPolicy: GlobalServerThemePolicy = "follow",
+  userOptedOut = false,
+): GlobalServerThemePolicy {
+  if (globalPolicy === "personal-only" || userOptedOut) return "personal-only"
+  return globalPolicy
+}
+
+function mergeScopedInlineStyle(
+  base: Readonly<Record<string, string>> | undefined,
+  override: Readonly<Record<string, string>> | undefined,
+): Record<string, string> | undefined {
+  if (!base && !override) return undefined
+  if (!base) return { ...override }
+  if (!override) return { ...base }
+  return { ...base, ...override }
+}
+
 export function resolveServerThemeScope({
   serverId,
   serverThemeRaw,
   userModeOverride,
   userOptedOut = false,
+  serverPolicy = "follow",
   allowPolarityFlip = false,
   shellPackId,
   shellMode,
+  shellStylePack = DEFAULT_PERSONAL_STYLE_PACK,
+  shellPreset = DEFAULT_PERSONAL_PRESET_ID,
+  shellInlineStyle,
 }: {
   serverId: string
   serverThemeRaw: string | null | undefined
   userModeOverride?: ServerThemeMode | null
   userOptedOut?: boolean
+  serverPolicy?: GlobalServerThemePolicy
   allowPolarityFlip?: boolean
   shellPackId: ThemePackId
   shellMode: ThemeMode
+  shellStylePack?: PersonalStylePack
+  shellPreset?: PersonalPalettePresetId
+  shellInlineStyle?: Readonly<Record<string, string>>
 }): ResolvedThemeScope {
-  if (userOptedOut) {
+  const effectivePolicy = resolveEffectiveServerThemePolicy(serverPolicy, userOptedOut)
+  if (effectivePolicy === "personal-only") {
     return createThemeScope({
       scopeId: `server:${serverId}`,
       packId: shellPackId,
       mode: shellMode,
+      stylePack: shellStylePack,
+      preset: shellPreset,
+      inlineStyle: shellInlineStyle,
       degradedToAccentOnly: false,
     })
   }
   const parsed = parseServerThemeConfig(serverThemeRaw)
-  const packId = parsed ? resolveThemePackId(parsed.pack) : shellPackId
+  if (!parsed) {
+    return createThemeScope({
+      scopeId: `server:${serverId}`,
+      packId: shellPackId,
+      mode: shellMode,
+      stylePack: shellStylePack,
+      preset: shellPreset,
+      inlineStyle: shellInlineStyle,
+      degradedToAccentOnly: false,
+    })
+  }
+  const packId = resolveThemePackId(parsed.pack)
   const pack = getThemePack(packId)
+  if (effectivePolicy === "accent-only") {
+    const explicitPalette = resolveServerThemePaletteInput(parsed, shellMode)
+    const accent = explicitPalette?.accent ?? pack.lightFallbackAccent
+    if (!accent && packId === shellPackId) {
+      return createThemeScope({
+        scopeId: `server:${serverId}`,
+        packId: shellPackId,
+        mode: shellMode,
+        stylePack: shellStylePack,
+        preset: shellPreset,
+        inlineStyle: shellInlineStyle,
+        degradedToAccentOnly: false,
+      })
+    }
+    const accentInlineStyle = compilePaletteInlineStyle(
+      { accent: accent ?? "#3d67a8" },
+      shellMode,
+    )
+    return createThemeScope({
+      scopeId: `server:${serverId}`,
+      packId: shellPackId,
+      mode: shellMode,
+      stylePack: shellStylePack,
+      preset: shellPreset,
+      inlineStyle: mergeScopedInlineStyle(shellInlineStyle, accentInlineStyle),
+      degradedToAccentOnly: true,
+      sourcePackId: pack.id,
+    })
+  }
   if (
-    parsed
-    && !allowPolarityFlip
+    !allowPolarityFlip
     && shellMode === "light"
     && !packSupportsMode(pack, "light")
     && userModeOverride !== "dark"
@@ -292,7 +390,9 @@ export function resolveServerThemeScope({
       scopeId: `server:${serverId}`,
       packId: shellPackId,
       mode: "light",
-      inlineStyle,
+      stylePack: shellStylePack,
+      preset: shellPreset,
+      inlineStyle: mergeScopedInlineStyle(shellInlineStyle, inlineStyle),
       degradedToAccentOnly: true,
       sourcePackId: pack.id,
     })
@@ -300,18 +400,24 @@ export function resolveServerThemeScope({
   const requestedMode: ServerThemeMode =
     userModeOverride === "light" || userModeOverride === "dark"
       ? userModeOverride
-      : parsed?.mode ?? "inherit"
+      : parsed.mode ?? "inherit"
   const effectiveMode = resolveEffectiveMode(
     pack,
     requestedMode === "inherit" ? shellMode : requestedMode,
     shellMode,
   )
   const inlineStyle = compileServerThemeConfig(parsed, effectiveMode)
+  const inheritedInlineStyle =
+    packId === shellPackId && !inlineStyle && effectiveMode === shellMode
+      ? shellInlineStyle
+      : inlineStyle
   return createThemeScope({
     scopeId: `server:${serverId}`,
     packId,
     mode: effectiveMode,
-    inlineStyle,
+    stylePack: packId === shellPackId ? shellStylePack : DEFAULT_PERSONAL_STYLE_PACK,
+    preset: shellPreset,
+    inlineStyle: inheritedInlineStyle,
     degradedToAccentOnly: false,
   })
 }
@@ -322,7 +428,9 @@ export function useHydratedThemeScope(
   const bundle = useEnsureThemePack(scope?.packId)
   return useMemo(() => {
     if (!scope) return null
-    const nextClassName = bundle?.bodyClass ?? scope.className
+    const omitTechnostalgia =
+      scope.packId === "technostalgia" && scope.stylePack === "clean-warm"
+    const nextClassName = omitTechnostalgia ? "" : (bundle?.bodyClass ?? scope.className)
     if (nextClassName === scope.className && (!bundle || !scope.revisionKey.includes(":loading:"))) {
       return scope
     }
@@ -336,6 +444,8 @@ export function useHydratedThemeScope(
       scopeId: scope.scopeId,
       packId: scope.packId,
       mode: scope.mode,
+      stylePack: scope.stylePack,
+      preset: scope.preset,
       inlineStyle: baseStyle && Object.keys(baseStyle).length > 0 ? baseStyle : undefined,
       degradedToAccentOnly: scope.degradedToAccentOnly,
       sourcePackId: scope.sourcePackId,
@@ -348,6 +458,8 @@ export function useServerThemeScope(
   serverThemeRaw?: string | null,
 ): ResolvedThemeScope | null {
   const { activePackId, effectiveMode } = useThemePack()
+  const personal = usePersonalAppearance()
+  const shellScope = useShellThemeScope()
   const packLoadVersion = useThemePackLoadVersion()
   const modeOverrides = useSyncExternalStore(
     subscribeServerModeOverrides,
@@ -370,34 +482,119 @@ export function useServerThemeScope(
       serverThemeRaw: effectiveRaw,
       userModeOverride: modeOverrides[serverId],
       userOptedOut: !queryConfig && Boolean(optOuts[serverId]),
+      serverPolicy: queryConfig ? "follow" : personal.serverPolicy,
       shellPackId: activePackId,
       shellMode: effectiveMode,
+      shellStylePack: personal.stylePack,
+      shellPreset: personal.preset,
+      shellInlineStyle: shellScope.inlineStyle,
     })
     if (
-      scope.packId === activePackId
-      && scope.mode === effectiveMode
-      && !scope.inlineStyle
+      scope.packId === shellScope.packId
+      && scope.mode === shellScope.mode
+      && scope.stylePack === shellScope.stylePack
+      && scope.preset === shellScope.preset
+      && scope.className === shellScope.className
       && !scope.degradedToAccentOnly
+      && scope.revisionKey.replace(`server:${serverId}:`, "shell:") === shellScope.revisionKey
     ) {
       return null
     }
     return scope
-  }, [activePackId, effectiveMode, modeOverrides, optOuts, packLoadVersion, querySearch, serverId, serverThemeRaw])
+  }, [
+    activePackId,
+    effectiveMode,
+    modeOverrides,
+    optOuts,
+    packLoadVersion,
+    personal.preset,
+    personal.serverPolicy,
+    personal.stylePack,
+    querySearch,
+    serverId,
+    serverThemeRaw,
+    shellScope,
+  ])
   return useHydratedThemeScope(resolved)
 }
 
 export function useShellThemeScope(): ResolvedThemeScope {
   const { activePackId, effectiveMode } = useThemePack()
+  const personal = usePersonalAppearance()
   const packLoadVersion = useThemePackLoadVersion()
   const resolved = useMemo(() => {
     void packLoadVersion
+    const inlineStyle =
+      activePackId === "technostalgia"
+        ? compilePersonalPresetInlineStyle(personal.preset, effectiveMode, personal.stylePack)
+        : undefined
     return createThemeScope({
       scopeId: "shell",
       packId: activePackId,
       mode: effectiveMode,
+      stylePack: personal.stylePack,
+      preset: personal.preset,
+      inlineStyle,
     })
-  }, [activePackId, effectiveMode, packLoadVersion])
+  }, [activePackId, effectiveMode, packLoadVersion, personal.preset, personal.stylePack])
+
+  useLayoutEffect(() => {
+    if (typeof document === "undefined" || activePackId !== "technostalgia") return
+    const root = document.documentElement
+    root.setAttribute(PERSONAL_STYLE_ATTR, personal.stylePack)
+    root.setAttribute(PERSONAL_PRESET_ATTR, personal.preset)
+    const startupBg =
+      personal.cache?.bg[effectiveMode]
+      ?? (personal.stylePack === "clean-warm"
+        ? CLEAN_WARM_STARTUP_BACKGROUND[effectiveMode]
+        : getThemePack(activePackId).startupBackground[effectiveMode])
+    root.style.setProperty("--app-startup-background", startupBg)
+    // Clear only pre-hydration bootstrap palette vars from <html> when PersonalAppearanceRootSync
+    // is not managing root vars (e.g. scoped /c shell, preserving --community-shell-prepaint-*).
+    if (personalRootSyncMountCount === 0) {
+      clearRootBootstrapPaletteVars(root)
+    }
+  }, [activePackId, effectiveMode, personal.cache, personal.preset, personal.stylePack])
+
   return useHydratedThemeScope(resolved)!
+}
+
+export function PersonalAppearanceRootSync() {
+  const { activePackId, effectiveMode, isAppRoute } = useThemePack()
+  const personal = usePersonalAppearance()
+
+  useLayoutEffect(() => {
+    personalRootSyncMountCount += 1
+    return () => {
+      personalRootSyncMountCount = Math.max(0, personalRootSyncMountCount - 1)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (typeof document === "undefined" || !isAppRoute || activePackId !== "technostalgia") return
+    const root = document.documentElement
+    const body = document.body
+    const vars = compilePersonalPresetInlineStyle(personal.preset, effectiveMode, personal.stylePack)
+    root.setAttribute(PERSONAL_STYLE_ATTR, personal.stylePack)
+    root.setAttribute(PERSONAL_PRESET_ATTR, personal.preset)
+    body.classList.toggle(TECHNOSTALGIA_THEME_CLASS, personal.stylePack !== "clean-warm")
+
+    const startupBg =
+      vars?.["--background"]
+      ?? (personal.stylePack === "clean-warm"
+        ? CLEAN_WARM_STARTUP_BACKGROUND[effectiveMode]
+        : getThemePack(activePackId).startupBackground[effectiveMode])
+    root.style.setProperty("--app-startup-background", startupBg)
+
+    clearRootBootstrapPaletteVars(root, vars)
+    if (vars) {
+      for (const [key, value] of Object.entries(vars)) {
+        root.style.setProperty(key, value)
+      }
+    }
+  }, [activePackId, effectiveMode, isAppRoute, personal.preset, personal.stylePack])
+
+  return null
 }
 
 interface ThemeScopeContextValue {
@@ -413,6 +610,8 @@ const ThemeScopeContext = createContext<ThemeScopeContextValue>({
 function syncPortalHostNode(node: HTMLDivElement, scope: ResolvedThemeScope, appliedVarKeys: Set<string>) {
   node.setAttribute(THEME_PORTAL_HOST_ATTR, scope.scopeId)
   node.setAttribute(THEME_PACK_ATTR, scope.packId)
+  node.setAttribute(PERSONAL_STYLE_ATTR, scope.stylePack ?? DEFAULT_PERSONAL_STYLE_PACK)
+  node.setAttribute(PERSONAL_PRESET_ATTR, scope.preset ?? DEFAULT_PERSONAL_PRESET_ID)
   node.setAttribute(THEME_SCOPE_MODE_ATTR, scope.mode)
   node.setAttribute(THEME_MODE_ATTR, scope.mode)
   node.setAttribute("data-tn-mode", scope.mode)
@@ -507,6 +706,7 @@ export interface ActiveThemeScope {
 export function useThemeScope(): ActiveThemeScope {
   const ctx = useContext(ThemeScopeContext)
   const { activePackId, effectiveMode } = useThemePack()
+  const personal = usePersonalAppearance()
   const { resolvedTheme } = useTheme()
 
   return useMemo<ActiveThemeScope>(() => {
@@ -532,13 +732,13 @@ export function useThemeScope(): ActiveThemeScope {
       packId: activePackId,
       mode,
       isDark: mode === "dark",
-      revisionKey: `root:${activePackId}:${mode}`,
+      revisionKey: `root:${activePackId}:${mode}:${personal.stylePack}:${personal.preset}`,
       portalContainer: ctx.portalContainer,
       isScoped: false,
       degradedToAccentOnly: false,
       scope: null,
     }
-  }, [activePackId, ctx.portalContainer, ctx.scope, effectiveMode, resolvedTheme])
+  }, [activePackId, ctx.portalContainer, ctx.scope, effectiveMode, personal.preset, personal.stylePack, resolvedTheme])
 }
 
 export { usePortalContainer }

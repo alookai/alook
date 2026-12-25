@@ -16,7 +16,8 @@ import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
 import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
-import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, themePackBootstrapScript } from "@/lib/theme/registry";
+import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR } from "@/lib/theme/registry-core";
+import { cleanWarmBodyClassBootstrapScript, themePackBootstrapScript } from "@/lib/theme/bootstrap-script";
 import { textScaleBootstrapScript } from "@/lib/theme/text-scale";
 import { webviewGestureContainmentBootstrapScript } from "@/lib/native-app-routes";
 import { ThemePackProvider } from "@/lib/theme/theme-context";
@@ -53,7 +54,9 @@ export default function RootLayout({
       </head>
       <body
         className={`${technostalgia.theme} min-h-full flex flex-col`}
+        suppressHydrationWarning
       >
+        <script dangerouslySetInnerHTML={{ __html: cleanWarmBodyClassBootstrapScript }} />
         <div data-slot="app-safe-bounds" aria-hidden className="app-safe-viewport app-safe-overlay-viewport pointer-events-none invisible fixed" />
         <div data-alook-native-caption="" data-tauri-drag-region="" aria-hidden className="app-native-caption" />
         <DesktopWindowCaptionFallback />

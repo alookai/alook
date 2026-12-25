@@ -49,6 +49,12 @@ import {
   getThemePack,
   type ThemePackId,
 } from "@/lib/theme/registry"
+import {
+  PERSONAL_PRESET_ATTR,
+  PERSONAL_STYLE_ATTR,
+  usePersonalAppearance,
+} from "@/lib/theme/personal-appearance"
+import { compilePersonalPresetInlineStyle } from "@/lib/theme/personal-appearance-compiler"
 import { getLoadedThemePackBodyClasses } from "@/lib/theme/theme-styles"
 import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
@@ -296,7 +302,14 @@ export function BrandVisual() {
   const setMode = (next: "light" | "dark") => setOverrideMode(next)
   const packBodyClass = useEnsureThemePack(previewPackId)?.bodyClass ?? ""
   useEnsureThemePack(serverSpecimenPackId)
-  const usesTechnostalgiaGrid = previewPackId === DEFAULT_THEME_PACK_ID
+  const personal = usePersonalAppearance()
+  const isPersonalCleanWarm = previewPackId === DEFAULT_THEME_PACK_ID && personal.stylePack === "clean-warm"
+  const effectivePackBodyClass = isPersonalCleanWarm ? "" : packBodyClass
+  const usesTechnostalgiaGrid = previewPackId === DEFAULT_THEME_PACK_ID && !isPersonalCleanWarm
+  const personalInlineStyle =
+    previewPackId === DEFAULT_THEME_PACK_ID
+      ? compilePersonalPresetInlineStyle(personal.preset, mode, personal.stylePack)
+      : undefined
 
   // Apply local preview pack + mode to documentElement/body so portaled dialogs match the
   // board toggle, while never mutating next-themes / localStorage.
@@ -343,17 +356,20 @@ export function BrandVisual() {
       void window.getComputedStyle(document.body).opacity
       window.requestAnimationFrame(() => style.remove())
     }
-    apply(previewPackId, mode, mode === "dark", mode === "light", mode, packBodyClass ? [packBodyClass] : [])
+    apply(previewPackId, mode, mode === "dark", mode === "light", mode, effectivePackBodyClass ? [effectivePackBodyClass] : [])
     return () => {
       apply(prevPack, prevColorMode ?? prevMode, hadDark, hadLight, prevColorScheme, prevBodyClasses)
     }
-  }, [mode, overrideMode, packBodyClass, previewPackId])
+  }, [effectivePackBodyClass, mode, overrideMode, previewPackId])
 
   return (
     <main
-      className={`${packBodyClass} ${usesTechnostalgiaGrid ? tn.grid : ""} ${s.page}`}
+      className={`${effectivePackBodyClass} ${usesTechnostalgiaGrid ? tn.grid : ""} ${s.page}`}
+      style={personalInlineStyle as CSSProperties | undefined}
       {...{
         [THEME_PACK_ATTR]: previewPackId,
+        [PERSONAL_STYLE_ATTR]: personal.stylePack,
+        [PERSONAL_PRESET_ATTR]: personal.preset,
         [THEME_MODE_ATTR]: mode,
         "data-tn-mode": mode,
       }}

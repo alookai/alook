@@ -124,7 +124,7 @@ describe("ThemePackProvider", () => {
   })
 
   it("bootstrap script resolves stored dark theme, ignores stale server pack storage, and replaces media-scoped theme-color metas", async () => {
-    const { themePackBootstrapScript } = await import("./registry")
+    const { themePackBootstrapScript } = await import("./bootstrap-script")
     const lightMeta = document.createElement("meta")
     lightMeta.name = "theme-color"
     lightMeta.media = "(prefers-color-scheme: light)"

@@ -1,21 +1,25 @@
-.switch {
-  display: flex;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--surface-recessed, var(--muted));
-  box-shadow: var(--surface-recessed-shadow, none);
+/* Mode & Palette cards sharing one calm card grammar */
+.modeGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.paletteGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 640px) { .paletteGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.tileCard { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in oklab, var(--card) 60%, transparent); color: var(--foreground); text-align: center; cursor: pointer; transition: background-color 140ms var(--ease-standard, ease), border-color 140ms var(--ease-standard, ease), box-shadow 140ms var(--ease-standard, ease); }
+.tileCard[aria-pressed="true"], .tileCard[aria-checked="true"] { background: color-mix(in oklab, var(--accent) 30%, var(--card)); border-color: color-mix(in oklab, var(--ring) 70%, var(--border)); box-shadow: inset 0 0 0 2px var(--ring); }
+
+.modeLabel { display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 12px; font-weight: 500; line-height: 1.2; color: var(--foreground); }
+
+/* Soft paired Light/Dark OKLCH orbs inside Palette cards */
+.paletteCard { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; padding: 11px 12px; text-align: left; }
+.orbPair { display: inline-flex; align-items: center; flex-shrink: 0; }
+.orb { width: 20px; height: 20px; border-radius: 999px; border: 1.5px solid var(--card); box-shadow: inset 0 1px 2px rgb(255 255 255 / 32%), 0 1px 2px rgb(0 0 0 / 16%); }
+.orbLight { background: radial-gradient(circle at 32% 30%, color-mix(in oklab, var(--orb-light) 78%, white), var(--orb-light)); }
+.orbDark { margin-left: -7px; background: radial-gradient(circle at 32% 30%, color-mix(in oklab, var(--orb-dark) 82%, white), var(--orb-dark)); }
+.paletteName { font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--foreground); }
+
+@media (hover: hover) {
+  .tileCard:hover:not([aria-pressed="true"]):not([aria-checked="true"]) { background: color-mix(in oklab, var(--accent) 22%, var(--card)); }
 }
 
-.switch [data-slot="button"] {
-  min-width: 0;
-  min-height: 44px;
-  height: auto;
-  flex: 1 1 auto;
-  gap: 8px;
-  padding-inline: 16px;
-  border-radius: 999px !important;
+@media (prefers-reduced-motion: reduce) {
+  .tileCard { transition: none; }
 }

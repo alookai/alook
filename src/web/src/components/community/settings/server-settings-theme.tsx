@@ -20,13 +20,14 @@ import {
   useServerThemeOptOut,
   useShellThemeScope,
 } from "@/lib/theme/theme-scope"
+import { usePersonalAppearance } from "@/lib/theme/personal-appearance"
 import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
 import styles from "./server-settings-theme.module.css"
 
-function ThemePackSwatch({ swatch }: { swatch: ThemePackSwatchSpec }) {
-  const vars = {
+function toSwatchVars(swatch: ThemePackSwatchSpec): CSSProperties {
+  return {
     "--swatch-bg": swatch.bg,
     "--swatch-border": swatch.border,
     "--swatch-shadow": swatch.shadow ?? "none",
@@ -42,9 +43,11 @@ function ThemePackSwatch({ swatch }: { swatch: ThemePackSwatchSpec }) {
     "--swatch-cta-shadow": swatch.ctaShadow ?? "none",
     "--swatch-cta-radius": swatch.ctaRadius ?? "3px",
   } as CSSProperties
+}
 
+function renderSwatchContent(swatch: ThemePackSwatchSpec) {
   return (
-    <div aria-hidden="true" className={styles.swatch} style={vars}>
+    <>
       <div
         className={cn(
           styles.swatchBar,
@@ -73,6 +76,35 @@ function ThemePackSwatch({ swatch }: { swatch: ThemePackSwatchSpec }) {
         </div>
         <span className={styles.cta} />
       </div>
+    </>
+  )
+}
+
+export function ThemePackSwatch({
+  swatch,
+  splitRight,
+}: {
+  swatch: ThemePackSwatchSpec
+  splitRight?: ThemePackSwatchSpec
+}) {
+  if (splitRight) {
+    return (
+      <div aria-hidden="true" className={styles.swatch} style={toSwatchVars(swatch)}>
+        <div className={styles.swatchSplit}>
+          <div className={styles.swatchSplitHalf} style={toSwatchVars(swatch)}>
+            {renderSwatchContent(swatch)}
+          </div>
+          <div className={styles.swatchSplitHalf} style={toSwatchVars(splitRight)}>
+            {renderSwatchContent(splitRight)}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div aria-hidden="true" className={styles.swatch} style={toSwatchVars(swatch)}>
+      {renderSwatchContent(swatch)}
     </div>
   )
 }
@@ -179,13 +211,21 @@ export function ServerSettingsPersonalAppearance({
   serverTheme?: string | null
 }) {
   const shellScope = useShellThemeScope()
+  const { serverPolicy } = usePersonalAppearance()
   const optedOut = useServerThemeOptOut(serverId)
   const modeOverride = useServerThemeModeOverride(serverId)
   const serverPackId = resolveServerThemePackId(serverTheme)
   const serverPack = getThemePack(serverPackId)
   const hasCustomServerTheme = serverPackId !== DEFAULT_THEME_PACK_ID
   const isDarkOnlyServerPack = hasCustomServerTheme && !packSupportsMode(serverPack, "light")
-  const showDarkOptIn = isDarkOnlyServerPack && shellScope.mode === "light" && !optedOut
+  const globalPersonalOnly = serverPolicy === "personal-only"
+  const globalAccentOnly = serverPolicy === "accent-only"
+  const showDarkOptIn =
+    isDarkOnlyServerPack
+    && shellScope.mode === "light"
+    && !optedOut
+    && !globalPersonalOnly
+    && !globalAccentOnly
   const darkOptedIn = modeOverride === "dark"
 
   return (
@@ -197,12 +237,15 @@ export function ServerSettingsPersonalAppearance({
               Show this server&apos;s custom theme
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.
+              {globalPersonalOnly
+                ? "Your global Server themes setting is Personal only. Switch it in User Settings → Appearance to view server themes."
+                : <>Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.</>}
             </p>
           </div>
           <Switch
             aria-label="Show this server's custom theme"
-            checked={!optedOut}
+            checked={!globalPersonalOnly && !optedOut}
+            disabled={globalPersonalOnly}
             onCheckedChange={(checked) => setServerThemeOptOut(serverId, !checked)}
             className="mt-0.5"
           />
@@ -239,13 +282,17 @@ export function ServerSettingsPersonalAppearance({
         <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
           <Eye className="mt-0.5 size-3.5 shrink-0" />
           <span>
-            {hasCustomServerTheme
-              ? optedOut
-                ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
-                : showDarkOptIn && !darkOptedIn
-                  ? `${serverName} uses the dark-only ${serverPack.label} theme. Light-safe accent mode keeps your light canvas until you opt in to full dark above.`
-                  : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
-              : `${serverName} currently uses the default Alook theme. If an admin enables a custom theme later, this switch controls whether you see it.`}
+            {globalPersonalOnly
+              ? `Global Personal only mode is active — viewing ${serverName} in your personal Alook theme.`
+              : hasCustomServerTheme
+                ? optedOut
+                  ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
+                  : globalAccentOnly
+                    ? `Global Accent only mode is active — keeping your personal canvas with ${serverPack.label} accents.`
+                    : showDarkOptIn && !darkOptedIn
+                      ? `${serverName} uses the dark-only ${serverPack.label} theme. Light-safe accent mode keeps your light canvas until you opt in to full dark above.`
+                      : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
+                : `${serverName} currently uses the default Alook theme. If an admin enables a custom theme later, this switch controls whether you see it.`}
           </span>
         </CardContent>
       </Card>

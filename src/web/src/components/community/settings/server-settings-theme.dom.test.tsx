@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event"
 import { screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
+import { resetPersonalAppearanceCacheForTest } from "@/lib/theme/personal-appearance"
+import { updatePersonalAppearance } from "@/lib/theme/personal-appearance-compiler"
 import { useServerSettingsEditor } from "./server-settings-editor"
 import { ServerSettings } from "./server-settings"
 import type { SettingsSection } from "./settings-types"
@@ -97,6 +99,7 @@ function SettingsHarness({
 describe("ServerSettings theme & personal appearance", () => {
   beforeEach(() => {
     window.localStorage.clear()
+    resetPersonalAppearanceCacheForTest()
   })
 
   it("lets admins switch to Overview -> Theme and select Shipmas", async () => {
@@ -198,5 +201,34 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true")
     expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
     expect(screen.getByTestId(tid.serverThemeDarkOptIn)).toBeInTheDocument()
+  })
+
+  it("reflects global personal-only and accent-only server-theme policies in Personal -> Appearance", () => {
+    updatePersonalAppearance({ serverPolicy: "personal-only" })
+    const view = renderCommunity(
+      <SettingsHarness
+        isAdmin={false}
+        initialSection="appearance"
+        serverTheme="shipmas"
+      />,
+    )
+    const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
+    expect(toggle).toHaveAttribute("aria-disabled", "true")
+    expect(toggle).toHaveAttribute("aria-checked", "false")
+    expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
+    expect(screen.getByText(/Global Personal only mode is active/i)).toBeInTheDocument()
+
+    view.unmount()
+    updatePersonalAppearance({ serverPolicy: "accent-only" })
+    renderCommunity(
+      <SettingsHarness
+        isAdmin={false}
+        initialSection="appearance"
+        serverTheme="shipmas"
+      />,
+    )
+    expect(screen.getByRole("switch", { name: /Show this server's custom theme/i })).not.toHaveAttribute("aria-disabled", "true")
+    expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
+    expect(screen.getByText(/Global Accent only mode is active/i)).toBeInTheDocument()
   })
 })
