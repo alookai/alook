@@ -27,8 +27,8 @@ beforeEach(() => {
 
 const scope = { kind: "dm" as const, id: "dm_1" }
 const author = { id: "u_me", name: "Me", avatar: "M" }
-function posted(id = "server_1", seq = 7, content = "hello") {
-  return { profiles: messageProfilesFixture([messageResourceFixture({ id, seq, content, channelId: scope.id, clientNonce: "fresh_nonce", createdAt: "2026-08-07T10:00:00.000Z", authorId: author.id, authorName: author.name, authorAvatar: null, authorAvatarVersion: 0, embeds: [] })]), message: messageResourceFixture({ id, seq, content, channelId: scope.id, clientNonce: "fresh_nonce", createdAt: "2026-08-07T10:00:00.000Z", authorId: author.id, authorName: author.name, authorAvatar: null, authorAvatarVersion: 0, embeds: [] }) }
+function posted(id = "server_1", seq = 7, content = "hello", clientNonce = "fresh_nonce") {
+  return { profiles: messageProfilesFixture([messageResourceFixture({ id, seq, content, channelId: scope.id, clientNonce, createdAt: "2026-08-07T10:00:00.000Z", authorId: author.id, authorName: author.name, authorAvatar: null, authorAvatarVersion: 0, embeds: [] })]), message: messageResourceFixture({ id, seq, content, channelId: scope.id, clientNonce, createdAt: "2026-08-07T10:00:00.000Z", authorId: author.id, authorName: author.name, authorAvatar: null, authorAvatarVersion: 0, embeds: [] }) }
 }
 async function setup() {
   const owner = await createCommunityQueryOwner("u_me")
@@ -242,6 +242,39 @@ describe("confirmed native DM receipt", () => {
     const retryResult = await owner.retry("fresh_nonce")
     expect(retryResult).toMatchObject({ ok: true, message: { id: "server_everyone", seq: 18 } })
     expect(mocks.post).toHaveBeenNthCalledWith(2, { content: "@everyone heads up", mentionType: "everyone", nonce: "fresh_nonce" })
+  })
+  it("emits decision_card.respond (surface dm) across failure and retry while ordinary sends emit message.send", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      const owner = await setup()
+      mocks.post
+        .mockRejectedValueOnce(new ApiError("temporary outage", 503))
+        .mockResolvedValueOnce(posted("server_dc", 19, "Confirm: Yes"))
+        .mockResolvedValueOnce(posted("server_chat", 20, "plain hi", "ordinary_nonce"))
+
+      const receipt = owner.accept({
+        content: "Confirm: Yes",
+        analyticsOperation: "decision_card.respond",
+      })
+      expect(await owner.settle(receipt)).toMatchObject({ ok: false, error: expect.any(Error) })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "decision_card.respond", "dm", "error", "http_503"],
+      ])
+
+      expect(await owner.retry("fresh_nonce")).toMatchObject({ ok: true, message: { id: "server_dc", seq: 19 } })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "decision_card.respond", "dm", "ok", ""],
+      ])
+
+      const ordinary = owner.accept({ content: "plain hi", nonce: "ordinary_nonce" })
+      expect(await owner.settle(ordinary)).toMatchObject({ ok: true, message: { id: "server_chat", seq: 20 } })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "message.send", "dm", "ok", ""],
+      ])
+    } finally {
+      analytics.restore()
+    }
   })
   it("normalizes Error, AbortError-like, and unknown send failures", () => {
     const err = new Error("boom")

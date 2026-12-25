@@ -803,6 +803,7 @@ describe("useMessageChannelController", () => {
     expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({
       markdown: "Confirm ship: Yes",
       nonce: "dc-nonce-1",
+      analyticsOperation: "decision_card.respond",
       replyTo: expect.objectContaining({ id: "m_card", text: "Confirm ship" }),
       channelId: "channel_1",
     }))

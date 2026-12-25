@@ -2198,4 +2198,119 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       analytics.restore()
     }
   })
+
+  it("emits decision_card.respond for queued channel DecisionCard (error + retry + zero double-count) while ordinary sends emit message.send", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { fireEvent, render } = await import("@/test/react-dom-harness")
+    const { DecisionCard } = await import("@/components/community/messages/decision-card")
+    const { acceptChannelMessage, runAcceptedMessageIntent } = await import("@/components/community/messages/list/message-channel-controller-send")
+    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@alook/shared")
+    const { tid } = await import("@/lib/community/testids")
+    const analytics = captureAnalyticsBeaconEvents()
+    const mod = await loadMod()
+    const scope = { kind: "channel" as const, id: "ch_dc_queued", serverId: "s1" }
+    const viewer = DEFAULT_SEND_AUTHOR
+    const card = buildDecisionCardEmbed(
+      DecisionCardInputSchema.parse({
+        summary: "Ship telemetry fix?",
+        questions: [{ id: "q1", question: "Approve?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }],
+      }),
+      [{ userId: "u_me", handle: "me#0001" }],
+    )
+    try {
+      const sendChannel = mountHook(() => mod.useSendMessage())
+      const sendDm = mountHook(() => mod.useSendDmMessage())
+      let queuedNonce = ""
+      let pendingSend: Promise<void> | undefined
+
+      apiFetchMock.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503 }))
+      const view = render(
+        createElement(DecisionCard, {
+          card,
+          messageId: "m_q_ch",
+          authorId: "bot_1",
+          viewerUserId: "u_me",
+          onSubmit: async (messageId: string, content: string, nonce: string) => {
+            queuedNonce = nonce
+            const accepted = acceptChannelMessage({
+              runtime: canonicalRegistry.runtime,
+              markdown: content,
+              messageScope: scope,
+              viewer,
+              replyTo: { id: messageId, authorName: "Bot", text: "Approve?" },
+              nonce,
+              analyticsOperation: "decision_card.respond",
+              runAcceptedIntent: (acceptedNonce) => {
+                pendingSend = runAcceptedMessageIntent({
+                  assertCommand: () => {},
+                  runtime: canonicalRegistry.runtime,
+                  messageScope: scope,
+                  nonce: acceptedNonce,
+                  uploadFileAsync: vi.fn(),
+                  sendMessageAsync: (sendArgs) => sendChannel.mutateAsync(sendArgs),
+                  channelId: scope.id,
+                  serverId: scope.serverId,
+                  viewer,
+                })
+                return pendingSend
+              },
+              channelId: scope.id,
+            })
+            if (!accepted) throw new Error("not accepted")
+            return { replyToId: messageId, queued: true }
+          },
+        }),
+      )
+
+      fireEvent.click(view.getByTestId(tid.decisionCardOption("q1", "yes")))
+      await act(async () => {
+        fireEvent.click(view.getByTestId(tid.decisionCardSubmit))
+      })
+      await act(async () => {
+        await pendingSend
+      })
+      view.unmount()
+
+      const firstBatch = await analytics.flushAndRead()
+      expect(firstBatch.map((e) => [e.kind, e.name, e.surface, e.target, e.outcome, e.errorCode])).toEqual([
+        ["feature", "feature.use", "channel", "decision_card", "", ""],
+        ["operation", "decision_card.respond", "channel", "", "error", "http_503"],
+      ])
+
+      apiFetchMock.mockResolvedValueOnce(
+        postedEnvelope("m_dc_ok", 15, scope.id, { replyToId: "m_q_ch", clientNonce: queuedNonce }),
+      )
+      await act(async () => {
+        canonicalRegistry.runtime.messageStream.actions.dispatch(scope, { type: "retry", nonce: queuedNonce })
+        await runAcceptedMessageIntent({
+          assertCommand: () => {},
+          runtime: canonicalRegistry.runtime,
+          messageScope: scope,
+          nonce: queuedNonce,
+          uploadFileAsync: vi.fn(),
+          sendMessageAsync: (sendArgs) => sendChannel.mutateAsync(sendArgs),
+          channelId: scope.id,
+          serverId: scope.serverId,
+          viewer,
+        })
+      })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "decision_card.respond", "channel", "ok", ""],
+      ])
+
+      apiFetchMock
+        .mockResolvedValueOnce(postedEnvelope("m_norm_ch", 16, scope.id, { clientNonce: "n_norm_ch" }))
+        .mockResolvedValueOnce(postedEnvelope("m_norm_dm", 17, "dm_norm", { clientNonce: "n_norm_dm" }))
+      await act(async () => {
+        await sendChannel.mutateAsync(makeSendArgs(scope.id, "regular channel msg", "n_norm_ch"))
+        await sendDm.mutateAsync({ dmId: "dm_norm", content: "regular dm msg", nonce: "n_norm_dm" })
+      })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+        ["operation", "message.send", "channel", "ok"],
+        ["operation", "message.send", "dm", "ok"],
+      ])
+    } finally {
+      analytics.restore()
+    }
+  })
 })

@@ -777,4 +777,18 @@ describe("attachment ownership effects", () => {
     expect(cleared.effects).toEqual([{ type: "revokeObjectUrl", url: "blob:c" }])
     expect(cleared.state).toEqual(emptyMessageOverlay())
   })
+
+  it("preserves analyticsOperation across postFail and retry while omitting it on ordinary sends", () => {
+    let state = submit(emptyMessageOverlay(), intent("dc_nonce", 1, {
+      analyticsOperation: "decision_card.respond",
+    }))
+    state = submit(state, intent("chat_nonce", 2))
+
+    expect(getOutboxRetryPayload(state, "dc_nonce")?.analyticsOperation).toBe("decision_card.respond")
+    expect(getOutboxRetryPayload(state, "chat_nonce")).not.toHaveProperty("analyticsOperation")
+
+    state = apply(state, { type: "postFail", nonce: "dc_nonce" }).state
+    state = apply(state, { type: "retry", nonce: "dc_nonce" }).state
+    expect(getOutboxRetryPayload(state, "dc_nonce")?.analyticsOperation).toBe("decision_card.respond")
+  })
 })
