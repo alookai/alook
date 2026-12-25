@@ -322,14 +322,14 @@ export function BotMarkStickerView({
                 data-testid={tid.botMarkStickerTabTasks}
                 className="px-2 py-0 text-xs leading-normal tabular-nums"
               >
-                Parallel tasks{orderedTasks.length > 0 ? ` ${orderedTasks.length}` : ""}
+                {orderedTasks.length > 0 ? `Parallel tasks ${orderedTasks.length}` : "Parallel tasks"}
               </TabsTrigger>
               <TabsTrigger
                 value="marks"
                 data-testid={tid.botMarkStickerTabMarks}
                 className="px-2 py-0 text-xs leading-normal tabular-nums"
               >
-                Marks{marks.length > 0 ? ` ${marks.length}` : ""}
+                {marks.length > 0 ? `Marks ${marks.length}` : "Marks"}
               </TabsTrigger>
             </TabsList>
           </div>

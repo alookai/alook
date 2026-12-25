@@ -1193,10 +1193,10 @@ export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLi
             {snapshot.inviteSent ? (
               <>
                 <Check className="size-3.5" />
-                Invited
+                <span>Invited</span>
               </>
             ) : (
-              "Invite"
+              <span>Invite</span>
             )}
           </Button>
         </div>}

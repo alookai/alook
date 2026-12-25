@@ -111,7 +111,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
               </div>
               <div className="flex flex-col gap-2">
                 <p className={styles.limit}>Up to <strong>{offer.botLimit}</strong> active bots</p>
-                <p className={styles.limit}>Up to <strong>{offer.machineLimit}</strong> online machine{offer.machineLimit === 1 ? "" : "s"}</p>
+                <p className={styles.limit}>Up to <strong>{offer.machineLimit}</strong> {offer.machineLimit === 1 ? "online machine" : "online machines"}</p>
               </div>
               <Button className={styles.action} variant={isCurrent || isScheduled ? "outline" : "default"} onClick={() => chooseOffer(offer)} disabled={billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled} data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout} data-price-id={offer.priceId}>
                 {billing.isBusy && !billing.isCancelingChange ? "Opening…" : isScheduled ? "Scheduled" : isCurrent ? "Current plan" : `Choose ${offer.plan.displayName}`}

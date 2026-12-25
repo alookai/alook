@@ -98,7 +98,7 @@ export function AttachmentContextMenu({
         {onSaveToMemes && (
           <ContextMenuItem disabled={savingToMemes || savedToMemes} onClick={onSaveToMemes}>
             {savedToMemes ? <Check aria-hidden className="size-4" /> : <Heart aria-hidden className="size-4" />}
-            {savedToMemes ? "Saved to Memes" : "Save to Memes"}
+            <span>{savedToMemes ? "Saved to Memes" : "Save to Memes"}</span>
           </ContextMenuItem>
         )}
       </ContextMenuContent>}

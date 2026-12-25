@@ -543,8 +543,7 @@ export function DecisionCard({
             </div>
           )}
           <p className="wrap-anywhere text-sm font-medium leading-snug text-foreground">
-            {isMultiQuestion ? `${qIndex + 1}. ` : ""}
-            {question.question}
+            {isMultiQuestion ? `${qIndex + 1}. ${question.question}` : question.question}
           </p>
         </div>
 
@@ -809,7 +808,7 @@ export function DecisionCard({
             {"Waiting for "}
             {card.assignees.map((assignee, idx) => (
               <span key={assignee.userId}>
-                {idx > 0 ? ", " : null}
+                {idx > 0 ? <span>{", "}</span> : null}
                 <AssigneeMention assignee={assignee} onOpenProfile={onOpenProfile} />
               </span>
             ))}

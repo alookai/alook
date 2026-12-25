@@ -147,7 +147,7 @@ export function ClaudeGuardrailsWorkbench() {
                     <Checkbox id={`hook-${tpl.id}`} checked={config.hookIds.includes(tpl.id)} className="mt-0.5" onCheckedChange={(v) => updateConfig((p) => ({ ...p, hookIds: v ? [...p.hookIds, tpl.id] : p.hookIds.filter((x) => x !== tpl.id) }))} />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-sm font-semibold text-foreground">{tpl.label}</span>
-                      <span className="font-mono text-xs text-muted-foreground">{tpl.event}{tpl.matcher ? ` · ${tpl.matcher}` : ""}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{tpl.matcher ? `${tpl.event} · ${tpl.matcher}` : tpl.event}</span>
                       <span className="text-xs leading-snug text-muted-foreground">{tpl.description}</span>
                     </div>
                   </label>

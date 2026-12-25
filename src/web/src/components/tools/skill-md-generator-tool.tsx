@@ -69,7 +69,7 @@ export function SkillMdWorkbench() {
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
                     <Label htmlFor="skill-desc-input" className="text-xs">Frontmatter description</Label>
-                    <span className={`font-mono text-xs tabular-nums ${config.description.length > SKILL_DESC_MAX_CHARS || descHasXml ? "text-destructive" : "text-muted-foreground"}`} data-testid="skill-desc-counter">{descHasXml ? "XML tags stripped · " : ""}{config.description.length} / {SKILL_DESC_MAX_CHARS}</span>
+                    <span className={`font-mono text-xs tabular-nums ${config.description.length > SKILL_DESC_MAX_CHARS || descHasXml ? "text-destructive" : "text-muted-foreground"}`} data-testid="skill-desc-counter">{`${descHasXml ? "XML tags stripped · " : ""}${config.description.length} / ${SKILL_DESC_MAX_CHARS}`}</span>
                   </div>
                   <Textarea id="skill-desc-input" value={config.description} onChange={(e) => { setConfig((p) => ({ ...p, description: e.target.value })); setActiveTemplateId(null) }} className="min-h-18 text-xs leading-relaxed" />
                 </div>

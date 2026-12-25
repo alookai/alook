@@ -113,7 +113,7 @@ export function ServerSetupRequestCard({
                   {request.status === "approved"
                     ? <Check aria-hidden className="size-3" />
                     : <X aria-hidden className="size-3" />}
-                  {request.status === "approved" ? "Approved" : "Declined"}
+                  <span>{request.status === "approved" ? "Approved" : "Declined"}</span>
                 </Badge>
               )}
             </div>

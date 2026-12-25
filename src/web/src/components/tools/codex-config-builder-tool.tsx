@@ -86,7 +86,7 @@ export function CodexConfigBuilderWorkbench() {
                 {config.scope === "project" ? (
                   <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-snug text-foreground" data-testid="codex-project-guard-note">
                     <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
-                    <span>Project <code>.codex/config.toml</code> strips user-only keys (<code>model_provider</code>, <code>auth</code>, <code>notify</code>, <code>otel</code>) ignored by Codex CLI.{generated.strippedKeys.length > 0 ? ` Auto-stripped: ${generated.strippedKeys.join(", ")}.` : ""}</span>
+                    <span>Project <code>.codex/config.toml</code> strips user-only keys (<code>model_provider</code>, <code>auth</code>, <code>notify</code>, <code>otel</code>)<span> ignored by Codex CLI.</span>{generated.strippedKeys.length > 0 ? <span>{` Auto-stripped: ${generated.strippedKeys.join(", ")}.`}</span> : null}</span>
                   </div>
                 ) : null}
 

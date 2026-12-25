@@ -319,8 +319,7 @@ function QuotaHistoryBarStrip({
                   <div className="flex flex-col gap-1 text-xs">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="font-medium">
-                        {formatDayShort(point.day)}
-                        {observed ? ` · ${observed}` : ""}
+                        {observed ? `${formatDayShort(point.day)} · ${observed}` : formatDayShort(point.day)}
                       </span>
                       {point.entry?.planName && <span className="opacity-75">{point.entry.planName}</span>}
                     </div>
@@ -638,7 +637,7 @@ export function MachineQuotaSummary({
             <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform group-data-popup-open:rotate-90" />
             {providerSummaries.map(({ id, title, remaining, stale }, index) => (
               <span key={id} title={title} aria-hidden="true" className="inline-flex shrink-0 items-center gap-1.5">
-                {index > 0 ? " " : null}
+                {index > 0 ? <span className="contents">{" "}</span> : null}
                 <ProviderLogo provider={id} className="size-3.5 shrink-0" monochrome />
                 {remaining !== null && (
                   <span className={stale ? "font-mono text-xs tabular-nums text-warning" : "font-mono text-xs tabular-nums text-foreground/85"}>

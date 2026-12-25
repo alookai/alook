@@ -183,8 +183,11 @@ export function InteractiveUsageChart({
           <span className="text-xs text-muted-foreground">
             {selected ? (
               <>
-                {formatUsageDayLabel(selected.day)}
-                {selected.period === "in_progress" ? " · Today" : ""}
+                <span>
+                  {selected.period === "in_progress"
+                    ? `${formatUsageDayLabel(selected.day)} · Today`
+                    : formatUsageDayLabel(selected.day)}
+                </span>
                 {inlineTokensLabel && (
                   <>
                     {" · "}
@@ -194,10 +197,10 @@ export function InteractiveUsageChart({
               </>
             ) : (
               <>
-                {showPeriodLabel && `Last ${windowDays} days`}
+                {showPeriodLabel && <span>Last {windowDays} days</span>}
                 {hasModeData && (
                   <>
-                    {showPeriodLabel ? " · Avg " : "Avg "}
+                    <span>{showPeriodLabel ? " · Avg " : "Avg "}</span>
                     <span className="font-mono tabular-nums text-foreground">
                       {dailyAvgLabel}
                     </span>
@@ -210,7 +213,7 @@ export function InteractiveUsageChart({
                 )}
                 {inlineTokensLabel && (
                   <>
-                    {showPeriodLabel || hasModeData ? " · " : ""}
+                    {(showPeriodLabel || hasModeData) && <span>{" · "}</span>}
                     <span className="font-mono tabular-nums text-foreground">{inlineTokensLabel}</span>
                   </>
                 )}

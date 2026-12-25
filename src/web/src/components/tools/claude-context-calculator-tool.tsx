@@ -171,7 +171,7 @@ export function ClaudeContextCalculatorWorkbench() {
                   <div className="flex items-center justify-between gap-1.5"><span className="font-heading text-sm font-semibold">{c.title}</span>{c.active ? <Badge variant="secondary" className="font-mono text-xs">Lowest</Badge> : null}</div>
                   <span className="font-mono text-xs text-muted-foreground">{c.badge}</span>
                   <span className="font-heading text-2xl font-semibold tabular-nums">${c.data.usd.toFixed(3)}</span>
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">{formatTokens(c.data.tokens)} eq.{c.data.savingsPct > 0 ? ` · save ${c.data.savingsPct}%` : ""}</span>
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">{`${formatTokens(c.data.tokens)} eq.${c.data.savingsPct > 0 ? ` · save ${c.data.savingsPct}%` : ""}`}</span>
                   <p className="mt-1 mb-0 text-xs leading-snug text-muted-foreground">{c.note}</p>
                 </div>
               ))}

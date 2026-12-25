@@ -95,7 +95,7 @@ export function DmMentionGroupDialog({
                   <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                   <span>Creating…</span>
                 </>
-              ) : "Yes"}
+              ) : <span>Yes</span>}
             </Button>
           </div>
 

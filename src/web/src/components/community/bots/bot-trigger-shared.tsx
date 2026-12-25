@@ -227,7 +227,7 @@ export function CopyableWellField({
           ) : (
             <Copy className={compact ? "size-3.5" : "size-4"} aria-hidden />
           )}
-          {copyState === "copied" ? "Copied" : "Copy"}
+          <span>{copyState === "copied" ? "Copied" : "Copy"}</span>
         </Button>
       </div>
       {copyState === "error" ? (
@@ -412,7 +412,7 @@ export function ImPairingCodeWell({
               ) : (
                 <Copy className={compact ? "size-3.5" : "size-4"} aria-hidden />
               )}
-              {copyState === "copied" ? "Copied" : "Copy"}
+              <span>{copyState === "copied" ? "Copied" : "Copy"}</span>
             </Button>
           </div>
 

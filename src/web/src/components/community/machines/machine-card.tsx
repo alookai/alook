@@ -205,9 +205,7 @@ function MachineCardBody({
               <PresenceStatus online={isOnline} known={machine.status !== undefined} label={machine.status === undefined ? "Checking…" : isOnline ? "Online" : "Offline"} />
             </div>
             <span className="truncate text-xs text-muted-foreground">
-              {platformLabel}
-              {machine.daemonVersion ? `${platformLabel ? " · " : ""}v${machine.daemonVersion}` : ""}
-              {(platformLabel || machine.daemonVersion) ? " · " : ""}
+              {`${platformLabel ?? ""}${machine.daemonVersion ? `${platformLabel ? " · " : ""}v${machine.daemonVersion}` : ""}${(platformLabel || machine.daemonVersion) ? " · " : ""}`}
               <Tooltip>
                 <TooltipTrigger render={<span className="text-xs text-muted-foreground" />}>
                   {lastSeenLabel}
@@ -255,7 +253,7 @@ function MachineCardBody({
                   onClick={() => void copyLastRuntimeErrorPrompt()}
                 >
                   {copiedFixPrompt ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
-                  {copiedFixPrompt ? "Copied" : "Copy fix prompt"}
+                  <span>{copiedFixPrompt ? "Copied" : "Copy fix prompt"}</span>
                 </Button>
               </div>
             )}
@@ -316,7 +314,7 @@ function MachineCardBody({
                       <Loader2 className="size-3.5 animate-spin" aria-hidden />
                       Updating…
                     </span>
-                  ) : "Install update…"}
+                  ) : <span>Install update…</span>}
                 </DropdownMenuItem>
               )}
               {isOnline ? (
@@ -349,7 +347,7 @@ function MachineCardBody({
             onClick={onReconnect}
           >
             {reconnecting ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-            {reconnecting ? "Reconnecting…" : "Reconnect"}
+            <span>{reconnecting ? "Reconnecting…" : "Reconnect"}</span>
           </Button>
         </div>
       )}

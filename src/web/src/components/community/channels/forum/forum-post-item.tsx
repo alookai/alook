@@ -242,7 +242,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
             }}
           >
             {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-            {isPinned ? "Unpin from top" : "Pin to top"}
+            <span>{isPinned ? "Unpin from top" : "Pin to top"}</span>
           </ContextMenuItem>
         </ContextMenuContent>
       )}

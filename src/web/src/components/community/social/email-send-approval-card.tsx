@@ -163,7 +163,7 @@ export function EmailSendApprovalCard({
         {status === "approved" ? (
           <div className="flex items-center gap-1.5 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
             <CircleCheck aria-hidden className="size-3.5 shrink-0 text-status-online" />
-            <span>Sent{resolvedLabel ? ` · ${resolvedLabel}` : ""}</span>
+            <span>{resolvedLabel ? `Sent · ${resolvedLabel}` : "Sent"}</span>
           </div>
         ) : status === "rejected" || status === "expired" ? (
           <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">

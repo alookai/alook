@@ -81,7 +81,7 @@ function NewBotChatMenuItem({ dmId, botId, onOpenSidechat }: {
       }}
     >
       {createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-4" />}
-      New chat
+      <span>New chat</span>
     </ContextMenuItem>
   )
 }
@@ -300,7 +300,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
             {onTogglePinDm && (
               <ContextMenuItem onClick={handleTogglePin}>
                 {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                {isPinned ? "Unpin from top" : "Pin to top"}
+                <span>{isPinned ? "Unpin from top" : "Pin to top"}</span>
               </ContextMenuItem>
             )}
           </ContextMenuContent>
