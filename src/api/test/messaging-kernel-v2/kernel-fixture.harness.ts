@@ -349,7 +349,6 @@ export interface KernelHarness {
     groupDmId: string
     groupDmThreadId: string
     workThreadId: string
-    workProjectId: string
     pubRootMessageId: string
     gdmRootMessageId: string
   }
@@ -503,14 +502,6 @@ export async function createKernelHarness(options?: { simulatedRttMs?: number })
 
   // 8. WorkThread
   insertChannel.run("ch-work", null, null, "Kernel Work", "work_thread", 0, null, "alice", 0, 0, null, null, oldIso, "write", 0, 0)
-  sqlite.prepare(
-    `INSERT INTO work_project (id, owner_user_id, machine_id, name, cwd, created_at, updated_at)
-     VALUES ('wp-1', 'alice', 'mach-alice', 'alook', '/tmp/alook', ?, ?)`,
-  ).run(oldIso, oldIso)
-  sqlite.prepare(
-    `INSERT INTO work_thread_meta (channel_id, project_id, owner_user_id, machine_id, cwd, runtime, status, created_at, updated_at)
-     VALUES ('ch-work', 'wp-1', 'alice', 'mach-alice', '/tmp/alook', 'claude', 'idle', ?, ?)`,
-  ).run(oldIso, oldIso)
 
   // Mark initial seeded messages as read for baseline bots & humans so tests start clean
   const initialReadPairs: Array<[string, string, string, number]> = [
@@ -684,7 +675,6 @@ export async function createKernelHarness(options?: { simulatedRttMs?: number })
       groupDmId: "gdm00001",
       groupDmThreadId: "ch-gdm-thread",
       workThreadId: "ch-work",
-      workProjectId: "wp-1",
       pubRootMessageId: "msg-pub-root",
       gdmRootMessageId: "msg-gdm-root",
     },

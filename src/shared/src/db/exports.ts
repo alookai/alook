@@ -18,10 +18,4 @@ export {
   type MessageAuthorRole,
   type AccountChannelCursorRow,
 } from "./community-schema";
-export {
-  workProject,
-  workThreadMeta,
-  type WorkProjectRow,
-  type WorkThreadMetaRow,
-} from "./work-threads-schema";
 export type { DirectPresencePeerSnapshot } from "./queries/community/presence-peers";

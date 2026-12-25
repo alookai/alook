@@ -494,11 +494,6 @@ export async function createRealD1BenchHarness(): Promise<RealD1BenchHarness> {
          VALUES ('rb_wt_1', 'Bench Work', 'work_thread', ?, 1, 1, 1, ?, ?)`,
         viewerId, wtIso, BASE_ISO,
       )
-      push(
-        `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
-         VALUES ('rb_wt_1', ?, 'rb_mach_1', 'claude', 'idle', ?, ?)`,
-        viewerId, BASE_ISO, wtIso,
-      )
       for (const uid of [viewerId, multiBotId]) {
         push(
           "INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES (?, 'rb_wt_1', ?, 'access', ?)",

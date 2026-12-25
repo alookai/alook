@@ -752,7 +752,6 @@ export type {
   StoredBotWebhook,
 } from "./db/queries/community/bot-webhook";
 export * from "./community/work-turn-embed";
-export type { WorkProjectRow, WorkThreadMetaRow } from "./db/work-threads-schema";
 export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/community/read-state";
 export { mapWithConcurrency, pipelineBounded, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
 export { detectRasterImageMime } from "./lib/raster-image-mime";

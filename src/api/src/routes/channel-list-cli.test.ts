@@ -63,7 +63,6 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
         ('dm_deleted', NULL, NULL, 'dm', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:08:00.000Z', NULL),
         ('grp_1', NULL, 'Launch', 'group_dm', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:04:00.000Z', NULL),
         ('wt_1', NULL, 'Ship 397', 'work_thread', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z', 'u_owner');
-      INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at) VALUES ('wt_1', 'u_owner', 'mach_1', 'claude', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
         ('m_dm_a1', 'dm_alice', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_a2', 'dm_alice', 'u_alice', 'access', 'added', '2026-01-01T00:00:00.000Z'),
         ('m_dm_b1', 'dm_blocked', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_b2', 'dm_blocked', 'u_blocked', 'access', 'added', '2026-01-01T00:00:00.000Z'),
