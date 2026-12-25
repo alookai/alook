@@ -240,7 +240,7 @@ export function DayTooltipBody({
             <span key={segment.key}>
               {segment.label}{" "}
               <span className="font-mono tabular-nums">{segment.display}</span>
-              {segment.key === "cache" && dayCachePct !== null && ` (${dayCachePct}%)`}
+              {segment.key === "cache" && dayCachePct !== null && <span>{` (${dayCachePct}%)`}</span>}
             </span>
           ))}
           {hasActive && <TooltipMetricItem label="Agent time" value={formatActiveDuration(day.activeMs)} />}

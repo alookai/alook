@@ -892,6 +892,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/dom-translation-safety-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
       "prefixes": [
         "src/"

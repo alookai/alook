@@ -591,7 +591,7 @@ function ServerRailContent({
                 isHomeActive ? "ring-(--shell-active-sidebar-bg,var(--sidebar))" : "ring-(--app-frame)",
               ].join(" ")}
             >
-              {homeBadgeCount > 99 ? "99+" : <NumberTicker value={homeBadgeCount} />}
+              {homeBadgeCount > 99 ? <span>99+</span> : <NumberTicker value={homeBadgeCount} />}
             </span>
           )}
         </div>

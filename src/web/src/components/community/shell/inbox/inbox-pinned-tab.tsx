@@ -120,7 +120,7 @@ export function AttentionLoadError({
               onClick={onRetry}
               className="h-8 rounded-full px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : "Retry"}
+              {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <span>Retry</span>}
             </Button>
           )}
         </div>

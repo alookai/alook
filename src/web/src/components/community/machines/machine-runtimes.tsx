@@ -161,7 +161,7 @@ export function HealthyRuntimePopoverChip({
       ) : hasUpdate && canClick ? (
         <Button type="button" size="sm" disabled={isPending} className="w-full gap-1.5" data-testid={btnTestId} onClick={() => void handleTrigger()}>
           {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
-          {isPending ? "Requesting…" : "Update"}
+          <span>{isPending ? "Requesting…" : "Update"}</span>
         </Button>
       ) : hasManualUpdate && manualCommand ? (
         <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
@@ -455,7 +455,7 @@ function UnhealthyRuntimePopoverChip({
           ) : null}
           <Button type="button" variant="outline" className="w-full gap-1.5" onClick={() => void copyFixPrompt()}>
             {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-            {copied ? "Copied fix prompt" : "Copy fix prompt for your AI agent"}
+            <span>{copied ? "Copied fix prompt" : "Copy fix prompt for your AI agent"}</span>
           </Button>
         </div>
       </PopoverContent>

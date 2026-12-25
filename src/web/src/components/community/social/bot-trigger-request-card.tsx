@@ -494,7 +494,7 @@ export function BotTriggerRequestCard({
                 ) : (
                   <X aria-hidden className="size-3" />
                 )}
-                {effectiveRequest.status === "approved" ? "Approved" : "Declined"}
+                <span>{effectiveRequest.status === "approved" ? "Approved" : "Declined"}</span>
               </Badge>
             ) : null}
           </div>

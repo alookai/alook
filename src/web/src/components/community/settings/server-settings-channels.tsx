@@ -164,7 +164,7 @@ export function ServerSettingsChannelsView({
                             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground/80">
                               <span className="sr-only">Creator: </span>
                               <span className="min-w-0 max-w-44 truncate">
-                                {channel.creator ? <MentionPill label={`@${channel.creator.handle}`}>@{channel.creator.handle}</MentionPill> : "Deleted user"}
+                                {channel.creator ? <MentionPill label={`@${channel.creator.handle}`}>@{channel.creator.handle}</MentionPill> : <span>Deleted user</span>}
                               </span>
                               <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
                               <time dateTime={channel.createdAt} title={channel.createdAt} className="shrink-0 whitespace-nowrap tabular-nums">

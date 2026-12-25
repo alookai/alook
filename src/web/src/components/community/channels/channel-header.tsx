@@ -532,7 +532,7 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? unmuteTarget : MUTED_LEVEL)}>
           {isMuted ? <Bell className="size-4" /> : <BellOff className="size-4" />}
-          {isMuted ? "Unmute channel" : "Mute channel"}
+          <span>{isMuted ? "Unmute channel" : "Mute channel"}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup

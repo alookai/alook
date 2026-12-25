@@ -200,7 +200,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           <Input value={codeDraft} maxLength={4096} disabled={codeSubmitBusy} placeholder={prompt.placeholder} aria-label={prompt.placeholder} className="h-11 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
           <Button type="submit" variant={flow.verificationUrl ? "secondary" : "default"} size="sm" disabled={codeSubmitBusy || !codeDraft.trim()} className="min-h-11 shrink-0 gap-1.5 px-3.5 sm:min-h-8">
             {submittingCode ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-            {submittingCode ? "Verifying…" : "Submit"}
+            <span>{submittingCode ? "Verifying…" : "Submit"}</span>
           </Button>
         </form>
       ) : null}

@@ -383,7 +383,7 @@ export function MessageShareDialog({ m, open, onClose }: {
               disabled={busy !== null || session.status !== "ready"}
             >
               {busy === "download" ? <Loader2 className="animate-spin" /> : <Download />}
-              {mobileNative ? "Save image" : "Download"}
+              <span>{mobileNative ? "Save image" : "Download"}</span>
             </Button>
             <Button
               size="sm"
@@ -392,7 +392,7 @@ export function MessageShareDialog({ m, open, onClose }: {
               disabled={busy !== null || session.status !== "ready"}
             >
               {busy === "copy" ? <Loader2 className="animate-spin" /> : copied ? <Check /> : <Copy />}
-              {copied ? "Copied" : "Copy image"}
+              <span>{copied ? "Copied" : "Copy image"}</span>
             </Button>
           </div>
         </div>

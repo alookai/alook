@@ -396,8 +396,8 @@ export function ServerSettingsPersonalAppearance({
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {globalPersonalOnly
-                ? "Your global Server themes setting is Personal only. Switch it in User Settings → Appearance to view server themes."
-                : <>Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.</>}
+                ? <span>Your global Server themes setting is Personal only. Switch it in User Settings → Appearance to view server themes.</span>
+                : <span>Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.</span>}
             </p>
           </div>
           <Switch

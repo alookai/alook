@@ -482,7 +482,7 @@ export function FriendsPage({
             <TabsTrigger value="all" className="h-full px-3.5">All</TabsTrigger>
             <TabsTrigger value="new" className="h-full px-3.5">
               <span className="inline-flex items-center gap-1.5">
-                New
+                <span>New</span>
                 {incomingCount && (
                   <TabsCount data-testid={tid.friendsNewBadge}>
                     {incomingCount}

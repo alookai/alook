@@ -1255,7 +1255,7 @@ export const InboxPopover = memo(function InboxPopover({
         >
           <TabsTrigger value="unreads">
             <span className="inline-flex items-center gap-1.5">
-              Unreads
+              <span>Unreads</span>
               {unreadDeckCount > 0 ? (
                 <TabsCount aria-label={unreadTabBadgeLabel}>
                   {unreadTabBadgeText}

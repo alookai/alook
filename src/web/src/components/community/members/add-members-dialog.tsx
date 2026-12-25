@@ -82,7 +82,7 @@ export const AddMemberRow = memo(function AddMemberRow({
         )}
       </div>
       <Button size="sm" disabled={adding || disabled || restricted} onClick={() => onAdd(candidate.userId)}>
-        {adding ? <Loader2 className="size-4 animate-spin" /> : "Add"}
+        {adding ? <Loader2 className="size-4 animate-spin" /> : <span>Add</span>}
       </Button>
     </div>
   )

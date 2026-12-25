@@ -120,7 +120,7 @@ export function AiAgentCostCalculatorWorkbench() {
               </div>
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="font-heading text-4xl font-semibold tracking-tight tabular-nums" data-testid="cost-annual-savings">{formatUsd(heroSavings)}{unit}</span>
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">({formatUsd(subSavings)}{altUnit}{calc.savingsPercent > 0 ? ` · save ${calc.savingsPercent}%` : ""})</span>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">{`(${formatUsd(subSavings)}${altUnit}${calc.savingsPercent > 0 ? ` · save ${calc.savingsPercent}%` : ""})`}</span>
               </div>
               <div className="flex flex-col gap-2">
                 {[{ label: "Cloud benchmark", val: calc.cloudTotalMonthly * mult, pct: Math.round((calc.cloudTotalMonthly / maxBar) * 100), cls: "bg-muted-foreground/45" }, { label: "Your CLIs + Alook", val: calc.alookTotalMonthly * mult, pct: Math.round((calc.alookTotalMonthly / maxBar) * 100), cls: "bg-primary" }].map((bar) => (

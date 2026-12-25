@@ -510,7 +510,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                   <Shield className="size-3" /> {data.contextLabel}
                 </Badge>
               )}
-              {mutual > 0 && <span className="tabular-nums">{mutual} mutual server{mutual > 1 ? "s" : ""}</span>}
+              {mutual > 0 && <span className="tabular-nums">{`${mutual} ${mutual === 1 ? "mutual server" : "mutual servers"}`}</span>}
             </div>
           )}
           {canSendMessage && (

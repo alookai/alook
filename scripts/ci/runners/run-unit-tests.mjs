@@ -30,6 +30,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
   "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
   "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
+  "scripts/ci/contracts/dom-translation-safety-contract.test.ts",
   "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
   "scripts/ci/contracts/file-line-limit-contract.test.ts",
   "scripts/ci/contracts/filename-convention-contract.test.ts",

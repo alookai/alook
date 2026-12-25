@@ -220,7 +220,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
           {onTogglePinThread && (
             <ContextMenuItem onClick={handleTogglePin}>
               {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-              {isPinned ? "Unpin from top" : "Pin to top"}
+              <span>{isPinned ? "Unpin from top" : "Pin to top"}</span>
             </ContextMenuItem>
           )}
           {(canOpenInTab || onTogglePinThread) && onLeaveThread && <ContextMenuSeparator />}

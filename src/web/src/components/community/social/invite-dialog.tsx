@@ -133,7 +133,7 @@ export const InviteFriendRow = memo(function InviteFriendRow({
             <span className="font-mono">#{friend.discriminator} · </span>
           ) : null}
           {hasStatus(friend.statusEmoji, friend.statusText) ? (
-            `${friend.statusEmoji} ${friend.statusText}`
+            <span>{`${friend.statusEmoji} ${friend.statusText}`}</span>
           ) : (
             <span className="capitalize">{friend.status}</span>
           )}
@@ -535,7 +535,7 @@ export function InviteDialog({
                           <span>Generating…</span>
                         </>
                       ) : (
-                        "Generate"
+                        <span>Generate</span>
                       )}
                     </Button>
                   </div>
