@@ -326,14 +326,16 @@ async fn run_process(
 #[cfg(desktop)]
 fn parse_shell_path(stdout: &str) -> Option<String> {
     let value = stdout.trim();
-    if value.is_empty() || value.lines().count() != 1 {
+    if value.is_empty() || value.contains(['\r', '\n', '\0']) {
         return None;
     }
-    let paths: Vec<PathBuf> = std::env::split_paths(value).collect();
-    if paths.is_empty() || paths.iter().any(|path| !path.is_absolute()) {
+    let paths: Vec<PathBuf> = std::env::split_paths(value)
+        .filter(|path| path.is_absolute())
+        .collect();
+    if paths.is_empty() {
         return None;
     }
-    Some(value.to_string())
+    std::env::join_paths(&paths).ok()?.into_string().ok()
 }
 
 #[cfg(desktop)]
@@ -343,21 +345,21 @@ const ENV_MARKER: &str = "__ALOOK_ENV_V1__";
 fn parse_shell_environment(
     stdout: &str,
     is_windows: bool,
-) -> Result<Vec<(String, String)>, String> {
-    let invalid =
-        || "Couldn't read your shell environment. Check your setup and try again.".to_string();
+) -> Result<Vec<(String, String)>, &'static str> {
     if stdout.len() > 1024 * 1024 {
-        return Err(invalid());
+        return Err("shell_env_parse_too_large");
     }
     let marker = if is_windows {
         ENV_MARKER.to_string()
     } else {
         format!("{ENV_MARKER}\0")
     };
-    let (_, data) = stdout.rsplit_once(&marker).ok_or_else(invalid)?;
-    let entries: Vec<(String, String)> = if is_windows {
+    let (_, data) = stdout
+        .rsplit_once(&marker)
+        .ok_or("shell_env_parse_marker_missing")?;
+    let mut entries: Vec<(String, String)> = if is_windows {
         let values: std::collections::BTreeMap<String, String> =
-            serde_json::from_str(data).map_err(|_| invalid())?;
+            serde_json::from_str(data).map_err(|_| "shell_env_parse_entry_invalid")?;
         values
             .into_iter()
             .map(|(key, value)| (key.to_uppercase(), value))
@@ -368,7 +370,7 @@ fn parse_shell_environment(
             .map(|item| {
                 item.split_once('=')
                     .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .ok_or_else(invalid)
+                    .ok_or("shell_env_parse_entry_invalid")
             })
             .collect::<Result<Vec<_>, _>>()?
     };
@@ -376,20 +378,22 @@ fn parse_shell_environment(
         .iter()
         .any(|(key, value)| key.is_empty() || key.contains(['=', '\0']) || value.contains('\0'))
     {
-        return Err(invalid());
+        return Err("shell_env_parse_entry_invalid");
     }
-    let path = entries
-        .iter()
-        .find(|(key, _)| key == "PATH")
-        .map(|(_, value)| value.as_str());
     let home_key = if is_windows { "USERPROFILE" } else { "HOME" };
     if !entries
         .iter()
         .any(|(key, value)| key == home_key && !value.is_empty())
-        || path.and_then(parse_shell_path).is_none()
     {
-        return Err(invalid());
+        return Err("shell_env_parse_home_missing");
     }
+    let Some(path_entry) = entries.iter_mut().find(|(key, _)| key == "PATH") else {
+        return Err("shell_env_parse_path_invalid");
+    };
+    let Some(sanitized_path) = parse_shell_path(&path_entry.1) else {
+        return Err("shell_env_parse_path_invalid");
+    };
+    path_entry.1 = sanitized_path;
     Ok(entries)
 }
 
@@ -553,7 +557,7 @@ fn shell_environment_command_for_mode(
             }
             command.args([
                 if interactive { "-ic" } else { "-lc" },
-                "printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0",
+                "command -p printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0",
             ]);
         }
     }
@@ -708,7 +712,7 @@ async fn run_shell_probe_command(
     if !output.success {
         return Err("shell_env_exit_nonzero");
     }
-    parse_shell_environment(&output.stdout, is_windows).map_err(|_| "shell_env_parse_failed")
+    parse_shell_environment(&output.stdout, is_windows)
 }
 
 #[cfg(desktop)]
@@ -2003,24 +2007,145 @@ mod tests {
     fn login_shell_path_accepts_only_one_line_of_absolute_entries() {
         let root = std::env::current_dir().unwrap();
         let first = root.join("runtime-path-one");
-        let second = root.join("runtime-path-two");
-        let valid = std::env::join_paths([first, second])
+        let second = root.join("My App").join("bin");
+        let expected = std::env::join_paths([&first, &second])
             .unwrap()
-            .to_string_lossy()
-            .to_string();
-        assert_eq!(parse_shell_path(&valid).as_deref(), Some(valid.as_str()));
+            .into_string()
+            .unwrap();
+        assert_eq!(parse_shell_path(&expected).as_deref(), Some(expected.as_str()));
+
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        let noisy = format!(
+            "{sep}{}{sep}{sep}.{sep}./rel{sep}~/bin{sep}relative/dir{sep}{}{sep}",
+            first.to_string_lossy(),
+            second.to_string_lossy()
+        );
+        assert_eq!(parse_shell_path(&noisy).as_deref(), Some(expected.as_str()));
+
         assert!(parse_shell_path("").is_none());
+        assert!(parse_shell_path("   ").is_none());
         assert!(parse_shell_path("banner\n/usr/bin").is_none());
+        assert!(parse_shell_path("/usr/bin\r/bin").is_none());
+        assert!(parse_shell_path("/usr/bin\0/bin").is_none());
         assert!(parse_shell_path("relative/bin").is_none());
+        assert!(parse_shell_path(&format!(".{sep}./rel{sep}~/bin{sep}relative/bin")).is_none());
+        assert!(parse_shell_path(&format!("{sep}{sep}{sep}")).is_none());
     }
 
     #[cfg(unix)]
     #[test]
     fn shell_environment_retains_non_path_multiline_exports_without_inherited_noise() {
-        let parsed = parse_shell_environment("banner\n__ALOOK_ENV_V1__\0PATH=/usr/bin:/bin\0HOME=/tmp/test\0SYNTHETIC=line1\n€€=$literal\0", false).unwrap();
+        let parsed = parse_shell_environment(
+            "banner\n__ALOOK_ENV_V1__\0PATH=:/usr/bin::.:./rel:~/bin:/Applications/My App/bin:\0HOME=/tmp/test\0SYNTHETIC=line1\n€€=$literal\0",
+            false,
+        )
+        .unwrap();
         assert!(parsed.contains(&("SYNTHETIC".to_string(), "line1\n€€=$literal".to_string())));
-        assert!(parse_shell_environment("PATH=/usr/bin", false).is_err());
-        assert!(parse_shell_environment("__ALOOK_ENV_V1__\0PATH=/bin\0BAD\0", false).is_err());
+        assert_eq!(
+            parsed.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()),
+            Some("/usr/bin:/Applications/My App/bin")
+        );
+        assert_eq!(
+            parse_shell_environment("PATH=/usr/bin", false),
+            Err("shell_env_parse_marker_missing")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0PATH=/bin\0BAD\0", false),
+            Err("shell_env_parse_entry_invalid")
+        );
+    }
+
+    #[test]
+    fn parse_shell_environment_classifies_all_failure_reasons_and_sanitizes_path() {
+        let oversized = format!("__ALOOK_ENV_V1__\0{}", "a".repeat(1024 * 1024 + 1));
+        assert_eq!(
+            parse_shell_environment(&oversized, false),
+            Err("shell_env_parse_too_large")
+        );
+
+        assert_eq!(
+            parse_shell_environment("no-marker-here", false),
+            Err("shell_env_parse_marker_missing")
+        );
+        assert_eq!(
+            parse_shell_environment("no-marker-here", true),
+            Err("shell_env_parse_marker_missing")
+        );
+
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0HOME=/tmp\0PATH=/usr/bin\0NO_EQUALS\0", false),
+            Err("shell_env_parse_entry_invalid")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0=empty_key\0HOME=/tmp\0PATH=/usr/bin\0", false),
+            Err("shell_env_parse_entry_invalid")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__{not-json", true),
+            Err("shell_env_parse_entry_invalid")
+        );
+        assert_eq!(
+            parse_shell_environment(
+                "__ALOOK_ENV_V1__{\"USERPROFILE\":\"C:\\\\Users\\\\alice\",\"PATH\":\"/usr/bin\\u0000\"}",
+                true
+            ),
+            Err("shell_env_parse_entry_invalid")
+        );
+
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0PATH=/usr/bin\0", false),
+            Err("shell_env_parse_home_missing")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0HOME=\0PATH=/usr/bin\0", false),
+            Err("shell_env_parse_home_missing")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__{\"PATH\":\"/usr/bin\"}", true),
+            Err("shell_env_parse_home_missing")
+        );
+        assert_eq!(
+            parse_shell_environment(
+                "__ALOOK_ENV_V1__{\"USERPROFILE\":\"\",\"PATH\":\"/usr/bin\"}",
+                true
+            ),
+            Err("shell_env_parse_home_missing")
+        );
+
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0HOME=/tmp\0", false),
+            Err("shell_env_parse_path_invalid")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0HOME=/tmp\0PATH=.:./rel:~/bin\0", false),
+            Err("shell_env_parse_path_invalid")
+        );
+        assert_eq!(
+            parse_shell_environment("__ALOOK_ENV_V1__\0HOME=/tmp\0PATH=/usr/bin\n/bin\0", false),
+            Err("shell_env_parse_path_invalid")
+        );
+        assert_eq!(
+            parse_shell_environment(
+                "__ALOOK_ENV_V1__{\"USERPROFILE\":\"C:\\\\Users\\\\alice\"}",
+                true
+            ),
+            Err("shell_env_parse_path_invalid")
+        );
+
+        let root = std::env::current_dir().unwrap();
+        let abs_dir = root.join("Space Dir");
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        let payload = serde_json::json!({
+            "UserProfile": root.to_string_lossy(),
+            "Path": format!("{sep}.{sep}{}{sep}relative/bin{sep}", abs_dir.to_string_lossy()),
+        });
+        let win_stdout = format!("__ALOOK_ENV_V1__{payload}");
+        let parsed_win = parse_shell_environment(&win_stdout, true).unwrap();
+        let expected_path = std::env::join_paths([&abs_dir]).unwrap().into_string().unwrap();
+        assert_eq!(
+            parsed_win.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()),
+            Some(expected_path.as_str())
+        );
     }
 
     #[test]
@@ -2405,13 +2530,99 @@ mod tests {
         assert_eq!(fish_ni_args[..2], ["-l", "-c"]);
         assert!(fish_ni_args[2].starts_with("/usr/bin/printf '__ALOOK_ENV_V1__\\000'"));
 
+        let zsh_i = shell_environment_command_for_mode(
+            vec![("SHELL".into(), "/bin/zsh".into())],
+            false,
+            true,
+        );
+        let zsh_i_args: Vec<_> = zsh_i.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            zsh_i_args,
+            ["-ic", "command -p printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0"]
+        );
+
         let zsh_ni = shell_environment_command_for_mode(
             vec![("SHELL".into(), "/bin/zsh".into())],
             false,
             false,
         );
         let zsh_ni_args: Vec<_> = zsh_ni.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(zsh_ni_args[0], "-lc");
+        assert_eq!(
+            zsh_ni_args,
+            ["-lc", "command -p printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_shell_probe_resists_printf_hijack_and_broken_path() {
+        for name in ["zsh", "bash"] {
+            let shell = PathBuf::from(format!("/bin/{name}"));
+            if !shell.exists() {
+                continue;
+            }
+            let root = std::env::temp_dir().join(format!(
+                "alook-printf-hijack-{}-{name}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+
+            let rc_body = "printf() { echo hijacked; }\nexport PATH=\"/nonexistent:/usr/bin:.:~/bin:\"\n";
+            if name == "zsh" {
+                std::fs::write(root.join(".zshrc"), rc_body).unwrap();
+            } else {
+                std::fs::write(root.join(".bash_profile"), ". \"$HOME/.bashrc\"\n").unwrap();
+                std::fs::write(root.join(".bashrc"), rc_body).unwrap();
+            }
+
+            let command = shell_environment_command_for(
+                vec![
+                    ("SHELL".into(), shell.to_string_lossy().into_owned()),
+                    ("HOME".into(), root.to_string_lossy().into_owned()),
+                    ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
+                ],
+                false,
+            );
+            let output =
+                run_process_with_timeout(command, Duration::from_secs(2), "timeout".into())
+                    .unwrap();
+            assert!(output.success, "{name}: stderr={}", output.stderr);
+            let env = parse_shell_environment(&output.stdout, false).unwrap();
+            assert_eq!(
+                env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()),
+                Some("/nonexistent:/usr/bin"),
+                "{name}"
+            );
+
+            // Also verify broken PATH containing no standard directories still emits marker cleanly.
+            let broken_rc = "printf() { echo hijacked; }\nexport PATH=\"/nonexistent\"\n";
+            if name == "zsh" {
+                std::fs::write(root.join(".zshrc"), broken_rc).unwrap();
+            } else {
+                std::fs::write(root.join(".bashrc"), broken_rc).unwrap();
+            }
+            let broken_cmd = shell_environment_command_for(
+                vec![
+                    ("SHELL".into(), shell.to_string_lossy().into_owned()),
+                    ("HOME".into(), root.to_string_lossy().into_owned()),
+                    ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
+                ],
+                false,
+            );
+            let broken_out =
+                run_process_with_timeout(broken_cmd, Duration::from_secs(2), "timeout".into())
+                    .unwrap();
+            assert!(broken_out.success, "{name} broken PATH: stderr={}", broken_out.stderr);
+            let broken_env = parse_shell_environment(&broken_out.stdout, false).unwrap();
+            assert_eq!(
+                broken_env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()),
+                Some("/nonexistent"),
+                "{name} broken PATH"
+            );
+
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[cfg(unix)]
