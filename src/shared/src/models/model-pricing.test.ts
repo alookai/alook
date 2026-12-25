@@ -87,6 +87,15 @@ describe("model pricing", () => {
       cacheReadPerM: 0.2,
       cacheWritePerM: 4,
     });
+    expect(resolveModelPricing("gemini-3.5-flash", "opencode")).toEqual({
+      inputPerM: 1.5,
+      outputPerM: 9,
+      cacheReadPerM: 0.15,
+      cacheWritePerM: 1.5,
+    });
+    expect(resolveModelPricing("openrouter/google/gemini-3.5-flash", "opencode")).toBe(
+      MODEL_PRICING["gemini-3.5-flash"],
+    );
     expect(resolveModelPricing("gpt-6.3-astra", "codex-app")).toEqual({
       inputPerM: 8,
       outputPerM: 40,
@@ -119,6 +128,23 @@ describe("model pricing", () => {
       cacheReadPerM: 0.15,
       cacheWritePerM: 1.875,
     });
+    expect(resolveModelPricing("qwen3.7-max", "opencode")).toEqual({
+      inputPerM: 2.5,
+      outputPerM: 7.5,
+      cacheReadPerM: 0.25,
+      cacheWritePerM: 3.125,
+    });
+    for (const variant of [
+      "openrouter/qwen/qwen3.7-max",
+      "qwen3.7-max-preview",
+      "qwen3.7-max-2026-06-08",
+    ]) {
+      expect(resolveModelPricing(variant, "opencode"), variant).toBe(MODEL_PRICING["qwen3.7-max"]);
+    }
+    expect(resolveModelPricing("openrouter/qwen/qwen3.8-max-0902", "opencode")).toBe(MODEL_PRICING["qwen3.8-max"]);
+    expect(resolveModelPricing("openrouter/z-ai/glm-5.3-flashx-legal", "opencode")).toBe(
+      MODEL_PRICING["glm-5.3-flashx"],
+    );
     expect(resolveModelPricing("kimi-k3.2-flash", "opencode")).toEqual({
       inputPerM: 0.3,
       outputPerM: 1.2,
@@ -362,6 +388,9 @@ describe("model pricing", () => {
     expect(resolveModelPricing("claude-sonnet-4-6[1m][2m]", "claude")).toBeNull();
     expect(resolveModelPricing("gpt-5.4-experimental-unknown", "codex")).toBeNull();
     expect(resolveModelPricing("claude-opus-4-6-turbo", "claude")).toBeNull();
+    expect(resolveModelPricing("openrouter/z-ai/glm-5.3:tee", "opencode")).toBeNull();
+    expect(resolveModelPricing("amazon-bedrock/global.openai.gpt-6.2-astra-ultrafast", "opencode")).toBeNull();
+    expect(resolveModelPricing("amazon-bedrock/global.moonshotai.kimi-k3.1", "opencode")).toBeNull();
     expect(resolveModelPricing("constructor")).toBeNull();
     expect(resolveModelPricing("__proto__")).toBeNull();
   });

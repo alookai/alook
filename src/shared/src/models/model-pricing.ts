@@ -106,7 +106,7 @@ export const MODEL_PRICING = {
   "gemini-3.8-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
   "gemini-3.7-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
   "gemini-3.6-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
-  "gemini-3.5-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
+  "gemini-3.5-flash": { inputPerM: 1.5, outputPerM: 9, cacheReadPerM: 0.15, cacheWritePerM: 1.5 },
   "gemini-3.5-flash-lite": { inputPerM: 0.3, outputPerM: 2.5, cacheReadPerM: 0.03, cacheWritePerM: 0.3 },
   "gemini-3.1-pro": { inputPerM: 2, outputPerM: 12, cacheReadPerM: 0.2, cacheWritePerM: 2 },
   "gemini-3.1-flash-lite": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.25 },
@@ -132,6 +132,7 @@ export const MODEL_PRICING = {
   "qwen4-max": { inputPerM: 1.5, outputPerM: 4.5, cacheReadPerM: 0.15, cacheWritePerM: 1.875 },
   "qwen3.8-max": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.17, cacheWritePerM: 2.5 },
   "qwen3.8-flash": { inputPerM: 0.15, outputPerM: 0.47, cacheReadPerM: 0.015, cacheWritePerM: 0.1875 },
+  "qwen3.7-max": { inputPerM: 2.5, outputPerM: 7.5, cacheReadPerM: 0.25, cacheWritePerM: 3.125 },
   "qwen3.7-plus": { inputPerM: 0.4, outputPerM: 1.6, cacheReadPerM: 0.04, cacheWritePerM: 0.5 },
   "qwen3.6-flash": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.3125 },
   "kimi-k3.2-flash": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.006, cacheWritePerM: 0.3 },
@@ -216,6 +217,11 @@ export const MODEL_ALIASES: Readonly<Record<string, CanonicalModelId>> = {
   "k3.1-pro-highspeed": "kimi-k3.1-pro-highspeed",
   "k3.2-flash": "kimi-k3.2-flash",
   "kimi-k2-6": "kimi-k2.6",
+
+  // Alibaba Qwen & Z.AI GLM snapshot / edition aliases
+  "qwen3.8-max-0902": "qwen3.8-max",
+  "qwen3.7-max-preview": "qwen3.7-max",
+  "glm-5.3-flashx-legal": "glm-5.3-flashx",
 
   // Provider-qualified Cursor / Grok Build aliases
   "cursor/grok-4.7-build-fast": "cursor/grok-4.7-fast",
