@@ -3,6 +3,13 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
+import {
+  EMPTY_LEXICAL_STATE,
+  GENERATED_OR_NON_SOURCE_PATTERN,
+  findHorizontalCompressionIssue as detectHorizontalCompressionIssue,
+  isHorizontalCompressionCheckedFile,
+  scanLineLexical,
+} from "./pr-hygiene-compression.mjs"
 
 export const STEP_0_REUSE_NET_PROD_LOC_THRESHOLD = 500
 export const STEP_0_REUSE_NEW_PROD_FILE_LINES_THRESHOLD = 200
@@ -63,11 +70,6 @@ const JS_DISABLED_TEST_MODIFIER_PATTERN = /\.(?:skip|todo|only|fixme|skipIf)\b/
 const RUST_TEST_CASE_PATTERN = /^\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\s*\([^)]*\))?\]/
 const PROD_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
 const PROD_CODE_FILE_PATTERN = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|rs|swift|kt)$/
-const NON_SOURCE_FILE_PATTERN = /\.(?:d\.[cm]?ts|min\.[cm]?js)$/
-const GENERATED_PREFIX_PATTERN =
-  /^(?:src\/desktop\/src-tauri\/(?:gen|target)\/|src\/web\/public\/(?:community-shell\/|sw\.js$)|src\/benchmark\/)/
-const GENERATED_DIR_PATTERN =
-  /(?:^|\/)(?:node_modules|dist|bundled|\.cache|\.next|\.turbo|\.wrangler|\.render-deps|storybook-static|coverage|out)(?:\/|$)/
 const NON_PROD_TEST_FILE_PATTERN = /\.(?:test|spec|harness|stories)\.[cm]?[jt]sx?$/
 const NON_PROD_TEST_DIR_PATTERN =
   /(?:^|\/)(?:__tests__|test-fixtures|test-utils|fixtures)(?:\/|$)|^(?:tests\/|src\/(?:[^/]+|daemon\/agent-driver|web\/blog|web\/auth)\/(?:src\/)?tests?\/)/
@@ -90,116 +92,12 @@ const LOCKFILE_PATTERN = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lo
 
 const BINARY_EXTENSION_PATTERN =
   /\.(?:png|jpe?g|gif|webp|ico|icns|pdf|woff2?|ttf|otf|mp4|mov|webm|zip|gz|tgz|wasm|exe|dmg)$/i
-const JS_TS_CODE_EXTENSION_PATTERN = /\.(?:[cm]?[jt]s|[jt]sx)$/
-const SINGLE_LINE_LOOP_PREFIX_PATTERN = /^\s*(?:for(?:\s+await)?|while)\s*\(/
-const SINGLE_LINE_TRY_PREFIX_PATTERN = /^\s*try\s*\{/
-const SINGLE_LINE_CATCH_PREFIX_PATTERN = /^\s*catch(?:\s*\([^)]*\))?\s*\{/
-const SINGLE_LINE_PACKED_TYPE_PATTERN =
-  /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^}]*;[^}]*;[^}]*;[^}]*\}\s*$/
 
-function skipStringOrBlockComment(text, index) {
-  const ch = text[index]
-  if (ch === "/" && text[index + 1] === "*") {
-    const end = text.indexOf("*/", index + 2)
-    return end === -1 ? text.length : end + 2
-  }
-  if (ch === "'" || ch === '"' || ch === "`") {
-    for (let i = index + 1; i < text.length; i += 1) {
-      if (text[i] === "\\") i += 1
-      else if (text[i] === ch) return i + 1
-    }
-    return text.length
-  }
-  return -1
-}
-
-function findMatchingDelimiter(text, openIndex, openChar, closeChar) {
-  let depth = 0
-  for (let i = openIndex; i < text.length; i += 1) {
-    const next = skipStringOrBlockComment(text, i)
-    if (next !== -1) {
-      i = next - 1
-      continue
-    }
-    if (text[i] === openChar) depth += 1
-    else if (text[i] === closeChar) {
-      depth -= 1
-      if (depth === 0) return i
-    }
-  }
-  return -1
-}
-
-function countTopLevelStatements(body) {
-  let count = 0
-  let hasToken = false
-  let braceDepth = 0
-  let parenDepth = 0
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i]
-    const next = skipStringOrBlockComment(body, i)
-    if (next !== -1) {
-      if (ch !== "/") hasToken = true
-      i = next - 1
-      continue
-    }
-    if (ch === "{") braceDepth += 1
-    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1)
-    else if (ch === "(") parenDepth += 1
-    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1)
-    if (ch === ";" && braceDepth === 0 && parenDepth === 0) {
-      if (hasToken) {
-        count += 1
-        hasToken = false
-      }
-    } else if (!/\s/.test(ch)) {
-      hasToken = true
-    }
-  }
-  return count + (hasToken ? 1 : 0)
-}
-
-export function findHorizontalCompressionIssue(filePath, lineContent) {
-  if (!isNonGeneratedProductionCodeFile(filePath) || !JS_TS_CODE_EXTENSION_PATTERN.test(filePath)) {
-    return null
-  }
-  const loopMatch = SINGLE_LINE_LOOP_PREFIX_PATTERN.exec(lineContent)
-  if (loopMatch) {
-    const closeParen = findMatchingDelimiter(lineContent, loopMatch[0].length - 1, "(", ")")
-    const rest = closeParen === -1 ? "" : lineContent.slice(closeParen + 1)
-    if (closeParen !== -1 && /^\s*\{/.test(rest)) {
-      const openBrace = closeParen + 1 + rest.indexOf("{")
-      const closeBrace = findMatchingDelimiter(lineContent, openBrace, "{", "}")
-      if (
-        closeBrace !== -1
-        && lineContent.slice(closeBrace + 1).trim() === ""
-        && countTopLevelStatements(lineContent.slice(openBrace + 1, closeBrace)) >= 2
-      ) {
-        return "packs multiple semicolon-separated statements into a single-line loop block"
-      }
-    }
-  }
-  const tryMatch = lineContent.length > 90 ? SINGLE_LINE_TRY_PREFIX_PATTERN.exec(lineContent) : null
-  if (tryMatch) {
-    const tryClose = findMatchingDelimiter(lineContent, tryMatch[0].length - 1, "{", "}")
-    const catchMatch = tryClose === -1 ? null : SINGLE_LINE_CATCH_PREFIX_PATTERN.exec(lineContent.slice(tryClose + 1))
-    if (catchMatch) {
-      const catchOpen = tryClose + 1 + catchMatch[0].length - 1
-      const catchClose = findMatchingDelimiter(lineContent, catchOpen, "{", "}")
-      if (
-        catchClose !== -1
-        && lineContent.slice(catchClose + 1).trim() === ""
-        && countTopLevelStatements(lineContent.slice(tryMatch[0].length, tryClose)) > 0
-        && countTopLevelStatements(lineContent.slice(catchOpen + 1, catchClose)) > 0
-      ) {
-        return "packs a non-empty try/catch block onto a single >90ch line"
-      }
-    }
-  }
-  if (lineContent.length > 140 && SINGLE_LINE_PACKED_TYPE_PATTERN.test(lineContent)) {
-    return "packs a >=4-field type/interface declaration onto a single >140ch line"
-  }
-  return null
+export function findHorizontalCompressionIssue(filePath, lineContent, options = {}) {
+  return detectHorizontalCompressionIssue(filePath, lineContent, {
+    isSkipped: isSkippedDiffFile,
+    ...options,
+  })
 }
 
 function normalizeNewlines(text) {
@@ -219,9 +117,7 @@ export function isSkippedDiffFile(filePath) {
 export function isNonGeneratedProductionCodeFile(filePath) {
   if (typeof filePath !== "string" || filePath.length === 0 || isSkippedDiffFile(filePath)) return false
   return PROD_CODE_FILE_PATTERN.test(filePath)
-    && !NON_SOURCE_FILE_PATTERN.test(filePath)
-    && !GENERATED_PREFIX_PATTERN.test(filePath)
-    && !GENERATED_DIR_PATTERN.test(filePath)
+    && !GENERATED_OR_NON_SOURCE_PATTERN.test(filePath)
     && !NON_PROD_TEST_FILE_PATTERN.test(filePath)
     && !NON_PROD_TEST_DIR_PATTERN.test(filePath)
     && !RUST_STANDALONE_TEST_FILE_PATTERN.test(filePath)
@@ -528,6 +424,8 @@ export function analyzeDiff(diffText, options = {}) {
   let prevLineNumber = 0
   let prevLineText = ""
   let inDiffExemptionBlock = false
+  let lexicalState = EMPTY_LEXICAL_STATE
+  let lexicalLine = 0
 
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
@@ -540,6 +438,8 @@ export function analyzeDiff(diffText, options = {}) {
       prevLineNumber = 0
       prevLineText = ""
       inDiffExemptionBlock = false
+      lexicalState = EMPTY_LEXICAL_STATE
+      lexicalLine = 0
       continue
     }
 
@@ -556,6 +456,8 @@ export function analyzeDiff(diffText, options = {}) {
         currentFile = parseDiffPath(line.slice(4), "b/")
         isNewFile = oldFile === null && currentFile !== null
         inDiffExemptionBlock = false
+        lexicalState = EMPTY_LEXICAL_STATE
+        lexicalLine = 0
         if (currentFile === null && oldFile) {
           deletedFiles.add(oldFile)
           if (JS_TEST_FILE_PATTERN.test(oldFile) || RUST_STANDALONE_TEST_FILE_PATTERN.test(oldFile)) {
@@ -575,6 +477,13 @@ export function analyzeDiff(diffText, options = {}) {
       prevLineNumber = 0
       prevLineText = ""
       inDiffExemptionBlock = false
+      if (currentFile && typeof readFileLine === "function"
+        && isHorizontalCompressionCheckedFile(currentFile, isSkippedDiffFile)) {
+        while (lexicalLine < currentLine - 1) {
+          lexicalLine += 1
+          lexicalState = scanLineLexical(readFileLine(currentFile, lexicalLine), lexicalState).nextState
+        }
+      }
       continue
     }
 
@@ -620,7 +529,7 @@ export function analyzeDiff(diffText, options = {}) {
         })
       }
 
-      const compressionIssue = findHorizontalCompressionIssue(currentFile, content)
+      const compressionIssue = findHorizontalCompressionIssue(currentFile, content, { lexicalState })
       if (compressionIssue) {
         violations.push({
           rule: "diff-horizontal-compression",
@@ -680,6 +589,10 @@ export function analyzeDiff(diffText, options = {}) {
     }
 
     if ((isAdd || isContext) && currentFile) {
+      if (isHorizontalCompressionCheckedFile(currentFile, isSkippedDiffFile)) {
+        lexicalState = scanLineLexical(content, lexicalState).nextState
+        lexicalLine = currentLine
+      }
       if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
         if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) {
           inDiffExemptionBlock = true
