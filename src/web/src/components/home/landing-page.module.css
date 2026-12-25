@@ -1162,7 +1162,7 @@ main.page > .footer {
   }
 
   .closingGathering {
-    min-height: 220px;
+    min-height: 232px;
     margin-top: 24px;
   }
 
@@ -1177,8 +1177,8 @@ main.page > .footer {
   }
 
   .closingCompanionLeft {
-    bottom: 4px;
-    left: 20px;
+    bottom: 0;
+    left: 16px;
   }
 
   .closingCompanionTop {
@@ -1187,8 +1187,8 @@ main.page > .footer {
   }
 
   .closingCompanionRight {
-    right: 20px;
-    bottom: 4px;
+    right: 16px;
+    bottom: 0;
   }
 
   .phone {
@@ -1437,7 +1437,6 @@ main.page > .footer {
 
 @media (max-width: 639px) {
   .closingCta { min-height: 540px; padding-bottom: 120px; }
-  .closingCompanionLeft { bottom: 32px; left: 8px; }
   .collageMac { left: -8%; bottom: -10%; width: 92px; }
   .collageCd { right: -4%; bottom: -10%; width: 88px; }
   .collageCassette { right: -4%; top: -6%; width: 92px; }

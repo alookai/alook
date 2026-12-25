@@ -54,6 +54,27 @@ describe("SkillMdGeneratorPage", () => {
     expectToolJsonLd(container, { breadcrumbLength: 3 })
   })
 
+  it("shows a soft /download hook after copying output and hides it on dismiss or ?embed=1", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => {} },
+      configurable: true,
+    })
+    const { unmount } = render(<SkillMdGeneratorPage />)
+    expect(screen.queryByTestId("tool-copy-download-hook")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /^Copy$/ }))
+    const hook = await waitFor(() => screen.getByTestId("tool-copy-download-hook"))
+    expect(hook.querySelector('a[href="/download"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByTestId("tool-copy-download-hook")).toBeNull()
+    unmount()
+
+    window.history.replaceState({}, "", "/tools/skill-md-generator?embed=1")
+    render(<SkillMdGeneratorPage />)
+    fireEvent.click(screen.getByRole("button", { name: /^Copy$/ }))
+    await waitFor(() => expect(screen.getByRole("button", { name: /Copied/ })).toBeInTheDocument())
+    expect(screen.queryByTestId("tool-copy-download-hook")).toBeNull()
+  })
+
   it("hides site chrome and guide in ?embed=1 mode", () => {
     window.history.replaceState({}, "", "/tools/skill-md-generator?embed=1")
     const { container } = render(<SkillMdGeneratorPage />)

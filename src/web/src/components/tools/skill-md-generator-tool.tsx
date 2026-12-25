@@ -94,6 +94,7 @@ export function SkillMdWorkbench() {
             pathLabel={activeArtifact.repoPath} pathTestId="skill-output-path" metaText={pluralize(activeArtifact.content.split("\n").length, "line")}
             extraBadge={<Badge variant="secondary" className="font-mono text-xs tabular-nums">Grade {liveLint.grade} · {liveLint.score}/100</Badge>}
             previewTestId="skill-output-preview" content={activeArtifact.content} filename={activeArtifact.filename} mimeType={activeArtifact.mime}
+            copySuccessHook={{ message: "Copied. Want teammates' local agents to share this skill?" }}
             bridge={<><span>Share skills across your teammates&apos; local agents in one workspace on Alook.</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Get started free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}
             embed={{ label: "Embed this free SKILL.md builder (<iframe>)", snippet: EMBED_SNIPPET, testId: "skill-generator-embed-snippet" }}
           />

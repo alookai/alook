@@ -52,6 +52,7 @@ export function OpenCodeConfigBuilderWorkbench() {
   }
 
   const shareButton = <ToolShareButton fallbackUrl={OPENCODE_CONFIG_URL} getHash={() => encodeOpenCodeConfigToHash(config)} testId="opencode-share-btn" />
+  const copySuccessHook = { message: "Copied. Want teammates to run local OpenCode with you?" }
   const bridge = (<><span>Running OpenCode locally and want teammates to work with it directly? Bring local OpenCode together with Claude Code and Codex in one shared Alook room — zero markup and unlimited human teammates free.</span><Link href="/agents/opencode" className={TOOL_BRIDGE_LINK_CLASS}>Use OpenCode in Alook<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>)
   const embed = { label: "Embed this free OpenCode config builder (<iframe>)", snippet: EMBED_SNIPPET, testId: "opencode-embed-snippet" }
   const enabledAgents = config.agents.filter((a) => a.enabled).length
@@ -144,7 +145,7 @@ export function OpenCodeConfigBuilderWorkbench() {
             </ToolAdvancedDisclosure>
           </div>
 
-          <ToolOutputPanel tabs={FORMAT_TABS} activeTab={config.format} onTabChange={(v) => updateConfig((p) => ({ ...p, format: v as OpenCodeFormat }))} tabsAriaLabel="OpenCode output format" pathLabel={outputPath} pathTestId="opencode-output-path" metaText={`${pluralize(generated.trim().split("\n").length, "line")} · ${config.format.toUpperCase()}`} previewTestId="opencode-output-preview" content={generated} filename={`opencode.${config.format}`} mimeType="application/json;charset=utf-8" extraAction={shareButton} bridge={bridge} embed={embed} />
+          <ToolOutputPanel tabs={FORMAT_TABS} activeTab={config.format} onTabChange={(v) => updateConfig((p) => ({ ...p, format: v as OpenCodeFormat }))} tabsAriaLabel="OpenCode output format" pathLabel={outputPath} pathTestId="opencode-output-path" metaText={`${pluralize(generated.trim().split("\n").length, "line")} · ${config.format.toUpperCase()}`} previewTestId="opencode-output-preview" content={generated} filename={`opencode.${config.format}`} mimeType="application/json;charset=utf-8" extraAction={shareButton} copySuccessHook={copySuccessHook} bridge={bridge} embed={embed} />
         </div>
       ) : mode === "lint" ? (
         <div className={TOOL_SPLIT_CLASS}>
@@ -199,7 +200,7 @@ export function OpenCodeConfigBuilderWorkbench() {
                   ))}
                 </ul>
               </div>
-              <ToolOutputPanel tabs={[]} activeTab="merged" onTabChange={() => {}} tabsAriaLabel="Merged OpenCode config" pathLabel="Effective opencode.json (Global + Project)" pathTestId="opencode-merge-path" metaText={pluralize(mergeResult.entries.length, "effective key")} previewTestId="opencode-merge-preview" content={mergeResult.mergedJson} filename="opencode.merged.json" mimeType="application/json;charset=utf-8" extraAction={shareButton} bridge={bridge} embed={embed} />
+              <ToolOutputPanel tabs={[]} activeTab="merged" onTabChange={() => {}} tabsAriaLabel="Merged OpenCode config" pathLabel="Effective opencode.json (Global + Project)" pathTestId="opencode-merge-path" metaText={pluralize(mergeResult.entries.length, "effective key")} previewTestId="opencode-merge-preview" content={mergeResult.mergedJson} filename="opencode.merged.json" mimeType="application/json;charset=utf-8" extraAction={shareButton} copySuccessHook={copySuccessHook} bridge={bridge} embed={embed} />
             </div>
           )}
         </div>

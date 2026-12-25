@@ -194,6 +194,8 @@ Pick a setup based on who takes part and how often work changes hands. The four 
 
 [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product. Our [Claude Code Agent Teams vs Subagents comparison](/blog/claude-code-agent-teams-vs-subagents) breaks down architecture and token limits, and our [Claude agent teams guide](/blog/claude-agent-teams) covers stalled teammates and reviewing their results when the work stays inside Claude Code.
 
+Once copying handoff notes between Claude Code and Codex turns into a daily routine, putting both local CLIs in one shared room saves you from relaying every diff yourself. You can [download Alook](/download) free (up to 3 local bots on 1 computer, unlimited human teammates) so coworkers can review or steer both agents in the same thread.
+
 ### Use the official Codex plugin for Claude Code
 
 To connect and call Codex from Claude Code, install the [official Codex plugin](https://github.com/openai/codex-plugin-cc) by running these commands in Claude Code:

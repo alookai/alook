@@ -1213,6 +1213,7 @@
       "source": "src/web/src/app/changelog/page.tsx",
       "application": "Web",
       "candidates": [
+        "ChangelogInlineText",
         "ChangelogPage"
       ],
       "kind": "composition",

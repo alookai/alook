@@ -6,7 +6,7 @@ import {
   expectToolJsonLd,
   resetToolDomTestState,
 } from "@/test/tool-dom-test-helpers"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { CODEX_FAQS } from "@/lib/tools/codex-config-guide"
 import CodexConfigGeneratorPage, { metadata } from "./page"
 
@@ -60,6 +60,27 @@ describe("CodexConfigGeneratorPage", () => {
     expect(exploreRow?.textContent).not.toContain("·")
 
     expectToolJsonLd(container, { faqQuestions: CODEX_FAQS })
+  })
+
+  it("shows a soft /download hook after copying output and hides it on dismiss or ?embed=1", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => {} },
+      configurable: true,
+    })
+    const { unmount } = render(<CodexConfigGeneratorPage />)
+    expect(screen.queryByTestId("tool-copy-download-hook")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /^Copy$/ }))
+    const hook = await waitFor(() => screen.getByTestId("tool-copy-download-hook"))
+    expect(hook.querySelector('a[href="/download"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByTestId("tool-copy-download-hook")).toBeNull()
+    unmount()
+
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    render(<CodexConfigGeneratorPage />)
+    fireEvent.click(screen.getByRole("button", { name: /^Copy$/ }))
+    await waitFor(() => expect(screen.getByRole("button", { name: /Copied/ })).toBeInTheDocument())
+    expect(screen.queryByTestId("tool-copy-download-hook")).toBeNull()
   })
 
   it("hides site chrome and CTA in ?embed=1 mode while showing attribution link", () => {

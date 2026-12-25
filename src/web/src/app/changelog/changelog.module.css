@@ -197,6 +197,20 @@
   background: var(--landing-accent, var(--primary));
 }
 
+.highlightText {
+  min-width: 0;
+}
+
+.inlineCode {
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
 .footerStrip {
   display: flex;
   flex-wrap: wrap;
