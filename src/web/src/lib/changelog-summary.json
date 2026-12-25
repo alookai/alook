@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.120",
+    "date": "2026-12-25",
+    "summary": "Progressive Image Zoom, Faster Overlay First-Opens, D1 Hotspot Fixes, and Release Reliability",
+    "highlightCount": 4
+  },
+  {
     "version": "v0.1.119",
     "date": "2026-12-25",
     "summary": "macOS Startup PATH Hardening, Public Agents Bundle Slimming, and Retired Workbench Table Cleanup",

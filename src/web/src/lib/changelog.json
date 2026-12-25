@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.120",
+    "date": "2026-12-25",
+    "summary": "Progressive Image Zoom, Faster Overlay First-Opens, D1 Hotspot Fixes, and Release Reliability",
+    "highlights": [
+      "Unlocked immediate thumbnail zoom and panning in ImageLightbox with a non-intrusive bottom loading indicator and seamless in-place HD swap without resetting zoom coordinates.",
+      "Split the 16-overlay shell bundle into focused User Settings, Server Settings, Media, and Image Crop chunks, added saveData-aware intent preloading on hover/focus/touch, and added a 120ms CSS shimmer delay to prevent fast-network skeleton flashes.",
+      "Fixed D1 SQL hotspots with index migration 0178, streamlined Bot Tasks to owned bots and actionable marks, accelerated daemon runtime hot paths, added transient D1 retries in ws-do, and unified bounded idempotent retries across release workflows.",
+      "Restored desktop onboarding setup_reply funnel tracking, enriched opaque client_error diagnostics using existing schema fields, and landed the zero-zod OKLCH server theme engine foundation."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.120"
+  },
+  {
     "version": "v0.1.119",
     "date": "2026-12-25",
     "summary": "macOS Startup PATH Hardening, Public Agents Bundle Slimming, and Retired Workbench Table Cleanup",
