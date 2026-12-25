@@ -17,6 +17,8 @@ export async function runThreadFirstOpenAndCreateProbe({
   dataset,
   coveredSurfaces,
   scenarioTraces,
+  withCdpTraceFn = withAlookCdpTrace,
+  settleFramesFn = settleFrames,
 }) {
   const triggerSel = dataset.serverA.threadAnchorMsgId
     ? `[data-testid="community-thread-indicator-${dataset.serverA.threadAnchorMsgId}"]`
@@ -31,18 +33,17 @@ export async function runThreadFirstOpenAndCreateProbe({
     if (await panel.isVisible().catch(() => false)) {
       await page.locator(closeSel).click().catch(() => {})
       await panel.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
-      await settleFrames(page, 2)
+      await settleFramesFn(page, 2)
     }
   }
 
-  let existingOpenerRequests = []
-  let existingUnknownSkeletonCount = 0
-  const { analysis } = await withAlookCdpTrace(
+  const attemptOpenStats = []
+  const { result: openResult, analysis } = await withCdpTraceFn(
     cdp,
     page,
     'thread_first_open_and_create',
     async ({ sampleDomNodes }) => {
-      existingOpenerRequests = []
+      const openerRequests = []
       const onRequest = req => {
         if (req.method() !== 'GET') return
         try {
@@ -51,12 +52,13 @@ export async function runThreadFirstOpenAndCreateProbe({
             dataset.serverA.threadAnchorMsgId
             && parsed.pathname === `/api/community/messages/${dataset.serverA.threadAnchorMsgId}`
           ) {
-            existingOpenerRequests.push(parsed.pathname)
+            openerRequests.push(parsed.pathname)
           }
         } catch {}
       }
       await startDomSelectorObserver(page, 'thread-open:unknown', UNKNOWN_SUBTYPE_SKELETON_SELECTOR)
       page.on('request', onRequest)
+      let unknownSkeletonCount = 0
       try {
         // Cold first-visit hover + click on existing thread pill
         await page.locator(triggerSel).hover()
@@ -64,15 +66,24 @@ export async function runThreadFirstOpenAndCreateProbe({
         await page.locator(triggerSel).click()
         await page.locator(panelSel).waitFor({ state: 'visible', timeout: 10000 })
         await page.locator(`${panelSel} [data-msg-id]`).first().waitFor({ state: 'visible', timeout: 10000 })
-        await settleFrames(page, 2)
+        await settleFramesFn(page, 2)
         await sampleDomNodes()
       } finally {
         page.off('request', onRequest)
-        existingUnknownSkeletonCount = await stopDomSelectorObserver(page, 'thread-open:unknown')
+        unknownSkeletonCount = await stopDomSelectorObserver(page, 'thread-open:unknown')
       }
+      const stats = { openerRequests, unknownSkeletonCount }
+      attemptOpenStats.push(stats)
+      return stats
     },
     { beforeRetry: ensureClosed },
   )
+  const selectedOpenStats =
+    openResult && typeof openResult === 'object' && Array.isArray(openResult.openerRequests)
+      ? openResult
+      : (attemptOpenStats.at(-1) ?? { openerRequests: [], unknownSkeletonCount: 0 })
+  const existingOpenerRequests = selectedOpenStats.openerRequests
+  const existingUnknownSkeletonCount = selectedOpenStats.unknownSkeletonCount
   await ensureClosed()
 
   // Phase 2: Real "Create Thread" on a visible message without a thread yet,
@@ -138,7 +149,7 @@ export async function runThreadFirstOpenAndCreateProbe({
       if (createdThreadId) {
         await page.locator(panelSel).waitFor({ state: 'visible', timeout: 10000 })
         await page.locator(`${panelSel} [contenteditable="true"]`).first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {})
-        await settleFrames(page, 2)
+        await settleFramesFn(page, 2)
       }
     } finally {
       page.off('request', onCreateRequest)
@@ -296,7 +307,7 @@ export async function runInboxChannelJumpProbe({
 
   coveredSurfaces.add('inbox_popover')
   const jumpFloors = []
-  const { analysis } = await withCdpTraceFn(
+  const { result: jumpResult, analysis } = await withCdpTraceFn(
     cdp,
     page,
     'inbox_channel_jump',
@@ -329,14 +340,14 @@ export async function runInboxChannelJumpProbe({
         page.off('request', onRequest)
         skeletonCount = await stopDomSelectorObserver(page, 'inbox-jump:skeleton')
       }
-      jumpFloors.push(
-        analyzeInboxJumpFloor({
-          scenario: 'inbox_channel_jump',
-          skeletonCount,
-          blockingMessageRequests,
-          backdropStillMountedOnCommit,
-        }),
-      )
+      const floor = analyzeInboxJumpFloor({
+        scenario: 'inbox_channel_jump',
+        skeletonCount,
+        blockingMessageRequests,
+        backdropStillMountedOnCommit,
+      })
+      jumpFloors.push(floor)
+      return floor
     },
     {
       beforeRetry: async () => {
@@ -349,7 +360,11 @@ export async function runInboxChannelJumpProbe({
     },
   )
 
-  const finalJumpFloor = jumpFloors.find(f => f.hazards.length > 0) ?? jumpFloors.at(-1) ?? null
+  const finalJumpFloor =
+    jumpFloors.find(f => f.hazards.length > 0)
+    ?? (jumpResult && typeof jumpResult === 'object' && Array.isArray(jumpResult.hazards) ? jumpResult : null)
+    ?? jumpFloors.at(-1)
+    ?? null
   if (finalJumpFloor) {
     analysis.inboxJumpFloor = finalJumpFloor
     analysis.hazards.push(...finalJumpFloor.hazards)

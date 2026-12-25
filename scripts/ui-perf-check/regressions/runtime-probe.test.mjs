@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from '../runtime-probe.mjs'
-import { runInboxChannelJumpProbe } from '../probes/thread-and-inbox-jump-probes.mjs'
+import { runChannelInteractionProbes, runMemberForumAndDmProbes } from '../probes/shell-and-channel-probes.mjs'
+import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from '../probes/thread-and-inbox-jump-probes.mjs'
 
 function makeTraceRecorder(events) {
   return async (_cdp, _page, scenario, fn) => {
@@ -488,4 +490,220 @@ test('runInboxChannelJumpProbe uses 3-sample timing retry with re-prepared unrea
   const c4 = await runCase({ unreadQueue: ['ch-beta', 'ch-server-b', 'ch-dm-1'], sampleHazards: [spike, [], []], skeletonOnAttempt: new Set([1]) })
   assert.equal(c4.trace.sampleCount, 3)
   assert.ok(c4.trace.hazards.some(hz => hz.ruleId === 'runtime-inbox-jump-skeleton-flash'))
+
+  // Case 5: Callback returns analyzeInboxJumpFloor result and median result is consumed when attempts are clean
+  let returnedFloors = []
+  const h5 = makeInboxHarness({ unreadQueue: ['ch-beta', 'ch-server-b', 'ch-dm-1'], sampleHazards: [spike, [], []] })
+  const traces5 = []
+  await runInboxChannelJumpProbe({
+    page: h5.page,
+    cdp: {},
+    dataset,
+    coveredSurfaces: new Set(),
+    scenarioTraces: traces5,
+    withCdpTraceFn: async (_cdp, _page, scenario, fn, opts) => {
+      const results = []
+      for (let i = 0; i < 3; i += 1) {
+        if (i > 0) await opts.beforeRetry()
+        results.push(await fn())
+      }
+      returnedFloors = results
+      return { result: results[1], analysis: { scenario, metrics: { maxLoafMs: 40 }, hazards: [], sampleCount: 3 } }
+    },
+    waitForPaintedFn: async () => {},
+    settleFramesFn: async () => {},
+  })
+  assert.equal(returnedFloors.length, 3)
+  assert.strictEqual(traces5[0].inboxJumpFloor, returnedFloors[1])
+  assert.equal(traces5[0].hazards.length, 0)
+})
+
+test('popover_inbox_toggle aligns inboxFloor with the selected median attempt across withCdpTrace retries', async () => {
+  const runInboxToggleRetry = async (attemptSkeletons) => {
+    let attemptIdx = -1
+    const emitter = new EventEmitter()
+    const makeLoc = selector => ({
+      first() { return this },
+      locator(child) { return makeLoc(`${selector} ${child}`) },
+      async count() {
+        if (selector.includes('community-channel-row-') || selector === '[data-testid="community-inbox-trigger"]') return 1
+        return 0
+      },
+      async click() {},
+      async waitFor() {},
+      async isVisible() { return false },
+      async evaluate() { return false },
+      async boundingBox() { return null },
+    })
+    emitter.locator = makeLoc
+    emitter.keyboard = { async press() {} }
+    emitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+    emitter.waitForTimeout = async () => {}
+    emitter.evaluate = async (fn, arg) => {
+      if (arg === 'inbox-skeleton') return attemptSkeletons[Math.max(0, attemptIdx)]
+      if (arg === 'inbox-error') return 0
+      if (typeof arg === 'string') {
+        if (arg.startsWith('warm-switch-iframe:')) {
+          return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
+        }
+        return 0
+      }
+      if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+      return fn.toString().includes('return null') ? null : []
+    }
+    const scenarioTraces = []
+    await runChannelInteractionProbes({
+      page: emitter,
+      cdp: {},
+      dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
+      coveredSurfaces: new Set(),
+      scenarioTraces,
+      leakProbes: [],
+      settleChannelWarmVisitFn: async () => {},
+      waitForPaintedFn: async () => {},
+      waitForRichPreviewReadyFn: async () => true,
+      settleFramesFn: async () => {},
+      withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+        if (scenario !== 'popover_inbox_toggle') {
+          const res = await fn()
+          return { result: res, analysis: { scenario, metrics: {}, hazards: [] } }
+        }
+        const results = []
+        for (let i = 0; i < 3; i += 1) {
+          attemptIdx = i
+          results.push(await fn())
+        }
+        // Median attempt is attempt index 1
+        return { result: results[1], analysis: { scenario, metrics: { maxLoafMs: 55 }, hazards: [] } }
+      },
+    })
+    return scenarioTraces.find(t => t.scenario === 'popover_inbox_toggle')
+  }
+
+  // Median attempt 2 is clean; dirty attempt 3 must not overwrite it
+  const cleanMedian = await runInboxToggleRetry([0, 0, 2])
+  assert.equal(cleanMedian.inboxFloor.skeletonCount, 0)
+  assert.equal(cleanMedian.hazards.length, 0)
+
+  // Median attempt 2 has a skeleton flash; clean attempt 3 must not mask it
+  const regressedMedian = await runInboxToggleRetry([0, 2, 0])
+  assert.equal(regressedMedian.inboxFloor.skeletonCount, 2)
+  assert.deepEqual(regressedMedian.hazards.map(h => h.ruleId), ['runtime-inbox-skeleton-flash'])
+})
+
+test('runThreadFirstOpenAndCreateProbe aligns opener requests and unknown skeleton count with the selected median attempt', async () => {
+  const runThreadRetry = async ({ attemptUnknowns, attemptRedundantOpener }) => {
+    let attemptIdx = -1
+    const emitter = new EventEmitter()
+    const makeLoc = selector => ({
+      first() { return this },
+      async count() { return selector.includes('community-thread-indicator-msg-anchor') ? 1 : 0 },
+      async isVisible() { return false },
+      async hover() {},
+      async click() {
+        if (selector.includes('community-thread-indicator-msg-anchor') && attemptRedundantOpener[attemptIdx]) {
+          emitter.emit('request', {
+            method: () => 'GET',
+            url: () => 'http://localhost:3000/api/community/messages/msg-anchor',
+          })
+        }
+      },
+      async waitFor() {},
+    })
+    emitter.locator = makeLoc
+    emitter.waitForTimeout = async () => {}
+    emitter.evaluate = async (_fn, arg) => {
+      if (arg === 'thread-open:unknown') return attemptUnknowns[Math.max(0, attemptIdx)]
+      if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+      return null
+    }
+    const scenarioTraces = []
+    await runThreadFirstOpenAndCreateProbe({
+      page: emitter,
+      cdp: {},
+      dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', threadAnchorMsgId: 'msg-anchor' } },
+      coveredSurfaces: new Set(),
+      scenarioTraces,
+      settleFramesFn: async () => {},
+      withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+        const results = []
+        for (let i = 0; i < 3; i += 1) {
+          attemptIdx = i
+          results.push(await fn({ sampleDomNodes: async () => {} }))
+        }
+        return { result: results[1], analysis: { scenario, metrics: { maxLoafMs: 45 }, hazards: [] } }
+      },
+    })
+    return scenarioTraces[0]
+  }
+
+  // Median attempt 2 is clean; dirty attempt 3 must not leak into threadOpenFloor
+  const cleanMedian = await runThreadRetry({
+    attemptUnknowns: [0, 0, 1],
+    attemptRedundantOpener: [false, false, true],
+  })
+  assert.equal(cleanMedian.threadOpenFloor.unknownSkeletonCount, 0)
+  assert.deepEqual(cleanMedian.threadOpenFloor.redundantOpenerRequests, [])
+  assert.equal(cleanMedian.hazards.some(h => h.ruleId === 'runtime-thread-unknown-skeleton-flash'), false)
+  assert.equal(cleanMedian.hazards.some(h => h.ruleId === 'runtime-thread-redundant-opener-fetch'), false)
+
+  // Median attempt 2 has both regressions; clean attempt 3 must not mask them
+  const regressedMedian = await runThreadRetry({
+    attemptUnknowns: [0, 1, 0],
+    attemptRedundantOpener: [false, true, false],
+  })
+  assert.equal(regressedMedian.threadOpenFloor.unknownSkeletonCount, 1)
+  assert.deepEqual(regressedMedian.threadOpenFloor.redundantOpenerRequests, ['/api/community/messages/msg-anchor'])
+  assert.ok(regressedMedian.hazards.some(h => h.ruleId === 'runtime-thread-unknown-skeleton-flash'))
+  assert.ok(regressedMedian.hazards.some(h => h.ruleId === 'runtime-thread-redundant-opener-fetch'))
+})
+
+test('runMemberForumAndDmProbes warms dm1 and dm2 with settleChannelWarmVisit and expectReadAck before warm_dm_switch', async () => {
+  const warmCalls = []
+  const events = []
+  const emitter = new EventEmitter()
+  const makeLoc = selector => ({
+    first() { return this },
+    async count() { return 0 },
+    async waitFor() {},
+    async click() { events.push(`click:${selector}`) },
+  })
+  emitter.locator = makeLoc
+  emitter.evaluate = async (_fn, arg) => {
+    if (typeof arg === 'string') {
+      if (arg.startsWith('warm-switch-iframe:')) {
+        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 0 }
+      }
+      return 0
+    }
+    return undefined
+  }
+
+  const scenarioTraces = []
+  const coveredSurfaces = new Set()
+  await runMemberForumAndDmProbes({
+    page: emitter,
+    cdp: {},
+    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', forumCh: null }, dm1: 'dm-1', dm2: 'dm-2' },
+    coveredSurfaces,
+    scenarioTraces,
+    runDocsSheetProbeFn: async () => null,
+    settleChannelWarmVisitFn: async (_page, channelId, triggerFn, _waitFn, opts = {}) => {
+      warmCalls.push({ channelId, opts })
+      await triggerFn()
+    },
+    waitForPaintedFn: async (_page, channelId, min) => { events.push(`waitForPainted:${channelId}:${min}`) },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      const result = await fn()
+      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('dm_switch'), true)
+  assert.deepEqual(warmCalls, [
+    { channelId: 'dm-1', opts: { expectReadAck: true } },
+    { channelId: 'dm-2', opts: { expectReadAck: true } },
+    { channelId: 'dm-1', opts: {} },
+  ])
+  assert.equal(scenarioTraces.find(t => t.scenario === 'warm_dm_switch')?.hazards.length, 0)
 })
