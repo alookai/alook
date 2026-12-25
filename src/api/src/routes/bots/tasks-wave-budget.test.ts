@@ -160,6 +160,14 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     insertMark.run("mk-pb-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "Blocked on PeerVisOwner", 0, 1, '["u-peer-vis"]', "2026-12-23T09:30:20.000Z", "2026-12-23T09:30:20.000Z")
     insertEvent.run("ev-pb-1", "u-peer-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "blocked", "Blocked on PeerVisOwner", '["u-peer-vis"]', "2026-12-23T09:30:20.000Z")
 
+    // 5. Other human teammate message (included) vs bot-authored running (404) vs bot-authored blockedBy owner (200)
+    insertMessage.run("msg-human-teammate", "ch-pub", "u-peer-vis", "Teammate human request", null, "2026-12-23T09:40:00.000Z", 7)
+    insertMark.run("mk-ht-own", "b-own", "ch-pub", "msg-human-teammate", "Helping teammate", 1, 0, null, "2026-12-23T09:40:10.000Z", "2026-12-23T09:40:10.000Z")
+    insertMessage.run("msg-bot-chatter", "ch-pub", "b-peer-vis", "Bot chatter", null, "2026-12-23T09:41:00.000Z", 8)
+    insertMark.run("mk-bc-own", "b-own", "ch-pub", "msg-bot-chatter", "Bot-to-bot note", 1, 0, null, "2026-12-23T09:41:10.000Z", "2026-12-23T09:41:10.000Z")
+    insertMessage.run("msg-bot-blocked-owner", "ch-pub", "b-peer-vis", "Bot escalation", null, "2026-12-23T09:42:00.000Z", 9)
+    insertMark.run("mk-bbo-own", "b-own", "ch-pub", "msg-bot-blocked-owner", "Need owner decision", 1, 1, '["u-owner"]', "2026-12-23T09:42:10.000Z", "2026-12-23T09:42:10.000Z")
+
     budgeted = createBudgetedD1(sqlite)
     env = {
       DB: budgeted.d1,
@@ -282,5 +290,19 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(budgeted.counters.d1Batches).toBe(1)
     expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(4)
     expect(budgeted.counters.sqlLog.some((sql) => sql.includes("community_bot_task_event"))).toBe(false)
+  })
+
+  it("includes other human teammate messages and bot-authored blockedBy-owner messages while excluding bot-authored non-blocked messages", async () => {
+    const teammateRes = await callApi("/api/community/bots/tasks/msg-human-teammate")
+    expect(teammateRes.status).toBe(200)
+
+    const botChatterRes = await callApi("/api/community/bots/tasks/msg-bot-chatter")
+    expect(botChatterRes.status).toBe(404)
+
+    const botBlockedOwnerRes = await callApi("/api/community/bots/tasks/msg-bot-blocked-owner")
+    expect(botBlockedOwnerRes.status).toBe(200)
+    const body = (await botBlockedOwnerRes.json()) as { task: { status: string; blockedBy?: Array<{ id: string }> } }
+    expect(body.task.status).toBe("blocked")
+    expect(body.task.blockedBy?.map((b) => b.id)).toEqual(["u-owner"])
   })
 })

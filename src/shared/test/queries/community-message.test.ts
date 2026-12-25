@@ -8,22 +8,24 @@ import {
   communityMessage,
   communityChannel,
 } from "../../src/db/community-schema";
+import { user } from "../../src/db/schema";
 
 vi.mock("nanoid", () => ({ nanoid: vi.fn(() => "m_generated") }));
 
 
 describe("getMessageIdentityByChannelAndSeq", () => {
-  it("projects only message identity for channel-scoped resolution", async () => {
-    const db = createSelectMock([{ id: "m_42", channelId: "ch_1", authorId: "u_1" }]);
+  it("projects only message identity and author bot flag for channel-scoped resolution", async () => {
+    const db = createSelectMock([{ id: "m_42", channelId: "ch_1", authorId: "u_1", authorIsBot: false }]);
     await expect(messageQueries.getMessageIdentityByChannelAndSeq(
       db,
       { channelId: "ch_1" },
       42,
-    )).resolves.toEqual({ id: "m_42", channelId: "ch_1", authorId: "u_1" });
+    )).resolves.toEqual({ id: "m_42", channelId: "ch_1", authorId: "u_1", authorIsBot: false });
     expect(db.select).toHaveBeenCalledWith({
       id: communityMessage.id,
       channelId: communityMessage.channelId,
       authorId: communityMessage.authorId,
+      authorIsBot: user.isBot,
     });
   });
 });

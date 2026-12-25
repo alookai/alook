@@ -704,7 +704,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         .catch(() => null))
 
     const ownerUserId = agentActor.ownerUserId
-    const isOwnerAuthored = Boolean(ownerUserId && target.authorId === ownerUserId)
+    const isHumanAuthored = target.authorIsBot === false
 
     if (action === "remove") {
       const finalNote =
@@ -718,7 +718,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         changedRow && typeof changedRow === "object" && "blockedBy" in changedRow
           ? parseStoredBlockedBy(changedRow.blockedBy)
           : []
-      const wasRelevant = isOwnerAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+      const wasRelevant = isHumanAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
       const [follow] = await Promise.all([
         syncMarkChannelFollow(fanoutDeps, c, {
           botId: agentActor.userId,
@@ -733,7 +733,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
               botId: agentActor.userId,
               channelId: target.channelId,
               messageId: target.messageId,
-              kind: isOwnerAuthored ? "done" : null,
+              kind: isHumanAuthored ? "done" : null,
               state: "done",
               note: finalNote,
               at: new Date().toISOString(),
@@ -777,8 +777,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       : resolvedBlockedByIds !== undefined
         ? (resolvedBlockedByIds ?? [])
         : prevBlockedBy
-    const wasRelevant = isOwnerAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
-    const isRelevant = isOwnerAuthored || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
+    const wasRelevant = isHumanAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+    const isRelevant = isHumanAuthored || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
     const appendTaskEventPromise = changed && taskMutation.broadcast && ownerUserId && (wasRelevant || isRelevant)
       ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
           ownerUserId,

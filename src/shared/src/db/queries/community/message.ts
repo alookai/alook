@@ -452,14 +452,16 @@ export async function getMessageIdentityByChannelAndSeq(
   db: Database,
   target: { channelId: string },
   seq: number
-): Promise<{ id: string; channelId: string; authorId: string } | null> {
+): Promise<{ id: string; channelId: string; authorId: string; authorIsBot: boolean } | null> {
   const rows = await db
     .select({
       id: communityMessage.id,
       channelId: communityMessage.channelId,
       authorId: communityMessage.authorId,
+      authorIsBot: user.isBot,
     })
     .from(communityMessage)
+    .innerJoin(user, eq(communityMessage.authorId, user.id))
     .where(and(
       eq(communityMessage.channelId, target.channelId),
       eq(communityMessage.seq, seq),

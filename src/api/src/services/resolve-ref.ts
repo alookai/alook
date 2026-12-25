@@ -152,7 +152,14 @@ interface ApiResolvedMessageChannel {
 }
 
 export type ApiResolveMessageRefResult =
-  | { ok: true; messageId: string; channelId: string; authorId?: string; channel?: ApiResolvedMessageChannel }
+  | {
+      ok: true
+      messageId: string
+      channelId: string
+      authorId?: string
+      authorIsBot?: boolean
+      channel?: ApiResolvedMessageChannel
+    }
   | { ok: false; status: number; error: string }
 
 export async function resolveMessageRefForBot(
@@ -183,6 +190,7 @@ export async function resolveMessageRefForBot(
     messageId: message.id,
     channelId: message.channelId,
     ...(message.authorId !== undefined ? { authorId: message.authorId } : {}),
+    ...(message.authorIsBot !== undefined ? { authorIsBot: Boolean(message.authorIsBot) } : {}),
     ...(ch
       ? {
           channel: {

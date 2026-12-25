@@ -14,17 +14,25 @@ describe("community message lookup queries", () => {
   it("resolves message identity by channel and seq", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
-      await seedUsers(db, [{ id: "author" }]);
+      await seedUsers(db, [{ id: "author" }, { id: "bot-author", isBot: true }]);
       await seedChannels(db, [{ id: "chan-1" }, { id: "chan-2" }]);
       await seedMessages(db, [
         { id: "msg-1", channelId: "chan-1", authorId: "author", seq: 1 },
         { id: "msg-2", channelId: "chan-1", authorId: "author", seq: 2 },
+        { id: "msg-3", channelId: "chan-1", authorId: "bot-author", seq: 3 },
         { id: "msg-other", channelId: "chan-2", authorId: "author", seq: 2 },
       ]);
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 2)).resolves.toEqual({
         id: "msg-2",
         channelId: "chan-1",
         authorId: "author",
+        authorIsBot: false,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 3)).resolves.toEqual({
+        id: "msg-3",
+        channelId: "chan-1",
+        authorId: "bot-author",
+        authorIsBot: true,
       });
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 99)).resolves.toBeNull();
     } finally {

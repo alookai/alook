@@ -14,6 +14,7 @@ import {
   type SQL,
   type SQLWrapper,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import {
   communityAttachment,
@@ -136,9 +137,11 @@ export function buildDeleteBotTaskEventsForUsersInChannelTree(
   ));
 }
 
+const msgAuthor = alias(user, "msg_author");
+
 function buildOwnerTaskMarkEligibilitySql(ownerUserId: string): SQL {
   return or(
-    eq(communityMessage.authorId, ownerUserId),
+    sql`+${msgAuthor.isBot} = 0`,
     and(
       sql`${communityMessageMark.blocked} != 0`,
       isNotNull(communityMessageMark.blockedBy),
@@ -176,6 +179,7 @@ export async function hasOwnerBotTasks(
       .from(sql`json_each(${ownedBotIdsJson}) AS owned_bot`)
       .crossJoin(communityMessageMark)
       .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+      .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
       .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
     "hbt_act",
     communityMessageMark.userId,
@@ -185,6 +189,7 @@ export async function hasOwnerBotTasks(
       .select({ ok: sql<number>`1`.as("ok") })
       .from(communityBotTaskEvent)
       .innerJoin(communityMessage, eq(communityMessage.id, communityBotTaskEvent.messageId))
+      .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
       .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
     "hbt_done",
     communityBotTaskEvent.botId,
@@ -204,7 +209,7 @@ export async function hasOwnerBotTasks(
         eq(communityBotTaskEvent.kind, "done"),
         gte(communityBotTaskEvent.createdAt, doneSinceIso),
         buildOwnedBotEventIdSql(ownedBotIdsJson),
-        eq(communityMessage.authorId, ownerUserId),
+        sql`+${msgAuthor.isBot} = 0`,
         isNull(communityMessage.deletedAt),
         doneRead.where,
       ))
@@ -214,7 +219,7 @@ export async function hasOwnerBotTasks(
 }
 
 const taskTargetCols = {
-  messageAuthorId: communityMessage.authorId,
+  messageAuthorIsBot: msgAuthor.isBot,
   messageContent: communityMessage.content,
   messageSeq: communityMessage.seq,
   messageCreatedAt: sql<string>`${communityMessage.createdAt}`.as("message_created_at"),
@@ -336,6 +341,7 @@ export async function listOwnerBotTaskData(
         })
         .from(communityMessageMark)
         .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
         .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
       "lbt_act",
       botId,
@@ -364,6 +370,7 @@ export async function listOwnerBotTaskData(
       })
       .from(communityBotTaskEvent)
       .innerJoin(communityMessage, eq(communityBotTaskEvent.messageId, communityMessage.id))
+      .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
       .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
     "lbt_done",
     communityBotTaskEvent.botId,
@@ -374,7 +381,7 @@ export async function listOwnerBotTaskData(
       eq(communityBotTaskEvent.kind, "done"),
       gte(communityBotTaskEvent.createdAt, opts.doneSinceIso),
       buildOwnedBotEventIdSql(ownedBotIdsJson),
-      eq(communityMessage.authorId, opts.ownerUserId),
+      sql`+${msgAuthor.isBot} = 0`,
       isNull(communityMessage.deletedAt),
       anchorCond,
       recentDoneRead.where,
@@ -405,7 +412,10 @@ export async function getOwnerBotTaskDetailPreflight(
       .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
       .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerUserId), isNull(user.deletedAt))),
     db
-      .select(messageAuthorCoreCols)
+      .select({
+        ...messageAuthorCoreCols,
+        authorIsBot: user.isBot,
+      })
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id))
       .where(eq(communityMessage.id, messageId))

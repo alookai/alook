@@ -361,7 +361,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const eligibleActiveMarks = activeMarks.filter(
       (m) =>
         botById.has(m.botId)
-        && (m.messageAuthorId === authUser.userId
+        && (!m.messageAuthorIsBot
           || (m.blocked !== 0 && parseMarkBlockedBy(m.blockedBy).includes(authUser.userId))),
     )
     const blockerIds = new Set<string>()
@@ -399,7 +399,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, blockerById, 280)
     }
     for (const d of recentDoneEvents) {
-      if (d.messageAuthorId !== authUser.userId) continue
+      if (d.messageAuthorIsBot) continue
       const bot = botById.get(d.botId)
       if (bot) upsertDoneParticipant(ensureBucket(d).byBot, bot, clip(d.note, 280), d.createdAt)
     }
@@ -432,14 +432,14 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: "task not found" }, 404)
 
     const botById = buildBotMap(ownedBots)
-    const isOwnerAuthored = sourceMessage.authorId === authUser.userId
+    const isHumanAuthored = !sourceMessage.authorIsBot
     const detailData = await withD1Retry(
       () => queries.communityBotTask.getOwnerBotTaskDetailData(db, {
         ownerUserId: authUser.userId,
         botIds: [...botById.keys()],
         messageId,
         channelId: sourceMessage.channelId,
-        includeDoneEvents: isOwnerAuthored,
+        includeDoneEvents: isHumanAuthored,
         ...(sourceMessage.replyToId ? { sourceReplyToId: sourceMessage.replyToId } : {}),
         ...(beforeCursor ? { before: beforeCursor } : {}),
         limit: pageLimit,
@@ -450,9 +450,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const eligibleActiveMarks = detailData.activeMarks.filter(
       (m) =>
         botById.has(m.botId)
-        && (isOwnerAuthored || (m.blocked !== 0 && parseMarkBlockedBy(m.blockedBy).includes(authUser.userId))),
+        && (isHumanAuthored || (m.blocked !== 0 && parseMarkBlockedBy(m.blockedBy).includes(authUser.userId))),
     )
-    const doneEvents = isOwnerAuthored
+    const doneEvents = isHumanAuthored
       ? (detailData.doneEvents ?? detailData.events.filter((ev) => ev.kind === "done"))
           .filter((ev) => botById.has(ev.botId))
       : []
