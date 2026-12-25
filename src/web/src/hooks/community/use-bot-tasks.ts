@@ -119,9 +119,16 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
-    retry: (failureCount, err) =>
-      !((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404)
-      && failureCount < 1,
+    retry: (failureCount, err) => {
+      if ((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404) {
+        return false
+      }
+      const defaultRetry = queryClient.getDefaultOptions().queries?.retry
+      if (defaultRetry === false) return false
+      if (typeof defaultRetry === "number") return failureCount < defaultRetry
+      if (typeof defaultRetry === "function") return defaultRetry(failureCount, err)
+      return failureCount < 1
+    },
   })
 
   useEffect(() => {
