@@ -134,22 +134,24 @@ function patchSidebarBotList(
   ])
 }
 
+function resolveSidebarFollowingBotKeys(
+  queryClient: QueryClient,
+  serverId: string | null | undefined,
+): Array<readonly unknown[]> {
+  if (serverId) return [communityKeys.serverFollowingBots(serverId)]
+  if (serverId === null) return [communityKeys.dmFollowingBots()]
+  return queryClient
+    .getQueriesData<SidebarFollowingBotsResponse>({
+      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+    })
+    .map(([key]) => key)
+}
+
 function applyBotFollowUpdateToSidebarCaches(
   queryClient: QueryClient,
   event: CommunityBotFollowUpdate,
 ): boolean {
-  const targetKeys: Array<readonly unknown[]> = []
-  if (event.serverId) {
-    targetKeys.push(communityKeys.serverFollowingBots(event.serverId))
-  } else if (event.serverId === null) {
-    targetKeys.push(communityKeys.dmFollowingBots())
-  } else {
-    for (const [key] of queryClient.getQueriesData<SidebarFollowingBotsResponse>({
-      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-    })) {
-      targetKeys.push(key)
-    }
-  }
+  const targetKeys = resolveSidebarFollowingBotKeys(queryClient, event.serverId)
 
   let patchedAll = true
   for (const key of targetKeys) {
@@ -186,13 +188,7 @@ export function removeFollowingBotFromCache(
   botId: string,
   scope?: { serverId?: string | null; channelId?: string },
 ): void {
-  const sidebarKeys: Array<readonly unknown[]> = scope?.serverId
-    ? [communityKeys.serverFollowingBots(scope.serverId)]
-    : scope?.serverId === null
-      ? [communityKeys.dmFollowingBots()]
-      : queryClient.getQueriesData<SidebarFollowingBotsResponse>({
-          predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-        }).map(([key]) => key)
+  const sidebarKeys = resolveSidebarFollowingBotKeys(queryClient, scope?.serverId)
 
   for (const key of sidebarKeys) {
     const data = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
@@ -269,6 +265,21 @@ function useCanonicalSidebarFollowingBots(
   }, [liveProfiles, rawChannels])
 }
 
+async function fetchNormalizedFollowingBots(
+  url: string,
+  signal?: AbortSignal,
+): Promise<SidebarFollowingBotsResponse> {
+  const data = await apiFetch<SidebarFollowingBotsResponse>(url, { signal })
+  if (data?.channels) {
+    const normalized: Record<string, ChannelFollowingBotRelation[]> = {}
+    for (const [chId, list] of Object.entries(data.channels)) {
+      normalized[chId] = sortFollowingBotRelations(list)
+    }
+    return { channels: normalized }
+  }
+  return data
+}
+
 export function useServerFollowingBots(
   serverId: string | null,
   enabled = true,
@@ -279,20 +290,11 @@ export function useServerFollowingBots(
     queryKey: serverId
       ? communityKeys.serverFollowingBots(serverId)
       : communityKeys.serverFollowingBots("__none__"),
-    queryFn: async ({ signal }) => {
-      const data = await apiFetch<SidebarFollowingBotsResponse>(
+    queryFn: ({ signal }) =>
+      fetchNormalizedFollowingBots(
         `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
-        { signal },
-      )
-      if (data?.channels) {
-        const normalized: Record<string, ChannelFollowingBotRelation[]> = {}
-        for (const [chId, list] of Object.entries(data.channels)) {
-          normalized[chId] = sortFollowingBotRelations(list)
-        }
-        return { channels: normalized }
-      }
-      return data
-    },
+        signal,
+      ),
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })
@@ -306,20 +308,8 @@ export function useDmFollowingBots(
   const active = enabled && onlineAccount
   const query = useQuery({
     queryKey: communityKeys.dmFollowingBots(),
-    queryFn: async ({ signal }) => {
-      const data = await apiFetch<SidebarFollowingBotsResponse>(
-        "/api/community/users/me/dms/following-bots",
-        { signal },
-      )
-      if (data?.channels) {
-        const normalized: Record<string, ChannelFollowingBotRelation[]> = {}
-        for (const [chId, list] of Object.entries(data.channels)) {
-          normalized[chId] = sortFollowingBotRelations(list)
-        }
-        return { channels: normalized }
-      }
-      return data
-    },
+    queryFn: ({ signal }) =>
+      fetchNormalizedFollowingBots("/api/community/users/me/dms/following-bots", signal),
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })

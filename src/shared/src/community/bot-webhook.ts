@@ -146,16 +146,62 @@ export interface BotWebhookProviderMeta {
   setupSteps: readonly string[]
 }
 
+function webhookProviderMeta(
+  id: BotWebhookProvider,
+  meta: Omit<
+    BotWebhookProviderMeta,
+    "id" | "category" | "transport" | "supportsGroups" | "protocol" | "secretMode" | "secretLabel" | "secretPlaceholder"
+  > &
+    Partial<
+      Pick<
+        BotWebhookProviderMeta,
+        "category" | "transport" | "supportsGroups" | "protocol" | "secretMode" | "secretLabel" | "secretPlaceholder"
+      >
+    >,
+): BotWebhookProviderMeta {
+  const secretMode = meta.secretMode ?? "external"
+  return {
+    id,
+    category: meta.category ?? "webhook",
+    transport: meta.transport ?? "cloud_webhook",
+    supportsGroups: meta.supportsGroups ?? false,
+    protocol: meta.protocol ?? (id as BotWebhookProtocol),
+    secretMode,
+    secretLabel: meta.secretLabel ?? "Verification key",
+    secretPlaceholder: meta.secretPlaceholder ?? (secretMode === "optional" ? "Optional key" : "whsec_..."),
+    label: meta.label,
+    shortDescription: meta.shortDescription,
+    defaultNamePlaceholder: meta.defaultNamePlaceholder,
+    setupSteps: meta.setupSteps,
+  }
+}
+
+function feishuFamilyMeta(id: "feishu" | "lark", label: string): BotWebhookProviderMeta {
+  return webhookProviderMeta(id, {
+    label,
+    category: "im",
+    supportsGroups: true,
+    shortDescription: `Direct messages and @mentions in ${label}`,
+    defaultNamePlaceholder: `e.g. ${label}`,
+    protocol: "feishu",
+    secretMode: "none",
+    secretLabel: "App Secret",
+    secretPlaceholder: `Paste ${label} App Secret`,
+    setupSteps: [
+      `In ${label} Open Platform, create a Custom App and copy its App ID and App Secret.`,
+      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
+      "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
+    ],
+  })
+}
+
 export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookProviderMeta> = {
-  telegram: {
-    id: "telegram",
+  telegram: webhookProviderMeta("telegram", {
     label: "Telegram",
     category: "im",
-    transport: "cloud_webhook",
     supportsGroups: true,
     shortDescription: "Direct messages and @mentions in Telegram groups",
     defaultNamePlaceholder: "e.g. Telegram",
-    protocol: "telegram",
     secretMode: "none",
     secretLabel: "Bot Token",
     secretPlaceholder: "123456789:AA...",
@@ -164,53 +210,15 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
       "Copy the token BotFather sends you and paste it here.",
       "Alook finishes connecting automatically — you can message your bot right away.",
     ],
-  },
-  feishu: {
-    id: "feishu",
-    label: "Feishu",
-    category: "im",
-    transport: "cloud_webhook",
-    supportsGroups: true,
-    shortDescription: "Direct messages and @mentions in Feishu",
-    defaultNamePlaceholder: "e.g. Feishu",
-    protocol: "feishu",
-    secretMode: "none",
-    secretLabel: "App Secret",
-    secretPlaceholder: "Paste Feishu App Secret",
-    setupSteps: [
-      "In Feishu Open Platform, create a Custom App and copy its App ID and App Secret.",
-      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
-      "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
-    ],
-  },
-  lark: {
-    id: "lark",
-    label: "Lark",
-    category: "im",
-    transport: "cloud_webhook",
-    supportsGroups: true,
-    shortDescription: "Direct messages and @mentions in Lark",
-    defaultNamePlaceholder: "e.g. Lark",
-    protocol: "feishu",
-    secretMode: "none",
-    secretLabel: "App Secret",
-    secretPlaceholder: "Paste Lark App Secret",
-    setupSteps: [
-      "In Lark Open Platform, create a Custom App and copy its App ID and App Secret.",
-      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
-      "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
-    ],
-  },
-  slack: {
-    id: "slack",
+  }),
+  feishu: feishuFamilyMeta("feishu", "Feishu"),
+  lark: feishuFamilyMeta("lark", "Lark"),
+  slack: webhookProviderMeta("slack", {
     label: "Slack",
     category: "im",
-    transport: "cloud_webhook",
     supportsGroups: true,
     shortDescription: "Direct messages, @mentions, and threaded replies in Slack",
     defaultNamePlaceholder: "e.g. Slack",
-    protocol: "slack",
-    secretMode: "external",
     secretLabel: "Signing Secret",
     secretPlaceholder: "Paste Slack Signing Secret",
     setupSteps: [
@@ -218,16 +226,13 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
       "Save them here, then open Event Subscriptions in Slack and paste the Trigger link.",
       "Subscribe to app_mention and message.im events and save.",
     ],
-  },
-  wechat: {
-    id: "wechat",
+  }),
+  wechat: webhookProviderMeta("wechat", {
     label: "WeChat",
     category: "im",
     transport: "daemon_poll",
-    supportsGroups: false,
     shortDescription: "1:1 direct messages via personal WeChat on your machine",
     defaultNamePlaceholder: "e.g. WeChat",
-    protocol: "wechat",
     secretMode: "none",
     secretLabel: "QR Login",
     secretPlaceholder: "",
@@ -236,16 +241,13 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
       "Generate a QR code and scan it with WeChat on your phone to connect.",
       "Send a 1:1 message to the linked WeChat bot to chat.",
     ],
-  },
-  gmail: {
-    id: "gmail",
+  }),
+  gmail: webhookProviderMeta("gmail", {
     label: "Gmail",
     category: "email",
     transport: "daemon_poll",
-    supportsGroups: false,
     shortDescription: "Owner Gmail inbox sync, drafts, and policy-gated replies on your computer",
     defaultNamePlaceholder: "e.g. Work Gmail",
-    protocol: "gmail",
     secretMode: "none",
     secretLabel: "App Password",
     secretPlaceholder: "xxxx xxxx xxxx xxxx",
@@ -255,276 +257,174 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
       'Type "Alook" as the app name, click Create, and copy the 16-letter code Google shows.',
       "Paste the 16-letter code below (spaces are fine). Your computer must be online — Alook saves the code only on your computer.",
     ],
-  },
-  github: {
-    id: "github",
+  }),
+  github: webhookProviderMeta("github", {
     label: "GitHub",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "CI runs, PR reviews, issues, and releases",
     defaultNamePlaceholder: "e.g. alook CI",
-    protocol: "github",
     secretMode: "generated",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In GitHub, open repository Settings → Webhooks → Add webhook.",
       "Paste the Trigger link into Payload URL, pick application/json, and paste the Verification key into Secret.",
       "Pick the GitHub events you want and save.",
     ],
-  },
-  linear: {
-    id: "linear",
+  }),
+  linear: webhookProviderMeta("linear", {
     label: "Linear",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Issues, comments, and project updates",
     defaultNamePlaceholder: "e.g. Product issues",
-    protocol: "linear",
-    secretMode: "external",
-    secretLabel: "Verification key",
     secretPlaceholder: "lin_wh_...",
     setupSteps: [
       "In Linear, open Settings → API → Webhooks → New webhook.",
       "Paste the Trigger link, pick the events you want, and create it.",
       "Copy the key Linear gives you and paste it here to finish setup.",
     ],
-  },
-  sentry: {
-    id: "sentry",
+  }),
+  sentry: webhookProviderMeta("sentry", {
     label: "Sentry",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Production errors and alert rules",
     defaultNamePlaceholder: "e.g. Prod errors",
-    protocol: "sentry",
-    secretMode: "external",
-    secretLabel: "Verification key",
     secretPlaceholder: "Paste Sentry Client Secret",
     setupSteps: [
       "In Sentry, open Settings → Developer Settings → Custom Integrations.",
       "Paste the Trigger link and turn on the alerts or issues you want.",
       "Copy the Client Secret from Sentry and paste it here to finish setup.",
     ],
-  },
-  stripe: {
-    id: "stripe",
+  }),
+  stripe: webhookProviderMeta("stripe", {
     label: "Stripe",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Payments, subscriptions, and disputes",
     defaultNamePlaceholder: "e.g. Billing alerts",
-    protocol: "stripe",
-    secretMode: "external",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In Stripe Dashboard, open Developers → Webhooks → Add destination.",
       "Paste the Trigger link and pick the billing events you want.",
       "Copy the key (whsec_...) Stripe gives you and paste it here to finish setup.",
     ],
-  },
-  vercel: {
-    id: "vercel",
+  }),
+  vercel: webhookProviderMeta("vercel", {
     label: "Vercel",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Deployment status and build failures",
     defaultNamePlaceholder: "e.g. Web deploys",
-    protocol: "vercel",
-    secretMode: "external",
-    secretLabel: "Verification key",
     secretPlaceholder: "Paste Vercel key",
     setupSteps: [
       "In Vercel, open Team Settings → Webhooks → Create Webhook.",
       "Paste the Trigger link, pick the events you want, and create it.",
       "Copy the key Vercel shows and paste it here to finish setup.",
     ],
-  },
-  gitlab: {
-    id: "gitlab",
+  }),
+  gitlab: webhookProviderMeta("gitlab", {
     label: "GitLab",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Merge requests, pipelines, and issues",
     defaultNamePlaceholder: "e.g. GitLab CI",
-    protocol: "gitlab",
     secretMode: "generated",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In GitLab, open project Settings → Webhooks → Add new webhook.",
       "Paste the Trigger link into URL and the Verification key into Secret token.",
       "Pick the triggers you want and save.",
     ],
-  },
-  openai: {
-    id: "openai",
+  }),
+  openai: webhookProviderMeta("openai", {
     label: "OpenAI",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Batch jobs, responses, and fine-tuning",
     defaultNamePlaceholder: "e.g. OpenAI jobs",
     protocol: "standard_webhooks",
-    secretMode: "external",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In OpenAI Platform, open Settings → Webhooks → Create.",
       "Paste the Trigger link and pick the events you want.",
       "Copy the key (whsec_...) OpenAI gives you and paste it here to finish setup.",
     ],
-  },
-  resend: {
-    id: "resend",
+  }),
+  resend: webhookProviderMeta("resend", {
     label: "Resend",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Email deliveries, bounces, and inbound mail",
     defaultNamePlaceholder: "e.g. Email bounces",
     protocol: "standard_webhooks",
-    secretMode: "external",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In Resend Dashboard, open Webhooks → Add Webhook.",
       "Paste the Trigger link and pick the email events you want.",
       "Copy the key (whsec_...) Resend gives you and paste it here to finish setup.",
     ],
-  },
-  clerk: {
-    id: "clerk",
+  }),
+  clerk: webhookProviderMeta("clerk", {
     label: "Clerk",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "User sign-ups, sessions, and org events",
     defaultNamePlaceholder: "e.g. User signups",
     protocol: "standard_webhooks",
-    secretMode: "external",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In Clerk Dashboard, open Configure → Webhooks → Add Endpoint.",
       "Paste the Trigger link and pick the user or org events you want.",
       "Copy the key (whsec_...) Clerk gives you and paste it here to finish setup.",
     ],
-  },
-  polar: {
-    id: "polar",
+  }),
+  polar: webhookProviderMeta("polar", {
     label: "Polar",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Orders, subscriptions, and benefits",
     defaultNamePlaceholder: "e.g. Polar orders",
     protocol: "standard_webhooks",
-    secretMode: "external",
-    secretLabel: "Verification key",
-    secretPlaceholder: "whsec_...",
     setupSteps: [
       "In Polar Dashboard, open Settings → Webhooks → Add Endpoint.",
       "Paste the Trigger link and pick the events you want.",
       "Copy the key (whsec_...) Polar gives you and paste it here to finish setup.",
     ],
-  },
-  cloudflare: {
-    id: "cloudflare",
+  }),
+  cloudflare: webhookProviderMeta("cloudflare", {
     label: "Cloudflare",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Workers, Pages, and account alerts",
     defaultNamePlaceholder: "e.g. Cloudflare alerts",
     protocol: "generic",
     secretMode: "optional",
-    secretLabel: "Verification key",
-    secretPlaceholder: "Optional key",
     setupSteps: [
       "In Cloudflare Dashboard, open Notifications → Destinations → Webhooks.",
       "Paste the Trigger link (and the key if you turned on protection).",
       "Attach it to any Cloudflare alert policy.",
     ],
-  },
-  grafana: {
-    id: "grafana",
+  }),
+  grafana: webhookProviderMeta("grafana", {
     label: "Grafana",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Alerting rules and incident alerts",
     defaultNamePlaceholder: "e.g. Grafana alerts",
     protocol: "generic",
     secretMode: "optional",
-    secretLabel: "Verification key",
-    secretPlaceholder: "Optional key",
     setupSteps: [
       "In Grafana, open Alerting → Contact points → Add contact point (Webhook).",
       "Paste the Trigger link (add the key as a Bearer token if protected).",
       "Save and route your alert rules to this contact point.",
     ],
-  },
-  datadog: {
-    id: "datadog",
+  }),
+  datadog: webhookProviderMeta("datadog", {
     label: "Datadog",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Monitors, SLOs, and infra alerts",
     defaultNamePlaceholder: "e.g. Datadog monitors",
     protocol: "generic",
     secretMode: "optional",
-    secretLabel: "Verification key",
-    secretPlaceholder: "Optional key",
     setupSteps: [
       "In Datadog, open Integrations → Webhooks → New.",
       "Paste the Trigger link (add X-Webhook-Secret header if protected).",
       "Mention this integration in any Datadog monitor.",
     ],
-  },
-  n8n: {
-    id: "n8n",
+  }),
+  n8n: webhookProviderMeta("n8n", {
     label: "n8n",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Workflow automations and triggers",
     defaultNamePlaceholder: "e.g. n8n workflow",
     protocol: "generic",
     secretMode: "optional",
-    secretLabel: "Verification key",
-    secretPlaceholder: "Optional key",
     setupSteps: [
       "Add an HTTP Request node (POST) in your n8n workflow.",
       "Paste the Trigger link and send your message or data in the body.",
       "If protected, include the key in X-Webhook-Secret or Authorization: Bearer.",
     ],
-  },
-  generic: {
-    id: "generic",
+  }),
+  generic: webhookProviderMeta("generic", {
     label: "Custom app",
-    category: "webhook",
-    transport: "cloud_webhook",
-    supportsGroups: false,
     shortDescription: "Zapier, Make, scripts, or any custom app",
     defaultNamePlaceholder: "e.g. Deploy alert",
-    protocol: "generic",
     secretMode: "optional",
-    secretLabel: "Verification key",
-    secretPlaceholder: "Optional key",
     setupSteps: [
       "Send a POST request with text or JSON to the Trigger link.",
       "If you turned on a key, send it in X-Webhook-Secret or Authorization: Bearer.",
     ],
-  },
+  }),
 }
 
 export const BotWebhookDeliveryStatusSchema = z.enum(BOT_WEBHOOK_DELIVERY_STATUSES)
@@ -733,13 +633,10 @@ const EMAIL_TRIGGER_OPTIONAL_FIELDS = {
   readScope: EmailReadScopeSchema.optional(),
 }
 
-export const BotWebhookCreateSchema = z.strictObject({
-  name: z.string().trim().min(1, "Name is required").max(BOT_WEBHOOK_NAME_MAX_LENGTH),
-  provider: BotWebhookProviderSchema,
+const BOT_WEBHOOK_SHARED_OPTIONAL_FIELDS = {
   eventFilter: BotWebhookEventFilterSchema.nullable().optional(),
   payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
   coalesce: BotWebhookCoalesceSchema.nullable().optional(),
-  instruction: z.string().trim().max(BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH).optional().default(""),
   requireSecret: z.boolean().optional(),
   signingSecret: SigningSecretInputSchema.optional(),
   botToken: ImSecretFieldSchema.optional(),
@@ -752,6 +649,13 @@ export const BotWebhookCreateSchema = z.strictObject({
   allowedSenders: BotImAllowedSendersSchema.optional(),
   requireMentionInGroups: z.boolean().optional(),
   ...EMAIL_TRIGGER_OPTIONAL_FIELDS,
+}
+
+export const BotWebhookCreateSchema = z.strictObject({
+  name: z.string().trim().min(1, "Name is required").max(BOT_WEBHOOK_NAME_MAX_LENGTH),
+  provider: BotWebhookProviderSchema,
+  instruction: z.string().trim().max(BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH).optional().default(""),
+  ...BOT_WEBHOOK_SHARED_OPTIONAL_FIELDS,
 })
 export type BotWebhookCreateInput = z.infer<typeof BotWebhookCreateSchema>
 
@@ -759,24 +663,10 @@ export const BotWebhookUpdateSchema = z
   .strictObject({
     name: z.string().trim().min(1).max(BOT_WEBHOOK_NAME_MAX_LENGTH).optional(),
     enabled: z.boolean().optional(),
-    eventFilter: BotWebhookEventFilterSchema.nullable().optional(),
-    payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
-    coalesce: BotWebhookCoalesceSchema.nullable().optional(),
     instruction: z.string().trim().max(BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH).optional(),
-    requireSecret: z.boolean().optional(),
-    signingSecret: SigningSecretInputSchema.optional(),
     rotateCredentials: z.boolean().optional(),
-    botToken: ImSecretFieldSchema.optional(),
-    feishuRegion: BotImFeishuRegionSchema.optional(),
-    feishuAppId: z.string().trim().min(1).max(128).optional(),
-    feishuAppSecret: ImSecretFieldSchema.optional(),
-    feishuVerificationToken: z.string().trim().max(256).optional(),
-    feishuEncryptKey: z.string().trim().max(256).optional(),
-    accessPolicy: BotImAccessPolicySchema.optional(),
-    allowedSenders: BotImAllowedSendersSchema.optional(),
-    requireMentionInGroups: z.boolean().optional(),
     regeneratePairingCode: z.boolean().optional(),
-    ...EMAIL_TRIGGER_OPTIONAL_FIELDS,
+    ...BOT_WEBHOOK_SHARED_OPTIONAL_FIELDS,
   })
   .refine(
     (v) =>
@@ -862,11 +752,9 @@ export function parseImReplyRefPlatform(ref: string): BotExternalReplyPlatform |
   const emailPlatform = parseEmailReplyRefPlatform(ref)
   if (emailPlatform) return emailPlatform
   const trimmed = ref.trim()
-  if (trimmed.startsWith(IM_REPLY_REF_PREFIX.telegram)) return "telegram"
-  if (trimmed.startsWith(IM_REPLY_REF_PREFIX.feishu)) return "feishu"
-  if (trimmed.startsWith(IM_REPLY_REF_PREFIX.lark)) return "lark"
-  if (trimmed.startsWith(IM_REPLY_REF_PREFIX.slack)) return "slack"
-  if (trimmed.startsWith(IM_REPLY_REF_PREFIX.wechat)) return "wechat"
+  for (const provider of BOT_IM_PROVIDERS) {
+    if (trimmed.startsWith(IM_REPLY_REF_PREFIX[provider])) return provider
+  }
   return null
 }
 

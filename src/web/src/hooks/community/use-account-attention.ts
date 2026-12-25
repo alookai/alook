@@ -317,6 +317,29 @@ function clearAttentionScheduler(state: AttentionReconcileSchedulerState) {
   state.unsubscribe = null
 }
 
+function deferUntilAttentionIdle(queryClient: QueryClient, state: AttentionReconcileSchedulerState): boolean {
+  const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
+  if (query?.state.fetchStatus !== "fetching") return false
+  state.dirty = true
+  if (!state.unsubscribe) {
+    state.unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash !== query.queryHash || event.query.state.fetchStatus !== "idle") return
+      state.unsubscribe?.()
+      state.unsubscribe = null
+      if (!state.dirty || state.cooldownTimer !== null) return
+      state.dirty = false
+      dispatchAccountAttentionReconcile(queryClient, state)
+    })
+  }
+  return true
+}
+
+function enqueueAttentionPrefetch(state: AttentionReconcileSchedulerState, key: string, run: () => Promise<unknown>) {
+  if (state.inFlightPrefetches.has(key)) return
+  state.inFlightPrefetches.add(key)
+  void run().catch(() => undefined).finally(() => state.inFlightPrefetches.delete(key))
+}
+
 function dispatchAccountAttentionReconcile(queryClient: QueryClient, state: AttentionReconcileSchedulerState) {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry?.runtime.lifecycle.get().active || !state.latestToken) {
@@ -330,22 +353,7 @@ function dispatchAccountAttentionReconcile(queryClient: QueryClient, state: Atte
     return
   }
 
-  const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
-  if (query?.state.fetchStatus === "fetching") {
-    state.dirty = true
-    if (!state.unsubscribe) {
-      state.unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-        if (event.query.queryHash !== query.queryHash) return
-        if (event.query.state.fetchStatus !== "idle") return
-        state.unsubscribe?.()
-        state.unsubscribe = null
-        if (!state.dirty || state.cooldownTimer !== null) return
-        state.dirty = false
-        dispatchAccountAttentionReconcile(queryClient, state)
-      })
-    }
-    return
-  }
+  if (deferUntilAttentionIdle(queryClient, state)) return
 
   state.dirty = false
   state.cooldownTimer = setTimeout(() => {
@@ -367,21 +375,13 @@ export function scheduleAccountAttentionReconcile(queryClient: QueryClient, mess
   state.latestToken = captureCommunityLiveSnapshotToken(queryClient)
 
   if (message?.messageId) {
-    const key = `m:${message.messageId}`
-    if (!state.inFlightPrefetches.has(key)) {
-      state.inFlightPrefetches.add(key)
-      void prefetchCommunityMessage(queryClient, message.messageId, { channelId: message.channelId })
-        .catch(() => undefined)
-        .finally(() => state.inFlightPrefetches.delete(key))
-    }
+    enqueueAttentionPrefetch(state, `m:${message.messageId}`, () =>
+      prefetchCommunityMessage(queryClient, message.messageId!, { channelId: message.channelId }),
+    )
   } else if (message?.channelId) {
-    const key = `c:${message.channelId}`
-    if (!state.inFlightPrefetches.has(key)) {
-      state.inFlightPrefetches.add(key)
-      void prefetchCommunityLatestMessage(queryClient, message.channelId)
-        .catch(() => undefined)
-        .finally(() => state.inFlightPrefetches.delete(key))
-    }
+    enqueueAttentionPrefetch(state, `c:${message.channelId}`, () =>
+      prefetchCommunityLatestMessage(queryClient, message.channelId!),
+    )
   }
 
   if (state.microtaskQueued) return
@@ -389,22 +389,7 @@ export function scheduleAccountAttentionReconcile(queryClient: QueryClient, mess
     state.dirty = true
     return
   }
-  const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
-  if (query?.state.fetchStatus === "fetching") {
-    state.dirty = true
-    if (!state.unsubscribe) {
-      state.unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-        if (event.query.queryHash !== query.queryHash) return
-        if (event.query.state.fetchStatus !== "idle") return
-        state.unsubscribe?.()
-        state.unsubscribe = null
-        if (!state.dirty || state.cooldownTimer !== null) return
-        state.dirty = false
-        dispatchAccountAttentionReconcile(queryClient, state)
-      })
-    }
-    return
-  }
+  if (deferUntilAttentionIdle(queryClient, state)) return
 
   state.microtaskQueued = true
   queueMicrotask(() => {

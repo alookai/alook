@@ -101,84 +101,52 @@ function extractRawPathAndQuery(rawUrl: string): { rawPath: string; hasQuery: bo
   return { rawPath: beforeHash, hasQuery: false }
 }
 
+const JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+const TEXT_CONTENT_TYPE = "text/plain; charset=utf-8"
+const GZIP_CONTENT_TYPE = "application/gzip"
+const ZIP_CONTENT_TYPE = "application/zip"
+const NOT_FOUND_ROUTE: ReleaseHostRejectedRoute = { kind: "rejected", status: 404, message: "Not found" }
+
+type AssetRule = { readonly contentType: string; readonly maxBytes: number }
+
+const MANIFEST_JSON_RULE: AssetRule = { contentType: JSON_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson }
+const MINISIG_RULE: AssetRule = { contentType: TEXT_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.minisig }
+const NODE_SHASUMS_RULE: AssetRule = { contentType: TEXT_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.nodeShasums }
+const NODE_TAR_RULE: AssetRule = { contentType: GZIP_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive }
+const NODE_ZIP_RULE: AssetRule = { contentType: ZIP_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive }
+
+function buildChannelRoute(channel: ReleaseHostChannel, part: ReleaseHostChannelPart): ReleaseHostChannelRoute {
+  const { manifestFilename, sigFilename } = CHANNEL_ASSET_FILENAMES[channel]
+  const rule = part === "manifest" ? MANIFEST_JSON_RULE : MINISIG_RULE
+  return { kind: "channel", channel, part, manifestFilename, sigFilename, ...rule }
+}
+
 const CHANNEL_ROUTES: Readonly<Record<string, ReleaseHostChannelRoute>> = {
-  "/daemon/manifest.json": {
-    kind: "channel",
-    channel: "stable",
-    part: "manifest",
-    manifestFilename: "manifest.json",
-    sigFilename: "manifest.json.minisig",
-    contentType: "application/json; charset=utf-8",
-    maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
-  },
-  "/daemon/manifest.json.minisig": {
-    kind: "channel",
-    channel: "stable",
-    part: "signature",
-    manifestFilename: "manifest.json",
-    sigFilename: "manifest.json.minisig",
-    contentType: "text/plain; charset=utf-8",
-    maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
-  },
-  "/daemon/manifest-prerelease.json": {
-    kind: "channel",
-    channel: "prerelease",
-    part: "manifest",
-    manifestFilename: "manifest-prerelease.json",
-    sigFilename: "manifest-prerelease.json.minisig",
-    contentType: "application/json; charset=utf-8",
-    maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
-  },
-  "/daemon/manifest-prerelease.json.minisig": {
-    kind: "channel",
-    channel: "prerelease",
-    part: "signature",
-    manifestFilename: "manifest-prerelease.json",
-    sigFilename: "manifest-prerelease.json.minisig",
-    contentType: "text/plain; charset=utf-8",
-    maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
-  },
+  "/daemon/manifest.json": buildChannelRoute("stable", "manifest"),
+  "/daemon/manifest.json.minisig": buildChannelRoute("stable", "signature"),
+  "/daemon/manifest-prerelease.json": buildChannelRoute("prerelease", "manifest"),
+  "/daemon/manifest-prerelease.json.minisig": buildChannelRoute("prerelease", "signature"),
+}
+
+const STATIC_DAEMON_ASSETS: Readonly<Record<string, AssetRule>> = {
+  "manifest.json": MANIFEST_JSON_RULE,
+  "manifest.json.minisig": MINISIG_RULE,
+  "manifest-prerelease.json": MANIFEST_JSON_RULE,
+  "manifest-prerelease.json.minisig": MINISIG_RULE,
 }
 
 function matchDaemonReleaseAsset(tag: string, asset: string): ReleaseHostRoute {
-  if (tag.length > MAX_DAEMON_TAG_LENGTH) {
-    return { kind: "rejected", status: 404, message: "Not found" }
-  }
-  const tagMatch = DAEMON_TAG_RE.exec(tag)
-  if (!tagMatch) {
-    return { kind: "rejected", status: 404, message: "Not found" }
-  }
+  const tagMatch = tag.length <= MAX_DAEMON_TAG_LENGTH ? DAEMON_TAG_RE.exec(tag) : null
+  if (!tagMatch) return NOT_FOUND_ROUTE
   const version = tagMatch[1]
-  const allowedAssets: Readonly<Record<string, { contentType: string; maxBytes: number }>> = {
-    [`alook-daemon-${version}.tar.gz`]: {
-      contentType: "application/gzip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.daemonTarball,
-    },
-    [`alook-daemon-${version}.tar.gz.minisig`]: {
-      contentType: "text/plain; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
-    },
-    "manifest.json": {
-      contentType: "application/json; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
-    },
-    "manifest.json.minisig": {
-      contentType: "text/plain; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
-    },
-    "manifest-prerelease.json": {
-      contentType: "application/json; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
-    },
-    "manifest-prerelease.json.minisig": {
-      contentType: "text/plain; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
-    },
-  }
-  const matched = allowedAssets[asset]
-  if (!matched) {
-    return { kind: "rejected", status: 404, message: "Not found" }
-  }
+  const matched =
+    STATIC_DAEMON_ASSETS[asset]
+    ?? (asset === `alook-daemon-${version}.tar.gz`
+      ? { contentType: GZIP_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.daemonTarball }
+      : asset === `alook-daemon-${version}.tar.gz.minisig`
+        ? MINISIG_RULE
+        : undefined)
+  if (!matched) return NOT_FOUND_ROUTE
   return {
     kind: "immutable",
     upstreamKind: "github-release",
@@ -189,52 +157,24 @@ function matchDaemonReleaseAsset(tag: string, asset: string): ReleaseHostRoute {
   }
 }
 
+const NODE_SHASUM_FILES = new Set(["SHASUMS256.txt", "SHASUMS256.txt.asc", "SHASUMS256.txt.sig"])
+const NODE_TAR_SUFFIXES = new Set(["darwin-arm64.tar.gz", "darwin-x64.tar.gz", "linux-arm64.tar.gz", "linux-x64.tar.gz"])
+const NODE_ZIP_SUFFIXES = new Set(["win-x64.zip", "win-arm64.zip"])
+
 function matchNodeAsset(version: string, file: string): ReleaseHostRoute {
   if (version.length > MAX_NODE_VERSION_LENGTH || !NODE_V22_VERSION_RE.test(version)) {
-    return { kind: "rejected", status: 404, message: "Not found" }
+    return NOT_FOUND_ROUTE
   }
-  const allowedFiles: Readonly<Record<string, { contentType: string; maxBytes: number }>> = {
-    "SHASUMS256.txt": {
-      contentType: "text/plain; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeShasums,
-    },
-    "SHASUMS256.txt.asc": {
-      contentType: "text/plain; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeShasums,
-    },
-    "SHASUMS256.txt.sig": {
-      contentType: "text/plain; charset=utf-8",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeShasums,
-    },
-    [`node-${version}-darwin-arm64.tar.gz`]: {
-      contentType: "application/gzip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive,
-    },
-    [`node-${version}-darwin-x64.tar.gz`]: {
-      contentType: "application/gzip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive,
-    },
-    [`node-${version}-linux-arm64.tar.gz`]: {
-      contentType: "application/gzip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive,
-    },
-    [`node-${version}-linux-x64.tar.gz`]: {
-      contentType: "application/gzip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive,
-    },
-    [`node-${version}-win-x64.zip`]: {
-      contentType: "application/zip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive,
-    },
-    [`node-${version}-win-arm64.zip`]: {
-      contentType: "application/zip",
-      maxBytes: RELEASE_HOST_MAX_BYTES.nodeArchive,
-    },
-  }
-  const matched = allowedFiles[file]
-  if (!matched) {
-    return { kind: "rejected", status: 404, message: "Not found" }
-  }
+  const prefix = `node-${version}-`
+  const suffix = file.startsWith(prefix) ? file.slice(prefix.length) : null
+  const matched = NODE_SHASUM_FILES.has(file)
+    ? NODE_SHASUMS_RULE
+    : suffix && NODE_TAR_SUFFIXES.has(suffix)
+      ? NODE_TAR_RULE
+      : suffix && NODE_ZIP_SUFFIXES.has(suffix)
+        ? NODE_ZIP_RULE
+        : undefined
+  if (!matched) return NOT_FOUND_ROUTE
   return {
     kind: "immutable",
     upstreamKind: "nodejs-dist",

@@ -24,8 +24,94 @@ import {
 import { AuditLogWakeTriggerPayloadSchema } from "../../src/schemas"
 
 describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () => {
+  const NOW_ISO = "2026-11-28T00:00:00.000Z"
   let sqlite: Sqlite.Database
   let db: Database
+
+  const seedUser = (id: string, name: string, discriminator: string, email: string, opts: { isBot?: boolean; ownerUserId?: string | null } = {}) => {
+    db.insert(coreSchema.user).values({
+      id,
+      name,
+      discriminator,
+      email,
+      emailVerified: true,
+      isBot: opts.isBot ?? false,
+      ownerUserId: opts.ownerUserId ?? null,
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    }).run()
+  }
+
+  const seedChannelWithMessage = (opts: {
+    id: string
+    type: string
+    msgId: string
+    seq: number
+    content: string
+    name?: string
+    serverId?: string | null
+    parentChannelId?: string | null
+    parentMessageId?: string | null
+    position?: number
+    members?: string[]
+    blockedPeer?: string
+  }) => {
+    db.insert(communitySchema.communityChannel).values({
+      id: opts.id,
+      serverId: opts.serverId ?? null,
+      name: opts.name ?? "",
+      type: opts.type,
+      parentChannelId: opts.parentChannelId ?? null,
+      parentMessageId: opts.parentMessageId ?? null,
+      topic: "",
+      isPrivate: false,
+      position: opts.position ?? 0,
+      archived: 0,
+      messageCount: 1,
+      creatorId: "owner_1",
+      createdAt: NOW_ISO,
+    }).run()
+    if (opts.members?.length) {
+      db.insert(communitySchema.communityChannelMember).values(
+        opts.members.map((userId) => ({ id: `${opts.id}_${userId}`, channelId: opts.id, userId, relation: "access", addedAt: NOW_ISO })),
+      ).run()
+    }
+    if (opts.blockedPeer) {
+      db.insert(communitySchema.communityFriendship).values({
+        id: `fr_block_${opts.id}`,
+        requesterId: "owner_1",
+        addresseeId: opts.blockedPeer,
+        status: "blocked",
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+      }).run()
+    }
+    db.insert(communitySchema.communityMessage).values({
+      id: opts.msgId,
+      channelId: opts.id,
+      authorId: "owner_1",
+      content: opts.content,
+      type: "default",
+      seq: opts.seq,
+      createdAt: NOW_ISO,
+    }).run()
+  }
+
+  const withBatchSpy = async <T>(
+    onBatch: (stmts: readonly (PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } })[], origBatch: (stmts: unknown[]) => Promise<unknown[]>) => Promise<unknown[]>,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    const dbAny = db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }
+    const origBatch = dbAny.batch
+    ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
+    dbAny.batch = (stmts) => onBatch(stmts as readonly (PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } })[], origBatch)
+    try {
+      return await fn()
+    } finally {
+      dbAny.batch = origBatch
+      delete (sqlite as unknown as { batch?: unknown }).batch
+    }
+  }
 
   beforeEach(() => {
     const migrated = createMigratedDb()
@@ -47,89 +133,22 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
         }),
       )()
 
-    const nowIso = "2026-11-28T00:00:00.000Z"
-    db.insert(coreSchema.user)
-      .values([
-        {
-          id: "owner_1",
-          name: "gus",
-          discriminator: "1813",
-          email: "gus@test.local",
-          emailVerified: true,
-          isBot: false,
-          ownerUserId: null,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        {
-          id: "bot_1",
-          name: "Claudette",
-          discriminator: "5211",
-          email: "bot1@test.local",
-          emailVerified: true,
-          isBot: true,
-          ownerUserId: "owner_1",
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-      ])
-      .run()
-    db.insert(machineSchema.communityMachine)
-      .values({
-        id: "mach_1",
-        userId: "owner_1",
-        hostname: "macbook",
-        displayName: "MacBook",
-        status: "online",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .run()
-    db.insert(machineSchema.communityBotBinding)
-      .values({
-        userId: "bot_1",
-        machineId: "mach_1",
-        runtime: "codex",
-        isActive: true,
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityServer)
-      .values({
-        id: "srv_1",
-        name: "Alook",
-        discriminator: "5620",
-        ownerId: "owner_1",
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityServerMember)
-      .values([
-        { serverId: "srv_1", userId: "owner_1", role: "owner", joinedAt: nowIso },
-        { serverId: "srv_1", userId: "bot_1", role: "member", joinedAt: nowIso },
-      ])
-      .run()
-    db.insert(communitySchema.communityChannel)
-      .values({
-        id: "ch_1",
-        serverId: "srv_1",
-        name: "general",
-        type: "text",
-        isPrivate: false,
-        position: 0,
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityMessage)
-      .values({
-        id: "msg_1",
-        channelId: "ch_1",
-        authorId: "owner_1",
-        seq: 42,
-        content: "Check CI daily",
-        createdAt: nowIso,
-      })
-      .run()
+    seedUser("owner_1", "gus", "1813", "gus@test.local")
+    seedUser("bot_1", "Claudette", "5211", "bot1@test.local", { isBot: true, ownerUserId: "owner_1" })
+    db.insert(machineSchema.communityMachine).values({
+      id: "mach_1", userId: "owner_1", hostname: "macbook", displayName: "MacBook", status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,
+    }).run()
+    db.insert(machineSchema.communityBotBinding).values({
+      userId: "bot_1", machineId: "mach_1", runtime: "codex", isActive: true, createdAt: NOW_ISO,
+    }).run()
+    db.insert(communitySchema.communityServer).values({
+      id: "srv_1", name: "Alook", discriminator: "5620", ownerId: "owner_1", createdAt: NOW_ISO,
+    }).run()
+    db.insert(communitySchema.communityServerMember).values([
+      { serverId: "srv_1", userId: "owner_1", role: "owner", joinedAt: NOW_ISO },
+      { serverId: "srv_1", userId: "bot_1", role: "member", joinedAt: NOW_ISO },
+    ]).run()
+    seedChannelWithMessage({ id: "ch_1", serverId: "srv_1", name: "general", type: "text", msgId: "msg_1", seq: 42, content: "Check CI daily" })
   })
 
   afterEach(() => {
@@ -213,46 +232,25 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     )
 
   const seedSecondBot = (opts?: { machineId?: string; inServer?: boolean }) => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
     const machineId = opts?.machineId ?? "mach_1"
     sqlite
       .prepare(
         `INSERT OR IGNORE INTO user_product_plan (user_id, plan_id, assigned_at, updated_at) VALUES ('owner_1', 'house', ?, ?)`,
       )
-      .run(nowIso, nowIso)
-    db.insert(coreSchema.user)
-      .values({
-        id: "bot_2",
-        name: "Maia",
-        discriminator: "6751",
-        email: "bot2@test.local",
-        emailVerified: true,
-        isBot: true,
-        ownerUserId: "owner_1",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .run()
+      .run(NOW_ISO, NOW_ISO)
+    seedUser("bot_2", "Maia", "6751", "bot2@test.local", { isBot: true, ownerUserId: "owner_1" })
     if (machineId !== "mach_1") {
-      db.insert(machineSchema.communityMachine)
-        .values({
-          id: machineId,
-          userId: "owner_1",
-          hostname: "mini",
-          displayName: "Mac Mini",
-          status: "online",
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        })
-        .run()
+      db.insert(machineSchema.communityMachine).values({
+        id: machineId, userId: "owner_1", hostname: "mini", displayName: "Mac Mini", status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,
+      }).run()
     }
-    db.insert(machineSchema.communityBotBinding)
-      .values({ userId: "bot_2", machineId, runtime: "codex", isActive: true, createdAt: nowIso })
-      .run()
+    db.insert(machineSchema.communityBotBinding).values({
+      userId: "bot_2", machineId, runtime: "codex", isActive: true, createdAt: NOW_ISO,
+    }).run()
     if (opts?.inServer !== false) {
-      db.insert(communitySchema.communityServerMember)
-        .values({ serverId: "srv_1", userId: "bot_2", role: "member", joinedAt: nowIso })
-        .run()
+      db.insert(communitySchema.communityServerMember).values({
+        serverId: "srv_1", userId: "bot_2", role: "member", joinedAt: NOW_ISO,
+      }).run()
     }
   }
 
@@ -262,52 +260,28 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     msgId: string,
     seq: number,
     opts?: { blocked?: boolean },
-  ) => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
-    db.insert(communitySchema.communityChannel)
-      .values({
-        id: channelId,
-        serverId: null,
-        name: "",
-        type: "dm",
-        topic: "",
-        position: 0,
-        archived: 0,
-        messageCount: 1,
-        creatorId: "owner_1",
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityChannelMember)
-      .values([
-        { id: `${channelId}_owner`, channelId, userId: "owner_1", relation: "access", addedAt: nowIso },
-        { id: `${channelId}_${peerBotId}`, channelId, userId: peerBotId, relation: "access", addedAt: nowIso },
-      ])
-      .run()
-    if (opts?.blocked) {
-      db.insert(communitySchema.communityFriendship)
-        .values({
-          id: `fr_block_${channelId}`,
-          requesterId: "owner_1",
-          addresseeId: peerBotId,
-          status: "blocked",
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        })
-        .run()
-    }
-    db.insert(communitySchema.communityMessage)
-      .values({
-        id: msgId,
-        channelId,
-        authorId: "owner_1",
-        content: `DM ${channelId}`,
-        type: "default",
-        seq,
-        createdAt: nowIso,
-      })
-      .run()
-  }
+  ) =>
+    seedChannelWithMessage({
+      id: channelId,
+      type: "dm",
+      msgId,
+      seq,
+      content: `DM ${channelId}`,
+      members: ["owner_1", peerBotId],
+      blockedPeer: opts?.blocked ? peerBotId : undefined,
+    })
+
+  const enqueueInbox = (
+    overrides: Partial<Parameters<typeof communityBotPrivateInbox.enqueuePrivateInboxEvent>[1]> &
+      Pick<Parameters<typeof communityBotPrivateInbox.enqueuePrivateInboxEvent>[1], "sourceKind" | "sourceId" | "eventType" | "summary" | "promptText">,
+  ) =>
+    communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      status: "pending",
+      nowMs: 1_700_000_601_000,
+      ...overrides,
+    })
 
   it("records wake_trigger audit row and broadcasts when a webhook dispatches", async () => {
     const webhook = await createWebhook({ name: "GitHub alook", provider: "github", tokenHash: "tok_hash_1" })
@@ -532,38 +506,7 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("handles DM schedule surface checks (allowed vs blocked), pending push retry, and resync schedule backfill", async () => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
-    db.insert(communitySchema.communityChannel)
-      .values({
-        id: "ch_dm_sched",
-        serverId: null,
-        name: "",
-        type: "dm",
-        topic: "",
-        position: 0,
-        archived: 0,
-        messageCount: 1,
-        creatorId: "owner_1",
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityChannelMember)
-      .values([
-        { id: "dm_cm_1", channelId: "ch_dm_sched", userId: "owner_1", relation: "access", addedAt: nowIso },
-        { id: "dm_cm_2", channelId: "ch_dm_sched", userId: "bot_1", relation: "access", addedAt: nowIso },
-      ])
-      .run()
-    db.insert(communitySchema.communityMessage)
-      .values({
-        id: "msg_dm_sched",
-        channelId: "ch_dm_sched",
-        authorId: "owner_1",
-        content: "remind me in DM",
-        type: "default",
-        seq: 1,
-        createdAt: nowIso,
-      })
-      .run()
+    seedDmChannel("ch_dm_sched", "bot_1", "msg_dm_sched", 1)
 
     // 1. DM schedule run with allowed DM surface -> dispatches, and when push fails -> marks pending error
     const dmEventObj = await createSchedule({
@@ -583,16 +526,14 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     expect(retryRes.outcome).toBe("pending")
 
     // 2. Blocking the DM peer causes schedule dispatch to fail closed with blocked_access
-    db.insert(communitySchema.communityFriendship)
-      .values({
-        id: "fr_block_sched",
-        requesterId: "owner_1",
-        addresseeId: "bot_1",
-        status: "blocked",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .run()
+    db.insert(communitySchema.communityFriendship).values({
+      id: "fr_block_sched",
+      requesterId: "owner_1",
+      addresseeId: "bot_1",
+      status: "blocked",
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    }).run()
     const blockedRes = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), dmEvent!, {
       notifyScheduleChange: async () => {},
     })
@@ -729,15 +670,12 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       promptText: "p-wh-1",
       nowMs: baseMs + 10_000,
     })
-    await communityBotWebhook.createBotWebhookDelivery(db, {
-      ownerUserId: "owner_1",
+    await createDelivery(wh2.id, {
       botUserId: "bot_2",
-      webhookId: wh2.id,
       externalDeliveryId: "ext_b_2",
       eventType: "im.message",
       summary: "TG 1",
       promptText: "p-im-2",
-      status: "pending",
       nowMs: baseMs + 11_000,
     })
 
@@ -911,58 +849,20 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("resolves thread (deduped needRefFallback), group_dm, and work_thread channel refs and skips acked runs in batch", async () => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
     seedSecondBot()
-    db.insert(communitySchema.communityChannel)
-      .values([
-        {
-          id: "ch_thread_1",
-          serverId: "srv_1",
-          name: "Thread",
-          type: "thread",
-          parentChannelId: "ch_1",
-          parentMessageId: "msg_1",
-          isPrivate: false,
-          position: 1,
-          createdAt: nowIso,
-        },
-        {
-          id: "grp_1",
-          serverId: null,
-          name: "Ops Group",
-          type: "group_dm",
-          isPrivate: false,
-          position: 0,
-          creatorId: "owner_1",
-          createdAt: nowIso,
-        },
-        {
-          id: "wt_1",
-          serverId: null,
-          name: "Workbench",
-          type: "work_thread",
-          isPrivate: false,
-          position: 0,
-          creatorId: "owner_1",
-          createdAt: nowIso,
-        },
-      ])
-      .run()
-    db.insert(communitySchema.communityChannelMember)
-      .values([
-        { id: "grp_owner", channelId: "grp_1", userId: "owner_1", relation: "access", addedAt: nowIso },
-        { id: "grp_bot1", channelId: "grp_1", userId: "bot_1", relation: "access", addedAt: nowIso },
-        { id: "wt_owner", channelId: "wt_1", userId: "owner_1", relation: "access", addedAt: nowIso },
-        { id: "wt_bot1", channelId: "wt_1", userId: "bot_1", relation: "access", addedAt: nowIso },
-      ])
-      .run()
-    db.insert(communitySchema.communityMessage)
-      .values([
-        { id: "msg_thread_1", channelId: "ch_thread_1", authorId: "owner_1", seq: 5, content: "Thread", createdAt: nowIso },
-        { id: "msg_grp_1", channelId: "grp_1", authorId: "owner_1", seq: 3, content: "Group", createdAt: nowIso },
-        { id: "msg_wt_1", channelId: "wt_1", authorId: "owner_1", seq: 4, content: "Work", createdAt: nowIso },
-      ])
-      .run()
+    seedChannelWithMessage({
+      id: "ch_thread_1", serverId: "srv_1", name: "Thread", type: "thread",
+      parentChannelId: "ch_1", parentMessageId: "msg_1", position: 1,
+      msgId: "msg_thread_1", seq: 5, content: "Thread",
+    })
+    seedChannelWithMessage({
+      id: "grp_1", name: "Ops Group", type: "group_dm",
+      members: ["owner_1", "bot_1"], msgId: "msg_grp_1", seq: 3, content: "Group",
+    })
+    seedChannelWithMessage({
+      id: "wt_1", name: "Workbench", type: "work_thread",
+      members: ["owner_1", "bot_1"], msgId: "msg_wt_1", seq: 4, content: "Work",
+    })
 
     const baseMs = 1_700_000_500_000
     const sThread1 = await createSchedule({ title: "Thread job 1", sourceMessageId: "msg_thread_1", sourceChannelId: "ch_thread_1", startAtMs: baseMs })
@@ -998,22 +898,9 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("enforces page access checks in batch (allowed + page_access_revoked) and preserves CAS on mid-batch concurrent ack", async () => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
-    db.insert(coreSchema.user)
-      .values({
-        id: "reader_1",
-        name: "Reader",
-        discriminator: "3333",
-        email: "reader@test.local",
-        emailVerified: true,
-        isBot: false,
-        ownerUserId: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .run()
+    seedUser("reader_1", "Reader", "3333", "reader@test.local")
     db.insert(communitySchema.communityServerMember)
-      .values({ serverId: "srv_1", userId: "reader_1", role: "member", joinedAt: nowIso })
+      .values({ serverId: "srv_1", userId: "reader_1", role: "member", joinedAt: NOW_ISO })
       .run()
 
     const archive = await communityAttachment.createAttachment(db, {
@@ -1031,27 +918,14 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       botId: "bot_1",
       type: "page",
       title: "Interactive batch page",
-      createdAt: nowIso,
+      createdAt: NOW_ISO,
     })
-    db.insert(communitySchema.communityMessage)
-      .values({
-        id: "msg_page_1",
-        channelId: "ch_1",
-        authorId: "bot_1",
-        seq: 43,
-        content: "Shared interactive page",
-        createdAt: nowIso,
-      })
-      .run()
-    await communityPage.pageBindingStatement(db, {
-      id: page.id,
-      messageId: "msg_page_1",
-      authorId: "bot_1",
-    })
+    db.insert(communitySchema.communityMessage).values({
+      id: "msg_page_1", channelId: "ch_1", authorId: "bot_1", seq: 43, content: "Shared interactive page", createdAt: NOW_ISO,
+    }).run()
+    await communityPage.pageBindingStatement(db, { id: page.id, messageId: "msg_page_1", authorId: "bot_1" })
 
-    const ownerPageEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const ownerPageEv = await enqueueInbox({
       sourceKind: "page",
       sourceId: page.id,
       senderId: "owner_1",
@@ -1060,12 +934,9 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       eventType: "page.send",
       summary: "Owner click",
       promptText: "owner-page-prompt",
-      status: "pending",
       nowMs: 1_700_000_601_000,
     })
-    const revokedPageEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const revokedPageEv = await enqueueInbox({
       sourceKind: "page",
       sourceId: page.id,
       sourceRefId: "msg_page_1",
@@ -1075,7 +946,6 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       eventType: "page.send",
       summary: "Reader click",
       promptText: "reader-page-prompt",
-      status: "pending",
       nowMs: 1_700_000_602_000,
     })
     // Revoke reader access by hiding owner's bots in the server before batch dispatch
@@ -1122,35 +992,18 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     seedSecondBot({ machineId: "mach_2", inServer: false })
 
     const wh1 = await createWebhook({ name: "Many", provider: "github", tokenHash: "tok_many" })
-    const wh2 = await createWebhook({
-      botUserId: "bot_2",
-      name: "Large",
-      provider: "generic",
-      tokenHash: "tok_large",
-    })
+    const wh2 = await createWebhook({ botUserId: "bot_2", name: "Large", provider: "generic", tokenHash: "tok_large" })
     const events: communityBotPrivateInbox.StoredBotPrivateInboxEvent[] = []
     for (let i = 0; i < 66; i++) {
       const d = await createDelivery(wh1.id, {
-        externalDeliveryId: `ext_many_${i}`,
-        eventType: "push",
-        summary: `M${i}`,
-        promptText: `p-${i}`,
-        nowMs: 1_700_000_700_000 + i,
+        externalDeliveryId: `ext_many_${i}`, eventType: "push", summary: `M${i}`, promptText: `p-${i}`, nowMs: 1_700_000_700_000 + i,
       })
       events.push(d.delivery)
     }
     const bigPrompt = "A".repeat(300 * 1024)
     for (let i = 0; i < 2; i++) {
-      const d = await communityBotWebhook.createBotWebhookDelivery(db, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_2",
-        webhookId: wh2.id,
-        externalDeliveryId: `ext_big_${i}`,
-        eventType: "blob",
-        summary: `Big ${i}`,
-        promptText: bigPrompt,
-        status: "pending",
-        nowMs: 1_700_000_800_000 + i,
+      const d = await createDelivery(wh2.id, {
+        botUserId: "bot_2", externalDeliveryId: `ext_big_${i}`, eventType: "blob", summary: `Big ${i}`, promptText: bigPrompt, nowMs: 1_700_000_800_000 + i,
       })
       events.push(d.delivery)
     }
@@ -1189,49 +1042,17 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
 
     const wh1 = await createWebhook({ name: "M1", provider: "github", tokenHash: "tok_iso_1" })
     const wh2 = await createWebhook({ botUserId: "bot_2", name: "M2", provider: "github", tokenHash: "tok_iso_2" })
-    const d1 = await createDelivery(wh1.id, {
-      externalDeliveryId: "ext_iso_1",
-      eventType: "push",
-      summary: "M1 ok",
-      promptText: "m1-ok",
-      nowMs: 1_700_000_900_000,
-    })
-    const d2a = await communityBotWebhook.createBotWebhookDelivery(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_2",
-      webhookId: wh2.id,
-      externalDeliveryId: "ext_iso_2a",
-      eventType: "push",
-      summary: "M2 boom a",
-      promptText: "m2-boom-a",
-      status: "pending",
-      nowMs: 1_700_000_901_000,
-    })
-    const d2b = await communityBotWebhook.createBotWebhookDelivery(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_2",
-      webhookId: wh2.id,
-      externalDeliveryId: "ext_iso_2b",
-      eventType: "push",
-      summary: "M2 boom b",
-      promptText: "m2-boom-b",
-      status: "pending",
-      nowMs: 1_700_000_902_000,
-    })
+    const d1 = await createDelivery(wh1.id, { externalDeliveryId: "ext_iso_1", eventType: "push", summary: "M1 ok", promptText: "m1-ok", nowMs: 1_700_000_900_000 })
+    const d2a = await createDelivery(wh2.id, { botUserId: "bot_2", externalDeliveryId: "ext_iso_2a", eventType: "push", summary: "M2 boom a", promptText: "m2-boom-a", nowMs: 1_700_000_901_000 })
+    const d2b = await createDelivery(wh2.id, { botUserId: "bot_2", externalDeliveryId: "ext_iso_2b", eventType: "push", summary: "M2 boom b", promptText: "m2-boom-b", nowMs: 1_700_000_902_000 })
     const blockedSched = await createSchedule({
       title: "Blocked DM during throw",
       sourceMessageId: "msg_dm_err_iso",
       sourceChannelId: "ch_dm_err_iso",
       startAtMs: 1_700_000_903_000,
     })
-    const [blockedClaimed] = await communitySchedule.claimDueEventOccurrences(
-      db,
-      [blockedSched],
-      1_700_000_904_000,
-    )
-    const missingRunEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const [blockedClaimed] = await communitySchedule.claimDueEventOccurrences(db, [blockedSched], 1_700_000_904_000)
+    const missingRunEv = await enqueueInbox({
       sourceKind: "schedule",
       sourceId: "sch_missing",
       sourceRefId: null,
@@ -1239,12 +1060,9 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       eventType: "schedule.triggered",
       summary: "No run",
       promptText: "",
-      status: "pending",
       nowMs: 1_700_000_905_000,
     })
-    const throwingPageEv = await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const throwingPageEv = await enqueueInbox({
       sourceKind: "page",
       sourceId: "pg_throw",
       senderId: "owner_1",
@@ -1253,7 +1071,6 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       eventType: "page.send",
       summary: "Page error",
       promptText: "page-err",
-      status: "pending",
       nowMs: 1_700_000_906_000,
     })
 
@@ -1268,14 +1085,7 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
           if (machineId === "mach_2") throw new Error("mach_2 single throw")
           return { sent: 1 }
         },
-        [
-          d1.delivery,
-          d2a.delivery,
-          d2b.delivery,
-          blockedClaimed!.inboxEvent!,
-          missingRunEv.event,
-          throwingPageEv.event,
-        ],
+        [d1.delivery, d2a.delivery, d2b.delivery, blockedClaimed!.inboxEvent!, missingRunEv.event, throwingPageEv.event],
         {
           pushAgentEventsBatch: async (machineId) => {
             if (machineId === "mach_2") throw new Error("mach_2 batch throw")
@@ -1295,18 +1105,9 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       expect(statusOf(d1.delivery.id)).toEqual({ status: "dispatched", last_error: null })
       expect(statusOf(d2a.delivery.id)).toEqual({ status: "pending", last_error: "machine_offline" })
       expect(statusOf(d2b.delivery.id)).toEqual({ status: "pending", last_error: "machine_offline" })
-      expect(statusOf(blockedClaimed!.inboxEvent!.id)).toEqual({
-        status: "failed",
-        last_error: "source_message_inaccessible",
-      })
-      expect(statusOf(missingRunEv.event.id)).toEqual({
-        status: "ignored",
-        last_error: "schedule_run_missing",
-      })
-      expect(statusOf(throwingPageEv.event.id)).toEqual({
-        status: "pending",
-        last_error: "page_access_check_failed",
-      })
+      expect(statusOf(blockedClaimed!.inboxEvent!.id)).toEqual({ status: "failed", last_error: "source_message_inaccessible" })
+      expect(statusOf(missingRunEv.event.id)).toEqual({ status: "ignored", last_error: "schedule_run_missing" })
+      expect(statusOf(throwingPageEv.event.id)).toEqual({ status: "pending", last_error: "page_access_check_failed" })
       expect(await listActivity()).toHaveLength(1)
     } finally {
       pageSpy.mockRestore()
@@ -1322,77 +1123,53 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     }
     const claimed = await communitySchedule.claimDueEventOccurrences(db, scheds, baseMs + 50_000)
     const batchSizes: number[] = []
-    ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
-    const origBatch = (db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch
-    ;(db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch = (stmts) => {
-      batchSizes.push(stmts.length)
-      return origBatch(stmts)
-    }
-    try {
-      const res = await dispatchBotPrivateInboxEventsBatch(
-        db,
-        async () => ({ sent: 1 }),
-        claimed.map((c) => c.inboxEvent!),
-        { pushAgentEventsBatch: async () => ({ sent: 1 }) },
-      )
-      expect(res.dispatched).toBe(26)
-      // 26 schedule pairs = 52 statements; chunks into [50, 2] (both even — no pair ever split!)
-      expect(batchSizes.filter((n) => n === 50 || n === 2)).toEqual([50, 2])
-    } finally {
-      delete (sqlite as unknown as { batch?: unknown }).batch
-    }
+    await withBatchSpy(
+      (stmts, origBatch) => {
+        batchSizes.push(stmts.length)
+        return origBatch(stmts as unknown[])
+      },
+      async () => {
+        const res = await dispatchBotPrivateInboxEventsBatch(
+          db,
+          async () => ({ sent: 1 }),
+          claimed.map((c) => c.inboxEvent!),
+          { pushAgentEventsBatch: async () => ({ sent: 1 }) },
+        )
+        expect(res.dispatched).toBe(26)
+        // 26 schedule pairs = 52 statements; chunks into [50, 2] (both even — no pair ever split!)
+        expect(batchSizes.filter((n) => n === 50 || n === 2)).toEqual([50, 2])
+      },
+    )
   })
 
   it("batches multi-owner schedule and webhook lookups in single db.batch waves while enforcing owner isolation", async () => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
-    db.insert(coreSchema.user).values([
-      { id: "owner_2", name: "bob", discriminator: "2002", email: "bob@test.local", emailVerified: true, isBot: false, ownerUserId: null, createdAt: nowIso, updatedAt: nowIso },
-      { id: "bot_2", name: "Nova", discriminator: "2022", email: "bot2@test.local", emailVerified: true, isBot: true, ownerUserId: "owner_2", createdAt: nowIso, updatedAt: nowIso },
-    ]).run()
+    seedUser("owner_2", "bob", "2002", "bob@test.local")
+    seedUser("bot_2", "Nova", "2022", "bot2@test.local", { isBot: true, ownerUserId: "owner_2" })
     db.insert(machineSchema.communityMachine).values({
-      id: "mach_2", userId: "owner_2", hostname: "linux", displayName: "Linux", status: "online", createdAt: nowIso, updatedAt: nowIso,
+      id: "mach_2", userId: "owner_2", hostname: "linux", displayName: "Linux", status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,
     }).run()
     db.insert(machineSchema.communityBotBinding).values({
-      userId: "bot_2", machineId: "mach_2", runtime: "codex", isActive: true, createdAt: nowIso,
+      userId: "bot_2", machineId: "mach_2", runtime: "codex", isActive: true, createdAt: NOW_ISO,
     }).run()
     db.insert(communitySchema.communityServerMember).values([
-      { serverId: "srv_1", userId: "owner_2", role: "member", joinedAt: nowIso },
-      { serverId: "srv_1", userId: "bot_2", role: "member", joinedAt: nowIso },
+      { serverId: "srv_1", userId: "owner_2", role: "member", joinedAt: NOW_ISO },
+      { serverId: "srv_1", userId: "bot_2", role: "member", joinedAt: NOW_ISO },
     ]).run()
 
     const baseMs = 1_700_002_000_000
-    const sched1 = await createSchedule({
-      title: "Owner1 Standup",
-      recurrence: { freq: "daily", interval: 1 },
-      startAtMs: baseMs,
-    })
-    const sched1b = await createSchedule({
-      title: "Owner1 Extra",
-      recurrence: { freq: "weekly", interval: 1 },
-      startAtMs: baseMs + 1_000,
-    })
+    const sched1 = await createSchedule({ title: "Owner1 Standup", recurrence: { freq: "daily", interval: 1 }, startAtMs: baseMs })
+    const sched1b = await createSchedule({ title: "Owner1 Extra", recurrence: { freq: "weekly", interval: 1 }, startAtMs: baseMs + 1_000 })
     const sched2 = await createSchedule({
-      ownerUserId: "owner_2",
-      createdByUserId: "bot_2",
-      title: "Owner2 Sync",
-      recurrence: { freq: "weekly", interval: 1 },
-      startAtMs: baseMs,
+      ownerUserId: "owner_2", createdByUserId: "bot_2", title: "Owner2 Sync", recurrence: { freq: "weekly", interval: 1 }, startAtMs: baseMs,
     })
     const claimed = await communitySchedule.claimDueEventOccurrences(db, [sched1, sched2], baseMs + 5_000)
 
     const wh1 = await createWebhook({ name: "LinearProd", provider: "linear", tokenHash: "tok_mo_1" })
     const wh1b = await createWebhook({ name: "SlackAux", provider: "generic", tokenHash: "tok_mo_1b" })
-    const wh2 = await createWebhook({
-      ownerUserId: "owner_2",
-      botUserId: "bot_2",
-      name: "GitHubProd",
-      provider: "github",
-      tokenHash: "tok_mo_2",
-    })
+    const wh2 = await createWebhook({ ownerUserId: "owner_2", botUserId: "bot_2", name: "GitHubProd", provider: "github", tokenHash: "tok_mo_2" })
     const d1 = await createDelivery(wh1.id, { externalDeliveryId: "mo_1", eventType: "Issue.create", summary: "s1", promptText: "p1", nowMs: baseMs })
     const d2 = await createDelivery(wh2.id, {
-      ownerUserId: "owner_2", botUserId: "bot_2",
-      externalDeliveryId: "mo_2", eventType: "push", summary: "s2", promptText: "p2", nowMs: baseMs,
+      ownerUserId: "owner_2", botUserId: "bot_2", externalDeliveryId: "mo_2", eventType: "push", summary: "s2", promptText: "p2", nowMs: baseMs,
     })
 
     const schedForOwnersSpy = vi.spyOn(communitySchedule, "getScheduleEventsForOwners")
@@ -1417,10 +1194,8 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       expect(whForOwnersSpy).toHaveBeenCalledTimes(1)
 
       // Positive hydration assertions: hydrated schedule titles/recurrence & webhook names/providers appear in outputs
-      expect(dispatchedCmds.find((c) => c.agentId === "bot_1" && c.prompt.includes("Owner1 Standup"))?.prompt)
-        .toContain("daily")
-      expect(dispatchedCmds.find((c) => c.agentId === "bot_2" && c.prompt.includes("Owner2 Sync"))?.prompt)
-        .toContain("weekly")
+      expect(dispatchedCmds.find((c) => c.agentId === "bot_1" && c.prompt.includes("Owner1 Standup"))?.prompt).toContain("daily")
+      expect(dispatchedCmds.find((c) => c.agentId === "bot_2" && c.prompt.includes("Owner2 Sync"))?.prompt).toContain("weekly")
       expect(broadcasts).toEqual(expect.arrayContaining([
         expect.objectContaining({
           botId: "bot_1",
@@ -1434,60 +1209,40 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
 
       // Direct positive multi-ID batching & db.batch wave count (1 native batch wave of 2 statements per helper)
       const waveSizes: number[] = []
-      const origBatch = (db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch
-      ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
-      ;(db as unknown as { batch: (stmts: readonly PromiseLike<unknown>[]) => Promise<unknown[]> }).batch = (stmts) => {
-        waveSizes.push(stmts.length)
-        return Promise.all(stmts)
-      }
-      try {
-        const multiSched = await communitySchedule.getScheduleEventsForOwners(
-          db,
-          new Map([["owner_1", [sched1.id, sched1b.id]], ["owner_2", [sched2.id]]]),
-        )
-        expect([...multiSched.keys()].sort()).toEqual([
-          `owner_1\0${sched1.id}`,
-          `owner_1\0${sched1b.id}`,
-          `owner_2\0${sched2.id}`,
-        ].sort())
-        expect(multiSched.get(`owner_1\0${sched1.id}`)?.recurrence).toEqual({ freq: "daily", interval: 1 })
-        expect(multiSched.get(`owner_2\0${sched2.id}`)?.title).toBe("Owner2 Sync")
+      await withBatchSpy(
+        (stmts) => {
+          waveSizes.push(stmts.length)
+          return Promise.all(stmts)
+        },
+        async () => {
+          const multiSched = await communitySchedule.getScheduleEventsForOwners(
+            db,
+            new Map([["owner_1", [sched1.id, sched1b.id]], ["owner_2", [sched2.id]]]),
+          )
+          expect([...multiSched.keys()].sort()).toEqual([`owner_1\0${sched1.id}`, `owner_1\0${sched1b.id}`, `owner_2\0${sched2.id}`].sort())
+          expect(multiSched.get(`owner_1\0${sched1.id}`)?.recurrence).toEqual({ freq: "daily", interval: 1 })
+          expect(multiSched.get(`owner_2\0${sched2.id}`)?.title).toBe("Owner2 Sync")
 
-        const multiWh = await communityBotWebhook.getBotWebhooksForOwners(
-          db,
-          new Map([["owner_1", [wh1.id, wh1b.id]], ["owner_2", [wh2.id]]]),
-        )
-        expect([...multiWh.keys()].sort()).toEqual([
-          `owner_1\0bot_1\0${wh1.id}`,
-          `owner_1\0bot_1\0${wh1b.id}`,
-          `owner_2\0bot_2\0${wh2.id}`,
-        ].sort())
-        expect(multiWh.get(`owner_1\0bot_1\0${wh1.id}`)?.name).toBe("LinearProd")
-        expect(multiWh.get(`owner_2\0bot_2\0${wh2.id}`)?.provider).toBe("github")
-        expect(waveSizes).toEqual([2, 2])
-      } finally {
-        ;(db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }).batch = origBatch
-        delete (sqlite as unknown as { batch?: unknown }).batch
-      }
+          const multiWh = await communityBotWebhook.getBotWebhooksForOwners(
+            db,
+            new Map([["owner_1", [wh1.id, wh1b.id]], ["owner_2", [wh2.id]]]),
+          )
+          expect([...multiWh.keys()].sort()).toEqual([`owner_1\0bot_1\0${wh1.id}`, `owner_1\0bot_1\0${wh1b.id}`, `owner_2\0bot_2\0${wh2.id}`].sort())
+          expect(multiWh.get(`owner_1\0bot_1\0${wh1.id}`)?.name).toBe("LinearProd")
+          expect(multiWh.get(`owner_2\0bot_2\0${wh2.id}`)?.provider).toBe("github")
+          expect(waveSizes).toEqual([2, 2])
+        },
+      )
 
       // Cross-owner isolation: owner_1 requesting owner_2's IDs returns empty
-      const isolatedSched = await communitySchedule.getScheduleEventsForOwners(
-        db,
-        new Map([["owner_1", [sched2.id]], ["owner_2", [sched1.id]]]),
-      )
+      const isolatedSched = await communitySchedule.getScheduleEventsForOwners(db, new Map([["owner_1", [sched2.id]], ["owner_2", [sched1.id]]]))
       expect(isolatedSched.size).toBe(0)
-      const isolatedWh = await communityBotWebhook.getBotWebhooksForOwners(
-        db,
-        new Map([["owner_1", [wh2.id]], ["owner_2", [wh1.id]]]),
-      )
+      const isolatedWh = await communityBotWebhook.getBotWebhooksForOwners(db, new Map([["owner_1", [wh2.id]], ["owner_2", [wh1.id]]]))
       expect(isolatedWh.size).toBe(0)
 
       // Error-fallback resilience: throwing webhook lookup falls back gracefully for both 1-owner and multi-owner batches
       const d1Err = await createDelivery(wh1.id, { externalDeliveryId: "mo_err_1", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000 })
-      const d2Err = await createDelivery(wh2.id, {
-        ownerUserId: "owner_2", botUserId: "bot_2",
-        externalDeliveryId: "mo_err_2", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000,
-      })
+      const d2Err = await createDelivery(wh2.id, { ownerUserId: "owner_2", botUserId: "bot_2", externalDeliveryId: "mo_err_2", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000 })
       const dSingleErr = await createDelivery(wh1.id, { externalDeliveryId: "mo_err_s", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 3_000 })
       whForOwnersSpy.mockRejectedValueOnce(new Error("transient multi-owner D1 error"))
       const multiFallback = await dispatchBotPrivateInboxEventsBatch(
@@ -1518,38 +1273,10 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("fails closed when a schedule targets a channel row with an unknown channel.type", async () => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
-    db.insert(communitySchema.communityChannel)
-      .values({
-        id: "ch_retired_sched",
-        serverId: null,
-        name: "retired-channel",
-        type: "retired_surface",
-        topic: "",
-        position: 0,
-        archived: 0,
-        messageCount: 1,
-        creatorId: "owner_1",
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityChannelMember)
-      .values([
-        { id: "ret_cm_owner", channelId: "ch_retired_sched", userId: "owner_1", relation: "access", addedAt: nowIso },
-        { id: "ret_cm_bot", channelId: "ch_retired_sched", userId: "bot_1", relation: "access", addedAt: nowIso },
-      ])
-      .run()
-    db.insert(communitySchema.communityMessage)
-      .values({
-        id: "msg_retired_sched",
-        channelId: "ch_retired_sched",
-        authorId: "owner_1",
-        content: "retired channel reminder",
-        type: "default",
-        seq: 1,
-        createdAt: nowIso,
-      })
-      .run()
+    seedChannelWithMessage({
+      id: "ch_retired_sched", name: "retired-channel", type: "retired_surface",
+      members: ["owner_1", "bot_1"], msgId: "msg_retired_sched", seq: 1, content: "retired channel reminder",
+    })
 
     const scheduleEvent = await createSchedule({
       title: "Retired channel job",
@@ -1579,132 +1306,62 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("batches multi-bot multi-machine schedules (text, dm, group_dm), webhooks, and IM in one surface batch wave and one push per machine", async () => {
-    const nowIso = "2026-11-28T00:00:00.000Z"
     seedSecondBot({ machineId: "mach_2" })
     seedDmChannel("ch_dm_baseline", "bot_1", "msg_dm_baseline", 3)
-
-    db.insert(communitySchema.communityChannel)
-      .values({
-        id: "ch_gdm_baseline",
-        serverId: null,
-        name: "Ops Group",
-        type: "group_dm",
-        topic: "",
-        position: 0,
-        archived: 0,
-        messageCount: 1,
-        creatorId: "owner_1",
-        createdAt: nowIso,
-      })
-      .run()
-    db.insert(communitySchema.communityChannelMember)
-      .values([
-        { id: "gdm_b_owner", channelId: "ch_gdm_baseline", userId: "owner_1", relation: "access", addedAt: nowIso },
-        { id: "gdm_b_bot2", channelId: "ch_gdm_baseline", userId: "bot_2", relation: "access", addedAt: nowIso },
-      ])
-      .run()
-    db.insert(communitySchema.communityMessage)
-      .values({
-        id: "msg_gdm_baseline",
-        channelId: "ch_gdm_baseline",
-        authorId: "owner_1",
-        content: "group check",
-        type: "default",
-        seq: 5,
-        createdAt: nowIso,
-      })
-      .run()
+    seedChannelWithMessage({
+      id: "ch_gdm_baseline", name: "Ops Group", type: "group_dm",
+      members: ["owner_1", "bot_2"], msgId: "msg_gdm_baseline", seq: 5, content: "group check",
+    })
 
     const baseMs = 1_700_000_400_000
     const sText = await createSchedule({ title: "Text check", startAtMs: baseMs })
     const sDm = await createSchedule({
-      title: "DM check",
-      sourceMessageId: "msg_dm_baseline",
-      sourceChannelId: "ch_dm_baseline",
-      startAtMs: baseMs + 1_000,
+      title: "DM check", sourceMessageId: "msg_dm_baseline", sourceChannelId: "ch_dm_baseline", startAtMs: baseMs + 1_000,
     })
     const sGroupDm = await createSchedule({
-      createdByUserId: "bot_2",
-      title: "Group DM check",
-      sourceMessageId: "msg_gdm_baseline",
-      sourceChannelId: "ch_gdm_baseline",
-      startAtMs: baseMs + 2_000,
+      createdByUserId: "bot_2", title: "Group DM check", sourceMessageId: "msg_gdm_baseline", sourceChannelId: "ch_gdm_baseline", startAtMs: baseMs + 2_000,
     })
     await communitySchedule.claimDueEventOccurrences(db, [sText, sDm, sGroupDm], baseMs + 5_000)
 
     const wh = await createWebhook({ name: "DeployHook", provider: "github", tokenHash: "tok_base_wh" })
-    const im = await createWebhook({
-      botUserId: "bot_2",
-      name: "TelegramOps",
-      provider: "telegram",
-      category: "im",
-      tokenHash: "tok_base_im",
-    })
-    await createDelivery(wh.id, {
-      externalDeliveryId: "base_wh_1",
-      eventType: "push",
-      summary: "Deploy ready",
-      promptText: "webhook-deploy",
-      nowMs: baseMs + 6_000,
-    })
-    await communityBotWebhook.createBotWebhookDelivery(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_2",
-      webhookId: im.id,
-      externalDeliveryId: "base_im_1",
-      eventType: "im.message",
-      summary: "Inbound ping",
-      promptText: "im-ping",
-      status: "pending",
-      nowMs: baseMs + 7_000,
-    })
+    const im = await createWebhook({ botUserId: "bot_2", name: "TelegramOps", provider: "telegram", category: "im", tokenHash: "tok_base_im" })
+    await createDelivery(wh.id, { externalDeliveryId: "base_wh_1", eventType: "push", summary: "Deploy ready", promptText: "webhook-deploy", nowMs: baseMs + 6_000 })
+    await createDelivery(im.id, { botUserId: "bot_2", externalDeliveryId: "base_im_1", eventType: "im.message", summary: "Inbound ping", promptText: "im-ping", nowMs: baseMs + 7_000 })
 
     const surfaceBatchWaves: number[] = []
-    const origBatch = (db as unknown as { batch: (stmts: unknown[]) => unknown }).batch
-    ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
-    ;(
-      db as unknown as {
-        batch: (
-          stmts: readonly (PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } })[],
-        ) => Promise<unknown[]>
-      }
-    ).batch = (stmts) => {
-      if (stmts.length > 0 && stmts.every((s) => s.toSQL?.().sql.includes('"community_channel"'))) {
-        surfaceBatchWaves.push(stmts.length)
-      }
-      return Promise.all(stmts)
-    }
-
     const pushedByMachine: Array<{ machineId: string; count: number }> = []
-    try {
-      const res = await resyncBotPrivateInboxForBots(
-        db,
-        async () => {
-          throw new Error("expected batched push per machine")
-        },
-        "owner_1",
-        ["bot_1", "bot_2"],
-        {
-          pushAgentEventsBatch: async (machineId, commands) => {
-            pushedByMachine.push({ machineId, count: commands.length })
-            return { sent: commands.length }
+    await withBatchSpy(
+      (stmts) => {
+        if (stmts.length > 0 && stmts.every((s) => s.toSQL?.().sql.includes('"community_channel"'))) {
+          surfaceBatchWaves.push(stmts.length)
+        }
+        return Promise.all(stmts)
+      },
+      async () => {
+        const res = await resyncBotPrivateInboxForBots(
+          db,
+          async () => {
+            throw new Error("expected batched push per machine")
           },
-        },
-      )
+          "owner_1",
+          ["bot_1", "bot_2"],
+          {
+            pushAgentEventsBatch: async (machineId, commands) => {
+              pushedByMachine.push({ machineId, count: commands.length })
+              return { sent: commands.length }
+            },
+          },
+        )
 
-      expect(res.attempted).toBe(5)
-      expect(res.dispatched).toBe(5)
-      expect(res.blocked).toBe(0)
-      expect(surfaceBatchWaves).toEqual([3])
-      expect(
-        pushedByMachine.sort((a, b) => a.machineId.localeCompare(b.machineId)),
-      ).toEqual([
-        { machineId: "mach_1", count: 3 },
-        { machineId: "mach_2", count: 2 },
-      ])
-    } finally {
-      ;(db as unknown as { batch: (stmts: unknown[]) => unknown }).batch = origBatch
-      delete (sqlite as unknown as { batch?: unknown }).batch
-    }
+        expect(res.attempted).toBe(5)
+        expect(res.dispatched).toBe(5)
+        expect(res.blocked).toBe(0)
+        expect(surfaceBatchWaves).toEqual([3])
+        expect(pushedByMachine.sort((a, b) => a.machineId.localeCompare(b.machineId))).toEqual([
+          { machineId: "mach_1", count: 3 },
+          { machineId: "mach_2", count: 2 },
+        ])
+      },
+    )
   })
 })

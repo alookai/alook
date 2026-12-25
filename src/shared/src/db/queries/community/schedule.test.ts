@@ -30,40 +30,91 @@ describe("community schedule D1 queries", () => {
   let sqlite: Sqlite.Database
   let db: Database
 
+  const seedUser = (
+    id: string,
+    name: string,
+    email: string,
+    opts: { nowIso?: string; isBot?: number; ownerUserId?: string | null; discriminator?: string } = {},
+  ) => {
+    const ts = opts.nowIso ?? "2026-11-25T00:00:00.000Z"
+    sqlite.prepare(
+      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
+       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+    ).run(id, name, email, ts, ts, opts.isBot ?? 0, opts.ownerUserId ?? null, opts.discriminator ?? "0000")
+  }
+
+  const makeSchedule = (
+    overrides: Partial<Parameters<typeof createScheduleEvent>[1]> & Pick<Parameters<typeof createScheduleEvent>[1], "title" | "startAtMs" | "sourceMessageId">,
+    targetDb: Database = db,
+  ) => createScheduleEvent(targetDb, {
+    ownerUserId: "owner_1",
+    createdByUserId: "bot_1",
+    timeZone: "UTC",
+    recurrence: null,
+    sourceChannelId: "ch_1",
+    nowMs: overrides.startAtMs - 60_000,
+    ...overrides,
+  })
+
+  const makeBatchDb = (opts: {
+    withClient?: boolean
+    transactional?: boolean
+    onBefore?: (callIndex: number) => void
+    onAfter?: (callIndex: number) => void
+  } = {}) => {
+    let calls = 0
+    const wrapped = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      ...(opts.withClient !== false ? { $client: { batch: () => {} } } : {}),
+      async batch(statements: readonly PromiseLike<unknown>[]) {
+        calls += 1
+        opts.onBefore?.(calls)
+        const results: unknown[] = []
+        if (opts.transactional) {
+          sqlite.exec("BEGIN")
+          try {
+            for (const stmt of statements) results.push(await stmt)
+            sqlite.exec("COMMIT")
+          } catch (err) {
+            sqlite.exec("ROLLBACK")
+            throw err
+          }
+        } else {
+          for (const stmt of statements) results.push(await stmt)
+        }
+        opts.onAfter?.(calls)
+        return results
+      },
+    }) as Database
+    return { batchDb: wrapped, getCalls: () => calls, resetCalls: () => { calls = 0 } }
+  }
+
+  const retryOnce = async <T>(op: () => Promise<T>): Promise<T> => {
+    try {
+      return await op()
+    } catch {
+      return await op()
+    }
+  }
+
   beforeEach(() => {
     sqlite = createMigratedSqlite()
     db = drizzle(sqlite, { schema }) as unknown as Database
-    const nowIso = "2026-11-25T00:00:00.000Z"
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
-    ).run("owner_1", "gus", "gus@test.local", nowIso, nowIso, 0, null, "1813")
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
-    ).run("bot_1", "Elwira", "bot1@test.local", nowIso, nowIso, 1, "owner_1", "8700")
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
-    ).run("owner_2", "other", "other@test.local", nowIso, nowIso, 0, null, "9999")
+    seedUser("owner_1", "gus", "gus@test.local", { discriminator: "1813" })
+    seedUser("bot_1", "Elwira", "bot1@test.local", { isBot: 1, ownerUserId: "owner_1", discriminator: "8700" })
+    seedUser("owner_2", "other", "other@test.local", { discriminator: "9999" })
   })
 
   afterEach(() => sqlite.close())
 
   it("supports create, list, get, update metadata/schedule, claim, status transition, ack, delete, and owner isolation", async () => {
     const baseMs = Date.parse("2026-11-26T01:00:00.000Z")
-    const created = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const created = await makeSchedule({
       title: "Daily check",
       description: "Initial instructions",
       startAtMs: baseMs,
       durationMinutes: 30,
-      timeZone: "UTC",
       recurrence: { freq: "daily", interval: 1 },
       sourceMessageId: "msg_1",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
     })
     expect(created.ok).toBe(true)
     if (!created.ok) return
@@ -173,15 +224,10 @@ describe("community schedule D1 queries", () => {
 
   it("handles early ack on one-time events, rejects unfired recurring ack, and cascades on user delete", async () => {
     const futureMs = Date.parse("2026-11-27T01:00:00.000Z")
-    const oneTime = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const oneTime = await makeSchedule({
       title: "One-off reminder",
       startAtMs: futureMs,
-      timeZone: "UTC",
-      recurrence: null,
       sourceMessageId: "msg_2",
-      sourceChannelId: "ch_1",
       nowMs: futureMs - 3600_000,
     })
     expect(oneTime.ok).toBe(true)
@@ -199,15 +245,11 @@ describe("community schedule D1 queries", () => {
     expect(earlyAck.latestRun?.ackedAtMs).toBe(futureMs - 1000)
     expect(earlyAck.latestRun?.ackResult).toBe("Finished early and notified Gus")
 
-    const recurring = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const recurring = await makeSchedule({
       title: "Unfired weekly",
       startAtMs: futureMs,
-      timeZone: "UTC",
       recurrence: { freq: "weekly", interval: 1 },
       sourceMessageId: "msg_3",
-      sourceChannelId: "ch_1",
       nowMs: futureMs - 3600_000,
     })
     expect(recurring.ok).toBe(true)
@@ -225,28 +267,14 @@ describe("community schedule D1 queries", () => {
   })
 
   it("atomically batches run and private inbox inserts when db.batch is available and cleans up stray inbox rows on conflict", async () => {
-    const batchDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      batch: async (items: Array<PromiseLike<unknown>>) => {
-        const results: unknown[] = []
-        for (const item of items) {
-          results.push(await item)
-        }
-        return results
-      },
-    }) as Database
-
+    const { batchDb } = makeBatchDb({ withClient: false })
     const baseMs = Date.parse("2026-11-28T01:00:00.000Z")
-    const created = await createScheduleEvent(batchDb, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const created = await makeSchedule({
       title: "Batched check",
       startAtMs: baseMs,
-      timeZone: "UTC",
       recurrence: { freq: "daily", interval: 1 },
       sourceMessageId: "msg_batch",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
-    })
+    }, batchDb)
     expect(created.ok).toBe(true)
     if (!created.ok) return
 
@@ -285,28 +313,18 @@ describe("community schedule D1 queries", () => {
 
   it("batches latest and range runs across multiple events with exact overlap boundaries", async () => {
     const baseMs = Date.parse("2026-11-26T10:00:00.000Z")
-    const evA = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const evA = await makeSchedule({
       title: "Event A",
       startAtMs: baseMs,
       durationMinutes: 60,
-      timeZone: "UTC",
       recurrence: { freq: "daily", interval: 1 },
       sourceMessageId: "msg_a",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
     })
-    const evB = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const evB = await makeSchedule({
       title: "Event B (no runs)",
       startAtMs: baseMs + 60_000,
       durationMinutes: 30,
-      timeZone: "UTC",
-      recurrence: null,
       sourceMessageId: "msg_b",
-      sourceChannelId: "ch_1",
       nowMs: baseMs - 60_000,
     })
     expect(evA.ok && evB.ok).toBe(true)
@@ -314,11 +332,12 @@ describe("community schedule D1 queries", () => {
 
     // Seed 3 runs for evA: one overlapping fromMs via duration (60m), one inside range, one after range
     const runTimes = [baseMs - 30 * 60_000, baseMs + 3_600_000, baseMs + 48 * 3_600_000]
+    const insertRun = sqlite.prepare(
+      `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, ?, 'ch_1', ?, '', 'completed', ?, ?)`,
+    )
     for (const [idx, ts] of runTimes.entries()) {
-      sqlite.prepare(
-        `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
-         VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, 'msg_a', 'ch_1', 'Event A', '', 'completed', ?, ?)`,
-      ).run(`run_a_${idx}`, evA.event.id, ts, ts, ts)
+      insertRun.run(`run_a_${idx}`, evA.event.id, ts, "msg_a", "Event A", ts, ts)
     }
 
     const listed = await listOwnerScheduleEvents(db, "owner_1", {
@@ -340,13 +359,9 @@ describe("community schedule D1 queries", () => {
     expect((await listOwnerScheduleEvents(db, "owner_2", { fromMs: baseMs, toMs: baseMs + 24 * 3_600_000 })).events).toEqual([])
 
     // RUNS_PER_EVENT_LIMIT (200) truncation + >100 events single json_each bind boundary
-    const insertRun = sqlite.prepare(
-      `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
-       VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, 'msg_b', 'ch_1', 'Event B', '', 'completed', ?, ?)`,
-    )
     for (let i = 0; i < 205; i++) {
       const ts = baseMs + i * 60_000
-      insertRun.run(`run_b_${i}`, evB.event.id, ts, ts, ts)
+      insertRun.run(`run_b_${i}`, evB.event.id, ts, "msg_b", "Event B", ts, ts)
     }
     const insertEvent = sqlite.prepare(
       `INSERT INTO community_schedule_event (id, owner_user_id, created_by_user_id, title, description, start_at_ms, duration_minutes, time_zone, occurrence_count, next_run_at_ms, source_message_id, source_channel_id, version, created_at_ms, updated_at_ms)
@@ -366,47 +381,17 @@ describe("community schedule D1 queries", () => {
   })
 
   it("claims multiple due events in 2 batched DB round-trips while skipping stale optimistic-lock versions", async () => {
-    let batchCalls = 0
-    const batchDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      $client: { batch: () => {} },
-      async batch(statements: readonly PromiseLike<unknown>[]) {
-        batchCalls += 1
-        const results: unknown[] = []
-        for (const stmt of statements) results.push(await stmt)
-        return results
-      },
-    }) as Database
-
+    const { batchDb, getCalls, resetCalls } = makeBatchDb()
     const baseMs = Date.parse("2026-11-29T09:00:00.000Z")
-    const e1 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Batch 1",
-      startAtMs: baseMs,
-      timeZone: "UTC",
-      recurrence: { freq: "daily", interval: 1 },
-      sourceMessageId: "msg_b1",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
-    })
-    const e2 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Batch 2",
-      startAtMs: baseMs,
-      timeZone: "UTC",
-      recurrence: { freq: "daily", interval: 1 },
-      sourceMessageId: "msg_b2",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
-    })
+    const e1 = await makeSchedule({ title: "Batch 1", startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: "msg_b1" })
+    const e2 = await makeSchedule({ title: "Batch 2", startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: "msg_b2" })
     expect(e1.ok && e2.ok).toBe(true)
     if (!e1.ok || !e2.ok) return
 
-    batchCalls = 0
+    resetCalls()
     const staleE2 = { ...e2.event, version: e2.event.version + 99 }
     const claimed = await claimDueEventOccurrences(batchDb, [e1.event, staleE2], baseMs)
-    expect(batchCalls).toBe(2)
+    expect(getCalls()).toBe(2)
     expect(claimed).toHaveLength(1)
     expect(claimed[0]!.run.eventId).toBe(e1.event.id)
     expect(claimed[0]!.inboxEvent).toMatchObject({
@@ -421,66 +406,32 @@ describe("community schedule D1 queries", () => {
     const baseMs = Date.parse("2026-11-30T09:00:00.000Z")
     const created: Array<Extract<Awaited<ReturnType<typeof createScheduleEvent>>, { ok: true }>["event"]> = []
     for (let i = 0; i < 4; i++) {
-      const res = await createScheduleEvent(db, {
-        ownerUserId: "owner_1",
-        createdByUserId: "bot_1",
-        title: `Retry Job ${i}`,
-        startAtMs: baseMs,
-        timeZone: "UTC",
-        recurrence: { freq: "daily", interval: 1 },
-        sourceMessageId: `msg_retry_${i}`,
-        sourceChannelId: "ch_1",
-        nowMs: baseMs - 60_000,
-      })
+      const res = await makeSchedule({ title: `Retry Job ${i}`, startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: `msg_retry_${i}` })
       expect(res.ok).toBe(true)
       if (res.ok) created.push(res.event)
     }
 
-    const retryOnce = async <T>(op: () => Promise<T>): Promise<T> => {
-      try {
-        return await op()
-      } catch {
-        return await op()
-      }
-    }
-
     // Case A: Batch 2 fails before executing (rolled back) -> retries only Batch 2, 0 dropped occurrences
-    let callsA = 0
-    const batchDbRollback = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      $client: { batch: () => {} },
-      async batch(statements: readonly PromiseLike<unknown>[]) {
-        callsA += 1
-        if (callsA === 2) throw new Error("D1_ERROR: transient disconnect before commit")
-        const results: unknown[] = []
-        for (const stmt of statements) results.push(await stmt)
-        return results
-      },
-    }) as Database
+    const { batchDb: batchDbRollback, getCalls: getCallsA } = makeBatchDb({
+      onBefore: (calls) => { if (calls === 2) throw new Error("D1_ERROR: transient disconnect before commit") },
+    })
 
     const claimedA = await claimDueEventOccurrences(batchDbRollback, [created[0]!, created[1]!], baseMs, {
       withRetry: retryOnce,
     })
-    expect(callsA).toBe(3)
+    expect(getCallsA()).toBe(3)
     expect(claimedA.map((c) => c.run.eventId).sort()).toEqual([created[0]!.id, created[1]!.id].sort())
     expect(claimedA.every((c) => c.inboxEvent?.status === "pending")).toBe(true)
 
     // Case B: Batch 2 commits before throwing transient network error -> retry hits ON CONFLICT DO NOTHING and recovers existing runs + inbox rows with 0 duplicates
-    let callsB = 0
-    const batchDbPostCommit = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      $client: { batch: () => {} },
-      async batch(statements: readonly PromiseLike<unknown>[]) {
-        callsB += 1
-        const results: unknown[] = []
-        for (const stmt of statements) results.push(await stmt)
-        if (callsB === 2) throw new Error("D1_ERROR: transient disconnect after commit")
-        return results
-      },
-    }) as Database
+    const { batchDb: batchDbPostCommit, getCalls: getCallsB } = makeBatchDb({
+      onAfter: (calls) => { if (calls === 2) throw new Error("D1_ERROR: transient disconnect after commit") },
+    })
 
     const claimedB = await claimDueEventOccurrences(batchDbPostCommit, [created[2]!, created[3]!], baseMs, {
       withRetry: retryOnce,
     })
-    expect(callsB).toBe(3)
+    expect(getCallsB()).toBe(3)
     expect(claimedB.map((c) => c.run.eventId).sort()).toEqual([created[2]!.id, created[3]!.id].sort())
     expect(claimedB.every((c) => c.inboxEvent?.status === "pending")).toBe(true)
     const pendingInbox = await listPendingPrivateInboxEventsForBot(db, "bot_1", 20)
@@ -489,16 +440,11 @@ describe("community schedule D1 queries", () => {
 
   it("deletes orphan bogus inbox row on Batch-2 post-commit retry when a pre-existing run collided without an inbox row", async () => {
     const baseMs = Date.parse("2026-12-01T09:00:00.000Z")
-    const created = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const created = await makeSchedule({
       title: "Orphan Inbox Recovery",
       startAtMs: baseMs,
-      timeZone: "UTC",
       recurrence: { freq: "daily", interval: 1 },
       sourceMessageId: "msg_orphan_inbox",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
     })
     expect(created.ok).toBe(true)
     if (!created.ok) return
@@ -509,26 +455,14 @@ describe("community schedule D1 queries", () => {
        VALUES ('srun_REAL', ?, 1, 'owner_1', 'bot_1', ?, 'msg_orphan_inbox', 'ch_1', 'Orphan Inbox Recovery', '', 'pending', ?, ?)`,
     ).run(created.event.id, baseMs, baseMs - 1000, baseMs - 1000)
 
-    let batchCalls = 0
-    const batchDbPostCommit = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      $client: { batch: () => {} },
-      async batch(statements: readonly PromiseLike<unknown>[]) {
-        batchCalls += 1
-        const results: unknown[] = []
-        for (const stmt of statements) results.push(await stmt)
-        // Batch 1 has 1 statement (direct await); Batch 2 Attempt 1 is batchCalls === 1
-        // and commits bogus inbox row (pointing to srun_FAKE) then throws post-commit
-        if (batchCalls === 1) throw new Error("D1_ERROR: transient disconnect after commit")
-        return results
-      },
-    }) as Database
-
-    const claimed = await claimDueEventOccurrences(batchDbPostCommit, [created.event], baseMs, {
-      withRetry: async (op) => {
-        try { return await op() } catch { return await op() }
-      },
+    const { batchDb: batchDbPostCommit, getCalls } = makeBatchDb({
+      // Batch 1 has 1 statement (direct await); Batch 2 Attempt 1 is calls === 1
+      // and commits bogus inbox row (pointing to srun_FAKE) then throws post-commit
+      onAfter: (calls) => { if (calls === 1) throw new Error("D1_ERROR: transient disconnect after commit") },
     })
-    expect(batchCalls).toBe(2)
+
+    const claimed = await claimDueEventOccurrences(batchDbPostCommit, [created.event], baseMs, { withRetry: retryOnce })
+    expect(getCalls()).toBe(2)
     expect(claimed).toHaveLength(1)
     expect(claimed[0]!.run.id).toBe("srun_REAL")
     expect(claimed[0]!.inboxEvent?.sourceRefId).toBe("srun_REAL")
@@ -542,55 +476,14 @@ describe("community schedule D1 queries", () => {
   it("isolates Phase-2 FK failures when an event or bot is deleted between Phase 1 and Phase 2 so sibling occurrences are not dropped", async () => {
     const baseMs = Date.parse("2026-12-02T09:00:00.000Z")
     // Case A: 2-event batch (including one-shot e2) where e1 is deleted between Phase 1 and Phase 2
-    const e1 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Deleted Mid-Claim",
-      startAtMs: baseMs,
-      timeZone: "UTC",
-      recurrence: { freq: "daily", interval: 1 },
-      sourceMessageId: "msg_fk_1",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
-    })
-    const e2 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Healthy One-Shot Sibling",
-      startAtMs: baseMs,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_fk_2",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs - 60_000,
-    })
+    const e1 = await makeSchedule({ title: "Deleted Mid-Claim", startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: "msg_fk_1" })
+    const e2 = await makeSchedule({ title: "Healthy One-Shot Sibling", startAtMs: baseMs, sourceMessageId: "msg_fk_2" })
     expect(e1.ok && e2.ok).toBe(true)
     if (!e1.ok || !e2.ok) return
 
-    // Transactional D1-like batch mock: deletes e1 immediately after Phase 1 commits
-    const makeTransactionalBatchDb = (onAfterBatch1: () => void) => {
-      let calls = 0
-      return Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-        $client: { batch: () => {} },
-        async batch(statements: readonly PromiseLike<unknown>[]) {
-          calls += 1
-          sqlite.exec("BEGIN")
-          const results: unknown[] = []
-          try {
-            for (const stmt of statements) results.push(await stmt)
-            sqlite.exec("COMMIT")
-          } catch (err) {
-            sqlite.exec("ROLLBACK")
-            throw err
-          }
-          if (calls === 1) onAfterBatch1()
-          return results
-        },
-      }) as Database
-    }
-
-    const batchDbA = makeTransactionalBatchDb(() => {
-      sqlite.prepare("DELETE FROM community_schedule_event WHERE id = ?").run(e1.event.id)
+    const { batchDb: batchDbA } = makeBatchDb({
+      transactional: true,
+      onAfter: (calls) => { if (calls === 1) sqlite.prepare("DELETE FROM community_schedule_event WHERE id = ?").run(e1.event.id) },
     })
     const claimedA = await claimDueEventOccurrences(batchDbA, [e1.event, e2.event], baseMs)
     expect(claimedA).toHaveLength(1)
@@ -603,37 +496,15 @@ describe("community schedule D1 queries", () => {
     })
 
     // Case B: bot user deleted between Phase 1 and Phase 2 -> sibling on healthy bot still persists
-    const nowIso = "2026-12-02T08:00:00.000Z"
-    sqlite.prepare(
-      "INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot) VALUES ('bot_temp', 'TempBot', 'tempbot@example.com', 1, 0, ?, ?, 1)",
-    ).run(nowIso, nowIso)
-    const e3 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_temp",
-      title: "Bot Deleted Mid-Claim",
-      startAtMs: baseMs + 60_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_fk_3",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs,
-    })
-    const e4 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Healthy Bot Sibling",
-      startAtMs: baseMs + 60_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_fk_4",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs,
-    })
+    seedUser("bot_temp", "TempBot", "tempbot@example.com", { nowIso: "2026-12-02T08:00:00.000Z", isBot: 1 })
+    const e3 = await makeSchedule({ createdByUserId: "bot_temp", title: "Bot Deleted Mid-Claim", startAtMs: baseMs + 60_000, sourceMessageId: "msg_fk_3", nowMs: baseMs })
+    const e4 = await makeSchedule({ title: "Healthy Bot Sibling", startAtMs: baseMs + 60_000, sourceMessageId: "msg_fk_4", nowMs: baseMs })
     expect(e3.ok && e4.ok).toBe(true)
     if (!e3.ok || !e4.ok) return
 
-    const batchDbB = makeTransactionalBatchDb(() => {
-      sqlite.prepare("DELETE FROM user WHERE id = 'bot_temp'").run()
+    const { batchDb: batchDbB } = makeBatchDb({
+      transactional: true,
+      onAfter: (calls) => { if (calls === 1) sqlite.prepare("DELETE FROM user WHERE id = 'bot_temp'").run() },
     })
     const claimedB = await claimDueEventOccurrences(batchDbB, [e3.event, e4.event], baseMs + 60_000)
     expect(claimedB).toHaveLength(1)
@@ -641,60 +512,29 @@ describe("community schedule D1 queries", () => {
     expect(claimedB[0]!.inboxEvent?.sourceRefId).toBe(claimedB[0]!.run.id)
 
     // Case C: single-item batch deleted between Phase 1 and Phase 2 returns [] cleanly without throwing
-    const e5 = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Solo Deleted Mid-Claim",
-      startAtMs: baseMs + 120_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_fk_5",
-      sourceChannelId: "ch_1",
-      nowMs: baseMs,
-    })
+    const e5 = await makeSchedule({ title: "Solo Deleted Mid-Claim", startAtMs: baseMs + 120_000, sourceMessageId: "msg_fk_5", nowMs: baseMs })
     expect(e5.ok).toBe(true)
     if (!e5.ok) return
 
-    const batchDbC = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      $client: { batch: () => {} },
-      async batch(statements: readonly PromiseLike<unknown>[]) {
-        // Phase 1 had 1 statement (direct await); delete e5 right before Phase 2 batch executes
-        sqlite.prepare("DELETE FROM community_schedule_event WHERE id = ?").run(e5.event.id)
-        sqlite.exec("BEGIN")
-        const results: unknown[] = []
-        try {
-          for (const stmt of statements) results.push(await stmt)
-          sqlite.exec("COMMIT")
-        } catch (err) {
-          sqlite.exec("ROLLBACK")
-          throw err
-        }
-        return results
-      },
-    }) as Database
+    const { batchDb: batchDbC } = makeBatchDb({
+      transactional: true,
+      // Phase 1 had 1 statement (direct await); delete e5 right before Phase 2 batch executes
+      onBefore: () => { sqlite.prepare("DELETE FROM community_schedule_event WHERE id = ?").run(e5.event.id) },
+    })
     const claimedC = await claimDueEventOccurrences(batchDbC, [e5.event], baseMs + 120_000)
     expect(claimedC).toEqual([])
   })
 
   it("enforces atomic createdByUserId ownership guard on updateScheduleEvent and deleteScheduleEvent", async () => {
-    const nowIso = "2026-12-03T00:00:00.000Z"
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, 1, 'owner_1', '8701')`,
-    ).run("bot_2", "OtherBot", "bot2@test.local", nowIso, nowIso)
+    seedUser("bot_2", "OtherBot", "bot2@test.local", { nowIso: "2026-12-03T00:00:00.000Z", isBot: 1, ownerUserId: "owner_1", discriminator: "8701" })
 
     const baseMs = Date.parse("2026-12-04T09:00:00.000Z")
-    const created = await createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const created = await makeSchedule({
       title: "Private Bot Job",
       description: "Secret instructions",
       startAtMs: baseMs,
-      timeZone: "UTC",
-      recurrence: null,
       sourceMessageId: "msg_priv",
       sourceChannelId: "ch_priv",
-      nowMs: baseMs - 60_000,
     })
     expect(created.ok).toBe(true)
     if (!created.ok) return

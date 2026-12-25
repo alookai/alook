@@ -181,6 +181,60 @@ function setPresentationAttributeReadable(
   else boundary.setInert(false)
 }
 
+function makeCandidate(overrides: Partial<NonNullable<typeof hookState.candidate>> = {}) {
+  return {
+    channelId: "channel-1",
+    lastMessageAt: "t4",
+    fingerprint: "focused-t4",
+    openerUnread: false,
+    ...overrides,
+  }
+}
+
+function makeProviderWrapper() {
+  return function ProviderWrapper({ children }: PropsWithChildren) {
+    return createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
+  }
+}
+
+function makeScrollRootAtom() {
+  const listeners = new Set<() => void>()
+  let currentRoot: HTMLElement | null = null
+  return {
+    get: () => currentRoot,
+    set: (next: HTMLElement | null) => {
+      currentRoot = next
+      for (const l of listeners) l()
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return { unsubscribe: () => { listeners.delete(listener) } }
+    },
+  }
+}
+
+function fireMutation(records: MutationRecord[]) {
+  act(() => { mutationCallback?.(records, {} as MutationObserver) })
+}
+
+function fireVisibility(next?: DocumentVisibilityState) {
+  if (next) visibility = next
+  for (const listener of visibilityListeners) listener()
+}
+
+function firePageShow() {
+  for (const listener of pageShowListeners) listener()
+}
+
+function triggerEntry(record: ObserverRecord, entry: Partial<IntersectionObserverEntry> & { target: Element }) {
+  act(() => record.callback([{
+    time: performance.now(),
+    isIntersecting: true,
+    intersectionRatio: 1,
+    ...entry,
+  } as IntersectionObserverEntry], {} as IntersectionObserver))
+}
+
 function useTestRender(options: Partial<Parameters<typeof useTimelineReadObserver>[0]> = {}) {
   const row = makeRow("message-4"), root = makeRoot([row])
   const props: Parameters<typeof useTimelineReadObserver>[0] = {
@@ -192,8 +246,7 @@ function useTestRender(options: Partial<Parameters<typeof useTimelineReadObserve
   act(() => ingestMessages(owner.registry, props.channelId ?? "channel-1", messageSeedFixture(props.channelId ?? "channel-1", props.messages.map((message) => ({ ...message, type: "chat" })))))
   if (refState.persistent && activeView) activeView.rerender(props)
   else {
-    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
-    activeView = renderHook(useTimelineReadObserver, { wrapper, initialProps: props })
+    activeView = renderHook(useTimelineReadObserver, { wrapper: makeProviderWrapper(), initialProps: props })
     unmounts.push(activeView.unmount)
   }
   return { row, root }
@@ -258,20 +311,20 @@ describe("useTimelineReadObserver", () => {
     const boundary = root.querySelector<ContentBoundary>("[data-message-list-content]")!
     const retired = observers[0]!
     boundary.setReadable(false)
-    mutationCallback?.([presentationAttributeRecord(boundary, "aria-hidden")], {} as MutationObserver)
+    fireMutation([presentationAttributeRecord(boundary, "aria-hidden")])
     const added = makeRow("message-5")
     boundary.append(added)
-    mutationCallback?.([{
+    fireMutation([{
       type: "childList", target: boundary, addedNodes: [added] as unknown as NodeList,
       removedNodes: [] as unknown as NodeList,
-    } as MutationRecord], {} as MutationObserver)
+    } as MutationRecord])
     expect(retired.disconnected).toBe(true)
     expect(retired.observed.size).toBe(0)
     trigger(retired, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
     if (end === "reveal") {
       boundary.setReadable(true)
-      mutationCallback?.([presentationAttributeRecord(boundary, "aria-hidden")], {} as MutationObserver)
+      fireMutation([presentationAttributeRecord(boundary, "aria-hidden")])
       const current = observers.at(-1)!
       expect(current).not.toBe(retired)
       expect(current.observed.has(added)).toBe(true)
@@ -286,9 +339,7 @@ describe("useTimelineReadObserver", () => {
     const clock = vi.spyOn(performance, "now").mockReturnValue(145)
     try {
       const { row } = useTestRender()
-      act(() => observers[0]!.callback([{
-        target: row, time: 144, isIntersecting: true, intersectionRatio: 1,
-      } as IntersectionObserverEntry], {} as IntersectionObserver))
+      triggerEntry(observers[0]!, { target: row, time: 144 })
       expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
         kind: "timeline", channelId: "channel-1", messageId: "message-4", seq: 4,
       })
@@ -309,8 +360,7 @@ describe("useTimelineReadObserver", () => {
       catchUp: () => Promise.resolve(),
     }
     act(() => ingestMessages(owner.registry, channelId, messageSeedFixture(channelId, props.messages)))
-    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
-    const view = renderHook(useTimelineReadObserver, { wrapper, initialProps: props })
+    const view = renderHook(useTimelineReadObserver, { wrapper: makeProviderWrapper(), initialProps: props })
 
     expect(coordinator.register).toHaveBeenCalledExactlyOnceWith(queryClient, "viewer-1", { kind: "timeline", channelId })
     expect(coordinator.confirm).toHaveBeenCalledWith({ lease: "timeline" }, 2)
@@ -335,18 +385,11 @@ describe("useTimelineReadObserver", () => {
     vi.clearAllMocks()
     const { row } = useTestRender({ snapshotStatus: "ready" })
     takeUnmounts()
-    expect(coordinator.register).toHaveBeenCalledWith(
-      queryClient,
-      "viewer-1",
-      { kind: "timeline", channelId: "channel-1" },
-    )
+    expect(coordinator.register).toHaveBeenCalledWith(queryClient, "viewer-1", { kind: "timeline", channelId: "channel-1" })
     expect(coordinator.confirm).toHaveBeenCalledWith({ lease: "timeline" }, 2)
     trigger(observers.at(-1)!, row)
     expect(coordinator.submit).toHaveBeenCalledWith({ lease: "timeline" }, {
-      kind: "timeline",
-      channelId: "channel-1",
-      messageId: "message-4",
-      seq: 4,
+      kind: "timeline", channelId: "channel-1", messageId: "message-4", seq: 4,
     })
   })
 
@@ -374,12 +417,9 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("keeps a no-boundary forum surface readable for intent, negative classification, and resume", () => {
-    hookState.candidate = {
-      channelId: "forum-1",
-      lastMessageAt: "t3",
-      fingerprint: "forum-t3",
-      openerUnread: true,
-    }
+    hookState.candidate = makeCandidate({
+      channelId: "forum-1", lastMessageAt: "t3", fingerprint: "forum-t3", openerUnread: true,
+    })
     const rows = [makeRow("opener-a"), makeRow("opener-b"), makeRow("opener-c")]
     const root = makeRoot(rows, null)
     useTestRender({
@@ -402,10 +442,7 @@ describe("useTimelineReadObserver", () => {
 
     expect(coordinator.submit).toHaveBeenCalledOnce()
     expect(coordinator.submit).toHaveBeenCalledWith({ lease: "timeline" }, {
-      kind: "timeline",
-      channelId: "forum-1",
-      messageId: "opener-a",
-      seq: 1,
+      kind: "timeline", channelId: "forum-1", messageId: "opener-a", seq: 1,
     })
   })
 
@@ -416,10 +453,9 @@ describe("useTimelineReadObserver", () => {
     trigger(observers[0]!, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
     expect(reservation.negative).toHaveBeenCalledWith({ lease: "reservation" })
-    for (const listener of visibilityListeners) listener()
+    fireVisibility()
 
-    visibility = "visible"
-    for (const listener of visibilityListeners) listener()
+    fireVisibility("visible")
     expect(coordinator.resume).toHaveBeenCalledWith(queryClient)
     trigger(observers[0]!, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
@@ -439,14 +475,14 @@ describe("useTimelineReadObserver", () => {
     const parentObserve = mutationObserveCalls.find((call) => call.target === parent)
     expect(parentObserve?.options?.attributeFilter).toContain(attribute)
     trigger(observers[0]!, row)
-    for (const listener of pageShowListeners) listener()
+    firePageShow()
     expect(coordinator.submit).not.toHaveBeenCalled()
     expect(coordinator.resume).not.toHaveBeenCalled()
     parent.removeAttribute(attribute)
-    act(() => mutationCallback!([{
+    fireMutation([{
       type: "attributes", target: parent, attributeName: attribute, oldValue: "",
       addedNodes: [], removedNodes: [],
-    } as unknown as MutationRecord], {} as MutationObserver))
+    } as unknown as MutationRecord])
     trigger(observers[0]!, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
     trigger(observers.at(-1)!, row)
@@ -454,23 +490,15 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("keeps all read side effects silent while presentation is hidden and inert", () => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate()
     const row = makeRow("message-4")
     const boundary = makeContentBoundary(false)
-    useTestRender({
-      scrollRootEl: makeRoot([row], boundary),
-      tailAttached: false,
-    })
+    useTestRender({ scrollRootEl: makeRoot([row], boundary), tailAttached: false })
     takeUnmounts()
 
     trigger(observers[0]!, row)
-    for (const listener of visibilityListeners) listener()
-    for (const listener of pageShowListeners) listener()
+    fireVisibility()
+    firePageShow()
 
     expect(coordinator.submit).not.toHaveBeenCalled()
     expect(reservation.promote).not.toHaveBeenCalled()
@@ -479,7 +507,7 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("keeps revealed semantic-pending content silent, drains old records, and opens on fresh geometry", () => {
-    hookState.candidate = { channelId: "channel-1", lastMessageAt: "t4", fingerprint: "semantic-t4", openerUnread: false }
+    hookState.candidate = makeCandidate({ fingerprint: "semantic-t4" })
     const row = makeRow("message-4")
     const boundary = makeContentBoundary(true)
     boundary.setAttribute("data-read-position-ready", "false")
@@ -492,7 +520,7 @@ describe("useTimelineReadObserver", () => {
     expect(coordinator.submit).not.toHaveBeenCalled()
     expect(reservation.promote).not.toHaveBeenCalled()
     boundary.setAttribute("data-read-position-ready", "true")
-    act(() => mutationCallback!([presentationAttributeRecord(boundary, "data-read-position-ready")], {} as MutationObserver))
+    fireMutation([presentationAttributeRecord(boundary, "data-read-position-ready")])
     expect(record.queued).toHaveLength(0)
     act(() => record.callback([stale], {} as IntersectionObserver))
     expect(coordinator.submit).not.toHaveBeenCalled()
@@ -506,24 +534,14 @@ describe("useTimelineReadObserver", () => {
     { feedStatus: "error" as const },
     { tailAttached: false },
   ])("negatively classifies an unusable ready surface: $snapshotStatus$feedStatus$tailAttached", (options) => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate()
     useTestRender(options)
     takeUnmounts()
     expect(reservation.negative).toHaveBeenCalledWith({ lease: "reservation" })
   })
 
   it("negatively classifies a hidden ready surface before correlating messages", () => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate()
     visibility = "hidden"
     useTestRender()
     takeUnmounts()
@@ -531,12 +549,7 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("correlates duplicate timestamps to the highest sequence and requires its DOM node", () => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate()
     const high = makeRow("message-high")
     useTestRender({
       messages: [
@@ -550,12 +563,7 @@ describe("useTimelineReadObserver", () => {
 
     unmounts.length = 0
     vi.clearAllMocks()
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate()
     useTestRender({ scrollRootEl: makeRoot([]) })
     takeUnmounts()
     expect(reservation.negative).toHaveBeenCalledWith({ lease: "reservation" })
@@ -563,12 +571,7 @@ describe("useTimelineReadObserver", () => {
 
   it("starts one catch-up for an unordered behind tail, then settles that fingerprint", async () => {
     refState.persistent = true
-    const candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t9",
-      fingerprint: "focused-t9",
-      openerUnread: false,
-    }
+    const candidate = makeCandidate({ lastMessageAt: "t9", fingerprint: "focused-t9" })
     hookState.candidate = candidate
     const catchUp = vi.fn().mockResolvedValue(undefined)
     const messages = [
@@ -596,24 +599,14 @@ describe("useTimelineReadObserver", () => {
     { messages: [] as any[] },
     { messages: [{ id: "message-10", seq: 10, authorId: "other-1", createdAt: "u10" }] as any[] },
   ])("negatively classifies a missing candidate after the loaded tail is authoritative", ({ messages }) => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t9",
-      fingerprint: "focused-t9",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate({ lastMessageAt: "t9", fingerprint: "focused-t9" })
     useTestRender({ messages })
     takeUnmounts()
     expect(reservation.negative).toHaveBeenCalledWith({ lease: "reservation" })
   })
 
   it("negatively classifies the correlated row below the visibility threshold", () => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate()
     const { row } = useTestRender()
     takeUnmounts()
     trigger(observers[0]!, row, 0.1)
@@ -645,7 +638,7 @@ describe("useTimelineReadObserver", () => {
     const original = observers[0]!
     for (const id of ["message-5", "message-4"]) {
       row.dataset.msgId = id
-      act(() => mutationCallback!([{ type: "attributes", target: row, attributeName: "data-msg-id", addedNodes: [] } as unknown as MutationRecord], {} as MutationObserver))
+      fireMutation([{ type: "attributes", target: row, attributeName: "data-msg-id", addedNodes: [] } as unknown as MutationRecord])
       trigger(original, row)
       expect(coordinator.submit).not.toHaveBeenCalled()
     }
@@ -659,7 +652,7 @@ describe("useTimelineReadObserver", () => {
     const original = observers[0]!
     row.remove()
     root.append(row)
-    act(() => mutationCallback!([{ type: "childList", target: root, removedNodes: [row], addedNodes: [row] } as unknown as MutationRecord], {} as MutationObserver))
+    fireMutation([{ type: "childList", target: root, removedNodes: [row], addedNodes: [row] } as unknown as MutationRecord])
     trigger(original, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
     trigger(observers.at(-1)!, row)
@@ -674,10 +667,10 @@ describe("useTimelineReadObserver", () => {
     const wrapper = document.createElement("div")
     wrapper.append(nested)
 
-    mutationCallback?.([
+    fireMutation([
       { addedNodes: [direct as unknown as Node] } as unknown as MutationRecord,
       { addedNodes: [{ nodeType: 3 } as Node, wrapper as unknown as Node] } as unknown as MutationRecord,
-    ], {} as MutationObserver)
+    ])
 
     expect(observers[0]!.observed.has(direct)).toBe(true)
     expect(observers[0]!.observed.has(nested)).toBe(true)
@@ -687,9 +680,7 @@ describe("useTimelineReadObserver", () => {
     const { row, root } = useTestRender()
     const original = observers.at(-1)!
     root.dataset.composerOcclusion = "132"
-    act(() => mutationCallback!([{
-      type: "attributes", target: root, attributeName: "data-composer-occlusion",
-    } as MutationRecord], {} as MutationObserver))
+    fireMutation([{ type: "attributes", target: root, attributeName: "data-composer-occlusion" } as MutationRecord])
     const current = observers.at(-1)!
     expect(current.options?.rootMargin).toBe("0px 0px -132px 0px")
     expect(original.disconnected).toBe(true)
@@ -708,16 +699,16 @@ describe("useTimelineReadObserver", () => {
     queueEntry(original, row)
     boundary.setReadable(false)
     root.dataset.composerOcclusion = "0"
-    act(() => mutationCallback!([
+    fireMutation([
       presentationAttributeRecord(boundary, "aria-hidden"),
       presentationAttributeRecord(boundary, "inert"),
       { type: "attributes", target: root, attributeName: "data-composer-occlusion", addedNodes: [] as unknown as NodeList } as MutationRecord,
-    ], {} as MutationObserver))
+    ])
     boundary.setReadable(true)
-    act(() => mutationCallback!([
+    fireMutation([
       presentationAttributeRecord(boundary, "aria-hidden"),
       presentationAttributeRecord(boundary, "inert"),
-    ], {} as MutationObserver))
+    ])
     deliverQueued(original)
     expect(coordinator.submit).not.toHaveBeenCalled()
     trigger(observers.at(-1)!, row)
@@ -756,12 +747,7 @@ describe("useTimelineReadObserver", () => {
     record.actions.length = 0
 
     boundary.setReadable(true)
-    mutationCallback?.([{
-      type: "attributes",
-      target: boundary,
-      attributeName: "aria-hidden",
-      addedNodes: [] as unknown as NodeList,
-    } as MutationRecord], {} as MutationObserver)
+    fireMutation([presentationAttributeRecord(boundary, "aria-hidden")])
 
     const drainIndex = record.actions.indexOf("takeRecords")
     expect(drainIndex).toBeGreaterThan(record.actions.indexOf("disconnect"))
@@ -778,16 +764,8 @@ describe("useTimelineReadObserver", () => {
   })
 
   it.each([
-    {
-      label: "aria-hidden then inert across two deliveries",
-      first: "aria-hidden" as const,
-      second: "inert" as const,
-    },
-    {
-      label: "inert then aria-hidden across two deliveries",
-      first: "inert" as const,
-      second: "aria-hidden" as const,
-    },
+    { label: "aria-hidden then inert across two deliveries", first: "aria-hidden" as const, second: "inert" as const },
+    { label: "inert then aria-hidden across two deliveries", first: "inert" as const, second: "aria-hidden" as const },
   ])("resamples once for $label", ({ first, second }) => {
     const row = makeRow("message-4")
     const boundary = makeContentBoundary(false)
@@ -797,22 +775,16 @@ describe("useTimelineReadObserver", () => {
     record.actions.length = 0
 
     setPresentationAttributeReadable(boundary, first)
-    mutationCallback?.([
-      presentationAttributeRecord(boundary, first),
-    ], {} as MutationObserver)
+    fireMutation([presentationAttributeRecord(boundary, first)])
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(0)
     expect(coordinator.resume).not.toHaveBeenCalled()
 
     setPresentationAttributeReadable(boundary, second)
-    mutationCallback?.([
-      presentationAttributeRecord(boundary, second),
-    ], {} as MutationObserver)
+    fireMutation([presentationAttributeRecord(boundary, second)])
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(1)
     expect(coordinator.resume).toHaveBeenCalledOnce()
 
-    mutationCallback?.([
-      presentationAttributeRecord(boundary, second),
-    ], {} as MutationObserver)
+    fireMutation([presentationAttributeRecord(boundary, second)])
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(1)
     expect(coordinator.resume).toHaveBeenCalledOnce()
   })
@@ -830,17 +802,12 @@ describe("useTimelineReadObserver", () => {
     expect(coordinator.resume).not.toHaveBeenCalled()
 
     boundary.setInert(false)
-    mutationCallback?.([
-      presentationAttributeRecord(boundary, "aria-hidden"),
-      presentationAttributeRecord(boundary, "inert"),
-    ], {} as MutationObserver)
+    const both = [presentationAttributeRecord(boundary, "aria-hidden"), presentationAttributeRecord(boundary, "inert")]
+    fireMutation(both)
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(1)
     expect(coordinator.resume).toHaveBeenCalledOnce()
 
-    mutationCallback?.([
-      presentationAttributeRecord(boundary, "aria-hidden"),
-      presentationAttributeRecord(boundary, "inert"),
-    ], {} as MutationObserver)
+    fireMutation(both)
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(1)
     expect(coordinator.resume).toHaveBeenCalledOnce()
   })
@@ -856,20 +823,14 @@ describe("useTimelineReadObserver", () => {
     visibility = "hidden"
 
     boundary.setReadable(true)
-    mutationCallback?.([{
-      type: "attributes",
-      target: boundary,
-      attributeName: "aria-hidden",
-      addedNodes: [] as unknown as NodeList,
-    } as MutationRecord], {} as MutationObserver)
+    fireMutation([presentationAttributeRecord(boundary, "aria-hidden")])
 
     expect(record.actions).toEqual(["disconnect", "takeRecords"])
     expect(record.queued).toHaveLength(0)
     expect(reservation.negative).toHaveBeenCalledOnce()
     expect(coordinator.resume).not.toHaveBeenCalled()
 
-    visibility = "visible"
-    for (const listener of visibilityListeners) listener()
+    fireVisibility("visible")
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(1)
     expect(observers.at(-1)!.observed.has(row)).toBe(true)
     expect(coordinator.resume).toHaveBeenCalledOnce()
@@ -882,8 +843,8 @@ describe("useTimelineReadObserver", () => {
     coordinator.resume.mockClear()
     record.actions.length = 0
 
-    for (const listener of visibilityListeners) listener()
-    for (const listener of pageShowListeners) listener()
+    fireVisibility()
+    firePageShow()
 
     expect(coordinator.resume).toHaveBeenCalledTimes(2)
     expect(record.actions.filter((action) => action === "takeRecords")).toHaveLength(1)
@@ -902,8 +863,7 @@ describe("useTimelineReadObserver", () => {
     const row = makeRow("message-4")
     const root = makeRoot([row])
     const ancestor = document.createElement("div")
-    if (attribute === "inert") ancestor.setAttribute("inert", "")
-    else ancestor.setAttribute("aria-hidden", "true")
+    ancestor.setAttribute(attribute, attribute === "inert" ? "" : "true")
     ancestor.append(root)
     useTestRender({ scrollRootEl: root })
     takeUnmounts()
@@ -912,15 +872,15 @@ describe("useTimelineReadObserver", () => {
     expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
 
     trigger(observers[0]!, row)
-    for (const listener of pageShowListeners) listener()
+    firePageShow()
     expect(coordinator.submit).not.toHaveBeenCalled()
     expect(coordinator.resume).not.toHaveBeenCalled()
 
     ancestor.removeAttribute(attribute)
-    act(() => mutationCallback!([{
+    fireMutation([{
       type: "attributes", target: ancestor, attributeName: attribute, oldValue: attribute === "inert" ? "" : "true",
       addedNodes: [], removedNodes: [],
-    } as unknown as MutationRecord], {} as MutationObserver))
+    } as unknown as MutationRecord])
 
     trigger(observers[0]!, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
@@ -929,59 +889,38 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("marks tall messages read and promotes Inbox reservation when visible height reaches 20% of viewport", () => {
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "focused-tall-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate({ fingerprint: "focused-tall-t4" })
     const { row } = useTestRender()
     takeUnmounts()
     const observer = observers[0]!
     expect(observer.options?.threshold).toEqual([0, 0.01, 0.02, 0.05, 0.1, 0.2])
 
+    const tallBounds = DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 })
+    const viewport = DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 })
     // Only 40px of a 3000px message visible in a 400px viewport (< 80px threshold) -> negative classification.
-    act(() => observer.callback([{
-      target: row,
-      time: performance.now(),
-      isIntersecting: true,
-      intersectionRatio: 40 / 3000,
-      boundingClientRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 }),
-      intersectionRect: DOMRect.fromRect({ x: 0, y: 360, width: 300, height: 40 }),
-      rootBounds: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 }),
-    } as IntersectionObserverEntry], {} as IntersectionObserver))
+    triggerEntry(observer, {
+      target: row, intersectionRatio: 40 / 3000, boundingClientRect: tallBounds,
+      intersectionRect: DOMRect.fromRect({ x: 0, y: 360, width: 300, height: 40 }), rootBounds: viewport,
+    })
     expect(coordinator.submit).not.toHaveBeenCalled()
     expect(reservation.negative).toHaveBeenCalledOnce()
 
     // 100px visible in a 400px viewport (>= 80px = 20% of viewport height) -> submits read and promotes.
-    act(() => observer.callback([{
-      target: row,
-      time: performance.now(),
-      isIntersecting: true,
-      intersectionRatio: 100 / 3000,
-      boundingClientRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 }),
-      intersectionRect: DOMRect.fromRect({ x: 0, y: 300, width: 300, height: 100 }),
-      rootBounds: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 }),
-    } as IntersectionObserverEntry], {} as IntersectionObserver))
+    triggerEntry(observer, {
+      target: row, intersectionRatio: 100 / 3000, boundingClientRect: tallBounds,
+      intersectionRect: DOMRect.fromRect({ x: 0, y: 300, width: 300, height: 100 }), rootBounds: viewport,
+    })
     expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
-      kind: "timeline",
-      channelId: "channel-1",
-      messageId: "message-4",
-      seq: 4,
+      kind: "timeline", channelId: "channel-1", messageId: "message-4", seq: 4,
     })
     expect(reservation.promote).toHaveBeenCalledOnce()
 
     // Null rootBounds with zero clientHeight stays safely non-visible.
     coordinator.submit.mockClear()
-    act(() => observer.callback([{
-      target: row,
-      time: performance.now(),
-      isIntersecting: true,
-      intersectionRatio: 0.04,
-      boundingClientRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 }),
-      intersectionRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 100 }),
-      rootBounds: null,
-    } as IntersectionObserverEntry], {} as IntersectionObserver))
+    triggerEntry(observer, {
+      target: row, intersectionRatio: 0.04, boundingClientRect: tallBounds,
+      intersectionRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 100 }), rootBounds: null,
+    })
     expect(coordinator.submit).not.toHaveBeenCalled()
   })
 
@@ -994,19 +933,13 @@ describe("useTimelineReadObserver", () => {
     expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
 
     row.dataset.msgId = "message-6"
-    useTestRender({
-      scrollRootEl: root,
-      messages: [{ id: "message-6", seq: 6, authorId: "other-1", createdAt: "t6" }],
-    })
+    useTestRender({ scrollRootEl: root, messages: [{ id: "message-6", seq: 6, authorId: "other-1", createdAt: "t6" }] })
 
     expect(observers[0]!.observed.has(row)).toBe(true)
     expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
     trigger(observers[0]!, row)
     expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
-      kind: "timeline",
-      channelId: "channel-1",
-      messageId: "message-6",
-      seq: 6,
+      kind: "timeline", channelId: "channel-1", messageId: "message-6", seq: 6,
     })
   })
 
@@ -1014,18 +947,12 @@ describe("useTimelineReadObserver", () => {
     refState.persistent = true
     const row = makeRow("msg:client:1")
     const root = makeRoot([row])
-    useTestRender({
-      scrollRootEl: root,
-      messages: [{ id: "msg:client:1", authorId: "other-1", createdAt: "t7" }],
-    })
+    useTestRender({ scrollRootEl: root, messages: [{ id: "msg:client:1", authorId: "other-1", createdAt: "t7" }] })
     const original = observers[0]!
     expect(original.observed.has(row)).toBe(true)
 
     row.dataset.msgId = "message-7"
-    useTestRender({
-      scrollRootEl: root,
-      messages: [{ id: "message-7", seq: 7, authorId: "other-1", createdAt: "t7" }],
-    })
+    useTestRender({ scrollRootEl: root, messages: [{ id: "message-7", seq: 7, authorId: "other-1", createdAt: "t7" }] })
 
     expect(original.disconnected).toBe(true)
     expect(observers).toHaveLength(2)
@@ -1036,21 +963,13 @@ describe("useTimelineReadObserver", () => {
 
     trigger(observers[1]!, row)
     expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
-      kind: "timeline",
-      channelId: "channel-1",
-      messageId: "message-7",
-      seq: 7,
+      kind: "timeline", channelId: "channel-1", messageId: "message-7", seq: 7,
     })
   })
 
   it("reports live presentation readability via isDeferralReadable without releasing the reservation", () => {
     refState.persistent = true
-    hookState.candidate = {
-      channelId: "channel-1",
-      lastMessageAt: "t4",
-      fingerprint: "readable-t4",
-      openerUnread: false,
-    }
+    hookState.candidate = makeCandidate({ fingerprint: "readable-t4" })
     const row = makeRow("message-4")
     const boundary = makeContentBoundary(false)
     const root = makeRoot([row], boundary)
@@ -1084,7 +1003,6 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("arms and clears candidates with zero host re-renders and defers bottom-pinned classification past commit without spurious catchUp or false negative", () => {
-    const rafQueue: FrameRequestCallback[] = []
     const origRaf = globalThis.requestAnimationFrame
     const origCancelRaf = globalThis.cancelAnimationFrame
     let nextFrameId = 1
@@ -1092,12 +1010,9 @@ describe("useTimelineReadObserver", () => {
     globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
       const id = nextFrameId++
       pendingFrames.set(id, cb)
-      rafQueue.push(cb)
       return id
     }) as typeof requestAnimationFrame
-    globalThis.cancelAnimationFrame = ((id: number) => {
-      pendingFrames.delete(id)
-    }) as typeof cancelAnimationFrame
+    globalThis.cancelAnimationFrame = ((id: number) => { pendingFrames.delete(id) }) as typeof cancelAnimationFrame
 
     try {
       const row4 = makeRow("message-4")
@@ -1106,38 +1021,23 @@ describe("useTimelineReadObserver", () => {
       const catchUp = vi.fn(async () => {})
       let hostRenders = 0
       const initialMessages = [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }]
-      const wrapper = ({ children }: PropsWithChildren) =>
-        createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
 
       const view = renderHook(
         ({ messages, tailAttached }: { messages: typeof initialMessages; tailAttached: boolean }) => {
           hostRenders += 1
           useTimelineReadObserver({
-            channelId: "channel-1",
-            messages,
-            scrollRootEl: root,
-            snapshotStatus: "ready",
-            feedStatus: "ready",
-            tailAttached,
-            confirmedSeq: 4,
-            catchUp,
+            channelId: "channel-1", messages, scrollRootEl: root,
+            snapshotStatus: "ready", feedStatus: "ready", tailAttached, confirmedSeq: 4, catchUp,
           })
         },
-        { initialProps: { messages: initialMessages, tailAttached: true }, wrapper },
+        { initialProps: { messages: initialMessages, tailAttached: true }, wrapper: makeProviderWrapper() },
       )
       const setCandidate = reservation.register.mock.calls.at(-1)?.[2] as ((candidate: typeof hookState.candidate) => void) | undefined
       expect(typeof setCandidate).toBe("function")
       const rendersAfterMount = hostRenders
 
       // Arm candidate synchronously (as in WS onmessage before React commits message-5).
-      act(() => {
-        setCandidate!({
-          channelId: "channel-1",
-          lastMessageAt: "t5",
-          fingerprint: "bottom-t5",
-          openerUnread: false,
-        })
-      })
+      act(() => { setCandidate!(makeCandidate({ lastMessageAt: "t5", fingerprint: "bottom-t5" })) })
       // Zero host re-renders and zero premature catchUp / negative calls before commit.
       expect(hostRenders).toBe(rendersAfterMount)
       expect(catchUp).not.toHaveBeenCalled()
@@ -1145,12 +1045,9 @@ describe("useTimelineReadObserver", () => {
       expect(pendingFrames.size).toBe(1)
 
       // Commit the appended message and DOM node: post-commit effect cancels pending rAF and sees mounted DOM.
-      const row5 = makeRow("message-5")
-      boundary.append(row5)
-      view.rerender({
-        messages: [...initialMessages, { id: "message-5", seq: 5, authorId: "other-1", createdAt: "t5" }],
-        tailAttached: true,
-      })
+      boundary.append(makeRow("message-5"))
+      const withFive = [...initialMessages, { id: "message-5", seq: 5, authorId: "other-1", createdAt: "t5" }]
+      view.rerender({ messages: withFive, tailAttached: true })
       expect(pendingFrames.size).toBe(0)
       expect(catchUp).not.toHaveBeenCalled()
       expect(reservation.negative).not.toHaveBeenCalled()
@@ -1161,19 +1058,9 @@ describe("useTimelineReadObserver", () => {
       expect(hostRenders).toBe(rendersAfterCommit)
 
       // Detached surface: arming candidate without host re-render triggers negative once rAF runs.
-      view.rerender({
-        messages: [...initialMessages, { id: "message-5", seq: 5, authorId: "other-1", createdAt: "t5" }],
-        tailAttached: false,
-      })
+      view.rerender({ messages: withFive, tailAttached: false })
       const rendersWhenDetached = hostRenders
-      act(() => {
-        setCandidate!({
-          channelId: "channel-1",
-          lastMessageAt: "t6",
-          fingerprint: "detached-t6",
-          openerUnread: false,
-        })
-      })
+      act(() => { setCandidate!(makeCandidate({ lastMessageAt: "t6", fingerprint: "detached-t6" })) })
       expect(hostRenders).toBe(rendersWhenDetached)
       expect(reservation.negative).not.toHaveBeenCalled()
       act(() => {
@@ -1192,25 +1079,10 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("attaches and detaches IntersectionObserver from a reactive scrollRootEl atom with zero host re-renders", async () => {
-    const listeners = new Set<() => void>()
-    let currentRoot: HTMLElement | null = null
-    const scrollRootAtom = {
-      get: () => currentRoot,
-      set: (next: HTMLElement | null) => {
-        currentRoot = next
-        for (const l of listeners) l()
-      },
-      subscribe: (listener: () => void) => {
-        listeners.add(listener)
-        return { unsubscribe: () => { listeners.delete(listener) } }
-      },
-    }
+    const scrollRootAtom = makeScrollRootAtom()
     const row = makeRow("message-4")
-    const boundary = makeContentBoundary(true)
-    const root = makeRoot([row], boundary)
+    const root = makeRoot([row], makeContentBoundary(true))
     let hostRenders = 0
-    const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
 
     const view = renderHook(
       () => {
@@ -1226,24 +1098,18 @@ describe("useTimelineReadObserver", () => {
           catchUp: async () => {},
         })
       },
-      { wrapper },
+      { wrapper: makeProviderWrapper() },
     )
     const rendersAfterMount = hostRenders
     expect(observers).toHaveLength(0)
 
-    await act(async () => {
-      scrollRootAtom.set(root)
-      await Promise.resolve()
-    })
+    await act(async () => { scrollRootAtom.set(root); await Promise.resolve() })
     expect(hostRenders).toBe(rendersAfterMount)
     expect(observers).toHaveLength(1)
     expect(observers[0]!.observed.has(row)).toBe(true)
     expect(coordinator.resume).toHaveBeenCalled()
 
-    await act(async () => {
-      scrollRootAtom.set(null)
-      await Promise.resolve()
-    })
+    await act(async () => { scrollRootAtom.set(null); await Promise.resolve() })
     expect(hostRenders).toBe(rendersAfterMount)
     expect(observers[0]!.disconnected).toBe(true)
 
@@ -1251,95 +1117,58 @@ describe("useTimelineReadObserver", () => {
   })
 
   it("defers scrollRootEl atom sync via cancellable microtask so child ref callbacks never evaluate stale messages, double-attach, or leak on unmount", async () => {
-    let setCandidate: ((candidate: InboxReadCandidate | null) => void) | undefined
+    let setCandidate: ((candidate: typeof hookState.candidate) => void) | undefined
     reservation.register.mockImplementation((_client, _channelId, _scope, callbacks) => {
       setCandidate = callbacks.setCandidate
       return { dispose: vi.fn() }
     })
 
-    const listeners = new Set<() => void>()
-    let currentRoot: HTMLElement | null = null
-    const scrollRootAtom = {
-      get: () => currentRoot,
-      set: (next: HTMLElement | null) => {
-        currentRoot = next
-        for (const l of listeners) l()
-      },
-      subscribe: (listener: () => void) => {
-        listeners.add(listener)
-        return { unsubscribe: () => { listeners.delete(listener) } }
-      },
-    }
-
+    const scrollRootAtom = makeScrollRootAtom()
     const row4 = makeRow("message-4")
-    const boundary = makeContentBoundary(true)
-    const root1 = makeRoot([row4], boundary)
+    const root1 = makeRoot([row4], makeContentBoundary(true))
     const root2 = makeRoot([makeRow("message-5")], makeContentBoundary(true))
 
     function Child({ root }: { root: HTMLElement | null }) {
       // Simulates React child ref callback firing synchronously BEFORE parent useLayoutEffect updates messages/protocol
       return createElement("div", {
-        ref: (el: HTMLDivElement | null) => {
-          if (el && root) scrollRootAtom.set(root)
-        },
+        ref: (el: HTMLDivElement | null) => { if (el && root) scrollRootAtom.set(root) },
       })
     }
 
     function Parent({
-      messages,
-      snapshotStatus,
-      childRoot,
+      messages, snapshotStatus, childRoot,
     }: {
       messages: Array<{ id: string; seq: number; authorId: string; createdAt: string }>
       snapshotStatus: "pending" | "ready" | "error"
       childRoot: HTMLElement | null
     }) {
       useTimelineReadObserver({
-        channelId: "channel-1",
-        messages,
-        scrollRootEl: scrollRootAtom,
-        snapshotStatus,
-        feedStatus: "ready",
-        tailAttached: true,
-        confirmedSeq: 0,
-        catchUp: async () => {},
+        channelId: "channel-1", messages, scrollRootEl: scrollRootAtom,
+        snapshotStatus, feedStatus: "ready", tailAttached: true, confirmedSeq: 0, catchUp: async () => {},
       })
       return childRoot ? createElement(Child, { root: childRoot }) : null
     }
 
     const { render } = await import("@/test/react-dom-harness")
-    const view = render(
+    const wrapParent = (props: Parameters<typeof Parent>[0]) =>
       createElement(
         CommunityTestProvider,
         { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true },
-        createElement(Parent, { messages: [], snapshotStatus: "pending", childRoot: null }),
-      ),
-    )
+        createElement(Parent, props),
+      )
+    const view = render(wrapParent({ messages: [], snapshotStatus: "pending", childRoot: null }))
     expect(observers).toHaveLength(0)
 
     // Arm read reservation candidate for message-4 BEFORE commit
-    act(() => {
-      setCandidate?.({
-        channelId: "channel-1",
-        lastMessageAt: "t4",
-        fingerprint: "bottom-t4",
-        openerUnread: false,
-      })
-    })
+    act(() => { setCandidate?.(makeCandidate({ fingerprint: "bottom-t4" })) })
 
     // Same commit delivers message-4 + flips snapshotStatus -> ready + mounts Child whose ref synchronously sets scrollRootAtom(root1)
     await act(async () => {
-      view.rerender(
-        createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true },
-          createElement(Parent, {
-            messages: [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }],
-            snapshotStatus: "ready",
-            childRoot: root1,
-          }),
-        ),
-      )
+      view.rerender(wrapParent({
+        messages: [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }],
+        snapshotStatus: "ready",
+        childRoot: root1,
+      }))
       await Promise.resolve()
     })
 
@@ -1359,9 +1188,8 @@ describe("useTimelineReadObserver", () => {
 
     // Unmount before queued microtask flushes must cancel cleanly without attaching
     const observersBeforeUnmount = observers.length
-    const root3 = makeRoot([makeRow("after-unmount")], makeContentBoundary(true))
     await act(async () => {
-      scrollRootAtom.set(root3)
+      scrollRootAtom.set(makeRoot([makeRow("after-unmount")], makeContentBoundary(true)))
       view.unmount()
       await Promise.resolve()
     })

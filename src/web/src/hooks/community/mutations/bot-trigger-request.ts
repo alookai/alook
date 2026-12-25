@@ -118,23 +118,24 @@ export function useBotTriggerDecision() {
   })
 }
 
-export function useBotTriggerSaveExternalSecret(botId: string) {
+function useBotWebhookPatchMutation<TInput extends { triggerId: string }>(
+  botId: string,
+  action: string,
+  buildBody: (input: TInput) => Record<string, unknown>,
+) {
   const origin = useCommunityMutationOrigin()
   const client = useQueryClient()
-  return useCommunityCommandMutation<
-    BotWebhookUpdateResponse,
-    Error,
-    { triggerId: string; signingSecret: string }
-  >(origin, {
-    mutationKey: ["community", "bot-trigger", "save-external-secret", botId],
+  return useCommunityCommandMutation<BotWebhookUpdateResponse, Error, TInput>(origin, {
+    mutationKey: ["community", "bot-trigger", action, botId],
     retry: false,
-    mutationFn: async ({ triggerId, signingSecret, original }) => {
+    mutationFn: async ({ original, ...input }) => {
+      const typedInput = input as unknown as TInput
       const raw = await origin.request<unknown>(
         original,
-        `${webhooksBasePath(botId)}/${encodeURIComponent(triggerId)}`,
+        `${webhooksBasePath(botId)}/${encodeURIComponent(typedInput.triggerId)}`,
         {
           method: "PATCH",
-          body: JSON.stringify({ signingSecret }),
+          body: JSON.stringify(buildBody(typedInput)),
         },
       )
       const updated = BotWebhookUpdateResponseSchema.parse(raw)
@@ -156,42 +157,20 @@ export function useBotTriggerSaveExternalSecret(botId: string) {
   })
 }
 
+export function useBotTriggerSaveExternalSecret(botId: string) {
+  return useBotWebhookPatchMutation<{ triggerId: string; signingSecret: string }>(
+    botId,
+    "save-external-secret",
+    ({ signingSecret }) => ({ signingSecret }),
+  )
+}
+
 export function useBotTriggerRefreshPairingCode(botId: string) {
-  const origin = useCommunityMutationOrigin()
-  const client = useQueryClient()
-  return useCommunityCommandMutation<
-    BotWebhookUpdateResponse,
-    Error,
-    { triggerId: string }
-  >(origin, {
-    mutationKey: ["community", "bot-trigger", "refresh-pairing", botId],
-    retry: false,
-    mutationFn: async ({ triggerId, original }) => {
-      const raw = await origin.request<unknown>(
-        original,
-        `${webhooksBasePath(botId)}/${encodeURIComponent(triggerId)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ regeneratePairingCode: true }),
-        },
-      )
-      const updated = BotWebhookUpdateResponseSchema.parse(raw)
-      origin.assert(original)
-      return updated
-    },
-    onSuccess: (updated) => {
-      const queryKey = communityKeys.botWebhooks(botId)
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) => {
-        if (!current) return undefined
-        return {
-          webhooks: current.webhooks.map((item) =>
-            item.id === updated.webhook.id ? updated.webhook : item,
-          ),
-        }
-      })
-      void client.invalidateQueries({ queryKey, exact: true }).catch(() => undefined)
-    },
-  })
+  return useBotWebhookPatchMutation<{ triggerId: string }>(
+    botId,
+    "refresh-pairing",
+    () => ({ regeneratePairingCode: true }),
+  )
 }
 
 export function useBotTriggerStartImQr(botId: string) {

@@ -38,6 +38,42 @@ export function renderDaemonList(daemons: DaemonInfo[], nowMs: number = Date.now
   return [fmt(header), ...rows.map(fmt)].join("\n");
 }
 
+function parseInstallSourceOption(rawInstallSource: string | undefined) {
+  if (rawInstallSource === undefined) return undefined;
+  const installSource = parseDaemonInstallSource(rawInstallSource);
+  if (!installSource) {
+    throw new CliError("invalid --install-source value; expected 'npm' or 'managed-slot'");
+  }
+  return installSource;
+}
+
+async function resolveMachineKeyOption(
+  localOpts: Record<string, unknown>,
+  envMachineKey: string | undefined,
+  stdin: CliInputStream | undefined,
+  missingError: string,
+): Promise<string> {
+  if (localOpts.credentialStdin === true) {
+    const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
+    return (await readCredentialFromStdin(stdin as NodeJS.ReadableStream | undefined)).machineKey;
+  }
+  const machineKey = (localOpts.machineKey as string | undefined) ?? envMachineKey;
+  if (!machineKey) throw new CliError(missingError);
+  return machineKey;
+}
+
+function commonDaemonLaunchOptions(localOpts: Record<string, unknown>) {
+  const startupReceiptPath = localOpts.startupReceipt as string | undefined;
+  const installSource = parseInstallSourceOption(localOpts.installSource as string | undefined);
+  return {
+    serverUrl: localOpts.serverUrl as string | undefined,
+    wsUrl: localOpts.wsUrl as string | undefined,
+    baseDir: localOpts.baseDir as string | undefined,
+    ...(startupReceiptPath ? { startupReceiptPath } : {}),
+    ...(installSource ? { installSource } : {}),
+  };
+}
+
 export function registerDaemonCommands(program: Command, stdin?: CliInputStream): void {
   const daemon = silentCommand(
     program,
@@ -61,55 +97,28 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
       const credentialStdin = localOpts.credentialStdin === true;
       const id = localOpts.id as string | undefined;
       const envMachineKey = consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
-      const startupReceiptPath = localOpts.startupReceipt as string | undefined;
-      const rawInstallSource = localOpts.installSource as string | undefined;
-      const installSource = rawInstallSource !== undefined
-        ? parseDaemonInstallSource(rawInstallSource)
-        : undefined;
-      if (rawInstallSource !== undefined && !installSource) {
-        throw new CliError("invalid --install-source value; expected 'npm' or 'managed-slot'");
-      }
-      const explicitModes = [Boolean(explicitMachineKey), Boolean(id), credentialStdin].filter(Boolean).length;
-      if (explicitModes > 1) {
-        throw new CliError("daemon start requires exactly one of --machine-key <key>, --id <machineId>, or --credential-stdin");
+      const launchOpts = commonDaemonLaunchOptions(localOpts);
+      const startModeError =
+        "daemon start requires exactly one of --machine-key <key>, --id <machineId>, or --credential-stdin";
+      if ([Boolean(explicitMachineKey), Boolean(id), credentialStdin].filter(Boolean).length > 1) {
+        throw new CliError(startModeError);
       }
       const { daemonStart, daemonStartById } = await import("./daemon-start.js");
       if (id) {
         await daemonStartById({
           id,
-          baseDir: localOpts.baseDir as string | undefined,
+          baseDir: launchOpts.baseDir,
           foreground: localOpts.foreground === true,
-          ...(startupReceiptPath ? { startupReceiptPath } : {}),
-          ...(installSource ? { installSource } : {}),
+          ...(launchOpts.startupReceiptPath ? { startupReceiptPath: launchOpts.startupReceiptPath } : {}),
+          ...(launchOpts.installSource ? { installSource: launchOpts.installSource } : {}),
         });
         return;
       }
-      if (credentialStdin) {
-        const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
-        const stdinPayload = await readCredentialFromStdin(stdin as NodeJS.ReadableStream | undefined);
-        await daemonStart({
-          machineKey: stdinPayload.machineKey,
-          serverUrl: localOpts.serverUrl as string | undefined,
-          wsUrl: localOpts.wsUrl as string | undefined,
-          baseDir: localOpts.baseDir as string | undefined,
-          foreground: localOpts.foreground === true,
-          ...(startupReceiptPath ? { startupReceiptPath } : {}),
-          ...(installSource ? { installSource } : {}),
-        });
-        return;
-      }
-      const machineKey = explicitMachineKey ?? envMachineKey;
-      if (!machineKey) {
-        throw new CliError("daemon start requires exactly one of --machine-key <key>, --id <machineId>, or --credential-stdin");
-      }
+      const machineKey = await resolveMachineKeyOption(localOpts, envMachineKey, stdin, startModeError);
       await daemonStart({
         machineKey,
-        serverUrl: localOpts.serverUrl as string | undefined,
-        wsUrl: localOpts.wsUrl as string | undefined,
-        baseDir: localOpts.baseDir as string | undefined,
+        ...launchOpts,
         foreground: localOpts.foreground === true,
-        ...(startupReceiptPath ? { startupReceiptPath } : {}),
-        ...(installSource ? { installSource } : {}),
       });
     });
 
@@ -129,40 +138,22 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .option("--install-source <source>", "daemon install source (npm or managed-slot)")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const explicitMachineKey = localOpts.machineKey as string | undefined;
-      const credentialStdin = localOpts.credentialStdin === true;
       const envMachineKey = consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
-      const startupReceiptPath = localOpts.startupReceipt as string | undefined;
-      const rawInstallSource = localOpts.installSource as string | undefined;
-      const installSource = rawInstallSource !== undefined
-        ? parseDaemonInstallSource(rawInstallSource)
-        : undefined;
-      if (rawInstallSource !== undefined && !installSource) {
-        throw new CliError("invalid --install-source value; expected 'npm' or 'managed-slot'");
-      }
-      if (explicitMachineKey && credentialStdin) {
+      const launchOpts = commonDaemonLaunchOptions(localOpts);
+      if (localOpts.machineKey && localOpts.credentialStdin === true) {
         throw new CliError("daemon reconnect cannot combine --machine-key with --credential-stdin");
       }
-      let machineKey: string | undefined;
-      if (credentialStdin) {
-        const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
-        const stdinPayload = await readCredentialFromStdin(stdin as NodeJS.ReadableStream | undefined);
-        machineKey = stdinPayload.machineKey;
-      } else {
-        machineKey = explicitMachineKey ?? envMachineKey;
-      }
-      if (!machineKey) {
-        throw new CliError("daemon reconnect requires --machine-key <key>, --credential-stdin, or ALOOK_MACHINE_KEY env");
-      }
+      const machineKey = await resolveMachineKeyOption(
+        localOpts,
+        envMachineKey,
+        stdin,
+        "daemon reconnect requires --machine-key <key>, --credential-stdin, or ALOOK_MACHINE_KEY env",
+      );
       const { daemonReconnect } = await import("./daemon-start.js");
       await daemonReconnect({
         id: localOpts.id as string,
         machineKey,
-        serverUrl: localOpts.serverUrl as string | undefined,
-        wsUrl: localOpts.wsUrl as string | undefined,
-        baseDir: localOpts.baseDir as string | undefined,
-        ...(startupReceiptPath ? { startupReceiptPath } : {}),
-        ...(installSource ? { installSource } : {}),
+        ...launchOpts,
       });
     });
 

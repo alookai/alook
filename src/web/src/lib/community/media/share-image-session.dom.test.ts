@@ -68,18 +68,81 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+type PrepareOptions = NonNullable<Parameters<typeof prepareShareImageSession>[1]>
+
+function prepareWith(source: HTMLElement, options: PrepareOptions = {}) {
+  return prepareShareImageSession(source, {
+    getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    waitForPaint: vi.fn().mockResolvedValue(undefined),
+    ...options,
+  })
+}
+
 function prepare(
   source: HTMLElement,
   fetchAsset: typeof fetch = vi.fn(),
   maxSessionAssetBytes?: number,
 ) {
-  return prepareShareImageSession(source, {
+  return prepareWith(source, {
     fetchAsset,
-    getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
     maxSessionAssetBytes,
     staticizeAsset: async (blob) => blob,
-    waitForPaint: vi.fn().mockResolvedValue(undefined),
   })
+}
+
+function mountLiveImage(src: string, naturalWidth = 10, naturalHeight = 10) {
+  const live = document.createElement("img")
+  live.src = src
+  Object.defineProperties(live, {
+    complete: { value: true },
+    naturalWidth: { value: naturalWidth },
+    naturalHeight: { value: naturalHeight },
+  })
+  document.body.appendChild(live)
+  return live
+}
+
+function mockCanvasExport(options?: {
+  context?: CanvasRenderingContext2D | null
+  toBlob?: Parameters<typeof HTMLCanvasElement.prototype.toBlob> extends never ? never : (callback: BlobCallback, type?: string, quality?: unknown) => void
+  bytes?: BlobPart
+}) {
+  const drawImage = vi.fn()
+  const context = options && "context" in options
+    ? options.context
+    : ({ drawImage } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as CanvasRenderingContext2D | null)
+  const toBlob = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+    options?.toBlob ?? ((callback, type) => callback(new Blob([options?.bytes ?? "pixels"], { type: type ?? "image/png" }))),
+  )
+  return { drawImage, toBlob }
+}
+
+function parseMarkupElement(markup: string) {
+  const wrapper = document.createElement("div")
+  wrapper.innerHTML = markup
+  return wrapper.firstElementChild as HTMLElement
+}
+
+function avatarSource(src: string, id = "u1") {
+  return sourceCard(`<div data-share-identity-id="${id}"><img data-avatar-photo-state="ready" src="${src}"></div>`)
+}
+
+function bodylessImageResponse(blob: Blob, headers: Record<string, string> = { "Content-Type": "image/png" }) {
+  return {
+    ok: true,
+    headers: new Headers(headers),
+    body: null,
+    blob: vi.fn().mockResolvedValue(blob),
+  } as unknown as Response
+}
+
+function mockFetchOk(response: Response = imageResponse()) {
+  return vi.fn().mockResolvedValue(response)
+}
+
+function mockFetchFactory(factory: () => Response = () => imageResponse()) {
+  return vi.fn(() => Promise.resolve(factory()))
 }
 
 function measureTableLayout(bodyWidth = 240) {
@@ -184,9 +247,7 @@ describe("prepareShareImageSession", () => {
     const expectedRows = source.querySelectorAll("tr").length
 
     const prepared = await prepare(source)
-    const output = document.createElement("div")
-    output.innerHTML = prepared.markup
-    const frozen = output.firstElementChild as HTMLElement
+    const frozen = parseMarkupElement(prepared.markup)
     const body = frozen.querySelector<HTMLElement>("[data-share-body-id]")!
     const cells = [...frozen.querySelectorAll<HTMLElement>("th,td")]
 
@@ -233,9 +294,7 @@ describe("prepareShareImageSession", () => {
     const originalContent = cellContentNodes(source.querySelector("td")!)
 
     const prepared = await prepare(source)
-    const output = document.createElement("div")
-    output.innerHTML = prepared.markup
-    const frozen = output.firstElementChild as HTMLElement
+    const frozen = parseMarkupElement(prepared.markup)
     const viewport = frozen.querySelector<HTMLElement>("[data-table-viewport]")!
     const cell = frozen.querySelector("td")!
     const content = cell.firstElementChild as HTMLElement
@@ -255,17 +314,8 @@ describe("prepareShareImageSession", () => {
   })
 
   it("reuses loaded pixels once for deferred duplicate images without fetching or decoding source bytes", async () => {
-    const live = document.createElement("img")
-    live.src = "/loaded.png"
-    Object.defineProperties(live, {
-      complete: { value: true },
-      naturalWidth: { value: 800 },
-      naturalHeight: { value: 400 },
-    })
-    document.body.appendChild(live)
-    const drawImage = vi.fn()
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => callback(new Blob(["pixels"], { type: "image/png" })))
+    const live = mountLiveImage("/loaded.png", 800, 400)
+    const { drawImage } = mockCanvasExport()
     const fetchAsset = vi.fn()
     const staticizeAsset = vi.fn()
     const source = sourceCard('<img data-share-image-src="/loaded.png"><img data-share-image-src="/loaded.png">')
@@ -285,15 +335,9 @@ describe("prepareShareImageSession", () => {
   })
 
   it("falls back to the asset path when the browser protects loaded cross-origin pixels", async () => {
-    const live = document.createElement("img")
-    live.src = "https://images.example.test/photo.png"
-    Object.defineProperties(live, {
-      complete: { value: true }, naturalWidth: { value: 10 }, naturalHeight: { value: 10 },
-    })
-    document.body.appendChild(live)
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(() => { throw new DOMException("Protected pixels", "SecurityError") })
-    const fetchAsset = vi.fn().mockResolvedValue(imageResponse())
+    mountLiveImage("https://images.example.test/photo.png")
+    mockCanvasExport({ toBlob: () => { throw new DOMException("Protected pixels", "SecurityError") } })
+    const fetchAsset = mockFetchOk()
     const source = sourceCard('<img data-share-image-src="https://images.example.test/photo.png">')
 
     const prepared = await prepare(source, fetchAsset)
@@ -303,19 +347,15 @@ describe("prepareShareImageSession", () => {
   })
 
   it.each(["missing context", "encoder failure", "static budget"])("does not refetch a loaded image after %s", async (failure) => {
-    const live = document.createElement("img")
-    live.src = "/loaded.png"
-    Object.defineProperties(live, {
-      complete: { value: true }, naturalWidth: { value: 10 }, naturalHeight: { value: 10 },
-    })
-    document.body.appendChild(live)
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(failure === "missing context"
-      ? null : { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-      if (failure === "encoder failure") throw new Error("Encoder failed")
-      const blob = new Blob(["pixels"], { type: "image/png" })
-      Object.defineProperty(blob, "size", { value: 10 * 1024 * 1024 + 1 })
-      callback(blob)
+    const live = mountLiveImage("/loaded.png")
+    mockCanvasExport({
+      context: failure === "missing context" ? null : ({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D),
+      toBlob: (callback) => {
+        if (failure === "encoder failure") throw new Error("Encoder failed")
+        const blob = new Blob(["pixels"], { type: "image/png" })
+        Object.defineProperty(blob, "size", { value: 10 * 1024 * 1024 + 1 })
+        callback(blob)
+      },
     })
     const fetchAsset = vi.fn()
     const source = sourceCard('<img data-share-image-src="/loaded.png">')
@@ -330,14 +370,8 @@ describe("prepareShareImageSession", () => {
   it.each([false, true])("keeps identity-proxy failures separate from content sharing the same URL (loaded=%s)", async (loaded) => {
     const url = "https://images.example.test/shared.png"
     if (loaded) {
-      const live = document.createElement("img")
-      live.src = url
-      Object.defineProperties(live, {
-        complete: { value: true }, naturalWidth: { value: 10 }, naturalHeight: { value: 10 },
-      })
-      document.body.appendChild(live)
-      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
-      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(() => { throw new DOMException("Protected pixels", "SecurityError") })
+      mountLiveImage(url)
+      mockCanvasExport({ toBlob: () => { throw new DOMException("Protected pixels", "SecurityError") } })
     }
     const source = sourceCard(`<span data-share-identity-id="peer"><img data-remote-image-kind="identity" data-share-image-src="${url}"></span><img data-share-image-src="${url}" alt="content">`)
     const fetchAsset = vi.fn(async (input: RequestInfo | URL) => (
@@ -379,12 +413,8 @@ describe("prepareShareImageSession", () => {
   })
 
   it("normalizes an external visible avatar through the scoped same-origin route", async () => {
-    const source = sourceCard(`
-      <div data-share-identity-id="user 1">
-        <img data-avatar-photo-state="ready" src="https://avatars.githubusercontent.com/u/1?v=4">
-      </div>
-    `)
-    const fetchAsset = vi.fn().mockResolvedValue(imageResponse())
+    const source = avatarSource("https://avatars.githubusercontent.com/u/1?v=4", "user 1")
+    const fetchAsset = mockFetchOk()
 
     const prepared = await prepare(source, fetchAsset)
 
@@ -399,25 +429,12 @@ describe("prepareShareImageSession", () => {
   it("encodes the format-defined default frame as a static PNG before ready", async () => {
     const bitmap = { width: 8, height: 8, close: vi.fn() }
     const createBitmap = vi.fn().mockResolvedValue(bitmap)
-    const drawImage = vi.fn()
     vi.stubGlobal("createImageBitmap", createBitmap)
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
-      drawImage,
-    }) as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-      callback(new Blob([new Uint8Array([9])], { type: "image/png" }))
-    })
+    const { drawImage } = mockCanvasExport({ bytes: new Uint8Array([9]) })
     const source = sourceCard('<img src="/animated.gif" alt="animated">')
-    const fetchAsset = vi.fn().mockResolvedValue(imageResponse(
-      new Uint8Array([71, 73, 70]),
-      "image/gif",
-    ))
+    const fetchAsset = mockFetchOk(imageResponse(new Uint8Array([71, 73, 70]), "image/gif"))
 
-    const prepared = await prepareShareImageSession(source, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const prepared = await prepareWith(source, { fetchAsset })
 
     expect(createBitmap).toHaveBeenCalledTimes(1)
     expect(createBitmap.mock.calls[0]![0]).toMatchObject({ type: "image/gif", size: 3 })
@@ -443,16 +460,9 @@ describe("prepareShareImageSession", () => {
         targets.push(target)
         return new Blob([JSON.stringify(target)], { type: "image/png" })
       })
-      const fetchAsset = vi.fn(() => Promise.resolve(imageResponse()))
-      const prepared = await prepareShareImageSession(source, {
-        fetchAsset,
-        getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-        staticizeAsset,
-        waitForPaint: vi.fn().mockResolvedValue(undefined),
-      })
-      const parsed = document.createElement("div")
-      parsed.innerHTML = prepared.markup
-      const card = parsed.firstElementChild as HTMLElement
+      const fetchAsset = mockFetchFactory()
+      const prepared = await prepareWith(source, { fetchAsset, staticizeAsset })
+      const card = parseMarkupElement(prepared.markup)
       document.body.appendChild(card)
       const sources = [...card.querySelectorAll<HTMLImageElement>("img")]
         .map((image) => image.src)
@@ -499,14 +509,8 @@ describe("prepareShareImageSession", () => {
       targets.push(target)
       return new Blob(["ok"], { type: "image/png" })
     })
-    const fetchAsset = vi.fn(() => Promise.resolve(imageResponse()))
 
-    await prepareShareImageSession(source, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      staticizeAsset,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    await prepareWith(source, { fetchAsset: mockFetchFactory(), staticizeAsset })
 
     expect(targets).toEqual([{ width: 716, height: 600 }])
     source.remove()
@@ -514,26 +518,14 @@ describe("prepareShareImageSession", () => {
 
   it("keeps unsupported decode semantics split between content and identity", async () => {
     vi.stubGlobal("createImageBitmap", vi.fn().mockRejectedValue(new Error("codec unavailable")))
-    const fetchAsset = vi.fn(() => Promise.resolve(imageResponse()))
+    const fetchAsset = mockFetchFactory()
     const content = sourceCard('<img src="/content.webp">')
 
-    await expect(prepareShareImageSession(content, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "assets" })
+    await expect(prepareWith(content, { fetchAsset })).rejects.toMatchObject({ stage: "assets" })
 
     content.remove()
-    const identity = sourceCard(`
-      <div data-share-identity-id="u1">
-        <img data-avatar-photo-state="ready" src="/avatar.webp">
-      </div>
-    `)
-    const prepared = await prepareShareImageSession(identity, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const identity = avatarSource("/avatar.webp")
+    const prepared = await prepareWith(identity, { fetchAsset })
     expect(prepared.markup).toContain("data-share-identity-fallback=\"beam\"")
     expect(prepared.markup).not.toContain("<img")
   })
@@ -541,17 +533,9 @@ describe("prepareShareImageSession", () => {
   it("treats peak decoded dimension overflow as a hard budget error for identities", async () => {
     const bitmap = { width: 16_385, height: 1, close: vi.fn() }
     vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap))
-    const source = sourceCard(`
-      <div data-share-identity-id="u1">
-        <img data-avatar-photo-state="ready" src="/avatar.png">
-      </div>
-    `)
+    const source = avatarSource("/avatar.png")
 
-    await expect(prepareShareImageSession(source, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({
+    await expect(prepareWith(source, { fetchAsset: mockFetchOk() })).rejects.toMatchObject({
       stage: "assets",
       cause: { name: "ShareImageSessionBudgetError" },
     })
@@ -569,19 +553,10 @@ describe("prepareShareImageSession", () => {
       .mockResolvedValueOnce(bitmaps[0])
       .mockResolvedValueOnce(bitmaps[1])
       .mockResolvedValueOnce(bitmaps[2]))
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
-      drawImage: vi.fn(),
-    }) as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-      callback(new Blob([new Uint8Array([9])], { type: "image/png" }))
-    })
+    mockCanvasExport({ bytes: new Uint8Array([9]) })
     const source = sourceCard('<img src="/photo1.png"><img src="/photo2.png"><img src="/retina.png">')
 
-    const prepared = await prepareShareImageSession(source, {
-      fetchAsset: vi.fn(() => Promise.resolve(imageResponse())),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const prepared = await prepareWith(source, { fetchAsset: mockFetchFactory() })
 
     expect(prepared.markup.match(/data-share-byte-backed=/g)).toHaveLength(3)
     for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledTimes(1)
@@ -596,19 +571,10 @@ describe("prepareShareImageSession", () => {
     const createBitmap = vi.fn()
     for (const bitmap of bitmaps) createBitmap.mockResolvedValueOnce(bitmap)
     vi.stubGlobal("createImageBitmap", createBitmap)
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
-      drawImage: vi.fn(),
-    }) as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-      callback(new Blob([new Uint8Array([9])], { type: "image/png" }))
-    })
+    mockCanvasExport({ bytes: new Uint8Array([9]) })
     const source = sourceCard(bitmaps.map((_, index) => `<img src="/big-${index}.png">`).join(""))
 
-    await expect(prepareShareImageSession(source, {
-      fetchAsset: vi.fn(() => Promise.resolve(imageResponse())),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({
+    await expect(prepareWith(source, { fetchAsset: mockFetchFactory() })).rejects.toMatchObject({
       stage: "assets",
       cause: { name: "ShareImageSessionBudgetError" },
     })
@@ -617,21 +583,12 @@ describe("prepareShareImageSession", () => {
   })
 
   it("treats oversized static PNG output as a hard budget error for identities", async () => {
-    const source = sourceCard(`
-      <div data-share-identity-id="u1">
-        <img data-avatar-photo-state="ready" src="/avatar.png">
-      </div>
-    `)
-    const oversizedPng = {
-      type: "image/png",
-      size: 10 * 1024 * 1024 + 1,
-    } as Blob
+    const source = avatarSource("/avatar.png")
+    const oversizedPng = { type: "image/png", size: 10 * 1024 * 1024 + 1 } as Blob
 
-    await expect(prepareShareImageSession(source, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    await expect(prepareWith(source, {
+      fetchAsset: mockFetchOk(),
       staticizeAsset: vi.fn().mockResolvedValue(oversizedPng),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
     })).rejects.toMatchObject({
       stage: "assets",
       cause: { name: "ShareImageSessionBudgetError" },
@@ -715,14 +672,8 @@ describe("prepareShareImageSession", () => {
   })
 
   it("does not downgrade an aggregate byte overflow to an avatar fallback", async () => {
-    const source = sourceCard(`
-      <div data-share-identity-id="u1">
-        <img data-avatar-photo-state="ready" src="https://avatars.githubusercontent.com/u/1?v=4">
-      </div>
-    `)
-    const fetchAsset = vi.fn(() => Promise.resolve(
-      imageResponse(new Uint8Array([1, 2, 3, 4, 5, 6])),
-    ))
+    const source = avatarSource("https://avatars.githubusercontent.com/u/1?v=4")
+    const fetchAsset = mockFetchFactory(() => imageResponse(new Uint8Array([1, 2, 3, 4, 5, 6])))
 
     await expect(prepare(source, fetchAsset, 5)).rejects.toMatchObject({
       stage: "assets",
@@ -803,18 +754,13 @@ describe("prepareShareImageSession", () => {
 
   it("uses an identity fallback when an avatar request never settles", async () => {
     vi.useFakeTimers()
-    const source = sourceCard('<div data-share-identity-id="u1"><img data-avatar-photo-state="ready" src="/avatar.png"></div>')
+    const source = avatarSource("/avatar.png")
     let requestSignal: AbortSignal | undefined
     const fetchAsset = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
       requestSignal = init?.signal ?? undefined
       return new Promise<Response>(() => {})
     })
-    const pending = prepareShareImageSession(source, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-      timeoutMs: 25,
-    })
+    const pending = prepareWith(source, { fetchAsset, timeoutMs: 25 })
     const assertion = expect(pending).resolves.toMatchObject({
       markup: expect.stringContaining('data-share-identity-fallback="beam"'),
     })
@@ -837,11 +783,8 @@ describe("prepareShareImageSession", () => {
   it("times out a non-cooperative asset request", async () => {
     vi.useFakeTimers()
     const source = sourceCard('<img src="/pending.png">')
-    const fetchAsset = vi.fn(() => new Promise<Response>(() => {}))
-    const pending = prepareShareImageSession(source, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    const pending = prepareWith(source, {
+      fetchAsset: vi.fn(() => new Promise<Response>(() => {})),
       timeoutMs: 25,
     })
     const assertion = expect(pending).rejects.toMatchObject({ stage: "assets", timedOut: true })
@@ -888,11 +831,9 @@ describe("prepareShareImageSession", () => {
       ? new Response(new ReadableStream({ cancel }), { headers: { "Content-Type": "image/png" } })
       : imageResponse()
     const source = sourceCard('<img data-remote-image-kind="identity" src="/avatar.png">')
-    const pending = prepareShareImageSession(source, {
-      fetchAsset: vi.fn().mockResolvedValue(response),
+    const pending = prepareWith(source, {
+      fetchAsset: mockFetchOk(response),
       staticizeAsset: stage === "decode" ? () => new Promise(() => {}) : async (blob) => blob,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
       timeoutMs: 25,
     })
     await Promise.all([
@@ -924,20 +865,15 @@ describe("prepareShareImageSession", () => {
   it("treats an empty font embed as a hard preparation failure", async () => {
     const source = sourceCard("<span>hello</span>")
 
-    await expect(prepareShareImageSession(source, {
+    await expect(prepareWith(source, {
       getFontCSS: vi.fn().mockResolvedValue(""),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
     })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
   })
 
   it("times out while waiting for unresolved source placeholders", async () => {
     vi.useFakeTimers()
     const source = sourceCard('<span data-slot="skeleton">loading</span>')
-    const pending = prepareShareImageSession(source, {
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-      timeoutMs: 25,
-    })
+    const pending = prepareWith(source, { timeoutMs: 25 })
     const assertion = expect(pending).rejects.toMatchObject({ stage: "source", timedOut: true })
 
     await act(async () => vi.advanceTimersByTimeAsync(25))
@@ -1006,11 +942,7 @@ describe("prepareShareImageSession", () => {
   it("propagates an external abort while waiting for the source", async () => {
     const controller = new AbortController()
     const source = sourceCard('<span data-slot="skeleton">loading</span>')
-    const pending = prepareShareImageSession(source, {
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      signal: controller.signal,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const pending = prepareWith(source, { signal: controller.signal })
 
     controller.abort()
 
@@ -1052,33 +984,24 @@ describe("prepareShareImageSession", () => {
   it("fails when the platform static decoder is unavailable or returns no pixels", async () => {
     vi.stubGlobal("createImageBitmap", undefined)
     const unavailable = sourceCard('<img src="/content.png">')
-    await expect(prepareShareImageSession(unavailable, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "assets" })
+    await expect(prepareWith(unavailable, { fetchAsset: mockFetchOk() })).rejects.toMatchObject({ stage: "assets" })
     unavailable.remove()
 
     const bitmap = { width: 0, height: 2, close: vi.fn() }
     vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap))
     const empty = sourceCard('<img src="/empty.png">')
-    await expect(prepareShareImageSession(empty, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "assets" })
+    await expect(prepareWith(empty, { fetchAsset: mockFetchOk() })).rejects.toMatchObject({ stage: "assets" })
     expect(bitmap.close).toHaveBeenCalledTimes(1)
   })
 
   it("rejects unsupported, declared-oversized, and streamed-oversized responses", async () => {
     const unsupported = sourceCard('<img src="/asset.svg">')
-    await expect(prepare(unsupported, vi.fn().mockResolvedValue(
-      imageResponse(new Uint8Array([1]), "image/svg+xml"),
-    ))).rejects.toMatchObject({ stage: "assets" })
+    await expect(prepare(unsupported, mockFetchOk(imageResponse(new Uint8Array([1]), "image/svg+xml"))))
+      .rejects.toMatchObject({ stage: "assets" })
     unsupported.remove()
 
     const declared = sourceCard('<img src="/declared.png">')
-    await expect(prepare(declared, vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), {
+    await expect(prepare(declared, mockFetchOk(new Response(new Uint8Array([1]), {
       headers: {
         "Content-Type": "image/png",
         "Content-Length": String(25 * 1024 * 1024 + 1),
@@ -1094,91 +1017,53 @@ describe("prepareShareImageSession", () => {
         streamController.close()
       },
     }), { headers: { "Content-Type": "image/png" } })
-    await expect(prepare(streamed, vi.fn().mockResolvedValue(response)))
-      .rejects.toMatchObject({ stage: "assets" })
+    await expect(prepare(streamed, mockFetchOk(response))).rejects.toMatchObject({ stage: "assets" })
   })
 
   it("accepts raw assets above 10 MB up to the 25 MB per-asset / 100 MB session limits", async () => {
     const source = sourceCard('<img src="/twelve-mb.png">')
-    const bodylessLarge = {
-      ok: true,
-      headers: new Headers({ "Content-Type": "image/png", "Content-Length": String(12 * 1024 * 1024) }),
-      body: null,
-      blob: vi.fn().mockResolvedValue({
-        size: 12 * 1024 * 1024,
-        type: "image/png",
-      } as Blob),
-    } as unknown as Response
+    const bodylessLarge = bodylessImageResponse(
+      { size: 12 * 1024 * 1024, type: "image/png" } as Blob,
+      { "Content-Type": "image/png", "Content-Length": String(12 * 1024 * 1024) },
+    )
 
-    await expect(prepareShareImageSession(source, {
-      fetchAsset: vi.fn().mockResolvedValue(bodylessLarge),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    await expect(prepareWith(source, {
+      fetchAsset: mockFetchOk(bodylessLarge),
       staticizeAsset: vi.fn().mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
     })).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
   })
 
   it("reads bodyless responses and enforces their post-read size", async () => {
     const bodyless = sourceCard('<img src="/bodyless.png">')
-    const bodylessResponse = {
-      ok: true,
-      headers: new Headers({ "Content-Type": "image/png" }),
-      body: null,
-      blob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])], {
-        type: "image/png",
-      })),
-    } as unknown as Response
+    const bodylessResponse = bodylessImageResponse(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }))
 
-    await expect(prepare(bodyless, vi.fn().mockResolvedValue(bodylessResponse), 3))
+    await expect(prepare(bodyless, mockFetchOk(bodylessResponse), 3))
       .resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
     expect(bodylessResponse.blob).toHaveBeenCalledTimes(1)
     bodyless.remove()
 
     const oversized = sourceCard('<img src="/bodyless-large.png">')
-    const oversizedResponse = {
-      ok: true,
-      headers: new Headers({ "Content-Type": "image/png" }),
-      body: null,
-      blob: vi.fn().mockResolvedValue({
-        size: 25 * 1024 * 1024 + 1,
-        type: "image/png",
-      } as Blob),
-    } as unknown as Response
-    await expect(prepare(oversized, vi.fn().mockResolvedValue(oversizedResponse)))
-      .rejects.toMatchObject({ stage: "assets" })
+    const oversizedResponse = bodylessImageResponse({ size: 25 * 1024 * 1024 + 1, type: "image/png" } as Blob)
+    await expect(prepare(oversized, mockFetchOk(oversizedResponse))).rejects.toMatchObject({ stage: "assets" })
   })
 
   it("fails atomically when FileReader cannot encode or read the static PNG", async () => {
-    class NonStringFileReader extends EventTarget {
-      result: string | ArrayBuffer | null = new ArrayBuffer(0)
+    const makeReader = (eventName: "load" | "error", result: ArrayBuffer | null) => class extends EventTarget {
+      result: string | ArrayBuffer | null = result
       error: DOMException | null = null
-
       abort() {}
-
       readAsDataURL() {
-        queueMicrotask(() => this.dispatchEvent(new Event("load")))
+        queueMicrotask(() => this.dispatchEvent(new Event(eventName)))
       }
     }
-    vi.stubGlobal("FileReader", NonStringFileReader)
+    vi.stubGlobal("FileReader", makeReader("load", new ArrayBuffer(0)))
     const nonString = sourceCard('<img src="/non-string.png">')
-    await expect(prepare(nonString, vi.fn().mockResolvedValue(imageResponse())))
-      .rejects.toMatchObject({ stage: "assets" })
+    await expect(prepare(nonString, mockFetchOk())).rejects.toMatchObject({ stage: "assets" })
     nonString.remove()
 
-    class ErrorFileReader extends EventTarget {
-      result: string | ArrayBuffer | null = null
-      error: DOMException | null = null
-
-      abort() {}
-
-      readAsDataURL() {
-        queueMicrotask(() => this.dispatchEvent(new Event("error")))
-      }
-    }
-    vi.stubGlobal("FileReader", ErrorFileReader)
+    vi.stubGlobal("FileReader", makeReader("error", null))
     const unreadable = sourceCard('<img src="/unreadable.png">')
-    await expect(prepare(unreadable, vi.fn().mockResolvedValue(imageResponse())))
-      .rejects.toMatchObject({ stage: "assets" })
+    await expect(prepare(unreadable, mockFetchOk())).rejects.toMatchObject({ stage: "assets" })
   })
 
   it("fails when installed PNG bytes have no pixels or reject decode", async () => {
@@ -1187,8 +1072,7 @@ describe("prepareShareImageSession", () => {
     }
     vi.stubGlobal("Image", ZeroPixelImage)
     const zeroPixel = sourceCard('<img src="/zero.png">')
-    await expect(prepare(zeroPixel, vi.fn().mockResolvedValue(imageResponse())))
-      .rejects.toMatchObject({ stage: "assets" })
+    await expect(prepare(zeroPixel, mockFetchOk())).rejects.toMatchObject({ stage: "assets" })
     zeroPixel.remove()
 
     class RejectingDecodeImage extends DecodableImage {
@@ -1196,26 +1080,21 @@ describe("prepareShareImageSession", () => {
     }
     vi.stubGlobal("Image", RejectingDecodeImage)
     const rejected = sourceCard('<img src="/rejected.png">')
-    await expect(prepare(rejected, vi.fn().mockResolvedValue(imageResponse())))
-      .rejects.toMatchObject({ stage: "assets" })
+    await expect(prepare(rejected, mockFetchOk())).rejects.toMatchObject({ stage: "assets" })
   })
 
   it("rejects an unsupported staticizer MIME type while accepting JPEG and WebP", async () => {
     const unsupported = sourceCard('<img src="/content.png">')
-    await expect(prepareShareImageSession(unsupported, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    await expect(prepareWith(unsupported, {
+      fetchAsset: mockFetchOk(),
       staticizeAsset: vi.fn().mockResolvedValue(new Blob(["gif"], { type: "image/gif" })),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
     })).rejects.toMatchObject({ stage: "assets" })
     unsupported.remove()
 
     const jpegSource = sourceCard('<img src="/photo.jpg">')
-    const jpegPrepared = await prepareShareImageSession(jpegSource, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse(new Uint8Array([1, 2, 3]), "image/jpeg")),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    const jpegPrepared = await prepareWith(jpegSource, {
+      fetchAsset: mockFetchOk(imageResponse(new Uint8Array([1, 2, 3]), "image/jpeg")),
       staticizeAsset: vi.fn().mockResolvedValue(new Blob([new Uint8Array([4, 5, 6])], { type: "image/jpeg" })),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
     })
     expect(jpegPrepared.markup).toContain("data:image/jpeg;base64,BAUG")
     jpegSource.remove()
@@ -1224,21 +1103,14 @@ describe("prepareShareImageSession", () => {
   it("encodes opaque photographic images as JPEG 0.92 and keeps transparent PNGs lossless", async () => {
     const bitmap = { width: 400, height: 300, close: vi.fn() }
     vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap))
-    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback, type) => {
-      callback(new Blob([new Uint8Array([9])], { type: type ?? "image/png" }))
-    })
     const opaquePixels = new Uint8ClampedArray(400 * 300 * 4).fill(255)
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage: vi.fn(),
-      getImageData: vi.fn(() => ({ data: opaquePixels })),
-    } as unknown as CanvasRenderingContext2D)
+    const { toBlob } = mockCanvasExport({
+      context: { drawImage: vi.fn(), getImageData: vi.fn(() => ({ data: opaquePixels })) } as unknown as CanvasRenderingContext2D,
+      bytes: new Uint8Array([9]),
+    })
 
     const opaqueSource = sourceCard('<img src="/opaque.png">')
-    const opaquePrepared = await prepareShareImageSession(opaqueSource, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const opaquePrepared = await prepareWith(opaqueSource, { fetchAsset: mockFetchOk() })
     expect(toBlob).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.92)
     expect(opaquePrepared.markup).toContain("data:image/jpeg;base64,CQ==")
     opaqueSource.remove()
@@ -1252,11 +1124,7 @@ describe("prepareShareImageSession", () => {
     } as unknown as CanvasRenderingContext2D)
 
     const alphaSource = sourceCard('<img src="/alpha.png">')
-    const alphaPrepared = await prepareShareImageSession(alphaSource, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const alphaPrepared = await prepareWith(alphaSource, { fetchAsset: mockFetchOk() })
     expect(toBlob).toHaveBeenCalledWith(expect.any(Function), "image/png")
     expect(alphaPrepared.markup).toContain("data:image/png;base64,CQ==")
   })
@@ -1268,11 +1136,9 @@ describe("prepareShareImageSession", () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
       return blob
     })
-    const pending = prepareShareImageSession(source, {
-      fetchAsset: vi.fn(() => Promise.resolve(imageResponse())),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    const pending = prepareWith(source, {
+      fetchAsset: mockFetchFactory(),
       staticizeAsset,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
       timeoutMs: 30,
     })
 
@@ -1294,14 +1160,12 @@ describe("prepareShareImageSession", () => {
       </div>
     `)
     const targets: Array<{ width: number; height: number }> = []
-    await prepareShareImageSession(source, {
-      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+    await prepareWith(source, {
+      fetchAsset: mockFetchOk(),
       staticizeAsset: async (blob, target) => {
         targets.push(target)
         return blob
       },
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
     })
     expect(targets).toEqual([{ width: 872, height: 600 }])
   })
@@ -1311,29 +1175,14 @@ describe("prepareShareImageSession", () => {
       if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 200, 150)
       return new DOMRect(0, 0, 436, 300)
     })
-    const liveThumb = document.createElement("img")
-    liveThumb.src = "/photo-thumb.jpg"
-    Object.defineProperties(liveThumb, {
-      complete: { value: true },
-      naturalWidth: { value: 900 },
-      naturalHeight: { value: 600 },
-    })
-    document.body.appendChild(liveThumb)
-    const drawImage = vi.fn()
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-      callback(new Blob(["pixels"], { type: "image/png" }))
-    })
+    mountLiveImage("/photo-thumb.jpg", 900, 600)
+    const { drawImage } = mockCanvasExport()
     const fetchAsset = vi.fn()
     const source = sourceCard(
       '<img data-share-image-src="/photo-original.png" data-share-image-thumbnail-src="/photo-thumb.jpg" width="900" height="600">',
     )
 
-    const prepared = await prepareShareImageSession(source, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const prepared = await prepareWith(source, { fetchAsset })
 
     expect(fetchAsset).not.toHaveBeenCalled()
     expect(drawImage).toHaveBeenCalledTimes(1)
@@ -1342,30 +1191,15 @@ describe("prepareShareImageSession", () => {
 
   it("reuses live DOM thumbnail imgs with zero fetches for multi-image ShareCard grids", async () => {
     for (let index = 0; index < 4; index += 1) {
-      const liveThumb = document.createElement("img")
-      liveThumb.src = `/thumb-${index}.jpg`
-      Object.defineProperties(liveThumb, {
-        complete: { value: true },
-        naturalWidth: { value: 640 },
-        naturalHeight: { value: 480 },
-      })
-      document.body.appendChild(liveThumb)
+      mountLiveImage(`/thumb-${index}.jpg`, 640, 480)
     }
-    const drawImage = vi.fn()
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-      callback(new Blob(["pixels"], { type: "image/png" }))
-    })
+    const { drawImage } = mockCanvasExport()
     const fetchAsset = vi.fn()
     const source = sourceCard(
       Array.from({ length: 4 }, (_, index) => `<img data-share-image-src="/thumb-${index}.jpg">`).join(""),
     )
 
-    const prepared = await prepareShareImageSession(source, {
-      fetchAsset,
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const prepared = await prepareWith(source, { fetchAsset })
 
     expect(fetchAsset).not.toHaveBeenCalled()
     expect(drawImage).toHaveBeenCalledTimes(4)
@@ -1413,9 +1247,7 @@ describe("prepareShareImageSession", () => {
     `)
 
     const prepared = await prepare(source)
-    const parsed = document.createElement("div")
-    parsed.innerHTML = prepared.markup
-    const frozen = parsed.firstElementChild as HTMLElement
+    const frozen = parseMarkupElement(prepared.markup)
 
     expect(frozen.querySelector('[data-slot="message-block-action-bar-overlay"]')).toBeNull()
     expect(frozen.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
@@ -1534,10 +1366,7 @@ describe("prepareShareImageSession", () => {
     else brand.dataset.shareBrandFont = marker
     const getFontCSS = vi.fn().mockResolvedValue(FONT_CSS)
 
-    await expect(prepareShareImageSession(source, {
-      getFontCSS,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
+    await expect(prepareWith(source, { getFontCSS })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
     expect(document.fonts.load).not.toHaveBeenCalled()
     expect(getFontCSS).not.toHaveBeenCalled()
   })
@@ -1547,10 +1376,7 @@ describe("prepareShareImageSession", () => {
     const source = sourceCard("<span>font guard</span>")
     const getFontCSS = vi.fn().mockResolvedValue(FONT_CSS)
 
-    await expect(prepareShareImageSession(source, {
-      getFontCSS,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
+    await expect(prepareWith(source, { getFontCSS })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
     expect(getFontCSS).not.toHaveBeenCalled()
   })
 
@@ -1559,10 +1385,7 @@ describe("prepareShareImageSession", () => {
     const source = sourceCard("<span>font guard</span>")
     const getFontCSS = vi.fn().mockResolvedValue(FONT_CSS)
 
-    await expect(prepareShareImageSession(source, {
-      getFontCSS,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
+    await expect(prepareWith(source, { getFontCSS })).rejects.toMatchObject({ stage: "fonts", timedOut: false })
     expect(getFontCSS).not.toHaveBeenCalled()
   })
 
@@ -1574,10 +1397,7 @@ describe("prepareShareImageSession", () => {
     })
     const source = sourceCard("<span>font guard</span>")
     const getFontCSS = vi.fn().mockResolvedValue(FONT_CSS)
-    const pending = prepareShareImageSession(source, {
-      getFontCSS,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })
+    const pending = prepareWith(source, { getFontCSS })
     const assertion = expect(pending).rejects.toMatchObject({ stage: "fonts", timedOut: false })
     await vi.waitFor(() => expect(document.fonts.load).toHaveBeenCalledTimes(1))
 
@@ -1590,11 +1410,7 @@ describe("prepareShareImageSession", () => {
   it("rejects invalid session byte budgets before asset preparation", async () => {
     const source = sourceCard("<span>invalid budget</span>")
 
-    await expect(prepareShareImageSession(source, {
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      maxSessionAssetBytes: 0,
-      waitForPaint: vi.fn().mockResolvedValue(undefined),
-    })).rejects.toMatchObject({ stage: "assets" })
+    await expect(prepareWith(source, { maxSessionAssetBytes: 0 })).rejects.toMatchObject({ stage: "assets" })
   })
 
   it("rejects a URL image inserted after the preparation snapshot", async () => {
@@ -1607,10 +1423,7 @@ describe("prepareShareImageSession", () => {
         ?.insertAdjacentHTML("beforeend", '<img src="/late.png">')
     })
 
-    await expect(prepareShareImageSession(source, {
-      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      waitForPaint,
-    })).rejects.toMatchObject({ stage: "assets" })
+    await expect(prepareWith(source, { waitForPaint })).rejects.toMatchObject({ stage: "assets" })
   })
 
   it("wraps an unexpected post-asset installation error as a freeze failure", async () => {
@@ -1753,9 +1566,7 @@ describe("capturePreparedShareImage", () => {
       expect(prepared.markup).toContain("data-share-sticker-frame")
       expect(prepared.markup).toContain(dark ? "#2c2f38" : "#fffdf8")
 
-      const parsed = document.createElement("div")
-      parsed.innerHTML = prepared.markup
-      const readyCard = parsed.firstElementChild as HTMLElement
+      const readyCard = parseMarkupElement(prepared.markup)
       document.body.appendChild(readyCard)
       const rasterize = vi.fn().mockResolvedValue(new Blob(["png"], { type: "image/png" }))
       await capturePreparedShareImage(readyCard, FONT_CSS, rasterize)
@@ -1872,9 +1683,7 @@ describe("capturePreparedShareImage", () => {
     try {
       const source = sourceCard("<mark data-hl>highlighted</mark>")
       const prepared = await prepare(source)
-      const output = document.createElement("div")
-      output.innerHTML = prepared.markup
-      const frozen = output.firstElementChild as HTMLElement
+      const frozen = parseMarkupElement(prepared.markup)
       for (const [name, value] of vars) {
         expect(frozen.style.getPropertyValue(name)).toBe(value)
       }

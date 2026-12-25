@@ -45,31 +45,66 @@ describe("community bot private inbox & webhook D1 queries", () => {
   let sqlite: Sqlite.Database
   let db: Database
 
+  const seedUser = (
+    id: string,
+    name: string,
+    email: string,
+    opts: { nowIso?: string; isBot?: number; ownerUserId?: string | null; discriminator: string },
+  ) => {
+    const ts = opts.nowIso ?? "2026-11-27T00:00:00.000Z"
+    sqlite.prepare(
+      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
+       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+    ).run(id, name, email, ts, ts, opts.isBot ?? 0, opts.ownerUserId ?? null, opts.discriminator)
+  }
+
+  const makeWebhook = (
+    overrides: Partial<Parameters<typeof createBotWebhook>[1]> & Pick<Parameters<typeof createBotWebhook>[1], "name" | "provider" | "tokenHash">,
+  ) => createBotWebhook(db, {
+    ownerUserId: "owner_1",
+    botUserId: "bot_1",
+    signingSecretEnc: null,
+    eventFilter: null,
+    instruction: "",
+    ...overrides,
+  })
+
+  const makeDelivery = (
+    webhookId: string,
+    overrides: Partial<Parameters<typeof createBotWebhookDelivery>[1]> & Pick<Parameters<typeof createBotWebhookDelivery>[1], "eventType" | "summary" | "promptText" | "status" | "nowMs">,
+  ) => createBotWebhookDelivery(db, {
+    webhookId,
+    ownerUserId: "owner_1",
+    botUserId: "bot_1",
+    externalDeliveryId: null,
+    ...overrides,
+  })
+
+  const makeBatchableDb = (
+    batchFn: (stmts: Array<Promise<unknown>>) => Promise<unknown[]> = async (stmts) => {
+      const out: unknown[] = []
+      for (const stmt of stmts) out.push(await stmt)
+      return out
+    },
+    withClient = false,
+  ) => Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+    batch: batchFn,
+    ...(withClient ? { $client: { batch: batchFn } } : {}),
+  }) as Database
+
   beforeEach(() => {
     sqlite = createMigratedSqlite()
     db = drizzle(sqlite, { schema }) as unknown as Database
-    const nowIso = "2026-11-27T00:00:00.000Z"
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
-    ).run("owner_1", "gus", "gus@test.local", nowIso, nowIso, 0, null, "1813")
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
-    ).run("bot_1", "Claudette", "bot1@test.local", nowIso, nowIso, 1, "owner_1", "5211")
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
-    ).run("owner_2", "other", "other@test.local", nowIso, nowIso, 0, null, "9999")
+    seedUser("owner_1", "gus", "gus@test.local", { discriminator: "1813" })
+    seedUser("bot_1", "Claudette", "bot1@test.local", { isBot: 1, ownerUserId: "owner_1", discriminator: "5211" })
+    seedUser("owner_2", "other", "other@test.local", { discriminator: "9999" })
   })
 
   afterEach(() => sqlite.close())
 
   it("supports webhook CRUD, unified private inbox dedup/resync across webhook + schedule, retention pruning, and indexed pending plan", async () => {
     const baseMs = Date.parse("2026-11-27T08:00:00.000Z")
-    const created = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const created = await makeWebhook({
       name: "GitHub CI",
       provider: "github",
       tokenHash: "hash_1",
@@ -85,10 +120,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(await deleteBotWebhook(db, "owner_2", "bot_1", created.webhook.id)).toBe(false)
     expect((await getBotWebhookByTokenHash(db, "hash_1"))?.id).toBe(created.webhook.id)
 
-    const d1 = await createBotWebhookDelivery(db, {
-      webhookId: created.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const d1 = await makeDelivery(created.webhook.id, {
       externalDeliveryId: "gh-1",
       eventType: "workflow_run.completed",
       summary: "CI Gate failure",
@@ -98,10 +130,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     })
     expect(d1.inserted).toBe(true)
 
-    const d1Dup = await createBotWebhookDelivery(db, {
-      webhookId: created.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const d1Dup = await makeDelivery(created.webhook.id, {
       externalDeliveryId: "gh-1",
       eventType: "workflow_run.completed",
       summary: "CI Gate failure",
@@ -157,11 +186,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect((await getBotWebhookByTokenHash(db, "hash_2"))?.id).toBe(created.webhook.id)
 
     for (let i = 0; i < BOT_WEBHOOK_DELIVERY_RETENTION + 5; i++) {
-      await createBotWebhookDelivery(db, {
-        webhookId: created.webhook.id,
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        externalDeliveryId: null,
+      await makeDelivery(created.webhook.id, {
         eventType: "generic",
         summary: `delivery ${i}`,
         promptText: `body ${i}`,
@@ -191,10 +216,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(prunePlan.some((row) => row.detail.includes("COVERING INDEX idx_community_bot_private_inbox_source_created"))).toBe(true)
 
     // P1-5: dedupe conflict with retentionLimit must return inserted=false and never prune existing rows
-    const dedupeFirst = await createBotWebhookDelivery(db, {
-      webhookId: created.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const dedupeFirst = await makeDelivery(created.webhook.id, {
       externalDeliveryId: "dup-ret-1",
       eventType: "generic",
       summary: "dup first",
@@ -235,29 +257,11 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
   it("enforces per-bot limit and cascades on bot deletion", async () => {
     for (let i = 0; i < BOT_WEBHOOK_MAX_PER_BOT; i++) {
-      const res = await createBotWebhook(db, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        name: `Hook ${i}`,
-        provider: "generic",
-        tokenHash: `h_${i}`,
-        signingSecretEnc: null,
-        eventFilter: null,
-        instruction: "",
-      })
+      const res = await makeWebhook({ name: `Hook ${i}`, provider: "generic", tokenHash: `h_${i}` })
       expect(res.ok).toBe(true)
     }
 
-    const overflow = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      name: "Overflow",
-      provider: "generic",
-      tokenHash: "h_overflow",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "",
-    })
+    const overflow = await makeWebhook({ name: "Overflow", provider: "generic", tokenHash: "h_overflow" })
     expect(overflow).toEqual({ ok: false, code: "limit_exceeded" })
 
     sqlite.prepare("DELETE FROM user WHERE id = ?").run("bot_1")
@@ -267,14 +271,10 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
   it("supports IM trigger allow-sender, daemon_poll listing, status updates, and indexed reply-ref lookups", async () => {
     const baseMs = Date.parse("2026-11-28T09:00:00.000Z")
-    const created = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const created = await makeWebhook({
       name: "My WeChat",
       provider: "wechat",
       tokenHash: "wx_tok_1",
-      signingSecretEnc: null,
-      eventFilter: null,
       instruction: "Be brief",
       nowMs: baseMs,
     })
@@ -326,33 +326,10 @@ describe("community bot private inbox & webhook D1 queries", () => {
   it("chunks listDaemonPollImTriggersForBots within D1's 100-bind limit across >90 bot IDs", async () => {
     const nowIso = "2026-11-28T09:00:00.000Z"
     const baseMs = Date.parse(nowIso)
-    sqlite.prepare(
-      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
-       VALUES (?, ?, ?, 1, 0, ?, ?, 1, ?, ?)`,
-    ).run("bot_105", "TailBot", "bot105@test.local", nowIso, nowIso, "owner_1", "5212")
+    seedUser("bot_105", "TailBot", "bot105@test.local", { nowIso, isBot: 1, ownerUserId: "owner_1", discriminator: "5212" })
 
-    const t1 = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      name: "WeChat 1",
-      provider: "wechat",
-      tokenHash: "wx_chunk_1",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "",
-      nowMs: baseMs,
-    })
-    const t2 = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_105",
-      name: "WeChat 105",
-      provider: "wechat",
-      tokenHash: "wx_chunk_2",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "",
-      nowMs: baseMs + 1000,
-    })
+    const t1 = await makeWebhook({ name: "WeChat 1", provider: "wechat", tokenHash: "wx_chunk_1", nowMs: baseMs })
+    const t2 = await makeWebhook({ botUserId: "bot_105", name: "WeChat 105", provider: "wechat", tokenHash: "wx_chunk_2", nowMs: baseMs + 1000 })
     expect(t1.ok && t2.ok).toBe(true)
     if (!t1.ok || !t2.ok) return
 
@@ -384,9 +361,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     }
     const coalesce = { windowSec: 60, keyPath: "workflow_run.name" }
 
-    const created = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const created = await makeWebhook({
       name: "Filtered GitHub",
       provider: "github",
       tokenHash: "hash_pf_1",
@@ -407,24 +382,14 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(fetched?.coalesce).toEqual(coalesce)
 
     // allowBotImTriggerSender MUST reject non-IM webhook triggers without touching config_json
-    const allowOnWebhook = await allowBotImTriggerSender(
-      db,
-      "owner_1",
-      "bot_1",
-      created.webhook.id,
-      "tg:999",
-      baseMs + 500,
-    )
+    const allowOnWebhook = await allowBotImTriggerSender(db, "owner_1", "bot_1", created.webhook.id, "tg:999", baseMs + 500)
     expect(allowOnWebhook).toEqual({ ok: false, code: "not_im" })
     const afterRejectedAllow = await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id)
     expect(afterRejectedAllow?.payloadFilter).toEqual(payloadFilter)
     expect(afterRejectedAllow?.coalesce).toEqual(coalesce)
 
     // Ignored delivery must NOT bump last_triggered_at_ms
-    const ignoredDelivery = await createBotWebhookDelivery(db, {
-      webhookId: created.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const ignoredDelivery = await makeDelivery(created.webhook.id, {
       externalDeliveryId: "gh-ignored-1",
       eventType: "workflow_run.completed",
       summary: "Cache Cleanup skipped",
@@ -437,10 +402,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect((await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id))?.lastTriggeredAtMs).toBeNull()
 
     // Dispatched/pending delivery DOES bump last_triggered_at_ms
-    const realDelivery = await createBotWebhookDelivery(db, {
-      webhookId: created.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const realDelivery = await makeDelivery(created.webhook.id, {
       externalDeliveryId: "gh-real-1",
       eventType: "workflow_run.completed",
       summary: "CI Gate failure",
@@ -475,15 +437,11 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
   it("hides webhooks for soft-deleted bots/owners and deletes webhooks + IM reply refs inside softDeleteBot (RedTeam P2-1)", async () => {
     const baseMs = Date.parse("2026-12-19T00:00:00.000Z")
-    const created = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const created = await makeWebhook({
       name: "Telegram Bot",
       provider: "telegram",
       tokenHash: "hash_soft_del",
       signingSecretEnc: "v1:aa:bb",
-      eventFilter: null,
-      instruction: "",
       nowMs: baseMs,
     })
     expect(created.ok).toBe(true)
@@ -511,13 +469,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     sqlite.prepare("UPDATE user SET deletedAt = NULL WHERE id = ?").run("bot_1")
 
     // Shim D1 db.batch on better-sqlite3 drizzle instance to exercise real softDeleteBot batch.
-    const batchableDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      batch: async (stmts: Array<Promise<unknown>>) => {
-        const out: unknown[] = []
-        for (const stmt of stmts) out.push(await stmt)
-        return out
-      },
-    }) as Database
+    const batchableDb = makeBatchableDb()
     expect(await softDeleteBot(batchableDb, "bot_1", "owner_1")).toBe(true)
     expect(await getBotWebhookByTokenHash(db, "hash_soft_del")).toBeNull()
     expect(await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id)).toBeNull()
@@ -525,13 +477,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
   })
 
   it("creates and updates email send approval DM card embed status only when approvalId and digest match", async () => {
-    const batchableDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      batch: async (stmts: Array<Promise<unknown>>) => {
-        const out: unknown[] = []
-        for (const stmt of stmts) out.push(await stmt)
-        return out
-      },
-    }) as Database
+    const batchableDb = makeBatchableDb()
     const digest = "a".repeat(64)
     const embed = {
       kind: "email_send_approval" as const,
@@ -577,63 +523,13 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
   it("batches getLatestPrivateInboxEventsBySources via runBatchDynamic and supports includeLastDelivery: false", async () => {
     const baseMs = 1_760_000_000_000
-    const wh1 = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      name: "Hook A",
-      provider: "github",
-      tokenHash: "h_batch_a",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "handle a",
-      nowMs: baseMs,
-    })
-    const wh2 = await createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      name: "Hook B",
-      provider: "github",
-      tokenHash: "h_batch_b",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "handle b",
-      nowMs: baseMs + 1,
-    })
+    const wh1 = await makeWebhook({ name: "Hook A", provider: "github", tokenHash: "h_batch_a", instruction: "handle a", nowMs: baseMs })
+    const wh2 = await makeWebhook({ name: "Hook B", provider: "github", tokenHash: "h_batch_b", instruction: "handle b", nowMs: baseMs + 1 })
     expect(wh1.ok && wh2.ok).toBe(true)
     if (!wh1.ok || !wh2.ok) return
-    await createBotWebhookDelivery(db, {
-      webhookId: wh1.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      externalDeliveryId: "d-a-1",
-      eventType: "push",
-      summary: "older",
-      promptText: "p1",
-      status: "dispatched",
-      nowMs: baseMs + 1000,
-    })
-    await createBotWebhookDelivery(db, {
-      webhookId: wh1.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      externalDeliveryId: "d-a-2",
-      eventType: "push",
-      summary: "latest-a",
-      promptText: "p2",
-      status: "dispatched",
-      nowMs: baseMs + 2000,
-    })
-    await createBotWebhookDelivery(db, {
-      webhookId: wh2.webhook.id,
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      externalDeliveryId: "d-b-1",
-      eventType: "issues",
-      summary: "latest-b",
-      promptText: "p3",
-      status: "dispatched",
-      nowMs: baseMs + 3000,
-    })
+    await makeDelivery(wh1.webhook.id, { externalDeliveryId: "d-a-1", eventType: "push", summary: "older", promptText: "p1", status: "dispatched", nowMs: baseMs + 1000 })
+    await makeDelivery(wh1.webhook.id, { externalDeliveryId: "d-a-2", eventType: "push", summary: "latest-a", promptText: "p2", status: "dispatched", nowMs: baseMs + 2000 })
+    await makeDelivery(wh2.webhook.id, { externalDeliveryId: "d-b-1", eventType: "issues", summary: "latest-b", promptText: "p3", status: "dispatched", nowMs: baseMs + 3000 })
 
     const withDelivery = await listBotWebhooks(db, "owner_1", "bot_1")
     expect(withDelivery.webhooks.map((w) => w.id)).toContain(wh1.webhook.id)
@@ -650,10 +546,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
       for (const stmt of stmts) out.push(await stmt)
       return out
     })
-    const d1ShapedDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
-      batch: batchSpy,
-      $client: { batch: batchSpy },
-    }) as Database
+    const d1ShapedDb = makeBatchableDb(batchSpy, true)
     const batched = await listBotWebhooks(d1ShapedDb, "owner_1", "bot_1")
     expect(batchSpy).toHaveBeenCalledTimes(1)
     expect(batchSpy.mock.calls[0]?.[0]).toHaveLength(withDelivery.webhooks.length)

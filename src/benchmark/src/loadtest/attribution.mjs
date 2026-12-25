@@ -530,80 +530,90 @@ export function sanitizeLoafScript(script, probeIndex = null) {
   }
 }
 
+function createLoafAccumulator() {
+  return {
+    count: 0,
+    maxDurationMs: 0,
+    totalBlockingDurationMs: 0,
+    workBeforeRenderMs: 0,
+    preLayoutRenderMs: 0,
+    styleAndLayoutMs: 0,
+    renderTotalMs: 0,
+    renderPhaseCount: 0,
+    noRenderPhaseCount: 0,
+    scripts: [],
+  }
+}
+
+function emptyLoafSummary(header) {
+  return {
+    ...header,
+    count: 0,
+    maxDurationMs: null,
+    totalBlockingDurationMs: null,
+    phaseSplitMs: {
+      workBeforeRenderMs: null,
+      preLayoutRenderMs: null,
+      styleAndLayoutMs: null,
+      renderTotalMs: null,
+      renderPhaseCount: 0,
+      noRenderPhaseCount: 0,
+    },
+    topScripts: [],
+  }
+}
+
+function formatLoafSummary(header, acc, safeLimit) {
+  acc.scripts.sort((a, b) =>
+    b.duration - a.duration
+    || b.forcedStyleAndLayoutDuration - a.forcedStyleAndLayoutDuration,
+  )
+  return {
+    ...header,
+    count: acc.count,
+    maxDurationMs: round2(acc.maxDurationMs),
+    totalBlockingDurationMs: round2(acc.totalBlockingDurationMs),
+    phaseSplitMs: {
+      workBeforeRenderMs: round2(acc.workBeforeRenderMs),
+      preLayoutRenderMs: round2(acc.preLayoutRenderMs),
+      styleAndLayoutMs: round2(acc.styleAndLayoutMs),
+      renderTotalMs: round2(acc.renderTotalMs),
+      renderPhaseCount: acc.renderPhaseCount,
+      noRenderPhaseCount: acc.noRenderPhaseCount,
+    },
+    topScripts: acc.scripts.slice(0, safeLimit),
+  }
+}
+
 export function summarizeLoafEntries(entries, { supported = true, topScriptsLimit = DEFAULT_TOP_SCRIPTS_LIMIT, probeIndex = null } = {}) {
   const safeLimit = Number.isInteger(topScriptsLimit) && topScriptsLimit > 0 ? topScriptsLimit : DEFAULT_TOP_SCRIPTS_LIMIT
-  if (!supported) {
-    return {
-      supported: false,
-      count: 0,
-      maxDurationMs: null,
-      totalBlockingDurationMs: null,
-      phaseSplitMs: {
-        workBeforeRenderMs: null,
-        preLayoutRenderMs: null,
-        styleAndLayoutMs: null,
-        renderTotalMs: null,
-        renderPhaseCount: 0,
-        noRenderPhaseCount: 0,
-      },
-      topScripts: [],
-    }
-  }
+  if (!supported) return emptyLoafSummary({ supported: false })
 
-  let count = 0
-  let maxDurationMs = 0
-  let totalBlockingDurationMs = 0
-  let workBeforeRenderMs = 0
-  let preLayoutRenderMs = 0
-  let styleAndLayoutMs = 0
-  let renderTotalMs = 0
-  let renderPhaseCount = 0
-  let noRenderPhaseCount = 0
-  const scripts = []
-
+  const acc = createLoafAccumulator()
   for (const entry of Array.isArray(entries) ? entries : []) {
     const phase = computeLoafPhaseSplit(entry)
     if (!phase.valid) continue
-    count++
+    acc.count++
     const duration = Number(entry.duration)
     const blocking = Number(entry.blockingDuration ?? 0)
-    if (duration > maxDurationMs) maxDurationMs = duration
-    if (Number.isFinite(blocking) && blocking > 0) totalBlockingDurationMs += blocking
+    if (duration > acc.maxDurationMs) acc.maxDurationMs = duration
+    if (Number.isFinite(blocking) && blocking > 0) acc.totalBlockingDurationMs += blocking
 
-    workBeforeRenderMs += phase.workBeforeRenderMs
-    preLayoutRenderMs += phase.preLayoutRenderMs
-    styleAndLayoutMs += phase.styleAndLayoutMs
-    renderTotalMs += phase.renderTotalMs
-    if (phase.hasRenderPhase) renderPhaseCount++
-    else noRenderPhaseCount++
+    acc.workBeforeRenderMs += phase.workBeforeRenderMs
+    acc.preLayoutRenderMs += phase.preLayoutRenderMs
+    acc.styleAndLayoutMs += phase.styleAndLayoutMs
+    acc.renderTotalMs += phase.renderTotalMs
+    if (phase.hasRenderPhase) acc.renderPhaseCount++
+    else acc.noRenderPhaseCount++
 
     if (Array.isArray(entry.scripts)) {
       for (const script of entry.scripts) {
-        scripts.push(sanitizeLoafScript(script, probeIndex))
+        acc.scripts.push(sanitizeLoafScript(script, probeIndex))
       }
     }
   }
 
-  scripts.sort((a, b) =>
-    b.duration - a.duration
-    || b.forcedStyleAndLayoutDuration - a.forcedStyleAndLayoutDuration,
-  )
-
-  return {
-    supported: true,
-    count,
-    maxDurationMs: round2(maxDurationMs),
-    totalBlockingDurationMs: round2(totalBlockingDurationMs),
-    phaseSplitMs: {
-      workBeforeRenderMs: round2(workBeforeRenderMs),
-      preLayoutRenderMs: round2(preLayoutRenderMs),
-      styleAndLayoutMs: round2(styleAndLayoutMs),
-      renderTotalMs: round2(renderTotalMs),
-      renderPhaseCount,
-      noRenderPhaseCount,
-    },
-    topScripts: scripts.slice(0, safeLimit),
-  }
+  return formatLoafSummary({ supported: true }, acc, safeLimit)
 }
 
 export function mergeProbeLoafSummaries(probeLoafs, { topScriptsLimit = DEFAULT_TOP_SCRIPTS_LIMIT } = {}) {
@@ -611,76 +621,31 @@ export function mergeProbeLoafSummaries(probeLoafs, { topScriptsLimit = DEFAULT_
   const list = Array.isArray(probeLoafs) ? probeLoafs.filter(Boolean) : []
   const supportedList = list.filter(item => item.supported)
 
-  if (supportedList.length === 0) {
-    return {
-      supportedProbes: 0,
-      count: 0,
-      maxDurationMs: null,
-      totalBlockingDurationMs: null,
-      phaseSplitMs: {
-        workBeforeRenderMs: null,
-        preLayoutRenderMs: null,
-        styleAndLayoutMs: null,
-        renderTotalMs: null,
-        renderPhaseCount: 0,
-        noRenderPhaseCount: 0,
-      },
-      topScripts: [],
-    }
-  }
+  if (supportedList.length === 0) return emptyLoafSummary({ supportedProbes: 0 })
 
-  let count = 0
-  let maxDurationMs = 0
-  let totalBlockingDurationMs = 0
-  let workBeforeRenderMs = 0
-  let preLayoutRenderMs = 0
-  let styleAndLayoutMs = 0
-  let renderTotalMs = 0
-  let renderPhaseCount = 0
-  let noRenderPhaseCount = 0
-  const allScripts = []
-
+  const acc = createLoafAccumulator()
   for (const item of supportedList) {
-    count += Number.isInteger(item.count) ? item.count : 0
-    if (Number.isFinite(item.maxDurationMs) && item.maxDurationMs > maxDurationMs) {
-      maxDurationMs = item.maxDurationMs
+    acc.count += Number.isInteger(item.count) ? item.count : 0
+    if (Number.isFinite(item.maxDurationMs) && item.maxDurationMs > acc.maxDurationMs) {
+      acc.maxDurationMs = item.maxDurationMs
     }
     if (Number.isFinite(item.totalBlockingDurationMs)) {
-      totalBlockingDurationMs += item.totalBlockingDurationMs
+      acc.totalBlockingDurationMs += item.totalBlockingDurationMs
     }
     const split = item.phaseSplitMs ?? {}
-    if (Number.isFinite(split.workBeforeRenderMs)) workBeforeRenderMs += split.workBeforeRenderMs
-    if (Number.isFinite(split.preLayoutRenderMs)) preLayoutRenderMs += split.preLayoutRenderMs
-    if (Number.isFinite(split.styleAndLayoutMs)) styleAndLayoutMs += split.styleAndLayoutMs
-    if (Number.isFinite(split.renderTotalMs)) renderTotalMs += split.renderTotalMs
-    renderPhaseCount += Number.isInteger(split.renderPhaseCount) ? split.renderPhaseCount : 0
-    noRenderPhaseCount += Number.isInteger(split.noRenderPhaseCount) ? split.noRenderPhaseCount : 0
+    if (Number.isFinite(split.workBeforeRenderMs)) acc.workBeforeRenderMs += split.workBeforeRenderMs
+    if (Number.isFinite(split.preLayoutRenderMs)) acc.preLayoutRenderMs += split.preLayoutRenderMs
+    if (Number.isFinite(split.styleAndLayoutMs)) acc.styleAndLayoutMs += split.styleAndLayoutMs
+    if (Number.isFinite(split.renderTotalMs)) acc.renderTotalMs += split.renderTotalMs
+    acc.renderPhaseCount += Number.isInteger(split.renderPhaseCount) ? split.renderPhaseCount : 0
+    acc.noRenderPhaseCount += Number.isInteger(split.noRenderPhaseCount) ? split.noRenderPhaseCount : 0
 
     for (const script of Array.isArray(item.topScripts) ? item.topScripts : []) {
-      allScripts.push(sanitizeLoafScript(script, Number.isInteger(script?.probe) ? script.probe : null))
+      acc.scripts.push(sanitizeLoafScript(script, Number.isInteger(script?.probe) ? script.probe : null))
     }
   }
 
-  allScripts.sort((a, b) =>
-    b.duration - a.duration
-    || b.forcedStyleAndLayoutDuration - a.forcedStyleAndLayoutDuration,
-  )
-
-  return {
-    supportedProbes: supportedList.length,
-    count,
-    maxDurationMs: round2(maxDurationMs),
-    totalBlockingDurationMs: round2(totalBlockingDurationMs),
-    phaseSplitMs: {
-      workBeforeRenderMs: round2(workBeforeRenderMs),
-      preLayoutRenderMs: round2(preLayoutRenderMs),
-      styleAndLayoutMs: round2(styleAndLayoutMs),
-      renderTotalMs: round2(renderTotalMs),
-      renderPhaseCount,
-      noRenderPhaseCount,
-    },
-    topScripts: allScripts.slice(0, safeLimit),
-  }
+  return formatLoafSummary({ supportedProbes: supportedList.length }, acc, safeLimit)
 }
 
 export function summarizeMetricProgression(values) {

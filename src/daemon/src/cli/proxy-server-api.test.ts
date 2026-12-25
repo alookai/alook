@@ -41,17 +41,50 @@ function bufferResponse(bytes: Uint8Array, headers: Record<string, string> = {})
 }
 
 const cfg = { proxyUrl: "http://proxy.test", voucher: "vch_test" };
+const jsonOk = (payload: unknown, init?: { status?: number; ok?: boolean; headers?: Record<string, string> }) =>
+  jsonBody(JSON.stringify(payload), init);
+
+function apiWith(fetchImpl: FetchLike) {
+  return createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+}
+
+function captureApi(responder: FetchLike) {
+  const seen: Array<{ url: string; init?: RequestInit }> = [];
+  const fetchImpl = vi.fn<FetchLike>(async (url, init) => {
+    seen.push({ url: String(url), init });
+    return responder(url, init);
+  });
+  return { seen, fetchImpl, api: apiWith(fetchImpl) };
+}
+
+function captureJsonApi(payload: unknown, init?: { status?: number; ok?: boolean; headers?: Record<string, string> }) {
+  return captureApi(async () => jsonOk(payload, init));
+}
+
+async function expectProxyReject(
+  fn: () => Promise<unknown>,
+  expected: { message: string; status?: number; code?: string; hint?: string },
+) {
+  try {
+    await fn();
+    throw new Error("should have thrown");
+  } catch (err) {
+    expect((err as Error).message).toBe(expected.message);
+    if (expected.status !== undefined) expect((err as { status?: number }).status).toBe(expected.status);
+    if (expected.code !== undefined) expect((err as { code?: string }).code).toBe(expected.code);
+    if (expected.hint !== undefined) expect((err as { hint?: string }).hint).toBe(expected.hint);
+  }
+}
 
 describe("createProxyServerApi — updateProfile", () => {
+  const avatarFixture = { filename: "me.png", contentType: "image/png", data: new Uint8Array([1]) };
+
   it("applies avatar before bio and returns one ordered result", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return url.endsWith("/avatar")
-        ? jsonBody(JSON.stringify({ url: "/api/community/bots/b1/avatar" }))
-        : jsonBody(JSON.stringify({ aboutMe: "infra" }));
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureApi(async (url) =>
+      url.endsWith("/avatar")
+        ? jsonOk({ url: "/api/community/bots/b1/avatar" })
+        : jsonOk({ aboutMe: "infra" }),
+    );
     const result = await api.updateProfile({
       bio: "infra",
       avatar: { filename: "me.png", contentType: "image/png", data: new Uint8Array([1, 2, 3]) },
@@ -62,153 +95,107 @@ describe("createProxyServerApi — updateProfile", () => {
     ]);
     expect(seen[0]?.init?.body).toBeInstanceOf(FormData);
     expect(seen[1]?.init?.body).toBe(JSON.stringify({ aboutMe: "infra" }));
-    expect(result).toEqual({
-      updated: ["avatar", "bio"],
-      avatarUrl: "/api/community/bots/b1/avatar",
-      bio: "infra",
-    });
+    expect(result).toEqual({ updated: ["avatar", "bio"], avatarUrl: "/api/community/bots/b1/avatar", bio: "infra" });
   });
 
   it("reports explicit partial state when avatar succeeds and bio fails", async () => {
-    const fetchImpl: FetchLike = vi.fn()
-      .mockResolvedValueOnce(jsonBody(JSON.stringify({ url: "/api/community/bots/b1/avatar" })))
-      .mockResolvedValue(jsonBody(JSON.stringify({ error: "bad bio" }), { status: 400 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    try {
-      await api.updateProfile({
-        bio: "infra",
-        avatar: { filename: "me.png", contentType: "image/png", data: new Uint8Array([1]) },
-      });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toBe("bad bio");
-      expect((err as { hint?: string }).hint).toBe("avatar was applied; bio was not applied");
-    }
+    const fetchImpl = vi.fn<FetchLike>()
+      .mockResolvedValueOnce(jsonOk({ url: "/api/community/bots/b1/avatar" }))
+      .mockResolvedValue(jsonOk({ error: "bad bio" }, { status: 400 }));
+    await expectProxyReject(
+      () => apiWith(fetchImpl).updateProfile({ bio: "infra", avatar: avatarFixture }),
+      { message: "bad bio", hint: "avatar was applied; bio was not applied" },
+    );
   });
 
   it("retries bio in place without replaying a previously committed avatar", async () => {
-    const fetchImpl: FetchLike = vi.fn()
-      .mockResolvedValueOnce(jsonBody(JSON.stringify({ url: "/api/community/bots/b1/avatar" })))
-      .mockResolvedValueOnce(jsonBody(JSON.stringify({ error: "temporary" }), { status: 503 }))
-      .mockResolvedValueOnce(jsonBody(JSON.stringify({ aboutMe: "infra" })));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-
-    await expect(api.updateProfile({
-      bio: "infra",
-      avatar: { filename: "me.png", contentType: "image/png", data: new Uint8Array([1]) },
-    })).resolves.toEqual({
+    const fetchImpl = vi.fn<FetchLike>()
+      .mockResolvedValueOnce(jsonOk({ url: "/api/community/bots/b1/avatar" }))
+      .mockResolvedValueOnce(jsonOk({ error: "temporary" }, { status: 503 }))
+      .mockResolvedValueOnce(jsonOk({ aboutMe: "infra" }));
+    await expect(apiWith(fetchImpl).updateProfile({ bio: "infra", avatar: avatarFixture })).resolves.toEqual({
       updated: ["avatar", "bio"],
       avatarUrl: "/api/community/bots/b1/avatar",
       bio: "infra",
     });
 
-    const urls = (fetchImpl as ReturnType<typeof vi.fn>).mock.calls.map(([url]) => url);
-    expect(urls.filter((url) => String(url).endsWith("/avatar"))).toHaveLength(1);
-    expect(urls.filter((url) => String(url).endsWith("/profile"))).toHaveLength(2);
+    const urls = fetchImpl.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.endsWith("/avatar"))).toHaveLength(1);
+    expect(urls.filter((url) => url.endsWith("/profile"))).toHaveLength(2);
   });
 
   it("retains the partial-state hint when every bio retry fails after avatar commit", async () => {
-    const fetchImpl: FetchLike = vi.fn()
-      .mockResolvedValueOnce(jsonBody(JSON.stringify({ url: "/api/community/bots/b1/avatar" })))
-      .mockResolvedValue(jsonBody(JSON.stringify({ error: "D1 unavailable" }), { status: 503 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const fetchImpl = vi.fn<FetchLike>()
+      .mockResolvedValueOnce(jsonOk({ url: "/api/community/bots/b1/avatar" }))
+      .mockResolvedValue(jsonOk({ error: "D1 unavailable" }, { status: 503 }));
+    await expectProxyReject(
+      () => apiWith(fetchImpl).updateProfile({ bio: "infra", avatar: avatarFixture }),
+      { message: "D1 unavailable", hint: "avatar was applied; bio was not applied" },
+    );
 
-    try {
-      await api.updateProfile({
-        bio: "infra",
-        avatar: { filename: "me.png", contentType: "image/png", data: new Uint8Array([1]) },
-      });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toBe("D1 unavailable");
-      expect((err as { hint?: string }).hint).toBe("avatar was applied; bio was not applied");
-    }
-
-    const urls = (fetchImpl as ReturnType<typeof vi.fn>).mock.calls.map(([url]) => url);
-    expect(urls.filter((url) => String(url).endsWith("/avatar"))).toHaveLength(1);
-    expect(urls.filter((url) => String(url).endsWith("/profile"))).toHaveLength(4);
+    const urls = fetchImpl.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.endsWith("/avatar"))).toHaveLength(1);
+    expect(urls.filter((url) => url.endsWith("/profile"))).toHaveLength(4);
   });
 
   it("rejects an empty request before fetch", async () => {
-    const fetchImpl: FetchLike = vi.fn();
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    await expect(api.updateProfile({})).rejects.toThrow("bio or avatar is required");
+    const fetchImpl = vi.fn<FetchLike>();
+    await expect(apiWith(fetchImpl).updateProfile({})).rejects.toThrow("bio or avatar is required");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 
 describe("createProxyServerApi — parseJsonResponse via call<T>", () => {
   it("throws structured 'non-JSON body' on empty 500", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 500 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 500 })));
     await expect(api.listServers({ agentId: "a1" as never })).rejects.toThrow(
       /upstream returned 500 with non-JSON body during listServers/,
     );
   });
 
   it("returns undefined on empty 200 (void endpoint like ack)", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 200 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    const out = await api.ack({ agentId: "a1", messageIds: [] } as never);
-    expect(out).toBeUndefined();
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 200 })));
+    expect(await api.ack({ agentId: "a1", messageIds: [] } as never)).toBeUndefined();
   });
 
   it("returns undefined on 204 (empty successful body)", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 204 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    const out = await api.ack({ agentId: "a1", messageIds: [] } as never);
-    expect(out).toBeUndefined();
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 204 })));
+    expect(await api.ack({ agentId: "a1", messageIds: [] } as never)).toBeUndefined();
   });
 
   it("throws 'non-JSON body' on truncated HTML 502", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("<html>bad gateway", { status: 502 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => jsonBody("<html>bad gateway", { status: 502 })));
     await expect(api.listServers({ agentId: "a1" as never })).rejects.toThrow(
       /upstream returned 502 with non-JSON body during listServers/,
     );
   });
 
   it("throws 'body read failed' when res.text() rejects mid-read", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => textThrowingResponse(500, "terminated"));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => textThrowingResponse(500, "terminated")));
     await expect(api.listServers({ agentId: "a1" as never })).rejects.toThrow(
       /upstream body read failed during listServers \(500\): terminated/,
     );
   });
 
   it("preserves .code and .hint from a structured error body on non-2xx", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () =>
-      jsonBody(JSON.stringify({ error: "not allowed", code: "forbidden", hint: "check owner" }), { status: 403 }),
+    const api = apiWith(vi.fn(async () =>
+      jsonOk({ error: "not allowed", code: "forbidden", hint: "check owner" }, { status: 403 }),
+    ));
+    await expectProxyReject(
+      () => api.listServers({ agentId: "a1" as never }),
+      { message: "not allowed", status: 403, code: "forbidden", hint: "check owner" },
     );
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    try {
-      await api.listServers({ agentId: "a1" as never });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toBe("not allowed");
-      expect((err as { status?: number }).status).toBe(403);
-      expect((err as { code?: string }).code).toBe("forbidden");
-      expect((err as { hint?: string }).hint).toBe("check owner");
-    }
   });
 
   it("GETs /api/community/servers and projects the superset row down to a lean handle", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      // Superset response the unified GET /servers returns for a bot: full rows
-      // with icon/ownerId/description that MUST NOT reach the bot's context.
-      return jsonBody(
-        JSON.stringify({
-          servers: [
-            { id: "srv_1", name: "Studio", discriminator: "0042", icon: "https://cdn/x.png", ownerId: "u_owner", description: "secret" },
-            { id: "srv_2", name: "Lab", discriminator: "12345", icon: null, ownerId: "u_owner" },
-          ],
-        }),
-        { status: 200 },
-      );
+    // Superset response the unified GET /servers returns for a bot: full rows
+    // with icon/ownerId/description that MUST NOT reach the bot's context.
+    const { seen, api } = captureJsonApi({
+      servers: [
+        { id: "srv_1", name: "Studio", discriminator: "0042", icon: "https://cdn/x.png", ownerId: "u_owner", description: "secret" },
+        { id: "srv_2", name: "Lab", discriminator: "12345", icon: null, ownerId: "u_owner" },
+      ],
     });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
     const out = await api.listServers({ agentId: "a1" as never });
     // Single projection point: only the handle survives — no id/name fields or metadata.
     expect(out).toEqual({ servers: [{ handle: "Studio#0042" }, { handle: "Lab#12345" }] });
@@ -220,13 +207,12 @@ describe("createProxyServerApi — parseJsonResponse via call<T>", () => {
 
 describe("createProxyServerApi — joinServer projection", () => {
   it("projects the unified join route superset to one valid handle without identity leakage", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody(JSON.stringify({
+    const fetchImpl = vi.fn<FetchLike>(async () => jsonOk({
       member: { id: "mem_1", userId: "bot_1" },
       serverId: "srv_1",
       server: { id: "srv_1", name: "Design Studio", discriminator: "0042" },
-    })));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    const out = await api.joinServer({ agentId: "a1" as never, invite: "tok_abc" });
+    }));
+    const out = await apiWith(fetchImpl).joinServer({ agentId: "a1" as never, invite: "tok_abc" });
 
     expect(out).toEqual({ server: { handle: "Design Studio#0042" } });
     expect(Object.keys(out.server)).toEqual(["handle"]);
@@ -239,9 +225,8 @@ describe("createProxyServerApi — joinServer projection", () => {
 
 describe("createProxyServerApi — leaveServer", () => {
   it("POSTs the canonical leave door and constructs the lean result after 204", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 204 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    await expect(api.leaveServer({ agentId: "a1", server: "Alook#5620" })).resolves.toEqual({
+    const fetchImpl = vi.fn<FetchLike>(async () => jsonBody("", { status: 204 }));
+    await expect(apiWith(fetchImpl).leaveServer({ agentId: "a1", server: "Alook#5620" })).resolves.toEqual({
       left: "Alook#5620",
       scope: "server",
     });
@@ -252,35 +237,23 @@ describe("createProxyServerApi — leaveServer", () => {
   });
 
   it("preserves structured error status, message, code, and hint", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody(JSON.stringify({
-      error: "owner cannot leave",
-      code: "forbidden",
-      hint: "delete the server instead",
-    }), { status: 400 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    try {
-      await api.leaveServer({ agentId: "a1", server: "Alook#5620" });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toBe("owner cannot leave");
-      expect((err as { status?: number }).status).toBe(400);
-      expect((err as { code?: string }).code).toBe("forbidden");
-      expect((err as { hint?: string }).hint).toBe("delete the server instead");
-    }
+    const api = apiWith(vi.fn(async () =>
+      jsonOk({ error: "owner cannot leave", code: "forbidden", hint: "delete the server instead" }, { status: 400 }),
+    ));
+    await expectProxyReject(
+      () => api.leaveServer({ agentId: "a1", server: "Alook#5620" }),
+      { message: "owner cannot leave", status: 400, code: "forbidden", hint: "delete the server instead" },
+    );
   });
 });
 
 describe("createProxyServerApi — message properties", () => {
   it("uses the canonical properties resource for set/list/remove", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      if (init?.method === "GET") {
-        return jsonBody(JSON.stringify({ capabilities: ["emoji"], properties: [{ type: "emoji", value: [] }] }));
-      }
-      return jsonBody(JSON.stringify({ type: "emoji", value: "👍", changed: true }));
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureApi(async (_url, init) =>
+      init?.method === "GET"
+        ? jsonOk({ capabilities: ["emoji"], properties: [{ type: "emoji", value: [] }] })
+        : jsonOk({ type: "emoji", value: "👍", changed: true }),
+    );
     const target = { channel: "/demo#1234/general", seq: 42 };
     const property = { type: "emoji", value: "👍" };
     await expect(api.messagePropertySet({ ...target, property })).resolves.toEqual({
@@ -305,32 +278,19 @@ describe("createProxyServerApi — message properties", () => {
 
 describe("createProxyServerApi — message marks", () => {
   it("GETs the caller-scoped aggregate list without a body", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ marked: [] }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ marked: [] });
     await expect(api.listMarks({ agentId: "ignored" })).resolves.toEqual({ marked: [] });
-    expect(seen[0]).toMatchObject({
-      url: "http://proxy.test/api/community/users/me/marks",
-      init: { method: "GET" },
-    });
+    expect(seen[0]).toMatchObject({ url: "http://proxy.test/api/community/users/me/marks", init: { method: "GET" } });
     expect(seen[0].init?.body).toBeUndefined();
   });
 });
 
 describe("createProxyServerApi — send (retargeted to the canonical messages door)", () => {
   it("POSTs the canonical door with ref-in-body; replyToSeq retained, agentId stripped", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(
-        JSON.stringify({ state: "sent", message: { seq: "#8", channel: "/demo#1234/general", sender: "@a", content: { text: "on it" }, time: "" } }),
-        { status: 200 },
-      );
+    const { seen, api } = captureJsonApi({
+      state: "sent",
+      message: { seq: "#8", channel: "/demo#1234/general", sender: "@a", content: { text: "on it" }, time: "" },
     });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
     await api.send({ agentId: "a1", channel: "/demo#1234/general", content: { text: "on it" }, replyToSeq: 37, force: true });
     // Canonical messages door; the `resolve` placeholder id (bot holds a ref).
     expect(seen[0].url).toBe("http://proxy.test/api/community/channels/resolve/messages");
@@ -346,12 +306,7 @@ describe("createProxyServerApi — send (retargeted to the canonical messages do
 
 describe("createProxyServerApi — channelMember (retargeted to the canonical members door)", () => {
   it("GETs channels/{id}/members with ?ref= (encoded); returns the ChannelMemberResult", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ visibility: "private", members: [{ handle: "a#0001", role: "member" }] }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ visibility: "private", members: [{ handle: "a#0001", role: "member" }] });
     const res = await api.channelMember({ channel: "/demo#1234/general" });
     expect(res).toEqual({ visibility: "private", members: [{ handle: "a#0001", role: "member" }] });
     const u = new URL(seen[0].url);
@@ -366,16 +321,8 @@ describe("createProxyServerApi — leaveChannel", () => {
     ["/demo#1234/private-team", "/api/community/channels/resolve/members/self", "channel"],
     ["/demo#1234/general/#42", "/api/community/channels/resolve/participants/self", "thread"],
   ])("routes %s to the canonical delete door", async (ref, pathname, scope) => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody("", { status: 204 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    await expect(api.leaveChannel({ agentId: "a1", channel: ref })).resolves.toEqual({
-      left: ref,
-      scope,
-    });
+    const { seen, api } = captureApi(async () => jsonBody("", { status: 204 }));
+    await expect(api.leaveChannel({ agentId: "a1", channel: ref })).resolves.toEqual({ left: ref, scope });
     const url = new URL(seen[0]!.url);
     expect(url.pathname).toBe(pathname);
     expect(url.searchParams.get("ref")).toBe(ref);
@@ -385,18 +332,10 @@ describe("createProxyServerApi — leaveChannel", () => {
 
 describe("createProxyServerApi — renameChannel", () => {
   it("PATCHes channels/resolve?ref= and projects { channel, name }", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ id: "thr_raw_id", name: "Auth timeout investigation" }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ id: "thr_raw_id", name: "Auth timeout investigation" });
     await expect(
       api.renameChannel({ agentId: "a1", channel: "/demo#1234/general/#42", name: "Auth timeout investigation" }),
-    ).resolves.toEqual({
-      channel: "/demo#1234/general/#42",
-      name: "Auth timeout investigation",
-    });
+    ).resolves.toEqual({ channel: "/demo#1234/general/#42", name: "Auth timeout investigation" });
     const url = new URL(seen[0]!.url);
     expect(url.pathname).toBe("/api/community/channels/resolve");
     expect(url.searchParams.get("ref")).toBe("/demo#1234/general/#42");
@@ -407,12 +346,7 @@ describe("createProxyServerApi — renameChannel", () => {
 
 describe("createProxyServerApi — listMembers (retargeted to servers/{id}/members)", () => {
   it("GETs servers/{id}/members with ?server= (encoded); returns { members }", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ members: [{ handle: "a#0001", role: "owner" }] }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ members: [{ handle: "a#0001", role: "owner" }] });
     const res = await api.listMembers({ agentId: "a1", server: "Design Studio" });
     expect(res).toEqual({ members: [{ handle: "a#0001", role: "owner" }] });
     const u = new URL(seen[0].url);
@@ -425,12 +359,8 @@ describe("createProxyServerApi — listMembers (retargeted to servers/{id}/membe
 
 describe("createProxyServerApi — listChannels (retargeted to servers/{id}/channels + servers/channels)", () => {
   const runList = async (req: Parameters<ReturnType<typeof createProxyServerApi>["listChannels"]>[0], payload: unknown) => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify(payload), { status: 200 });
-    });
-    const result = await createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch }).listChannels(req);
+    const { seen, api } = captureJsonApi(payload);
+    const result = await api.listChannels(req);
     return { result, url: new URL(seen[0].url), method: seen[0].init?.method };
   };
 
@@ -470,12 +400,7 @@ describe("createProxyServerApi — listChannels (retargeted to servers/{id}/chan
 
 describe("createProxyServerApi — inbox trinity pull/snapshot/ack (retargeted to users/me/inbox)", () => {
   it("ack POSTs users/me/inbox/ack with cursors, agentId stripped (advance verb)", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ ok: true, applied: [], failed: [] }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ ok: true, applied: [], failed: [] });
     const result = await api.ack({ agentId: "a1", cursors: [{ channel: "/s/c", seq: 5 }] } as never);
     expect(result).toEqual({ ok: true, applied: [], failed: [] });
     expect(seen[0].url).toBe("http://proxy.test/api/community/users/me/inbox/ack");
@@ -485,14 +410,8 @@ describe("createProxyServerApi — inbox trinity pull/snapshot/ack (retargeted t
     expect(body.agentId).toBeUndefined();
   });
 
-
   it("inboxPull POSTs users/me/inbox/pull with {max} in body, agentId stripped", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ messages: [], hasMore: false, markedCount: 0 }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ messages: [], hasMore: false, markedCount: 0 });
     await api.inboxPull({ agentId: "a1" as never, max: 10 });
     expect(seen[0].url).toBe("http://proxy.test/api/community/users/me/inbox/pull");
     expect(seen[0].init?.method).toBe("POST");
@@ -502,22 +421,15 @@ describe("createProxyServerApi — inbox trinity pull/snapshot/ack (retargeted t
   });
 
   it("inboxPull surfaces an upstream empty 500 as the stable non-JSON error", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 500 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-
-    await expect(api.inboxPull({ agentId: "a1" as never, max: 1 })).rejects.toThrow(
+    const fetchImpl = vi.fn<FetchLike>(async () => jsonBody("", { status: 500 }));
+    await expect(apiWith(fetchImpl).inboxPull({ agentId: "a1" as never, max: 1 })).rejects.toThrow(
       "upstream returned 500 with non-JSON body during inboxPull",
     );
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it("inboxSnapshot GETs users/me/inbox/snapshot (pure peek, no body)", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ rows: [], pendingChannels: 0, pendingMessages: 0 }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ rows: [], pendingChannels: 0, pendingMessages: 0 });
     await api.inboxSnapshot({ agentId: "a1" as never });
     expect(seen[0].url).toBe("http://proxy.test/api/community/users/me/inbox/snapshot");
     expect(seen[0].init?.method).toBe("GET");
@@ -527,28 +439,22 @@ describe("createProxyServerApi — inbox trinity pull/snapshot/ack (retargeted t
 
 describe("createProxyServerApi — local commit", () => {
   it("sends only log and reset to the authenticated local endpoint", async () => {
-    const fetchImpl = vi.fn(async () => jsonBody(JSON.stringify({ committed: true, no: 0, reset: false }), { status: 200 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    expect(await api.commit({ log: "I reviewed the source.", reset: false, agentId: "foreign" } as never)).toEqual({ committed: true, no: 0, reset: false });
+    const { seen, fetchImpl, api } = captureJsonApi({ committed: true, no: 0, reset: false });
+    expect(await api.commit({ log: "I reviewed the source.", reset: false, agentId: "foreign" } as never)).toEqual({
+      committed: true, no: 0, reset: false,
+    });
     expect(fetchImpl).toHaveBeenCalledOnce();
-    const [url, init] = (fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>)[0];
-    expect(url).toBe("http://proxy.test/__alook/local/commit");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({ log: "I reviewed the source.", reset: false });
+    expect(seen[0].url).toBe("http://proxy.test/__alook/local/commit");
+    expect(seen[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(seen[0].init?.body))).toEqual({ log: "I reviewed the source.", reset: false });
   });
 });
 
 describe("createProxyServerApi — resolve (retargeted to the canonical hydrate door)", () => {
   it("GETs messages/{id} with ref+seq on the query; returns the {message} shape", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(
-        JSON.stringify({ message: { seq: "#42", channel: "/demo#1234/general", sender: "@a", content: { text: "hi" }, time: "" } }),
-        { status: 200 },
-      );
+    const { seen, api } = captureJsonApi({
+      message: { seq: "#42", channel: "/demo#1234/general", sender: "@a", content: { text: "hi" }, time: "" },
     });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
     const res = await api.resolve({ agentId: "a1", channel: "/demo#1234/general", seq: 42 });
     expect(res.message.seq).toBe("#42");
     const u = new URL(seen[0].url);
@@ -562,12 +468,7 @@ describe("createProxyServerApi — resolve (retargeted to the canonical hydrate 
 
 describe("createProxyServerApi — read (retargeted to the canonical messages door GET)", () => {
   it("GETs the canonical door with ?ref= (encoded) + seq anchors on the query", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ items: [], hasMore: false }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ items: [], hasMore: false });
     await api.read({ agentId: "a1", channel: "/demo#1234/general", before: 50, limit: 20 });
     const u = new URL(seen[0].url);
     expect(u.pathname).toBe("/api/community/channels/resolve/messages");
@@ -580,89 +481,59 @@ describe("createProxyServerApi — read (retargeted to the canonical messages do
 });
 
 describe("caller-side ref-encode `/#` round-trip (carry — Ingaborg #267)", () => {
-  // A thread ref (`/server/channel/#42`) and a DM-message ref carry `/` AND `#`;
-  // the `#` MUST be percent-encoded on the query or the server sees it as a URL
-  // fragment and drops it (silently reading the wrong channel). Assert every
-  // ref-in-query builder (read / resolve / channelMember) round-trips a `/#` ref
-  // intact: the raw URL contains `%23` (not a bare `#`), and decoding the `ref`
-  // param yields the original string byte-for-byte.
-  const THREAD_REF = "/demo#1234/general/#42"
-
-  function capture() {
-    const seen: Array<{ url: string }> = []
-    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
-      seen.push({ url })
-      return jsonBody(JSON.stringify({ items: [], hasMore: false, message: {}, visibility: "public", hint: "x" }), { status: 200 })
-    })
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch })
-    return { seen, api }
-  }
+  const THREAD_REF = "/demo#1234/general/#42";
+  const capture = () => captureJsonApi({ items: [], hasMore: false, message: {}, visibility: "public", hint: "x" });
 
   function assertRoundTrip(rawUrl: string) {
     // `#` is encoded, not a bare fragment delimiter.
-    expect(rawUrl).toContain("%23")
-    expect(rawUrl).not.toContain("/#42")
+    expect(rawUrl).toContain("%23");
+    expect(rawUrl).not.toContain("/#42");
     // decoding the ref param recovers the exact ref.
-    const u = new URL(rawUrl)
-    expect(u.searchParams.get("ref")).toBe(THREAD_REF)
+    expect(new URL(rawUrl).searchParams.get("ref")).toBe(THREAD_REF);
   }
 
   it("read round-trips a `/#` thread ref", async () => {
-    const { seen, api } = capture()
-    await api.read({ agentId: "a1", channel: THREAD_REF })
-    assertRoundTrip(seen[0].url)
-  })
+    const { seen, api } = capture();
+    await api.read({ agentId: "a1", channel: THREAD_REF });
+    assertRoundTrip(seen[0].url);
+  });
 
   it("resolve round-trips a `/#` thread ref", async () => {
-    const { seen, api } = capture()
-    await api.resolve({ agentId: "a1", channel: THREAD_REF, seq: 42 })
-    assertRoundTrip(seen[0].url)
-  })
+    const { seen, api } = capture();
+    await api.resolve({ agentId: "a1", channel: THREAD_REF, seq: 42 });
+    assertRoundTrip(seen[0].url);
+  });
 
   it("channelMember round-trips a `/#` thread ref", async () => {
-    const { seen, api } = capture()
-    await api.channelMember({ channel: THREAD_REF })
-    assertRoundTrip(seen[0].url)
-  })
+    const { seen, api } = capture();
+    await api.channelMember({ channel: THREAD_REF });
+    assertRoundTrip(seen[0].url);
+  });
 
   it("send carries the `/#` ref in the JSON body (POST — no query encoding needed)", async () => {
-    const seen: Array<{ init?: RequestInit }> = []
-    const fetchImpl: FetchLike = vi.fn(async (_url: string, init?: RequestInit) => {
-      seen.push({ init })
-      return jsonBody(JSON.stringify({ state: "sent", message: {} }), { status: 200 })
-    })
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch })
-    await api.send({ agentId: "a1", channel: THREAD_REF, content: { text: "hi" } })
-    const body = JSON.parse(String(seen[0].init?.body ?? "{}"))
+    const { seen, api } = captureJsonApi({ state: "sent", message: {} });
+    await api.send({ agentId: "a1", channel: THREAD_REF, content: { text: "hi" } });
     // In a JSON body the ref is a plain string value — no URL encoding, intact.
-    expect(body.channel).toBe(THREAD_REF)
-  })
-})
+    expect(JSON.parse(String(seen[0].init?.body ?? "{}")).channel).toBe(THREAD_REF);
+  });
+});
 
 describe("createProxyServerApi — callUpload via parseJsonResponse", () => {
+  const pngFile = { data: new Uint8Array([1, 2, 3]), filename: "x.png", contentType: "image/png" };
+
   it("throws 'non-JSON body' on empty 500", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 500 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 500 })));
     await expect(
-      api.attachmentUpload({
-        agentId: "a1",
-        target: "/c/s/g",
-        file: { data: new Uint8Array([1, 2, 3]), filename: "x.png", contentType: "image/png" },
-      } as never),
+      api.attachmentUpload({ agentId: "a1", target: "/c/s/g", file: pngFile } as never),
     ).rejects.toThrow(/upstream returned 500 with non-JSON body during attachmentUpload/);
   });
 
   it.each([undefined, "/demo#1234/general"])("keeps the upload API path with optional legacy target %s", async (target) => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(JSON.stringify({ id: "att_1", filename: "x.png", contentType: "image/png", size: 3 }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ id: "att_1", filename: "x.png", contentType: "image/png", size: 3 });
     const out = await api.attachmentUpload({
       agentId: "a1",
       ...(target !== undefined ? { target } : {}),
-      file: { data: new Uint8Array([1, 2, 3]), filename: "x.png", contentType: "image/png" },
+      file: pngFile,
     } as never);
     expect(out).toEqual({ id: "att_1", filename: "x.png", contentType: "image/png", size: 3 });
     const u = new URL(seen[0].url);
@@ -672,59 +543,42 @@ describe("createProxyServerApi — callUpload via parseJsonResponse", () => {
   });
 
   it("includes thumbnail and dimensions in the canonical multipart body", async () => {
-    let form: FormData | undefined;
-    const fetchImpl: FetchLike = vi.fn(async (_url: string, init?: RequestInit) => {
-      form = init?.body as FormData;
-      return jsonBody(JSON.stringify({
-        id: "att_1", filename: "x.png", contentType: "image/png", size: 3, hasThumbnail: true,
-      }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ id: "att_1", filename: "x.png", contentType: "image/png", size: 3, hasThumbnail: true });
     const out = await api.attachmentUpload({
       agentId: "a1",
       target: "/demo#1234/general",
-      file: { data: new Uint8Array([1, 2, 3]), filename: "x.png", contentType: "image/png" },
+      file: pngFile,
       thumbnail: { data: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), filename: "thumbnail.jpg", contentType: "image/jpeg" },
       width: 640,
       height: 480,
     });
+    const form = seen[0].init?.body as FormData;
     expect(out.hasThumbnail).toBe(true);
-    expect((form!.get("thumbnail") as File).type).toBe("image/jpeg");
-    expect(form!.get("width")).toBe("640");
-    expect(form!.get("height")).toBe("480");
+    expect((form.get("thumbnail") as File).type).toBe("image/jpeg");
+    expect(form.get("width")).toBe("640");
+    expect(form.get("height")).toBe("480");
   });
 
   it("forwards displayMode=sticker in the multipart body when requested", async () => {
-    let form: FormData | undefined;
-    const fetchImpl: FetchLike = vi.fn(async (_url: string, init?: RequestInit) => {
-      form = init?.body as FormData;
-      return jsonBody(JSON.stringify({
-        id: "att_sticker", filename: "wave.webp", contentType: "image/webp", size: 30, displayMode: "sticker",
-      }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ id: "att_sticker", filename: "wave.webp", contentType: "image/webp", size: 30, displayMode: "sticker" });
     const out = await api.attachmentUpload({
       agentId: "a1",
       file: { data: new Uint8Array(30), filename: "wave.webp", contentType: "image/webp" },
       displayMode: "sticker",
     });
+    const form = seen[0].init?.body as FormData;
     expect(out.displayMode).toBe("sticker");
-    expect(form!.get("displayMode")).toBe("sticker");
+    expect(form.get("displayMode")).toBe("sticker");
   });
 });
 
 describe("createProxyServerApi — callDownload", () => {
   let tmp: string;
-  beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pxdl-"));
-  });
-  afterEach(() => {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
+  beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pxdl-")); });
+  afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
   it("routes empty-500 error branch through parseJsonResponse", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 500 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 500 })));
     await expect(
       api.attachmentDownload({ agentId: "a1", id: "att_1", destPath: path.join(tmp, "out.bin") } as never),
     ).rejects.toThrow(/upstream returned 500 with non-JSON body during attachmentDownload/);
@@ -732,42 +586,27 @@ describe("createProxyServerApi — callDownload", () => {
 
   it("happy path writes the binary body to destPath", async () => {
     const bytes = new Uint8Array([1, 2, 3, 4]);
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchWithCapture: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return bufferResponse(bytes, {
+    const { seen, api } = captureApi(async () =>
+      bufferResponse(bytes, {
         "content-type": "image/png",
         "content-length": String(bytes.length),
         "x-alook-filename": encodeURIComponent("hi.png"),
-      });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchWithCapture as typeof fetch });
+      }),
+    );
     const dest = path.join(tmp, "out.png");
     const out = await api.attachmentDownload({ agentId: "a1", id: "att_1", destPath: dest } as never);
-    expect(out.path).toBe(dest);
-    expect(out.filename).toBe("hi.png");
-    expect(out.contentType).toBe("image/png");
-    expect(out.size).toBe(bytes.length);
+    expect(out).toMatchObject({ path: dest, filename: "hi.png", contentType: "image/png", size: bytes.length });
     expect(fs.readFileSync(dest)).toEqual(Buffer.from(bytes));
     // Retargeted: GET the canonical attachments door with the id in the PATH
     // (`resolve` placeholder channel segment), not the old POST-body flat verb.
-    const u = new URL(seen[0].url);
-    expect(u.pathname).toBe("/api/community/channels/resolve/attachments/att_1");
+    expect(new URL(seen[0].url).pathname).toBe("/api/community/channels/resolve/attachments/att_1");
     expect(seen[0].init?.method).toBe("GET");
   });
 });
 
 describe("createProxyServerApi — friendRequest / listFriends", () => {
   it("friendRequest POSTs to /api/community/friends/request (retargeted), strips agentId, decodes the envelope", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, init });
-      return jsonBody(
-        JSON.stringify({ friendshipId: "fr_1", status: "pending", hint: "ask your owner" }),
-        { status: 200 },
-      );
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureJsonApi({ friendshipId: "fr_1", status: "pending", hint: "ask your owner" });
     const res = await api.friendRequest({ agentId: "a1" as never, username: "Alice#0042" });
     expect(res).toEqual({ friendshipId: "fr_1", status: "pending", hint: "ask your owner" });
     expect(seen[0].url).toBe("http://proxy.test/api/community/friends/request");
@@ -778,34 +617,21 @@ describe("createProxyServerApi — friendRequest / listFriends", () => {
   });
 
   it("friendRequest surfaces .code and .hint from a 409 error body", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () =>
-      jsonBody(JSON.stringify({ error: "already friends", code: "already_friends", hint: "already" }), { status: 409 }),
+    const api = apiWith(vi.fn(async () =>
+      jsonOk({ error: "already friends", code: "already_friends", hint: "already" }, { status: 409 }),
+    ));
+    await expectProxyReject(
+      () => api.friendRequest({ agentId: "a1" as never, username: "Bob#0042" }),
+      { message: "already friends", code: "already_friends", hint: "already" },
     );
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    try {
-      await api.friendRequest({ agentId: "a1" as never, username: "Bob#0042" });
-      throw new Error("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toBe("already friends");
-      expect((err as { code?: string }).code).toBe("already_friends");
-      expect((err as { hint?: string }).hint).toBe("already");
-    }
   });
 
   it("listFriends fans out to friends/accepted + friends/pending (GET, no target-user) and composes 3 buckets", async () => {
-    const seen: Array<{ url: string; method?: string }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
-      seen.push({ url, method: init?.method });
-      if (url.endsWith("/friends/accepted")) {
-        return jsonBody(JSON.stringify({ accepted: [{ userId: "u1", handle: "A#1" }] }), { status: 200 });
-      }
-      // /friends/pending
-      return jsonBody(
-        JSON.stringify({ pendingIncoming: [{ userId: "u2", handle: "B#2" }], pendingOutgoing: [] }),
-        { status: 200 },
-      );
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const { seen, api } = captureApi(async (url) =>
+      url.endsWith("/friends/accepted")
+        ? jsonOk({ accepted: [{ userId: "u1", handle: "A#1" }] })
+        : jsonOk({ pendingIncoming: [{ userId: "u2", handle: "B#2" }], pendingOutgoing: [] }),
+    );
     const res = await api.listFriends({ agentId: "a1" as never });
     // Composed the flat 3-bucket shape `alook friend list` renders — CLI unchanged.
     expect(res).toEqual({
@@ -813,45 +639,36 @@ describe("createProxyServerApi — friendRequest / listFriends", () => {
       pendingIncoming: [{ userId: "u2", handle: "B#2" }],
       pendingOutgoing: [],
     });
-    const urls = seen.map((s) => s.url).sort();
-    expect(urls).toEqual([
+    expect(seen.map((s) => s.url).sort()).toEqual([
       "http://proxy.test/api/community/friends/accepted",
       "http://proxy.test/api/community/friends/pending",
     ]);
     // Bucket reads are GETs and NEVER hit friends/blocked (owner-only, bot-403).
-    expect(seen.every((s) => s.method === "GET")).toBe(true);
+    expect(seen.every((s) => s.init?.method === "GET")).toBe(true);
     expect(seen.some((s) => s.url.includes("/friends/blocked"))).toBe(false);
   });
 
   it("friendRequest throws the 'non-JSON body' pattern on an empty 500", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 500 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 500 })));
     await expect(api.friendRequest({ agentId: "a1" as never, username: "A#0001" })).rejects.toThrow(
       /upstream returned 500 with non-JSON body during friendRequest/,
     );
   });
 
   it("listFriends throws the 'non-JSON body' pattern when a bucket endpoint 500s", async () => {
-    const fetchImpl: FetchLike = vi.fn(async () => jsonBody("", { status: 500 }));
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const api = apiWith(vi.fn(async () => jsonBody("", { status: 500 })));
     await expect(api.listFriends({ agentId: "a1" as never })).rejects.toThrow(
       /upstream returned 500 with non-JSON body during listFriends/,
     );
   });
 
   it("friendRemove DELETEs /api/community/friends/resolve?username=... with voucher bearer and decodes the envelope", async () => {
-    const seen: Array<{ url: string; method?: string; auth?: string }> = [];
-    const fetchImpl: FetchLike = vi.fn(async (url, init) => {
-      const headers = new Headers(init?.headers);
-      seen.push({ url: String(url), method: init?.method, auth: headers.get("authorization") ?? undefined });
-      return jsonBody(JSON.stringify({
-        removed: true,
-        friendshipId: "fr_ext_1",
-        username: "Alice#0042",
-        previousStatus: "accepted",
-      }));
+    const { seen, api } = captureJsonApi({
+      removed: true,
+      friendshipId: "fr_ext_1",
+      username: "Alice#0042",
+      previousStatus: "accepted",
     });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
     const res = await api.friendRemove({ agentId: "a1" as never, username: "Alice#0042" });
     expect(res).toEqual({
       removed: true,
@@ -859,7 +676,11 @@ describe("createProxyServerApi — friendRequest / listFriends", () => {
       username: "Alice#0042",
       previousStatus: "accepted",
     });
-    expect(seen).toEqual([
+    expect(seen.map((s) => ({
+      url: s.url,
+      method: s.init?.method,
+      auth: new Headers(s.init?.headers).get("authorization") ?? undefined,
+    }))).toEqual([
       {
         url: "http://proxy.test/api/community/friends/resolve?username=Alice%230042",
         method: "DELETE",
