@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync } from "node:crypto";
+import { hkdfSync, randomBytes } from "node:crypto";
 import type { ProviderQuotaObservation, QuotaLimit } from "../contract.js";
 
 export type QuotaReadOptions = {
@@ -18,7 +18,7 @@ const PROCESS_FINGERPRINT_SALT = randomBytes(16);
 const sources = new Map<string, { identity: string; epoch: string }>();
 
 export function quotaSource(provider: string, identity: string) {
-  const hash = scryptSync(identity, PROCESS_FINGERPRINT_SALT, 32).toString("hex");
+  const hash = Buffer.from(hkdfSync("sha256", identity, PROCESS_FINGERPRINT_SALT, "alook-quota-source", 32)).toString("hex");
   let source = sources.get(provider);
   if (source?.identity !== hash) {
     source = { identity: hash, epoch: randomBytes(16).toString("base64url") };

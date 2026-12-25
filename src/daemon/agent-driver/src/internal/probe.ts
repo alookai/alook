@@ -139,7 +139,9 @@ function isRunnablePosixFile(candidate: string): boolean {
 }
 
 function scanPosixPath(command: string, pathValue: string | undefined): string | null {
-  if (!pathValue || !command || /[\\/]/.test(command)) return null;
+  if (!command) return null;
+  if (command.includes("/")) return isRunnablePosixFile(command) ? command : null;
+  if (!pathValue) return null;
   for (const rawDir of pathValue.split(":")) {
     const dir = rawDir.trim();
     if (!dir) continue;
@@ -149,22 +151,46 @@ function scanPosixPath(command: string, pathValue: string | undefined): string |
   return null;
 }
 
+function setEnvCaseInsensitive(
+  env: NodeJS.ProcessEnv,
+  keyByUpper: Map<string, string>,
+  key: string,
+  value: string | undefined,
+): void {
+  const upper = key.toUpperCase();
+  const prev = keyByUpper.get(upper);
+  if (prev !== undefined) delete env[prev];
+  if (value !== undefined) {
+    env[key] = value;
+    keyByUpper.set(upper, key);
+  } else {
+    keyByUpper.delete(upper);
+  }
+}
+
 function mergeProbePathOverrides(
   overrides?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const merged: NodeJS.ProcessEnv = { ...process.env };
-  if (overrides) {
-    for (const [key, value] of Object.entries(overrides)) {
-      const upper = key.toUpperCase();
-      for (const existing of Object.keys(merged)) {
-        if (existing.toUpperCase() === upper) delete merged[existing];
-      }
-      if (value !== undefined) merged[key] = value;
+  let merged: NodeJS.ProcessEnv;
+  if (platform === "win32") {
+    merged = {};
+    const keyByUpper = new Map<string, string>();
+    for (const [key, value] of Object.entries(process.env)) {
+      setEnvCaseInsensitive(merged, keyByUpper, key, value);
     }
+    if (overrides) {
+      for (const [key, value] of Object.entries(overrides)) {
+        setEnvCaseInsensitive(merged, keyByUpper, key, value);
+      }
+    }
+  } else {
+    merged = { ...process.env, ...overrides };
   }
   const withFallback = appendFallbackPathDir(merged, path.dirname(process.execPath), platform);
-  const pathKey = Object.keys(withFallback).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const pathKey = platform === "win32"
+    ? (Object.keys(withFallback).find((k) => k.toUpperCase() === "PATH") ?? "PATH")
+    : "PATH";
   return { ...overrides, ...(withFallback[pathKey] !== undefined ? { [pathKey]: withFallback[pathKey] } : {}) };
 }
 
@@ -178,12 +204,11 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
       const pathextValue = envPathext.found ? envPathext.value : lookupEnvCaseInsensitive(process.env, "PATHEXT").value;
       return scanWindowsPath(command, pathValue, pathextValue, deps);
     }
-    const out = execFileSync("which", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env), timeout: probeTimeoutMs(process.platform) });
-    return out.trim() || null;
-  } catch (err) {
-    if (process.platform !== "win32" && (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      return scanPosixPath(command, deps.env?.PATH ?? process.env.PATH);
-    }
+    const pathValue = deps.env && Object.prototype.hasOwnProperty.call(deps.env, "PATH")
+      ? deps.env.PATH
+      : process.env.PATH;
+    return scanPosixPath(command, pathValue);
+  } catch {
     return null;
   }
 }
@@ -743,17 +768,15 @@ export function scrubbedProbeEnv(
   source: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
+  const keyByUpper = new Map<string, string>();
   const merge = (input: NodeJS.ProcessEnv) => {
     for (const [key, value] of Object.entries(input)) {
       if (PROBE_BLOCKED_ENV_RE.test(key)) continue;
-      const upper = key.toUpperCase();
-      for (const existing of Object.keys(env)) if (existing.toUpperCase() === upper) delete env[existing];
-      if (value !== undefined) env[key] = value;
+      setEnvCaseInsensitive(env, keyByUpper, key, value);
     }
   };
   merge(source);
-  for (const existing of Object.keys(env)) if (existing.toUpperCase() === "CI") delete env[existing];
-  env.CI = "1";
+  setEnvCaseInsensitive(env, keyByUpper, "CI", "1");
   if (overrides) merge(overrides);
   return env;
 }

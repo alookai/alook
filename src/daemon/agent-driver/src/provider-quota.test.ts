@@ -11,6 +11,7 @@ import {
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
 } from "./provider-quota.js";
 import { readAgyQuota } from "./adapters/agy/quota.js";
+import { quotaSource } from "./internal/quota-reader.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -78,6 +79,20 @@ describe("readBuiltinProviderQuota", () => {
     token = "second-token";
     const second = await readBuiltinProviderQuota("claude", options);
     expect(first?.sourceEpoch).not.toBe(second?.sourceEpoch);
+  });
+
+  it("keeps quotaSource epoch stable for identical identity and rotates/invalidates on identity change", () => {
+    const provider = "quota-source-stability-test";
+    const s1 = quotaSource(provider, "acct-alpha");
+    const s2 = quotaSource(provider, "acct-alpha");
+    expect(s1.epoch).toBe(s2.epoch);
+    const obs: ProviderQuotaObservation = { status: "available", sourceEpoch: s1.epoch, freshForSeconds: 300, limits: [] };
+    expect(s1.finish(obs)).toEqual(obs);
+
+    const s3 = quotaSource(provider, "acct-beta");
+    expect(s3.epoch).not.toBe(s1.epoch);
+    expect(s1.finish(obs)).toBeNull();
+    expect(s3.finish({ ...obs, sourceEpoch: s3.epoch })).toEqual({ ...obs, sourceEpoch: s3.epoch });
   });
 
   it("coalesces concurrent agy reads and uses 240s success / 20s failure cache TTLs", async () => {

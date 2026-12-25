@@ -267,25 +267,18 @@ export default {
     const botWakeBatchContext = botWakeTasks.length > 1
       ? createUnreadWakeBatchContext(db, runtimeEnv, botWakeTasks, waitUntil ? { waitUntil } : undefined)
       : undefined
-    const mobilePushCounts = new Map<string, number>()
     const mobilePushTasks = otherEntries
       .map((e) => e.task)
       .filter((t): t is MobilePushQueueTaskV1 => t.kind === "mobile-push")
-    for (const task of mobilePushTasks) {
-      mobilePushCounts.set(task.messageId, (mobilePushCounts.get(task.messageId) ?? 0) + 1)
-    }
-    const batchableMobilePushes = mobilePushTasks.filter((t) => (mobilePushCounts.get(t.messageId) ?? 0) > 1)
-    const mobilePushBatchContext = batchableMobilePushes.length > 0
-      ? createMobilePushBatchContext(db, batchableMobilePushes, undefined, runtimeEnv)
+    const mobilePushBatchContext = mobilePushTasks.length > 1
+      ? createMobilePushBatchContext(db, mobilePushTasks, undefined, runtimeEnv)
       : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       const startedAt = Date.now()
       const surface = task.kind === "bot-wake" ? "bot_wake" : "mobile_push"
       try {
-        const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
-          ? mobilePushBatchContext
-          : undefined
+        const batchCtx = task.kind === "mobile-push" ? mobilePushBatchContext : undefined
         const wakeCtx = task.kind === "bot-wake" ? botWakeBatchContext : undefined
         const opts = waitUntil || batchCtx || wakeCtx
           ? {

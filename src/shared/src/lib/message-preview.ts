@@ -24,10 +24,13 @@ import { truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import {
   AUTOLINK_START_RE,
+  GFM_TABLE_DELIMITER_LINE_RE,
   collectTopLevelFencedCodeBlock,
   findMatchingBacktickClose,
   getCodeFenceOpener,
   isHorizontalSpace,
+  matchInlineQuote,
+  matchSimpleImage,
   matchSimpleLink,
   skipLeadingIndent,
   skipLiteralBracket,
@@ -354,12 +357,13 @@ function attachmentText(attachment: HtmlPreviewAttachment): string {
 }
 
 const PREVIEW_PLAIN_TRIGGER_RE = /[*_`[\\&\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFEFF]|~~|\|\||\$\$|<[^><\s]+[:@]/
-const PREVIEW_INLINE_BAIL_RE = /[\\|]|\$\$|!\[|<[^><\s]+[:@]|&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/
+const PREVIEW_INLINE_BAIL_RE = /\$\$|<[^><\s]+[:@]|&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/
 const PREVIEW_TASK_LIST_PREFIX_RE = /^\[[ xX]\][ \t]+(?=\S)/
 const PREVIEW_NESTED_BLOCK_RE = /^(?:```|~~~|\$\$|>|#{1,6}(?:[ \t]|$)|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$))/
 const PREVIEW_COLON_TABLE_SEP_RE = /^:?-+:?$/
 const UNICODE_LETTER_OR_DIGIT_RE = /^[\p{L}\p{N}]$/u
-const DELIM_INNER_DISALLOWED_RE = /[*~`\\[<@]|\$\$|https?:\/\/|www\./i
+const DELIM_INNER_DISALLOWED_RE = /[*~_\\[<@|]|\$\$|https?:\/\/|www\./i
+const SIMPLE_CLOSE_PUNCT_RE = /^[.,;:!?)}\]]$/
 
 function isThematicBreak(line: string, indent: number): boolean {
   if (indent >= line.length) return false
@@ -390,15 +394,19 @@ function matchAtxHeading(line: string, indent: number): string | null {
   return line.slice(skipLeadingIndent(line, after))
 }
 
-function matchOrderedList(line: string, indent: number): { num: string; body: string } | null {
+function matchOrderedList(line: string, indent: number): { num: string; delim: string; body: string } | null {
   let d = indent
   while (d < line.length && d - indent < 9 && line.charCodeAt(d) >= 48 && line.charCodeAt(d) <= 57) d += 1
   if (d === indent || d >= line.length) return null
-  const delim = line.charCodeAt(d)
-  if (delim !== 46 && delim !== 41) return null
+  const delimCode = line.charCodeAt(d)
+  if (delimCode !== 46 && delimCode !== 41) return null
   const after = d + 1
   if (after < line.length && !isHorizontalSpace(line.charCodeAt(after))) return null
-  return { num: line.slice(indent, d), body: line.slice(skipLeadingIndent(line, after)) }
+  return {
+    num: line.slice(indent, d),
+    delim: delimCode === 46 ? "." : ")",
+    body: line.slice(skipLeadingIndent(line, after)),
+  }
 }
 
 function hasLineBlockTrigger(content: string): boolean {
@@ -447,20 +455,87 @@ function isLetterOrDigitAt(text: string, index: number, backward: boolean): bool
   return UNICODE_LETTER_OR_DIGIT_RE.test(ch)
 }
 
-function findSimpleDelimitedClose(text: string, openPos: number, delim: string): number {
+function isWhitespaceAt(text: string, index: number): boolean {
+  if (index < 0 || index >= text.length) return true
+  const code = text.charCodeAt(index)
+  return code <= 32 || /\s/.test(text[index]!)
+}
+
+function isSimpleCloseAfter(text: string, index: number): boolean {
+  return isWhitespaceAt(text, index) || SIMPLE_CLOSE_PUNCT_RE.test(text[index]!)
+}
+
+function findSimpleDelimitedClose(text: string, openPos: number, delim: string, isUnderscore = false): number {
   const len = delim.length
   const ch = text.charCodeAt(openPos)
-  if (openPos + len >= text.length || !isLetterOrDigitAt(text, openPos + len, false)) return -1
-  const closeIdx = text.indexOf(delim, openPos + len)
-  if (closeIdx <= 0 || !isLetterOrDigitAt(text, closeIdx - 1, true)) return -1
-  if (closeIdx + len < text.length && text.charCodeAt(closeIdx + len) === ch) return -1
-  return DELIM_INNER_DISALLOWED_RE.test(text.slice(openPos + len, closeIdx)) ? -1 : closeIdx
+  const contentStart = openPos + len
+  if (contentStart >= text.length || isWhitespaceAt(text, contentStart) || text.charCodeAt(contentStart) === ch) return -1
+  if (isUnderscore) {
+    if (!isWhitespaceAt(text, openPos - 1)) return -1
+  } else if (!isLetterOrDigitAt(text, contentStart, false) && !isWhitespaceAt(text, openPos - 1)) {
+    return -1
+  }
+
+  let i = contentStart
+  const n = text.length
+  while (i < n) {
+    const c = text.charCodeAt(i)
+    if (c === 96) {
+      let run = 0
+      while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
+      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      if (closeEnd === -1) return -1
+      i = closeEnd
+      continue
+    }
+    if (c === ch && (len === 1 || (i + 1 < n && text.charCodeAt(i + 1) === ch))) {
+      if (i === contentStart || isWhitespaceAt(text, i - 1)) return -1
+      if (i + len < n && text.charCodeAt(i + len) === ch) return -1
+      const prevIsWord = isLetterOrDigitAt(text, i - 1, true)
+      if (isUnderscore) {
+        const afterOk = prevIsWord ? isSimpleCloseAfter(text, i + len) : isWhitespaceAt(text, i + len)
+        if (!afterOk) return -1
+      } else if (!prevIsWord && !isWhitespaceAt(text, i + len)) {
+        return -1
+      }
+      return i
+    }
+    if (c === 33 && i + 1 < n && text.charCodeAt(i + 1) === 91) return -1
+    if (DELIM_INNER_DISALLOWED_RE.test(text[i]!)) return -1
+    if ((c === 36 && i + 1 < n && text.charCodeAt(i + 1) === 36)
+      || ((c === 104 || c === 72 || c === 119 || c === 87) && AUTOLINK_START_RE.test(text.slice(i, i + 8)))) {
+      return -1
+    }
+    i += 1
+  }
+  return -1
+}
+
+function findSimpleSpoilerClose(text: string, openPos: number): number {
+  const n = text.length
+  if (openPos + 2 >= n || text.charCodeAt(openPos + 2) === 124 || isWhitespaceAt(text, openPos + 2)) return -1
+  if (!isLetterOrDigitAt(text, openPos + 2, false) && !isWhitespaceAt(text, openPos - 1)) return -1
+  for (let i = openPos + 2; i + 1 < n; i += 1) {
+    const c = text.charCodeAt(i)
+    if (c === 92 || c === 96 || c === 91 || c === 60 || c === 36 || c === 64 || c === 42 || c === 95 || c === 126) {
+      return -1
+    }
+    if ((c === 104 || c === 72 || c === 119 || c === 87) && AUTOLINK_START_RE.test(text.slice(i, i + 8))) return -1
+    if (c === 124) {
+      if (text.charCodeAt(i + 1) !== 124) return -1
+      if (i === openPos + 2 || isWhitespaceAt(text, i - 1)) return -1
+      if (i + 2 < n && text.charCodeAt(i + 2) === 124) return -1
+      if (!isLetterOrDigitAt(text, i - 1, true) && !isWhitespaceAt(text, i + 2)) return -1
+      return i
+    }
+  }
+  return -1
 }
 
 function projectInlineFast(text: string): string | null {
   if (text.length === 0) return ""
   if (PREVIEW_INLINE_BAIL_RE.test(text)) return null
-  if (!/[*_`[~]/.test(text)) return text
+  if (!/[*_`[~\\|!]/.test(text)) return text
 
   const n = text.length
   let nextHash = -2
@@ -471,6 +546,7 @@ function projectInlineFast(text: string): string | null {
 
   while (i < n) {
     const c = text.charCodeAt(i)
+    if (c === 92) return null
     if (c === 96) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
@@ -484,7 +560,25 @@ function projectInlineFast(text: string): string | null {
       plainStart = i
       continue
     }
+    if (c === 33 && i + 1 < n && text.charCodeAt(i + 1) === 91) {
+      const img = matchSimpleImage(text, i)
+      if (!img) return null
+      flush(i)
+      out += img.alt ? `Photo: ${img.alt}` : "Photo"
+      i = img.end
+      plainStart = i
+      continue
+    }
     if (c === 91) {
+      if (text.startsWith("[[> ", i)) {
+        const quote = matchInlineQuote(text, i)
+        if (!quote) return null
+        flush(i)
+        out += quote.value ? `“${quote.value}”` : ""
+        i = quote.end
+        plainStart = i
+        continue
+      }
       const link = matchSimpleLink(text, i)
       if (link) {
         flush(i)
@@ -498,21 +592,39 @@ function projectInlineFast(text: string): string | null {
       i = litEnd
       continue
     }
+    if (c === 124 && i + 1 < n && text.charCodeAt(i + 1) === 124) {
+      const closeIdx = findSimpleSpoilerClose(text, i)
+      if (closeIdx === -1) return null
+      flush(i)
+      out += "[Spoiler]"
+      i = closeIdx + 2
+      plainStart = i
+      continue
+    }
     if ((c === 104 || c === 72 || c === 119 || c === 87) && AUTOLINK_START_RE.test(text.slice(i, i + 8))) {
       let end = i + 4
       while (end < n && text.charCodeAt(end) > 32) {
         const ch = text.charCodeAt(end)
-        if (ch === 42 || ch === 95 || ch === 126 || ch === 96 || ch === 91 || ch === 93) return null
+        if (ch === 42 || ch === 95 || ch === 126 || ch === 96 || ch === 91 || ch === 93 || ch === 92 || ch === 124) return null
         end += 1
       }
       i = end
       continue
     }
-    if (c === 42 || (c === 126 && i + 1 < n && text.charCodeAt(i + 1) === 126)) {
+    if (
+      c === 95
+      && isAsciiAlphaNum(i > 0 ? text.charCodeAt(i - 1) : -1)
+      && isAsciiAlphaNum(i + 1 < n ? text.charCodeAt(i + 1) : -1)
+    ) {
+      i += 1
+      continue
+    }
+    if (c === 42 || c === 95 || (c === 126 && i + 1 < n && text.charCodeAt(i + 1) === 126)) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === c) run += 1
       if (run > 2) return null
-      const closeIdx = findSimpleDelimitedClose(text, i, c === 42 ? (run === 2 ? "**" : "*") : "~~")
+      const delim = c === 42 ? (run === 2 ? "**" : "*") : c === 95 ? (run === 2 ? "__" : "_") : "~~"
+      const closeIdx = findSimpleDelimitedClose(text, i, delim, c === 95)
       if (closeIdx === -1) return null
       const rendered = projectInlineFast(text.slice(i + run, closeIdx))
       if (rendered === null) return null
@@ -522,15 +634,13 @@ function projectInlineFast(text: string): string | null {
       plainStart = i
       continue
     }
-    if (c === 95) {
-      if (!isAsciiAlphaNum(i > 0 ? text.charCodeAt(i - 1) : -1) || !isAsciiAlphaNum(i + 1 < n ? text.charCodeAt(i + 1) : -1)) return null
-    } else if (c === 64) {
+    if (c === 64) {
       if (nextHash !== -1 && nextHash <= i) nextHash = text.indexOf("#", i + 1)
       if (nextHash !== -1) {
         for (let k = i + 1; k < nextHash; k += 1) {
           const ch = text.charCodeAt(k)
           if (ch === 64) break
-          if (ch === 42 || ch === 95 || ch === 126 || ch === 96 || ch === 91 || ch === 93) return null
+          if (ch === 42 || ch === 95 || ch === 126 || ch === 96 || ch === 91 || ch === 93 || ch === 92 || ch === 124) return null
         }
       }
     }
@@ -555,6 +665,7 @@ function projectMarkdownPreviewFast(
     return null
   }
   if (!PREVIEW_PLAIN_TRIGGER_RE.test(content) && !hasLineBlockTrigger(content)) return content
+  if (content.includes("|") && GFM_TABLE_DELIMITER_LINE_RE.test(content)) return null
 
   const lines = splitLfLinesFailClosed(content)
   if (!lines) return null
@@ -564,8 +675,8 @@ function projectMarkdownPreviewFast(
   let prevWasParagraph = false
   let prevWasBlockquote = false
   let prevWasList = false
-  let prevListIndent = -1
-  const resetBlocks = () => { prevWasParagraph = false; prevWasList = false; prevListIndent = -1 }
+  let activeOrdered: { indent: number; delim: string } | null = null
+  const resetBlocks = () => { prevWasParagraph = false; prevWasList = false; activeOrdered = null }
 
   while (idx < lines.length) {
     const line = lines[idx]!
@@ -578,7 +689,7 @@ function projectMarkdownPreviewFast(
 
     const indent = skipLeadingIndent(line, 0, line.length)
     const firstCode = indent < line.length ? line.charCodeAt(indent) : -1
-    if (prevWasBlockquote && firstCode !== 62) return null
+    if (prevWasBlockquote && firstCode !== 62 && (indent > 0 || PREVIEW_NESTED_BLOCK_RE.test(line))) return null
 
     const fence = getCodeFenceOpener(line, indent)
     if (fence) {
@@ -632,8 +743,28 @@ function projectMarkdownPreviewFast(
       (firstCode === 45 || firstCode === 42 || firstCode === 43)
       && (indent + 1 === line.length || isHorizontalSpace(line.charCodeAt(indent + 1)))
     const ordered = isUnordered ? null : matchOrderedList(line, indent)
-    if (isUnordered || (ordered && (!prevWasParagraph || (ordered.num === "1" && ordered.body.trim().length > 0)))) {
-      if ((prevWasList && indent !== prevListIndent) || line.slice(0, indent).includes("\t")) return null
+    if (isUnordered || ordered) {
+      if (indent >= 4 || line.slice(0, indent).includes("\t")) return null
+      if (ordered) {
+        if (prevWasParagraph && (ordered.num !== "1" || ordered.body.trim().length === 0)) {
+          const rendered = projectInlineFast(line)
+          if (rendered === null) return null
+          if (rendered) out.push(rendered)
+          prevWasParagraph = true
+          idx += 1
+          continue
+        }
+        if (prevWasList) {
+          const matchesActive = activeOrdered !== null
+            && indent === activeOrdered.indent
+            && ordered.delim === activeOrdered.delim
+          if (ordered.num === "1") {
+            if (activeOrdered !== null && !matchesActive) return null
+          } else if (!matchesActive) {
+            return null
+          }
+        }
+      }
       const rawInner = isUnordered ? line.slice(skipLeadingIndent(line, indent + 1)) : ordered!.body
       if (
         rawInner.trim().length === 0
@@ -647,18 +778,22 @@ function projectMarkdownPreviewFast(
       const rendered = projectInlineFast(rawInner.replace(PREVIEW_TASK_LIST_PREFIX_RE, ""))
       if (rendered === null) return null
       if (rendered) out.push(rendered)
+      if (ordered) {
+        activeOrdered = { indent, delim: ordered.delim }
+      } else if (activeOrdered !== null && indent <= activeOrdered.indent) {
+        activeOrdered = null
+      }
       prevWasParagraph = false
       prevWasList = true
-      prevListIndent = indent
       idx += 1
       continue
     }
 
-    if (prevWasList) return null
+    if (prevWasList && (indent > 0 || PREVIEW_NESTED_BLOCK_RE.test(line))) return null
     const rendered = projectInlineFast(line)
     if (rendered === null) return null
     if (rendered) out.push(rendered)
-    prevWasParagraph = true
+    prevWasParagraph = !prevWasList && !prevWasBlockquote
     idx += 1
   }
 
