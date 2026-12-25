@@ -699,11 +699,6 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
         "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('wt_del',NULL,'Temp WT','work_thread','',0,0,0,?,'owner')",
       )
       .run(STAMP)
-    store.sqlite
-      .prepare(
-        "INSERT INTO work_thread_meta (channel_id,owner_user_id,runtime,status,created_at,updated_at) VALUES ('wt_del','owner','claude','idle',?,?)",
-      )
-      .run(STAMP, STAMP)
 
     const { env } = makeEnv()
 
