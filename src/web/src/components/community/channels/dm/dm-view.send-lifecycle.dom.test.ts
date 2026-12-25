@@ -291,6 +291,51 @@ describe("real DmView accepted send UI lifecycle", () => {
     view.unmount()
   })
 
+  it("emits decision_card.respond (surface dm) on queued DM decision card error and retry without firing message.send, while ordinary DM sends emit message.send", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    const owner = await createDmOwner()
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+    const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
+    try {
+      const listProps = mocks.list.mock.lastCall?.[0] as {
+        onSubmitDecisionCard?: (messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null; queued?: boolean }>
+      }
+      mocks.api
+        .mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503 }))
+        .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
+        .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
+
+      await act(async () => {
+        const receipt = await listProps.onSubmitDecisionCard!("q_dm_1", "Confirm rollout: Yes", "retry_nonce")
+        expect(receipt).toEqual({ replyToId: "q_dm_1", queued: true })
+      })
+      await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(1))
+      await waitFor(() => {
+        expect(owner.runtime.messageStream.actions.getRetryPayload({ kind: "dm", id: "dm_1" }, "retry_nonce")?.analyticsOperation).toBe("decision_card.respond")
+      })
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "decision_card.respond", "dm", "error", "http_503"],
+      ])
+
+      await act(async () => screen.getByRole("button", { name: "Retry" }).click())
+      await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(owner.registry.collections.messages.get("confirmed")?.channelId).toBe("dm_1"))
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "decision_card.respond", "dm", "ok", ""],
+      ])
+
+      await act(async () => screen.getByRole("button", { name: "Send" }).click())
+      await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(3))
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+        ["operation", "message.send", "dm", "ok", ""],
+      ])
+    } finally {
+      view.unmount()
+      analytics.restore()
+    }
+  })
+
   it("keeps MessageList callback references stable across DmView rerenders", async () => {
     const owner = await createDmOwner()
     const wrapper = ({ children }: PropsWithChildren) => React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)

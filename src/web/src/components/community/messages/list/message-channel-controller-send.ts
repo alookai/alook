@@ -67,6 +67,7 @@ export async function runAcceptedMessageIntent({
       attachments: uploadedAttachments,
       nonce,
       author: viewer,
+      ...(payload.analyticsOperation ? { analyticsOperation: payload.analyticsOperation } : {}),
     })
   } catch {
     return
@@ -82,6 +83,7 @@ export function acceptChannelMessage({
   viewer,
   replyTo,
   nonce: requestedNonce,
+  analyticsOperation,
   runAcceptedIntent,
   channelId,
   clearReply,
@@ -94,11 +96,12 @@ export function acceptChannelMessage({
   viewer: Viewer
   replyTo: ReplyTarget | null
   nonce?: string
+  analyticsOperation?: SendMessageArgs["analyticsOperation"]
   runAcceptedIntent: (nonce: string) => Promise<void>
   channelId: string
   clearReply?: () => void
 }): boolean {
-  const nonce = acceptMessageIntent(runtime, messageScope, { content: markdown, attachments, mentionType, author: viewer, replyTo: replyTo ?? undefined, nonce: requestedNonce })
+  const nonce = acceptMessageIntent(runtime, messageScope, { content: markdown, attachments, mentionType, author: viewer, replyTo: replyTo ?? undefined, nonce: requestedNonce, analyticsOperation })
   if (nonce === undefined) return false
   void runAcceptedIntent(nonce)
   communityWsEndTyping(runtime, { channelId })

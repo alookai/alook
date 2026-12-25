@@ -253,7 +253,7 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       return runScopedSendFifo(queryClient, scope.id, signal, async () => {
         origin.assert(token); (assertCommand ?? assertActive)?.()
         const result = await measureAnalyticsOperation(
-          "message.send",
+          args.analyticsOperation ?? "message.send",
           () => origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
             method: "POST", signal, assertActive: assertCommand ?? assertActive,
             body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,

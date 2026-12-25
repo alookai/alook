@@ -552,6 +552,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       dmId,
       content,
       nonce,
+      analyticsOperation: "decision_card.respond",
       replyTo: {
         id: messageId,
         ...(target?.authorId ? { authorId: target.authorId } : {}),

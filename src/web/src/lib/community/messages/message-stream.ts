@@ -1,5 +1,6 @@
 import type { Msg, SendAttachment, CanonicalMessage } from "@/lib/community/models/message"
 import type { MentionType } from "@alook/shared"
+import type { MessageSendAnalyticsOperation } from "./message-send-input"
 import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
 
@@ -22,6 +23,7 @@ export type NewOutboxIntent = Readonly<{
   message: LocalOutboxMessage
   localUploads: readonly LocalUploadInput[]
   mentionType?: MentionType
+  analyticsOperation?: MessageSendAnalyticsOperation
 }>
 
 export type OutboxRetryPayload = Readonly<{
@@ -30,6 +32,7 @@ export type OutboxRetryPayload = Readonly<{
   localUploads: NewOutboxIntent["localUploads"]
   uploadStatus: "none" | "pending" | "settled" | "failed"
   mentionType?: MentionType
+  analyticsOperation?: MessageSendAnalyticsOperation
 }>
 
 type OutboxIntent = Omit<NewOutboxIntent, "message"> & {
@@ -283,6 +286,7 @@ export function getOutboxRetryPayload(
     localUploads: intent.localUploads,
     uploadStatus: intent.uploadStatus,
     mentionType: intent.mentionType,
+    ...(intent.analyticsOperation ? { analyticsOperation: intent.analyticsOperation } : {}),
   }
 }
 
@@ -315,6 +319,7 @@ export function reduceMessageOverlay(
         uploadStatus: event.intent.localUploads.length === 0 ? "none" : "pending",
         message,
         mentionType: event.intent.mentionType,
+        ...(event.intent.analyticsOperation ? { analyticsOperation: event.intent.analyticsOperation } : {}),
       })
       return { state: { ...state, outboxByNonce }, effects: [] }
     }

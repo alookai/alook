@@ -514,6 +514,7 @@ export function useMessageChannelController({
       viewer: { id: viewer.id, name: viewer.name, avatar: viewer.avatar },
       replyTo: decisionReplyTo,
       nonce,
+      analyticsOperation: "decision_card.respond",
       runAcceptedIntent: (acceptedNonce) => runAcceptedIntent(acceptedNonce, command),
       channelId,
     })

@@ -431,4 +431,57 @@ describe("message channel send helpers", () => {
       replyToId: "reply_1",
     }))
   })
+
+  it("forwards analyticsOperation on accept and preserves it across retry while omitting it for ordinary sends", async () => {
+    mocks.accept.mockReturnValue(true)
+    const runner = vi.fn(async () => {})
+    expect(acceptChannelMessage({
+      runtime,
+      markdown: "Confirm: Yes",
+      analyticsOperation: "decision_card.respond",
+      messageScope: scope,
+      viewer,
+      replyTo: { id: "q_1", authorName: "Bot", text: "Confirm?" },
+      runAcceptedIntent: runner,
+      channelId: "channel_1",
+    })).toBe(true)
+    expect(mocks.accept).toHaveBeenCalledWith(scope, expect.objectContaining({
+      analyticsOperation: "decision_card.respond",
+    }))
+
+    mocks.getRetryPayload.mockReturnValue({
+      localUploads: [],
+      uploadStatus: "none",
+      message: {
+        content: "Confirm: Yes",
+        replyTo: { id: "q_1", authorName: "Bot", text: "Confirm?" },
+      },
+      analyticsOperation: "decision_card.respond",
+    })
+    const sendMessageAsync = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("temporary"))
+      .mockResolvedValueOnce({})
+    const runArgs = {
+      assertCommand: () => {},
+      runtime,
+      messageScope: scope,
+      nonce: "nonce_dc",
+      uploadFileAsync: vi.fn(),
+      sendMessageAsync,
+      channelId: "channel_1",
+      serverId: "server_1",
+      viewer,
+    }
+
+    await runAcceptedMessageIntent(runArgs)
+    await runAcceptedMessageIntent(runArgs)
+    expect(sendMessageAsync).toHaveBeenCalledTimes(2)
+    expect(sendMessageAsync).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      analyticsOperation: "decision_card.respond",
+    }))
+    expect(sendMessageAsync).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      analyticsOperation: "decision_card.respond",
+    }))
+  })
 })

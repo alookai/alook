@@ -16,7 +16,7 @@ export function messageSendError(error: unknown): Error {
 }
 
 export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStreamScope,
-  input: Pick<SendMessageArgs, "content" | "author" | "replyTo" | "nonce" | "mentionType"> & { attachments?: SendAttachment[] },
+  input: Pick<SendMessageArgs, "content" | "author" | "replyTo" | "nonce" | "mentionType" | "analyticsOperation"> & { attachments?: SendAttachment[] },
 ): string | undefined {
   if (!input.content && !input.attachments?.length) return undefined
   const content = input.content
@@ -51,6 +51,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
       }
     }) ?? [],
     mentionType: input.mentionType,
+    ...(input.analyticsOperation ? { analyticsOperation: input.analyticsOperation } : {}),
   })
   if (!accepted) {
     for (const url of createdPreviewUrls) URL.revokeObjectURL(url)

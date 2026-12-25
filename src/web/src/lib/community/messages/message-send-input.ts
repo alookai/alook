@@ -33,6 +33,8 @@ export function sendNonce(): string {
   return crypto.randomUUID()
 }
 
+export type MessageSendAnalyticsOperation = "message.send" | "decision_card.respond"
+
 export type SendMessageArgs = {
   assertActive?: ActiveViewGuard
   assertCommand?: () => void
@@ -48,13 +50,14 @@ export type SendMessageArgs = {
   author: { [Field in "id" | "name" | "avatar"]: NonNullable<CommunityResourceProfile[Field]> }
   // Fresh sends omit this; retries pass the failed row's original nonce.
   nonce?: string
+  analyticsOperation?: MessageSendAnalyticsOperation
 }
 
 // A deduped response reconciles the existing committed message as success;
 // it must not trigger another send.
 export type SendMessageResult = Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages"> & { deduped?: boolean }
 
-export type SendDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "assertCommand" | "content" | "replyToId" | "replyTo" | "mentionType" | "attachments"> & {
+export type SendDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "assertCommand" | "content" | "replyToId" | "replyTo" | "mentionType" | "attachments" | "analyticsOperation"> & {
   dmId: string
   nonce: string
 }
