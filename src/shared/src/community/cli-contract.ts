@@ -322,6 +322,7 @@ export interface InboxPullRequest {
   ackPulled?: boolean;
   channelId?: ChannelId;
   excludeChannelIds?: ChannelId[];
+  excludeDmChildThreads?: boolean;
 }
 export interface InboxPullResponse {
   /** Flat agent-facing messages drained this pull (JSONL on the wire). */
@@ -1483,10 +1484,9 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       return formatRef({ server: scope.serverHandle, channel: scope.name, ...seqPart });
     }
     case "by-root-seq": {
-      if (scope.rootSeq === undefined) return null;
       const server = scope.groupId !== undefined ? GROUP_SERVER : scope.peerSegment !== undefined ? DM_SERVER : scope.serverHandle;
       const channel = scope.groupId !== undefined ? scope.groupId : scope.peerSegment !== undefined ? scope.peerSegment : scope.parentName;
-      if (server === undefined || channel === undefined) return null;
+      if (scope.rootSeq === undefined || server === undefined || channel === undefined) return null;
       return formatRef({ server, channel, threadRootSeq: scope.rootSeq, ...seqPart });
     }
     case "by-peer-identity": {

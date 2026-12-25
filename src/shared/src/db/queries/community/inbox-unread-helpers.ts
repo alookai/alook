@@ -617,3 +617,24 @@ export function mapForumChildChannelRow(
     defaultNotificationLevel: r.childDefaultNotificationLevel,
   };
 }
+
+export function pickResyncWakeMessageIds(
+  mainRows: ReadonlyArray<{ id: string; createdAt: string }>,
+  dmChildRows: ReadonlyArray<{ id: string; channelId?: string; createdAt: string }>,
+  dmLimit = 32,
+): { messageId: string; extraMessageIds?: string[] } | null {
+  let mainBest: { id: string; createdAt: string } | null = null;
+  for (const r of mainRows) if (!mainBest || r.createdAt > mainBest.createdAt) mainBest = r;
+  const dmByChannel = new Map<string, { id: string; createdAt: string }>();
+  for (const r of dmChildRows) {
+    const prev = dmByChannel.get(r.channelId ?? r.id);
+    if (!prev || r.createdAt > prev.createdAt) dmByChannel.set(r.channelId ?? r.id, r);
+  }
+  const dmSorted = [...dmByChannel.values()]
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+    .slice(0, dmLimit)
+    .map((r) => r.id);
+  const ordered = mainBest ? [mainBest.id, ...dmSorted] : dmSorted;
+  if (ordered.length === 0) return null;
+  return ordered.length > 1 ? { messageId: ordered[0]!, extraMessageIds: ordered.slice(1) } : { messageId: ordered[0]! };
+}

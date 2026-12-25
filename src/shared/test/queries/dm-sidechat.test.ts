@@ -262,23 +262,40 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect(pulled.prefetchedScopeRefs.get("th_active")?.ref).toBe("/.dm/Alice#1001/#1")
     const unreadMsgs = await agentInbox.listUnreadMessagesForAgent(db, "bot_u", { max: 10 })
     expect((await agentInbox.toAgentMessages(db, unreadMsgs, "bot_u"))[0]?.channel).toBe("/.dm/Alice#1001/#1")
-    // P0 #5: batch-resync does not let a newer DM child-thread unread starve main-bot top-level DM unread.
+    // P0 #5 + R3 P1 #1: multi-sidechat reconnect returns newest unread per DM child thread without starving main or sibling sidechats.
+    sqlite.exec(`
+      INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at)
+      VALUES ('op_2', 'dm_bot', 'owner_u', 'op2', 'system', 99, '2026-01-01T00:00:02.000Z');
+      INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, creator_id, created_at)
+      VALUES ('th_active_2', NULL, 'Side 2', 'thread', 'dm_bot', 'op_2', 'owner_u', '2026-01-01T00:00:02.000Z');
+      INSERT INTO account_channel_cursor (account_id, channel_id, participating, has_unread)
+      VALUES ('owner_u', 'th_active_2', 1, 0), ('bot_u', 'th_active_2', 1, 0);
+    `)
     const topDmForBot = await appendMessage(db, {
       channelId: "dm_bot", authorId: "owner_u", content: "older main dm",
       createdAt: "2026-01-01T00:00:05.000Z",
       advanceAuthorRead: false,
     })
     const newerChildForBot = await appendMessage(db, {
-      channelId: "th_active", authorId: "owner_u", content: "newer sidechat",
+      channelId: "th_active", authorId: "owner_u", content: "newer sidechat 1",
       createdAt: "2026-01-01T00:00:10.000Z",
       advanceAuthorRead: false,
     })
-    const emptySettings = { byChannelId: new Map(), byServerId: new Map() }
-    const latestUnread = await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_u"], scopesByBot, new Map([["bot_u", emptySettings]]))
-    expect(latestUnread.get("bot_u")).toEqual({
-      messageId: topDmForBot.message.id,
-      extraMessageIds: [newerChildForBot.message.id],
+    const newerChild2ForBot = await appendMessage(db, {
+      channelId: "th_active_2", authorId: "owner_u", content: "newer sidechat 2",
+      createdAt: "2026-01-01T00:00:15.000Z",
+      advanceAuthorRead: false,
     })
+    const emptySettings = { byChannelId: new Map(), byServerId: new Map() }
+    const expectedResync = {
+      messageId: topDmForBot.message.id,
+      extraMessageIds: [newerChild2ForBot.message.id, newerChildForBot.message.id],
+    }
+    const latestUnread = await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_u"], scopesByBot, new Map([["bot_u", emptySettings]]))
+    expect(latestUnread.get("bot_u")).toEqual(expectedResync)
+    expect(
+      await agentInbox.getLatestUnreadMessageForAgent(db, "bot_u", { anchorScope: scopesByBot.get("bot_u"), settings: emptySettings }),
+    ).toEqual(expectedResync)
     const botAttn = await attention.getAccountAttentionProjectionWithChannels(db, "bot_u")
     expect(botAttn.projection.included.dms.some((d) => d.id === "dm_bot")).toBe(true)
     expect((await inbox.listEligibleUnreadDms(db, "bot_u", { dmChannelIds: ["dm_bot"], settings: emptySettings })).length).toBe(1)

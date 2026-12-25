@@ -66,6 +66,21 @@ describe("deterministic call-count regressions: bot inbox ack batching & memoize
     expect(advanceSingleSpy).toHaveBeenCalledTimes(0)
   })
 
+  it("fails closed per-cursor when getChannelScopeDescriptors throws under isolateTransientErrors", async () => {
+    const fakeDb = { batch: vi.fn(), select: vi.fn() } as unknown as Database
+    vi.spyOn(messagingKernel, "resolveAndAuthorize").mockResolvedValue({ ok: true, target: { channel: { id: "ch_1" } } } as never)
+    vi.spyOn(queries.communityChannel, "getChannelScopeDescriptors").mockRejectedValue(new Error("D1_TEMP"))
+    const res = await applyBotAckCursors(
+      fakeDb, "u_bot", [{ channel: "/S#1/c", channelId: "ch_1", seq: 1 }],
+      { isolateTransientErrors: true, scope: { excludeDmChildThreads: true } },
+    )
+    expect(res).toMatchObject({
+      ok: false,
+      applied: [],
+      failed: [{ channel: "/S#1/c", seq: 1, code: "transient_error" }],
+    })
+  })
+
   it("preserves exact single-cursor 404/403 existence-hiding and blocked-DM error parity when batch ack contains denied channels (P0-1)", async () => {
     const fakeDb = { batch: vi.fn(), select: vi.fn() } as unknown as Database
     const botId = "u_bot_oracle"

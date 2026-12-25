@@ -417,13 +417,13 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
         )
       }
     } else {
-      unreadOutcomes = await mapWithConcurrency(bots, RESYNC_BOT_CONCURRENCY, async (bot) => {
+      const nestedOutcomes = await mapWithConcurrency(bots, RESYNC_BOT_CONCURRENCY, async (bot) => {
         const anchorScope = await withD1Retry(
           () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, bot.id),
           { route: "community/daemon/resync-wakes:visibility" },
         )
         anchorScopeByBot.set(bot.id, anchorScope)
-        if (anchorScope.anchorChannelIds.length === 0) return false
+        if (anchorScope.anchorChannelIds.length === 0) return []
 
         const botSettings = settingsByBot?.get(bot.id)
         const latest = await withD1Retry(
@@ -434,17 +434,17 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
             }),
           { route: "community/daemon/resync-wakes:latest-unread" },
         )
-        if (!latest) return false
-        const result = await dispatchOneUnreadWake(db, wakeEnv, {
-          messageId: latest.messageId,
-          botUserId: bot.id,
-        })
-        if (result.outcome === "attempted") {
-          wokenBotIds.add(bot.id)
-          return true
-        }
-        return false
+        if (!latest) return []
+        const results = await Promise.all(
+          [latest.messageId, ...(latest.extraMessageIds ?? [])].map((messageId) =>
+            dispatchOneUnreadWake(db, wakeEnv, { messageId, botUserId: bot.id }),
+          ),
+        )
+        const attemptedList = results.map((r) => r.outcome === "attempted")
+        if (attemptedList.some(Boolean)) wokenBotIds.add(bot.id)
+        return attemptedList
       })
+      unreadOutcomes = nestedOutcomes.flat()
     }
 
     const attempted = privateInboxResync.dispatched + unreadOutcomes.filter(Boolean).length

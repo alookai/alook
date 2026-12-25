@@ -171,7 +171,6 @@ export async function getAccountAttentionProjectionWithChannels(
     }
   }
 
-  const dmIdSet = new Set(discovery.dmChannelIds);
   const mentionAnchorIds = [
     ...new Set([...visibleTopLevelChannels.map((c) => c.id), ...discovery.groupDmChannelIds]),
   ];
@@ -181,7 +180,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const mentionsTruncatedRaw = rawMentionBatch.length > limit;
   const isMentionRowInScope = (row: { msgChannelId: string; channelParentChannelId: string | null }) =>
     row.channelParentChannelId !== null
-      ? mentionAnchorSet.has(row.channelParentChannelId) || dmIdSet.has(row.channelParentChannelId)
+      ? mentionAnchorSet.has(row.channelParentChannelId) || readableDmIdSet.has(row.channelParentChannelId)
       : mentionAnchorSet.has(row.msgChannelId);
   const mappedMentions = rawMentionBatch
     .filter(
@@ -338,7 +337,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const allMentionRows = rescopedMentions ?? mappedMentions;
   const mentionScopeRows = mentionsTruncatedRaw
     ? filterUnreadMentionScopes(r3 ? r3.get(mentionScopeSlot) : [], notificationSettings).filter(
-        (r) => r.parentChannelId !== null || !dmIdSet.has(r.channelId),
+        (r) => r.parentChannelId !== null || !readableDmIdSet.has(r.channelId),
       )
     : deriveMentionScopesFromRows(mappedMentions);
   const rawPendingQuestionRows = questionsNeedRescope

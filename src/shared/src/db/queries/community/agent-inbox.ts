@@ -60,7 +60,7 @@ import { formatHandle } from "../../../lib/discriminator";
 import type { VisibleTopLevelChannel } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import { batchUnreadCandidatesAndThreads } from "./inbox";
-import { agentMentionUnreadConditions } from "./inbox-unread-helpers";
+import { agentMentionUnreadConditions, pickResyncWakeMessageIds } from "./inbox-unread-helpers";
 import { listParticipatingThreadIds } from "./thread";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
@@ -955,26 +955,41 @@ export function buildAgentLatestUnreadPolicyQuery(
     .limit(1);
 }
 
+export function buildAgentLatestUnreadPerChannelQuery(
+  db: Database, botUserId: string, ids: readonly string[], mentionsOnly: boolean,
+) {
+  const pending = applyPolicyUnread(
+    db, botUserId, ids, mentionsOnly,
+    db.select({ channelId: communityMessage.channelId, latestSeq: sql<number>`MAX(${communityMessage.seq})`.as("latest_seq") })
+      .from(communityChannel),
+  ).groupBy(communityMessage.channelId).as("latest_per_ch");
+  return db
+    .select({ id: communityMessage.id, channelId: communityMessage.channelId, createdAt: communityMessage.createdAt })
+    .from(pending)
+    .innerJoin(communityMessage, and(eq(communityMessage.channelId, pending.channelId), eq(communityMessage.seq, pending.latestSeq)));
+}
+
 export async function getLatestUnreadMessageForAgent(
   db: Database,
   botUserId: string,
-  opts?: {
-    accessVisibleChannelIds?: string[];
-    anchorScope?: AccessVisibleAnchorScope;
-    settings?: NotificationSettingLookup;
-  },
-): Promise<{ messageId: string } | null> {
-  const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(db, botUserId, {
-    accessVisibleChannelIds: opts?.accessVisibleChannelIds,
-    anchorScope: opts?.anchorScope,
-    settings: opts?.settings,
-  });
+  opts?: { accessVisibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope; settings?: NotificationSettingLookup },
+): Promise<{ messageId: string; extraMessageIds?: string[] } | null> {
+  const resolvedChannels = new Map<string, PrefetchedScopeChannel>();
+  const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(db, botUserId, { ...opts, resolvedChannels });
   if (allIds.length === 0 && mentionsIds.length === 0) return null;
-  const winners = await runPolicyGroups(db, allIds, mentionsIds, (ids, mentionsOnly) =>
-    buildAgentLatestUnreadPolicyQuery(db, botUserId, ids, mentionsOnly),
-  );
-  if (winners.length === 0) return null;
-  let best = winners[0]!;
-  for (const w of winners) if (w.createdAt > best.createdAt) best = w;
-  return { messageId: best.id };
+  const isDmChild = (id: string) => {
+    const p = resolvedChannels.get(id)?.parentChannelId;
+    return Boolean(p && resolvedChannels.get(p)?.type === "dm");
+  };
+  const [mainRows, dmRows] = await Promise.all([
+    runPolicyGroups(
+      db, allIds.filter((id) => !isDmChild(id)), mentionsIds.filter((id) => !isDmChild(id)),
+      (ids, mentionsOnly) => buildAgentLatestUnreadPolicyQuery(db, botUserId, ids, mentionsOnly),
+    ),
+    runPolicyGroups(
+      db, allIds.filter(isDmChild), mentionsIds.filter(isDmChild),
+      (ids, mentionsOnly) => buildAgentLatestUnreadPerChannelQuery(db, botUserId, ids, mentionsOnly),
+    ),
+  ]);
+  return pickResyncWakeMessageIds(mainRows, dmRows);
 }

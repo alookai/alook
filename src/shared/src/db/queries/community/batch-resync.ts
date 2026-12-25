@@ -23,6 +23,7 @@ import {
 } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import {
+  buildAgentLatestUnreadPerChannelQuery,
   buildAgentLatestUnreadPolicyQuery,
   type AccessVisibleAnchorScope,
 } from "./agent-inbox";
@@ -30,6 +31,7 @@ import { mergeChannelPermissionOverride } from "./batch-reads";
 import {
   buildFilterChannelIdsWithPotentialUnreadQuery,
   buildParticipatingUnreadCandidateThreadsQuery,
+  pickResyncWakeMessageIds,
 } from "./inbox-unread-helpers";
 import { buildCountMarksForUserAnchorScopedQuery } from "./mark";
 import {
@@ -387,12 +389,12 @@ export async function getLatestUnreadMessagesForAgents(
     );
     const dmAllSlot = wave2.addIf(
       dmThreadAllIds.length > 0,
-      () => buildLatestUnreadPolicyQuery(db, meta.botId, dmThreadAllIds, false),
+      () => buildAgentLatestUnreadPerChannelQuery(db, meta.botId, dmThreadAllIds, false),
       [],
     );
     const dmMentionsSlot = wave2.addIf(
       dmThreadMentionsIds.length > 0,
-      () => buildLatestUnreadPolicyQuery(db, meta.botId, dmThreadMentionsIds, true),
+      () => buildAgentLatestUnreadPerChannelQuery(db, meta.botId, dmThreadMentionsIds, true),
       [],
     );
     wave2Slots.push({ botId: meta.botId, allSlot, mentionsSlot, dmAllSlot, dmMentionsSlot });
@@ -400,21 +402,13 @@ export async function getLatestUnreadMessagesForAgents(
 
   if (wave2.size === 0) return result;
   const wave2Res = await wave2.execute(db);
-  const pickNewest = (rows: ReadonlyArray<{ id: string; createdAt: string }>) => {
-    if (rows.length === 0) return null;
-    let best = rows[0]!;
-    for (const r of rows) if (r.createdAt > best.createdAt) best = r;
-    return best.id;
-  };
 
   for (const slot of wave2Slots) {
-    const mainId = pickNewest([...wave2Res.get(slot.allSlot), ...wave2Res.get(slot.mentionsSlot)]);
-    const dmChildId = pickNewest([...wave2Res.get(slot.dmAllSlot), ...wave2Res.get(slot.dmMentionsSlot)]);
-    if (mainId && dmChildId) {
-      result.set(slot.botId, { messageId: mainId, extraMessageIds: [dmChildId] });
-    } else if (mainId ?? dmChildId) {
-      result.set(slot.botId, { messageId: (mainId ?? dmChildId)! });
-    }
+    const picked = pickResyncWakeMessageIds(
+      [...wave2Res.get(slot.allSlot), ...wave2Res.get(slot.mentionsSlot)],
+      [...wave2Res.get(slot.dmAllSlot), ...wave2Res.get(slot.dmMentionsSlot)],
+    );
+    if (picked) result.set(slot.botId, picked);
   }
   return result;
 }
