@@ -1,9 +1,11 @@
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import React from "react"
-import { focusManager, QueryClient } from "@tanstack/react-query"
+import { focusManager, QueryClient, QueryClientProvider as RawQueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
+import { createApplicationOwner, retireApplicationOwner, type ApplicationOwner } from "@/lib/application-owner-core"
+import { usePublicBilling } from "@/hooks/billing/use-public-billing"
 import { readBillingReturn, useBilling } from "./use-billing"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
@@ -523,6 +525,43 @@ describe("billing queries and redirects", () => {
     } finally {
       vi.stubGlobal("window", originalWindow)
       analytics.restore()
+      view.unmount()
+    }
+  })
+
+  it("clears transient actionError when the public billing owner key changes without unmounting", async () => {
+    const ownerA = createApplicationOwner("user-a", new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }))
+    const ownerB = createApplicationOwner("user-b", new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }))
+    let currentOwner: ApplicationOwner = ownerA
+    mocks.api.mockImplementation((url: string) =>
+      url.endsWith("/checkout") ? Promise.reject(new Error("checkout failed")) : Promise.resolve(free),
+    )
+    const view = renderHook(
+      ({ owner }: { owner: ApplicationOwner }) => usePublicBilling(true, owner),
+      {
+        initialProps: { owner: ownerA },
+        wrapper: ({ children }: React.PropsWithChildren) => (
+          <RawQueryClientProvider client={currentOwner.queryClient}>{children}</RawQueryClientProvider>
+        ),
+      },
+    )
+    try {
+      await waitFor(() => expect(view.result.current.data).toEqual(free))
+      await act(async () => {
+        await view.result.current.checkout("price_studio", false, "pricing_page")
+      })
+      expect(view.result.current.actionError).toContain("Couldn't open checkout")
+
+      retireApplicationOwner(ownerA)
+      currentOwner = ownerB
+      view.rerender({ owner: ownerB })
+      expect(view.result.current.actionError).toBeNull()
+      expect(view.result.current.isBusy).toBe(false)
+      await waitFor(() => expect(view.result.current.data).toEqual(free))
+      expect(view.result.current.actionError).toBeNull()
+    } finally {
+      ownerA.queryClient.clear()
+      ownerB.queryClient.clear()
       view.unmount()
     }
   })

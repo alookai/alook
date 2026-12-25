@@ -257,3 +257,99 @@ it("renders the pricing document even while search parameters suspend", () => {
   expect(document.querySelectorAll("button[data-testid^=\"pricing-choose-\"]:disabled")).toHaveLength(3)
   expect(state.checkout).not.toHaveBeenCalled()
 })
+
+it("keeps PricingDetails DOM nodes mounted across pending -> guest -> signed-in -> account switch without remounting", async () => {
+  state.session = { data: null, isPending: true, error: null }
+  const view = render(<PricingClient />)
+  const plans = view.getByRole("region", { name: "Alook plans" })
+  const articles = Array.from(view.container.querySelectorAll("article"))
+  const buttons = [
+    view.getByTestId("pricing-choose-free"),
+    view.getByTestId("pricing-choose-studio"),
+    view.getByTestId("pricing-choose-house"),
+  ]
+
+  state.session = { data: null, isPending: false, error: null }
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.getByRole("button", { name: "Start free" })).toBeEnabled())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+  expect(plans.isConnected).toBe(true)
+  expect(Array.from(view.container.querySelectorAll("article"))).toEqual(articles)
+  expect(buttons.every((btn) => btn.isConnected)).toBe(true)
+
+  state.session = { data: { user: { id: "buyer" } }, isPending: false, error: null }
+  state.billing.data = free
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.getByRole("button", { name: "Open Alook" })).toBeEnabled())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+  expect(Array.from(view.container.querySelectorAll("article"))).toEqual(articles)
+  expect(buttons.every((btn) => btn.isConnected)).toBe(true)
+
+  state.session = { data: { user: { id: "founder" } }, isPending: false, error: null }
+  state.billing.data = { ...free, plan: offers[1].plan, isFounder: true }
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.getByText(/Your Founder plan includes permanent House access/)).toBeInTheDocument())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+  expect(buttons.every((btn) => btn.isConnected)).toBe(true)
+})
+
+it("survives Chrome-Translate-style text-node wrapping across session resolve, Founder toggle, and catalog limits without removeChild errors", async () => {
+  state.session = { data: null, isPending: true, error: null }
+  const view = render(<PricingClient />)
+  await waitFor(() => expect(view.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 1 machine")).toBeInTheDocument())
+
+  // Simulate Chrome Translate replacing text nodes inside spans/buttons/dd with wrapper elements.
+  const wrapTextNodes = (root: Element) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    let current = walker.nextNode()
+    while (current) {
+      if (current.textContent?.trim()) nodes.push(current as Text)
+      current = walker.nextNode()
+    }
+    for (const node of nodes) {
+      const parent = node.parentNode
+      if (!parent || (parent instanceof HTMLElement && parent.dataset.translated === "true")) continue
+      const wrapper = document.createElement("span")
+      wrapper.dataset.translated = "true"
+      parent.replaceChild(wrapper, node)
+      wrapper.appendChild(node)
+    }
+  }
+  const plans = view.getByRole("region", { name: "Alook plans" })
+  wrapTextNodes(view.container)
+
+  state.session = { data: null, isPending: false, error: null }
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.getByTestId("pricing-choose-free")).toBeEnabled())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+
+  state.session = { data: { user: { id: "founder" } }, isPending: false, error: null }
+  state.billing.data = { ...free, plan: offers[1].plan, isFounder: true }
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.getByText(/Your Founder plan includes permanent House access/)).toBeInTheDocument())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+
+  state.session = { data: { user: { id: "buyer" } }, isPending: false, error: null }
+  state.billing.data = free
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.getByText("Your current plan: Free.")).toBeInTheDocument())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+})
+
+it("closes an open Founder confirmation dialog when the active account changes without unmounting PricingDetails", async () => {
+  state.session = { data: { user: { id: "founder" } }, isPending: false, error: null }
+  state.billing.data = { ...free, plan: offers[1].plan, isFounder: true }
+  const view = render(<PricingClient />)
+  const plans = view.getByRole("region", { name: "Alook plans" })
+  await waitFor(() => expect(view.getByRole("button", { name: "Choose Studio" })).toBeEnabled())
+  await setupUser().click(view.getByRole("button", { name: "Choose Studio" }))
+  expect(await view.findByRole("dialog")).toHaveTextContent("permanently ends your Founder access")
+
+  state.session = { data: { user: { id: "buyer" } }, isPending: false, error: null }
+  state.billing.data = free
+  view.rerender(<PricingClient />)
+  await waitFor(() => expect(view.queryByRole("dialog")).not.toBeInTheDocument())
+  expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
+  expect(plans.isConnected).toBe(true)
+})

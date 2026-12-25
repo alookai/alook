@@ -27,7 +27,8 @@ function SelectedPlanMessage({ offer, fallback }: {
 }) {
   const search = useSearchParams()
   const selected = offer(search.get("plan") ?? "")
-  return selected ? `${selected.plan.displayName} selected. Choose it below to continue.` : fallback
+  const text = selected ? `${selected.plan.displayName} selected. Choose it below to continue.` : fallback
+  return <span>{text}</span>
 }
 
 function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef }: {
@@ -45,9 +46,11 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
   const owner = useApplicationOwner()
   const billing = usePublicBilling(signedIn, owner)
   const summary = signedIn ? billing.data : undefined
-  const [founderOfferId, setFounderOfferId] = useAtom(useCreateAtom<string | null>(null))
+  const [founderSelection, setFounderSelection] = useAtom(useCreateAtom<{ userId: string; priceId: string } | null>(null))
+  const founderOfferId = founderSelection?.userId === owner.userId ? founderSelection.priceId : null
   const founderOffer = summary?.offers.find((offer) => offer.priceId === founderOfferId) ?? null
-  const setFounderOffer = (offer: BillingOffer | null) => setFounderOfferId(offer?.priceId ?? null)
+  const setFounderOffer = (offer: BillingOffer | null) =>
+    setFounderSelection(offer ? { userId: owner.userId, priceId: offer.priceId } : null)
   const paymentOffer = (plan: string) => summary?.offers.find((item) => item.plan.id === plan)
   const offer = (plan: string) => paymentOffer(plan) ?? catalog.data?.offers.find((item) => item.plan.id === plan)
   const busy = sessionPending || billing.isBusy || catalog.isPending || (signedIn && billing.isPending)
@@ -108,8 +111,8 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
   }
   const fallbackMessage = summary ? `Your current plan: ${summary.plan.displayName}.` : ""
   const message = summary?.isFounder
-    ? `Your Founder plan includes permanent ${summary.plan.displayName} access.`
-    : <Suspense fallback={fallbackMessage}><SelectedPlanMessage offer={offer} fallback={fallbackMessage} /></Suspense>
+    ? <span>{`Your Founder plan includes permanent ${summary.plan.displayName} access.`}</span>
+    : <Suspense fallback={<span>{fallbackMessage}</span>}><SelectedPlanMessage offer={offer} fallback={fallbackMessage} /></Suspense>
   const error = sessionError ? "Couldn't check your sign-in status. Reload this page to try again."
     : unavailable ? "Couldn't load plans. Try again before choosing a plan."
     : billing.actionError
@@ -158,5 +161,5 @@ function PricingSession({ signedIn, sessionPending, sessionError, viewTrackedRef
 export default function PricingClient() {
   const session = useSession()
   const viewTrackedRef = useRef(false)
-  return <PricingFrame><PricingSession key={session.data?.user.id ?? "guest"} signedIn={Boolean(session.data?.user)} sessionPending={session.isPending} sessionError={Boolean(session.error)} viewTrackedRef={viewTrackedRef} /></PricingFrame>
+  return <PricingFrame><PricingSession signedIn={Boolean(session.data?.user)} sessionPending={session.isPending} sessionError={Boolean(session.error)} viewTrackedRef={viewTrackedRef} /></PricingFrame>
 }

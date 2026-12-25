@@ -23,7 +23,7 @@ function PricingPrice({ offer, free, className, inverse }: { offer?: import("@al
   const symbol = parts.find((part) => part.type === "currency")?.value ?? currency
   const amount = parts.filter((part) => part.type !== "currency" && part.type !== "literal").map((part) => part.value).join("")
   const interval = offer.intervalCount === 1 ? offer.interval : `${offer.intervalCount} ${offer.interval}s`
-  return <div className={className} data-inverse={inverse || undefined}><span className={styles.currency}>{symbol}</span><span className={styles.amount}>{amount}</span><span className={styles.cadence}>{currency} / {interval}</span></div>
+  return <div className={className} data-inverse={inverse || undefined}><span className={styles.currency}>{symbol}</span><span className={styles.amount}>{amount}</span><span className={styles.cadence}>{`${currency} / ${interval}`}</span></div>
 }
 
 export function PricingFrame({ children }: { children: ReactNode }) {
@@ -35,7 +35,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
         <p className={styles.eyebrow}>Pricing</p>
         <h1>Choose the right <HandAccent>space</HandAccent> for your AI agents</h1>
         <p className={styles.subline}>People and rooms are always free. Pay only for more AI agents or machines — zero token markup.</p>
-        <p className={styles.contactLine}>Questions about a plan? <Link href="/contact" prefetch={false}>Contact us</Link></p>
+        <p className={styles.contactLine}><span>Questions about a plan? </span><Link href="/contact" prefetch={false}>Contact us</Link></p>
 
         {children}
       </main>
@@ -47,7 +47,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
 export function PricingDetails({ controller: c }: { controller: PricingController }) {
   return <>
     <div className={styles.status} aria-live="polite">{c.message}</div>
-    {c.error && <div className={styles.status} role="alert">{c.error} <Button variant="ghost" size="sm" type="button" onClick={c.retry}>Try again</Button></div>}
+    {c.error && <div className={styles.status} role="alert"><span>{`${c.error} `}</span><Button variant="ghost" size="sm" type="button" onClick={c.retry}>Try again</Button></div>}
     <section className={styles.plans} aria-label="Alook plans">
       <article className={`${styles.plan} ${styles.freePlan} stagger-enter`}>
         <div className={styles.freeCard}>
@@ -63,9 +63,9 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
             <h2>Free</h2>
             <PricingPrice free className={styles.price} />
             <p className={styles.limit}>
-              Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> AI agents
+              <span>Up to </span><strong>{c.catalog?.free.botLimit ?? "—"}</strong><span> AI agents</span>
             </p>
-            <p className={styles.limit}>Up to <strong>{c.catalog?.free.machineLimit ?? "—"}</strong> machine{c.catalog?.free.machineLimit === 1 ? "" : "s"}</p>
+            <p className={styles.limit}><span>Up to </span><strong>{c.catalog?.free.machineLimit ?? "—"}</strong><span>{c.catalog?.free.machineLimit === 1 ? " machine" : " machines"}</span></p>
             <Button size="lg" variant="secondary" className={styles.ghostButton} type="button" disabled={c.disabled("free")} aria-busy={c.busy || undefined} onClick={() => c.choose("free")} data-testid="pricing-choose-free">
               {c.label("free")}
             </Button>
@@ -85,9 +85,9 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
             <div className={styles.tagRule} />
             <p className={styles.limit}>
-              Up to <strong>{c.offer("studio")?.botLimit ?? "—"}</strong> AI agents
+              <span>Up to </span><strong>{c.offer("studio")?.botLimit ?? "—"}</strong><span> AI agents</span>
             </p>
-            <p className={styles.limit}>Up to <strong>{c.offer("studio")?.machineLimit ?? "—"}</strong> machine{c.offer("studio")?.machineLimit === 1 ? "" : "s"}</p>
+            <p className={styles.limit}><span>Up to </span><strong>{c.offer("studio")?.machineLimit ?? "—"}</strong><span>{c.offer("studio")?.machineLimit === 1 ? " machine" : " machines"}</span></p>
             <Button size="lg" variant="default" className={styles.studioButton} type="button" disabled={c.disabled("studio")} aria-busy={c.busy || undefined} onClick={() => c.choose("studio")} data-testid="pricing-choose-studio">
             {c.label("studio")}
             </Button>
@@ -108,9 +108,9 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
           <PricingPrice offer={c.offer("house")} className={styles.price} inverse />
 
           <p className={styles.houseLimit}>
-            Up to <strong>{c.offer("house")?.botLimit ?? "—"}</strong> AI agents
+            <span>Up to </span><strong>{c.offer("house")?.botLimit ?? "—"}</strong><span> AI agents</span>
           </p>
-          <p className={styles.houseLimit}>Up to <strong>{c.offer("house")?.machineLimit ?? "—"}</strong> machine{c.offer("house")?.machineLimit === 1 ? "" : "s"}</p>
+          <p className={styles.houseLimit}><span>Up to </span><strong>{c.offer("house")?.machineLimit ?? "—"}</strong><span>{c.offer("house")?.machineLimit === 1 ? " machine" : " machines"}</span></p>
           <Button size="lg" variant="secondary" className={styles.houseButton} type="button" disabled={c.disabled("house")} aria-busy={c.busy || undefined} onClick={() => c.choose("house")} data-testid="pricing-choose-house">
             {c.label("house")}
           </Button>
@@ -173,15 +173,15 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
             <div key={item.question} className={styles.faqItem}>
               <dt>{item.question}</dt>
               <dd>
-                {body}
+                <span>{body}</span>
                 {"linkHref" in item ? (
-                  <>
-                    {" Read "}
+                  <span>
+                    <span>{" Read "}</span>
                     <Link href={item.linkHref} prefetch={false} className={styles.includedLink}>
                       {item.linkLabel}
                     </Link>
-                    .
-                  </>
+                    <span>.</span>
+                  </span>
                 ) : null}
               </dd>
             </div>

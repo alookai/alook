@@ -1,8 +1,12 @@
 "use client"
 
 import { UnauthorizedError } from "@/lib/errors"
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react"
+import { IsRestoringProvider, QueryClientProvider } from "@tanstack/react-query"
+import {
+  persistQueryClientRestore,
+  persistQueryClientSubscribe,
+} from "@tanstack/react-query-persist-client"
 import { createStore, createStoreContext } from "@tanstack/react-store"
 import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { createQueryClient } from "@/lib/query-client"
@@ -111,58 +115,20 @@ type PublicPersister = {
   retireAccount: () => Promise<void>
 } & import("@tanstack/react-query-persist-client").Persister
 
+const pendingDisposeTimers = new WeakMap<ApplicationOwner, ReturnType<typeof setTimeout>>()
+
 export function createPublicQueryProvider(config: {
   createPersister: (accountId: string | null) => PublicPersister
   shouldDehydrateQuery: (query: { queryKey: readonly unknown[]; state: { data: unknown } }) => boolean
 }) {
-  function ScopedProvider({ userId, children }: { userId: string; children: ReactNode }) {
+  function createScope(userId: string) {
     const accountId = userId === "__pending__" || userId === "__guest__" ? null : userId
-    const [owner] = useState(() => createApplicationOwner(userId))
-    const [persister] = useState(() => config.createPersister(accountId))
-    useLayoutEffect(() => { owner.bindAuthentication(currentSessionViewer, persister.retireAccount) }, [owner, persister])
-    useLayoutEffect(() => registerBusinessSchemaOwner(async (invalidatePersisted) => {
-      if (!invalidatePersisted) persister.stopPersisting()
-      retireApplicationOwner(owner)
-      owner.queryClient.clear()
-      if (invalidatePersisted) await owner.retireDisk()
-    }), [owner, persister])
-    const onRetired = useCallback(() => {
-      if (!owner.lifecycle.get().active) return
-      retireApplicationOwner(owner)
-      owner.queryClient.clear()
-      window.location.reload()
-    }, [owner])
-    usePersistedAccountLifecycle(persister, onRetired)
-    const disposeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-    useLayoutEffect(() => {
-      if (disposeTimer.current !== null) { clearTimeout(disposeTimer.current); disposeTimer.current = null }
-      owner.lifecycle.setState((state) => ({ ...state, active: true }))
-      return () => {
-        retireApplicationOwner(owner)
-        const viewer = owner.sessionViewer()
-        if (accountId !== null && viewer !== undefined && viewer !== accountId) void owner.retireDisk().catch(() => undefined)
-        disposeTimer.current = setTimeout(() => { persister.stopPersisting(); owner.queryClient.clear() }, 0)
-      }
-    }, [accountId, owner, persister])
-    return (
-      <ApplicationOwnerProvider owner={owner}>
-        <PersistQueryClientProvider
-          client={owner.queryClient}
-          persistOptions={{
-            persister,
-            buster: PERSIST_BUSTER,
-            maxAge: PERSIST_MAX_AGE_MS,
-            dehydrateOptions: {
-              shouldDehydrateQuery: config.shouldDehydrateQuery,
-              shouldDehydrateMutation: () => false,
-            },
-          }}
-          onSuccess={async () => { if (!owner.lifecycle.get().active || !await persister.isCurrent()) owner.queryClient.clear() }}
-        >
-          {children}
-        </PersistQueryClientProvider>
-      </ApplicationOwnerProvider>
-    )
+    return {
+      userId,
+      accountId,
+      owner: createApplicationOwner(userId),
+      persister: config.createPersister(accountId),
+    }
   }
 
   return function ScopedPublicQueryProviderRoot({ children }: { children: ReactNode }) {
@@ -171,7 +137,98 @@ export function createPublicQueryProvider(config: {
     const [confirmed, setConfirmed] = useState(viewer ?? "__pending__")
     if (viewer !== undefined && viewer !== confirmed) setConfirmed(viewer)
     const userId = viewer ?? confirmed
-    return <ScopedProvider key={userId} userId={userId}>{children}</ScopedProvider>
+
+    const [scope, setScope] = useState(() => createScope(userId))
+    let activeScope = scope
+    if (scope.userId !== userId) {
+      activeScope = createScope(userId)
+      setScope(activeScope)
+    }
+    const { accountId, owner, persister } = activeScope
+    const [restoredOwner, setRestoredOwner] = useState<ApplicationOwner | null>(null)
+    const isRestoring = restoredOwner !== owner
+
+    useLayoutEffect(() => {
+      owner.bindAuthentication(currentSessionViewer, persister.retireAccount)
+    }, [owner, persister])
+
+    useLayoutEffect(() => registerBusinessSchemaOwner(async (invalidatePersisted) => {
+      if (!invalidatePersisted) persister.stopPersisting()
+      retireApplicationOwner(owner)
+      owner.queryClient.clear()
+      if (invalidatePersisted) await owner.retireDisk()
+    }), [owner, persister])
+
+    const onRetired = useCallback(() => {
+      if (!owner.lifecycle.get().active) return
+      retireApplicationOwner(owner)
+      owner.queryClient.clear()
+      window.location.reload()
+    }, [owner])
+    usePersistedAccountLifecycle(persister, onRetired)
+
+    useLayoutEffect(() => {
+      const existingTimer = pendingDisposeTimers.get(owner)
+      if (existingTimer !== undefined) {
+        clearTimeout(existingTimer)
+        pendingDisposeTimers.delete(owner)
+      }
+      owner.lifecycle.setState((state) => ({ ...state, active: true }))
+      return () => {
+        retireApplicationOwner(owner)
+        const currentViewer = owner.sessionViewer()
+        if (accountId !== null && currentViewer !== undefined && currentViewer !== accountId) {
+          void owner.retireDisk().catch(() => undefined)
+        }
+        const timer = setTimeout(() => {
+          pendingDisposeTimers.delete(owner)
+          persister.stopPersisting()
+          owner.queryClient.clear()
+        }, 0)
+        pendingDisposeTimers.set(owner, timer)
+      }
+    }, [accountId, owner, persister])
+
+    const persistOptions = useMemo(() => ({
+      persister,
+      buster: PERSIST_BUSTER,
+      maxAge: PERSIST_MAX_AGE_MS,
+      dehydrateOptions: {
+        shouldDehydrateQuery: config.shouldDehydrateQuery,
+        shouldDehydrateMutation: () => false,
+      },
+    }), [persister])
+
+    useEffect(() => {
+      const options = { ...persistOptions, queryClient: owner.queryClient }
+      if (isRestoring) {
+        let cancelled = false
+        void persistQueryClientRestore(options)
+          .then(async () => {
+            if (!owner.lifecycle.get().active || !(await persister.isCurrent())) {
+              owner.queryClient.clear()
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (!cancelled) setRestoredOwner(owner)
+          })
+        return () => {
+          cancelled = true
+        }
+      }
+      return persistQueryClientSubscribe(options)
+    }, [owner, persister, persistOptions, isRestoring])
+
+    return (
+      <ApplicationOwnerProvider owner={owner}>
+        <QueryClientProvider client={owner.queryClient}>
+          <IsRestoringProvider value={isRestoring}>
+            {children}
+          </IsRestoringProvider>
+        </QueryClientProvider>
+      </ApplicationOwnerProvider>
+    )
   }
 }
 
