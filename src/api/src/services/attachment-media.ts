@@ -1,4 +1,10 @@
 import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/shared"
+import {
+  matchesHttpIfNoneMatch,
+  matchesHttpIfRangeEtag,
+  parseMediaByteRange,
+  type ParsedMediaByteRange,
+} from "@alook/shared/media-edge-url"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "./db"
 import type { ApiCommunityActor } from "../types"
@@ -19,11 +25,10 @@ const ISO_BMFF_VIDEO_EXT_MIMES: Readonly<Record<string, string>> = {
   mov: "video/quicktime",
 }
 
-export interface ApiParsedByteRange {
-  offset: number
-  length: number
-  end: number
-}
+export type ApiParsedByteRange = ParsedMediaByteRange
+export const matchesIfNoneMatch = matchesHttpIfNoneMatch
+export const matchesIfRangeEtag = matchesHttpIfRangeEtag
+export const parseByteRange = parseMediaByteRange
 
 function filenameExtension(filename: string): string {
   const basename = filename.toLowerCase().split(/[\\/]/).pop() ?? ""
@@ -100,61 +105,6 @@ export function isStoredMediaAttachment(
   contentType?: string | null,
 ): boolean {
   return resolveMediaContentType(filename, contentType) !== null
-}
-
-function stripWeakEtagPrefix(tag: string): string {
-  const trimmed = tag.trim()
-  return trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed
-}
-
-export function matchesIfNoneMatch(
-  ifNoneMatch: string | null | undefined,
-  etag: string | null | undefined,
-): boolean {
-  if (!ifNoneMatch) return false
-  const trimmedHeader = ifNoneMatch.trim()
-  if (!trimmedHeader) return false
-  if (trimmedHeader === "*") return Boolean(etag?.trim())
-  const target = etag ? stripWeakEtagPrefix(etag) : ""
-  if (!target) return false
-  // RFC 9110 §13.1.2 uses weak comparison across comma-separated entity-tags.
-  return trimmedHeader
-    .split(",")
-    .some((candidate) => stripWeakEtagPrefix(candidate) === target)
-}
-
-export function matchesIfRangeEtag(
-  ifRange: string | null | undefined,
-  etag: string | null | undefined,
-): boolean {
-  if (!ifRange) return true
-  const trimmedCondition = ifRange.trim()
-  const trimmedEtag = etag?.trim() ?? ""
-  if (!trimmedCondition || !trimmedEtag) return false
-  // RFC 9110 §13.1.5 requires a strong validator for If-Range entity-tag comparison.
-  if (trimmedCondition.startsWith("W/") || trimmedEtag.startsWith("W/")) return false
-  return trimmedCondition === trimmedEtag
-}
-
-export function parseByteRange(value: string, size: number): ApiParsedByteRange | null {
-  if (!Number.isSafeInteger(size) || size <= 0) return null
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value)
-  if (!match || (!match[1] && !match[2])) return null
-
-  if (!match[1]) {
-    const suffix = Number(match[2])
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null
-    const length = Math.min(suffix, size)
-    const offset = size - length
-    return { offset, length, end: size - 1 }
-  }
-
-  const offset = Number(match[1])
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size) return null
-  const requestedEnd = match[2] ? Number(match[2]) : size - 1
-  if (!Number.isSafeInteger(requestedEnd) || requestedEnd < offset) return null
-  const end = Math.min(requestedEnd, size - 1)
-  return { offset, length: end - offset + 1, end }
 }
 
 export function createAbortableStream(

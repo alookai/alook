@@ -6,6 +6,8 @@ interface __BaseEnv_CloudflareEnv {
 	ASSETS: Fetcher;
 	BLOG_DISCOVERY_REQUIRED: "false" | "true";
 	BLOG_WORKER?: Fetcher /* alook-blog */;
+	COMMUNITY_MEDIA?: R2Bucket;
+	MEDIA_SIGNING_SECRET?: string;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
@@ -15,6 +17,8 @@ declare namespace Cloudflare {
 		CF_VERSION_METADATA: WorkerVersionMetadata;
 		ASSETS: Fetcher;
 		BLOG_DISCOVERY_REQUIRED: "false";
+		COMMUNITY_MEDIA?: R2Bucket;
+		MEDIA_SIGNING_SECRET?: string;
 	}
 	interface Env extends __BaseEnv_CloudflareEnv {}
 }

@@ -1,4 +1,5 @@
 import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
+import { canonicalMediaAttachmentUrl } from "@alook/shared/media-edge-url"
 import { promisifyRequest } from "idb-keyval"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { cacheTransaction } from "@/lib/query-cache-store"
@@ -32,12 +33,12 @@ export function invalidateVideoMemoryDimensionsCache(): void {
 registerAccountStorageResetListener(invalidateVideoMemoryDimensionsCache)
 
 export function readVideoMemoryDimensions(scope: object | null | undefined, url: string): VideoDimensions | null {
-  return scope ? (videoMemoryCache.read(scope, url) ?? null) : null
+  return scope ? (videoMemoryCache.read(scope, canonicalMediaAttachmentUrl(url)) ?? null) : null
 }
 
 export function writeVideoMemoryDimensions(scope: object | null | undefined, url: string, dims: VideoDimensions): void {
   if (!scope || !dimensions(dims)) return
-  videoMemoryCache.write(scope, url, { width: dims.width, height: dims.height })
+  videoMemoryCache.write(scope, canonicalMediaAttachmentUrl(url), { width: dims.width, height: dims.height })
 }
 
 export type VideoPreviewOwner = PersistedPreviewOwner
@@ -68,13 +69,14 @@ async function eligible(store: IDBObjectStore, owner: VideoPreviewOwner, url: st
 
 export const captureVideoPreviewOwner = capturePersistedPreviewOwner
 export async function readVideoPreview(owner: VideoPreviewOwner, url: string): Promise<VideoPreview | null> {
+  const canonicalUrl = canonicalMediaAttachmentUrl(url)
   try {
     let deleteStaleKey: string | null = null
     const found = await cacheTransaction("readonly", async store => {
-      if (!await eligible(store, owner, url)) return null
-      const key = keyFor(owner.id, url)
+      if (!await eligible(store, owner, canonicalUrl)) return null
+      const key = keyFor(owner.id, canonicalUrl)
       const raw = await promisifyRequest<unknown>(store.get(key))
-      const row = storedPreview(raw, owner, url)
+      const row = storedPreview(raw, owner, canonicalUrl)
       if (!row) {
         if (raw !== undefined) deleteStaleKey = key
         return null
@@ -89,14 +91,15 @@ export async function readVideoPreview(owner: VideoPreviewOwner, url: string): P
 }
 export async function saveVideoPreview(owner: VideoPreviewOwner, url: string, preview: VideoPreview): Promise<boolean> {
   if (!dimensions(preview) || !posterValid(preview.poster)) return false
+  const canonicalUrl = canonicalMediaAttachmentUrl(url)
   try {
     return await cacheTransaction("readwrite", async store => {
-      if (!await eligible(store, owner, url)) return false
-      const key = keyFor(owner.id, url)
-      const previous = storedPreview(await promisifyRequest<unknown>(store.get(key)), owner, url)
+      if (!await eligible(store, owner, canonicalUrl)) return false
+      const key = keyFor(owner.id, canonicalUrl)
+      const previous = storedPreview(await promisifyRequest<unknown>(store.get(key)), owner, canonicalUrl)
       if (!preview.poster && previous?.width === preview.width && previous.height === preview.height) return true
       const row: StoredPreview = {
-        ...preview, poster: preview.poster ?? previous?.poster, version: 1, owner, url, savedAt: Date.now(),
+        ...preview, poster: preview.poster ?? previous?.poster, version: 1, owner, url: canonicalUrl, savedAt: Date.now(),
       }
       store.put(row, key)
       await pruneIdbPrefixCache(store, CACHE_PREFIX, isVideoPreviewCacheKey, MAX_ENTRIES, key, {

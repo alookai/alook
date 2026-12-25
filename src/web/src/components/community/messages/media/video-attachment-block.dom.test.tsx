@@ -831,4 +831,34 @@ describe("video attachment", () => {
     await waitFor(() => expect(document.querySelector("video")).not.toBeNull())
     expect(play).not.toHaveBeenCalled()
   })
+
+  it("falls back once from expired /media/v1/* video URL to canonical /api/... without leaking signed URLs", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+    const signedUrl = "/media/v1/c/c1/a/v-signed/file/eyJrIjoiYXR0In0.c2ln"
+    const signedAttachment: FileAttachment = {
+      ...attachment,
+      name: "signed-clip.mp4",
+      url: signedUrl,
+    }
+    const view = render(<VideoAttachmentBlock attachment={signedAttachment} />)
+    mounted.push(view)
+    const initialVideo = view.container.querySelector("video")!
+    expect(initialVideo.getAttribute("src")).toBe(signedUrl)
+
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video signed-clip.mp4" })))
+    expect(play).toHaveBeenCalledTimes(1)
+
+    // Expired signed URL fails -> remounts once onto canonical /api/... and replays
+    await act(async () => { fireEvent.error(initialVideo) })
+    const fallbackVideo = view.container.querySelector("video")!
+    expect(fallbackVideo.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v-signed")
+    expect(play).toHaveBeenCalledTimes(2)
+
+    // Second error on canonical URL surfaces UI error without looping or leaking signed URL
+    await act(async () => { fireEvent.error(fallbackVideo) })
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn’t play this file")
+    expect(JSON.stringify(trackSpy.mock.calls)).not.toContain("/media/v1/")
+    expect(JSON.stringify(errSpy.mock.calls)).not.toContain("/media/v1/")
+  })
 })

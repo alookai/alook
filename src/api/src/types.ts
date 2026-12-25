@@ -16,6 +16,7 @@ export interface ApiEnv {
   CLIENT_ERRORS?: AnalyticsEngineDataset
   CF_VERSION_METADATA?: WorkerVersionMetadata
   BETTER_AUTH_SECRET?: string
+  MEDIA_SIGNING_SECRET?: string
   BETTER_AUTH_URL?: string
   ENCRYPTION_KEY?: string
   ALOOK_PAGE_SERVICE_KEY?: string

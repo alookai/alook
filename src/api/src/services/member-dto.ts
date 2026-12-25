@@ -5,6 +5,8 @@ import {
   type CommunityMessageResource,
   type GroupableAttachmentRow,
 } from "@alook/shared/community-resources"
+import { signMediaEdgeUrl } from "@alook/shared/media-edge-token"
+import { resolveEdgeInlineContentType, type MediaEdgeTier } from "@alook/shared/media-edge-url"
 
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -110,10 +112,53 @@ export function projectMessageWireType(type: string | null | undefined): ApiMess
   return { type: "chat" }
 }
 
+export interface ApiMediaEdgeContext { secret: string; tier: MediaEdgeTier }
+
+export function resolveMediaEdgeContext(
+  secret: string | undefined,
+  actorKind: "human" | "bot",
+  access: {
+    surface?: "dm" | "group_dm" | "channel"
+    isPrivate?: boolean
+    channel?: { type?: string | null, serverId?: string | null, isPrivate?: boolean | number | null } | null
+  },
+): ApiMediaEdgeContext | undefined {
+  if (actorKind !== "human" || !secret?.trim()) return undefined
+  const type = access.channel?.type ?? null
+  const isDm = access.surface === "dm" || access.surface === "group_dm"
+    || type === "dm" || type === "group_dm" || !access.channel?.serverId
+  const isPrivate = Boolean(access.isPrivate || access.channel?.isPrivate)
+  return { secret, tier: isDm ? "dm" : isPrivate ? "private" : "public" }
+}
+
 export function groupAttachments(
   attachments: GroupableAttachmentRow[],
+  mediaEdge?: ApiMediaEdgeContext,
 ): Record<string, CommunityMessageAttachment[]> {
-  return groupAttachmentsWithUrls(attachments, attachmentUrl, attachmentThumbnailUrl)
+  const grouped = groupAttachmentsWithUrls(attachments, attachmentUrl, attachmentThumbnailUrl)
+  if (!mediaEdge) return grouped
+  const byId = new Map(attachments.map((row) => [row.id, row]))
+  for (const list of Object.values(grouped)) {
+    for (const item of list) {
+      const row = byId.get(item.id)
+      if (!row || !item.url.startsWith("/api/community/channels/")) continue
+      const inlineCt = resolveEdgeInlineContentType(row.filename, row.contentType)
+      if (!inlineCt?.startsWith("video/")) continue
+      const signed = signMediaEdgeUrl({
+        channelId: row.targetId, attachmentId: row.id, kind: "file",
+        r2Key: row.r2Key, contentType: inlineCt, size: row.size, tier: mediaEdge.tier,
+      }, mediaEdge.secret)
+      if (signed) item.url = signed
+      if (item.thumbnailUrl && row.thumbnailR2Key) {
+        const signedThumb = signMediaEdgeUrl({
+          channelId: row.targetId, attachmentId: row.id, kind: "thumb",
+          r2Key: row.thumbnailR2Key, contentType: "image/jpeg", tier: mediaEdge.tier,
+        }, mediaEdge.secret)
+        if (signedThumb) item.thumbnailUrl = signedThumb
+      }
+    }
+  }
+  return grouped
 }
 
 export function groupReactions(

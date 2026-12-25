@@ -1,5 +1,6 @@
 "use client"
 
+import { mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient } from "@tanstack/react-query"
@@ -180,6 +181,10 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const [ready, setReady] = useState(Boolean(serverPoster))
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [fallbackForUrl, setFallbackForUrl] = useState<string | null>(null)
+  const fallbackVideoUrl = mediaEdgeFallbackUrl(attachment.url)
+  const activeUrl =
+    fallbackForUrl === attachment.url && fallbackVideoUrl ? fallbackVideoUrl : attachment.url
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(() => (
     attachment.width && attachment.height && attachment.width > 0 && attachment.height > 0
       ? { width: attachment.width, height: attachment.height }
@@ -193,7 +198,11 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const previewSettled = Boolean(serverPoster) || (previewMatches ? previewState.settled : false)
   const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
   const probeAllowed = useVideoProbeGate(cardElement, needProbe)
-  const download = useFileDownload(attachment)
+  const downloadAttachment = useMemo(
+    () => (fallbackVideoUrl ? { ...attachment, url: fallbackVideoUrl } : attachment),
+    [attachment, fallbackVideoUrl],
+  )
+  const download = useFileDownload(downloadAttachment)
   const activatedRef = useRef(autoPlay)
   const expandedRef = useRef(initialExpanded)
   const previewSeeked = useRef(false)
@@ -343,7 +352,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     m.errDone = false
     setActivated(true)
     setError(null)
-    if (!playing.getAttribute("src")) playing.setAttribute("src", attachment.url)
+    if (!playing.getAttribute("src")) playing.setAttribute("src", activeUrl)
     if (!m.ttffDone) {
       m.playStart = startedAt
       m.stopFrame?.()
@@ -360,20 +369,23 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       setError(blocked ? "Playback was blocked — try again" : "Couldn’t play this file")
       if (!blocked && !(reason instanceof DOMException && reason.name === "AbortError")) reportPlayError(playing)
     })
-  }, [attachment.url, posterSurface, reportPlayError])
+  }, [activeUrl, posterSurface, reportPlayError])
 
   useLayoutEffect(() => {
-    if (!video) return
+    if (!video || currentVideo.current !== video) return
     const m = metrics.current
     if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) {
-      video.setAttribute("src", attachment.url)
+      video.setAttribute("src", activeUrl)
+    }
+    if (activatedRef.current && fallbackForUrl === attachment.url) {
+      startPlayback(video, m.playStart ?? analyticsNowMs())
     }
     return () => {
       m.stopFrame?.()
       m.stopFrame = null
       detachVideoElement(video)
     }
-  }, [attachment.url, video])
+  }, [activeUrl, attachment.url, fallbackForUrl, startPlayback, video])
 
   useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback)
 
@@ -407,7 +419,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const player = <VideoPlayer>
     <Container className="media-skin media-container video-skin alook-video-player" data-theme="neutral" data-preset="video" data-active={activated || undefined} data-expanded={expanded || undefined}>
       <div className="alook-video-picture">
-      <Video key={attempt} ref={bindVideo} src={attachment.url} poster={poster}
+      <Video key={attempt} ref={bindVideo} src={activeUrl} poster={poster}
         preload={activated || probeAllowed || attempt > 0 ? "metadata" : "none"} playsInline controls={false}
         data-testid={tid.mediaPlayer(attachment.name)} className="alook-video-element"
         onLoadedMetadata={event => {
@@ -440,6 +452,14 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
         onLoadedData={() => { if (activatedRef.current) setReady(true) }}
         onPlay={() => { activatedRef.current = true; setActivated(true); setError(null) }}
         onError={event => {
+          if (fallbackVideoUrl && fallbackForUrl !== attachment.url) {
+            metrics.current.ttffDone = false
+            metrics.current.errDone = false
+            setFallbackForUrl(attachment.url)
+            setError(null)
+            setAttempt(value => value + 1)
+            return
+          }
           const m = metrics.current
           setError("Couldn’t play this file")
           if (m.seekStart !== null) {
@@ -488,7 +508,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       disabled={contextMenuDisabled}
       onOpen={() => {
         expandedRef.current = true
-        if (video && !video.getAttribute("src")) video.setAttribute("src", attachment.url)
+        if (video && !video.getAttribute("src")) video.setAttribute("src", activeUrl)
         setExpanded(true)
       }}
       onDownload={() => { void download.start() }}

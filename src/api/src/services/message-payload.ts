@@ -1,6 +1,6 @@
 import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type ActorVisibilityScope, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
 import { queries, type Database, type MessageAuthorRole } from "@alook/shared/db"
-import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
+import { groupAttachments, groupReactions, projectMessageWireType, type ApiMediaEdgeContext } from "./member-dto"
 
 export type ApiReactionSummary = NonNullable<CommunityMessageResource["reactions"]>[number]
 
@@ -88,6 +88,7 @@ export interface ApiMessageContextOptions {
   serverId?: string | null
   channelType?: string | null
   profileScope?: ActorVisibilityScope
+  mediaEdge?: ApiMediaEdgeContext
 }
 
 export type ApiResourceProfileReader = (
@@ -507,7 +508,7 @@ export async function loadApiMessageContext(
       : Promise.resolve(undefined),
   ])
   const allAttachmentRows = [...attachments, ...relatedMedia.attachments]
-  const attachmentsByMessage = groupAttachments(allAttachmentRows)
+  const attachmentsByMessage = groupAttachments(allAttachmentRows, options.mediaEdge)
   const reactionsByMessage: Record<string, ApiReactionSummary[] | undefined> = {
     ...rootReactionsByMessage,
     ...relatedMedia.reactionsByMessage,

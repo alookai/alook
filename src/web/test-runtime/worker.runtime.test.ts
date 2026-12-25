@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
 import { env, exports } from "cloudflare:workers"
+import { signMediaEdgeUrl } from "@alook/shared/media-edge-token"
 import { describe, expect, it } from "vitest"
 
 const runtimeEnv = env as unknown as CloudflareEnv
@@ -106,5 +107,55 @@ describe("Web thin edge Worker workerd runtime", () => {
     const postRes = await worker.fetch(new Request("http://localhost:3000/api/health", { method: "POST" }))
     expect(postRes.status).toBe(405)
     expect(postRes.headers.get("Allow")).toBe("GET, HEAD")
+  })
+
+  it("serves signed /media/v1/* objects from COMMUNITY_MEDIA with 206 Range, 304, If-Range, and strict headers", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const r2Key = `attachments/sha256/${"c".repeat(64)}`
+    const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
+    await runtimeEnv.COMMUNITY_MEDIA!.put(r2Key, bytes, { httpMetadata: { contentType: "video/mp4" } })
+
+    const nowSec = Math.floor(Date.now() / 1000)
+    const signedPath = signMediaEdgeUrl({
+      channelId: "ch-rt", attachmentId: "att-rt", kind: "file",
+      r2Key, contentType: "video/mp4", size: bytes.byteLength, tier: "public",
+    }, secret, nowSec)!
+
+    const full = await worker.fetch(new Request(`https://alook.ai${signedPath}`))
+    expect(full.status).toBe(200)
+    expect(full.headers.get("Content-Type")).toBe("video/mp4")
+    expect(full.headers.get("Cache-Control")).toMatch(/^private, max-age=\d+, immutable$/)
+    expect(full.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
+    expect(full.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(full.headers.get("Content-Disposition")).toBe("inline")
+    expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes)
+    const etag = full.headers.get("ETag")
+    expect(etag).toBeTruthy()
+
+    const partial = await worker.fetch(
+      new Request(`https://alook.ai${signedPath}`, { headers: { Range: "bytes=8-15", "If-Range": etag! } }),
+    )
+    expect(partial.status).toBe(206)
+    expect(partial.headers.get("Content-Range")).toBe("bytes 8-15/64")
+    expect(partial.headers.get("ETag")).toBe(etag)
+    expect(new Uint8Array(await partial.arrayBuffer())).toEqual(bytes.slice(8, 16))
+
+    const notModified = await worker.fetch(
+      new Request(`https://alook.ai${signedPath}`, { headers: { Range: "bytes=8-15", "If-None-Match": etag! } }),
+    )
+    expect(notModified.status).toBe(304)
+
+    const mismatchIfRange = await worker.fetch(
+      new Request(`https://alook.ai${signedPath}`, { headers: { Range: "bytes=8-15", "If-Range": '"stale"' } }),
+    )
+    expect(mismatchIfRange.status).toBe(200)
+    expect((await mismatchIfRange.arrayBuffer()).byteLength).toBe(64)
+
+    const forbidden = await worker.fetch(new Request(`https://alook.ai${signedPath.slice(0, -1)}X`))
+    expect(forbidden.status).toBe(403)
+    expect(forbidden.headers.get("Cache-Control")).toBe("no-store")
+
+    const methodNotAllowed = await worker.fetch(new Request(`https://alook.ai${signedPath}`, { method: "POST" }))
+    expect(methodNotAllowed.status).toBe(405)
   })
 })

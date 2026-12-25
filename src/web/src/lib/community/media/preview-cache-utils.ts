@@ -1,3 +1,4 @@
+import { canonicalMediaAttachmentUrl } from "@alook/shared/media-edge-url"
 import { promisifyRequest } from "idb-keyval"
 import {
   channelFenceKey,
@@ -61,8 +62,9 @@ export async function capturePersistedPreviewOwner(
 
 export function attachmentChannelIdFromUrl(url: string): string | undefined {
   if (url.length > 4096) return undefined
+  const canonical = canonicalMediaAttachmentUrl(url)
   try {
-    const parsed = new URL(url, "https://alook.invalid")
+    const parsed = new URL(canonical, "https://alook.invalid")
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined
     const match = /^\/api\/community\/channels\/([^/]+)\/attachments\/[^/]+$/.exec(parsed.pathname)
     return match ? decodeURIComponent(match[1]!) : undefined

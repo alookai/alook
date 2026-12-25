@@ -17,6 +17,7 @@ import {
   readCommunityForumRows,
   readCommunityThreadsResource,
 } from "./forum-threads-read"
+import type { ApiMediaEdgeContext } from "./member-dto"
 import {
   readCommunityMessageProfiles,
   readCommunityMessageResource,
@@ -84,6 +85,7 @@ export interface ApiConversationEntryInput {
   newAfterSeq?: number
   tag?: string
   includeRefs?: boolean
+  mediaEdge?: ApiMediaEdgeContext
 }
 
 function formatPeerProfile(viewerId: string, peer: CommunityResourceProfile | undefined) {
@@ -109,13 +111,15 @@ async function readPeer(
   return formatPeerProfile(viewerId, peer)
 }
 
-async function readOpener(db: Database, viewerId: string, channelId: string, messageId: string) {
+async function readOpener(
+  db: Database, viewerId: string, channelId: string, messageId: string, mediaEdge?: ApiMediaEdgeContext,
+) {
   const [message] = await withD1Retry(
     () => queries.communityMessage.getMessagesByIdsInScope(db, [messageId], { channelId }),
     { route: "community/messages:entry-opener" },
   )
   return message
-    ? readCommunityMessageResource(db, viewerId, message, COMMUNITY_RESOURCE_CONTRACT_VERSION)
+    ? readCommunityMessageResource(db, viewerId, message, COMMUNITY_RESOURCE_CONTRACT_VERSION, { mediaEdge })
     : undefined
 }
 
@@ -278,6 +282,7 @@ async function readEntryWindow(
         contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
         tag,
         readProfiles,
+        ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
       }),
     ])
     readState = toReadState(snapshot.readState)
@@ -299,6 +304,7 @@ async function readEntryWindow(
       contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
       tag,
       readProfiles,
+      ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
     })
   }
   const boundarySeq = newAfterSeq ?? readState.lastReadSeq
@@ -311,6 +317,7 @@ async function readEntryWindow(
       contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
       tag,
       readProfiles,
+      ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
     })
   }
   if (!result.ok) {
@@ -549,6 +556,7 @@ export async function readCommunityConversationEntry(
       ...(hasPrefetchedAnchor ? { hasPrefetchedAnchor: true, prefetchedAnchor } : {}),
       ...(prefetchedAround ? { prefetchedAround } : {}),
       entryBatch,
+      ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
     })
     if (!result.ok && !hasExplicitAnchor && anchorId) {
       selection = { reason: "read_pointer_missing", anchorMessageId: null }
@@ -562,6 +570,7 @@ export async function readCommunityConversationEntry(
         readProfiles,
         ...(core.tailRows !== undefined ? { prefetchedTailRows: core.tailRows } : {}),
         entryBatch,
+        ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
       })
     }
     if (!result.ok) {
@@ -611,6 +620,7 @@ export async function readCommunityConversationEntry(
         openerRow,
         COMMUNITY_RESOURCE_CONTRACT_VERSION,
         {
+          ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
           prefetchedContext: {
             attachments: core.openerAttachments,
             reactionsByMessage: core.openerReactionsByMessage,
@@ -632,9 +642,10 @@ export async function readCommunityConversationEntry(
             viewerId,
             archivedPost.opener,
             COMMUNITY_RESOURCE_CONTRACT_VERSION,
+            ...(input.mediaEdge ? [{ mediaEdge: input.mediaEdge }] : []),
           )
         : channel.parentChannelId && channel.parentMessageId
-          ? await readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId)
+          ? await readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId, input.mediaEdge)
           : undefined
       if (!resolvedOpener) return undefined
       const resolvedProfiles = await readCommunityMessageProfiles(

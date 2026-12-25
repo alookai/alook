@@ -1,11 +1,14 @@
 import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
 import { isCommunityApplicationPath } from "./community/navigation/application-route"
+import { handleMediaEdgeRequest } from "./media-edge"
 import { buildRootLlmsTxt, LLMS_TXT_SITE_URL } from "./root-llms"
 import { buildRootSitemap, serializeRootSitemap } from "./root-sitemap"
 
 export interface WebWorkerEnv {
   ASSETS?: Fetcher
   BLOG_WORKER?: Fetcher
+  COMMUNITY_MEDIA?: R2Bucket
+  MEDIA_SIGNING_SECRET?: string
   BLOG_DISCOVERY_REQUIRED?: string
   DEV_API_URL?: string
   DEV_WS_DO_URL?: string
@@ -180,7 +183,7 @@ async function serveDiscoverySurface(
 
 export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       const headers = new Headers(request.headers)
       headers.delete("X-Alook-Internal")
       headers.delete("X-Alook-Client-Ip-Key")
@@ -203,6 +206,10 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
             "Cache-Control": PUBLIC_DISCOVERY_CACHE_CONTROL,
           },
         })
+      }
+
+      if (url.pathname.startsWith("/media/v1/")) {
+        return await handleMediaEdgeRequest(sanitized, env, ctx)
       }
 
       if (isBlogWorkerPath(url.pathname) && env.BLOG_WORKER) {
