@@ -224,9 +224,8 @@ export function evaluateServerCapability(
     case "server.manage_categories":
     case "server.create_public_channel":
     case "server.view_private_directory":
-      return isHuman && isAdmin
     case "server.onboard":
-      return isAdmin
+      return isHuman && isAdmin
     case "server.create_private_channel":
       if (!isHuman) return false
       return policy.privateChannelCreatePolicy === "everyone" ? true : isAdmin

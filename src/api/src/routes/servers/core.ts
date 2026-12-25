@@ -2,7 +2,12 @@ import { createLogger, isReservedServerName, isServerDefaultNotificationLevel, i
 import { discoverVisibleTopLevelChannelsForUser } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import {
+  delegatedBotForbiddenResponse,
+  isAgentActor,
+  requireCommunityActor,
+  requireHumanAuth,
+} from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
@@ -39,8 +44,12 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     if (!isAgentActor(actor)) {
       return c.json({ error: "not found" }, 404)
     }
+    const view = c.req.query("view")
+    if (view !== undefined && actor.kind === "bot" && actor.delegatedByUserId) {
+      return delegatedBotForbiddenResponse()
+    }
     const db = getDb(c.env.DB)
-    if (c.req.query("view") === "recent") {
+    if (view === "recent") {
       const parsedLimit = parseCliChannelListLimit(c.req.query("limit"))
       if (!parsedLimit.ok) {
         return c.json({ error: "limit must be an integer between 1 and 100" }, 400)

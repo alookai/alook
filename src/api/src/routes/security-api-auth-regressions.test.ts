@@ -173,6 +173,7 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       ["POST", "/schedule/events", { title: "x" }],
       ["POST", "/messages/external-send", { channel: "wechat", to: "x", content: "hi" }],
       ["POST", "/invites/tok_inv/join"],
+      ["GET", "/servers/channels?view=recent"],
     ]
     for (const [method, path, body] of deniedRoutes) {
       const res = await callApi(method, path, delegated, body)
@@ -188,6 +189,8 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       content: { text: "authentic bot msg" },
     })
     expect(botSend.status).toBe(200)
+    const botRecent = await callApi("GET", "/servers/channels?view=recent", botHeaders(botKey))
+    expect(botRecent.status).toBe(200)
 
     const allowedRoutes: Array<[string, string, number]> = [
       ["GET", "/servers/channels", 200],

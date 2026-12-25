@@ -69,7 +69,9 @@ describe("community-capabilities", () => {
     expect(evaluateServerCapability(admin, "server.manage_theme")).toBe(true)
     expect(evaluateServerCapability(owner, "server.manage_theme")).toBe(true)
     expect(evaluateServerCapability(member, "server.manage_theme")).toBe(false)
-    expect(evaluateServerCapability(adminBot, "server.onboard")).toBe(true)
+    expect(evaluateServerCapability(adminBot, "server.onboard")).toBe(false)
+    expect(evaluateServerCapability(admin, "server.onboard")).toBe(true)
+    expect(evaluateServerCapability(member, "server.onboard")).toBe(false)
 
     expect(evaluateServerCapability(member, "server.revoke_invite", { inviteCreatorId: "u-member" })).toBe(true)
     expect(evaluateServerCapability(member, "server.revoke_invite", { inviteCreatorId: "u-other" })).toBe(false)
