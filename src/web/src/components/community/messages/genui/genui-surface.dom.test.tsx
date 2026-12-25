@@ -4,7 +4,8 @@ import * as genUiParserMod from "@alook/shared/genui-parser"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
 import { keys } from "idb-keyval"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
-import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
+import userEvent from "@testing-library/user-event"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import {
@@ -16,7 +17,11 @@ import * as storage from "@/lib/query-cache-store"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister } from "@/lib/query-persister"
 import * as evaluatorMod from "@/lib/community/genui/evaluator"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
+import { BotApprovalCard } from "../../social/bot-approval-card"
 import { Message } from "../message"
+import { MessageOverlayHostProvider } from "../message-overlay-host"
+import { shouldIgnoreMessageSwipeReplyTarget } from "../message-interaction-helpers"
+import { isInteractiveSwipeExclusion } from "../../shell/inbox/inbox-deck-gesture"
 import { ShareCard } from "../share-card"
 import { InboxMessagePreview } from "../../shell/inbox/inbox-message-preview"
 import { GenUiAttachmentPreview } from "./genui-attachment-preview"
@@ -637,5 +642,230 @@ describe("GenUI catalog, renderer & message integration", () => {
     const afterClear = render(<GenUiSurfaceRenderer surfaceKey="ast-0-clear" source={src0} />)
     expect(parseSpy).toHaveBeenCalledTimes(69)
     afterClear.unmount()
+  })
+
+  it("isolates mobile touch taps, composer dismissTap, and swipe-to-reply inside GenUI, HTML previews, and approval cards", async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_touch_genui",
+      kind: "file",
+      name: "rollout.jsx",
+      url: "https://cdn.example/rollout.jsx",
+      contentType: "text/jsx",
+      size: "2 KB",
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(FULL_CATALOG_JSX, { status: 200 })))
+    const onReply = vi.fn()
+    const msg: RenderMsg = {
+      id: "m-touch-genui",
+      seq: 10,
+      type: "chat",
+      grouped: false,
+      authorId: "bot-1",
+      authorName: "Alli",
+      authorAvatar: "A",
+      createdAt: "2026-12-26T00:00:00.000Z",
+      content: "Intro text outside card\n\n[alook-ui](att_touch_genui)",
+      attachments: [attachment],
+    }
+
+    const view = render(
+      <MessageOverlayHostProvider>
+        <textarea aria-label="Composer" />
+        <Message
+          m={msg}
+          viewerUserId="u-viewer"
+          hoverCapable={false}
+          onReply={onReply}
+          onReact={vi.fn()}
+          onCopy={vi.fn()}
+          onSubmitDecisionCard={vi.fn(async () => ({ replyToId: "m-touch-genui" }))}
+        />
+      </MessageOverlayHostProvider>,
+    )
+
+    await waitFor(() => expect(view.getByText("Rollout Estimator")).toBeInTheDocument())
+    const sliderControl = view.container.querySelector('[data-slot="slider-control"]') as HTMLElement
+    sliderControl.setPointerCapture = vi.fn()
+    sliderControl.releasePointerCapture = vi.fn()
+    sliderControl.hasPointerCapture = vi.fn(() => false)
+    const composer = view.getByLabelText("Composer")
+    const tap = (el: Element) => {
+      fireEvent.pointerDown(el, { pointerType: "touch", pointerId: 1, clientX: 80, clientY: 80, button: 0 })
+      fireEvent.pointerUp(el, { pointerType: "touch", pointerId: 1, clientX: 80, clientY: 80, button: 0 })
+      fireEvent.click(el, { clientX: 80, clientY: 80 })
+    }
+
+    // Even with composer focused, tapping any GenUI control or canvas neither swallows input nor opens the touch menu
+    composer.focus()
+    for (const target of [
+      view.getByText("Rollout Estimator"),
+      view.getByText("Current"),
+      view.getByText("Costs"),
+      view.getByText("Active"),
+      view.container.querySelector('[data-slot="slider-track"]')!,
+      view.container.querySelector('[data-slot="slider-thumb"]')!,
+    ]) {
+      tap(target)
+      expect(screen.queryByRole("menu")).toBeNull()
+    }
+
+    // Interactive GenUI controls work directly on touch while composer is focused (not swallowed by dismissTap)
+    const annualLabel = view.getByText("Annual")
+    const annualSwitch = view.getByRole("switch")
+    expect(annualSwitch).toHaveAttribute("aria-checked", "true")
+    composer.focus()
+    tap(annualLabel)
+    expect(annualSwitch).toHaveAttribute("aria-checked", "false")
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    const edgeCheckbox = view.getByRole("checkbox")
+    expect(edgeCheckbox).toHaveAttribute("aria-checked", "false")
+    composer.focus()
+    tap(view.getByText("Edge"))
+    expect(edgeCheckbox).toHaveAttribute("aria-checked", "true")
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    composer.focus()
+    tap(view.getByRole("tab", { name: "Rates" }))
+    await waitFor(() => expect(view.getByText("$24")).toBeInTheDocument())
+    tap(view.getByText("$24"))
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    const summary = view.getByText("Payload")
+    const details = summary.closest("details")!
+    expect(details.open).toBe(false)
+    composer.focus()
+    tap(summary)
+    expect(details.open).toBe(true)
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    const input = view.getByLabelText("Approval note")
+    composer.focus()
+    tap(input)
+    fireEvent.change(input, { target: { value: "Ship it" } })
+    expect(input).toHaveValue("Ship it")
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    const user = userEvent.setup()
+    const selectTrigger = view.getByLabelText("Region")
+    composer.focus()
+    fireEvent.pointerDown(selectTrigger, { pointerType: "touch", pointerId: 1, clientX: 80, clientY: 80, button: 0 })
+    await user.click(selectTrigger)
+    await user.click(await screen.findByRole("option", { name: "EU West" }))
+    await waitFor(() => expect(view.getByText("eu")).toBeInTheDocument())
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    tap(view.getByRole("button", { name: "Toast" }))
+    expect(toastMocks.warning).toHaveBeenCalledWith("Saved")
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    // Horizontal touch drag on Slider or GenUI surface never initiates swipe-to-reply or inbox deck swipe
+    const sliderThumb = view.container.querySelector('[data-slot="slider-thumb"]')!
+    const msgRow = view.container.querySelector("[data-page-swipe-reply-row]") as HTMLElement
+    expect(shouldIgnoreMessageSwipeReplyTarget(sliderThumb, msgRow)).toBe(true)
+    expect(isInteractiveSwipeExclusion(sliderThumb)).toBe(true)
+    fireEvent.pointerDown(sliderThumb, { pointerType: "touch", pointerId: 2, clientX: 220, clientY: 120 })
+    fireEvent.pointerMove(sliderThumb, { pointerType: "touch", pointerId: 2, clientX: 110, clientY: 120 })
+    fireEvent.pointerUp(sliderThumb, { pointerType: "touch", pointerId: 2, clientX: 110, clientY: 120 })
+    expect(onReply).not.toHaveBeenCalled()
+
+    // Tapping plain message text OUTSIDE GenUI still blurs composer first, then opens the mobile touch menu
+    composer.focus()
+    const outsideText = view.getByText("Intro text outside card")
+    tap(outsideText)
+    expect(document.activeElement).not.toBe(composer)
+    expect(screen.queryByRole("menu")).toBeNull()
+    tap(outsideText)
+    expect(await screen.findByRole("menu")).toBeVisible()
+    view.unmount()
+
+    // Approval card & HTML preview surfaces also isolate mobile touch menu & swipe-to-reply
+    const approvalMsg: RenderMsg = {
+      id: "m-approval-touch",
+      seq: 11,
+      type: "chat",
+      grouped: false,
+      authorId: "bot-1",
+      authorName: "Alli",
+      authorAvatar: "A",
+      createdAt: "2026-12-26T00:00:00.000Z",
+      content: "",
+      approval: {
+        friendshipId: "fr-1",
+        status: "approved",
+        waitingOn: "you",
+        otherProfile: { id: "u-2", name: "Bob", discriminator: "2222", image: null, avatarVersion: 1 },
+        botProfile: { id: "bot-1", name: "Alli", discriminator: "6011", image: null, avatarVersion: 1 },
+      },
+    }
+    const approvalView = render(
+      <MessageOverlayHostProvider>
+        <Message m={approvalMsg} viewerUserId="u-viewer" hoverCapable={false} onReply={vi.fn()} onReact={vi.fn()} onCopy={vi.fn()} />
+      </MessageOverlayHostProvider>,
+    )
+    const approvalCard = approvalView.getByTestId("bot-approval-card")
+    expect(approvalCard).toHaveAttribute("data-message-interactive-surface", "")
+    tap(approvalCard)
+    expect(screen.queryByRole("menu")).toBeNull()
+    approvalView.unmount()
+
+    // Standalone BotApprovalCard actionable state carries data-message-interactive-surface
+    const pendingCard = render(
+      <BotApprovalCard approval={{ ...approvalMsg.approval!, status: "pending", waitingOn: "you" }} />,
+    )
+    expect(pendingCard.getByTestId("bot-approval-card")).toHaveAttribute("data-message-interactive-surface", "")
+    pendingCard.unmount()
+  })
+
+  it("preserves desktop hover action bar, desktop context menu, and multi-select toggle on GenUI messages", async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_desktop_genui",
+      kind: "file",
+      name: "card.jsx",
+      url: "https://cdn.example/card.jsx",
+      contentType: "text/jsx",
+      size: "64 B",
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`<Card title="Desktop Card"><Text>Body</Text></Card>`, { status: 200 })))
+    const msg: RenderMsg = {
+      id: "m-desktop-genui",
+      seq: 12,
+      type: "chat",
+      grouped: false,
+      authorId: "bot-1",
+      authorName: "Alli",
+      authorAvatar: "A",
+      createdAt: "2026-12-26T00:00:00.000Z",
+      content: "[alook-ui](att_desktop_genui)",
+      attachments: [attachment],
+    }
+
+    const desktopView = render(
+      <MessageOverlayHostProvider>
+        <Message m={msg} viewerUserId="u-viewer" hoverCapable onReply={vi.fn()} onReact={vi.fn()} onCopy={vi.fn()} />
+      </MessageOverlayHostProvider>,
+    )
+    const cardTitle = await desktopView.findByText("Desktop Card")
+    fireEvent.pointerEnter(cardTitle, { pointerType: "mouse" })
+    expect(desktopView.getByRole("button", { name: "Reply" })).toBeInTheDocument()
+    fireEvent.contextMenu(cardTitle, { clientX: 60, clientY: 60 })
+    expect(await screen.findByRole("menuitem", { name: "Reply" })).toBeVisible()
+    desktopView.unmount()
+
+    const onToggleSelect = vi.fn()
+    const selectView = render(
+      <Message
+        m={msg}
+        viewerUserId="u-viewer"
+        hoverCapable={false}
+        selectMode
+        onToggleSelect={onToggleSelect}
+        onReply={vi.fn()}
+        onCopy={vi.fn()}
+      />,
+    )
+    fireEvent.click(await selectView.findByText("Desktop Card"))
+    expect(onToggleSelect).toHaveBeenCalledOnce()
+    selectView.unmount()
   })
 })

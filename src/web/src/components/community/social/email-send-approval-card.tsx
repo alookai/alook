@@ -79,6 +79,7 @@ export function EmailSendApprovalCard({
       aria-label="Send email approval"
       data-testid={tid.emailSendApprovalCard}
       data-approval-status={status}
+      data-message-interactive-surface=""
     >
       <article className="relative flex w-full min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3.5" aria-label={subjectTitle}>
         <div className="flex items-start gap-3">

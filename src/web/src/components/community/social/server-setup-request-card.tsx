@@ -86,6 +86,7 @@ export function ServerSetupRequestCard({
       aria-label="Server setup request"
       data-testid={tid.serverSetupRequestCard}
       data-request-status={request.status}
+      data-message-interactive-surface=""
     >
       <article
         className="relative flex w-full min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3.5"

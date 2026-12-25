@@ -1,7 +1,24 @@
 import { hasHorizontalScrollableAncestor } from "@/components/ui/swipe-gesture-policy"
 import type { RenderMsg } from "@/lib/community/models/message"
 
-export const MESSAGE_CONTROL_SELECTOR = "button, a, input, textarea, select, [role=button], [data-message-controls]"
+const MESSAGE_CONTROL_SELECTOR = "button, a, input, textarea, select, [role=button], [data-message-controls]"
+const MESSAGE_INTERACTIVE_SURFACE_SELECTOR = [
+  "[data-genui-preview]",
+  "[data-genui-surface]",
+  "[data-genui-error]",
+  "[data-html-preview]",
+  "[data-message-interactive-surface]",
+].join(", ")
+export const MESSAGE_TOUCH_CONTROL_SELECTOR = [
+  MESSAGE_CONTROL_SELECTOR,
+  MESSAGE_INTERACTIVE_SURFACE_SELECTOR,
+  "label",
+  "summary",
+  "[role=tab]",
+  "[role=switch]",
+  "[role=checkbox]",
+  "[role=slider]",
+].join(", ")
 const MESSAGE_REACTION_STRIP_SELECTOR = "[data-message-reaction-strip]"
 
 export type MessageMenuPointAnchor = {
@@ -41,6 +58,11 @@ export function shouldActivateMessageOverlays(target: EventTarget | null): boole
   return !element?.closest?.(MESSAGE_CONTROL_SELECTOR)
 }
 
+export function shouldAllowTouchMessageSurfaceAction(target: EventTarget | null): boolean {
+  const element = target as { closest?: (selector: string) => unknown } | null
+  return !element?.closest?.(MESSAGE_TOUCH_CONTROL_SELECTOR)
+}
+
 export function shouldIgnoreMessageSwipeReplyTarget(
   target: EventTarget | null,
   row: HTMLElement,
@@ -54,6 +76,7 @@ export function shouldIgnoreMessageSwipeReplyTarget(
   if (!start || !row.contains(start)) return false
   for (let element: Element | null = start; element && element !== row; element = element.parentElement) {
     if (element.hasAttribute("data-swipe-ignore")) return true
+    if (element.matches(MESSAGE_INTERACTIVE_SURFACE_SELECTOR)) return true
     const baseUiIgnore = element.getAttribute("data-base-ui-swipe-ignore")
     if (baseUiIgnore === "" || baseUiIgnore === "x") return true
   }

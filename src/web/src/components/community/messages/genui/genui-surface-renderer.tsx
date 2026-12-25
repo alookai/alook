@@ -86,7 +86,7 @@ function writePersistedReply(replyKey: string, text: string): void {
 
 export function GenUiErrorCard({ title, detail, hint }: { title: string; detail: string; hint?: string }) {
   return (
-    <div role="alert" data-genui-error="" className="flex min-w-0 items-start gap-2.5 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-3 text-sm text-foreground">
+    <div role="alert" data-genui-error="" data-base-ui-swipe-ignore="x" className="flex min-w-0 items-start gap-2.5 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-3 text-sm text-foreground">
       <OctagonAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="font-semibold text-foreground">{title}</div>
@@ -187,7 +187,7 @@ export function GenUiSurfaceRenderer({
   if (!evaluation || !evaluation.ok) return <GenUiErrorCard title="Interactive card stopped" detail={evaluation?.message ?? "Runtime error"} />
 
   return (
-    <div data-genui-surface="" className="flex min-w-0 max-w-full flex-col gap-2">
+    <div data-genui-surface="" data-base-ui-swipe-ignore="x" className="flex min-w-0 max-w-full flex-col gap-2">
       {renderGenUiNode(evaluation.tree, svgPrefix)}
       {replyState.status !== "idle" && (
         <div role="status" data-genui-reply-status={replyState.status} className="flex min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">

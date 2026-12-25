@@ -34,8 +34,13 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
   }
 
   return (
-    <section className={`flex w-full min-w-0 flex-col ${count > 1 ? "max-w-2xl" : "max-w-80"}`}
-      aria-label="Bot creation request" data-testid={tid.botCreationRequestCard} data-request-status={request.status}>
+    <section
+      className={`flex w-full min-w-0 flex-col ${count > 1 ? "max-w-2xl" : "max-w-80"}`}
+      aria-label="Bot creation request"
+      data-testid={tid.botCreationRequestCard}
+      data-request-status={request.status}
+      data-message-interactive-surface=""
+    >
       <ScrollArea.Root className={count > 1 ? "-ml-2 min-w-0 pb-4" : "-ml-2 min-w-0"} data-swipe-ignore="">
         <ScrollArea.Viewport role="group" aria-label="Proposed bots" tabIndex={0}
           className="min-w-0 snap-x snap-mandatory scroll-px-2 overscroll-x-contain rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">

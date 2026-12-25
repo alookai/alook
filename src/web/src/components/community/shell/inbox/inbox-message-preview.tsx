@@ -11,7 +11,8 @@ import type { InboxTodo } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
-const interactivePreviewContent = "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[data-genui-surface],[data-genui-preview],[role=button],[role=link],[role=tab],[role=switch],[role=checkbox],[role=slider],[tabindex]:not([tabindex='-1'])"
+const interactivePreviewContent =
+  "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[data-message-interactive-surface],[data-genui-surface],[data-genui-preview],[data-genui-error],[data-html-preview],[role=button],[role=link],[role=tab],[role=switch],[role=checkbox],[role=slider],[tabindex]:not([tabindex='-1'])"
 
 function isInboxPreviewContentClick(event: MouseEvent<HTMLElement>) {
   const { currentTarget, target } = event

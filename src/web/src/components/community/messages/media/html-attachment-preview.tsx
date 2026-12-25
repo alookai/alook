@@ -356,6 +356,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       role="group"
       aria-label={attachment.name}
       data-html-preview
+      data-base-ui-swipe-ignore="x"
       data-expanded={expanded ? "true" : undefined}
       data-testid={tid.htmlPreview(id)}
       data-html-preview-status={status}

@@ -22,7 +22,7 @@ import {
   type MobileReplyGesture,
 } from "./mobile-message-gesture"
 import {
-  MESSAGE_CONTROL_SELECTOR,
+  MESSAGE_TOUCH_CONTROL_SELECTOR,
   createMessageMenuPointAnchor,
   isMessageReactionStripTarget,
   messageEventBelongsToRow,
@@ -31,6 +31,7 @@ import {
   selectionBelongsToRow,
   shouldActivateMessageOverlays,
   shouldAdoptDesktopMenuInput,
+  shouldAllowTouchMessageSurfaceAction,
   shouldIgnoreMessageSwipeReplyTarget,
   shouldSuppressTouchMenuOpen,
   type MessageMenuPointAnchor,
@@ -238,17 +239,17 @@ export function useMessageInteractions({
         const target = resolveExternalLinkTarget(event.target)
         const pointerType = messageLinkPointerType(event.nativeEvent)
         const active = document.activeElement
-        dismissTap.current = (pointerType === "touch" || pointerType === "pen") && (shouldActivateMessageOverlays(event.target) || !!target)
+        const allowTouchSurface = shouldAllowTouchMessageSurfaceAction(event.target)
+        dismissTap.current = (pointerType === "touch" || pointerType === "pen") && (allowTouchSurface || !!target)
           ? {
               editor: active instanceof HTMLElement && active.matches('[contenteditable="true"], textarea, input:not([type]), input[type="text"], input[type="search"]') ? active : null,
               menu: !!document.querySelector('[data-message-touch-menu][data-open]'),
             }
           : null
-        if (shouldActivateMessageOverlays(event.target)) {
-          if (pointerType === "mouse") setMenuInputModality("desktop")
-          else if (pointerType === "touch" || pointerType === "pen") {
-            setMenuInputModality("touch")
-          }
+        if (pointerType === "mouse") {
+          if (shouldActivateMessageOverlays(event.target)) setMenuInputModality("desktop")
+        } else if ((pointerType === "touch" || pointerType === "pen") && allowTouchSurface) {
+          setMenuInputModality("touch")
         }
         linkPointerRef.current = target && event.button === 0
           ? { href: target.href, pointerType }
@@ -275,7 +276,7 @@ export function useMessageInteractions({
           return
         }
         if (!swipeReplyEnabled) return
-        if (!shouldActivateMessageOverlays(event.target)
+        if (!shouldAllowTouchMessageSurfaceAction(event.target)
           || selectionBelongsToRow(window.getSelection(), event.currentTarget)) return
         if (shouldIgnoreMessageSwipeReplyTarget(event.target, event.currentTarget)) {
           ignoredSwipeStartRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
@@ -420,10 +421,10 @@ export function useMessageInteractions({
           if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
           const selection = window.getSelection()
           const selectionInsideRow = selectionBelongsToRow(selection, event.currentTarget)
-          const nearestControl = (event.target as Element).closest(MESSAGE_CONTROL_SELECTOR)
+          const nearestControl = (event.target as Element).closest(MESSAGE_TOUCH_CONTROL_SELECTOR)
           const composedControl = event.nativeEvent?.composedPath?.().find(
             (target) => target !== event.currentTarget
-              && !!(target as Element).matches?.(MESSAGE_CONTROL_SELECTOR),
+              && !!(target as Element).matches?.(MESSAGE_TOUCH_CONTROL_SELECTOR),
           )
           const nestedControl = !!composedControl
             || (!!nearestControl && nearestControl !== event.currentTarget)

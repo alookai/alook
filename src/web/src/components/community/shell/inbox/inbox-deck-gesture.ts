@@ -39,9 +39,20 @@ export function hasActiveSelection(target: EventTarget | null): boolean {
   return Boolean(selection && !selection.isCollapsed && selection.rangeCount > 0)
 }
 
+const INTERACTIVE_SWIPE_EXCLUSION_SELECTOR = [
+  "input",
+  "textarea",
+  "select",
+  "[contenteditable='true']",
+  "[data-swipe-ignore]",
+  "[role='slider']",
+  "[data-slot='slider']",
+  "[data-slot='slider-control']",
+].join(", ")
+
 export function isInteractiveSwipeExclusion(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
-  return Boolean(target.closest("input, textarea, select, [contenteditable='true'], [data-swipe-ignore]"))
+  return Boolean(target.closest(INTERACTIVE_SWIPE_EXCLUSION_SELECTOR))
 }
 
 function rubberBandOffset(dx: number): number {
