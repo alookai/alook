@@ -255,7 +255,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
             </div>
           )}
           <span>
-            {info.memberCount} {info.memberCount === 1 ? "member" : "members"}
+            {`${info.memberCount} ${info.memberCount === 1 ? "member" : "members"}`}
           </span>
         </div>
       )}

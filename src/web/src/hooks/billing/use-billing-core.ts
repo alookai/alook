@@ -58,7 +58,9 @@ export function useBillingCore(
       if (!isAbortError(error)) throw error
     }
   }, [admitted, canTryCapture, capture])
+  const keySignature = JSON.stringify(key)
   const ui = useCreateStore({
+    scopeKey: keySignature,
     active: viewActive, generation: 0, lock: null as symbol | null, redirecting: false,
     awaitingExternalReturn: false,
     actionError: null as string | null, polling: false, observedPlan: null as string | null,
@@ -66,13 +68,31 @@ export function useBillingCore(
   })
   const state = useSelector(ui, (current) => current)
   useLayoutEffect(() => {
-    ui.setState((current) => ({
-      ...current,
-      active: viewActive,
-      ...(!current.active && viewActive ? { lock: null, redirecting: false } : {}),
-    }))
+    ui.setState((current) => {
+      if (current.scopeKey !== keySignature) {
+        return {
+          scopeKey: keySignature,
+          active: viewActive,
+          generation: current.generation + 1,
+          lock: null,
+          redirecting: false,
+          awaitingExternalReturn: false,
+          actionError: null,
+          polling: false,
+          observedPlan: null,
+          handledReturn: null,
+          returnStartedAt: 0,
+          returnComplete: false,
+        }
+      }
+      return {
+        ...current,
+        active: viewActive,
+        ...(!current.active && viewActive ? { lock: null, redirecting: false } : {}),
+      }
+    })
     return () => ui.setState((current) => ({ ...current, active: false, generation: current.generation + 1 }))
-  }, [ui, viewActive])
+  }, [keySignature, ui, viewActive])
   const captureView = useCallback(() => {
     const original = capture()
     const generation = ui.get().generation

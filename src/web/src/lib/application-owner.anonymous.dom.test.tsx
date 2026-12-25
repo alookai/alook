@@ -1,7 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@alook/shared"
 import "fake-indexeddb/auto"
 import { createContext, useContext, useLayoutEffect } from "react"
-import { QueryClient, dehydrate } from "@tanstack/react-query"
+import { QueryClient, dehydrate, useIsRestoring } from "@tanstack/react-query"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { InviteAcceptClient } from "@/app/(public-community)/c/invite-shell/invite-accept-client"
@@ -27,14 +27,16 @@ const guest: Identity = { data: null, isPending: false, error: null }
 const pending: Identity = { data: null, isPending: true, error: null }
 const known = (id: string): Identity => ({ data: { user: { id } }, isPending: false, error: null })
 let owner: ApplicationOwner
+let restoring = true
 let reload: ReturnType<typeof vi.fn>
 let mounted: ReturnType<typeof render> | undefined
 const owners = new Set<ApplicationOwner>()
 
 function Probe() {
   const current = useApplicationOwner()
-  useLayoutEffect(() => { owner = current; owners.add(current) })
-  return <output>{current.userId}</output>
+  const currentRestoring = useIsRestoring()
+  useLayoutEffect(() => { owner = current; restoring = currentRestoring; owners.add(current) })
+  return <output data-testid="owner-probe">{current.userId}</output>
 }
 function Root({ identity, invite = false }: { identity: Identity; invite?: boolean }) {
   return <identityInput.Provider value={identity}>
@@ -186,4 +188,56 @@ it("explicit device clearing still retires a mounted anonymous owner", async () 
   await waitFor(() => expect(owner.lifecycle.get().active).toBe(false))
   expect(await anonymous.isCurrent()).toBe(false)
   expect(reload).toHaveBeenCalledOnce()
+})
+
+it("preserves child DOM identity while swapping isolated owners, restoring B IDB data, and disposing A via per-owner WeakMap timer", async () => {
+  const bPricing = { free: { plan: { id: "free", displayName: "Free" }, botLimit: 7, machineLimit: 2 }, offers: [] }
+  const bWriter = createIdbPersister("B", "application")
+  const seedB = new QueryClient()
+  seedB.setQueryData(["public-pricing"], bPricing)
+  await act(async () => {
+    await bWriter.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(seedB) })
+  })
+  seedB.clear()
+
+  mounted = render(<Root identity={pending} />)
+  await waitFor(() => expect(owner.userId).toBe("__pending__"))
+  await waitFor(() => expect(restoring).toBe(false))
+  const outputNode = mounted.getByTestId("owner-probe")
+  const pendingOwner = owner
+
+  viewer = null
+  await act(async () => mounted!.rerender(<Root identity={guest} />))
+  await waitFor(() => expect(owner.userId).toBe("__guest__"))
+  await waitFor(() => expect(restoring).toBe(false))
+  expect(mounted.getByTestId("owner-probe")).toBe(outputNode)
+  expect(outputNode.isConnected).toBe(true)
+  expect(pendingOwner.lifecycle.get().active).toBe(false)
+
+  viewer = "A"
+  await act(async () => mounted!.rerender(<Root identity={known("A")} />))
+  await waitFor(() => expect(owner.userId).toBe("A"))
+  await waitFor(() => expect(restoring).toBe(false))
+  const ownerA = owner
+  const writerA = storage.writers.at(-1)!
+  const stopSpyA = vi.spyOn(writerA, "stopPersisting")
+  ownerA.queryClient.setQueryData(["application", "A", "secret"], { onlyA: true })
+  expect(mounted.getByTestId("owner-probe")).toBe(outputNode)
+
+  viewer = "B"
+  await act(async () => mounted!.rerender(<Root identity={known("B")} />))
+  await waitFor(() => expect(owner.userId).toBe("B"))
+  await waitFor(() => expect(restoring).toBe(false))
+  expect(mounted.getByTestId("owner-probe")).toBe(outputNode)
+  expect(outputNode.isConnected).toBe(true)
+  expect(owner).not.toBe(ownerA)
+  expect(owner.queryClient).not.toBe(ownerA.queryClient)
+  expect(owner.queryClient.getQueryData(["public-pricing"])).toMatchObject(bPricing)
+  expect(owner.queryClient.getQueryData(["application", "A", "secret"])).toBeUndefined()
+
+  // A's per-owner WeakMap dispose timer must not be cancelled by B's mount.
+  await waitFor(() => expect(stopSpyA).toHaveBeenCalledOnce())
+  expect(ownerA.queryClient.getQueryData(["application", "A", "secret"])).toBeUndefined()
+  expect(ownerA.lifecycle.get().active).toBe(false)
+  expect(owner.lifecycle.get().active).toBe(true)
 })
