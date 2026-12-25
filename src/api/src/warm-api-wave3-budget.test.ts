@@ -2036,7 +2036,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     }
   })
 
-  it("2026-12-25 audit: schedule POST/PATCH defer alarm sync, properties batches post-mark wave, entry=1 prefetches anchors & null read_pointer, and replied Decision Card keeps viewerDismissed=false", async () => {
+  it("2026-12-25 audit: schedule POST/PATCH defer alarm sync, entry=1 prefetches anchors & null read_pointer (0-scan valid rp), and replied Decision Card tracks answered_at", async () => {
     // 1) Schedule POST & PATCH defer syncOwnerScheduleAlarm via waitUntil (non-blocking even if DO stalls!)
     slowDoGate = createDeferred()
     try {
@@ -2076,76 +2076,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       await Promise.allSettled(waitUntilPromises.splice(0))
     }
 
-    // 2) PUT /messages/resolve/properties batches post-mark reads/writes into 1 wave
-    budgeted.reset()
-    const markRes = await botJson(
-      "/api/community/messages/resolve/properties",
-      {
-        channel: "/studio#0042/general",
-        seq: 1,
-        property: { type: "mark", value: true, note: "batched-wave-check" },
-      },
-      undefined,
-      "PUT",
-    )
-    const markWaves = budgeted.counters.d1Waves
-    const markRpcs = budgeted.counters.d1Rpcs
-    expect(markRes.status).toBe(200)
-    expect(markWaves).toBeLessThanOrEqual(6)
-    expect(markRpcs).toBeLessThanOrEqual(6)
-    const unmarkRes = await botJson(
-      "/api/community/messages/resolve/properties",
-      {
-        channel: "/studio#0042/general",
-        seq: 1,
-        property: { type: "mark", value: true },
-      },
-      undefined,
-      "DELETE",
-    )
-    expect(unmarkRes.status).toBe(200)
-
-    // 2b) P1-4: speculative follow race (activeMarks=[] when wasFollowing=false & followAlreadyPersisted=true) clears follow without unfollowed broadcast
-    const batchSpy = vi.spyOn(queries.communityBotTask, "batchPostMarkFollowAndTask").mockImplementationOnce(async (dbArg, input) => {
-      // Simulate speculative follow upsert succeeded, then a concurrent delete emptied activeMarks while wasFollowing was false
-      await queries.communityBotFollow.buildSetBotChannelFollowStatement(dbArg, {
-        botId: input.botId, channelId: input.channelId, serverId: input.serverId, now: nowIso,
-      })
-      return { peers: new Map(), activeMarks: [], wasFollowing: false, followNow: nowIso }
-    })
-    const prevWsFetch = env.WS_DO_WORKER.fetch
-    const broadcastBodies: string[] = []
-    ;(env.WS_DO_WORKER as { fetch: typeof prevWsFetch }).fetch = async (input, init) => {
-      if (init?.body && typeof init.body === "string") broadcastBodies.push(init.body)
-      return prevWsFetch(input, init)
-    }
-    try {
-      const raceRes = await botJson(
-        "/api/community/messages/resolve/properties",
-        { channel: "/studio#0042/general", seq: 1, property: { type: "mark", value: true, note: "race-check" } },
-        undefined,
-        "PUT",
-      )
-      expect(raceRes.status).toBe(200)
-      const raceBody = (await raceRes.json()) as { follow?: { state: string } }
-      expect(raceBody.follow?.state).toBe("unfollowed")
-      const leftoverFollow = sqlite
-        .prepare(`SELECT 1 FROM community_bot_channel_follow WHERE bot_id = 'b-main' AND channel_id = 'ch-gen'`)
-        .get()
-      expect(leftoverFollow).toBeUndefined()
-      expect(broadcastBodies.some((b) => b.includes("unfollowed"))).toBe(false)
-    } finally {
-      ;(env.WS_DO_WORKER as { fetch: typeof prevWsFetch }).fetch = prevWsFetch
-      batchSpy.mockRestore()
-      await botJson(
-        "/api/community/messages/resolve/properties",
-        { channel: "/studio#0042/general", seq: 1, property: { type: "mark", value: true } },
-        undefined,
-        "DELETE",
-      )
-    }
-
-    // 3) GET /channels/:id/messages?entry=1 prefetches anchorSeq AND null read_pointer in Wave 3 (4 waves total)
+    // 2) GET /channels/:id/messages?entry=1 prefetches anchorSeq AND null read_pointer in Wave 3 (4 waves total)
     //    AND P0-1: valid read_pointer short-circuits tail-fallback BEFORE SeekLE (IsNull guard -> 0 rows read)
     sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'u-alice' AND channel_id = 'ch-gen'`).run()
     budgeted.reset()

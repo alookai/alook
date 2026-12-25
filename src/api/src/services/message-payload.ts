@@ -173,7 +173,7 @@ async function loadReactionsByMessage(
 
 function mapMessageResource(
   row: ApiMessagePayloadRow,
-  ctx: Omit<ApiHydratedMessageContext, "viewerId"> & { viewerId?: string },
+  ctx: Omit<ApiHydratedMessageContext, "viewerId">,
   channelId: string | undefined,
   clientNonce: string | null,
 ) {

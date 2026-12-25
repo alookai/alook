@@ -123,10 +123,9 @@ async function persistAndBroadcastBotTaskUpdate(
     note: string | null
     blockedBy?: readonly string[] | null
     at: string
-    skipPersist?: boolean
   },
 ): Promise<void> {
-  if (!input.skipPersist && input.kind && typeof queries.communityBotTask?.appendBotTaskEvent === "function") {
+  if (input.kind && typeof queries.communityBotTask?.appendBotTaskEvent === "function") {
     await withD1Retry(
       () => queries.communityBotTask.appendBotTaskEvent(db, {
         ownerUserId: input.ownerUserId, botId: input.botId, channelId: input.channelId,
@@ -301,39 +300,29 @@ async function syncMarkChannelFollow(
     scope: Awaited<ReturnType<typeof resolveMarkFollowScope>>
     resetBackoff: boolean
     loadBotProfile: BotProfileLoader
-    prefetched?: {
-      activeMarks: queries.communityMessageMark.FollowingMarkRow[]
-      wasFollowing: boolean
-      followAlreadyPersisted?: boolean
-      now?: string
-    }
   },
 ): Promise<ChannelFollowSyncDelta> {
   const { db } = fanoutDeps
-  const [activeMarks, wasFollowing] = args.prefetched
-    ? [args.prefetched.activeMarks, args.prefetched.wasFollowing]
-    : await Promise.all([
-        queries.communityMessageMark.listFollowingMarksForUserInChannel(db, {
-          userId: args.botId,
-          channelId: args.scope.channelId,
-          forumOpenerMessageId: args.scope.forumOpenerMessageId,
-        }),
-        queries.communityBotFollow.hasBotChannelFollow(db, {
-          botId: args.botId,
-          channelId: args.scope.channelId,
-        }),
-      ])
+  const [activeMarks, wasFollowing] = await Promise.all([
+    queries.communityMessageMark.listFollowingMarksForUserInChannel(db, {
+      userId: args.botId,
+      channelId: args.scope.channelId,
+      forumOpenerMessageId: args.scope.forumOpenerMessageId,
+    }),
+    queries.communityBotFollow.hasBotChannelFollow(db, {
+      botId: args.botId,
+      channelId: args.scope.channelId,
+    }),
+  ])
 
-  const now = args.prefetched?.now ?? new Date().toISOString()
+  const now = new Date().toISOString()
   if (activeMarks.length > 0) {
-    if (!args.prefetched?.followAlreadyPersisted) {
-      await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
-        botId: args.botId,
-        channelId: args.scope.channelId,
-        serverId: args.scope.serverId,
-        now,
-      })
-    }
+    await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+      botId: args.botId,
+      channelId: args.scope.channelId,
+      serverId: args.scope.serverId,
+      now,
+    })
     if (!wasFollowing) {
       const work = (async () => {
         const profile = await args.loadBotProfile()
@@ -389,36 +378,34 @@ async function syncMarkChannelFollow(
     }
   }
 
-  if (wasFollowing || args.prefetched?.followAlreadyPersisted) {
+  if (wasFollowing) {
     await queries.communityBotFollow.buildClearBotChannelFollowStatement(db, {
       botId: args.botId,
       channelId: args.scope.channelId,
     })
-    if (wasFollowing) {
-      const parentStillFollowing = args.scope.inheritedParentMessageId
-        ? Boolean(
-            (
-              await queries.communityMessageMark.getMessageMark(
-                db,
-                args.botId,
-                args.scope.inheritedParentMessageId,
-              )
-            )?.following,
-          )
-        : false
-      if (!parentStillFollowing) {
-        void broadcastToUserSafe(
-          fanoutDeps,
-          args.ownerUserId,
-          buildBotFollowUpdateEvent({
-            channelId: args.scope.channelId,
-            serverId: args.scope.serverId,
-            botId: args.botId,
-            state: "unfollowed",
-            updatedAt: now,
-          }),
+    const parentStillFollowing = args.scope.inheritedParentMessageId
+      ? Boolean(
+          (
+            await queries.communityMessageMark.getMessageMark(
+              db,
+              args.botId,
+              args.scope.inheritedParentMessageId,
+            )
+          )?.following,
         )
-      }
+      : false
+    if (!parentStillFollowing) {
+      void broadcastToUserSafe(
+        fanoutDeps,
+        args.ownerUserId,
+        buildBotFollowUpdateEvent({
+          channelId: args.scope.channelId,
+          serverId: args.scope.serverId,
+          botId: args.botId,
+          state: "unfollowed",
+          updatedAt: now,
+        }),
+      )
     }
   }
   return {
@@ -716,54 +703,40 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         .getFollowingBotPublicProfile(db, agentActor.userId)
         .catch(() => null))
 
-    const canBatchPostMark =
-      typeof (db as { batch?: unknown }).batch === "function"
-      && typeof queries.communityBotTask?.batchPostMarkFollowAndTask === "function"
-
     if (action === "remove") {
       const finalNote =
         changedRow && typeof changedRow === "object" && "note" in changedRow && typeof changedRow.note === "string"
           ? normalizeMarkNote(changedRow.note)
           : null
-      const at = new Date().toISOString()
-      const taskInput = changed && agentActor.ownerUserId
-        ? {
-            ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
-            messageId: target.messageId, kind: "done" as const, note: finalNote, createdAt: at,
-          }
-        : null
-      const batch = canBatchPostMark
-        ? await withD1Retry(
-            () =>
-              queries.communityBotTask.batchPostMarkFollowAndTask(db, {
-                botId: agentActor.userId, messageId: target.messageId, channelId: scope.channelId,
-                serverId: scope.serverId, forumOpenerMessageId: scope.forumOpenerMessageId,
-                includeOtherMarks: false, persistFollow: false, taskEvent: taskInput,
-              }),
-            { route: "messages:post-mark-batch" },
-          )
-        : null
       const [follow] = await Promise.all([
         syncMarkChannelFollow(fanoutDeps, c, {
-          botId: agentActor.userId, ownerUserId: agentActor.ownerUserId, scope,
-          resetBackoff: false, loadBotProfile,
-          ...(batch ? { prefetched: { activeMarks: batch.activeMarks, wasFollowing: batch.wasFollowing, now: batch.followNow } } : {}),
+          botId: agentActor.userId,
+          ownerUserId: agentActor.ownerUserId,
+          scope,
+          resetBackoff: false,
+          loadBotProfile,
         }),
-        taskInput
+        changed && agentActor.ownerUserId
           ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
-              ownerUserId: taskInput.ownerUserId, botId: taskInput.botId, channelId: taskInput.channelId,
-              messageId: taskInput.messageId, kind: "done", state: "done", note: finalNote, at,
-              skipPersist: Boolean(batch),
+              ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
+              messageId: target.messageId, kind: "done", state: "done", note: finalNote, at: new Date().toISOString(),
             })
           : Promise.resolve(),
       ])
       syncProjectedSideThreadFollow(fanoutDeps, c, {
-        botId: agentActor.userId, ownerUserId: agentActor.ownerUserId,
-        parentChannelId: target.channelId, parentChannelType: target.channelType, messageId: target.messageId,
+        botId: agentActor.userId,
+        ownerUserId: agentActor.ownerUserId,
+        parentChannelId: target.channelId,
+        parentChannelType: target.channelType,
+        messageId: target.messageId,
         wasFollowingMessage: Boolean(
-          changedRow && typeof changedRow === "object" && "following" in changedRow && Number(changedRow.following) !== 0,
+          changedRow
+          && typeof changedRow === "object"
+          && "following" in changedRow
+          && Number(changedRow.following) !== 0,
         ),
-        isFollowingMessage: false, loadBotProfile,
+        isFollowingMessage: false,
+        loadBotProfile,
       })
       return c.json({ type: "mark", value: true, changed, follow })
     }
@@ -771,42 +744,24 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const returnedMark = extractReturnedMark(changedRow)
     const knownMark = returnedMark ?? (changed ? null : prevMark)
     const taskMutation = deriveBotTaskMutation(
-      prevMark, effectiveBlocked, effectiveHold, hasNote, normalizedNoteArg, resolvedBlockedByIds, resolvedHoldByIds,
+      prevMark,
+      effectiveBlocked,
+      effectiveHold,
+      hasNote,
+      normalizedNoteArg,
+      resolvedBlockedByIds,
+      resolvedHoldByIds,
     )
-    const taskAt = knownMark?.updatedAt ?? new Date().toISOString()
-    const shouldBroadcastTask = Boolean(changed && taskMutation.broadcast && agentActor.ownerUserId)
-    const taskPersistInput = shouldBroadcastTask && taskMutation.kind
-      ? {
-          ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
-          messageId: target.messageId, kind: taskMutation.kind, note: taskMutation.note,
-          ...(taskMutation.blockedBy !== undefined ? { blockedBy: taskMutation.blockedBy } : {}),
-          createdAt: taskAt,
-        }
-      : null
-    const batch = knownMark && canBatchPostMark
-      ? await withD1Retry(
-          () =>
-            queries.communityBotTask.batchPostMarkFollowAndTask(db, {
-              botId: agentActor.userId, messageId: target.messageId, channelId: scope.channelId,
-              serverId: scope.serverId, forumOpenerMessageId: scope.forumOpenerMessageId,
-              includeOtherMarks: true, persistFollow: knownMark.following, taskEvent: taskPersistInput,
-            }),
-          { route: "messages:post-mark-batch" },
-        )
-      : null
-    const appendTaskEventPromise = shouldBroadcastTask
+    const appendTaskEventPromise = changed && taskMutation.broadcast && agentActor.ownerUserId
       ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
           ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
           messageId: target.messageId, kind: taskMutation.kind, state: taskMutation.state,
-          note: taskMutation.note, blockedBy: taskMutation.blockedBy, at: taskAt,
-          skipPersist: Boolean(batch),
+          note: taskMutation.note, blockedBy: taskMutation.blockedBy, at: knownMark?.updatedAt ?? new Date().toISOString(),
         })
       : Promise.resolve()
     const [peers, resolvedMark, follow, hydratedKnownBlockedBy, hydratedKnownHoldBy] = knownMark
       ? await Promise.all([
-          batch?.peers
-            ? Promise.resolve(batch.peers)
-            : queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
+          queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
           Promise.resolve(knownMark),
           syncMarkChannelFollow(fanoutDeps, c, {
             botId: agentActor.userId,
@@ -814,14 +769,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             scope,
             resetBackoff: knownMark.following && (!prevMark || !prevMark.following),
             loadBotProfile,
-            ...(batch
-              ? {
-                  prefetched: {
-                    activeMarks: batch.activeMarks, wasFollowing: batch.wasFollowing,
-                    followAlreadyPersisted: knownMark.following, now: batch.followNow,
-                  },
-                }
-              : {}),
           }),
           resolvedBlockedByHandles === undefined && knownMark.blocked && knownMark.blockedBy.length > 0
             ? resolveUserIdsToHandles(db, knownMark.blockedBy)
