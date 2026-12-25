@@ -285,7 +285,12 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
             if (target.isBot) return c.json({ ...spread }, 400)
             if (target.isBot) return new Response(JSON.stringify({ error: msg }), { status: 400 })
             if (target.isBot) throw new HTTPException(400, { message: \`http-exc \${"bot"} oracle\` })
-            return c.json({ ok: true })
+            const isHidden = await getActorEgress(c, db, "u1").isBotHidden({ kind: "server", serverId: "s1" }, target)
+            if (isHidden) return c.json({ error: "inverted if bot oracle" }, 400)
+            if (isHidden || !isHidden) return c.json({ error: "tautology bot oracle" }, 400)
+            if (target.isBot) return c.json({ error: isHidden ? "inverted ternary bot oracle" : "generic" }, 400)
+            if (actor.kind === "bot") return target.isBot ? c.json({ error: "nested ternary bot oracle" }, 400) : c.json({})
+            return c.json(target?.isBot ? { error: "payload ternary bot oracle" } : { ok: true })
           })
       `,
     })
@@ -296,6 +301,11 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
       "hidden-bot-error-oracle:spread bot oracle",
       "hidden-bot-error-oracle:reassigned bot oracle",
       "hidden-bot-error-oracle:bot",
+      "hidden-bot-error-oracle:inverted if bot oracle",
+      "hidden-bot-error-oracle:tautology bot oracle",
+      "hidden-bot-error-oracle:inverted ternary bot oracle",
+      "hidden-bot-error-oracle:nested ternary bot oracle",
+      "hidden-bot-error-oracle:payload ternary bot oracle",
     ])
 
     const conciseArrow = scanActorEgressContracts(REPO_ROOT, {

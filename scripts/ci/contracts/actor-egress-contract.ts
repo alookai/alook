@@ -350,10 +350,15 @@ function isPureCallerSelfBotBranch(node: ts.Node, fnNode: ts.Node): boolean {
   let sawCallerSelf = false
   for (let cur: ts.Node | undefined = node; cur && cur !== fnNode; cur = cur.parent) {
     const p = cur.parent
-    if (p && ts.isIfStatement(p)) {
+    if (!p) break
+    if (ts.isIfStatement(p)) {
       if (subtreeMatches(p.expression, isBotFlagReadNode)) return false
       if (cur === p.thenStatement && isPositiveCallerSelfCondition(p.expression)) sawCallerSelf = true
-    } else if (p && ts.isCaseClause(p) && subtreeMatches(p.expression, isBotFlagReadNode)) {
+    } else if (
+      ((ts.isCaseClause(p) || ts.isSwitchStatement(p)) && subtreeMatches(p.expression, isBotFlagReadNode))
+      || (ts.isConditionalExpression(p) && subtreeMatches(p.condition, isBotFlagReadNode))
+      || (ts.isBinaryExpression(p) && cur === p.right && subtreeMatches(p.left, isBotFlagReadNode))
+    ) {
       return false
     }
   }
@@ -403,7 +408,7 @@ function isErrorSinkGuardedByHiddenCheck(
   fnLocalVars: Map<string, ts.Expression[]>,
 ): boolean {
   const hiddenVars = new Set<string>()
-  const guardConds: ts.Expression[] = []
+  const branchGuards: Array<{ cond: ts.Expression; need: "hidden" | "visible" }> = []
   for (let cur: ts.Node | undefined = callNode; cur && cur !== fnNode; cur = cur.parent) {
     const p = cur.parent
     if (!p) break
@@ -419,25 +424,32 @@ function isErrorSinkGuardedByHiddenCheck(
         }
       }
     } else if (ts.isIfStatement(p) && (cur === p.thenStatement || cur === p.elseStatement)) {
-      guardConds.push(p.expression)
+      branchGuards.push({ cond: p.expression, need: cur === p.thenStatement ? "visible" : "hidden" })
     } else if (ts.isConditionalExpression(p) && (cur === p.whenTrue || cur === p.whenFalse)) {
-      guardConds.push(p.condition)
+      branchGuards.push({ cond: p.condition, need: cur === p.whenTrue ? "visible" : "hidden" })
     }
   }
-  const refsGuard = (root: ts.Node) =>
-    subtreeMatches(root, (n) =>
-      (ts.isExpression(n) && isDirectHiddenBotCall(n))
-      || (ts.isIdentifier(n)
-        && hiddenVars.has(n.text)
-        && !(n.parent && ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)),
-    )
-  if (guardConds.some(refsGuard)) return true
+  const guardPolarity = (expr: ts.Expression): "hidden" | "visible" | null => {
+    const u = unwrapAssertion(expr)
+    if (ts.isPrefixUnaryExpression(u) && u.operator === ts.SyntaxKind.ExclamationToken) {
+      const inner = guardPolarity(u.operand)
+      return inner === "hidden" ? "visible" : inner === "visible" ? "hidden" : null
+    }
+    if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      const l = guardPolarity(u.left)
+      const r = guardPolarity(u.right)
+      return l && r ? (l === r ? l : null) : (l ?? r)
+    }
+    if (isDirectHiddenBotCall(u) || (ts.isIdentifier(u) && hiddenVars.has(u.text))) return "hidden"
+    return null
+  }
+  if (branchGuards.some((g) => guardPolarity(g.cond) === g.need)) return true
   return errorExprs.some((expr) => {
     const u = unwrapAssertion(expr)
-    if (!ts.isConditionalExpression(u) || !refsGuard(u.condition)) return false
-    const tHas = collectErrorStrings(u.whenTrue, fnLocalVars).some((s) => BOT_ERROR_WORD_RE.test(s))
-    const fHas = collectErrorStrings(u.whenFalse, fnLocalVars).some((s) => BOT_ERROR_WORD_RE.test(s))
-    return !tHas || !fHas
+    const pol = ts.isConditionalExpression(u) ? guardPolarity(u.condition) : null
+    if (!pol || !ts.isConditionalExpression(u)) return false
+    const hiddenBranch = pol === "hidden" ? u.whenTrue : u.whenFalse
+    return !collectErrorStrings(hiddenBranch, fnLocalVars).some((s) => BOT_ERROR_WORD_RE.test(s))
   })
 }
 
@@ -456,6 +468,9 @@ function extractSinkErrorExprs(
         else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === targetKey) out.push(prop.name)
         else if (ts.isSpreadAssignment(prop)) inspect(prop.expression)
       }
+    } else if (ts.isConditionalExpression(u)) {
+      inspect(u.whenTrue)
+      inspect(u.whenFalse)
     } else if (ts.isIdentifier(u) && !visited.has(u.text)) {
       visited.add(u.text)
       for (const init of fnLocalVars.get(u.text) ?? []) inspect(init)
@@ -472,16 +487,14 @@ function matchErrorSink(node: ts.Node): { call: ts.Node; payloadExpr: ts.Express
   if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || !node.arguments) return null
   if (node.expression.text === "Response" && node.arguments[0]) {
     const a0 = unwrapAssertion(node.arguments[0])
-    if (
+    const isJsonStringify =
       ts.isCallExpression(a0)
       && ts.isPropertyAccessExpression(a0.expression)
       && ts.isIdentifier(a0.expression.expression)
       && a0.expression.expression.text === "JSON"
       && a0.expression.name.text === "stringify"
       && a0.arguments[0]
-    ) {
-      return { call: node, payloadExpr: a0.arguments[0], key: "error" }
-    }
+    if (isJsonStringify) return { call: node, payloadExpr: a0.arguments[0]!, key: "error" }
   }
   if (node.expression.text === "HTTPException" && node.arguments[1]) {
     return { call: node, payloadExpr: node.arguments[1], key: "message" }
