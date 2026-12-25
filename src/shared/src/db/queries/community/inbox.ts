@@ -28,6 +28,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, type BatchPlan, type BatchPlanResults } from "../../batch";
 import type { CommunityChannelRow, VisibleTopLevelChannel } from "./channel";
+import { isNotSystemMessageSql } from "./system-message-sql";
 import { listParticipatingThreadIds } from "./thread";
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import type { NotificationLevelValue } from "../../../constants/community";
@@ -337,7 +338,7 @@ export function addUnreadForumOpenersSlots(
             : [
                 eq(communityChannel.id, forumIds.value),
                 isNull(communityMessage.deletedAt),
-                sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+                isNotSystemMessageSql(communityMessage.type),
                 isNull(archivedForumOpenerTag.messageId),
                 or(
                   and(
@@ -672,7 +673,7 @@ export function listPendingQuestionMessages(
           eq(replyMessage.replyToId, communityQuestionTodo.messageId),
           eq(replyMessage.authorId, userId),
           isNull(replyMessage.deletedAt),
-          sql`COALESCE(${replyMessage.type}, 'default') != 'system'`,
+          isNotSystemMessageSql(replyMessage.type),
         ),
       )
       .where(

@@ -11,6 +11,7 @@ import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import type { listChildChannelsByParentMessageIds } from "./channel";
+import { isNotSystemMessageSql } from "./system-message-sql";
 import {
   addChannelEnrichmentSlots,
   addReactionSummarySlots,
@@ -453,7 +454,7 @@ export async function batchEnrichEntryMessages(
         and(
           eq(communityMessage.channelId, input.channelId),
           isNull(communityMessage.deletedAt),
-          sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+          isNotSystemMessageSql(communityMessage.type),
           ne(communityMessage.authorId, input.viewerId),
           gt(communityMessage.seq, input.newBoundary!.afterSeq),
         ),

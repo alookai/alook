@@ -1024,6 +1024,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/system-message-type-contract.test.ts",
+      "prefixes": [
+        "src/shared/src/",
+        "src/api/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/sync-daemon-release-host.test.ts",
       "prefixes": [
         "src/release-host/"

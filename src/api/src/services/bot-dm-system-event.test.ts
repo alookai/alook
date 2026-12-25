@@ -375,9 +375,45 @@ describe("bot third-party DM owner system events", () => {
     expect(sysWakes).toEqual([])
     expect(queueTasks).toEqual([])
 
-    // 2. Cold fallback buildLocalMachineWakeCommands returns [] for type="system".
+    // 2. Cold fallback & localContext buildLocalMachineWakeCommands skip system/thread_created while waking real chat.
     const localWakes = await buildLocalMachineWakeCommands(database.db, sysRow!.id, "mach_1")
     expect(localWakes).toEqual([])
+    const sysDbRow = await queries.communityMessage.getMessage(database.db, sysRow!.id)
+    const ownerDmRow = await queries.communityChannel.getChannel(database.db, ownerDm.id)
+    for (const nonChatType of ["system", "thread_created"] as const) {
+      const prefetchedWakes = await buildLocalMachineWakeCommands(database.db, sysRow!.id, "mach_1", {
+        candidateBotIds: ["u_bot_a"],
+        message: { ...sysDbRow!, type: nonChatType },
+        channel: ownerDmRow!,
+        attentionIds: [],
+        dmOtherUserId: "u_bot_a",
+      })
+      expect(prefetchedWakes).toEqual([])
+    }
+    const threadCreatedRes = await createCommunityMessage(deps, {
+      authorId: "u_owner",
+      authorKind: "human",
+      target: { kind: "dm", channelId: ownerDm.id, otherUserId: "u_bot_a" },
+      type: "thread_created",
+      body: { content: "Started a new chat" },
+      source: "web",
+      skipAuthorWatermark: true,
+    })
+    expect(threadCreatedRes.ok).toBe(true)
+    await flushWaitUntil()
+    expect(
+      await buildLocalMachineWakeCommands(
+        database.db,
+        threadCreatedRes.ok ? threadCreatedRes.row.id : "",
+        "mach_1",
+      ),
+    ).toEqual([])
+    const realColdWakes = await buildLocalMachineWakeCommands(
+      database.db,
+      ownerMsg.ok ? ownerMsg.row.id : "",
+      "mach_1",
+    )
+    expect(realColdWakes.length).toBeGreaterThanOrEqual(1)
 
     // 3. Bot inbox pull & deliverable unread check skip type="system" (only seq 1 owner chat is visible).
     const botUnread = await queries.communityAgentInbox.listUnreadMessagesForAgent(

@@ -2,6 +2,11 @@ export * from "./automation/automation";
 export * from "./automation/automation-setup";
 export * from "./contracts/diagnostics-contract";
 export * from "./community/attention";
+export {
+  NON_CHAT_SYSTEM_MESSAGE_TYPES,
+  isSystemMessageType,
+  type NonChatSystemMessageType,
+} from "./community/message-types";
 export * from "./community/meme";
 export { relocateMp4MoovToFront, type Mp4FaststartResult } from "./community/mp4-faststart";
 export { assertNever } from "./lib/assert-never";

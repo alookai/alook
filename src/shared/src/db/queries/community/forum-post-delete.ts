@@ -1,4 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
+import { isNotSystemMessageSql } from "./system-message-sql";
 import { and, eq, inArray, or, notExists, notInArray, sql } from "drizzle-orm";
 import {
   accountChannelCursor,
@@ -176,7 +177,7 @@ async function deleteForumPostAttempt(
         WHERE surviving_message.channel_id = ${input.forumChannelId}
           AND surviving_message.id != ${input.openerId}
           AND surviving_message.deleted_at IS NULL
-          AND COALESCE(surviving_message.type, 'default') != 'system'
+          AND ${isNotSystemMessageSql(sql.raw("surviving_message.type"))}
       ), 0)`,
       lastMessageAt: sql<string | null>`(
         SELECT MAX(surviving_message.created_at)
@@ -184,7 +185,7 @@ async function deleteForumPostAttempt(
         WHERE surviving_message.channel_id = ${input.forumChannelId}
           AND surviving_message.id != ${input.openerId}
           AND surviving_message.deleted_at IS NULL
-          AND COALESCE(surviving_message.type, 'default') != 'system'
+          AND ${isNotSystemMessageSql(sql.raw("surviving_message.type"))}
       )`,
     })
     .where(and(

@@ -31,6 +31,7 @@ import {
 } from "../../db/community-schema";
 import { jsonTextSet } from "../../db/queries/json-set";
 import { markMessageMentionReadBuilder } from "../../db/queries/community/mention";
+import { isNotSystemMessageSql } from "../../db/queries/community/system-message-sql";
 import {
   accountReadStateRevisionBuilder,
   advanceReadStateRevisionWhenBuilder,
@@ -63,7 +64,7 @@ const hasUnreadAfterSeqInChannelSql = (
   WHERE k_rem.channel_id = ${channelIdRef}
     AND k_rem.seq > ${watermarkSeqExpr}
     AND k_rem.deleted_at IS NULL
-    AND COALESCE(k_rem.type, 'default') NOT IN ('system', 'thread_created')
+    AND ${isNotSystemMessageSql(sql.raw("k_rem.type"))}
     AND k_rem.author_id != ${accountId}
 )`;
 
@@ -565,7 +566,7 @@ export function buildAuthorCursorStatements(
         and(
           eq(otherMsg.channelId, communityMessage.channelId),
           isNull(otherMsg.deletedAt),
-          sql`COALESCE(${otherMsg.type}, 'default') NOT IN ('system', 'thread_created')`,
+          isNotSystemMessageSql(otherMsg.type),
           ne(otherMsg.authorId, cmd.authorId),
           ne(otherMsg.id, communityMessage.id),
           ne(otherMsg.id, cmd.replyToId),

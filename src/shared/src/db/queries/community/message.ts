@@ -17,6 +17,7 @@ import type { Database } from "../..";
 import { runBatch, runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { createAuthorVisibleBotPlan } from "./channel-readable-sql";
+import { isNotSystemMessageSql } from "./system-message-sql";
 import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import { appendMessage } from "../../../community/kernel/append";
@@ -386,7 +387,7 @@ export async function listMessagesBySeq(
   const scopeCond = and(
     eq(communityMessage.channelId, target.channelId),
     isNull(communityMessage.deletedAt),
-    sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+    isNotSystemMessageSql(communityMessage.type),
   );
   const positiveSeq = gt(communityMessage.seq, 0);
   const q = (cond: ReturnType<typeof and>, order?: ReturnType<typeof asc>, n?: number) => {
@@ -434,7 +435,7 @@ export async function getFirstPeerMessageAfterSeq(
     .where(and(
       eq(communityMessage.channelId, target.channelId),
       isNull(communityMessage.deletedAt),
-      sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+      isNotSystemMessageSql(communityMessage.type),
       ne(communityMessage.authorId, target.viewerId),
       gt(communityMessage.seq, target.afterSeq),
       lte(communityMessage.seq, target.throughSeq),

@@ -1,4 +1,13 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, scopeForChannel, WS_EVENTS, type CommunityContract } from "@alook/shared"
+import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  canManageServer,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  CommunityMessageReadSchema,
+  isSystemMessageType,
+  scopeForChannel,
+  WS_EVENTS,
+  type CommunityContract,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -232,7 +241,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
       return new Response(null, { status: 204 })
     }
 
-    if (message.type === "system" || message.type === "thread_created") {
+    if (isSystemMessageType(message.type)) {
       return c.json({ error: "system messages cannot be deleted" }, 409)
     }
 

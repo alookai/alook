@@ -1,4 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder } from "./community/read-state-revision";
+import { isNotSystemMessageSql } from "./community/system-message-sql";
 import { and, eq, exists, inArray, isNull, isNotNull, or, sql, type SQLWrapper } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import {
@@ -355,14 +356,14 @@ export async function deleteAccountRows(
         WHERE remaining_message.channel_id = ${communityChannel.id}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
           AND remaining_message.deleted_at IS NULL
-          AND COALESCE(remaining_message.type, 'default') NOT IN ('system', 'thread_created')
+          AND ${isNotSystemMessageSql(sql.raw("remaining_message.type"))}
       )`,
       lastVisibleSeq: sql<number>`COALESCE((
         SELECT MAX(remaining_message.seq) FROM ${communityMessage} AS remaining_message
         WHERE remaining_message.channel_id = ${communityChannel.id}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
           AND remaining_message.deleted_at IS NULL
-          AND COALESCE(remaining_message.type, 'default') NOT IN ('system', 'thread_created')
+          AND ${isNotSystemMessageSql(sql.raw("remaining_message.type"))}
       ), 0)`,
     }).where(and(
       inArray(communityChannel.id, affectedChannelIdsQuery),
@@ -402,7 +403,7 @@ export async function deleteAccountRows(
           WHERE m.channel_id = ${accountChannelCursor.channelId}
             AND m.author_id NOT IN (${identitiesQuery})
             AND m.deleted_at IS NULL
-            AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
+            AND ${isNotSystemMessageSql(sql.raw("m.type"))}
             AND m.author_id != ${accountChannelCursor.accountId}
         ), 0)
       `,

@@ -19,3 +19,4 @@ export {
   type AccountChannelCursorRow,
 } from "./community-schema";
 export type { DirectPresencePeerSnapshot } from "./queries/community/presence-peers";
+export { isNotSystemMessageSql } from "./queries/community/system-message-sql";

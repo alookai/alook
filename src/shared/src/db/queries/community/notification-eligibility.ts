@@ -26,6 +26,7 @@ import {
 import { jsonTextSet } from "../json-set";
 import { createFlatChannelReadablePlan } from "./channel-readable-sql";
 import { dmPeerReadableSql } from "./dm";
+import { isNotSystemMessageSql } from "./system-message-sql";
 
 type SqlValue = string | number | SQLWrapper;
 
@@ -367,7 +368,7 @@ export function buildNotificationEligibilityQuery(
       hasAttention: sql<boolean>`(${attention})`.as("has_attention"),
       isUnread: sql<boolean>`
         ${communityMessage.deletedAt} IS NULL
-        AND COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')
+        AND ${isNotSystemMessageSql(communityMessage.type)}
         AND ${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))
       `.as("is_unread"),
       isReadable: sql<boolean>`(${and(

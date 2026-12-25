@@ -4,6 +4,7 @@ import {
   createLogger,
   formatCanonicalRef,
   formatHandle,
+  isSystemMessageType,
   mapWithConcurrency,
   MAX_LOCAL_WAKE_FRAMES,
   reachIsParticipantSet,
@@ -554,7 +555,7 @@ export async function buildLocalMachineWakeCommands(
   localContext?: ApiLocalWakeContext,
 ): Promise<AgentWakeCommand[]> {
   if (localContext) {
-    if (localContext.message.type === "system" || localContext.message.type === "thread_created") return []
+    if (isSystemMessageType(localContext.message.type)) return []
     const scopedBotIds = localContext.candidateBotIds.filter(
       (id) =>
         id !== localContext.message.authorId
@@ -643,7 +644,7 @@ export async function buildLocalMachineWakeCommands(
       route: "message-dispatcher:local-wake-attention",
     }),
   ])
-  if (!message || message.type === "system" || message.type === "thread_created") return []
+  if (!message || isSystemMessageType(message.type)) return []
 
   const channel = await withD1Retry(() => queries.communityChannel.getChannel(db, message.channelId), {
     route: "message-dispatcher:local-wake-channel",

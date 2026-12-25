@@ -1,4 +1,23 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, resolveAttachmentMediaUrls, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
+import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  communityChannelResourceFromStorage,
+  CommunityResourceWsEventSchema,
+  createLogger,
+  DECISION_CARD_MESSAGE_TYPE,
+  isMentionType,
+  isSystemMessageType,
+  isUniqueConstraintError,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_MESSAGE_CONTENT_LENGTH,
+  MENTION_KIND,
+  PARTICIPANT_SOURCE,
+  reachIsParticipantSet,
+  resolveAttachmentMediaUrls,
+  WS_EVENTS,
+  type AttachmentDisplayMode,
+  type CommunityResourceProfile,
+  type MentionType,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { ATTACHMENT_REUPLOAD_HINT } from "./attachment-upload"
@@ -230,7 +249,7 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  const isSystemType = type === "system" || type === "thread_created"
+  const isSystemType = isSystemMessageType(type)
   const skipMentions = isDmTarget(target) || isSystemType
   const mentionType: MentionType | undefined =
     explicitMentionedUserIds === undefined

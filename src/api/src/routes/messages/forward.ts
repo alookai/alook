@@ -1,4 +1,26 @@
-import { ALOOK_FORWARD_EMBED_KIND, ALOOK_PAGE_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractBotTriggerRequestEmbed, extractDecisionCardFromEmbeds, extractEmailSendApprovalEmbed, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, getAlookPageEmbeds, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, requestedCommunityContract, type AlookPageEmbed, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
+import {
+  ALOOK_FORWARD_EMBED_KIND,
+  ALOOK_PAGE_EMBED_KIND,
+  canonicalCommunityUserImage,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  extractBotErrorFromEmbeds,
+  extractBotTriggerRequestEmbed,
+  extractDecisionCardFromEmbeds,
+  extractEmailSendApprovalEmbed,
+  extractForwardedMessageFromEmbeds,
+  formatHandle,
+  formatRef,
+  ForwardMessagesRequestSchema,
+  getAlookPageEmbeds,
+  isSystemMessageType,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_FORWARDED_ITEM_CONTENT_LENGTH,
+  requestedCommunityContract,
+  type AlookPageEmbed,
+  type ForwardedMessageAttachmentSummary,
+  type ForwardedMessageEmbed,
+  type ForwardedMessageItem,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -76,7 +98,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
 
     const orderedMessages = [...sourceMessages].sort((a, b) => a.seq - b.seq)
     for (const message of orderedMessages) {
-      if (message.type === "system" || message.type === "thread_created") {
+      if (isSystemMessageType(message.type)) {
         return c.json({ error: "system messages cannot be forwarded" }, 400)
       }
       const rawEmbeds = Array.isArray(message.embeds) ? message.embeds : undefined
