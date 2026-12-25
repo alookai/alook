@@ -116,7 +116,7 @@ async function resolveMemberDefaultPermissionAfterClear(
   const resultingPermission = targetMember
     ? resolveChannelPermission(
         { postingPolicy: channel.postingPolicy, botDefaultPermission: channel.botDefaultPermission },
-        { userId: targetUserId, role: targetMember.role, isBot: effectiveIsBot },
+        { userId: targetUserId, role: targetMember.role, isBot: targetIsBot, applyBotDefault: effectiveIsBot },
         null,
       )
     : "none"

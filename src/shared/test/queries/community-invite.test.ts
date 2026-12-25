@@ -115,4 +115,28 @@ describe("community invite quota consumption", () => {
     expect(sqlite.prepare("SELECT count(*) AS count FROM community_server_invite WHERE server_id='s1'").get())
       .toEqual({ count: 1 });
   });
+
+  it("atomically requires ownerUserId to be an active server member when a bot joins via useInvite", async () => {
+    seedInvite(5, "owner");
+    sqlite.prepare(
+      "INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES (?, ?, ?, ?, 1, ?)",
+    ).run("bot1", "BotOne", "bot1@test.local", "1001", "owner");
+
+    // Owner is NOT a member of s1 -> bot rejoin fails atomically without consuming invite uses.
+    await expect(useInvite(db as never, "token1", "bot1", { ownerUserId: "owner" })).resolves.toBeNull();
+    expect(sqlite.prepare("SELECT uses FROM community_server_invite WHERE id='iv1'").get()).toEqual({ uses: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM community_server_member WHERE user_id='bot1'").get())
+      .toEqual({ count: 0 });
+
+    // Once owner is a member of s1, bot can join and uses increments.
+    sqlite.prepare(`
+      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+      VALUES ('sm_owner', 's1', 'owner', 'member', '2026-01-01T00:00:00.000Z')
+    `).run();
+    const joined = await useInvite(db as never, "token1", "bot1", { ownerUserId: "owner" });
+    expect(joined).not.toBeNull();
+    if (!joined || "alreadyMember" in joined) throw new Error("expected bot join");
+    expect(joined.member.userId).toBe("bot1");
+    expect(sqlite.prepare("SELECT uses FROM community_server_invite WHERE id='iv1'").get()).toEqual({ uses: 1 });
+  });
 });

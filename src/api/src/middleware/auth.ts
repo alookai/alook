@@ -176,7 +176,7 @@ export function isAgentActor(actor: Pick<ApiCommunityActor, "kind">): boolean {
 }
 
 export function requireCommunityActor(
-  options: { allowInactiveBot?: boolean } = {},
+  options: { allowInactiveBot?: boolean; allowDelegatedHuman?: boolean } = {},
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const endAuthTiming = beginAuthTiming()
@@ -223,6 +223,18 @@ export function requireCommunityActor(
         })
         await runNextWithVary(c, next, endAuthTiming)
         return
+      }
+
+      if (request.headers.has(COMMUNITY_BOT_ACTOR_HEADER) && !options.allowDelegatedHuman) {
+        return varyPrivateResponseByCredentials(
+          Response.json(
+            {
+              error: "delegated bot actor is not allowed on this route",
+              code: "DELEGATED_BOT_FORBIDDEN",
+            },
+            { status: 403 },
+          ),
+        )
       }
 
       const human = await authenticateHumanRequest(request, c.env)

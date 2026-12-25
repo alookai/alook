@@ -138,7 +138,6 @@ describe("community/servers members and bans routes", () => {
     })
     expect((await req.human("GET", "/api/community/servers/srv_1/members/search?q=bo")).status).toBe(200)
 
-    q.user.getUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
     q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([{ id: "srv_1" }])
     q.communityMember.listMembersPaginated.mockResolvedValueOnce({
       members: [{ id: "mem_1", userId: "u_1", role: "owner", userName: "Alice", discriminator: "0001", statusEmoji: null, statusText: null }],
@@ -161,6 +160,16 @@ describe("community/servers members and bans routes", () => {
     q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
     q.communityMember.updateRole.mockResolvedValueOnce({ id: "mem_2", role: "admin" })
     expect((await req.human("PATCH", "/api/community/servers/srv_1/members/mem_2", { body: { role: "admin" } })).status).toBe(200)
+
+    q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_bot", userId: "bot_1", role: "member" })
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
+    const botPromoteRes = await req.human("PATCH", "/api/community/servers/srv_1/members/mem_bot", {
+      body: { role: "admin" },
+    })
+    expect(botPromoteRes.status).toBe(400)
+    await expect(botPromoteRes.json()).resolves.toMatchObject({
+      error: { message: "cannot promote a bot to admin" },
+    })
 
     q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
     q.communityMember.removeMemberAndOwnerBots.mockResolvedValueOnce({ removedBotFollows: [] })

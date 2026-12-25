@@ -359,6 +359,12 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     if (canManageServer(target.role) && !isServerOwner(caller.role)) {
       return c.json({ error: "only the owner can change an admin's role" }, 403)
     }
+    if (body.role === "admin") {
+      const targetUser = await queries.user.getUserInternal(db, target.userId)
+      if (targetUser?.isBot) {
+        return c.json({ error: "cannot promote a bot to admin" }, 400)
+      }
+    }
 
     const updated = await queries.communityMember.updateRole(db, memberId, body.role)
     if (!updated) return c.json({ error: "member not found" }, 404)

@@ -162,7 +162,7 @@ export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
 export function requireBotActor(
   actor: ApiCommunityActor,
 ): { ok: true; bot: ApiBotActor } | { ok: false; response: Response } {
-  if (actor.kind !== "bot") {
+  if (actor.kind !== "bot" || actor.delegatedByUserId) {
     return {
       ok: false,
       response: Response.json({ error: "forbidden: bot-only endpoint" }, { status: 403 }),

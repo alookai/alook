@@ -277,6 +277,20 @@ export const invitesRoutes = new Hono<AppEnv>()
       return c.json({ error: "You are banned from this server" }, 403)
     }
 
+    if (actor.kind === "bot") {
+      const ownerMember = await queries.communityMember.getMember(
+        db,
+        invite.serverId,
+        actor.ownerUserId,
+      )
+      if (!ownerMember) {
+        return c.json(
+          { error: "Your owner must be a member of this server before you can join." },
+          403,
+        )
+      }
+    }
+
     let result: Awaited<ReturnType<typeof queries.communityInvite.useInvite>>
     try {
       result = await queries.communityInvite.useInvite(

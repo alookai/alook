@@ -63,11 +63,12 @@ async function authorizeForumTagTarget(
 
   const needsRoleCheck = requireEdit && message.authorId !== userId
   const canWrite = !requireEdit || opts?.skipWriteCheck || surface.value.canSend !== false
-  const [thread, member] = await Promise.all([
+  const [thread, member, actorUser] = await Promise.all([
     queries.communityChannel.getThreadChannelByParentMessage(db, message.channelId, message.id),
     needsRoleCheck && surface.value.channel.serverId
       ? queries.communityMember.getMember(db, surface.value.channel.serverId, userId)
       : Promise.resolve(null),
+    needsRoleCheck ? queries.user.getUserInternal(db, userId) : Promise.resolve(null),
   ])
   if (!thread || thread.type !== "thread") {
     return { ok: false, status: 400, error: "message is not a forum opener" }
@@ -75,7 +76,9 @@ async function authorizeForumTagTarget(
 
   if (requireEdit) {
     if (!canWrite) return { ok: false, status: 403, error: "This channel is read-only" }
-    const mayEdit = message.authorId === userId || canManageServer(member?.role ?? null)
+    const mayEdit =
+      message.authorId === userId
+      || (actorUser?.isBot === false && canManageServer(member?.role ?? null))
     if (!mayEdit) return { ok: false, status: 403, error: "forbidden" }
   }
   return { ok: true, value: { message, threadId: thread.id } }

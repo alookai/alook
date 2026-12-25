@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   MAX_SERVER_THEME_JSON_BYTES,
+  buildMessageSurfaceAccessContext,
   evaluateChannelCapability,
   evaluateServerCapability,
   isValidServerTheme,
@@ -212,6 +213,42 @@ describe("community-capabilities", () => {
     expect(evaluateChannelCapability(member, "channel.react", { ...botReadCtx, permissionOverride: "perm_none" })).toBe(false)
     expect(evaluateChannelCapability(member, "channel.react", { ...botReadCtx, permissionOverride: "perm_read" })).toBe(true)
     expect(evaluateChannelCapability(member, "channel.post", { ...botReadCtx, permissionOverride: "perm_read" })).toBe(false)
+
+    // Decoupled isBot + applyBotDefault: hidden bot with admin role still cannot bypass overrides or admins_only.
+    const hiddenAdminBot = { userId: "b-hidden-admin", role: "admin" as const, isBot: true, applyBotDefault: false }
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "none" }, hiddenAdminBot)).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "none" }, hiddenAdminBot, "perm_none")).toBe("none")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "none" }, hiddenAdminBot, "perm_read")).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "none" }, hiddenAdminBot)).toBe("write")
+
+    // buildMessageSurfaceAccessContext fails closed when ownerMember is missing (botOwnerHideMyBots = null/undefined).
+    const baseRow = {
+      channel: { serverId: "srv_1", creatorId: "u-owner" },
+      serverMemberId: "sm_bot",
+      serverMemberRole: "admin",
+      anchorCategoryPrivate: 0,
+      selfAccessId: null,
+      permissionOverride: null,
+      selfIsBot: 1,
+      selfOwnerUserId: "u-owner",
+      botOwnerAllowInPrivate: null,
+      botOwnerAccessId: null,
+    }
+    expect(buildMessageSurfaceAccessContext({ ...baseRow, botOwnerHideMyBots: null })).toMatchObject({
+      isBot: true,
+      applyBotDefault: true,
+      isHiddenBot: false,
+    })
+    expect(buildMessageSurfaceAccessContext({ ...baseRow, botOwnerHideMyBots: 0 })).toMatchObject({
+      isBot: true,
+      applyBotDefault: true,
+      isHiddenBot: false,
+    })
+    expect(buildMessageSurfaceAccessContext({ ...baseRow, botOwnerHideMyBots: 1 })).toMatchObject({
+      isBot: true,
+      applyBotDefault: false,
+      isHiddenBot: true,
+    })
   })
 
   it("validates null, bare theme identifiers, and bounded structured JSON server themes", () => {

@@ -34,7 +34,7 @@ const REF_PLACEHOLDER_ID = "resolve"
 const serverLog = createLogger({ service: "community/servers" })
 
 export const serverCoreRoutes = new Hono<AppEnv>()
-  .get("/channels", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+  .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const actor = c.get("actor")!
     if (!isAgentActor(actor)) {
       return c.json({ error: "not found" }, 404)
@@ -357,7 +357,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
 
     return c.body(null, 204)
   })
-  .post("/:id/leave", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+  .post("/:id/leave", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const pathServerId = c.req.param("id")
     if (!pathServerId) return c.json({ error: "missing server id" }, 400)
     const actor = c.get("actor")!

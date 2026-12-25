@@ -365,7 +365,8 @@ export async function batchResolveRefContainersAndTopLevelChannels(
       const isUnattendedPrivateBot = Boolean(entry.viewerIsBot) && isPrivate
         && Boolean(entry.viewerOwnerUserId) && entry.botOwnerAllowInPrivate !== true
         && entry.channel.creatorId !== entry.viewerOwnerUserId && !entry.hasBotOwnerAccess;
-      const effectiveIsBot = Boolean(entry.viewerIsBot) && entry.botOwnerHideMyBots === false;
+      const isBot = Boolean(entry.viewerIsBot);
+      const applyBotDefault = isBot && entry.botOwnerHideMyBots !== true;
       const permission = resolveChannelPermission(
         {
           postingPolicy: entry.channel.postingPolicy,
@@ -374,7 +375,8 @@ export async function batchResolveRefContainersAndTopLevelChannels(
         {
           userId: input.viewerId,
           role: entry.memberRole,
-          isBot: effectiveIsBot,
+          isBot,
+          applyBotDefault,
         },
         entry.override,
       );

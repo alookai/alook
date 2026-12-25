@@ -451,7 +451,7 @@ export function evaluatePrefetchedMessageSurfaceAccess(
       anchorCategoryPrivate: ctx.anchorCategoryPrivate ? 1 : 0,
       serverMemberId: ctx.serverMemberId,
       serverMemberRole: ctx.serverMemberRole,
-      botOwnerHideMyBots: ctx.isBot ? 0 : 1,
+      botOwnerHideMyBots: ctx.isHiddenBot ? 1 : 0,
       permNoneId: ctx.permissionOverride === "perm_none" ? "perm_none" : null,
       permReadId: ctx.permissionOverride === "perm_read" ? "perm_read" : null,
       permPosterId: ctx.permissionOverride === "poster" ? "poster" : null,

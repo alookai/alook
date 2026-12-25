@@ -63,7 +63,7 @@ export function buildServerAnchorReadableWhereSql(refs: {
             AND (
               (${refs.anchorBotDefaultPermission} <> 'none' OR +${refs.viewerIsBot} = 0)
               OR (
-                COALESCE(${refs.botOwnerHideMyBots}, 1) = 1
+                COALESCE(${refs.botOwnerHideMyBots}, 0) = 1
                 OR ${refs.permPosterId} IS NOT NULL
                 OR ${refs.permReadId} IS NOT NULL
               )
