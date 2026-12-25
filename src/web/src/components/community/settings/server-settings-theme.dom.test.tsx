@@ -1,7 +1,7 @@
 import React, { useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import userEvent from "@testing-library/user-event"
-import { screen } from "@/test/react-dom-harness"
+import { fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
 import { resetPersonalAppearanceCacheForTest } from "@/lib/theme/personal-appearance"
@@ -120,15 +120,50 @@ describe("ServerSettings theme & personal appearance", () => {
 
     await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
 
-    const defaultOption = screen.getByRole("radio", { name: /Default/i })
-    const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
-    const aiBuildersOption = screen.getByRole("radio", { name: /AI Builders/i })
+    const previewSlider = screen.getByTestId(tid.serverThemePreviewHandle)
+    expect(previewSlider).toHaveAttribute("role", "slider")
+    expect(previewSlider).toHaveAttribute("aria-valuenow", "50")
+
+    const previewFrame = document.querySelector<HTMLElement>('[data-slot="server-theme-split-preview"]')!
+    expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme")).toBe("technostalgia")
+    expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-theme-mode")).toBe("light")
+    expect(previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-theme-mode")).toBe("dark")
+
+    fireEvent.keyDown(previewSlider, { key: "ArrowRight" })
+    expect(previewSlider).toHaveAttribute("aria-valuenow", "55")
+    fireEvent.keyDown(previewSlider, { key: "Home" })
+    expect(previewSlider).toHaveAttribute("aria-valuenow", "10")
+    fireEvent.keyDown(previewSlider, { key: "End" })
+    expect(previewSlider).toHaveAttribute("aria-valuenow", "90")
+
+    vi.spyOn(previewFrame, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 0,
+      width: 400,
+      height: 164,
+      right: 500,
+      bottom: 164,
+      x: 100,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    fireEvent.pointerDown(previewFrame, { clientX: 220, pointerId: 1 })
+    expect(previewSlider).toHaveAttribute("aria-valuenow", "30")
+    fireEvent.pointerMove(previewFrame, { clientX: 380, pointerId: 1 })
+    expect(previewSlider).toHaveAttribute("aria-valuenow", "70")
+    fireEvent.pointerUp(previewFrame, { pointerId: 1 })
+
+    const defaultOption = screen.getByRole("radio", { name: /^Default$/i })
+    const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
+    const aiBuildersOption = screen.getByRole("radio", { name: /^AI Builders$/i })
     expect(defaultOption).toHaveClass("stagger-fade")
     expect(shipmasOption).toHaveClass("stagger-fade")
     expect(aiBuildersOption).toHaveClass("stagger-fade")
     expect(defaultOption).toHaveAttribute("aria-checked", "true")
     expect(shipmasOption).toHaveAttribute("aria-checked", "false")
     expect(aiBuildersOption).toHaveAttribute("aria-checked", "false")
+    expect(screen.queryByText(/Follows each member/i)).toBeNull()
+    expect(screen.queryByText(/Members keep their own rail/i)).toBeNull()
 
     await user.click(aiBuildersOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("ai-builders")
@@ -137,7 +172,7 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")
   })
 
-  it("lets admins reset Shipmas back to null (Default) inside Overview -> Theme", async () => {
+  it("lets admins reset Shipmas back to null (Default) inside Overview -> Theme and updates live preview panes", async () => {
     const user = userEvent.setup()
     const onUpdateTheme = vi.fn()
     renderCommunity(
@@ -151,17 +186,22 @@ describe("ServerSettings theme & personal appearance", () => {
 
     await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
 
-    const defaultOption = screen.getByRole("radio", { name: /Default/i })
-    const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
+    const previewFrame = document.querySelector<HTMLElement>('[data-slot="server-theme-split-preview"]')!
+    expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme")).toBe("shipmas")
+    expect(previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-alook-theme")).toBe("shipmas")
+
+    const defaultOption = screen.getByRole("radio", { name: /^Default$/i })
+    const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
     expect(shipmasOption).toHaveAttribute("aria-checked", "true")
 
     await user.click(defaultOption)
     expect(onUpdateTheme).toHaveBeenCalledWith(null)
   })
 
-  it("hides Overview from non-admin members and lets them opt out per server under Personal -> Appearance", async () => {
+  it("hides Overview from non-admin members and shows dark opt-in only when a server forces dark mode", async () => {
     const user = userEvent.setup()
-    renderCommunity(
+    const forcedDarkShipmas = JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" })
+    const view = renderCommunity(
       <SettingsHarness
         isAdmin={false}
         initialSection="appearance"
@@ -169,9 +209,21 @@ describe("ServerSettings theme & personal appearance", () => {
       />,
     )
 
+    // Native dual-mode Shipmas works in Light mode without requiring a dark opt-in switch.
     expect(screen.queryByTestId(tid.settingsTab("overview"))).toBeNull()
     expect(screen.queryByTestId(tid.settingsTab("theme"))).toBeNull()
     expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
+    expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
+    expect(screen.getByText(/Shipmas HQ uses the Shipmas theme/i)).toBeInTheDocument()
+
+    view.unmount()
+    renderCommunity(
+      <SettingsHarness
+        isAdmin={false}
+        initialSection="appearance"
+        serverTheme={forcedDarkShipmas}
+      />,
+    )
 
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
     expect(toggle).toHaveAttribute("aria-checked", "true")

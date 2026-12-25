@@ -1,21 +1,33 @@
 "use client"
 
-import type { CSSProperties } from "react"
-import { Check, Eye, Palette } from "@/components/icons/lucide"
-import { Badge } from "@/components/ui/badge"
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react"
+import { parseServerThemeConfig } from "@alook/shared/server-theme"
+import { Check, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
 import { Card, CardContent } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
+import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
 import {
   DEFAULT_THEME_PACK_ID,
   THEME_PACKS,
   getThemePack,
   packSupportsMode,
+  type ThemePackId,
   type ThemePackSwatchSpec,
 } from "@/lib/theme/registry"
 import {
+  createThemeScope,
   resolveServerThemePackId,
   setServerThemeModeOverride,
   setServerThemeOptOut,
+  useHydratedThemeScope,
   useServerThemeModeOverride,
   useServerThemeOptOut,
   useShellThemeScope,
@@ -25,6 +37,10 @@ import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
 import styles from "./server-settings-theme.module.css"
+
+function clampSplit(value: number): number {
+  return Math.min(90, Math.max(10, Math.round(value)))
+}
 
 function toSwatchVars(swatch: ThemePackSwatchSpec): CSSProperties {
   return {
@@ -109,6 +125,169 @@ export function ThemePackSwatch({
   )
 }
 
+function SplitPreviewPaneContent({ serverName }: { serverName: string }) {
+  return (
+    <>
+      <div className={styles.previewRail} aria-hidden="true">
+        <span className="size-2.5 rounded bg-primary" />
+        <span className="size-2.5 rounded-full bg-muted" />
+        <span className="size-2.5 rounded-full bg-muted" />
+      </div>
+      <div className={styles.previewSidebar} aria-hidden="true">
+        <span data-channel-tree-row="" data-active="true" className={styles.previewChannelActive}>
+          # general
+        </span>
+        <span className={styles.previewChannelMuted}># design</span>
+        <span className={styles.previewChannelMuted}># releases</span>
+      </div>
+      <div className={styles.previewMain} aria-hidden="true">
+        <div className={styles.previewMsg}>
+          <span className="truncate text-xs font-semibold leading-tight text-foreground">
+            {serverName || "Server"}
+          </span>
+          <span className="text-xs leading-tight text-muted-foreground">Live preview</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className={styles.previewLink}>#general</span>
+          <span className={styles.previewCta}>Join</span>
+        </div>
+      </div>
+    </>
+  )
+}
+
+function ServerThemeSplitPreview({
+  packId,
+  serverName,
+}: {
+  packId: ThemePackId
+  serverName: string
+}) {
+  const [split, setSplit] = useState(50)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const dragRectRef = useRef<{ left: number; width: number } | null>(null)
+
+  const rawLightScope = useMemo(
+    () => createThemeScope({ scopeId: `preview-light:${packId}`, packId, mode: "light" }),
+    [packId],
+  )
+  const rawDarkScope = useMemo(
+    () => createThemeScope({ scopeId: `preview-dark:${packId}`, packId, mode: "dark" }),
+    [packId],
+  )
+  const lightScope = useHydratedThemeScope(rawLightScope) ?? rawLightScope
+  const darkScope = useHydratedThemeScope(rawDarkScope) ?? rawDarkScope
+  const lightDomProps = useMemo(() => getThemeScopeDomProps(lightScope), [lightScope])
+  const darkDomProps = useMemo(() => getThemeScopeDomProps(darkScope), [darkScope])
+
+  const updateSplitFromClientX = useCallback(
+    (clientX: number, rect: { left: number; width: number }) => {
+      if (rect.width <= 0) return
+      setSplit(clampSplit(((clientX - rect.left) / rect.width) * 100))
+    },
+    [],
+  )
+
+  const onPointerDown = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      const container = frameRef.current
+      if (!container) return
+      const rect = container.getBoundingClientRect()
+      dragRectRef.current = { left: rect.left, width: rect.width }
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      updateSplitFromClientX(event.clientX, dragRectRef.current)
+    },
+    [updateSplitFromClientX],
+  )
+
+  const onPointerMove = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (!dragRectRef.current) return
+      updateSplitFromClientX(event.clientX, dragRectRef.current)
+    },
+    [updateSplitFromClientX],
+  )
+
+  const endDrag = useCallback(() => {
+    dragRectRef.current = null
+  }, [])
+
+  const onHandleKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault()
+      setSplit((prev) => clampSplit(prev - 5))
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault()
+      setSplit((prev) => clampSplit(prev + 5))
+    } else if (event.key === "Home") {
+      event.preventDefault()
+      setSplit(10)
+    } else if (event.key === "End") {
+      event.preventDefault()
+      setSplit(90)
+    }
+  }, [])
+
+  const splitStyle = useMemo(() => ({ "--split": `${split}%` }) as CSSProperties, [split])
+
+  return (
+    <div
+      ref={frameRef}
+      style={splitStyle}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
+      data-slot="server-theme-split-preview"
+      className={styles.previewFrame}
+    >
+      <div
+        {...darkDomProps}
+        data-slot="server-theme-preview-pane"
+        data-preview-pane="dark"
+        className={cn(darkDomProps.className, styles.previewPane)}
+      >
+        <SplitPreviewPaneContent serverName={serverName} />
+      </div>
+      <div
+        {...lightDomProps}
+        data-slot="server-theme-preview-pane"
+        data-preview-pane="light"
+        className={cn(lightDomProps.className, styles.previewPane, styles.previewLightPane)}
+      >
+        <SplitPreviewPaneContent serverName={serverName} />
+      </div>
+
+      <span className={cn(styles.previewCornerTag, "left-2")}>Light</span>
+      <span className={cn(styles.previewCornerTag, "right-2")}>Dark</span>
+
+      <button
+        type="button"
+        role="slider"
+        aria-label="Light and dark split preview"
+        aria-valuemin={10}
+        aria-valuemax={90}
+        aria-valuenow={split}
+        data-testid={tid.serverThemePreviewHandle}
+        onKeyDown={onHandleKeyDown}
+        className={cn(
+          styles.previewDivider,
+          "focus-visible:outline-none focus-visible:[&>span:last-child]:ring-2 focus-visible:[&>span:last-child]:ring-ring",
+        )}
+      >
+        <span aria-hidden="true" className={styles.previewDividerLine} />
+        <span aria-hidden="true" className={styles.previewHandleKnob}>
+          <span className="inline-flex items-center -space-x-1">
+            <ChevronLeft className="size-3" />
+            <ChevronRight className="size-3" />
+          </span>
+        </span>
+      </button>
+    </div>
+  )
+}
+
 export function ServerSettingsAdminTheme({
   serverName,
   serverTheme,
@@ -121,20 +300,17 @@ export function ServerSettingsAdminTheme({
   onUpdateTheme?: (theme: string | null) => void
 }) {
   const activePackId = resolveServerThemePackId(serverTheme)
-  const packs = THEME_PACKS
 
   return (
     <div className="space-y-4">
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        Sets the default theme for <span className="font-medium text-foreground">{serverName}</span> and its invite page.
-      </p>
+      <ServerThemeSplitPreview packId={activePackId} serverName={serverName} />
 
       <div
         role="radiogroup"
         aria-label="Server theme"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
-        {packs.map((pack) => {
+        {THEME_PACKS.map((pack) => {
           const selected = pack.id === activePackId
           const nextValue = pack.id === DEFAULT_THEME_PACK_ID ? null : pack.id
           return (
@@ -152,33 +328,21 @@ export function ServerSettingsAdminTheme({
                 onUpdateTheme?.(nextValue)
               }}
               className={cn(
-                "stagger-fade flex flex-col gap-3 rounded-xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
+                "stagger-fade flex flex-col gap-2.5 rounded-xl border p-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
                 selected
                   ? "border-primary bg-accent/55"
                   : "border-border bg-card hover:bg-accent/35",
               )}
             >
-              <ThemePackSwatch swatch={pack.swatch} />
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                    <span>{pack.id === DEFAULT_THEME_PACK_ID ? "Default" : pack.label}</span>
-                    {pack.supportedModes.length === 1 && (
-                      <Badge variant="outline" className="px-1.5 py-0 text-xs">
-                        {pack.supportedModes[0] === "dark" ? "Dark" : "Light"}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {pack.id === DEFAULT_THEME_PACK_ID
-                      ? "Follows each member's own theme."
-                      : pack.description}
-                  </p>
-                </div>
+              <ThemePackSwatch swatch={pack.swatch} splitRight={pack.darkSwatch} />
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="truncate text-sm font-medium text-foreground">
+                  {pack.id === DEFAULT_THEME_PACK_ID ? "Default" : pack.label}
+                </span>
                 {selected && (
                   <span
                     aria-hidden="true"
-                    className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+                    className="grid size-4.5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
                   >
                     <Check className="size-3" />
                   </span>
@@ -188,15 +352,6 @@ export function ServerSettingsAdminTheme({
           )
         })}
       </div>
-
-      <Card size="sm" className="bg-muted/35">
-        <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
-          <Palette className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            Members keep their own rail and account bar, and can opt out under Personal → Appearance.
-          </span>
-        </CardContent>
-      </Card>
     </div>
   )
 }
@@ -214,10 +369,13 @@ export function ServerSettingsPersonalAppearance({
   const { serverPolicy } = usePersonalAppearance()
   const optedOut = useServerThemeOptOut(serverId)
   const modeOverride = useServerThemeModeOverride(serverId)
+  const parsedServerTheme = parseServerThemeConfig(serverTheme)
   const serverPackId = resolveServerThemePackId(serverTheme)
   const serverPack = getThemePack(serverPackId)
   const hasCustomServerTheme = serverPackId !== DEFAULT_THEME_PACK_ID
-  const isDarkOnlyServerPack = hasCustomServerTheme && !packSupportsMode(serverPack, "light")
+  const isDarkOnlyServerPack =
+    hasCustomServerTheme
+    && (!packSupportsMode(serverPack, "light") || parsedServerTheme?.mode === "dark")
   const globalPersonalOnly = serverPolicy === "personal-only"
   const globalAccentOnly = serverPolicy === "accent-only"
   const showDarkOptIn =

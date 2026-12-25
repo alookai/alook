@@ -18,6 +18,7 @@ import {
   type ServerThemeSurfaceConfig,
 } from "@alook/shared/server-theme"
 import {
+  DEFAULT_THEME_PACK_ID,
   THEME_MODE_ATTR,
   THEME_PACK_ATTR,
   getThemePack,
@@ -362,10 +363,13 @@ export function resolveServerThemeScope({
       sourcePackId: pack.id,
     })
   }
+  const serverForcesDark =
+    !packSupportsMode(pack, "light")
+    || (packId !== DEFAULT_THEME_PACK_ID && parsed.mode === "dark")
   if (
     !allowPolarityFlip
     && shellMode === "light"
-    && !packSupportsMode(pack, "light")
+    && serverForcesDark
     && userModeOverride !== "dark"
   ) {
     const explicitPalette = resolveServerThemePaletteInput(parsed, "light")

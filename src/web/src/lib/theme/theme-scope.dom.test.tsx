@@ -244,7 +244,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(nestedDialog.closest("[data-base-ui-inert]")).toBeNull()
   })
 
-  it("degrades dark-only packs to light-safe accent mode for light users until explicit dark opt-in", () => {
+  it("renders native Light shipmas and ai-builders for light users and degrades explicit forced-dark configs to light-safe accent mode until opt-in", () => {
     const base = resolveServerThemeScope({
       serverId: "srv-2",
       serverThemeRaw: JSON.stringify({ v: 1, pack: "technostalgia", mode: "dark" }),
@@ -263,9 +263,32 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     })
     expect(overridden.mode).toBe("light")
 
-    const shipmasLightSafe = resolveServerThemeScope({
+    // Native dual-mode Light Shipmas & AI Builders for Light users
+    const shipmasLightNative = resolveServerThemeScope({
       serverId: "srv-shipmas",
       serverThemeRaw: "shipmas",
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(shipmasLightNative.packId).toBe("shipmas")
+    expect(shipmasLightNative.mode).toBe("light")
+    expect(shipmasLightNative.degradedToAccentOnly).toBe(false)
+
+    const aiBuildersLightNative = resolveServerThemeScope({
+      serverId: "srv-ai-builders",
+      serverThemeRaw: "ai-builders",
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(aiBuildersLightNative.packId).toBe("ai-builders")
+    expect(aiBuildersLightNative.mode).toBe("light")
+    expect(aiBuildersLightNative.degradedToAccentOnly).toBe(false)
+
+    // Explicit forced-dark structured server config degrades cleanly for Light users until dark opt-in
+    const forcedDarkShipmasRaw = JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" })
+    const shipmasLightSafe = resolveServerThemeScope({
+      serverId: "srv-shipmas",
+      serverThemeRaw: forcedDarkShipmasRaw,
       shellPackId: "technostalgia",
       shellMode: "light",
     })
@@ -278,9 +301,10 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(shipmasLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedShipmasLight["--tn-blue"])
     expect(shipmasLightSafe.inlineStyle?.["--background"]).toBeUndefined()
 
+    const forcedDarkAiRaw = JSON.stringify({ v: 1, pack: "ai-builders", mode: "dark" })
     const aiBuildersLightSafe = resolveServerThemeScope({
       serverId: "srv-ai-builders",
-      serverThemeRaw: "ai-builders",
+      serverThemeRaw: forcedDarkAiRaw,
       shellPackId: "technostalgia",
       shellMode: "light",
     })
@@ -294,7 +318,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
 
     const shipmasDarkOptIn = resolveServerThemeScope({
       serverId: "srv-shipmas",
-      serverThemeRaw: "shipmas",
+      serverThemeRaw: forcedDarkShipmasRaw,
       userModeOverride: "dark",
       shellPackId: "technostalgia",
       shellMode: "light",
@@ -416,6 +440,14 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     view.rerender(
       <ThemePackProvider>
         <ServerScopeProbe themeRaw="shipmas" />
+      </ThemePackProvider>,
+    )
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("shipmas:light:full")
+
+    const forcedDarkShipmas = JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" })
+    view.rerender(
+      <ThemePackProvider>
+        <ServerScopeProbe themeRaw={forcedDarkShipmas} />
       </ThemePackProvider>,
     )
     expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent(

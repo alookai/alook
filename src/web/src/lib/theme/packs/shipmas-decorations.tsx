@@ -199,7 +199,7 @@ function FairyBulbStrand({
               height={geometry.capH}
               rx={geometry.capRx}
               fill="var(--shipmas-cord)"
-              stroke="var(--shipmas-cream)"
+              stroke="var(--shipmas-bulb-cap-stroke)"
               strokeOpacity={geometry.capStrokeOpacity}
               strokeWidth={geometry.capStrokeWidth}
             />
@@ -209,7 +209,7 @@ function FairyBulbStrand({
               cy={geometry.sheenCy}
               rx={geometry.sheenRx}
               ry={geometry.sheenRy}
-              fill="var(--shipmas-cream)"
+              fill="var(--shipmas-bulb-sheen)"
               opacity={geometry.sheenOpacity}
             />
           </g>
@@ -301,8 +301,8 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
             <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="shipmas-sidebar-rays" cx="52%" cy="88%" r="72%">
-            <stop offset="0%" stopColor="var(--shipmas-cream)" stopOpacity="0.045" />
-            <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.016" />
+            <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.06" />
+            <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.022" />
             <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
           </radialGradient>
           <FairyBulbGlowDefs prefix="shipmas-glow" spec={SIDEBAR_GLOW_SPEC} />
@@ -324,7 +324,7 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
               cx={x}
               cy={y}
               r={r}
-              fill="var(--shipmas-cream)"
+              fill="var(--shipmas-snow-color)"
               opacity={opacity}
             />
           ))}
@@ -479,7 +479,7 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
               style={{
                 left: `${flake.leftPct}%`,
                 fontSize: `${flake.sizePx}px`,
-                color: flake.gold ? "var(--shipmas-gold)" : "var(--shipmas-cream)",
+                color: flake.gold ? "var(--shipmas-gold-ink)" : "var(--shipmas-snow-color)",
                 animationDelay: `${flake.delayMs}ms`,
                 animationDuration: `${flake.durationMs}ms`,
                 ["--snow-drift" as string]: `${flake.driftPx}px`,
@@ -535,8 +535,8 @@ export function ShipmasInviteBackdrop() {
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="shipmas-inv-rays" cx="50%" cy="49%" r="58%">
-            <stop offset="0%" stopColor="var(--shipmas-cream)" stopOpacity="0.09" />
-            <stop offset="55%" stopColor="var(--shipmas-gold)" stopOpacity="0.03" />
+            <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.1" />
+            <stop offset="55%" stopColor="var(--shipmas-gold)" stopOpacity="0.035" />
             <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
           </radialGradient>
           <FairyBulbGlowDefs prefix="shipmas-inv" spec={INVITE_GLOW_SPEC} />

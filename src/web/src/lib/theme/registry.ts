@@ -59,6 +59,7 @@ export interface ThemePackDefinition {
   readonly lightFallbackSurfaceTint?: string
   readonly paletteTokens: readonly ThemePaletteToken[]
   readonly swatch: ThemePackSwatchSpec
+  readonly darkSwatch: ThemePackSwatchSpec
   readonly customizability: ThemePackCustomizability
 }
 
@@ -84,6 +85,8 @@ const FULL_CUSTOMIZABILITY: ThemePackCustomizability = {
 } as const
 
 const tnInk = (alpha: number) => `rgba(42, 35, 28, ${alpha})`
+const tnDarkInk = (alpha: number) => `rgba(255, 255, 255, ${alpha})`
+const abLightInk = (alpha: number) => `rgba(15, 23, 42, ${alpha})`
 
 export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
@@ -97,12 +100,26 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       barBg: "#efe8d8",
       barBorder: `1px solid ${tnInk(0.1)}`,
       barJustify: "start",
-      dots: [{ color: tnInk(0.24) }, { color: tnInk(0.24) }],
-      active: tnInk(0.16),
-      muted: tnInk(0.1),
+      dots: [{ color: "#3d67a8" }, { color: tnInk(0.24) }],
+      active: "#3d67a8",
+      muted: tnInk(0.12),
       linePrimary: tnInk(0.45),
       lineSecondary: tnInk(0.22),
-      cta: tnInk(0.8),
+      cta: "#3d67a8",
+      ctaRadius: "3px",
+    },
+    darkSwatch: {
+      bg: "#0f0f10",
+      border: `1px solid ${tnDarkInk(0.14)}`,
+      barBg: "#171719",
+      barBorder: `1px solid ${tnDarkInk(0.1)}`,
+      barJustify: "start",
+      dots: [{ color: "#5b7cff" }, { color: tnDarkInk(0.22) }],
+      active: "#5b7cff",
+      muted: tnDarkInk(0.16),
+      linePrimary: tnDarkInk(0.54),
+      lineSecondary: tnDarkInk(0.24),
+      cta: "#5b7cff",
       ctaRadius: "3px",
     },
     customizability: {
@@ -120,6 +137,30 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
     lightFallbackAccent: "#c73518",
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
+      bg: "#fbf4e6",
+      border: "2px solid #1c140e",
+      shadow: "2px 2px 0 #d93b1f",
+      barBg: "#f3e8d2",
+      barBorder: "1px solid rgba(28, 20, 14, 0.18)",
+      barJustify: "around",
+      dots: [
+        { color: "#e59a10" },
+        { color: "#d93829" },
+        { color: "#118a78" },
+        { color: "#f5b82e" },
+        { color: "#1e824c" },
+      ],
+      active: "#fff8e7",
+      activeShadow: "1.5px 1.5px 0 #d93b1f",
+      muted: "rgba(28, 20, 14, 0.22)",
+      linePrimary: "rgba(28, 20, 14, 0.78)",
+      lineSecondary: "rgba(15, 110, 92, 0.78)",
+      cta: "#eab034",
+      ctaBorder: "1.5px solid #1c140e",
+      ctaShadow: "1.5px 1.5px 0 #d93b1f",
+      ctaRadius: "2px",
+    },
+    darkSwatch: {
       bg: "#0f0d09",
       border: "2px solid #120d09",
       shadow: "2px 2px 0 #ff5433",
@@ -148,10 +189,29 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
     ...THEME_PACK_RUNTIME_META["ai-builders"],
     label: "AI Builders",
-    description: "Obsidian dark canvas with geometric AI and Singapore Marina Bay backdrops.",
+    description: "Architectural canvas with geometric AI and Singapore Marina Bay backdrops.",
     lightFallbackAccent: "#2563eb",
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
+      bg: "#f7faff",
+      border: `1px solid ${abLightInk(0.14)}`,
+      barBg: "#eef3fb",
+      barBorder: `1px solid ${abLightInk(0.09)}`,
+      barJustify: "start",
+      dots: [
+        { color: "#2563eb" },
+        { color: "#60a5fa" },
+        { color: abLightInk(0.2) },
+      ],
+      active: "rgba(37, 99, 235, 0.16)",
+      activeShadow: "inset 2px 0 0 #2563eb",
+      muted: abLightInk(0.16),
+      linePrimary: "rgba(12, 20, 36, 0.82)",
+      lineSecondary: "rgba(29, 78, 216, 0.7)",
+      cta: "#132238",
+      ctaRadius: "4px",
+    },
+    darkSwatch: {
       bg: "#07090e",
       border: "1px solid rgba(255, 255, 255, 0.16)",
       barBg: "#030508",

@@ -1,12 +1,111 @@
 /* ── AI Builders Server Theme Pack ───────────────────────────────────────
-   Obsidian dark canvas with subtle electric builder blue (#4a9eff) accent tint
-   and bespoke z-0 geometric AI (▲ |) + Singapore Marina Bay architectural
-   backdrops. Keeps Alook's default dark typography, radii, and controls intact. */
+   Dual-mode architectural server pack:
+   - Light (base `.theme`): crisp cool porcelain blueprint canvas (#f7faff) with
+     deep obsidian-slate ink (#0c1424) and architectural cobalt drafting lines.
+   - Dark (`.theme[data-theme-mode="dark"]`): obsidian dark canvas (#07090e)
+     with electric builder blue (#4a9eff) accent tint and bespoke z-0 geometric
+     AI (▲ |) + Singapore Marina Bay architectural backdrops.
+   Relies strictly on DOM scope isolation; zero body/html/data-testid selectors. */
 
 .theme {
+  color-scheme: light;
+
+  /* ── Surface & Chrome Tokens (Light — Architectural Blueprint Daylight) ── */
+  --background: #f7faff;
+  --app-bg: #f7faff;
+  --app-frame: #e9f0fa;
+  --foreground: #0c1424;
+  --card: #ffffff;
+  --card-foreground: #0c1424;
+  --popover: #ffffff;
+  --popover-foreground: #0c1424;
+  --paper: #f2f6fd;
+  --settings-frame: #eef3fb;
+
+  /* ── Interactive & Accent Tokens ── */
+  --primary: #132238;
+  --primary-foreground: #f8fafc;
+  --secondary: #e7effb;
+  --secondary-foreground: #0c1424;
+  --muted: #e9f0fa;
+  --muted-foreground: #4c5c75;
+  --accent: #dce8fa;
+  --accent-foreground: #0c1424;
+  --link: #1d4ed8;
+  --running-bots-accent: #2563eb;
+
+  /* ── Semantic Status Tokens ── */
+  --destructive: oklch(0.55 0.21 25);
+  --warning: oklch(0.6 0.14 70);
+  --approval-pass: oklch(0.5 0.15 155);
+  --status-online: oklch(0.56 0.17 145);
+  --status-offline: #64748b;
+  --inbox-unread: #2563eb;
+  --inbox-unread-foreground: #ffffff;
+
+  /* ── Border, Input & Elevation Tokens ── */
+  --border: rgba(15, 23, 42, 0.11);
+  --input: rgba(15, 23, 42, 0.16);
+  --ring: #2563eb;
+  --radius: 0.75rem;
+  --shell-radius: 0.75rem;
+  --shell-edge-width: 1px;
+  --shell-edge-color: rgba(15, 23, 42, 0.11);
+  --surface-base: #f7faff;
+  --surface-raised: #ffffff;
+  --surface-recessed: #edf3fc;
+  --surface-recessed-shadow: none;
+  --surface-hover: #e5eefc;
+  --surface-selected: rgba(37, 99, 235, 0.12);
+  --surface-border: rgba(15, 23, 42, 0.11);
+  --message-date-divider: rgba(15, 23, 42, 0.11);
+  --e1: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --e2: 0 12px 24px -8px rgba(15, 23, 42, 0.14);
+  --shimmer: rgba(15, 23, 42, 0.06);
+  --shimmer-peak: rgba(37, 99, 235, 0.12);
+  --bubble-glow: rgba(37, 99, 235, 0.2);
+
+  /* ── Sidebar Tokens ── */
+  --sidebar: #eef3fb;
+  --sidebar-foreground: #0c1424;
+  --sidebar-primary: #2563eb;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgba(37, 99, 235, 0.12);
+  --sidebar-accent-foreground: #0c1424;
+  --sidebar-border: rgba(15, 23, 42, 0.09);
+  --sidebar-ring: #2563eb;
+
+  /* ── Code, Diagram & Forum Tag Tokens ── */
+  --code-block-bg: #f1f5fc;
+  --code-block-fg: #0f172a;
+  --code-block-border: rgba(15, 23, 42, 0.11);
+  --diagram-bg: #f1f5fc;
+  --diagram-surface: #ffffff;
+  --diagram-border: rgba(15, 23, 42, 0.12);
+  --diagram-text: #0c1424;
+  --diagram-line: #2563eb;
+  --forum-tag-text-l: 0.42;
+  --forum-tag-text-c: 0.12;
+  --forum-tag-bg-l: 0.93;
+  --forum-tag-bg-c: 0.03;
+
+  /* ── Backdrop Palette Variables (used by z-0 SVG decorations) ── */
+  --ab-ink: #f2f6fd;
+  --ab-blue: #1d4ed8;
+  --ab-blue-soft: #2563eb;
+  --ab-blue-deep: #1e40af;
+  --ab-indigo: #4f46e5;
+  --ab-grid-line: rgba(37, 99, 235, 0.1);
+  --ab-mask-white: #ffffff;
+
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.theme[data-theme-mode="dark"] {
   color-scheme: dark;
 
-  /* ── Surface & Chrome Tokens ── */
+  /* ── Surface & Chrome Tokens (Dark — Obsidian Blueprint) ── */
   --background: #07090e;
   --app-bg: #07090e;
   --app-frame: #030508;
@@ -18,7 +117,7 @@
   --paper: #0b0f18;
   --settings-frame: #080b12;
 
-  /* ── Interactive & Accent Tokens (Alook default dark buttons + subtle #4a9eff tint) ── */
+  /* ── Interactive & Accent Tokens ── */
   --primary: oklch(0.9 0.008 80);
   --primary-foreground: oklch(0.21 0.008 60);
   --secondary: #131b2b;
@@ -39,18 +138,14 @@
   --inbox-unread: #4a9eff;
   --inbox-unread-foreground: #05070b;
 
-  /* ── Border, Input & Elevation Tokens (Alook default radii) ── */
+  /* ── Border, Input & Elevation Tokens ── */
   --border: rgba(255, 255, 255, 0.11);
   --input: rgba(255, 255, 255, 0.15);
   --ring: #4a9eff;
-  --radius: 0.75rem;
-  --shell-radius: 0.75rem;
-  --shell-edge-width: 1px;
   --shell-edge-color: rgba(255, 255, 255, 0.11);
   --surface-base: #07090e;
   --surface-raised: #0f1522;
   --surface-recessed: #0c111b;
-  --surface-recessed-shadow: none;
   --surface-hover: #141c2c;
   --surface-selected: rgba(74, 158, 255, 0.14);
   --surface-border: rgba(255, 255, 255, 0.11);
@@ -85,16 +180,14 @@
   --forum-tag-bg-l: 0.24;
   --forum-tag-bg-c: 0.04;
 
-  /* ── Backdrop Palette Variables (used by z-0 SVG decorations) ── */
+  /* ── Backdrop Palette Variables ── */
   --ab-ink: #05070b;
   --ab-blue: #4a9eff;
   --ab-blue-soft: #93c5fd;
   --ab-blue-deep: #2563eb;
   --ab-indigo: #6366f1;
   --ab-grid-line: rgba(255, 255, 255, 0.06);
-
-  background-color: var(--background);
-  color: var(--foreground);
+  --ab-mask-white: #ffffff;
 }
 
 /* ── Backdrop Host Transparency & Invite Stage ── */
@@ -122,7 +215,7 @@
 .theme [data-alook="invite-landing-card"] {
   border-radius: var(--shell-radius);
   background-color: var(--card);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--border);
   box-shadow: var(--e2);
   padding: 2rem 1.75rem;
 }
