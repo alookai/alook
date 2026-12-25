@@ -15,6 +15,7 @@ import type { ConversationNavigationTarget } from "@/lib/community/navigation/co
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { runAuthoritativeServerEject } from "@/lib/community/channels/eject-server"
 import { CommunityServerModuleHost as ServerLayout } from "@/test/community-module-host"
+import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community/mobile-page-back"
 import { channelSchema } from "@/lib/community-db/schema"
 import { conversationEntryFixture } from "@/test/conversation-entry-fixtures"
 
@@ -60,7 +61,16 @@ const {
   mockCanManageServer: vi.fn((role?: string | null) => role === "owner" || role === "admin"),
   mockDismissConversation: vi.fn(),
   mockParentMetadata: { identityKnown: false, canRead: false, status: "pending", retrying: false, retry: vi.fn() },
-  mockNavigation: { entryIntent: null as { href: string; resume?: boolean } | null, push: vi.fn(), navigationPending: false, pendingHref: null as string | null },
+  mockNavigation: {
+    entryIntent: null as { href: string; resume?: boolean } | null,
+    mobileReturnHref: null as string | null,
+    push: vi.fn(),
+    replace: vi.fn(),
+    captureIntent: () => () => true,
+    publishedHref: "/c/channels/server_1/channel_1",
+    navigationPending: false,
+    pendingHref: null as string | null,
+  },
   mockPathname: { value: "/c/channels/server_1/channel_1" },
   mockViewerId: { value: "viewer_1" },
   mockClaimSecondary: vi.fn(),
@@ -449,6 +459,8 @@ describe("ChannelRoute message surface ownership", () => {
     vi.mocked(useChannelRouteModel).mockImplementation(() => mockRouteModel)
     mockUiHandlers.cancelPendingNavigation.mockClear()
     mockNavigation.push.mockReset()
+    mockNavigation.replace.mockReset()
+    mockNavigation.mobileReturnHref = null
     mockNavigation.navigationPending = false
     mockNavigation.pendingHref = null
     mockPathname.value = "/c/channels/server_1/channel_1"
@@ -1384,5 +1396,78 @@ describe("ChannelRoute message surface ownership", () => {
       onRetryServer: mockRouteModel.retryServer,
     }))
     renderer.unmount()
+  })
+
+  it.each([
+    ["channel panel", "/c/channels/server_1", "/c/channels/server_1", null],
+    ["parent channel", "/c/channels/server_1/parent_1", "/c/channels/server_1/parent_1", "/c/channels/server_1/parent_1"],
+    ["cross-channel", "/c/channels/server_1/channel_2", "/c/channels/server_1/channel_2", "/c/channels/server_1/channel_2"],
+    ["cross-scope", "/c/me", "/c/me", null],
+    ["cold deep-link", null, "/c/channels/server_1/parent_1", "/c/channels/server_1/parent_1"],
+  ] as const)("mobile thread back & backdrop (%s)", async (_label, returnHref, expectedBack, expectedBg) => {
+    configureThreadRoute()
+    mockBreakpoint.value = "mobile"
+    mockNavigation.mobileReturnHref = returnHref
+    mockedUseChannelMessageFeed.mockImplementation(() => feed({ anchorInCache: true }))
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    const now = "2026-12-26T00:00:00.000Z"
+    const base = {
+      serverId: "server_1", categoryId: "cat_1", topic: "", position: 0, parentMessageId: null,
+      messageCount: 1, archived: false, muted: false, lastMessageAt: now, createdAt: now, tags: [], pending: false, creatorId: "viewer_1",
+    }
+    await act(async () => {
+      await registry.collections.channels.utils.writeInsert([
+        channelSchema.parse({ ...base, id: "parent_1", name: "general", type: "text", parentChannelId: null }),
+        channelSchema.parse({ ...base, id: "channel_2", name: "random", type: "text", parentChannelId: null }),
+        channelSchema.parse({
+          ...base, id: "channel_1", name: "thread", type: "thread", parentChannelId: "parent_1", parentMessageId: "opener_1",
+        }),
+      ])
+    })
+    let registeredBack: MobilePageBack | null = null
+    const pageBackRegistry = {
+      register: (req: MobilePageBack) => {
+        registeredBack = req
+        return () => { if (registeredBack === req) registeredBack = null }
+      },
+    }
+    let renderer!: ReturnType<typeof render>
+    await act(async () => {
+      renderer = render(React.createElement(MobilePageBackContext.Provider, { value: pageBackRegistry }, routeElement()))
+    })
+    try {
+      const layers = renderer.container.querySelectorAll<HTMLElement>("[data-mobile-page-active]")
+      const bg = renderer.container.querySelector<HTMLElement>('[data-mobile-page-active="false"]')
+      expect(layers).toHaveLength(expectedBg ? 2 : 1)
+      if (expectedBg) {
+        expect(bg).not.toHaveAttribute("hidden")
+        expect(bg?.querySelector("[data-community-target-href]")).toHaveAttribute("data-community-target-href", expectedBg)
+      } else {
+        expect(bg).toBeNull()
+      }
+      const wrong = expectedBack === "/c/channels/server_1" ? "/c/channels/server_1/parent_1" : "/c/channels/server_1"
+      expect(registeredBack!(wrong)).toBe(false)
+      let accepted = false
+      act(() => { accepted = registeredBack!(expectedBack) })
+      expect(accepted).toBe(true)
+      act(() => mockHeaderParentNavigate.current?.())
+      expect(mockUiHandlers.goBackMobile).toHaveBeenCalledExactlyOnceWith(expectedBack)
+    } finally {
+      renderer.unmount()
+    }
+  })
+
+  it("keeps desktop thread Back navigating to structural parent even when mobileReturnHref is server root", async () => {
+    configureThreadRoute()
+    mockBreakpoint.value = "desktop"
+    mockNavigation.mobileReturnHref = "/c/channels/server_1"
+    mockedUseChannelMessageFeed.mockImplementation(() => feed({ anchorInCache: true }))
+    const renderer = await renderRouteAsync()
+    try {
+      act(() => mockHeaderParentNavigate.current?.())
+      expect(mockUiHandlers.goBackMobile).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/parent_1")
+    } finally {
+      renderer.unmount()
+    }
   })
 })

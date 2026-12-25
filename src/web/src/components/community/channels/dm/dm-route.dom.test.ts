@@ -10,11 +10,17 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ingestDms } from "@/lib/community-db/sync"
+import { CommunityRouteContext, type CommunityNavigationController } from "@/contexts/community/route-frame"
+import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community/mobile-page-back"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 
 function RouteUi({ children }: PropsWithChildren) {
   const runtime = useCommunityRuntime()
   useLayoutEffect(() => {
-    runtime.ui.actions.registerUiHandlers({ cancelPendingNavigation: mocks.cancel })
+    runtime.ui.actions.registerUiHandlers({
+      cancelPendingNavigation: mocks.cancel,
+      ...(mocks.goBackMobile ? { goBackMobile: mocks.goBackMobile } : {}),
+    })
   }, [runtime])
   return children
 }
@@ -29,11 +35,17 @@ const mocks = vi.hoisted(() => ({
   last: "dm-a",
   cold: false,
   dmLoading: false,
-  replace: vi.fn(), clear: vi.fn(), purge: vi.fn(), cancel: vi.fn(), consume: vi.fn(),
+  push: vi.fn(),
+  replace: vi.fn(),
+  goBackMobile: null as null | ReturnType<typeof vi.fn>,
+  clear: vi.fn(), purge: vi.fn(), cancel: vi.fn(), consume: vi.fn(),
 }))
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, replace: mocks.replace }) }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer" }) }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
+vi.mock("@/hooks/use-mobile", () => ({
+  useBreakpoint: () => mocks.breakpoint,
+  useIsMobile: () => mocks.breakpoint === "mobile",
+}))
 vi.mock("@/hooks/community/use-channel-metadata", async importOriginal => {
   const actual=await importOriginal<typeof import("@/hooks/community/use-channel-metadata")>()
   return {...actual,useChannelMetadata:(...args:Parameters<typeof actual.useChannelMetadata>)=>mocks.realMetadata ? actual.useChannelMetadata(...args) : mocks.verification}
@@ -91,7 +103,18 @@ beforeEach(() => {
   mocks.last = "dm-a"
   mocks.cold = false
   mocks.dmLoading = false
-  for (const callback of [mocks.replace, mocks.clear, mocks.purge, mocks.cancel, mocks.consume, mocks.verification.retry]) callback.mockClear()
+  mocks.goBackMobile = null
+  for (const callback of [
+    mocks.push,
+    mocks.replace,
+    mocks.clear,
+    mocks.purge,
+    mocks.cancel,
+    mocks.consume,
+    mocks.verification.retry,
+  ]) {
+    callback.mockClear()
+  }
 })
 
 describe("DM target main owns identity, retry and fallback", () => {
@@ -309,4 +332,101 @@ it("renders DM sidechat with bot peer (warm + cold roster), hides Leave, enables
     await waitFor(() => expect(threadSurfaceProps.toast).toHaveBeenCalledWith("You no longer have access to this conversation."))
     expect(mocks.replace).toHaveBeenCalledWith("/c/me/dm-bot")
   } finally { view.unmount() }
+})
+
+describe("DM sidechat & group DM thread mobile swipe-back and backdrop alignment", () => {
+  async function renderSidechat(opts: {
+    breakpoint: "mobile" | "desktop"
+    returnHref: string | null
+    goBackMobile?: ReturnType<typeof vi.fn> | null
+  }) {
+    threadSurfaceProps.last = null
+    mocks.breakpoint = opts.breakpoint
+    mocks.verification.status = "readable"
+    mocks.goBackMobile = opts.goBackMobile ?? null
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    const now = "2026-12-26T00:00:00.000Z"
+    const base = {
+      serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+      messageCount: 1, archived: false, muted: false, lastMessageAt: now, createdAt: now, tags: [], pending: false,
+    }
+    await act(async () => {
+      await registry.collections.channels.utils.writeInsert([
+        { ...base, id: "dm-bot", name: null, type: "dm", parentChannelId: null, creatorId: "viewer" },
+        { ...base, id: "th-sidechat", name: "Task thread", type: "thread", parentChannelId: "dm-bot", creatorId: "viewer" },
+      ])
+    })
+    const navReplace = vi.fn()
+    const navPush = vi.fn()
+    const navigation: CommunityNavigationController = {
+      publishedHref: "/c/me/th-sidechat", pendingHref: null, navigationPending: false, mobileReturnHref: opts.returnHref,
+      captureIntent: () => () => true, push: navPush, pushImmediate: vi.fn(), replace: navReplace,
+      resolveAndPush: vi.fn(async () => true), cancelPendingNavigation: vi.fn(),
+    }
+    let registeredBack: MobilePageBack | null = null
+    const registryBack = {
+      register: (req: MobilePageBack) => {
+        registeredBack = req
+        return () => { if (registeredBack === req) registeredBack = null }
+      },
+    }
+    const routeValue = {
+      breakpoint: opts.breakpoint,
+      frame: { ...normalizeCommunityHref("/c/me/th-sidechat"), revision: 1 },
+      navigation,
+      ownerDeleteRouteScope: undefined,
+    }
+    const view = render(React.createElement(
+      CommunityRouteContext.Provider, { value: routeValue },
+      React.createElement(MobilePageBackContext.Provider, { value: registryBack },
+        React.createElement(DmRoute, { dmId: "th-sidechat" })),
+    ))
+    await waitFor(() => expect(screen.getByTestId("sidechat-surface")).toBeInTheDocument())
+    return { view, navReplace, navPush, getRegisteredBack: () => registeredBack }
+  }
+
+  it.each([
+    ["DM sidebar /c/me", "/c/me", false, "/c/me"],
+    ["parent DM /c/me/dm-bot", "/c/me/dm-bot", true, "/c/me/dm-bot"],
+    ["cold deep-link", null, true, "/c/me/dm-bot"],
+  ] as const)("mobile back & backdrop (%s)", async (_label, returnHref, expectBackdrop, expectedBack) => {
+    const goBackMobile = vi.fn()
+    const { view, navPush, getRegisteredBack } = await renderSidechat({ breakpoint: "mobile", returnHref, goBackMobile })
+    try {
+      const backdrop = view.container.querySelector('main[data-channel-id="dm-bot"]')
+      expect(Boolean(backdrop)).toBe(expectBackdrop)
+      const wrong = expectedBack === "/c/me" ? "/c/me/dm-bot" : "/c/me"
+      expect(getRegisteredBack()!(wrong)).toBe(false)
+      let accepted = false
+      act(() => { accepted = getRegisteredBack()!(expectedBack) })
+      expect(accepted).toBe(true)
+      act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
+      expect(goBackMobile).toHaveBeenCalledExactlyOnceWith(expectedBack)
+      expect(navPush).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("falls back to navigation.replace(resume:true) on mobile back when goBackMobile is absent", async () => {
+    const { view, navReplace } = await renderSidechat({ breakpoint: "mobile", returnHref: "/c/me" })
+    try {
+      act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
+      expect(navReplace).toHaveBeenCalledExactlyOnceWith("/c/me", { resume: true })
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("keeps desktop thread Back pushing structural parent DM even when mobileReturnHref is /c/me", async () => {
+    const goBackMobile = vi.fn()
+    const { view, navPush } = await renderSidechat({ breakpoint: "desktop", returnHref: "/c/me", goBackMobile })
+    try {
+      act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
+      expect(navPush).toHaveBeenCalledExactlyOnceWith("/c/me/dm-bot")
+      expect(goBackMobile).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+    }
+  })
 })

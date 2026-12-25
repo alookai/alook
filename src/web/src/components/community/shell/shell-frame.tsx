@@ -37,6 +37,7 @@ import {
   resolveCommunityRoute,
   type CommunityCommittedFrame,
 } from "@/lib/community/navigation/community-route"
+import { resolveMobileThreadBackTarget } from "@/lib/community/navigation/mobile-return-stack"
 import { communityKeys } from "@/lib/query-keys"
 
 import { useCommunityWsStore } from "@/stores/community/ws"
@@ -144,18 +145,28 @@ export function ShellFrame(props: ShellFrameProps) {
   const displayedChannelId = targetModulePlan ? targetChannelId : committedChannelId
   const displayedChannel = targetModulePlan ? targetRouteChannel : committedChannel
   const displayedRoute = target ? resolveCommunityRoute(target.href) : route
-  const mobileParentPath = displayedModule.sidebar.kind === "server"
+  const isDisplayedServerThread = displayedModule.sidebar.kind === "server"
     && displayedChannel?.id === displayedChannelId
     && displayedChannel.serverId === displayedModule.sidebar.serverId
-    && displayedChannel.parentChannelId
+    && Boolean(displayedChannel.parentChannelId)
+  const isDisplayedDmThread = displayedModule.sidebar.kind === "me"
+    && displayedModule.main.kind === "dm"
+    && displayedChannel?.id === displayedChannelId
+    && displayedChannel.serverId === null
+    && Boolean(displayedChannel.parentChannelId)
+  const structuralMobileParentPath = isDisplayedServerThread
+    && displayedModule.sidebar.kind === "server" && displayedChannel?.parentChannelId
     ? channelHref(displayedModule.sidebar.serverId, displayedChannel.parentChannelId)
-    : displayedModule.sidebar.kind === "me"
-      && displayedModule.main.kind === "dm"
-      && displayedChannel?.id === displayedChannelId
-      && displayedChannel.serverId === null
-      && displayedChannel.parentChannelId
+    : isDisplayedDmThread && displayedChannel?.parentChannelId
       ? dmHref(displayedChannel.parentChannelId)
       : displayedRoute.parentPath
+  const mobileParentPath = (isDisplayedServerThread || isDisplayedDmThread) && structuralMobileParentPath
+    ? resolveMobileThreadBackTarget({
+        returnHref: navigation.mobileReturnHref,
+        fallbackParentPath: structuralMobileParentPath,
+        currentHref: target?.href ?? committedFrame.href,
+      })
+    : structuralMobileParentPath
   const targetReady = targetServerId
     ? queryClient.getQueryData(communityKeys.server(targetServerId)) !== undefined
       || targetServer !== undefined

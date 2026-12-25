@@ -37,6 +37,10 @@ import { useForumOpenerHint } from "@/hooks/community/use-forum-opener-hint"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useRenameChannel, useSetChannelNotif } from "@/hooks/community/mutations"
 import { channelHref, normalizeCommunityHref, serverRootHref } from "@/lib/community/navigation/community-route"
+import {
+  resolveMobileThreadBackTarget,
+  resolveSameServerBackgroundChannelId,
+} from "@/lib/community/navigation/mobile-return-stack"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunityNavigationController } from "@/contexts/community/route-frame"
@@ -88,7 +92,7 @@ type ChannelRouteProps = {
 }
 
 export function ChannelRoute(props: ChannelRouteProps) {
-  const { breakpoint } = useCommunityRouteFrame()
+  const { breakpoint, navigation } = useCommunityRouteFrame()
   const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
   const [mobileInitialId, setMobileInitialId] = useState<string | null>(() => (breakpoint === "mobile" ? props.channelId : null))
   const enteringMobile = breakpoint === "mobile" && mobileInitialId === null
@@ -106,11 +110,23 @@ export function ChannelRoute(props: ChannelRouteProps) {
   const previous = isMobileRoute && !enteringMobile
     ? (retained.current !== props.channelId ? retained.current : retained.previous)
     : null
-  const backgroundId = isMobileRoute ? parentId ?? (identity === undefined ? previous : null) : null
+  const currentHref = channelHref(props.serverParam, props.channelId)
+  const threadBackTarget = parentId
+    ? resolveMobileThreadBackTarget({
+        returnHref: navigation.mobileReturnHref, fallbackParentPath: channelHref(props.serverParam, parentId), currentHref,
+      })
+    : null
+  const visibleBackgroundId = threadBackTarget
+    ? resolveSameServerBackgroundChannelId(threadBackTarget, decodeURIComponent(props.serverParam), props.channelId)
+    : null
+  const backgroundId = isMobileRoute ? (parentId ? visibleBackgroundId : (identity === undefined ? previous : null)) : null
   const ids = backgroundId && backgroundId !== props.channelId ? [backgroundId, props.channelId] : [props.channelId]
   return <>{ids.map(id => <ConversationActivityContext key={!isMobileRoute || id === initialId ? "initial" : id} value={id === props.channelId}>
     <ConversationPresentationContext value={id === props.channelId}>
-      <ChannelRouteLayer {...props} channelId={id} foreground={id === props.channelId} backgroundVisible={id === parentId} routeCommitted={id === props.channelId ? props.routeCommitted : true} targetHref={id === props.channelId ? props.targetHref : channelHref(props.serverParam, id)} />
+      <ChannelRouteLayer {...props} channelId={id} foreground={id === props.channelId}
+        backgroundVisible={visibleBackgroundId !== null && id === visibleBackgroundId}
+        routeCommitted={id === props.channelId ? props.routeCommitted : true}
+        targetHref={id === props.channelId ? props.targetHref : channelHref(props.serverParam, id)} />
     </ConversationPresentationContext>
   </ConversationActivityContext>)}</>
 }
@@ -159,10 +175,14 @@ function ChannelRouteLayer({ serverParam, channelId, targetHref, routeCommitted 
     serverId={serverId} serverParam={serverParam} channelId={channelId}
     searchParams={searchParams} routeCommitted={routeCommitted} resume={resume}
     routeModel={routeModel} anchorSeq={anchorSeq} silentAnchorRestore={silentAnchorRestore} currentUser={currentUser} />
-  return <MobilePage active={foreground} backgroundVisible={backgroundVisible}
-    parentPath={routeModel.layoutHint.parentChannelId ? channelHref(serverParam, routeModel.layoutHint.parentChannelId) : serverRootHref(serverParam)}>
-    {content}
-  </MobilePage>
+  const parentChannelId = routeModel.layoutHint.parentChannelId
+  const fallbackParentPath = parentChannelId ? channelHref(serverParam, parentChannelId) : serverRootHref(serverParam)
+  const mobileParentPath = parentChannelId && foreground
+    ? resolveMobileThreadBackTarget({
+        returnHref: navigation.mobileReturnHref, fallbackParentPath, currentHref: channelHref(serverParam, channelId),
+      })
+    : fallbackParentPath
+  return <MobilePage active={foreground} backgroundVisible={backgroundVisible} parentPath={mobileParentPath}>{content}</MobilePage>
 }
 
 function ChannelRouteFrame(target: RouteTarget) {
@@ -413,10 +433,18 @@ function ChannelTargetPane({
     navigateAfterLeave(serverRootHref(serverParam))
   }, [navigateAfterLeave, serverParam])
   const navigateParent = useCallback(() => {
-    const parentChannelId = currentChannelMeta?.parentChannelId
+    const parentChannelId = currentChannelMeta?.parentChannelId ?? routeModel.layoutHint.parentChannelId
     if (!parentChannelId) return
-    navigateAfterLeave(channelHref(serverParam, parentChannelId))
-  }, [currentChannelMeta?.parentChannelId, navigateAfterLeave, serverParam])
+    const fallbackParentPath = channelHref(serverParam, parentChannelId)
+    navigateAfterLeave(breakpoint === "mobile"
+      ? resolveMobileThreadBackTarget({
+          returnHref: navigationRef.current.mobileReturnHref, fallbackParentPath, currentHref: channelHref(serverParam, channelId),
+        })
+      : fallbackParentPath)
+  }, [
+    breakpoint, channelId, currentChannelMeta?.parentChannelId, navigateAfterLeave,
+    navigationRef, routeModel.layoutHint.parentChannelId, serverParam,
+  ])
   const setNotificationLevel = useCallback((level: ChannelNotifLevel) => {
     setChannelNotif({ channelId, level }, {
       onError: (error) => toastApiError(error, "Failed to update notification level"),
