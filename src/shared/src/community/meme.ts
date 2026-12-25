@@ -322,10 +322,10 @@ export function sniffMemeThumbnailImage(bytes: Uint8Array): SniffedMemeThumbnail
 
 export function validateMemeThumbnailBytes(
   bytes: Uint8Array,
-): { ok: true; contentType: MemeThumbnailMimeType } | { ok: false; error: string } {
+): { ok: true; contentType: MemeThumbnailMimeType; width: number; height: number } | { ok: false; error: string } {
   const sniffed = sniffMemeThumbnailImage(bytes);
   if (!sniffed) return { ok: false, error: "invalid thumbnail (allowed static jpeg, png, or webp)" };
   return Math.max(sniffed.width, sniffed.height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX
     ? { ok: false, error: "thumbnail dimensions too large" }
-    : { ok: true, contentType: sniffed.contentType };
+    : { ok: true, contentType: sniffed.contentType, width: sniffed.width, height: sniffed.height };
 }

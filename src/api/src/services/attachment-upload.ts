@@ -24,7 +24,11 @@ import {
   type CommunityMemeResource,
 } from "@alook/shared"
 import { isTransientD1Error, queries, withD1Retry, type AttachmentUploadScope, type Database } from "@alook/shared/db"
-import { isInlineAttachmentContentType } from "./attachment-media"
+import {
+  isInlineAttachmentContentType,
+  isVideoContentType,
+  sniffVideoContentType,
+} from "./attachment-media"
 import { requireChildSurface, requireMessageBearingSurface } from "./channel-write-guard"
 import { attachmentThumbnailUrl, attachmentUrl } from "./member-dto"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
@@ -52,7 +56,12 @@ export type MemeMutationResult =
   | { ok: true; status: 200; meme: null; deduped: true; builtin: true; builtinSlug: BuiltinMemeSlug }
   | { ok: false; status: 400 | 404 | 409 | 413 | 502; error: string }
 
-type MemeThumbnailPayload = { bytes: Uint8Array; contentType: string }
+type MemeThumbnailPayload = {
+  bytes: Uint8Array
+  contentType: string
+  width?: number
+  height?: number
+}
 
 interface ParsedUpload {
   file: File
@@ -128,7 +137,15 @@ async function validateStickerThumbnailFile(
   if (!bytes) return { ok: false, status: 400, error: "thumbnail too large" }
   const validated = validateMemeThumbnailBytes(bytes)
   return validated.ok
-    ? { ok: true, payload: { bytes, contentType: validated.contentType } }
+    ? {
+        ok: true,
+        payload: {
+          bytes,
+          contentType: validated.contentType,
+          width: validated.width,
+          height: validated.height,
+        },
+      }
     : { ok: false, status: 400, error: validated.error }
 }
 
@@ -268,8 +285,13 @@ export async function handleAttachmentUpload(
     contentType = sniffed.contentType
     width = sniffed.width
     height = sniffed.height
+  } else {
+    const headBytes = new Uint8Array(await file.slice(0, 32).arrayBuffer())
+    const sniffedVideo = sniffVideoContentType(file.name, headBytes, contentType)
+    if (sniffedVideo) contentType = sniffedVideo
   }
 
+  const isVideo = isVideoContentType(contentType)
   const thumbnailRequired =
     displayMode !== ATTACHMENT_DISPLAY_MODE_STICKER
     && isInlineAttachmentContentType(contentType)
@@ -284,14 +306,18 @@ export async function handleAttachmentUpload(
   let thumbnailContentType: string | undefined
   let thumbnailData: File | Uint8Array | undefined = thumbnail
   if (thumbnail) {
-    if (!isInlineAttachmentContentType(contentType)) {
-      return { ok: false, status: 400, error: "thumbnail requires a supported raster image" }
+    if (!isInlineAttachmentContentType(contentType) && !isVideo) {
+      return { ok: false, status: 400, error: "thumbnail requires a supported raster image or video" }
     }
-    if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
+    if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER || isVideo) {
       const validated = await validateStickerThumbnailFile(thumbnail)
       if (!validated.ok) return validated
       thumbnailData = validated.payload.bytes
       thumbnailContentType = validated.payload.contentType
+      if (isVideo && (width === undefined || height === undefined)) {
+        width = validated.payload.width
+        height = validated.payload.height
+      }
     } else {
       if (thumbnail.size > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
         return { ok: false, status: 400, error: "thumbnail too large" }

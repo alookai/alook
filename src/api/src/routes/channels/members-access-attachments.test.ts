@@ -660,4 +660,119 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(bot503.status).toBe(503)
     expect(bot503.headers.get("Retry-After")).toBe("1")
   })
+
+  it("normalizes octet-stream video MIME via magic bytes and accepts optional verified video thumbnails + dimensions", async () => {
+    // Minimal valid 1x1 PNG bytes for thumbnail verification.
+    const png1x1 = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+      0x89, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+      0x44, 0xae, 0x42, 0x60, 0x82,
+    ])
+    const mp4Ftyp = Uint8Array.from([
+      0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70,
+      0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+      0x69, 0x73, 0x6f, 0x6d,
+    ])
+    const webmEbml = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01])
+    const gif1x1 = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00])
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    const env = makeEnv()
+
+    // 1. application/octet-stream .mp4 with real ftyp magic + valid PNG thumbnail + width/height
+    q.communityAttachment.createAttachment.mockResolvedValueOnce({
+      id: "att_vid_1",
+      filename: "clip.mp4",
+    })
+    const mp4Form = new FormData()
+    mp4Form.append("file", new File([mp4Ftyp], "clip.mp4", { type: "application/octet-stream" }))
+    mp4Form.append("thumbnail", new File([png1x1], "poster.png", { type: "image/png" }))
+    mp4Form.append("width", "1280")
+    mp4Form.append("height", "720")
+    const mp4Res = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: mp4Form,
+      env,
+    })
+    expect(mp4Res.status).toBe(200)
+    await expect(mp4Res.json()).resolves.toEqual({
+      id: "att_vid_1",
+      filename: "clip.mp4",
+      contentType: "video/mp4",
+      size: mp4Ftyp.byteLength,
+      hasThumbnail: true,
+      width: 1280,
+      height: 720,
+    })
+    expect(q.communityAttachment.createAttachment).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        contentType: "video/mp4",
+        thumbnailR2Key: expect.stringMatching(/^attachment-thumbnails\/sha256\/[a-f0-9]{64}$/),
+        width: 1280,
+        height: 720,
+      }),
+    )
+
+    // 2. Video upload with verified thumbnail and omitted width/height falls back to thumbnail dimensions
+    q.communityAttachment.createAttachment.mockResolvedValueOnce({
+      id: "att_vid_thumb_dims",
+      filename: "clip-nodims.mp4",
+    })
+    const noDimsForm = new FormData()
+    noDimsForm.append("file", new File([mp4Ftyp], "clip-nodims.mp4", { type: "video/mp4" }))
+    noDimsForm.append("thumbnail", new File([png1x1], "poster.png", { type: "image/png" }))
+    const noDimsRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: noDimsForm,
+      env,
+    })
+    expect(noDimsRes.status).toBe(200)
+    await expect(noDimsRes.json()).resolves.toMatchObject({
+      id: "att_vid_thumb_dims",
+      contentType: "video/mp4",
+      hasThumbnail: true,
+      width: 1,
+      height: 1,
+    })
+
+    // 3. application/octet-stream .webm with EBML magic + no thumbnail (N <-> N+1 optional poster)
+    q.communityAttachment.createAttachment.mockResolvedValueOnce({
+      id: "att_vid_2",
+      filename: "screen.webm",
+    })
+    const webmForm = new FormData()
+    webmForm.append("file", new File([webmEbml], "screen.webm", { type: "application/octet-stream" }))
+    const webmRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: webmForm,
+      env,
+    })
+    expect(webmRes.status).toBe(200)
+    await expect(webmRes.json()).resolves.toMatchObject({
+      id: "att_vid_2",
+      contentType: "video/webm",
+      hasThumbnail: false,
+    })
+
+    // 3. Fake .mp4 with plain text bytes must NOT be normalized to video/mp4 and rejects thumbnail
+    const fakeForm = new FormData()
+    fakeForm.append("file", new File(["not-a-video-file"], "fake.mp4", { type: "application/octet-stream" }))
+    fakeForm.append("thumbnail", new File([png1x1], "poster.png", { type: "image/png" }))
+    const fakeRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: fakeForm,
+      env,
+    })
+    expect(fakeRes.status).toBe(400)
+
+    // 4. Video with animated GIF thumbnail or invalid bytes is rejected with 400
+    const badThumbForm = new FormData()
+    badThumbForm.append("file", new File([mp4Ftyp], "clip.mp4", { type: "video/mp4" }))
+    badThumbForm.append("thumbnail", new File([gif1x1], "anim.gif", { type: "image/gif" }))
+    const badThumbRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: badThumbForm,
+      env,
+    })
+    expect(badThumbRes.status).toBe(400)
+  })
 })

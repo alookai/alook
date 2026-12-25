@@ -159,33 +159,128 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes)
   })
 
-  it("serves human audio/video 206 byte ranges with 4 MiB cap, HEAD fallback, and 416 errors", async () => {
+  it(
+    "serves human audio/video streaming 206 byte ranges with ETag, If-Range, open ranges > 4 MiB, HEAD fallback, and 416 errors",
+    async () => {
     const bytes = Uint8Array.from({ length: 10 }, (_, idx) => idx)
-    m.getReadableAttachmentById.mockResolvedValue(persistedRow({ filename: "clip.mp4", contentType: "video/mp4", size: 10 }))
+    const rangeArrayBuffer = vi.fn(async () => {
+      throw new Error("206 byte ranges must stream without calling obj.arrayBuffer()")
+    })
+    m.getReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "clip.mp4", contentType: "application/octet-stream", size: 10 }),
+    )
     m.r2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
       const range = options?.range as { offset: number; length: number }
-      return r2Object({}, bytes.slice(range.offset, range.offset + range.length))
+      return r2Object({ arrayBuffer: rangeArrayBuffer }, bytes.slice(range.offset, range.offset + range.length))
     })
 
     const res206 = await humanGet("c1/attachments/att_1", { Range: "bytes=2-5" })
     expect(res206.status).toBe(206)
+    expect(res206.headers.get("Content-Type")).toBe("video/mp4")
     expect(res206.headers.get("Content-Range")).toBe("bytes 2-5/10")
     expect(res206.headers.get("Content-Length")).toBe("4")
     expect(res206.headers.get("Accept-Ranges")).toBe("bytes")
+    expect(res206.headers.get("ETag")).toBe('"etag-v1"')
+    expect(rangeArrayBuffer).not.toHaveBeenCalled()
     expect(new Uint8Array(await res206.arrayBuffer())).toEqual(bytes.slice(2, 6))
+
+    // Open-ended range > 4 MiB streams full remaining length without a 4 MiB clamp.
+    const largeSize = 15 * 1024 * 1024
+    const streamChunk = new Uint8Array([7, 8, 9])
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ filename: "big.m4v", contentType: "application/octet-stream", size: largeSize }),
+    )
+    m.r2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
+      expect(options?.range).toEqual({ offset: 0, length: largeSize })
+      return r2Object({ size: largeSize, arrayBuffer: rangeArrayBuffer }, streamChunk)
+    })
+    const openRangeRes = await humanGet("c1/attachments/att_1", { Range: "bytes=0-" })
+    expect(openRangeRes.status).toBe(206)
+    expect(openRangeRes.headers.get("Content-Type")).toBe("video/mp4")
+    expect(openRangeRes.headers.get("Content-Range")).toBe(`bytes 0-${largeSize - 1}/${largeSize}`)
+    expect(openRangeRes.headers.get("Content-Length")).toBe(String(largeSize))
+    expect(openRangeRes.headers.get("ETag")).toBe('"etag-v1"')
+    expect(rangeArrayBuffer).not.toHaveBeenCalled()
+
+    // Matching If-Range uses 0 head() calls and 1 get() call on the hot path.
+    m.r2Head.mockClear()
+    m.r2Get.mockClear()
+    m.r2Get.mockResolvedValueOnce(r2Object({ arrayBuffer: rangeArrayBuffer }, bytes.slice(1, 4)))
+    const ifRangeMatch = await humanGet("c1/attachments/att_1", { Range: "bytes=1-3", "If-Range": '"etag-v1"' })
+    expect(ifRangeMatch.status).toBe(206)
+    expect(ifRangeMatch.headers.get("ETag")).toBe('"etag-v1"')
+    expect(ifRangeMatch.headers.get("Content-Range")).toBe("bytes 1-3/10")
+    expect(m.r2Head).not.toHaveBeenCalled()
+    expect(m.r2Get).toHaveBeenCalledTimes(1)
+
+    // Mismatched If-Range cancels the ranged body and falls back to full 200 OK without head().
+    const rangeCancel = vi.fn(async () => undefined)
+    m.r2Head.mockClear()
+    m.r2Get.mockClear()
+    m.r2Get
+      .mockResolvedValueOnce(
+        r2Object({ body: new ReadableStream({ cancel: rangeCancel }), arrayBuffer: rangeArrayBuffer }, bytes.slice(1, 4)),
+      )
+      .mockResolvedValueOnce(r2Object({}, bytes))
+    const ifRangeMismatch = await humanGet("c1/attachments/att_1", { Range: "bytes=1-3", "If-Range": '"stale"' })
+    expect(ifRangeMismatch.status).toBe(200)
+    expect(ifRangeMismatch.headers.get("Content-Range")).toBeNull()
+    expect(ifRangeMismatch.headers.get("ETag")).toBe('"etag-v1"')
+    expect(m.r2Head).not.toHaveBeenCalled()
+    expect(rangeCancel).toHaveBeenCalledOnce()
+    expect(new Uint8Array(await ifRangeMismatch.arrayBuffer())).toEqual(bytes)
+
+    // Weak If-Range validator skips ranged get directly (0 head(), 1 full get() -> 200 OK).
+    m.r2Head.mockClear()
+    m.r2Get.mockClear()
+    m.r2Get.mockResolvedValueOnce(r2Object({}, bytes))
+    const ifRangeWeak = await humanGet("c1/attachments/att_1", { Range: "bytes=1-3", "If-Range": 'W/"etag-v1"' })
+    expect(ifRangeWeak.status).toBe(200)
+    expect(ifRangeWeak.headers.get("Content-Range")).toBeNull()
+    expect(m.r2Head).not.toHaveBeenCalled()
+    expect(m.r2Get).toHaveBeenCalledTimes(1)
 
     const res416 = await humanGet("c1/attachments/att_1", { Range: "bytes=99-" })
     expect(res416.status).toBe(416)
     expect(res416.headers.get("Cache-Control")).toBe("private, no-store")
     expect(res416.headers.get("Content-Range")).toBe("bytes */10")
 
-    m.getReadableAttachmentById.mockResolvedValue(persistedRow({ filename: "clip.mov", contentType: "video/quicktime", size: null }))
-    m.r2Head.mockResolvedValueOnce({ size: 10 })
-    m.r2Get.mockResolvedValueOnce(r2Object({}, bytes.slice(4, 7)))
+    m.getReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "clip.mov", contentType: "video/quicktime", size: null }),
+    )
+    m.r2Head.mockResolvedValueOnce({ size: 10, httpEtag: '"etag-mov"' })
+    m.r2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"etag-mov"', arrayBuffer: rangeArrayBuffer }, bytes.slice(4, 7)))
     const resHead = await humanGet("c1/attachments/att_1", { Range: "bytes=4-6" })
     expect(resHead.status).toBe(206)
     expect(m.r2Head).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
     expect(resHead.headers.get("Content-Range")).toBe("bytes 4-6/10")
+    expect(resHead.headers.get("ETag")).toBe('"etag-mov"')
+  })
+
+  it("queries read replica first on GET attachment & thumbnail and falls back to primary on miss", async () => {
+    const dbMod = await import("../services/db")
+    const getDbMock = vi.mocked(dbMod.getDb)
+    const getPrimaryMock = vi.mocked(dbMod.getPrimaryDb)
+
+    // Replica hit on GET attachment: primary is never used for attachment authorization.
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow())
+    m.r2Get.mockResolvedValueOnce(r2Object())
+    const hitRes = await humanGet("c1/attachments/att_1")
+    expect(hitRes.status).toBe(200)
+    expect(getDbMock).toHaveBeenCalledTimes(1)
+    expect(m.getReadableAttachmentById).toHaveBeenCalledWith({ kind: "read-db" }, "att_1", "u1")
+
+    // Replica miss -> falls back to primary DB for read-your-own-writes immediately after upload.
+    m.getReadableAttachmentById.mockClear()
+    getDbMock.mockClear()
+    getPrimaryMock.mockClear()
+    m.getReadableAttachmentById.mockResolvedValueOnce(null).mockResolvedValueOnce(persistedRow())
+    m.r2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"thumb-primary"' }, new Uint8Array([0xff, 0xd8, 0xff])))
+    const fallbackThumb = await humanGet("c1/attachments/att_1/thumbnail")
+    expect(fallbackThumb.status).toBe(200)
+    expect(fallbackThumb.headers.get("ETag")).toBe('"thumb-primary"')
+    expect(m.getReadableAttachmentById).toHaveBeenNthCalledWith(1, { kind: "read-db" }, "att_1", "u1")
+    expect(m.getReadableAttachmentById).toHaveBeenNthCalledWith(2, { kind: "primary-db" }, "att_1", "u1")
   })
 
   it("rejects legacy ?preview=html on /api/community/channels/:id/attachments/:attachmentId with 404 and never serves HTML on alook.ai", async () => {
@@ -500,5 +595,48 @@ describe("GET attachment download and thumbnail routes", () => {
     )
     expect(tokenRes.status).toBe(503)
     expect(tokenRes.headers.get("Retry-After")).toBe("1")
+  })
+
+  it("honors RFC 9110 If-None-Match before Range (304 on match with body canceled, 206 on mismatch, 0 head calls)", async () => {
+    const mp4Row = () =>
+      persistedRow({
+        id: "att_inm_range",
+        filename: "clip.mp4",
+        contentType: "video/mp4",
+        size: 1024,
+      })
+    const cancel = vi.fn(async () => undefined)
+    m.getReadableAttachmentById.mockResolvedValueOnce(mp4Row())
+    m.r2Get.mockResolvedValueOnce(
+      r2Object({
+        httpEtag: '"mp4-v1"',
+        size: 1024,
+        body: new ReadableStream({ cancel }),
+      }),
+    )
+
+    const notMod = await humanGet("c1/attachments/att_inm_range", {
+      Range: "bytes=32-63",
+      "If-None-Match": '"mp4-v1"',
+    })
+    expect(notMod.status).toBe(304)
+    expect(notMod.headers.get("ETag")).toBe('"mp4-v1"')
+    expect(notMod.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(m.r2Head).not.toHaveBeenCalled()
+    expect(m.r2Get).toHaveBeenCalledTimes(1)
+
+    const slice = new Uint8Array([1, 2, 3, 4])
+    m.getReadableAttachmentById.mockResolvedValueOnce(mp4Row())
+    m.r2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"mp4-v1"', size: 1024 }, slice))
+    const mismatch = await humanGet("c1/attachments/att_inm_range", {
+      Range: "bytes=0-3",
+      "If-None-Match": '"mp4-old"',
+    })
+    expect(mismatch.status).toBe(206)
+    expect(mismatch.headers.get("ETag")).toBe('"mp4-v1"')
+    expect(mismatch.headers.get("Content-Range")).toBe("bytes 0-3/1024")
+    expect(new Uint8Array(await mismatch.arrayBuffer())).toEqual(slice)
+    expect(m.r2Head).not.toHaveBeenCalled()
   })
 })

@@ -3,6 +3,7 @@ export * from "./automation/automation-setup";
 export * from "./contracts/diagnostics-contract";
 export * from "./community/attention";
 export * from "./community/meme";
+export { relocateMp4MoovToFront, type Mp4FaststartResult } from "./community/mp4-faststart";
 export { assertNever } from "./lib/assert-never";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export { guardInternalWorkerHttpRequest, isJsonContentType } from "./lib/internal-worker-http";
@@ -66,6 +67,8 @@ export {
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
+  GENERIC_CONTENT_TYPES,
+  MEDIA_EXTENSION_CONTENT_TYPES,
   MAX_MEME_SIZE_BYTES,
   MAX_USER_MEMES,
   ATTACHMENT_DISPLAY_MODE_STICKER,
