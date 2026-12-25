@@ -84,9 +84,10 @@ describe("open-artifact-policy", () => {
       origin: "https://art-1.alook.page",
     })
 
-    const originalWindow = globalThis.window
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window")
     Object.defineProperty(globalThis, "window", {
       configurable: true,
+      writable: true,
       value: { location: { origin: "https://tauri.localhost" } },
     })
     try {
@@ -100,11 +101,13 @@ describe("open-artifact-policy", () => {
         reason: "untrusted-origin",
       })
     } finally {
-      Object.defineProperty(globalThis, "window", {
-        configurable: true,
-        value: originalWindow,
-      })
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, "window", originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, "window")
+      }
     }
+    expect(Object.getOwnPropertyDescriptor(globalThis, "window")).toEqual(originalWindowDescriptor)
   })
 
   it("validates external http/https links", () => {
