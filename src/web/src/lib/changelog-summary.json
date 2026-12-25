@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.121",
+    "date": "2026-12-25",
+    "summary": "Pricing Session Stability and Public CSS Budget Fix",
+    "highlightCount": 2
+  },
+  {
     "version": "v0.1.120",
     "date": "2026-12-25",
     "summary": "Progressive Image Zoom, Faster Overlay First-Opens, D1 Hotspot Fixes, and Release Reliability",
