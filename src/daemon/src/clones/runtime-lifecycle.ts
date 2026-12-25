@@ -63,22 +63,40 @@ export interface CloneLifecycleHost {
 }
 
 export async function createOwnerDmThread(
-  baseUrl: string, agentId: string, runnerKey: string, name: string,
+  baseUrl: string,
+  agentId: string,
+  runnerKey: string,
+  name: string,
 ): Promise<{ channelId: string; ref: string } | undefined> {
   if (!baseUrl || !runnerKey) return undefined;
   try {
     const res = await fetch(`${baseUrl}/api/community/channels`, {
       method: "POST",
-      headers: { authorization: `Bearer ${runnerKey}`, "content-type": "application/json", "x-agent-id": agentId, "x-client": "daemon" },
+      headers: {
+        authorization: `Bearer ${runnerKey}`,
+        "content-type": "application/json",
+        "x-agent-id": agentId,
+        "x-client": "daemon",
+      },
       body: JSON.stringify({ type: "thread", botId: agentId, name }),
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) return undefined;
-    const raw = (await res.json()) as { channel?: { id?: unknown; ref?: unknown }; data?: { channel?: { id?: unknown; ref?: unknown } } };
-    const ch = raw?.data?.channel ?? raw?.channel;
-    return typeof ch?.id === "string" && ch.id.trim() && typeof ch?.ref === "string" && ch.ref.trim()
-      ? { channelId: ch.id.trim(), ref: ch.ref.trim() } : undefined;
-  } catch { return undefined; }
+    const raw = (await res.json()) as {
+      id?: unknown;
+      ref?: unknown;
+      channel?: { id?: unknown; ref?: unknown };
+      data?: { id?: unknown; ref?: unknown; channel?: { id?: unknown; ref?: unknown } };
+    };
+    const root = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+    const ch = root?.channel && typeof root.channel === "object" ? root.channel : root;
+    if (typeof ch?.id === "string" && ch.id.trim() && typeof ch?.ref === "string" && ch.ref.trim()) {
+      return { channelId: ch.id.trim(), ref: ch.ref.trim() };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function wakeOrCreateSidechatCloneInHost(
@@ -87,21 +105,35 @@ export async function wakeOrCreateSidechatCloneInHost(
 ): Promise<boolean> {
   const main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
   if (!main) return false;
+  expireInactiveAgentClones(host, p.agentId);
   const notice = { channelId: p.channelId, channel: p.channelRef, latestSeq: p.latestSeq };
   const found = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
   if (found) {
-    const handle = found.deleted ? host.recoverClone(p.agentId, found.record.handle).handle : found.record.handle;
-    host.store.recordCloudUnread(p.agentId, handle, notice);
-    host.wakeClone(p.agentId, handle);
+    const handle = found.deleted
+      ? host.recoverClone(p.agentId, found.record.handle).handle
+      : found.record.handle;
+    if (host.store.recordCloudUnread(p.agentId, handle, notice)) {
+      host.wakeClone(p.agentId, handle);
+    }
     return true;
   }
-  expireInactiveAgentClones(host, p.agentId);
   const purpose = (p.title?.trim() || `Owner DM thread ${p.channelRef}`).slice(0, 500);
-  const record = host.store.createClone(p.agentId, main.handle, purpose, undefined, { channelId: p.channelId, ref: p.channelRef });
+  const record = host.store.createClone(
+    p.agentId,
+    main.handle,
+    purpose,
+    undefined,
+    { channelId: p.channelId, ref: p.channelRef },
+  );
   host.store.recordCloudUnread(p.agentId, record.handle, notice);
   await launchCloneSession(host, { agentId: p.agentId, record, isCreate: true, initialPendingWake: true });
   host.onClonesChanged?.(p.agentId);
-  void host.postCloneNoticeAndWake(p.agentId, record.handle, main.handle, `Started handling ${p.channelRef} (${purpose}).`);
+  void host.postCloneNoticeAndWake(
+    p.agentId,
+    record.handle,
+    main.handle,
+    `Started handling ${p.channelRef} (${purpose}).`,
+  );
   return true;
 }
 

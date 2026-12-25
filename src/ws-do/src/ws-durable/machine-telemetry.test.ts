@@ -1770,7 +1770,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockD1Batch).not.toHaveBeenCalled()
     })
 
-    it("uses clone channelId directly as BotCloneSummary.id and falls back to opaqueCloneId when absent", async () => {
+    it("uses clone channelId as BotCloneSummary.id, falls back to opaqueCloneId, and rejects non-string/overlong channelId", async () => {
       const { durable, ws } = createConnectedMachineDO()
       mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true } as any)
       mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
@@ -1781,16 +1781,48 @@ describe("WebSocketDurableObject", () => {
         agentId: "bot-1",
         state: "running",
         clones: [
-          { handle: "Bot#0001#1111", purpose: "DM thread", status: "working", createdAt: "2026-12-25T00:00:00.000Z", channelId: "ch_dm_42" },
-          { handle: "Bot#0001#2222", purpose: "Local only", status: "idle", createdAt: "2026-12-25T00:00:01.000Z" },
+          {
+            handle: "Bot#0001#1111",
+            purpose: "DM thread",
+            status: "working",
+            createdAt: "2026-12-25T00:00:00.000Z",
+            channelId: "  ch_dm_42  ",
+          },
+          {
+            handle: "Bot#0001#2222",
+            purpose: "Local only",
+            status: "idle",
+            createdAt: "2026-12-25T00:00:01.000Z",
+          },
         ],
       })
 
-      const upserts = await readStubFetchBodies<{ op?: string; clones?: Array<{ id: string; purpose: string }> }>("/owned-bot-runtime")
+      const upserts = await readStubFetchBodies<{ op?: string; clones?: Array<{ id: string; purpose: string }> }>(
+        "/owned-bot-runtime",
+      )
       const last = upserts.at(-1)
       expect(last?.op).toBe("upsert_bot")
       expect(last?.clones?.[0]).toMatchObject({ id: "ch_dm_42", purpose: "DM thread" })
       expect(last?.clones?.[1]?.id).toMatch(/^c_[0-9a-f]{16}$/)
+
+      // P1-1: non-string, blank, or >128-char channelId is rejected cleanly without throwing
+      for (const badChannelId of [123, { id: "x" }, "   ", "x".repeat(129)]) {
+        mockStubFetch.mockClear()
+        await sendWsJson(durable, ws, {
+          type: "agent_activity",
+          agentId: "bot-1",
+          state: "idle",
+          clones: [{
+            handle: "Bot#0001#3333",
+            purpose: "Bad cid",
+            status: "idle",
+            createdAt: "2026-12-25T00:00:02.000Z",
+            channelId: badChannelId,
+          }],
+        })
+        const rejectedUpserts = await readStubFetchBodies<{ op?: string; clones?: unknown[] }>("/owned-bot-runtime")
+        expect(rejectedUpserts.at(-1)?.clones).toBeUndefined()
+      }
     })
   })
 })

@@ -39,15 +39,19 @@ async function sanitizeCloneSnapshots(
   clones: readonly HostAgentCloneSnapshot[],
 ): Promise<BotCloneSummary[]> {
   return Promise.all(
-    clones.map(async (clone) => ({
-      id: (clone as { channelId?: string | null }).channelId?.trim() || (await opaqueCloneId(agentId, clone.handle)),
-      purpose: clone.purpose,
-      status: clone.status,
-      createdAt: clone.createdAt,
-      ...(clone.workingSince !== undefined ? { workingSince: clone.workingSince } : {}),
-      ...(clone.backend !== undefined ? { backend: clone.backend } : {}),
-      ...(clone.model !== undefined ? { model: clone.model } : {}),
-    })),
+    clones.map(async (clone) => {
+      const rawChannelId = (clone as { channelId?: unknown }).channelId
+      const channelId = typeof rawChannelId === "string" && rawChannelId.trim() ? rawChannelId.trim() : null
+      return {
+        id: channelId || (await opaqueCloneId(agentId, clone.handle)),
+        purpose: clone.purpose,
+        status: clone.status,
+        createdAt: clone.createdAt,
+        ...(clone.workingSince !== undefined ? { workingSince: clone.workingSince } : {}),
+        ...(clone.backend !== undefined ? { backend: clone.backend } : {}),
+        ...(clone.model !== undefined ? { model: clone.model } : {}),
+      }
+    }),
   )
 }
 
@@ -129,7 +133,10 @@ const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
   .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true, analyticsEvents: true })
   .loose()
 
-const HostAgentCloneSnapshotListSchema = HostAgentCloneSnapshotSchema.loose().array().max(MAX_AGENT_CLONE_SNAPSHOTS)
+const HostAgentCloneSnapshotListSchema = HostAgentCloneSnapshotSchema
+  .extend({ channelId: HostAgentCloneSnapshotSchema.shape.handle.trim().min(1).max(128).nullable().optional() })
+  .array()
+  .max(MAX_AGENT_CLONE_SNAPSHOTS)
 
 export function notifyMachineQuotaUpdated(
   context: WsDurableContext,

@@ -329,11 +329,14 @@ export function startDaemonStatusWriter(args: {
 }
 
 export function isVerifiedOwnerDmThreadRef(channelRef: string, ownerHandle: string | undefined): boolean {
-  if (!ownerHandle) return false;
+  const cleanOwner = ownerHandle?.trim().replace(/^@+/, "").toLowerCase();
+  if (!cleanOwner) return false;
   try {
     const p = parseRef(channelRef.trim());
-    return p.server === DM_SERVER && p.threadRootSeq !== undefined
-      && p.channel.toLowerCase() === ownerHandle.trim().replace(/^@+/, "").toLowerCase();
+    return p.server === DM_SERVER
+      && p.threadRootSeq !== undefined
+      && p.seq === undefined
+      && p.channel.toLowerCase() === cleanOwner;
   } catch {
     return false;
   }

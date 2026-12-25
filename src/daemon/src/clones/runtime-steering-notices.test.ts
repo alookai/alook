@@ -581,23 +581,41 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
     }
   });
 
-  it("routes Owner DM wakes via wakeOrCreateSidechatClone, merges cloud unread into issueUnreadBatch with turn_failed/steer_returned/hibernate rollback, and soft-deletes bound clones on expiry", async () => {
+  it("merges cloud unread, skips duplicate cold-wakes, recovers expired clones, and gates createClone", async () => {
     const stateDir = makeTmpDir("alook-sidechat-reuse-");
     const mainDir = makeTmpDir("alook-sidechat-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-sidechat-") });
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: makeTmpDir("alook-vch-sidechat-"),
+    });
     const sessions: FakeCloneSession[] = [];
     const mainNotices: string[] = [];
     const runtime = new LocalCloneRuntime({
-      stateDir, broker, idleTimeoutMs: 0, inactivityDeleteMs: 100, maxLifetimeMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10,
-      resolveMainAgent: () => ({ handle: "Main#1234", name: "Main", runnerKey: "rk_1", online: true, workingDirectory: mainDir }),
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      inactivityDeleteMs: 5_000,
+      maxLifetimeMs: 0,
+      stuckTurnTimeoutMs: 0,
+      sendRetryBaseMs: 10,
+      resolveMainAgent: () => ({
+        handle: "Main#1234",
+        name: "Main",
+        runnerKey: "rk_1",
+        online: true,
+        workingDirectory: mainDir,
+      }),
       openSession: async () => {
         const s = new FakeCloneSession();
         s.midTurnDelivery = "steer";
         sessions.push(s);
         return s;
       },
-      deliverToMain: (_agentId, msg) => { mainNotices.push(msg.text); },
+      deliverToMain: (_agentId, msg) => {
+        mainNotices.push(msg.text);
+      },
     });
+    const nowSpy = { restore: () => {} };
     try {
       // 1. First Owner DM wake creates bound clone, notifies main bot, and delivers cloud unread #1
       expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 1, "Fix bug")).toBe(true);
@@ -610,38 +628,114 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await vi.waitFor(() => expect(sessions[0]!.sent.length).toBeGreaterThanOrEqual(2));
       sessions[0]!.emit({ type: "turn_started" });
 
-      // 3. Mid-turn steer #2 accepted then steer_returned -> rolls back admittedSeq -> re-delivered after turn_completed!
+      // 3. Mid-turn steer #2 accepted then steer_returned -> rolls back admittedSeq -> re-delivered after turn_completed
       expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 2)).toBe(true);
       await vi.waitFor(() => expect(sessions[0]!.sentInputs.some((m) => m.steer && m.text.includes("#2"))).toBe(true));
       sessions[0]!.emit({ type: "steer_returned" });
       sessions[0]!.emit({ type: "turn_completed" });
-      await vi.waitFor(() => expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1));
+      await vi.waitFor(() =>
+        expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1),
+      );
       sessions[0]!.emit({ type: "turn_started" });
       sessions[0]!.emit({ type: "turn_completed" });
 
-      // 4. Duplicate wake <= admittedSeq (#2) does NOT re-deliver; hibernate before turn_started (#3) rolls back & re-delivers on wake
-      const countBeforeDup = sessions[0]!.sent.length;
+      // 4. Hibernated duplicate wake <= admittedSeq (#2) does NOT cold-spawn (P1-2)
+      await runtime.hibernateAgentClones("bot-1");
+      const sessionsBeforeDup = sessions.length;
       expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 2)).toBe(true);
       await new Promise((r) => setTimeout(r, 25));
-      expect(sessions[0]!.sent.length).toBe(countBeforeDup);
+      expect(sessions).toHaveLength(sessionsBeforeDup);
 
-      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 3)).toBe(true);
-      await vi.waitFor(() => expect(sessions[0]!.sent.length).toBe(countBeforeDup + 1));
-      await runtime.hibernateAgentClones("bot-1");
+      // Un-admitted #3 rolled back on hibernate DOES re-wake on retry wake #3 (P1-2)
       expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 3)).toBe(true);
       await vi.waitFor(() => expect(sessions[1]?.sent[0]).toContain("#3"));
-      sessions[1]!.emit({ type: "turn_started" });
-      sessions[1]!.emit({ type: "turn_completed" });
+      await runtime.hibernateAgentClones("bot-1");
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 3)).toBe(true);
+      await vi.waitFor(() => expect(sessions[2]?.sent[0]).toContain("#3"));
+      sessions[2]!.emit({ type: "turn_started" });
+      sessions[2]!.emit({ type: "turn_completed" });
 
-      // 5. Expiry soft-deletes bound clone (preserving ownerDmChannelId) & next wake auto-recovers the exact same handle!
+      // 5. Expired but NOT-yet-GC'd bound clone wakes cleanly: soft-deletes, recovers same handle, and delivers #4 (P0-4)
       const handle = runtime.listActiveClones("bot-1")[0]!.handle;
-      await new Promise((r) => setTimeout(r, 140));
-      expect(runtime.listActiveClones("bot-1")).toHaveLength(0);
-      expect(runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([handle]);
-      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 4)).toBe(true);
+      await runtime.hibernateAgentClones("bot-1");
+      const futureMs = Date.now() + 10_000;
+      const spy = vi.spyOn(Date, "now").mockReturnValue(futureMs);
+      nowSpy.restore = () => spy.mockRestore();
+      expect(runtime.store.getClone("bot-1", handle)).not.toBeNull();
+      const wokeExpired = await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 4);
+      spy.mockRestore();
+      expect(wokeExpired).toBe(true);
       expect(runtime.listActiveClones("bot-1")[0]).toMatchObject({ handle, ownerDmRef: "/.dm/gus#1813/#9" });
+      await vi.waitFor(() => expect(sessions[3]?.sent[0]).toContain("#4"));
     } finally {
+      nowSpy.restore();
       await runtime.closeAll();
+    }
+
+    // 6. P1-3: invalid purpose & clone limit fail before network POST /channels; closeAll mid-fetch throws 503
+    let fetchCalls = 0;
+    let releaseFetch!: () => void;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => {
+      fetchCalls += 1;
+      await new Promise<void>((r) => {
+        releaseFetch = r;
+      });
+      return new Response(
+        JSON.stringify({ id: "ch_late", ref: "/.dm/gus#1813/#99" }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const rt2 = new LocalCloneRuntime({
+      stateDir: makeTmpDir("alook-p13-"),
+      broker: new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:9999",
+        voucherDir: makeTmpDir("alook-vch-p13-"),
+      }),
+      storeOptions: { maxClonesPerAgent: 1 },
+      resolveMainAgent: () => ({
+        handle: "Main#1234",
+        name: "Main",
+        runnerKey: "rk_1",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => new FakeCloneSession(),
+      deliverToMain: () => {},
+    });
+    const rt3 = new LocalCloneRuntime({
+      stateDir: makeTmpDir("alook-p13-close-"),
+      broker: new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:9999",
+        voucherDir: makeTmpDir("alook-vch-p13-close-"),
+      }),
+      resolveMainAgent: () => ({
+        handle: "Main#1234",
+        name: "Main",
+        runnerKey: "rk_1",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => new FakeCloneSession(),
+      deliverToMain: () => {},
+    });
+    try {
+      rt2.store.createClone("bot-1", "Main#1234", "Existing");
+      await expect(rt2.createClone("bot-1", "   ")).rejects.toMatchObject({ code: "purpose_required" });
+      await expect(rt2.createClone("bot-1", "Over limit")).rejects.toMatchObject({ code: "clone_limit_reached" });
+      expect(fetchCalls).toBe(0);
+
+      const pendingCreate = rt3.createClone("bot-1", "In-flight create");
+      await vi.waitFor(() => expect(fetchCalls).toBe(1));
+      const closingPromise = rt3.closeAll();
+      releaseFetch();
+      await expect(pendingCreate).rejects.toMatchObject({ status: 503, code: "daemon_stopping" });
+      await closingPromise;
+      expect(rt3.store.listClones("bot-1")).toHaveLength(0);
+    } finally {
+      globalThis.fetch = origFetch;
+      await rt2.closeAll();
+      await rt3.closeAll();
     }
   });
 });

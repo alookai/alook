@@ -85,10 +85,22 @@ describe("buildCliSystemPrompt", () => {
 
     const bound = buildCliSystemPrompt(
       { ...baseConfig, agentName: "Nova", ownerHandle: "@alice#0001" },
-      { clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Chat", ownerDmRef: "/.dm/alice#0001/#7" } },
+      {
+        clone: {
+          cloneHandle: "Nova#7392#4829",
+          parentHandle: "Nova#7392",
+          purpose: "Chat",
+          ownerDmRef: "/.dm/alice#0001/#7",
+        },
+      },
     );
     expect(bound).toContain("/.dm/alice#0001/#7");
-    expect(bound).toContain("report durable memory/rule updates".replace("report durable memory/rule updates", "send durable updates"));
+    expect(bound).toContain("send durable updates");
+    expect(bound).toContain("schedule list|create");
+    expect(bound).not.toContain("clone_read_only");
+    expect(bound).not.toContain("friend list");
+    expect(minimal).not.toContain("clone_read_only");
+    expect(minimal).not.toContain("friend list");
   });
 
   it("keeps rendered main and clone AGENTS.md comfortably under size budgets with zero internal leaks", () => {

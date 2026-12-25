@@ -85,7 +85,7 @@ export interface ProxyRouteSpec {
   /** Main-bot-only method gate (static main-only route IDs live in `MAIN_ONLY_ROUTE_IDS`). */
   mainOnly?: (method: string) => boolean;
   /** Clone write/ack route restricted to the clone's bound Owner DM thread. */
-  channelScoped?: "send" | "property" | "rename" | "ack";
+  channelScoped?: "send" | "property" | "rename" | "ack" | "schedule";
   requestTransform?: RequestTransform | ((method: string) => RequestTransform | undefined);
   responseTransform?: readonly ResponseTransform[];
   responseObserver?: ResponseObserver;
@@ -377,6 +377,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     params: (match) => ({ channelId: decodeSegment(match[1]!), attachmentId: decodeSegment(match[2]!) }),
     capability: "attach",
     auditOperation: "attachmentDownload",
+    mainOnly: (method) => method !== "GET",
     locality: { kind: "cloud_only" },
   },
   {
@@ -694,6 +695,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/schedule\/events$/,
     capability: (method) => (method === "GET" ? "read" : "send"),
     auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
+    channelScoped: "schedule",
     requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
     locality: { kind: "cloud_only" },
   },
@@ -708,6 +710,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : method === "DELETE" ? "scheduleDelete"
         : null
     ),
+    mainOnly: (method) => method !== "GET",
     requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
     locality: { kind: "cloud_only" },
   },

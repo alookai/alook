@@ -153,7 +153,7 @@ export class CredentialBroker {
     ensurePrivateDir(dir, VOUCHER_DIR_OPTS);
     const voucherFile = path.join(dir, "voucher.token");
     writeVoucherFileStrict(voucherFile, voucher);
-    const defaultCloneCaps: Capability[] = ["read", "send", "attach", "server", "friend", "profile"];
+    const defaultCloneCaps: Capability[] = ["read", "send", "attach", "server"];
     const allowedSet = allowedCapabilities ? new Set(allowedCapabilities) : null;
     const capabilities: Capability[] = allowedSet
       ? defaultCloneCaps.filter((cap) => allowedSet.has(cap))

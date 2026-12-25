@@ -321,10 +321,7 @@ export class LocalClonesStore {
     return toWireMessage(record, this.channelBaseFor(agentId));
   }
 
-  createClone(
-    agentId: string, mainHandleRaw: string, purposeRaw: string,
-    override?: LocalCloneOverride, ownerDm?: { channelId: string; ref: string },
-  ): LocalCloneRecord {
+  validateCreateClone(agentId: string, purposeRaw: string): string {
     const purpose = purposeRaw.trim();
     if (!purpose) {
       throw new LocalClonesError(400, "purpose_required", "clone create requires a non-empty --purpose");
@@ -341,6 +338,18 @@ export class LocalClonesStore {
         `maximum concurrent clones (${this.maxClonesPerAgent}) reached; delete a finished clone first`,
       );
     }
+    return purpose;
+  }
+
+  createClone(
+    agentId: string,
+    mainHandleRaw: string,
+    purposeRaw: string,
+    override?: LocalCloneOverride,
+    ownerDm?: { channelId: string; ref: string },
+  ): LocalCloneRecord {
+    const purpose = this.validateCreateClone(agentId, purposeRaw);
+    const state = this.getOrLoadAgent(agentId);
 
     const mainHandle = normalizeHandle(mainHandleRaw);
     const allocated = this.allocateCloneHandle(agentId, state, mainHandle);
@@ -380,30 +389,55 @@ export class LocalClonesStore {
     const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state || !channelId) return null;
     this.purgeExpiredInLoadedAgent(agentId, state, Date.now());
-    for (const [map, deleted] of [[state.clones, false], [state.deletedClones, true]] as const) {
-      for (const c of map.values()) if (c.ownerDmChannelId === channelId) return { record: cloneRecordSnapshot(c), deleted };
+    const maps = [[state.clones, false], [state.deletedClones, true]] as const;
+    for (const [map, deleted] of maps) {
+      for (const clone of map.values()) {
+        if (clone.ownerDmChannelId === channelId) {
+          return { record: cloneRecordSnapshot(clone), deleted };
+        }
+      }
     }
     return null;
   }
 
   listActiveOwnerDmChannelIds(agentId: string): string[] {
     const state = this.getLoadedOrPersistedAgent(agentId);
-    return state ? [...new Set([...state.clones.values()].map((c) => c.ownerDmChannelId).filter((id): id is string => Boolean(id)))] : [];
+    if (!state) return [];
+    const ids = new Set<string>();
+    for (const clone of state.clones.values()) {
+      if (clone.ownerDmChannelId) ids.add(clone.ownerDmChannelId);
+    }
+    return [...ids];
   }
 
-  recordCloudUnread(agentId: string, cloneHandle: string, notice: { channelId: string; channel: string; latestSeq: number }): boolean {
+  recordCloudUnread(
+    agentId: string,
+    cloneHandle: string,
+    notice: { channelId: string; channel: string; latestSeq: number },
+  ): boolean {
     const state = this.getOrLoadAgent(agentId);
     const lower = normalizeHandle(cloneHandle).toLowerCase();
     if (!state.clones.has(lower)) return false;
     const prev = state.cloudUnread.get(lower);
     const now = new Date().toISOString();
     if (prev?.channelId === notice.channelId) {
-      if (notice.latestSeq <= Math.max(prev.latestSeq, prev.admittedSeq)) return false;
-      Object.assign(prev, { latestSeq: notice.latestSeq, channel: notice.channel, time: now });
-      return true;
+      if (notice.latestSeq >= prev.latestSeq) {
+        prev.latestSeq = notice.latestSeq;
+        prev.channel = notice.channel;
+        prev.time = now;
+      }
+      return prev.latestSeq > prev.admittedSeq;
     }
     state.cloudUnread.set(lower, { ...notice, admittedSeq: 0, time: now });
-    return true;
+    return notice.latestSeq > 0;
+  }
+
+  touchCloneLastSpokeAt(agentId: string, handle: string, now = Date.now()): void {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!clone || now <= clone.lastSpokeAt) return;
+    clone.lastSpokeAt = now;
+    this.persistClones(agentId, state!);
   }
 
   loadedAgentIdsWithClones(): string[] {

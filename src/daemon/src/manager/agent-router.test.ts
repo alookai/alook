@@ -1338,15 +1338,24 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(ctx.wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_fail", status: "error" });
   });
 
-  it("verifies Owner DM child threads fail-closed, bypasses WakeCoordinator when warm, releases inFlight on cold start, and passes excludeChannelIds in JIT pull", async () => {
+  it("verifies Owner DM child threads fail-closed, bypasses WakeCoordinator, releases inFlight, and passes excludeChannelIds", async () => {
     expect(isVerifiedOwnerDmThreadRef("/.dm/gus#1813/#42", "gus#1813")).toBe(true);
     expect(isVerifiedOwnerDmThreadRef("/.dm/gus#1813/#42", "@gus#1813")).toBe(true);
-    for (const bad of ["/.dm/gus#1813", "/.dm/other#9999/#42", "/srv#1234/gen/#42", "/.group/g1/#42", "bad"]) {
+    for (const bad of [
+      "/.dm/gus#1813",
+      "/.dm/gus#1813/#42#1",
+      "/.dm/other#9999/#42",
+      "/srv#1234/gen/#42",
+      "/.group/g1/#42",
+      "bad",
+    ]) {
       expect(isVerifiedOwnerDmThreadRef(bad, "gus#1813"), bad).toBe(false);
     }
-    expect(isVerifiedOwnerDmThreadRef("/.dm/gus#1813/#42", undefined)).toBe(false);
+    for (const emptyOwner of [undefined, "", "   ", "@", "@@"]) {
+      expect(isVerifiedOwnerDmThreadRef("/.dm/gus#1813/#42", emptyOwner), String(emptyOwner)).toBe(false);
+    }
 
-    // Cold start: ownerHandle unknown until onBeforeAgent enrolls -> WakeCoordinator tracks inFlight -> routeWakeToClone returns true -> acks ok & releases inFlight without waking main bot!
+    // Cold start: ownerHandle unknown until onBeforeAgent -> routeWakeToClone acks ok & releases inFlight cleanly
     let ownerHandle: string | undefined;
     const routed: string[] = [];
     const wsMock = { on: () => {}, send: () => {}, close: () => {} };
@@ -1361,9 +1370,13 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       manager: mgr,
       channel,
       runtimeReport: [{ id: "claude", status: "healthy" }],
-      onBeforeAgent: async () => { ownerHandle = "gus#1813"; },
+      onBeforeAgent: async () => {
+        ownerHandle = "gus#1813";
+      },
       routeWakeToClone: async (cmd) => {
-        if (!cmd.unreadNotice.channelId || !isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, ownerHandle)) return false;
+        if (!cmd.unreadNotice.channelId || !isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, ownerHandle)) {
+          return false;
+        }
         routed.push(`${cmd.unreadNotice.channelId}:${cmd.unreadNotice.latestSeq}`);
         return true;
       },
@@ -1372,26 +1385,31 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     const releaseSpy = vi.spyOn(channel, "releaseInFlight");
 
     await channel.ingestCommand(makeWakeCmd({
-      launchId: "l_cold", unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#42", channelId: "ch_42", latestSeq: 1 },
+      launchId: "l_cold",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#42", channelId: "ch_42", latestSeq: 1 },
     }));
     expect(routed).toEqual(["ch_42:1"]);
     expect(delivers).toHaveLength(0);
     expect(releaseSpy).toHaveBeenCalledWith("a1", "l_cold", false);
 
-    // Warm start bypasses WakeCoordinator directly & a real main-bot wake is NOT wedged by l_cold!
+    // Warm start bypasses WakeCoordinator directly & a real main-bot wake is NOT wedged by l_cold
     await channel.ingestCommand(makeWakeCmd({
-      launchId: "l_warm", unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#42", channelId: "ch_42", latestSeq: 2 },
+      launchId: "l_warm",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#42", channelId: "ch_42", latestSeq: 2 },
     }));
     expect(routed).toEqual(["ch_42:1", "ch_42:2"]);
     await channel.ingestCommand(makeWakeCmd({
-      launchId: "l_main", unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813", channelId: "ch_root", latestSeq: 5 },
+      launchId: "l_main",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813", channelId: "ch_root", latestSeq: 5 },
     }));
     expect(delivers).toHaveLength(1);
 
     // JIT inbox pull forwards excludeChannelIds for active sidechat clones
     const pullBodies: Array<Record<string, unknown>> = [];
     const prepare = createPrepareUnreadDelivery({
-      serverUrl: "http://127.0.0.1:9", useProxyUpstreamPool: true, stopSignal: new AbortController().signal,
+      serverUrl: "http://127.0.0.1:9",
+      useProxyUpstreamPool: true,
+      stopSignal: new AbortController().signal,
       proxy: {
         fetchUpstream: async (_path, init) => {
           pullBodies.push(JSON.parse(String(init?.body ?? "{}")));
@@ -1400,7 +1418,10 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       },
       inboxAckBeacons: new InboxAckBeaconStore(),
       log: stubLogger(),
-      isStopping: () => false, getEnrolledKey: () => "rk_1", getChannel: () => null, getFollowWatchdog: () => null,
+      isStopping: () => false,
+      getEnrolledKey: () => "rk_1",
+      getChannel: () => null,
+      getFollowWatchdog: () => null,
       listExcludeChannelIds: () => ["ch_42"],
     });
     await prepare("a1", { id: "m1", text: "wake" }, { delivery: "prompt" });

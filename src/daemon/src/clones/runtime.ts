@@ -457,17 +457,22 @@ export class LocalCloneRuntime {
     }
   }
 
-  private describeCloneRuntime(
+  private toActiveCloneInfo(
     record: LocalCloneRecord,
     main: MainAgentCloneContext,
     entry?: ActiveCloneEntry,
-  ): { backend: string | null; model: string | null } {
+  ): ActiveCloneInfo {
     const isLive = Boolean(entry && !entry.stopping);
     return {
+      handle: record.handle,
+      purpose: record.purpose,
+      status: isLive && entry!.busy ? "working" : "idle",
       backend: (isLive ? entry!.backendId : null) ?? record.override?.backendId ?? main.backendId ?? record.backendId ?? null,
       model: isLive
         ? (entry!.observedModel ?? entry!.configuredModel ?? record.override?.model ?? null)
         : (record.override?.model ?? (!record.override ? (main.model ?? null) : null)),
+      createdAt: record.createdAt,
+      ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
     };
   }
 
@@ -483,22 +488,31 @@ export class LocalCloneRuntime {
     const override = validateCloneOverride(options, main.backendId, this.opts.machineService);
     this.purgeExpiredDeletedClones(Date.now(), agentId);
     this.expireInactiveClones(agentId);
-    const ownerDm = await createOwnerDmThread(this.opts.broker.upstreamBaseUrl, agentId, main.runnerKey ?? "", purpose.trim());
-    const record = this.store.createClone(agentId, main.handle, purpose, override, ownerDm);
+    const cleanPurpose = this.store.validateCreateClone(agentId, purpose);
+    const ownerDm = await createOwnerDmThread(
+      this.opts.broker.upstreamBaseUrl,
+      agentId,
+      main.runnerKey ?? "",
+      cleanPurpose,
+    );
+    if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
+    const record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
     await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
     this.opts.onClonesChanged?.(agentId);
     return {
-      handle: record.handle,
-      purpose: record.purpose,
+      ...this.toActiveCloneInfo(record, main, this.entries.get(entryKey(agentId, record.handle))),
       channel: LOCAL_CLONES_REF,
       status: "idle",
-      ...this.describeCloneRuntime(record, main, this.entries.get(entryKey(agentId, record.handle))),
-      createdAt: record.createdAt,
-      ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
     };
   }
 
-  wakeOrCreateSidechatClone(agentId: string, channelId: string, channelRef: string, latestSeq: number, title?: string): Promise<boolean> {
+  wakeOrCreateSidechatClone(
+    agentId: string,
+    channelId: string,
+    channelRef: string,
+    latestSeq: number,
+    title?: string,
+  ): Promise<boolean> {
     return wakeOrCreateSidechatCloneInHost(this.lifecycleHost, { agentId, channelId, channelRef, latestSeq, title });
   }
 
@@ -506,22 +520,19 @@ export class LocalCloneRuntime {
     return this.store.listActiveOwnerDmChannelIds(agentId);
   }
 
+  touchCloneLastSpokeAt(agentId: string, handle: string): void {
+    this.store.touchCloneLastSpokeAt(agentId, handle);
+    this.armGcTimer(agentId, handle);
+  }
+
   listActiveClones(agentId: string): ActiveCloneInfo[] {
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
     this.purgeExpiredDeletedClones(Date.now(), agentId);
     this.expireInactiveClones(agentId);
-    return this.store.listClones(agentId).map((record) => {
-      const entry = this.entries.get(entryKey(agentId, record.handle));
-      return {
-        handle: record.handle,
-        purpose: record.purpose,
-        status: entry && !entry.stopping && entry.busy ? "working" : "idle",
-        ...this.describeCloneRuntime(record, main, entry),
-        createdAt: record.createdAt,
-        ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
-      };
-    });
+    return this.store.listClones(agentId).map((record) => (
+      this.toActiveCloneInfo(record, main, this.entries.get(entryKey(agentId, record.handle)))
+    ));
   }
 
   private async removeClone(
@@ -629,12 +640,9 @@ export class LocalCloneRuntime {
     this.opts.onClonesChanged?.(agentId);
     return {
       recovered: record.handle,
-      handle: record.handle,
-      purpose: record.purpose,
+      ...this.toActiveCloneInfo(record, main),
       channel: LOCAL_CLONES_REF,
       status: "idle",
-      ...this.describeCloneRuntime(record, main),
-      createdAt: record.createdAt,
     };
   }
 

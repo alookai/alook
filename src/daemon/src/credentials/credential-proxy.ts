@@ -19,7 +19,6 @@ import {
   dispatchLocalInboxPull,
   enforceCloneChannelScope,
   hasLocalRefInQuery,
-  isCloneApprovalCardRoute,
   localAlignmentActorKey,
   writeCloneDenied,
 } from "./proxy-local-clones.js";
@@ -164,11 +163,21 @@ export async function startCredentialProxy(
     reg: { agentId: string; clone?: unknown },
     matched: MatchedProxyRoute,
   ): void => {
-    if (!options.onOutboundMessageSent || reg.clone) return;
-    if (!OUTBOUND_SYNC_ROUTE_IDS.has(matched.spec.id)) return;
+    const cloneHandle = typeof (reg.clone as { cloneHandle?: unknown } | undefined)?.cloneHandle === "string"
+      ? (reg.clone as { cloneHandle: string }).cloneHandle
+      : null;
+    const isCloneCloudSend = Boolean(cloneHandle && matched.spec.id === "channels.messages.send");
+    if (!isCloneCloudSend && (!options.onOutboundMessageSent || reg.clone)) return;
+    if (!isCloneCloudSend && !OUTBOUND_SYNC_ROUTE_IDS.has(matched.spec.id)) return;
     res.once("finish", () => {
       if (!res.destroyed && res.statusCode >= 200 && res.statusCode < 300) {
-        try { options.onOutboundMessageSent?.(reg.agentId); } catch {}
+        try {
+          if (isCloneCloudSend) {
+            clonesService?.touchCloneLastSpokeAt?.(reg.agentId, cloneHandle!);
+          } else {
+            options.onOutboundMessageSent?.(reg.agentId);
+          }
+        } catch {}
       }
     });
   };
@@ -248,12 +257,8 @@ export async function startCredentialProxy(
         await dispatchLocalInboxPull({ req, res, reg, clonesService, pullSendAlignmentGuard });
         return;
       }
-      if (
-        reg.clone && (!reg.clone.ownerDmChannelId || !reg.clone.ownerDmRef)
-        && (isCloneApprovalCardRoute(matched.spec.id)
-          || (Boolean(matched.spec.channelScoped) && !(matched.spec.channelScoped === "property" && method === "GET")))
-      ) {
-        writeCloneDenied(res, "clone_channel_denied", "unbound local clone cannot write to Alook cloud channels");
+      if (reg.clone && (!reg.clone.ownerDmChannelId || !reg.clone.ownerDmRef) && method !== "GET") {
+        writeCloneDenied(res, "clone_channel_denied", "unbound local clone cannot perform cloud writes");
         req.resume();
         return;
       }
