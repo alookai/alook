@@ -1602,4 +1602,79 @@ describe("static HTML page host", () => {
       ["page_host.public_share", pageHostPkg.version, "public_share", "", "error", "http_500"],
     ]);
   });
+
+  it("sets default-src 'none' CSP on .pdf and non-HTML assets and rejects bare headerless private /_p/ requests", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_cspgate12345";
+    const serviceHeaders = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+    const call = (url, init) => handleStaticPageHostRequest(new Request(url, init), env);
+    const zip = makeZip([
+      { name: "index.html", data: "<!doctype html><h1>Private Doc</h1>" },
+      { name: "report.pdf", data: "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF" },
+      { name: "notes.txt", data: "confidential" },
+    ]);
+
+    const imp = await call(`https://page.alook.ai/alook/import/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+      body: zip,
+    });
+    expect(imp.status).toBe(200);
+    const openData = await (await call(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+      method: "POST",
+      headers: serviceHeaders,
+      body: JSON.stringify({ subject: "user_1" }),
+    })).json();
+    const pdfUrl = openData.directUrl.replace(/index\.html$/, "report.pdf");
+    const txtUrl = openData.directUrl.replace(/index\.html$/, "notes.txt");
+
+    // 1. Bare non-browser HTTP client (no Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Referer) fails closed 403.
+    const bareHtml = await call(openData.directUrl);
+    expect(bareHtml.status).toBe(403);
+    expect(bareHtml.headers.get("cache-control")).toBe("no-store");
+    expect((await call(pdfUrl)).status).toBe(403);
+
+    // 2. Legitimate browser iframe requests and legacy Referer clients still pass 200.
+    const iframeHeaders = {
+      referer: "https://alook.ai/",
+      "sec-fetch-dest": "iframe",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "cross-site",
+    };
+    expect((await call(openData.directUrl, { headers: iframeHeaders })).status).toBe(200);
+    expect((await call(openData.directUrl, { headers: { referer: "https://alook.ai/" } })).status).toBe(200);
+    const badSigUrl = openData.directUrl.replace(/\/[^/]+\/index\.html$/, "/bad.sig/index.html");
+    expect((await call(badSigUrl, { headers: iframeHeaders })).status).toBe(403);
+    expect((await call(openData.directUrl.replace(/index\.html$/, "%E0%A4%A"), { headers: iframeHeaders })).status).toBe(400);
+
+    // 3. .pdf and other non-HTML content assets carry strict default-src 'none'; frame-ancestors ... CSP.
+    const pdfRes = await call(pdfUrl, { headers: { "sec-fetch-site": "same-origin" } });
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+    expect(pdfRes.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; frame-ancestors https://alook.ai https://alook.page",
+    );
+
+    const txtRes = await call(txtUrl, { headers: { referer: `${openData.contentOrigin}/` } });
+    expect(txtRes.status).toBe(200);
+    expect(txtRes.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; frame-ancestors https://alook.ai https://alook.page",
+    );
+
+    // 4. Public /_pub/ rejects headerless requests with Sec-Fetch-Mode present while allowing bare fetch.
+    const pubHash = createHash("sha256").update("P".repeat(43)).digest("hex").slice(0, 24);
+    await call(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+      method: "POST",
+      headers: serviceHeaders,
+      body: JSON.stringify({ tokenHash: pubHash, title: "Public PDF" }),
+    });
+    const pubOpen = await (await call(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+      method: "POST",
+      headers: serviceHeaders,
+      body: JSON.stringify({ subject: `public:${pubHash}` }),
+    })).json();
+    expect((await call(pubOpen.directUrl, { headers: { "sec-fetch-mode": "navigate" } })).status).toBe(403);
+    expect((await call(pubOpen.directUrl)).status).toBe(200);
+  });
 });

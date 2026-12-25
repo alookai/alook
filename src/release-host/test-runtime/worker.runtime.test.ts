@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, exports } from "cloudflare:workers"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { computeSha256Hex } from "../src/channels"
 
 const runtimeEnv = env as unknown as { RELEASES_BUCKET: R2Bucket }
 const worker = (exports as unknown as { default: { fetch(request: Request): Promise<Response> } }).default
@@ -93,8 +94,18 @@ describe("release-host workerd runtime with real R2", () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it("streams allowlisted immutable assets through FixedLengthStream into real R2 and serves warm GET, HEAD, 304, and Range 206", async () => {
+  it("streams allowlisted Node assets through FixedLengthStream and verifies synced daemon tarballs into real R2", async () => {
     const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 10, 20, 30, 40, 50, 60])
+    const nodePayload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 2, 3, 4, 5, 6, 7, 8])
+    const manifestBody = JSON.stringify({
+      schemaVersion: 1,
+      channel: "stable",
+      daemon: { version: "0.1.120", tag: "daemon-v0.1.120", sha256: await computeSha256Hex(payload), sizeBytes: payload.byteLength },
+    }) + "\n"
+    await runtimeEnv.RELEASES_BUCKET.put("daemon/releases/daemon-v0.1.120/manifest.json", manifestBody, {
+      httpMetadata: { contentType: "application/json; charset=utf-8" },
+    })
+
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const request = new Request(input, init)
       expect(request.redirect).toBe("manual")
@@ -115,8 +126,27 @@ describe("release-host workerd runtime with real R2", () => {
           },
         })
       }
+      if (url === "https://nodejs.org/dist/v22.15.0/node-v22.15.0-darwin-arm64.tar.gz") {
+        return new Response(nodePayload, {
+          status: 200,
+          headers: { "content-length": String(nodePayload.byteLength) },
+        })
+      }
       throw new Error(`unexpected outbound fetch: ${url}`)
     })
+
+    const nodeUrl = "https://releases.alook.ai/node/v22.15.0/node-v22.15.0-darwin-arm64.tar.gz"
+    const nodeCold = await worker.fetch(new Request(nodeUrl))
+    expect(nodeCold.status).toBe(200)
+    expect(nodeCold.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    expect(new Uint8Array(await nodeCold.arrayBuffer())).toEqual(nodePayload)
+    let nodeHead: R2Object | null = null
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      nodeHead = await runtimeEnv.RELEASES_BUCKET.head("node/v22.15.0/node-v22.15.0-darwin-arm64.tar.gz")
+      if (nodeHead) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(nodeHead?.size).toBe(nodePayload.byteLength)
 
     const assetUrl = "https://releases.alook.ai/daemon/releases/daemon-v0.1.120/alook-daemon-0.1.120.tar.gz"
     const cold = await worker.fetch(new Request(assetUrl))
@@ -124,23 +154,16 @@ describe("release-host workerd runtime with real R2", () => {
     expect(cold.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(new Uint8Array(await cold.arrayBuffer())).toEqual(payload)
 
-    let cachedHead: R2Object | null = null
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      cachedHead = await runtimeEnv.RELEASES_BUCKET.head(
-        "daemon/releases/daemon-v0.1.120/alook-daemon-0.1.120.tar.gz",
-      )
-      if (cachedHead) {
-        break
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25))
-    }
+    const cachedHead = await runtimeEnv.RELEASES_BUCKET.head(
+      "daemon/releases/daemon-v0.1.120/alook-daemon-0.1.120.tar.gz",
+    )
     expect(cachedHead?.size).toBe(payload.byteLength)
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
 
     const warm = await worker.fetch(new Request(assetUrl))
     expect(warm.status).toBe(200)
     expect(new Uint8Array(await warm.arrayBuffer())).toEqual(payload)
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
 
     const etag = warm.headers.get("etag")!
     expect(etag.length).toBeGreaterThan(0)
@@ -160,17 +183,21 @@ describe("release-host workerd runtime with real R2", () => {
     expect(partial.status).toBe(206)
     expect(partial.headers.get("content-range")).toBe("bytes 2-5/10")
     expect(new Uint8Array(await partial.arrayBuffer())).toEqual(payload.subarray(2, 6))
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
   })
 
-  it("syncs channel manifest + .minisig into real R2 via OIDC POST /daemon/sync and serves strictly from R2 with zero api.github.com calls", async () => {
+  it("syncs manifest, .minisig, and verified daemon tarball into real R2 via POST /daemon/sync", async () => {
+    const tarballBytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 2, 1])
+    const sha256 = await computeSha256Hex(tarballBytes)
     const manifestBody = JSON.stringify({
       schemaVersion: 1,
       channel: "stable",
-      daemon: { version: "0.1.121", tag: "daemon-v0.1.121" },
+      daemon: { version: "0.1.121", tag: "daemon-v0.1.121", sha256, sizeBytes: tarballBytes.byteLength },
     }) + "\n"
     const sigBody =
       "untrusted comment: test\nRWT8m33rlQbJ\ntrusted comment: timestamp:10\tfile:manifest.json\tversion:0.1.121\nR0xPQkFM\n"
+    const tarballSigBody =
+      "untrusted comment: test\nRWT8m33rlQbJ\ntrusted comment: timestamp:10\tfile:alook-daemon-0.1.121.tar.gz\tversion:0.1.121\nR0xPQkFM\n"
     const oidc = await createRuntimeOidcFixture()
 
     // Prove workerd itself rejects redirect: "error" so the Request(input, init) check below guards regressions.
@@ -192,6 +219,12 @@ describe("release-host workerd runtime with real R2", () => {
       if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.121/manifest.json.minisig") {
         return new Response(sigBody, { status: 200 })
       }
+      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.121/alook-daemon-0.1.121.tar.gz") {
+        return new Response(tarballBytes, { status: 200, headers: { "content-length": String(tarballBytes.byteLength) } })
+      }
+      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.121/alook-daemon-0.1.121.tar.gz.minisig") {
+        return new Response(tarballSigBody, { status: 200 })
+      }
       throw new Error(`unexpected outbound fetch: ${url}`)
     })
 
@@ -200,7 +233,7 @@ describe("release-host workerd runtime with real R2", () => {
     expect(coldMissing.status).toBe(503)
     expect(fetchSpy).not.toHaveBeenCalled()
 
-    // OIDC-authenticated sync writes both immutable objects and channel pointer to real R2.
+    // OIDC-authenticated sync writes manifest, sig, tarball, tarball.minisig, and channel pointer to real R2.
     const syncRes = await worker.fetch(
       new Request("https://releases.alook.ai/daemon/sync", {
         method: "POST",
@@ -219,7 +252,7 @@ describe("release-host workerd runtime with real R2", () => {
     })
     const callsAfterSync = fetchSpy.mock.calls.length
 
-    // GET manifest and .minisig serve strictly from real R2 with zero outbound fetches.
+    // GET manifest, .minisig, tarball, and tarball.minisig serve strictly from real R2 with zero outbound fetches.
     const mRes = await worker.fetch(new Request("https://releases.alook.ai/daemon/manifest.json"))
     expect(mRes.status).toBe(200)
     expect(await mRes.text()).toBe(manifestBody)
@@ -228,6 +261,17 @@ describe("release-host workerd runtime with real R2", () => {
     const sRes = await worker.fetch(new Request("https://releases.alook.ai/daemon/manifest.json.minisig"))
     expect(sRes.status).toBe(200)
     expect(await sRes.text()).toBe(sigBody)
+
+    const tRes = await worker.fetch(
+      new Request("https://releases.alook.ai/daemon/releases/daemon-v0.1.121/alook-daemon-0.1.121.tar.gz"),
+    )
+    expect(tRes.status).toBe(200)
+    expect(new Uint8Array(await tRes.arrayBuffer())).toEqual(tarballBytes)
+    const tsRes = await worker.fetch(
+      new Request("https://releases.alook.ai/daemon/releases/daemon-v0.1.121/alook-daemon-0.1.121.tar.gz.minisig"),
+    )
+    expect(tsRes.status).toBe(200)
+    expect(await tsRes.text()).toBe(tarballSigBody)
     expect(fetchSpy).toHaveBeenCalledTimes(callsAfterSync)
   })
 })

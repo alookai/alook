@@ -1,4 +1,10 @@
-import { resolveChannelAssetKey, syncChannelRelease } from "./channels"
+import {
+  isValidMinisigBytes,
+  readSyncedDaemonManifest,
+  readVerifiedDaemonTarball,
+  resolveChannelAssetKey,
+  syncChannelRelease,
+} from "./channels"
 import { verifyReleaseHostGitHubOidcToken } from "./github-oidc"
 import {
   RELEASE_HOST_MAX_BYTES,
@@ -470,6 +476,12 @@ async function handleSyncRequest(options: {
     },
     options.nowMs,
   )
+  if (options.cache) {
+    const staleKeys = [sync.manifestKey, sync.sigKey, sync.tarballKey, sync.tarballSigKey]
+    await Promise.all(
+      staleKeys.map((key) => options.cache!.delete(immutableEdgeCacheKey(key)).catch(() => false)),
+    )
+  }
 
   return jsonResponse(200, {
     ok: true,
@@ -536,6 +548,41 @@ async function handleChannelRequest(options: {
   return response
 }
 
+async function persistAndServeImmutableBytes(options: {
+  readonly request: Request
+  readonly env: ReleaseHostEnv
+  readonly ctx: Pick<ExecutionContext, "waitUntil">
+  readonly route: ReleaseHostImmutableRoute
+  readonly bytes: Uint8Array
+  readonly cache: Cache | null
+  readonly cacheKey: Request
+}): Promise<Response> {
+  const { request, env, ctx, route, bytes, cache, cacheKey } = options
+  const putObj = await env.RELEASES_BUCKET.put(route.r2Key, bytes, {
+    httpMetadata: { contentType: route.contentType },
+  })
+  if (request.headers.has("range")) {
+    const ranged = await serveR2Object({
+      request,
+      bucket: env.RELEASES_BUCKET,
+      key: route.r2Key,
+      contentType: route.contentType,
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    })
+    if (ranged) return ranged
+  }
+  const response = buildStaticResponse({
+    request,
+    body: bytes,
+    contentLength: bytes.byteLength,
+    contentType: route.contentType,
+    cacheControl: IMMUTABLE_CACHE_CONTROL,
+    etag: putObj?.httpEtag ?? null,
+  })
+  storeImmutableInEdgeCache(request, cache, cacheKey, response, ctx)
+  return response
+}
+
 async function handleImmutableRequest(options: {
   readonly request: Request
   readonly env: ReleaseHostEnv
@@ -572,12 +619,16 @@ async function handleImmutableRequest(options: {
     return cached
   }
 
+  const daemonRelease = route.daemonRelease
+  const syncedDaemon = daemonRelease?.assetKind === "tarball"
+    ? await readSyncedDaemonManifest(env.RELEASES_BUCKET, daemonRelease.channel, daemonRelease.tag)
+    : null
   const isHead = request.method === "HEAD"
   const upstream = await fetchAllowlistedAsset({
     url: route.upstreamUrl,
     method: isHead ? "HEAD" : "GET",
     upstreamKind: route.upstreamKind,
-    maxBytes: route.maxBytes,
+    maxBytes: syncedDaemon ? syncedDaemon.sizeBytes : route.maxBytes,
     fetchFn,
   })
   if (!upstream.ok) {
@@ -586,17 +637,27 @@ async function handleImmutableRequest(options: {
 
   if (isHead) {
     cancelResponseBodySafely(upstream.response)
+    if (syncedDaemon && upstream.contentLength !== null && upstream.contentLength !== syncedDaemon.sizeBytes) {
+      return errorResponse(502, "Upstream daemon tarball size mismatch")
+    }
     return buildStaticResponse({
       request,
       body: null,
       contentLength: upstream.contentLength,
       contentType: route.contentType,
-      cacheControl: IMMUTABLE_CACHE_CONTROL,
+      cacheControl: daemonRelease ? "no-store" : IMMUTABLE_CACHE_CONTROL,
       etag: upstream.response.headers.get("etag"),
     })
   }
 
-  // Buffer and verify small assets atomically before returning.
+  // Only pin daemon tarballs into R2/immutable CDN when verified against a synced R2 manifest.
+  if (syncedDaemon) {
+    const verified = await readVerifiedDaemonTarball(upstream.response, upstream.contentLength, syncedDaemon)
+    if (!verified.ok) return errorResponse(502, verified.message)
+    return persistAndServeImmutableBytes({ request, env, ctx, route, bytes: verified.bytes, cache, cacheKey })
+  }
+
+  // Buffer small assets atomically; never pin unverified daemon assets to R2/immutable CDN.
   if (route.maxBytes <= RELEASE_HOST_MAX_BYTES.bufferedCacheThreshold) {
     const read = await readBoundedResponseBytes(
       upstream.response,
@@ -606,33 +667,25 @@ async function handleImmutableRequest(options: {
     if (!read.ok) {
       return errorResponse(502, "Upstream response invalid")
     }
-    const putObj = await env.RELEASES_BUCKET.put(route.r2Key, read.bytes, {
-      httpMetadata: { contentType: route.contentType },
-    })
-    if (request.headers.has("range")) {
-      const ranged = await serveR2Object({
+    if (daemonRelease) {
+      if (daemonRelease.assetKind === "tarball-sig") {
+        const expectedFile = `alook-daemon-${daemonRelease.version}.tar.gz`
+        if (!isValidMinisigBytes(read.bytes, { file: expectedFile, version: daemonRelease.version })) {
+          return errorResponse(502, "Upstream daemon signature invalid")
+        }
+      }
+      return buildStaticResponse({
         request,
-        bucket: env.RELEASES_BUCKET,
-        key: route.r2Key,
+        body: read.bytes,
+        contentLength: read.bytes.byteLength,
         contentType: route.contentType,
-        cacheControl: IMMUTABLE_CACHE_CONTROL,
+        cacheControl: "no-store",
+        etag: null,
       })
-      if (ranged) return ranged
     }
-    const response = buildStaticResponse({
-      request,
-      body: read.bytes,
-      contentLength: read.bytes.byteLength,
-      contentType: route.contentType,
-      cacheControl: IMMUTABLE_CACHE_CONTROL,
-      etag: putObj?.httpEtag ?? null,
-    })
-    storeImmutableInEdgeCache(request, cache, cacheKey, response, ctx)
-    return response
+    return persistAndServeImmutableBytes({ request, env, ctx, route, bytes: read.bytes, cache, cacheKey })
   }
 
-  // Large immutable assets require a known bounded Content-Length so we can stream
-  // through FixedLengthStream into R2 without buffering 50 MB into Worker RAM.
   if (
     upstream.contentLength === null
     || upstream.contentLength === 0
@@ -640,6 +693,13 @@ async function handleImmutableRequest(options: {
   ) {
     cancelResponseBodySafely(upstream.response)
     return errorResponse(502, "Upstream response missing valid Content-Length")
+  }
+
+  // Unsynced daemon tarballs pass through with no-store instead of pinning into R2/immutable CDN.
+  if (daemonRelease) {
+    const headers = baseSecurityHeaders(route.contentType, "no-store")
+    headers.set("Content-Length", String(upstream.contentLength))
+    return new Response(upstream.response.body, { status: 200, headers })
   }
 
   const [clientStream, r2Source] = upstream.response.body.tee()
