@@ -514,6 +514,10 @@ export function collectComputerPiiTexts(value: unknown, out: string[] = [], dept
     if (value.length > 0) out.push(value);
     return out;
   }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    out.push(String(value));
+    return out;
+  }
   if (Array.isArray(value)) {
     for (const item of value) collectComputerPiiTexts(item, out, depth + 1);
     return out;

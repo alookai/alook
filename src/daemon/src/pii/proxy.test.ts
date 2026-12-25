@@ -858,3 +858,36 @@ it("blocks PII inside mark.note on PUT /api/community/messages/:id/properties (v
   expect(await failedRes.json()).toMatchObject({ code: "PII_PLUGIN_FAILED" });
   expect(seen).toHaveLength(1);
 });
+
+it("blocks numeric PII and key PII in filterPiiJsonStringsRequest (pages state) while allowing benign numbers", async () => {
+  const { proxy, a, seen } = await fixture();
+  const putState = (patch: Record<string, unknown>) =>
+    fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ baseVersion: 0, patch }),
+    });
+
+  // Numeric phone PII in JSON body is blocked with 422 PII_BLOCKED
+  const phoneNumRes = await putState({ contactPhone: 13812345678 });
+  expect(phoneNumRes.status).toBe(422);
+  expect(await phoneNumRes.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(0);
+
+  // Nested numeric PII inside array is blocked with 422 PII_BLOCKED
+  const arrayNumRes = await putState({ items: [{ phones: [13987654321] }] });
+  expect(arrayNumRes.status).toBe(422);
+  expect(await arrayNumRes.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(0);
+
+  // PII inside JSON object key is blocked with 422 PII_BLOCKED
+  const keyPiiRes = await putState({ "alice@key-leak.example": 1 });
+  expect(keyPiiRes.status).toBe(422);
+  expect(await keyPiiRes.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(0);
+
+  // Clean numbers (versions, counts, 13-digit Unix ms timestamps) pass cleanly
+  const cleanRes = await putState({ count: 42, updatedAt: 1735152000000, ratio: 0.75 });
+  expect(cleanRes.status).toBe(200);
+  expect(seen).toHaveLength(1);
+});

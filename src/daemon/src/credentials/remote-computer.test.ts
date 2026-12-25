@@ -1447,6 +1447,57 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((await runRead("bot_no_local_pii", cleanFile, "pii_5")).status).toBe(200);
     expect(fs.existsSync(path.join(piiDir, "bot_no_local_pii"))).toBe(false);
 
+    // Numeric PII returned in structured remote computer tool results is blocked with 422 PII_BLOCKED while benign numbers pass
+    const numCtrl = createLazyComputerDriverController(() => {
+      const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+      return {
+        ...driver,
+        execute: async (cmd: { op: string; params?: unknown }) => {
+          const app = (cmd.params as { app?: string } | undefined)?.app;
+          if (cmd.op === "observe" && app === "NumericLeak") {
+            return { ok: true, elements: [{ label: "Contact", phoneNumber: 13812345678 }] };
+          }
+          return { ok: true, exitCode: 0, mtimeMs: 1735152000000 };
+        },
+      };
+    });
+    cleanups.push(() => numCtrl.dispose());
+    const runNumObs = async (app: string, reqId: string) => {
+      const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_custom_pii", requestId: reqId, kind: "rpc" as const };
+      const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, {
+        kind: "computer",
+        payload: { op: "observe", params: { app } },
+      });
+      const res = await handleRemoteComputerTunnelReq(
+        {
+          type: "machine:tunnel_req",
+          requestId: reqId,
+          kind: "rpc",
+          agentId: "bot_custom_pii",
+          sourceMachineId: "cm_A",
+          sourcePubKey: kA.pubKeyB64Url,
+          envelope,
+        },
+        {
+          selfMachineId: "cm_B",
+          e2eeKey: kB,
+          peerKeyPinStore: pinB,
+          replayGuard: replayB,
+          computerController: numCtrl,
+          piiProxy: piiStore,
+          hasLocalBot: () => false,
+          isAllowedRemoteBot: () => true,
+        },
+      );
+      expect(res.status).toBe(200);
+      return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
+    };
+    const numBlocked = await runNumObs("NumericLeak", "pii_num_1");
+    expect(numBlocked.status).toBe(422);
+    expect(numBlocked.body).toMatchObject({ code: "PII_BLOCKED" });
+    const numClean = await runNumObs("BenignApp", "pii_num_2");
+    expect(numClean.status).toBe(200);
+
     // P2-5: file_push filesystem error path containing target PII is blocked 422 instead of leaking path
     const pushErrAad = { src: "cm_A", dst: "cm_B", agentId: "bot_custom_pii", requestId: "pii_push_err", kind: "rpc" as const };
     const { envelope: pushErrEnv, resKey: pushErrKey } = sealTunnelReq(kA, kB.pubKeyB64Url, pushErrAad, {

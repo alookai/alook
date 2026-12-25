@@ -1472,4 +1472,183 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       ),
     ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
   });
+
+  it("blocks PDF+ZIP polyglots, unvalidated image filters, JPEG ZIP markers, and non-stream PDF strings", async () => {
+    const store = createStore();
+    const secretHtml = "<div>padding for deflate compression </div>\n".repeat(20) + "<p>polyglot@secret-zip.example</p>";
+    const secretZip = Buffer.from(createPageZip([{ path: "index.html", data: new TextEncoder().encode(secretHtml) }], "page"));
+    expect(secretZip.toString("latin1")).not.toContain("polyglot@secret-zip.example");
+
+    const buildPdfStream = (filterExpr: string, streamBytes: Buffer): Buffer => Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Filter ${filterExpr} /Length ${streamBytes.length} >>\nstream\n`, "latin1"),
+      streamBytes,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+
+    // (a) PDF+ZIP polyglot with /Filter /CCITTFaxDecode + DEFLATE ZIP canary is blocked across .zip, .pdf, and .bin
+    const ccittZipPolyglot = buildPdfStream("/CCITTFaxDecode", secretZip);
+    for (const [name, mime] of [
+      ["archive.zip", "application/zip"],
+      ["report.pdf", "application/pdf"],
+      ["blob.bin", "application/octet-stream"],
+    ] as const) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(name, ccittZipPolyglot, mime), botId, store),
+        "PII_BLOCKED",
+      );
+    }
+
+    // Clean PDF + DEFLATE secret ZIP appended after %%EOF is blocked with PII_BLOCKED
+    const cleanFlate = deflateSync(Buffer.from("BT (Quarterly summary) Tj ET", "utf8"));
+    const cleanPdf = buildPdfStream("/FlateDecode", cleanFlate);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("report.pdf", Buffer.concat([cleanPdf, secretZip]), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+
+    // Clean PDF + clean ZIP (and clean PDF + empty EOCD) polyglots fail closed with PII_ARCHIVE_UNSCANNABLE
+    const cleanZip = Buffer.from(createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>Clean</h1>") }], "page"));
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("polyglot-clean.pdf", Buffer.concat([cleanPdf, cleanZip]), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const emptyEocd = Buffer.alloc(22);
+    emptyEocd.writeUInt32LE(0x06054b50, 0);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("polyglot-empty-zip.pdf", Buffer.concat([cleanPdf, emptyEocd]), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // Mismatched container filename/MIME (clean PDF declared as .zip, or clean ZIP declared as .pdf) fails closed
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("fake.zip", cleanPdf, "application/zip"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("fake.pdf", cleanZip, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // Legitimate normal ZIP containing a stored (method 0) clean PDF still passes
+    const zipWithStoredPdf = buildSingleEntryZip({ name: "docs/clean.pdf", payload: cleanPdf, method: 0 });
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("bundle.zip", zipWithStoredPdf, "application/zip"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // (b) /CCITTFaxDecode, /CCF, and /JBIG2Decode streams with raw PII fail closed with PII_ARCHIVE_UNSCANNABLE
+    const rawPiiBytes = Buffer.from("Contact alice@fax-stream.example immediately", "utf8");
+    for (const filter of ["/CCITTFaxDecode", "/CCF", "/JBIG2Decode"]) {
+      const faxReq = makeMultipartRequest("fax.pdf", buildPdfStream(filter, rawPiiBytes), "application/pdf");
+      await expectPiiErrorCode(filterPiiAttachmentUploadRequest(faxReq, botId, store), "PII_ARCHIVE_UNSCANNABLE");
+    }
+
+    // /DCTDecode JPEG stream smuggling PK\x03\x04 or PK\x05\x06 fails closed with PII_ARCHIVE_UNSCANNABLE
+    for (const sig of [Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from([0x50, 0x4b, 0x05, 0x06])]) {
+      const jpegWithPk = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), sig, Buffer.from([0xff, 0xd9])]);
+      const jpegPkReq = makeMultipartRequest("jpeg-pk.pdf", buildPdfStream("/DCTDecode", jpegWithPk), "application/pdf");
+      await expectPiiErrorCode(filterPiiAttachmentUploadRequest(jpegPkReq, botId, store), "PII_ARCHIVE_UNSCANNABLE");
+    }
+
+    // (c) Non-stream PDF hex strings & literal strings in metadata/dicts/objects are decoded and blocked
+    const hexCanary = Buffer.from("alice@hex-title.example", "latin1").toString("hex");
+    const utf16Canary = "FEFF" + Array.from("alice@utf16-title.example")
+      .map((ch) => ch.charCodeAt(0).toString(16).padStart(4, "0"))
+      .join("");
+    const utf8Canary = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from("\u624b\u673a: 13812345678", "utf8"),
+    ]).toString("hex");
+    const utf16LitAuthor = Array.from("alice@utf16.example")
+      .map((ch) => `\\000${ch}`)
+      .join("");
+    for (const [label, infoDict] of [
+      ["hex-ascii", `<< /Title <${hexCanary}> >>`],
+      ["hex-utf16be", `<< /Title <${utf16Canary}> >>`],
+      ["hex-utf8-bom", `<< /Title <${utf8Canary}> >>`],
+      ["lit-plain", "<< /Subject (Contact\r\nalice@lit-subject.example) >>"],
+      ["lit-octal-cont", "<< /Subject (\\141lice@lit-\\\noctal.example\\n) >>"],
+      ["lit-utf16be", `<< /Author (\\376\\377${utf16LitAuthor}) >>`],
+    ] as const) {
+      const metaPdf = Buffer.from(`%PDF-1.7\n1 0 obj\n${infoDict}\nendobj\n%%EOF\n`, "latin1");
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(`${label}.pdf`, metaPdf, "application/pdf"), botId, store),
+        "PII_BLOCKED",
+      );
+    }
+    const topLevelHexPdf = Buffer.from(`%PDF-1.7\n1 0 obj\n<${hexCanary}>\nendobj\n%%EOF\n`, "latin1");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("top-hex.pdf", topLevelHexPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // Bounded O(N) non-stream string flushing across >16 KiB of benign metadata still catches trailing canary quickly
+    const buildMetaBlock = (offset: number) =>
+      Array.from({ length: 220 }, (_, idx) => `/K${offset + idx} (Benign metadata value number ${offset + idx} for test)`).join("\n");
+    const largeMetaPdf = Buffer.from(
+      `%PDF-1.7\n1 0 obj\n<< /Title (Summary) >>\nendobj\n`
+      + `2 0 obj\n<< ${buildMetaBlock(0)} >>\nendobj\n`
+      + `3 0 obj\n<< ${buildMetaBlock(220)} /Author <${hexCanary}> >>\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    const tMeta = performance.now();
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("large-meta.pdf", largeMetaPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    expect(performance.now() - tMeta).toBeLessThan(500);
+
+    // Non-stream decoded text exceeding ARCHIVE_MAX_TOTAL_BYTES fails closed with PII_ARCHIVE_UNSCANNABLE
+    const noopCb = { assertBudget: () => {}, scanText: async () => {}, scanBytes: async () => {} };
+    await expectPiiErrorCode(
+      scanArchiveBytes(
+        Buffer.from("%PDF-1.7\n1 0 obj\n<< /Title (overflow) >>\nendobj\n%%EOF\n", "latin1"),
+        "pdf",
+        "overflow.pdf",
+        0,
+        { totalBytes: 50 * 1024 * 1024, totalEntries: 0 },
+        noopCb,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // Chained image-only filters ([/DCTDecode /JPXDecode]) fail closed with PII_ARCHIVE_UNSCANNABLE
+    const cleanJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("chained-img.pdf", buildPdfStream("[/DCTDecode /JPXDecode]", cleanJpeg), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // (d) Normal valid JPEG /DCTDecode PDF with realistic metadata (/CreationDate, /ID, /Title) passes cleanly
+    const validJpegPdf = Buffer.concat([
+      Buffer.from(
+        "%PDF-1.7\n1 0 obj\n<< /Title (Quarterly Design Review) /CreationDate (D:20261226023915+08'00') >>\nendobj\n"
+        + `2 0 obj\n<< /Type /XObject /Subtype /Image /Filter /DCTDecode /Length ${cleanJpeg.length} >>\nstream\n`,
+        "latin1",
+      ),
+      cleanJpeg,
+      Buffer.from(
+        "\nendstream\nendobj\ntrailer\n<< /ID [<a1b2c3d4e5f678901234567890abcdef> <a1b2c3d4e5f678901234567890abcdef>] >>\n%%EOF\n",
+        "latin1",
+      ),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("photo-report.pdf", validJpegPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+  });
 });

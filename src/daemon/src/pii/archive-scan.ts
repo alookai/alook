@@ -58,12 +58,7 @@ const UNSUPPORTED_MAGIC: readonly (readonly [readonly number[], UnsupportedArchi
   [[0x04, 0x22, 0x4d, 0x18], "lz4"],
 ];
 
-export function detectArchiveKind(
-  bytes: Uint8Array,
-  filename?: string | null,
-  contentType?: string | null,
-  altFilename?: string | null,
-): ArchiveKind | null {
+function detectLeadingMagicKind(bytes: Uint8Array): ArchiveKind | null {
   if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
     const b2 = bytes[2];
     const b3 = bytes[3];
@@ -87,20 +82,48 @@ export function detectArchiveKind(
     if (hasPrefixAt(bytes, 0, magic)) return kind;
   }
   if (findPdfHeaderAtStart(bytes) >= 0) return "pdf";
-
-  const nameKind = archiveKindFromFilename(filename) ?? archiveKindFromFilename(altFilename);
-  if (nameKind !== null) return nameKind;
-  const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (ZIP_MIME_TYPES.has(mediaType)) return "zip";
-  if (GZIP_MIME_TYPES.has(mediaType)) return "gzip";
-  if (PDF_MIME_TYPES.has(mediaType)) return "pdf";
-  const unsupportedMime = UNSUPPORTED_MIME_KINDS[mediaType];
-  if (unsupportedMime) return unsupportedMime;
-  if (hasPreamblePdfMagic(bytes)) return "pdf";
-  if (findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0) {
-    return "zip";
-  }
   return null;
+}
+
+export function detectArchiveKinds(
+  bytes: Uint8Array,
+  filename?: string | null,
+  contentType?: string | null,
+  altFilename?: string | null,
+): ArchiveKind[] {
+  const kinds: ArchiveKind[] = [];
+  const add = (kind: ArchiveKind | null | undefined) => {
+    if (kind && !kinds.includes(kind)) kinds.push(kind);
+  };
+
+  const leadingKind = detectLeadingMagicKind(bytes);
+  add(leadingKind);
+  add(archiveKindFromFilename(filename));
+  add(archiveKindFromFilename(altFilename));
+
+  const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (ZIP_MIME_TYPES.has(mediaType)) add("zip");
+  else if (GZIP_MIME_TYPES.has(mediaType)) add("gzip");
+  else if (PDF_MIME_TYPES.has(mediaType)) add("pdf");
+  else add(UNSUPPORTED_MIME_KINDS[mediaType]);
+
+  // Skip preamble PDF detection when leading magic is already ZIP so stored PDF entries inside valid ZIPs are scanned by scanZipArchive.
+  if (leadingKind !== "zip" && !kinds.includes("pdf") && hasPreamblePdfMagic(bytes)) {
+    add("pdf");
+  }
+  if (!kinds.includes("zip") && findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0) {
+    add("zip");
+  }
+  return kinds;
+}
+
+export function detectArchiveKind(
+  bytes: Uint8Array,
+  filename?: string | null,
+  contentType?: string | null,
+  altFilename?: string | null,
+): ArchiveKind | null {
+  return detectArchiveKinds(bytes, filename, contentType, altFilename)[0] ?? null;
 }
 
 export type ArchiveScanState = PdfScanState;

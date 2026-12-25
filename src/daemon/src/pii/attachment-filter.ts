@@ -4,10 +4,11 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
 } from "@alook/shared";
-import { detectArchiveKind, scanArchiveBytes, type ArchiveScanState } from "./archive-scan.js";
+import { detectArchiveKinds, scanArchiveBytes, type ArchiveScanState } from "./archive-scan.js";
 import { collectFilenameScanStrings, parseHeaderParams, parseMultipartFormData } from "./attachment-multipart.js";
 export { collectFilenameScanStrings };
 import { PiiError } from "./evaluator.js";
+import { unscannableArchiveError } from "./pdf-scan.js";
 import { createPiiBlockedError, type PiiProxy } from "./proxy.js";
 
 export const PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT =
@@ -731,19 +732,38 @@ export async function scanBytesForPii(
   batcher?: PiiTextBatcher,
 ): Promise<void> {
   if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
-  const archiveKind = detectArchiveKind(bytes, filename, contentType, altFilename);
-  const ownedBatcher = !batcher && archiveKind !== null
+  const archiveKinds = detectArchiveKinds(bytes, filename, contentType, altFilename);
+  const ownedBatcher = !batcher && archiveKinds.length > 0
     ? createPiiTextBatcher(pii, botId, deadlineMs)
     : undefined;
   const activeBatcher = batcher ?? ownedBatcher;
-  if (archiveKind !== null) {
+  if (archiveKinds.length > 0) {
     const archiveName = [filename, altFilename].find((name) => name?.toLowerCase().endsWith(".gz")) ?? filename;
-    await scanArchiveBytes(bytes, archiveKind, archiveName, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
+    const state = archiveState ?? { totalBytes: 0, totalEntries: 0 };
+    const callbacks = {
       assertBudget: () => assertScanBudget(deadlineMs),
-      scanText: (text) => activeBatcher ? activeBatcher.push(text) : scanTextForPii(pii, botId, text, deadlineMs),
-      scanBytes: (nested, nestedName, nextDepth, nextState) =>
+      scanText: (text: string) => activeBatcher ? activeBatcher.push(text) : scanTextForPii(pii, botId, text, deadlineMs),
+      scanBytes: (nested: Uint8Array, nestedName: string | undefined, nextDepth: number, nextState: ArchiveScanState) =>
         scanBytesForPii(pii, botId, nested, deadlineMs, nestedName, undefined, nextDepth, nextState, undefined, activeBatcher),
-    });
+    };
+    const isPolyglot = archiveKinds.length > 1;
+    let unscannableError: unknown;
+    for (const kind of archiveKinds) {
+      try {
+        await scanArchiveBytes(bytes, kind, archiveName, archiveDepth, state, callbacks);
+      } catch (err) {
+        if (isPolyglot && err instanceof PiiError && err.code === "PII_ARCHIVE_UNSCANNABLE") {
+          unscannableError ??= err;
+        } else {
+          throw err;
+        }
+      }
+      if (isPolyglot && activeBatcher) await activeBatcher.flush();
+    }
+    if (unscannableError) throw unscannableError;
+    if (isPolyglot) {
+      throw unscannableArchiveError(`ambiguous polyglot archive container (${archiveKinds.join("+")})`);
+    }
   }
   for (const text of iteratePiiScanTexts(bytes, filename, contentType)) {
     if (activeBatcher) await activeBatcher.push(text);
