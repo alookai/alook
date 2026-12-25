@@ -16,10 +16,19 @@ import {
 } from "@/lib/download-platforms"
 import { cn } from "@/lib/utils"
 
+const ESTIMATED_DESKTOP_INSTALLER_SIZE = {
+  macos: "~10 MB",
+  windows: "~5 MB",
+  linux: undefined,
+  default: "~10 MB",
+} as const
+
+export { ESTIMATED_DESKTOP_INSTALLER_SIZE }
+
 const DESKTOP_PLATFORM_CTA = {
-  macos: { label: "Download for Mac", fallbackHref: "/download#macos", estimatedSize: "~7 MB" },
-  windows: { label: "Download for Windows", fallbackHref: "/download#windows", estimatedSize: "~5 MB" },
-  linux: { label: "Download for Linux", fallbackHref: "/download#linux", estimatedSize: undefined },
+  macos: { label: "Download for Mac", fallbackHref: "/download#macos", estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.macos },
+  windows: { label: "Download for Windows", fallbackHref: "/download#windows", estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.windows },
+  linux: { label: "Download for Linux", fallbackHref: "/download#linux", estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.linux },
 } as const
 
 const INSTALLER_BADGE_STYLE = {
@@ -120,13 +129,13 @@ export function resolveHeroDownloadAction(
     && environment.platform !== "windows"
     && environment.platform !== "linux"
   ) {
-    return { label: fallbackLabel, href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" }
+    return { label: fallbackLabel, href: "/download", sizeLabel: ESTIMATED_DESKTOP_INSTALLER_SIZE.default, iconPlatform: "unknown" }
   }
   if (environment.architecture === "unsupported") {
-    return { label: fallbackLabel, href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" }
+    return { label: fallbackLabel, href: "/download", sizeLabel: ESTIMATED_DESKTOP_INSTALLER_SIZE.default, iconPlatform: "unknown" }
   }
   if (environment.platform === "windows" && environment.architecture === "arm64") {
-    return { label: fallbackLabel, href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" }
+    return { label: fallbackLabel, href: "/download", sizeLabel: ESTIMATED_DESKTOP_INSTALLER_SIZE.default, iconPlatform: "unknown" }
   }
   const desktop = DESKTOP_PLATFORM_CTA[environment.platform]
   if (

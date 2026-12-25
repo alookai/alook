@@ -276,7 +276,7 @@ export function LandingPageShell({
                   surface="closing"
                   testId="landing-closing-download"
                   fallbackLabel={LANDING_HERO.downloadCta}
-                  className="h-12 min-w-56 px-7 text-base"
+                  className="h-12 min-w-56 px-5 text-base sm:px-7"
                 />
               </div>
             ) : (

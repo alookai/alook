@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent";
@@ -5,7 +6,11 @@ import { LandingFooter } from "@/components/home/landing-footer";
 import { PublicSiteHeader } from "@/components/home/public-site-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { CHANGELOG_ENTRIES, formatChangelogDate } from "@/lib/changelog";
+import {
+  CHANGELOG_ENTRIES,
+  formatChangelogDate,
+  parseChangelogInlineCode,
+} from "@/lib/changelog";
 import { buildBreadcrumbSchema, serializeJsonLd } from "@/lib/seo/json-ld";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import landing from "@/components/home/landing-page.module.css";
@@ -36,6 +41,23 @@ const CHANGELOG_SCHEMA_JSON = serializeJsonLd({
     ]),
   ],
 });
+
+function ChangelogInlineText({ text }: { text: string }) {
+  const segments = parseChangelogInlineCode(text);
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.code ? (
+          <code key={index} className={styles.inlineCode}>
+            {segment.text}
+          </code>
+        ) : (
+          <Fragment key={index}>{segment.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
 
 export default function ChangelogPage() {
   return (
@@ -98,14 +120,18 @@ export default function ChangelogPage() {
 
               <Card className={styles.entryCard}>
                 <CardHeader className={styles.entryHeader}>
-                  <h2 className={styles.entryTitle}>{entry.summary}</h2>
+                  <h2 className={styles.entryTitle}>
+                    <ChangelogInlineText text={entry.summary} />
+                  </h2>
                 </CardHeader>
                 <CardContent className={styles.entryBody}>
                   <ul className={styles.highlights}>
                     {entry.highlights.map((item) => (
                       <li key={item}>
                         <span className={styles.bulletDot} aria-hidden="true" />
-                        <span>{item}</span>
+                        <span className={styles.highlightText}>
+                          <ChangelogInlineText text={item} />
+                        </span>
                       </li>
                     ))}
                   </ul>

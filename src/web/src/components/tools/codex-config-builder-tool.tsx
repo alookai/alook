@@ -44,6 +44,7 @@ export function CodexConfigBuilderWorkbench() {
   const updateConfig = (fn: (prev: CodexTomlConfig) => CodexTomlConfig) => { setActivePresetId(null); setUserConfig((prev) => fn(prev ?? decodeCodexConfigFromHash(urlHash) ?? DEFAULT_CODEX_CONFIG)) }
   const toggleFallback = (name: string) => updateConfig((p) => ({ ...p, fallbackFilenames: p.fallbackFilenames.includes(name) ? p.fallbackFilenames.filter((x) => x !== name) : [...p.fallbackFilenames, name] }))
   const shareButton = <ToolShareButton fallbackUrl={CODEX_CONFIG_URL} getHash={() => encodeCodexConfigToHash(config)} testId="codex-share-btn" />
+  const copySuccessHook = { message: "Copied. Want teammates to work with your local Codex CLI?" }
   const bridge = (<><span>Got Codex CLI tuned on your machine? Connect local Codex alongside teammates&apos; Claude Code and OpenCode agents in one shared Alook room — zero token markup and local privacy filtering.</span><Link href="/agents/codex" className={TOOL_BRIDGE_LINK_CLASS}>Connect Codex on Alook<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>)
   const embed = { label: "Embed this free Codex config.toml builder (<iframe>)", snippet: EMBED_SNIPPET, testId: "codex-embed-snippet" }
   const advSummary = `${config.model} · ${config.reasoningEffort}${config.webSearch ? " · web_search" : ""}${config.useCustomProvider ? ` · ${config.providerId}` : ""}`
@@ -138,7 +139,7 @@ export function CodexConfigBuilderWorkbench() {
             </ToolAdvancedDisclosure>
           </div>
 
-          <ToolOutputPanel tabs={[]} activeTab={config.scope} onTabChange={() => {}} tabsAriaLabel="Codex config output" pathLabel={fileMeta.path} pathTestId="codex-output-path" metaText={`${pluralize(generated.toml.trim().split("\n").length, "line")} · ${config.sandboxMode}`} previewTestId="codex-output-preview" content={generated.toml} filename={fileMeta.filename} mimeType="text/plain;charset=utf-8" extraAction={shareButton} bridge={bridge} embed={embed} />
+          <ToolOutputPanel tabs={[]} activeTab={config.scope} onTabChange={() => {}} tabsAriaLabel="Codex config output" pathLabel={fileMeta.path} pathTestId="codex-output-path" metaText={`${pluralize(generated.toml.trim().split("\n").length, "line")} · ${config.sandboxMode}`} previewTestId="codex-output-preview" content={generated.toml} filename={fileMeta.filename} mimeType="text/plain;charset=utf-8" extraAction={shareButton} copySuccessHook={copySuccessHook} bridge={bridge} embed={embed} />
         </div>
       ) : mode === "validate" ? (
         <div className={TOOL_SPLIT_CLASS}>
@@ -197,7 +198,7 @@ export function CodexConfigBuilderWorkbench() {
                 <div className="flex flex-col gap-1"><Label htmlFor="codex-cli-model" className="text-xs">Override model</Label><Input id="codex-cli-model" value={config.model} onChange={(e) => updateConfig((p) => ({ ...p, model: e.target.value }))} className="h-8.5 font-mono text-xs" /></div>
               </div>
             </div>
-            <ToolOutputPanel tabs={[]} activeTab="cli" onTabChange={() => {}} tabsAriaLabel="CLI command output" pathLabel="One-shot CLI override" pathTestId="codex-cli-path" metaText="Layer 7 · highest precedence" previewTestId="codex-cli-preview" content={cliCommand} filename="codex-override.sh" mimeType="text/plain;charset=utf-8" extraAction={shareButton} bridge={bridge} embed={embed} />
+            <ToolOutputPanel tabs={[]} activeTab="cli" onTabChange={() => {}} tabsAriaLabel="CLI command output" pathLabel="One-shot CLI override" pathTestId="codex-cli-path" metaText="Layer 7 · highest precedence" previewTestId="codex-cli-preview" content={cliCommand} filename="codex-override.sh" mimeType="text/plain;charset=utf-8" extraAction={shareButton} copySuccessHook={copySuccessHook} bridge={bridge} embed={embed} />
           </div>
         </div>
       )}

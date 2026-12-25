@@ -1,7 +1,8 @@
 "use client"
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { AlertCircle, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, Shield, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
+import Link from "next/link"
+import { AlertCircle, ArrowRight, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, Shield, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
 import technostalgia from "@/components/brand/technostalgia"
 import landing from "@/components/home/landing-page.module.css"
 import { Badge } from "@/components/ui/badge"
@@ -254,12 +255,18 @@ export function ToolSecretBanner({ secretCount, actionLabel, onAction, actionTes
 type OutputPanelProps = {
   tabs: ReadonlyArray<{ id: string; label: string }>; activeTab: string; onTabChange: (id: string) => void; tabsAriaLabel: string
   pathLabel: string; pathTestId: string; metaText: string; extraBadge?: ReactNode; topBanner?: ReactNode; previewTestId: string; content: string; filename: string; mimeType?: string
-  disabled?: boolean; extraAction?: ReactNode; bridge?: ReactNode; embed?: { label: string; snippet: string; testId: string }
+  disabled?: boolean; extraAction?: ReactNode; copySuccessHook?: { message: string; linkLabel?: string; href?: string }; bridge?: ReactNode; embed?: { label: string; snippet: string; testId: string }
 }
 export function ToolOutputPanel(p: OutputPanelProps) {
   const isEmbed = useEmbedMode()
   const [copiedState, setCopiedState] = useTransientState<"output" | "embed">(2000)
-  const copy = (kind: "output" | "embed", text: string) => { void copyTextToClipboard(text).then(() => setCopiedState(kind)).catch(() => {}) }
+  const [showCopyHook, setShowCopyHook] = useState(false)
+  const copy = (kind: "output" | "embed", text: string) => {
+    void copyTextToClipboard(text).then(() => {
+      setCopiedState(kind)
+      if (kind === "output" && p.copySuccessHook) setShowCopyHook(true)
+    }).catch(() => {})
+  }
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -290,8 +297,38 @@ export function ToolOutputPanel(p: OutputPanelProps) {
         </div>
       </div>
       {p.topBanner}
-      <div className="min-w-0 flex-1 bg-background/60">
-        <ScrollArea className="h-96 sm:h-118"><pre className={TOOL_PRE_CLASS} data-testid={p.previewTestId}><code>{p.content}</code></pre></ScrollArea>
+      <div className="flex h-96 min-w-0 flex-col bg-background/60 sm:h-118">
+        {!isEmbed && p.copySuccessHook && showCopyHook ? (
+          <div
+            role="status"
+            data-testid="tool-copy-download-hook"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/8 px-4 py-2 text-xs leading-snug text-foreground"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>{p.copySuccessHook.message}</span>
+              </span>
+              <Link
+                href={p.copySuccessHook.href ?? "/download"}
+                className="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-(--landing-accent-dim) underline underline-offset-4 hover:opacity-75 dark:text-(--landing-accent)"
+              >
+                {p.copySuccessHook.linkLabel ?? "Download Alook"}
+                <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
+              </Link>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowCopyHook(false)}
+              className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+        <ScrollArea className="min-h-0 flex-1"><pre className={TOOL_PRE_CLASS} data-testid={p.previewTestId}><code>{p.content}</code></pre></ScrollArea>
       </div>
       {!isEmbed && p.bridge ? <div className={TOOL_BRIDGE_CLASS}>{p.bridge}</div> : null}
       {!isEmbed && p.embed ? <ToolEmbedDisclosure label={p.embed.label} snippet={p.embed.snippet} testId={p.embed.testId} copied={copiedState === "embed"} onCopy={() => copy("embed", p.embed!.snippet)} /> : null}

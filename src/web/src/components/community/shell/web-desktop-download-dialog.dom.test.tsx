@@ -486,7 +486,7 @@ describe("WebDesktopDownloadPrompt", () => {
       />,
     )
     expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="macos"]')).not.toBeNull()
-    expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("~7 MB")
+    expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("~10 MB")
 
     rerender(
       <WebDesktopDownloadDialog

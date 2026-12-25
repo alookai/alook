@@ -7,6 +7,7 @@ import { isTauri } from "@alook/shared/mode"
 import type { DesktopDownloadDelivery } from "@/lib/product-analytics-contract"
 import {
   DesktopPlatformIcon,
+  ESTIMATED_DESKTOP_INSTALLER_SIZE,
   formatInstallerSizeLabel,
   InstallerSizeBadge,
 } from "@/components/home/hero-download-cta"
@@ -225,7 +226,11 @@ export function WebDesktopDownloadDialog({
                 formatInstallerSizeLabel(
                   installers.find((item) => item.url === action.href)?.bytes,
                 )
-                ?? (action.platformIcon === "apple" ? "~7 MB" : action.platformIcon === "windows" ? "~5 MB" : undefined)
+                ?? (action.platformIcon === "apple"
+                  ? ESTIMATED_DESKTOP_INSTALLER_SIZE.macos
+                  : action.platformIcon === "windows"
+                    ? ESTIMATED_DESKTOP_INSTALLER_SIZE.windows
+                    : undefined)
               }
               testId="web-desktop-download-size"
             />

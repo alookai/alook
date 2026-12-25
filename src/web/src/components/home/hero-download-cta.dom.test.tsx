@@ -88,18 +88,18 @@ afterEach(() => {
 describe("resolveHeroDownloadAction", () => {
   it("falls back to Download Desktop -> /download on unknown, mobile, and unsupported platforms", () => {
     expect(resolveHeroDownloadAction({ platform: "unknown", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" })
+      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~10 MB", iconPlatform: "unknown" })
     expect(resolveHeroDownloadAction({ platform: "ios", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" })
+      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~10 MB", iconPlatform: "unknown" })
     expect(resolveHeroDownloadAction({ platform: "android", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" })
+      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~10 MB", iconPlatform: "unknown" })
     expect(resolveHeroDownloadAction({ platform: "windows", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~7 MB", iconPlatform: "unknown" })
+      .toEqual({ label: "Download Desktop", href: "/download", sizeLabel: "~10 MB", iconPlatform: "unknown" })
   })
 
   it("never guesses Mac or Linux chip when architecture is unknown", () => {
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Mac", href: "/download#macos", sizeLabel: "~7 MB", iconPlatform: "macos" })
+      .toEqual({ label: "Download for Mac", href: "/download#macos", sizeLabel: "~10 MB", iconPlatform: "macos" })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "unknown" }, SAMPLE_INSTALLERS, "Download Desktop"))
       .toEqual({ label: "Download for Linux", href: "/download#linux", sizeLabel: undefined, iconPlatform: "linux" })
   })
@@ -121,7 +121,7 @@ describe("resolveHeroDownloadAction", () => {
 
   it("falls back to platform anchors before catalog installers arrive", () => {
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "arm64" }, [], "Download Desktop"))
-      .toEqual({ label: "Download for Mac", href: "/download#macos", sizeLabel: "~7 MB", iconPlatform: "macos" })
+      .toEqual({ label: "Download for Mac", href: "/download#macos", sizeLabel: "~10 MB", iconPlatform: "macos" })
     expect(resolveHeroDownloadAction({ platform: "windows", architecture: "x64" }, [], "Download Desktop"))
       .toEqual({ label: "Download for Windows", href: "/download#windows", sizeLabel: "~5 MB", iconPlatform: "windows" })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, [], "Download Desktop"))
@@ -321,7 +321,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
 
     const { rerender } = render(<InstallerSizeBadge sizeLabel={undefined} />)
     expect(screen.queryByTestId("hero-download-size")).toBeNull()
-    rerender(<InstallerSizeBadge sizeLabel="~7 MB" testId="custom-size" />)
-    expect(screen.getByTestId("custom-size")).toHaveTextContent("~7 MB")
+    rerender(<InstallerSizeBadge sizeLabel="~10 MB" testId="custom-size" />)
+    expect(screen.getByTestId("custom-size")).toHaveTextContent("~10 MB")
   })
 })
