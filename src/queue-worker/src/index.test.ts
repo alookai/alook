@@ -36,9 +36,17 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 const mockExecuteQueueTask = vi.fn()
+const mockCreateUnreadWakeBatchContext = vi.fn((..._args: unknown[]) => ({ wakeBatch: true }))
 vi.mock("./task-handler", () => ({
   executeQueueTask: (...args: unknown[]) => mockExecuteQueueTask(...args),
 }))
+vi.mock("@alook/shared/wake-dispatch", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/wake-dispatch")>()
+  return {
+    ...actual,
+    createUnreadWakeBatchContext: (...args: unknown[]) => mockCreateUnreadWakeBatchContext(...args),
+  }
+})
 
 import handler from "./index"
 
@@ -298,6 +306,33 @@ describe("queue-worker queue consumer", () => {
       expect(msg.ack).toHaveBeenCalledTimes(1)
       expect(msg.retry).not.toHaveBeenCalled()
     }
+  })
+
+  it("enables coalesceByMachine for multi-wake batches and shares one mobilePushBatchContext across distinct messageIds", async () => {
+    const waitUntil = vi.fn()
+    const messages = [
+      makeMessage({ ...botWake, messageId: "msg-w1", botUserId: "bot-1" }),
+      makeMessage({ ...botWake, messageId: "msg-w2", botUserId: "bot-2" }),
+      makeMessage({ ...mobilePush, messageId: "msg-p1", userId: "user-1" }),
+      makeMessage({ ...mobilePush, messageId: "msg-p2", userId: "user-2" }),
+    ]
+
+    await handler.queue({ messages } as never, env, { waitUntil } as never)
+
+    expect(mockCreateUnreadWakeBatchContext).toHaveBeenCalledTimes(1)
+    expect(mockCreateUnreadWakeBatchContext).toHaveBeenCalledWith(
+      { database: true },
+      env,
+      [
+        { ...botWake, messageId: "msg-w1", botUserId: "bot-1" },
+        { ...botWake, messageId: "msg-w2", botUserId: "bot-2" },
+      ],
+      { waitUntil: expect.any(Function), coalesceByMachine: true },
+    )
+    const pushCalls = mockExecuteQueueTask.mock.calls.filter((c) => c[2]?.kind === "mobile-push")
+    expect(pushCalls).toHaveLength(2)
+    expect(pushCalls[0]![4]?.mobilePushBatchContext).toBeDefined()
+    expect(pushCalls[0]![4]?.mobilePushBatchContext).toBe(pushCalls[1]![4]?.mobilePushBatchContext)
   })
 })
 

@@ -365,11 +365,22 @@ describe("semantic message previews", () => {
       )
       expect(parseSpy).not.toHaveBeenCalled()
 
-      // Complex constructs (tables, spoilers, math, footnotes, inline quotes) cleanly fall back to AST
+      // Everyday bot/engineering markdown (punctuated bold, code-in-bold, nested lists, spoilers,
+      // inline quotes, images, italic, and backtick backslashes) also stays on the fast path
+      const botEngineeringMsg = [
+        "**Summary:** Fixed `a < b` | **Done!**",
+        "- Updated **`src/api/foo.ts`**",
+        "  - Tested on `C:\\Users\\dev\\alook`",
+        "[[> \"ship it\"]] _Status:_ ![shot](https://example.com/a.png) ||hidden||",
+      ].join("\n")
+      expect(messagePreviewText({ content: botEngineeringMsg })).toBe(
+        "Summary: Fixed a < b | Done! Updated src/api/foo.ts Tested on C:\\Users\\dev\\alook “ship it” Status: Photo: shot [Spoiler]",
+      )
+      expect(parseSpy).not.toHaveBeenCalled()
+
+      // Complex constructs (tables, math) cleanly fall back to AST
       expect(messagePreviewText({ content: "| A | B |\n| --- | --- |\n| 1 | 2 |" })).toBe("A B 1 2")
-      expect(messagePreviewText({ content: "before ||secret|| after" })).toBe("before [Spoiler] after")
       expect(messagePreviewText({ content: "$$x + y$$" })).toBe("Math: x + y")
-      expect(messagePreviewText({ content: 'Agree with [[> /team#0042/design#7 "ship it"]]' })).toBe("Agree with “ship it”")
       expect(parseSpy).toHaveBeenCalled()
     } finally {
       parseSpy.mockRestore()

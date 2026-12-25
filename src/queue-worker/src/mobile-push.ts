@@ -59,11 +59,11 @@ type MobilePushDependencies = {
 }
 
 const defaultDependencies: MobilePushDependencies = {
-  resolveEligibility:
-    queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers,
-  getTarget: queries.communityNotificationTarget.getPushNotificationTarget,
-  listDevicesForUsers: queries.communityPushDevice.listActivePushDevicesForUsers,
-  disableDevice: queries.communityPushDevice.disablePushDevice,
+  resolveEligibility: (...args) =>
+    queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(...args),
+  getTarget: (...args) => queries.communityNotificationTarget.getPushNotificationTarget(...args),
+  listDevicesForUsers: (...args) => queries.communityPushDevice.listActivePushDevicesForUsers(...args),
+  disableDevice: (...args) => queries.communityPushDevice.disablePushDevice(...args),
   decrypt,
   buildPayload: buildPushNotificationPayload,
   getFcmAccessToken,
@@ -121,41 +121,165 @@ async function fetchDesktopActiveUsers(
   }
 }
 
+function memoizeOnce<V>(load: () => Promise<V>): () => Promise<V> {
+  let promise: Promise<V> | null = null
+  return () => {
+    if (!promise) promise = load()
+    return promise
+  }
+}
+
+const MAX_DESKTOP_ACTIVE_IDS = 200
+
+function isEligiblePushState(state: {
+  isReadable: boolean
+  isUnread: boolean
+  currentLevel: Parameters<typeof queries.communityNotificationSetting.policyAllows>[0]
+  hasAttention: boolean
+} | undefined): boolean {
+  return Boolean(
+    state
+    && state.isReadable
+    && state.isUnread
+    && queries.communityNotificationSetting.policyAllows(state.currentLevel, state.hasAttention),
+  )
+}
+
+function userIdsWithActiveDevices(
+  devicesByUser: Map<string, ReadonlyArray<unknown>>,
+): string[] {
+  const ids: string[] = []
+  for (const [uid, userDevices] of devicesByUser) {
+    if (userDevices.length > 0) ids.push(uid)
+  }
+  return ids
+}
+
+async function fetchDesktopActiveUsersChunked(
+  env: Env | undefined,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  if (userIds.length <= MAX_DESKTOP_ACTIVE_IDS) return fetchDesktopActiveUsers(env, userIds)
+  const active = new Set<string>()
+  for (let offset = 0; offset < userIds.length; offset += MAX_DESKTOP_ACTIVE_IDS) {
+    for (const uid of await fetchDesktopActiveUsers(env, userIds.slice(offset, offset + MAX_DESKTOP_ACTIVE_IDS))) {
+      active.add(uid)
+    }
+  }
+  return active
+}
+
 export function createMobilePushBatchContext(
   db: Database,
   tasks: readonly MobilePushQueueTaskV1[],
   dependencies: Pick<MobilePushDependencies, "resolveEligibility" | "listDevicesForUsers" | "getTarget"> = defaultDependencies,
   env?: Env,
 ) {
-  const userIdsByMessage = new Map<string, Set<string>>()
+  const byMessage = new Map<string, { userIds: Set<string>; tasks: MobilePushQueueTaskV1[] }>()
   for (const task of tasks) {
-    let set = userIdsByMessage.get(task.messageId)
-    if (!set) { set = new Set<string>(); userIdsByMessage.set(task.messageId, set) }
-    set.add(task.userId)
+    let group = byMessage.get(task.messageId)
+    if (!group) {
+      group = { userIds: new Set<string>(), tasks: [] }
+      byMessage.set(task.messageId, group)
+    }
+    group.userIds.add(task.userId)
+    group.tasks.push(task)
   }
-  const loadEligibility = memoizeAsync((messageId) =>
-    dependencies.resolveEligibility(db, [...(userIdsByMessage.get(messageId) ?? [])], messageId),
+
+  const canBatchAcrossMessages =
+    byMessage.size > 1
+    && dependencies.resolveEligibility === defaultDependencies.resolveEligibility
+    && dependencies.getTarget === defaultDependencies.getTarget
+
+  const loadAllEligibility = memoizeOnce(() =>
+    queries.communityNotificationEligibility
+      .resolveNotificationEligibilityBatch(
+        db,
+        [...byMessage.entries()].map(([messageId, group]) => ({
+          messageId,
+          userIds: [...group.userIds],
+        })),
+      )
+      .catch(() => null),
   )
+  const loadEligibility = memoizeAsync(async (messageId) => {
+    if (canBatchAcrossMessages) {
+      const batched = await loadAllEligibility()
+      if (batched) return batched.get(messageId) ?? new Map()
+    }
+    return dependencies.resolveEligibility(db, [...(byMessage.get(messageId)?.userIds ?? [])], messageId)
+  })
+
+  const loadAllDevices = memoizeOnce(async () => {
+    const batchedEligibility = await loadAllEligibility()
+    if (!batchedEligibility) return null
+    const eligibleUserIds = new Set<string>()
+    for (const eligibilityMap of batchedEligibility.values()) {
+      for (const [uid, state] of eligibilityMap) {
+        if (isEligiblePushState(state)) eligibleUserIds.add(uid)
+      }
+    }
+    if (eligibleUserIds.size === 0) {
+      return new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
+    }
+    return dependencies.listDevicesForUsers(db, [...eligibleUserIds]).catch(() => null)
+  })
   const loadDevices = memoizeAsync(async (messageId) => {
+    if (canBatchAcrossMessages) {
+      const batched = await loadAllDevices()
+      if (batched) return batched
+    }
     const eligibilityMap = await loadEligibility(messageId)
     const eligibleUserIds: string[] = []
     for (const [uid, state] of eligibilityMap) {
-      if (state.isReadable && state.isUnread && queries.communityNotificationSetting.policyAllows(state.currentLevel, state.hasAttention)) {
-        eligibleUserIds.push(uid)
-      }
+      if (isEligiblePushState(state)) eligibleUserIds.push(uid)
     }
     return eligibleUserIds.length === 0
       ? new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
       : dependencies.listDevicesForUsers(db, eligibleUserIds)
   })
-  const loadDesktopActive = memoizeAsync(async (messageId) => {
-    const devicesByUser = await loadDevices(messageId)
-    const userIdsWithDevices = [...devicesByUser.entries()]
-      .filter(([, userDevices]) => userDevices.length > 0)
-      .map(([uid]) => uid)
-    return fetchDesktopActiveUsers(env, userIdsWithDevices)
+
+  const loadAllDesktopActive = memoizeOnce(async () => {
+    const batchedDevices = await loadAllDevices()
+    return batchedDevices ? fetchDesktopActiveUsersChunked(env, userIdsWithActiveDevices(batchedDevices)) : null
   })
-  const loadTarget = memoizeAsync((messageId) => dependencies.getTarget(db, messageId))
+  const loadDesktopActive = memoizeAsync(async (messageId) => {
+    if (canBatchAcrossMessages) {
+      const batched = await loadAllDesktopActive()
+      if (batched) return batched
+    }
+    return fetchDesktopActiveUsersChunked(env, userIdsWithActiveDevices(await loadDevices(messageId)))
+  })
+
+  const loadAllTargets = memoizeOnce(async () => {
+    const [batchedEligibility, batchedDevices, batchedDesktopActive] = await Promise.all([
+      loadAllEligibility(),
+      loadAllDevices(),
+      loadAllDesktopActive(),
+    ])
+    if (!batchedEligibility || !batchedDevices || !batchedDesktopActive) return null
+    const neededMessageIds: string[] = []
+    for (const [messageId, group] of byMessage) {
+      const eligibilityMap = batchedEligibility.get(messageId)
+      if (!eligibilityMap) continue
+      const needsTarget = group.tasks.some((task) => {
+        if (!isEligiblePushState(eligibilityMap.get(task.userId)) || batchedDesktopActive.has(task.userId)) return false
+        const matching = (batchedDevices.get(task.userId) ?? []).filter(
+          (d) => !task.installationId || d.installationId === task.installationId,
+        )
+        return matching.length > 0 && (Boolean(task.installationId) || matching.length === 1)
+      })
+      if (needsTarget) neededMessageIds.push(messageId)
+    }
+    return queries.communityNotificationTarget.getPushNotificationTargetsByIds(db, neededMessageIds).catch(() => null)
+  })
+  const loadTarget = memoizeAsync(async (messageId) => {
+    if (canBatchAcrossMessages) {
+      const batched = await loadAllTargets()
+      if (batched?.has(messageId)) return batched.get(messageId) ?? null
+    }
+    return dependencies.getTarget(db, messageId)
+  })
   const loadCopy = memoizeAsync(async (messageId): Promise<PushNotificationCopy | null> => {
     const target = await loadTarget(messageId)
     return target ? buildPushNotificationCopy(target) : null

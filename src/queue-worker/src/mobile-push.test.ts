@@ -19,6 +19,7 @@ vi.mock("@alook/shared", async (importOriginal) => {
   }
 })
 
+import { queries } from "@alook/shared/db"
 import { createMobilePushBatchContext, processMobilePush } from "./mobile-push"
 import { createPemCredentialFingerprint } from "./providers/token-cache"
 import { createFcmAccessTokenProvider } from "./providers/fcm"
@@ -837,5 +838,131 @@ describe("desktop-active mobile push deferral and suppression", () => {
       ["push.deliver", "user-1", queueWorkerPkg.version, "apns", "ios", "error", "invalid_token"],
       ["push.deliver", "user-1", queueWorkerPkg.version, "apns", "ios", "error", "provider_send"],
     ])
+  })
+
+  it("batches eligibility, devices, desktop-active (>200 chunked), and targets across distinct messageIds", async () => {
+    const distinctTasks = [
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-1", userId: "u-1" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-2", userId: "u-2" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-3", userId: "u-3" },
+    ]
+    const extraUserIds = Array.from({ length: 205 }, (_, i) => `u-extra-${i}`)
+    const oneDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
+
+    const eligBatchSpy = vi
+      .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityBatch")
+      .mockResolvedValueOnce(new Map([
+        ["m-1", new Map([["u-1", eligible]])],
+        ["m-2", new Map([["u-2", eligible]])],
+        ["m-3", new Map([["u-3", { ...eligible, isUnread: false }]])],
+      ]))
+    const devicesSpy = vi
+      .spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
+      .mockResolvedValueOnce(new Map([
+        ["u-1", oneDevice("u-1")],
+        ["u-2", oneDevice("u-2")],
+        ...extraUserIds.map((uid) => [uid, oneDevice(uid)] as const),
+      ]))
+    const targetsBatchSpy = vi
+      .spyOn(queries.communityNotificationTarget, "getPushNotificationTargetsByIds")
+      .mockResolvedValueOnce(new Map([
+        ["m-1", { ...target, messageId: "m-1" }],
+      ]))
+    const wsFetch = vi.fn(async (_input: string, init?: RequestInit) => {
+      const ids = (JSON.parse(String(init?.body)) as { ids: string[] }).ids
+      return Response.json({ activeUserIds: ids.includes("u-2") ? ["u-2"] : [] })
+    })
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+    const deps = dependencies()
+    try {
+      const batchCtx = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      const results = await Promise.all(
+        distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, batchCtx)),
+      )
+      expect(results).toEqual([
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+        { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 },
+        { outcome: "skip", reason: "already_read" },
+      ])
+      expect(eligBatchSpy).toHaveBeenCalledTimes(1)
+      expect(devicesSpy).toHaveBeenCalledTimes(1)
+      expect(wsFetch).toHaveBeenCalledTimes(2)
+      expect(targetsBatchSpy).toHaveBeenCalledTimes(1)
+      expect(targetsBatchSpy).toHaveBeenCalledWith({} as never, ["m-1"])
+    } finally {
+      eligBatchSpy.mockRestore()
+      devicesSpy.mockRestore()
+      targetsBatchSpy.mockRestore()
+    }
+  })
+
+  it("falls back per message when cross-message batch eligibility, devices, or targets fail", async () => {
+    const distinctTasks = [
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-fb-1", userId: "u-fb-1" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-fb-2", userId: "u-fb-2" },
+    ]
+    const oneDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
+
+    // Case 1: batch eligibility rejects -> falls back to per-message eligibility/devices/target
+    const eligBatchSpy = vi
+      .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityBatch")
+      .mockRejectedValueOnce(new Error("transient batch D1"))
+    const eligSingleSpy = vi
+      .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityForUsers")
+      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, eligible])))
+    const devicesSpy = vi
+      .spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
+      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, oneDevice(u)])))
+    const targetSingleSpy = vi
+      .spyOn(queries.communityNotificationTarget, "getPushNotificationTarget")
+      .mockImplementation(async (_db, messageId) => ({ ...target, messageId }))
+    const targetBatchSpy = vi
+      .spyOn(queries.communityNotificationTarget, "getPushNotificationTargetsByIds")
+      .mockRejectedValueOnce(new Error("transient target batch"))
+    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: [] }))
+    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+    const deps = dependencies()
+    try {
+      const ctx1 = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      await expect(Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx1)))).resolves.toEqual([
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+      ])
+      expect(eligSingleSpy).toHaveBeenCalledTimes(2)
+      expect(targetSingleSpy).toHaveBeenCalledTimes(2)
+
+      // Case 2: batch eligibility & devices succeed, then batch target lookup rejects -> per-message getTarget fallback
+      eligBatchSpy.mockResolvedValueOnce(new Map([
+        ["m-fb-1", new Map([["u-fb-1", eligible]])],
+        ["m-fb-2", new Map([["u-fb-2", eligible]])],
+      ]))
+      targetSingleSpy.mockClear()
+      const ctx2 = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      await expect(Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx2)))).resolves.toEqual([
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+      ])
+      expect(targetBatchSpy).toHaveBeenCalledTimes(1)
+      expect(targetSingleSpy).toHaveBeenCalledTimes(2)
+
+      // Case 3: all ineligible -> batch devices returns empty map without querying DB
+      eligBatchSpy.mockResolvedValueOnce(new Map([
+        ["m-fb-1", new Map([["u-fb-1", { ...eligible, isUnread: false }]])],
+        ["m-fb-2", new Map([["u-fb-2", { ...eligible, isUnread: false }]])],
+      ]))
+      devicesSpy.mockClear()
+      const ctx3 = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      await expect(Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx3)))).resolves.toEqual([
+        { outcome: "skip", reason: "already_read" },
+        { outcome: "skip", reason: "already_read" },
+      ])
+      expect(devicesSpy).not.toHaveBeenCalled()
+    } finally {
+      eligBatchSpy.mockRestore()
+      eligSingleSpy.mockRestore()
+      devicesSpy.mockRestore()
+      targetSingleSpy.mockRestore()
+      targetBatchSpy.mockRestore()
+    }
   })
 })

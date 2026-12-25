@@ -2,7 +2,7 @@ import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { communityAttachment, communityMessageAttachment } from "../../src/db/community-schema";
-import { getPushNotificationTarget } from "../../src/db/queries/community/notification-target";
+import { getPushNotificationTarget, getPushNotificationTargetsByIds } from "../../src/db/queries/community/notification-target";
 import {
   DECISION_CARD_EMBED_KIND,
   DecisionCardEmbedSchema,
@@ -185,5 +185,22 @@ describe("community notification target query", () => {
 
   it("returns null for a deleted or missing message", async () => {
     await expect(getPushNotificationTarget(db, "missing")).resolves.toBeNull();
+  });
+
+  it("batches multiple distinct message targets in one round-trip with exact single-query parity", async () => {
+    expect((await getPushNotificationTargetsByIds(db, [])).size).toBe(0);
+    const single = await getPushNotificationTargetsByIds(db, ["message-dm"]);
+    expect(single.get("message-dm")).toEqual(await getPushNotificationTarget(db, "message-dm"));
+
+    const batch = await getPushNotificationTargetsByIds(db, [
+      "message-dm",
+      "message-channel",
+      "missing",
+      "message-dm",
+    ]);
+    expect([...batch.keys()]).toEqual(["message-dm", "message-channel", "missing"]);
+    expect(batch.get("message-dm")).toEqual(await getPushNotificationTarget(db, "message-dm"));
+    expect(batch.get("message-channel")).toEqual(await getPushNotificationTarget(db, "message-channel"));
+    expect(batch.get("missing")).toBeNull();
   });
 });

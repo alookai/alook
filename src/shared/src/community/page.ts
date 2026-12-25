@@ -26,18 +26,42 @@ export const AlookDocUpdateSchema = z.strictObject({
 
 export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
 
+function forEachNormalizedLine(text: string, visit: (line: string) => boolean | void): void {
+  const len = text.length;
+  let pos = 0;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const segEnd = nl === -1 ? len : nl;
+    const seg = text.slice(pos, segEnd);
+    let segPos = 0;
+    for (;;) {
+      const cr = seg.indexOf("\r", segPos);
+      if (cr === -1) break;
+      if (visit(seg.slice(segPos, cr)) === false) return;
+      segPos = cr + 1;
+      if (segPos === seg.length && nl !== -1) break;
+    }
+    if (segPos < seg.length || nl === -1 || seg.charCodeAt(seg.length - 1) !== 13) {
+      if (visit(segPos === 0 ? seg : seg.slice(segPos)) === false) return;
+    }
+    if (nl === -1) return;
+    pos = nl + 1;
+  }
+}
+
 export function deriveDocTitle(markdown: string, fallback = "Untitled doc"): string {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  for (const rawLine of lines) {
+  let derived: string | null = null;
+  forEachNormalizedLine(markdown, (rawLine) => {
     const line = rawLine.trim();
-    if (!line || /^<!--[\s\S]*-->$/.test(line)) continue;
+    if (!line || /^<!--[\s\S]*-->$/.test(line)) return;
     const headingMatch = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
     if (headingMatch?.[1]) {
       const cleaned = stripInlineMarkdown(headingMatch[1]).slice(0, 256).trim();
-      if (cleaned) return cleaned;
+      if (cleaned) derived = cleaned;
     }
-    break;
-  }
+    return false;
+  });
+  if (derived) return derived;
   const normalizedFallback = fallback.trim().slice(0, 256);
   return normalizedFallback || "Untitled doc";
 }
@@ -53,25 +77,26 @@ function stripInlineMarkdown(text: string): string {
 }
 
 export function extractDocExcerpt(markdown: string, maxChars = ALOOK_DOC_EXCERPT_MAX_CHARS): string | undefined {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const parts: string[] = [];
+  let partsLen = 0;
   let inFence = false;
   let skippedFirstHeading = false;
+  const stopThreshold = maxChars + 40;
 
-  for (const rawLine of lines) {
+  forEachNormalizedLine(markdown, (rawLine) => {
     const trimmed = rawLine.trim();
     if (/^(`{3,}|~{3,})/.test(trimmed)) {
       inFence = !inFence;
-      continue;
+      return;
     }
-    if (inFence || !trimmed) continue;
-    if (/^<!--[\s\S]*-->$/.test(trimmed) || trimmed === "|||") continue;
-    if (/^[-*_]{3,}$/.test(trimmed)) continue;
-    if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue;
-    if (/^>\s*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]$/i.test(trimmed)) continue;
+    if (inFence || !trimmed) return;
+    if (/^<!--[\s\S]*-->$/.test(trimmed) || trimmed === "|||") return;
+    if (/^[-*_]{3,}$/.test(trimmed)) return;
+    if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) return;
+    if (/^>\s*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]$/i.test(trimmed)) return;
     if (!skippedFirstHeading && /^#\s+/.test(trimmed)) {
       skippedFirstHeading = true;
-      continue;
+      return;
     }
     const withoutPrefix = trimmed
       .replace(/^#{1,6}\s+/, "")
@@ -83,10 +108,11 @@ export function extractDocExcerpt(markdown: string, maxChars = ALOOK_DOC_EXCERPT
       .replace(/\|$/, "")
       .replace(/\s*\|\s*/g, " · ");
     const cleaned = stripInlineMarkdown(withoutPrefix);
-    if (!cleaned) continue;
+    if (!cleaned) return;
+    partsLen += (parts.length > 0 ? 1 : 0) + cleaned.length;
     parts.push(cleaned);
-    if (parts.join(" ").length >= maxChars + 40) break;
-  }
+    if (partsLen >= stopThreshold) return false;
+  });
 
   const joined = parts.join(" ").replace(/\s+/g, " ").trim();
   if (!joined) return undefined;

@@ -333,6 +333,16 @@ describe("fast mention scanner parity with chatMarkdownProcessor", () => {
       expect(extractChatMentionedUserIds(realisticChat, candidates)).toEqual(["u_alice", "u_bob"])
       expect(parseSpy).not.toHaveBeenCalled()
 
+      // Everyday engineering messages (JSX tags, comparisons, single pipes, spoilers, quotes,
+      // images, and backtick paths) stay on the fast path
+      const engineeringMsg = [
+        '[[> "quoted context without mention"]]',
+        '[[> "ignore @Ignored#9999"]] Checked <Component /> (a < b) | ![shot](https://example.com/a.png)',
+        "Path `C:\\Users\\dev\\alook` ||note|| cc @Alice#0001",
+      ].join("\n")
+      expect(extractChatMentionHandles(engineeringMsg)).toEqual([{ name: "Alice", discriminator: "0001" }])
+      expect(parseSpy).not.toHaveBeenCalled()
+
       // Complex constructs fall back to AST with exact parity
       expect(detectChatMentionType("_@everyone_")).toBe("everyone")
       expect(extractChatMentionHandles("__@Alice#0001__")).toEqual([{ name: "Alice", discriminator: "0001" }])

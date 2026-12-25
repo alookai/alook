@@ -16,10 +16,14 @@ import remarkMath from "remark-math"
 import { chatSyntaxPlugin, type MentionNode } from "./chat-syntax-plugin"
 import {
   AUTOLINK_START_RE,
+  GFM_TABLE_DELIMITER_LINE_RE,
+  POTENTIAL_ANGLE_AUTOLINK_RE,
   collectTopLevelFencedCodeBlock,
   findMatchingBacktickClose,
   getCodeFenceOpener,
   isHorizontalSpace,
+  matchInlineQuote,
+  matchSimpleImage,
   matchSimpleLink,
   skipLeadingIndent,
   skipLiteralBracket,
@@ -67,8 +71,9 @@ const DISCRIMINATOR_CANDIDATE_RE = /#\d{4}/
 const EMAIL_LOCAL_CHAR_RE = /[A-Za-z0-9._+-]/
 const CONTAINER_PREFIX_RE = /^(?:>|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$))/
 
-function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
-  if (line.includes("\\") || line.includes("<") || line.includes("|")) return false
+function scanMentionLine(line: string, mentions: MentionNode[], hasTable: boolean): boolean {
+  if (POTENTIAL_ANGLE_AUTOLINK_RE.test(line)) return false
+  if (hasTable && line.includes("|") && (line.includes("`") || line.includes("["))) return false
   const n = line.length
   let lastMentionEnd = -1
   let sawEmailInToken = false
@@ -83,6 +88,7 @@ function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
       i += 1
       continue
     }
+    if (c === 92) return false
     if (c === 96) {
       let run = 0
       while (i + run < n && line.charCodeAt(i + run) === 96) run += 1
@@ -91,8 +97,19 @@ function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
       i = closeEnd
       continue
     }
+    if (c === 33 && i + 1 < n && line.charCodeAt(i + 1) === 91) {
+      const img = matchSimpleImage(line, i)
+      if (!img) return false
+      i = img.end
+      continue
+    }
     if (c === 91) {
-      if (i > 0 && line.charCodeAt(i - 1) === 33) return false
+      if (line.startsWith("[[> ", i)) {
+        const quote = matchInlineQuote(line, i)
+        if (!quote) return false
+        i = quote.end
+        continue
+      }
       const link = matchSimpleLink(line, i)
       if (link) { i = link.end; continue }
       const litEnd = skipLiteralBracket(line, i)
@@ -115,7 +132,7 @@ function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
       const prev = i > 0 ? line[i - 1]! : ""
       const prevIsEmailLocal = prev.length > 0 && EMAIL_LOCAL_CHAR_RE.test(prev)
       if (prevIsEmailLocal) sawEmailInToken = true
-      if (prev === "_") return false
+      if (prev === "_" || prev === "|") return false
       if (prev !== "/" && isMentionStartBoundary(line.slice(Math.max(0, i - 2), i))) {
         if (nextHash !== -1 && nextHash <= i) nextHash = line.indexOf("#", i + 1)
         if (nextAt !== -1 && nextAt <= i) nextAt = line.indexOf("@", i + 1)
@@ -125,8 +142,8 @@ function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
           while (d < n && line.charCodeAt(d) >= 48 && line.charCodeAt(d) <= 57) d += 1
           if (d - (hash + 1) >= 4) {
             const name = line.slice(i + 1, hash)
-            if (name.includes("[") || name.includes("]") || name.includes("`")) return false
-            if (d < n && line.charCodeAt(d) === 95) return false
+            if (name.includes("[") || name.includes("]") || name.includes("`") || name.includes("|") || name.includes("\\")) return false
+            if (d < n && (line.charCodeAt(d) === 95 || line.charCodeAt(d) === 124)) return false
             if (isMentionEndBoundary(line.slice(d, d + 2))) {
               if (prevIsEmailLocal && name.includes(".")) return false
               mentions.push({ type: "mention", value: `@${name}`, everyone: false, discriminator: line.slice(hash + 1, d) })
@@ -139,7 +156,7 @@ function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
         }
         if (line.startsWith("@everyone", i)) {
           const endPos = i + 9
-          if (endPos < n && line.charCodeAt(endPos) === 95) return false
+          if (endPos < n && (line.charCodeAt(endPos) === 95 || line.charCodeAt(endPos) === 124)) return false
           if (isMentionEndBoundary(line.slice(endPos, endPos + 2))) {
             if (endPos < n && (line.charCodeAt(endPos) === 64 || (line.charCodeAt(endPos) === 46 && prevIsEmailLocal))) {
               return false
@@ -159,9 +176,18 @@ function scanMentionLine(line: string, mentions: MentionNode[]): boolean {
 }
 
 function scanChatMentionsFast(content: string): MentionNode[] | null {
-  if (content.includes("$$") || content.includes("[^") || content.includes("[[> ")) return null
+  if (content.includes("$$") || content.includes("[^")) return null
   const lines = splitLfLinesFailClosed(content)
   if (!lines) return null
+  let checkedTable = false
+  let hasTable = false
+  const contentHasTable = () => {
+    if (!checkedTable) {
+      checkedTable = true
+      hasTable = content.includes("|") && GFM_TABLE_DELIMITER_LINE_RE.test(content)
+    }
+    return hasTable
+  }
 
   let lastAtLine = lines.length - 1
   while (lastAtLine > 0 && !lines[lastAtLine]!.includes("@")) lastAtLine -= 1
@@ -181,12 +207,14 @@ function scanChatMentionsFast(content: string): MentionNode[] | null {
       continue
     }
     if (line.includes("@")) {
-      if (!scanMentionLine(line, mentions)) return null
-    } else if (line.includes("\\")) {
-      return null
+      const hasTableRisk = line.includes("|") && (line.includes("`") || line.includes("["))
+        ? contentHasTable()
+        : false
+      if (!scanMentionLine(line, mentions, hasTableRisk)) return null
     } else if (line.includes("`") || line.includes("[")) {
       for (let i = 0; i < line.length; ) {
         const c = line.charCodeAt(i)
+        if (c === 92) return null
         if (c === 96) {
           let run = 0
           while (i + run < line.length && line.charCodeAt(i + run) === 96) run += 1
@@ -194,6 +222,12 @@ function scanChatMentionsFast(content: string): MentionNode[] | null {
           if (closeEnd === -1) return null
           i = closeEnd
         } else if (c === 91) {
+          if (line.startsWith("[[> ", i)) {
+            const quote = matchInlineQuote(line, i)
+            if (!quote) return null
+            i = quote.end
+            continue
+          }
           const link = matchSimpleLink(line, i)
           if (link) { i = link.end; continue }
           const litEnd = skipLiteralBracket(line, i)
