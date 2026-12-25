@@ -215,19 +215,6 @@ export function AppearanceSettings() {
 
         <Separator />
 
-        <div className="flex min-h-13 items-center justify-between gap-4 px-4 py-2.5">
-          <Label htmlFor="appearance-hide-intermediate-replies">Hide intermediate replies</Label>
-          <Switch
-            id="appearance-hide-intermediate-replies"
-            data-testid={tid.appearanceMessageChainFold}
-            aria-label="Hide intermediate replies"
-            checked={activeFold}
-            onCheckedChange={setHideIntermediateReplies}
-          />
-        </div>
-
-        <Separator />
-
         <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <Label id="appearance-server-themes-label">Server themes</Label>
           <Tabs
@@ -280,6 +267,19 @@ export function AppearanceSettings() {
               ))}
             </TabsList>
           </Tabs>
+        </div>
+      </Card>
+
+      <Card className="gap-0 bg-card/40 py-0">
+        <div className="flex min-h-13 items-center justify-between gap-4 px-4 py-2.5">
+          <Label htmlFor="appearance-hide-intermediate-replies">Hide intermediate replies</Label>
+          <Switch
+            id="appearance-hide-intermediate-replies"
+            data-testid={tid.appearanceMessageChainFold}
+            aria-label="Hide intermediate replies"
+            checked={activeFold}
+            onCheckedChange={setHideIntermediateReplies}
+          />
         </div>
       </Card>
     </div>
