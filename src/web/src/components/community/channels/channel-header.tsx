@@ -200,12 +200,12 @@ export function ChannelHeader({
             } : {})}
             data-slot="channel-header-topic"
             title={topicLabel}
-            className={`min-w-0 truncate text-sm font-normal text-muted-foreground${topicInteractive
+            className={`min-w-0 max-w-full text-sm font-normal text-muted-foreground${topicInteractive
               ? " relative rounded px-1 py-0.5 -my-0.5 transition-colors hover:bg-accent hover:text-foreground"
                 + " focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 + " max-sm:after:absolute max-sm:after:-inset-y-2.5 max-sm:after:inset-x-0"
               : ""}`}
-          >{topicLabel}</TopicTag>
+          ><span className="block truncate">{topicLabel}</span></TopicTag>
         </span>
       ) : (
         <span
