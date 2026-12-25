@@ -284,7 +284,12 @@ function PersonalThreadPinsShowcase({
   }
 
   const themeClass = pack === "technostalgia" ? technostalgia.theme : pack === "shipmas" ? shipmas.theme : ""
-  const modeAttrs = pack === "technostalgia" ? { "data-tn-mode": dark ? "dark" : "light" } : {}
+  const modeAttrs =
+    pack === "technostalgia"
+      ? { "data-tn-mode": dark ? "dark" : "light" }
+      : pack === "shipmas"
+        ? { "data-theme-mode": dark ? "dark" : "light" }
+        : {}
 
   return (
     <AccountFixtures>

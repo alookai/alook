@@ -141,6 +141,7 @@ export const ShipmasTheme: Story = {
   render: () => (
     <div
       data-alook-theme="shipmas"
+      data-theme-mode="dark"
       className={`${shipmas.theme} w-full max-w-3xl rounded-xl p-1`}
     >
       <SkeletonShowcaseSpecimen label="Shipmas Dark" />
