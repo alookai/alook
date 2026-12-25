@@ -542,7 +542,9 @@ jobs:
             exit 1
           }
           release_json="$RUNNER_TEMP/desktop-release-before-upload.json"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$release_json"
+          node scripts/ci/release/release-retry.mjs \
+            --out "$release_json" \
+            -- gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
           node scripts/ci/release/desktop-release-artifacts.mjs assert-publishable \
             --release "$release_json" --tag "$TAG"
 
@@ -554,8 +556,14 @@ jobs:
           PUBLISH_DIR: ${{ steps.aggregate.outputs.publish_dir }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" "$PUBLISH_DIR"/assets/*
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/desktop-release-after-assets.json"
+          node scripts/ci/release/release-retry.mjs \
+            --immutable-release-upload \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            -- "$PUBLISH_DIR"/assets/*
+          node scripts/ci/release/release-retry.mjs \
+            --out "$RUNNER_TEMP/desktop-release-after-assets.json" \
+            -- gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
           node scripts/ci/release/desktop-release-artifacts.mjs verify-published \
             --manifest "$PUBLISH_DIR/release-manifest.json" \
             --release "$RUNNER_TEMP/desktop-release-after-assets.json" \
@@ -569,8 +577,14 @@ jobs:
           PUBLISH_DIR: ${{ steps.aggregate.outputs.publish_dir }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" "$PUBLISH_DIR/latest.json"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/desktop-release-complete.json"
+          node scripts/ci/release/release-retry.mjs \
+            --immutable-release-upload \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            -- "$PUBLISH_DIR/latest.json"
+          node scripts/ci/release/release-retry.mjs \
+            --out "$RUNNER_TEMP/desktop-release-complete.json" \
+            -- gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
           node scripts/ci/release/desktop-release-artifacts.mjs verify-published \
             --manifest "$PUBLISH_DIR/release-manifest.json" \
             --release "$RUNNER_TEMP/desktop-release-complete.json" \
@@ -588,7 +602,9 @@ jobs:
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           existing="$RUNNER_TEMP/existing-release-notes.md"
           notes="$RUNNER_TEMP/verified-release-notes.md"
-          gh release view "$TAG" --json body --jq '.body' > "$existing"
+          node scripts/ci/release/release-retry.mjs \
+            --out "$existing" \
+            -- gh release view "$TAG" --json body --jq '.body'
           awk '/^<!-- alook-desktop-downloads -->$/{exit} {print}' "$existing" > "$notes"
           cat >> "$notes" <<EOF
 
@@ -612,7 +628,7 @@ jobs:
 
           **ARM64**: [.deb](${base}/Alook_${VERSION}_arm64.deb) | [.rpm](${base}/Alook-${VERSION}-1.aarch64.rpm) | [.AppImage](${base}/Alook_${VERSION}_aarch64.AppImage)
           EOF
-          gh release edit "$TAG" --notes-file "$notes"
+          node scripts/ci/release/release-retry.mjs -- gh release edit "$TAG" --notes-file "$notes"
 
   sync-release-manifest:
     needs: publish

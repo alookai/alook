@@ -577,7 +577,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.version.outputs.value }}
-        run: gh release upload "$TAG" "${{ steps.apk.outputs.path }}#${{ steps.apk.outputs.name }}" --repo "$GITHUB_REPOSITORY" --clobber
+        run: node scripts/ci/release/release-retry.mjs -- gh release upload "$TAG" "${{ steps.apk.outputs.path }}#${{ steps.apk.outputs.name }}" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Append Android download to release body
         if: github.event_name == 'push' || inputs.publish_release == true
@@ -587,7 +587,9 @@ jobs:
           TAG: v${{ steps.version.outputs.value }}
         run: |
           notes_file="$RUNNER_TEMP/release-notes.md"
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > "$notes_file"
+          node scripts/ci/release/release-retry.mjs \
+            --out "$notes_file" \
+            -- gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body'
 
           marker='<!-- alook-android-download -->'
           if grep -Fq "$marker" "$notes_file"; then
@@ -609,7 +611,7 @@ jobs:
           This universal APK supports 64-bit and 32-bit ARM Android devices. Install it manually after allowing installs from this source.
           EOF
 
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes_file"
+          node scripts/ci/release/release-retry.mjs -- gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes_file"
 
       - name: Verify Google Play authentication inputs
         if: github.event_name == 'push' || inputs.play_upload == true

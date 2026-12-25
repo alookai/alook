@@ -78,4 +78,9 @@ jobs:
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'
         working-directory: src/app
-        run: npm publish --access public
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node ../../scripts/ci/release/release-retry.mjs \
+            --check npm view "@alook/app@${VERSION}" version \
+            -- npm publish --access public

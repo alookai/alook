@@ -94,9 +94,11 @@ jobs:
           **Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG}"
           fi
           NOTES="${CHANGELOG}${FULL_CHANGELOG}"
-          gh release create "$TAG" \
-            --title "$TAG" \
-            --notes "$NOTES"
+          node scripts/ci/release/release-retry.mjs \
+            --check gh release view "$TAG" \
+            -- gh release create "$TAG" \
+              --title "$TAG" \
+              --notes "$NOTES"
           RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/$TAG"
           EOF_DELIM="EOF_$(openssl rand -hex 16)"
           {
@@ -133,4 +135,9 @@ jobs:
           }
           print(json.dumps(payload))
           ")
-          curl -sf -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK"
+          if [ -z "${DISCORD_WEBHOOK:-}" ]; then
+            echo "::warning::DISCORD_WEBHOOK_URL is not configured; skipping Discord notification for ${VERSION}."
+          elif ! curl -sf --retry 2 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 30 \
+            -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK"; then
+            echo "::warning::Discord release notification failed for ${VERSION} (non-blocking); release ${RELEASE_URL} is already published."
+          fi

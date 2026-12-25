@@ -3700,3 +3700,59 @@ describe("Release upgrade gate contract", () => {
     expect(await trappedRes.text()).toContain("TRAPPED_STALE_SHELL")
   })
 })
+
+describe("Release external-boundary idempotent retry contract", () => {
+  const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+  const yaml = knipRequire("yaml") as { parse(source: string): unknown }
+
+  it("wraps release uploads, edits, creates, npm publish, minisign fetch, and non-blocking Discord notifications with bounded retries", () => {
+    const parsedPublishApp = yaml.parse(publishWorkflows[0]) as {
+      jobs: { publish: { steps: Array<{ name?: string; run?: string; env?: Record<string, string> }> } }
+    }
+    const parsedPublishDaemon = yaml.parse(publishDaemonWorkflow) as {
+      jobs: {
+        publish: { steps: Array<{ name?: string; run?: string; env?: Record<string, string> }> }
+        "publish-managed-release": { steps: Array<{ name?: string; run?: string }> }
+        "sync-release-host": { "timeout-minutes"?: number }
+      }
+    }
+
+    // 1. Auto-tag release: idempotent gh release create + bounded non-blocking Discord webhook.
+    expect(autoTagReleaseWorkflow).toContain("node scripts/ci/release/release-retry.mjs")
+    expect(autoTagReleaseWorkflow).toContain('--check gh release view "$TAG"')
+    expect(autoTagReleaseWorkflow).toContain("--retry 2 --retry-delay 2 --retry-all-errors")
+    expect(autoTagReleaseWorkflow).toContain("::warning::Discord release notification failed")
+
+    // 2. Desktop release: immutable per-file retry helper with zero --clobber + retried notes view/edit.
+    expect(desktopReleaseWorkflow).not.toContain("--clobber")
+    expect(desktopReleaseWorkflow).toContain("--immutable-release-upload")
+    expect(desktopReleaseWorkflow).toContain('node scripts/ci/release/release-retry.mjs -- gh release edit "$TAG" --notes-file "$notes"')
+
+    // 3. Mobile release: retried clobber APK upload + retried notes view/edit.
+    expect(mobileReleaseWorkflow).toContain("node scripts/ci/release/release-retry.mjs -- gh release upload")
+    expect(mobileReleaseWorkflow).toContain('node scripts/ci/release/release-retry.mjs -- gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes_file"')
+
+    // 4. npm publish (app & daemon): idempotent npm view pre-check before each retry attempt.
+    const appNpmStep = parsedPublishApp.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))
+    expect(appNpmStep?.env?.VERSION).toBe("${{ steps.version.outputs.version }}")
+    expect(appNpmStep?.run).toContain("release-retry.mjs")
+    expect(appNpmStep?.run).toContain('--check npm view "@alook/app@${VERSION}" version')
+
+    const daemonNpmStep = parsedPublishDaemon.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))
+    expect(daemonNpmStep?.env?.VERSION).toBe("${{ needs.check.outputs.version }}")
+    expect(daemonNpmStep?.run).toContain("release-retry.mjs")
+    expect(daemonNpmStep?.run).toContain('--check npm view "@alook/daemon@${VERSION}" version')
+
+    // 5. Daemon managed release: curl retry on minisign, idempotent create + clobber upload, 10m sync job timeout.
+    const minisignStep = parsedPublishDaemon.jobs["publish-managed-release"].steps.find((step) =>
+      step.run?.includes("MINISIGN_URL"),
+    )
+    expect(minisignStep?.run).toContain("--retry 3 --retry-delay 2 --retry-all-errors")
+    const daemonReleaseStep = parsedPublishDaemon.jobs["publish-managed-release"].steps.find((step) =>
+      step.run?.includes("gh release create"),
+    )
+    expect(daemonReleaseStep?.run).toContain('--check gh release view "$TAG"')
+    expect(daemonReleaseStep?.run).toContain('gh release upload "$TAG" --clobber')
+    expect(parsedPublishDaemon.jobs["sync-release-host"]["timeout-minutes"]).toBe(10)
+  })
+})
