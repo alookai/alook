@@ -11,7 +11,7 @@ function ZoomHarness({
   disableFitTouchPan?: boolean
   onInteractionReset?: () => void
 }) {
-  const { frameRef, view, zoomIn, zoomOut, reset, handlers } = useImageLightboxZoom(enabled, {
+  const { frameRef, view, zoomIn, zoomOut, reset, compensateScale, handlers } = useImageLightboxZoom(enabled, {
     disableFitTouchPan,
     onInteractionReset,
   })
@@ -29,6 +29,11 @@ function ZoomHarness({
       <button type="button" data-testid="zoom-in" onClick={zoomIn}>+</button>
       <button type="button" data-testid="zoom-out" onClick={zoomOut}>-</button>
       <button type="button" data-testid="reset" onClick={reset}>0</button>
+      <button type="button" data-testid="compensate-2" onClick={() => compensateScale(2)}>c2</button>
+      <button type="button" data-testid="compensate-zero" onClick={() => compensateScale(0)}>c0</button>
+      <button type="button" data-testid="compensate-neg" onClick={() => compensateScale(-1.5)}>cn</button>
+      <button type="button" data-testid="compensate-nan" onClick={() => compensateScale(Number.NaN)}>cnan</button>
+      <button type="button" data-testid="compensate-inf" onClick={() => compensateScale(Number.POSITIVE_INFINITY)}>cinf</button>
     </div>
   )
 }
@@ -190,5 +195,38 @@ describe("useImageLightboxZoom", () => {
     firePointer(frame, "pointermove", 2, "touch", 320, 240)
     expect(frame.dataset.x).toBe("65")
     expect(frame.dataset.y).toBe("40")
+  })
+
+  it("compensates scale in place without moving translation, dropping active pointers, or accepting invalid factors", () => {
+    const { getByTestId } = render(<ZoomHarness />)
+    const frame = getByTestId("frame")
+    mockFrameBounds(frame, 400, 300)
+
+    fireEvent.doubleClick(frame, { clientX: 200, clientY: 150 })
+    firePointer(frame, "pointerdown", 5, "mouse", 200, 150)
+    firePointer(frame, "pointermove", 5, "mouse", 240, 175)
+    expect(frame.dataset.scale).toBe("2")
+    expect(frame.dataset.x).toBe("40")
+    expect(frame.dataset.y).toBe("25")
+
+    fireEvent.click(getByTestId("compensate-2"))
+    expect(frame.dataset.scale).toBe("4")
+    expect(frame.dataset.x).toBe("40")
+    expect(frame.dataset.y).toBe("25")
+
+    // Active drag pointer remains tracked after scale compensation
+    firePointer(frame, "pointermove", 5, "mouse", 270, 195)
+    expect(frame.dataset.scale).toBe("4")
+    expect(frame.dataset.x).toBe("70")
+    expect(frame.dataset.y).toBe("45")
+
+    // Invalid factors are ignored
+    fireEvent.click(getByTestId("compensate-zero"))
+    fireEvent.click(getByTestId("compensate-neg"))
+    fireEvent.click(getByTestId("compensate-nan"))
+    fireEvent.click(getByTestId("compensate-inf"))
+    expect(frame.dataset.scale).toBe("4")
+    expect(frame.dataset.x).toBe("70")
+    expect(frame.dataset.y).toBe("45")
   })
 })

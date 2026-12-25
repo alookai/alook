@@ -57,6 +57,16 @@ export function useImageLightboxZoom(
     apply(FIT_VIEW)
   }, [apply])
 
+  const compensateScale = useCallback((factor: number) => {
+    if (!Number.isFinite(factor) || factor <= 0) return
+    const current = currentView.current
+    apply({
+      scale: current.scale * factor,
+      x: current.x,
+      y: current.y,
+    })
+  }, [apply])
+
   const zoomTo = useCallback((scale: number, point?: Point) => {
     const bounds = frameRef.current?.getBoundingClientRect()
     if (!bounds) return
@@ -215,6 +225,7 @@ export function useImageLightboxZoom(
     frameRef,
     view,
     reset,
+    compensateScale,
     zoomIn: () => zoomTo(currentView.current.scale * 1.5),
     zoomOut: () => zoomTo(currentView.current.scale / 1.5),
     handlers: {

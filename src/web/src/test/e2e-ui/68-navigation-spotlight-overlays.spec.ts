@@ -15,6 +15,9 @@ const PNG_RED_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 const PNG_BLUE_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+// Valid minimal 4x4 baseline JPEG for attachment thumbnail uploads
+const JPEG_THUMB_BASE64 =
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAEAAQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDKooor9ePzQ//Z"
 
 test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gestures, and text scale", () => {
   test("Spotlight opens via ServerRail and Cmd+K, supports fuzzy matching, dims focus ring on arrows, restores focus on Esc, and navigates (#1783)", async ({ caseActors }) => {
@@ -404,6 +407,101 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await expect(page.getByRole("status", { name: "Image 1 of 2" })).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(lightbox).toBeHidden({ timeout: 10_000 })
+  })
+
+  test("ImageLightbox allows progressive thumbnail zoom while original loads and swaps HD in place", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `ProgressiveLab ${Date.now().toString(36)}`)
+    const channelId = await seedChannel("alice", serverId, "progressive-room")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const uploadRes = await page.request.post(`/api/community/channels/${channelId}/attachments`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      multipart: {
+        file: {
+          name: "progressive-photo.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(PNG_RED_BASE64, "base64"),
+        },
+        thumbnail: {
+          name: "progressive-photo.thumb.jpg",
+          mimeType: "image/jpeg",
+          buffer: Buffer.from(JPEG_THUMB_BASE64, "base64"),
+        },
+        width: "800",
+        height: "600",
+      },
+    })
+    expect(uploadRes.ok()).toBe(true)
+    const { id: imgId } = (await uploadRes.json()) as { id: string }
+
+    const postRes = await page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: { content: "Progressive zoom lightbox check", attachments: [imgId] },
+    })
+    expect(postRes.ok()).toBe(true)
+
+    const scroller = page.getByTestId(tid.messageScroller)
+    const thumbBtn = scroller.getByRole("button", { name: "Open progressive-photo.png" }).first()
+    await expect(thumbBtn).toBeVisible({ timeout: 15_000 })
+
+    // Hold only the full-resolution original attachment request while letting the thumbnail load
+    const originalPath = `/api/community/channels/${channelId}/attachments/${imgId}`
+    let releaseOriginal!: () => void
+    const originalGate = new Promise<void>((resolve) => {
+      releaseOriginal = resolve
+    })
+    const routeMatcher = (url: URL) => url.pathname === originalPath
+    await page.route(routeMatcher, async (route) => {
+      await originalGate
+      await route.continue()
+    })
+
+    try {
+      await thumbBtn.click()
+
+      const lightbox = page.getByTestId(tid.imageLightbox)
+      const thumbnailImg = page.getByTestId(tid.imageLightboxThumbnail)
+      const originalImg = page.getByTestId(tid.imageLightboxOriginal)
+      const loadingPill = page.getByTestId(tid.imageLightboxOriginalLoading)
+
+      await expect(lightbox).toBeVisible({ timeout: 10_000 })
+      await expect(thumbnailImg).toHaveAttribute("data-remote-image-state", "ready", { timeout: 15_000 })
+      await expect(originalImg).toHaveAttribute("data-remote-image-state", "pending")
+      await expect(loadingPill).toBeVisible()
+      await expect(loadingPill).toHaveText("Loading original…")
+      await expect(page.getByTestId(tid.imageLightboxLoading)).toBeHidden()
+
+      const zoomInBtn = page.getByRole("button", { name: "Zoom in" })
+      await expect(zoomInBtn).toBeEnabled()
+      await zoomInBtn.click()
+      await expect(lightbox).toHaveAttribute("data-zoom-scale", "1.5")
+
+      const scaleBefore = await lightbox.getAttribute("data-zoom-scale")
+      const transformBefore = await thumbnailImg.evaluate((el) => el.style.transform)
+      expect(transformBefore).toContain("scale(1.5)")
+
+      releaseOriginal()
+
+      await expect(originalImg).toHaveAttribute("data-remote-image-state", "ready", { timeout: 15_000 })
+      await expect(loadingPill).toBeHidden({ timeout: 10_000 })
+      await expect(lightbox).toHaveAttribute("data-zoom-scale", scaleBefore!)
+      const transformAfter = await originalImg.evaluate((el) => el.style.transform)
+      expect(transformAfter).toBe(transformBefore)
+
+      await page.keyboard.press("Escape")
+      await expect(lightbox).toBeHidden({ timeout: 10_000 })
+    } finally {
+      releaseOriginal()
+      await page.unroute(routeMatcher)
+    }
   })
 
   test("text size scale updates root attribute and persists across reload (#1791)", async ({ caseActors }) => {
