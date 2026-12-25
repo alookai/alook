@@ -2,6 +2,7 @@ import { isBuiltinMemeUrl } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
+import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
 import { toastApiError } from "@/lib/api/client"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import type { MessageStreamScope } from "./message-stream"
@@ -37,9 +38,15 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
     localUploads: input.attachments?.map((attachment) => {
       const previewObjectUrl = attachment.previewObjectUrl ?? URL.createObjectURL(attachment.file)
       if (!attachment.previewObjectUrl && previewObjectUrl.startsWith("blob:")) createdPreviewUrls.push(previewObjectUrl)
+      const thumbUrl = attachment.thumbnailObjectUrl
+        ?? (!attachment.previewObjectUrl && attachment.thumbnailBlob && isVideoUploadFile(attachment.file)
+          ? URL.createObjectURL(attachment.thumbnailBlob)
+          : undefined)
+      if (!attachment.thumbnailObjectUrl && thumbUrl?.startsWith("blob:")) createdPreviewUrls.push(thumbUrl)
       return {
         file: attachment.file,
         thumbnailBlob: attachment.thumbnailBlob,
+        ...(thumbUrl ? { thumbnailObjectUrl: thumbUrl } : {}),
         previewObjectUrl,
         width: attachment.width,
         height: attachment.height,
@@ -89,7 +96,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
           filename: local.file.name,
           contentType: local.file.type,
           size: local.file.size,
-          ...(attachment.kind === "image" && attachment.thumbnailUrl !== undefined
+          ...(attachment.thumbnailUrl != null
             ? { hasThumbnail: true }
             : {}),
           width: local.width,

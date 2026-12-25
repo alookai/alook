@@ -195,4 +195,56 @@ describe("AttachmentCard", () => {
     expect(renderer!.getAllByRole("status").map((node) => node.textContent))
       .toEqual(["Download started", "Download started"])
   })
+
+  it("renders a lightweight poster card with 0 <video> tags and exact aspect ratio when thumbnailUrl is present", () => {
+    const videoFile = attachment({
+      name: "launch.mp4",
+      url: "/api/community/channels/c1/attachments/v1",
+      contentType: "application/octet-stream",
+      thumbnailUrl: "/api/community/channels/c1/attachments/v1/thumbnail",
+      width: 1280,
+      height: 720,
+    })
+
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: videoFile }))
+    })
+
+    const card = renderer!.getByTestId("community-media-block-launch.mp4")
+    expect(card).toHaveAttribute("data-video-poster-card")
+    expect(card.style.aspectRatio).toBe("1280/720")
+    expect(card.querySelectorAll("video")).toHaveLength(0)
+    const img = card.querySelector("img")!
+    expect(img.getAttribute("src")).toBe(videoFile.thumbnailUrl)
+
+    // Poster load error must hide the broken img without leaving an unlabeled focusable Retry button behind Play
+    act(() => { fireEvent.error(img) })
+    expect(card.querySelector("img")).toBeNull()
+    const focusableButtons = card.querySelectorAll("button")
+    expect(focusableButtons).toHaveLength(1)
+    expect(focusableButtons[0]?.getAttribute("aria-label")).toBe("Play video launch.mp4")
+  })
+
+  it("measures poster paint duration via PerformanceResourceTiming so offscreen lazy mount time is not inflated", () => {
+    const perfSpy = vi.spyOn(performance, "getEntriesByName").mockReturnValue([
+      { duration: 14, transferSize: 0, decodedBodySize: 8192 } as unknown as PerformanceEntry,
+    ])
+    const videoFile = attachment({
+      name: "cached-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v2",
+      contentType: "video/mp4",
+      thumbnailUrl: "https://cdn.example/poster.jpg",
+      width: 1280,
+      height: 720,
+    })
+
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: videoFile }))
+    })
+    const img = renderer!.getByTestId("community-media-block-cached-poster.mp4").querySelector("img")!
+    act(() => { fireEvent.load(img) })
+    expect(perfSpy).toHaveBeenCalledWith(videoFile.thumbnailUrl, "resource")
+  })
 })

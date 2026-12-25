@@ -1,5 +1,12 @@
-import { describe, it, expect } from "vitest"
-import { appendGeneratedThumbnail, buildAttachmentUploadFormData, zipUploadResultsWithDimensions } from "@/lib/community/media/attachment-upload"
+import { describe, it, expect, vi } from "vitest"
+import { ApiError } from "@/lib/errors"
+import {
+  appendGeneratedThumbnail,
+  buildAttachmentUploadFormData,
+  isVideoThumbnailRejectError,
+  uploadFormWithVideoThumbFallback,
+  zipUploadResultsWithDimensions,
+} from "@/lib/community/media/attachment-upload"
 import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
 
 // The zip must happen BEFORE filtering out failed uploads (`null` results),
@@ -110,5 +117,57 @@ describe("appendGeneratedThumbnail", () => {
     expect(form.get("width")).toBe("320")
     expect(form.get("height")).toBe("320")
     expect(form.get("displayMode")).toBe("sticker")
+  })
+
+  it("appends a JPEG thumbnail for video uploads even when contentType is application/octet-stream", () => {
+    const form = new FormData()
+    const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })
+    expect(appendGeneratedThumbnail(form, "application/octet-stream", blob, "clip.mp4")).toBe(true)
+    expect((form.get("thumbnail") as File).type).toBe("image/jpeg")
+  })
+})
+
+describe("rolling-upgrade video thumbnail 400 fallback", () => {
+  const thumb = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })
+
+  it("identifies HTTP 400 thumbnail rejection for video uploads only", () => {
+    const video = new File(["v"], "clip.mp4", { type: "application/octet-stream" })
+    const image = new File(["i"], "photo.png", { type: "image/png" })
+    const rejectErr = new ApiError("thumbnail requires a supported raster image", 400)
+    expect(isVideoThumbnailRejectError(rejectErr, video, thumb)).toBe(true)
+    expect(isVideoThumbnailRejectError(rejectErr, video, undefined)).toBe(false)
+    expect(isVideoThumbnailRejectError(rejectErr, image, thumb)).toBe(false)
+    expect(isVideoThumbnailRejectError(new ApiError("invalid channel", 400), video, thumb)).toBe(false)
+    expect(isVideoThumbnailRejectError(new ApiError("thumbnail failed", 500), video, thumb)).toBe(false)
+  })
+
+  it("retries ONCE without thumbnail when an older API rejects video thumbnail with 400", async () => {
+    const video = new File(["v"], "clip.mp4", { type: "application/octet-stream" })
+    const seenHasThumb: boolean[] = []
+    const send = vi.fn(async (body: FormData) => {
+      seenHasThumb.push(body.has("thumbnail"))
+      if (seenHasThumb.length === 1) throw new ApiError("thumbnail requires a supported raster image", 400)
+      return { id: "att-1", width: body.get("width"), height: body.get("height") }
+    })
+
+    const res = await uploadFormWithVideoThumbFallback(
+      { file: video, thumbnailBlob: thumb, width: 1280, height: 720 },
+      send,
+    )
+    expect(res).toEqual({ id: "att-1", width: "1280", height: "720" })
+    expect(seenHasThumb).toEqual([true, false])
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not swallow non-thumbnail 400 errors or image 400 errors", async () => {
+    const video = new File(["v"], "clip.mp4", { type: "video/mp4" })
+    const sendVideo = vi.fn().mockRejectedValue(new ApiError("file too large", 400))
+    await expect(uploadFormWithVideoThumbFallback({ file: video, thumbnailBlob: thumb }, sendVideo)).rejects.toThrow("file too large")
+    expect(sendVideo).toHaveBeenCalledOnce()
+
+    const photo = new File(["p"], "photo.png", { type: "image/png" })
+    const sendPhoto = vi.fn().mockRejectedValue(new ApiError("thumbnail requires a supported raster image", 400))
+    await expect(uploadFormWithVideoThumbFallback({ file: photo, thumbnailBlob: thumb }, sendPhoto)).rejects.toThrow("thumbnail")
+    expect(sendPhoto).toHaveBeenCalledOnce()
   })
 })

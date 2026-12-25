@@ -1,6 +1,9 @@
 "use client"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { buildAttachmentUploadFormData, type UploadTarget, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
+import {
+  buildAttachmentUploadFormData, isVideoThumbnailRejectError,
+  type UploadFileArgs, type UploadFileResult, type UploadTarget,
+} from "@/lib/community/media/attachment-upload"
 import { ApiError, isAbortError } from "@/lib/errors"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
@@ -103,9 +106,10 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
       const callerSignal = assertCommand ? undefined : assertActive?.signal
       const payloadSizeBytes = builtinMemeSlug ? 0 : file.size + (thumbnailBlob?.size ?? 0)
       const timeoutMs = computeUploadTimeoutMs(payloadSizeBytes)
+      let effectiveThumb = thumbnailBlob
       const buildBody = () => builtinMemeSlug
         ? JSON.stringify({ builtinMemeSlug })
-        : buildAttachmentUploadFormData({ file, thumbnailBlob, width, height, displayMode })
+        : buildAttachmentUploadFormData({ file, thumbnailBlob: effectiveThumb, width, height, displayMode })
       const isSticker = Boolean(builtinMemeSlug) || displayMode === "sticker"
       const result = await measureAnalyticsOperation(
         "attachment.upload",
@@ -121,6 +125,11 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
                 }),
               )
             } catch (error) {
+              if (!builtinMemeSlug && isVideoThumbnailRejectError(error, file, effectiveThumb)) {
+                effectiveThumb = undefined
+                checkEligible()
+                continue
+              }
               if (attempt >= ATTACHMENT_UPLOAD_MAX_RETRIES || !isRetryableUploadError(error, payloadSizeBytes)) throw error
               checkEligible()
               await sleepWithSignal(ATTACHMENT_UPLOAD_RETRY_BACKOFF_MS, callerSignal)

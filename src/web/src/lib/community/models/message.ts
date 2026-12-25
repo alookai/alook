@@ -13,7 +13,13 @@ type AttachmentMetadata = Pick<CommunityMessageAttachment, "name" | "url"> & {
   sizeBytes?: NonNullable<CommunityMessageAttachment["sizeBytes"]>
 }
 
-export type FileAttachment = AttachmentMetadata & { kind: "file"; size: string }
+export type FileAttachment = AttachmentMetadata & {
+  kind: "file"
+  size: string
+  thumbnailUrl?: string | null
+  width?: number | null
+  height?: number | null
+}
 
 type AttachmentDisplayMode = "sticker"
 
@@ -152,6 +158,7 @@ export type ForumThread = Thread & Required<Pick<CommunityMessageResource,
 export type SendAttachment = {
   file: File
   thumbnailBlob?: Blob
+  thumbnailObjectUrl?: string
   previewObjectUrl?: string
   width?: number
   height?: number

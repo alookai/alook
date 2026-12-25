@@ -41,6 +41,7 @@ import type {
   MentionPopupState,
 } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
+import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import {
   ChannelRefList,
@@ -114,7 +115,8 @@ function PendingAttachmentChip({
 }) {
   const [failedThumbnailUrl, setFailedThumbnailUrl] = useState<string | null>(null)
   const isImage = pendingFile.file.type.startsWith("image/")
-  const thumbnailUrl = isImage && !pendingFile.preparing && !pendingFile.preparationFailed && pendingFile.thumbnailUrl
+  const hasPreviewableMedia = isImage || isVideoUploadFile(pendingFile.file)
+  const thumbnailUrl = hasPreviewableMedia && !pendingFile.preparing && !pendingFile.preparationFailed && pendingFile.thumbnailUrl
     ? pendingFile.thumbnailUrl
     : null
   const hasValidThumbnail = thumbnailUrl !== null && failedThumbnailUrl !== thumbnailUrl

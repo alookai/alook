@@ -115,9 +115,10 @@ export async function pruneIdbPrefixCache(
   isCacheKey: (key: IDBValidKey) => boolean,
   maxEntries: number,
   keepKey: string,
+  maxTotalBytes?: { limit: number; sizeOf: (value: unknown) => number },
 ): Promise<void> {
-  const entries = await new Promise<Array<{ key: IDBValidKey; time: number }>>((resolve, reject) => {
-    const result: Array<{ key: IDBValidKey; time: number }> = []
+  const entries = await new Promise<Array<{ key: IDBValidKey; time: number; bytes: number }>>((resolve, reject) => {
+    const result: Array<{ key: IDBValidKey; time: number; bytes: number }> = []
     const request = store.openCursor(IDBKeyRange.bound(cachePrefix, `${cachePrefix}\uffff`))
     request.onerror = () => reject(request.error)
     request.onsuccess = () => {
@@ -125,14 +126,22 @@ export async function pruneIdbPrefixCache(
       if (!cursor) { resolve(result); return }
       if (isCacheKey(cursor.key)) {
         const value = cursor.value as { savedAt?: unknown } | null
-        result.push({ key: cursor.key, time: typeof value?.savedAt === "number" ? value.savedAt : 0 })
+        const bytes = maxTotalBytes ? maxTotalBytes.sizeOf(cursor.value) : 0
+        result.push({ key: cursor.key, time: typeof value?.savedAt === "number" ? value.savedAt : 0, bytes })
       }
       cursor.continue()
     }
   })
-  if (entries.length > maxEntries) {
-    entries.sort((a, b) => a.time - b.time || (a.key === keepKey ? 1 : b.key === keepKey ? -1 : 0))
-    for (const entry of entries.slice(0, entries.length - maxEntries)) store.delete(entry.key)
+  let totalBytes = maxTotalBytes ? entries.reduce((sum, entry) => sum + entry.bytes, 0) : 0
+  if (entries.length <= maxEntries && (!maxTotalBytes || totalBytes <= maxTotalBytes.limit)) return
+  entries.sort((a, b) => a.time - b.time || (a.key === keepKey ? 1 : b.key === keepKey ? -1 : 0))
+  let remaining = entries.length
+  for (const entry of entries) {
+    if (remaining <= maxEntries && (!maxTotalBytes || totalBytes <= maxTotalBytes.limit)) break
+    if (entry.key === keepKey && remaining > 1) continue
+    store.delete(entry.key)
+    remaining -= 1
+    totalBytes -= entry.bytes
   }
 }
 

@@ -4,6 +4,8 @@ import React, { useCallback, useLayoutEffect, useRef, useMemo } from "react";
 import { toast } from "sonner";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared";
 import { prepareCommunityImage } from "../lib/image-thumbnail";
+import { isInlineAttachmentContentType } from "../lib/community/media/attachment-content-type";
+import { isVideoUploadFile, prepareCommunityVideo } from "../lib/community/media/video-upload-prep";
 import type { SendAttachment } from "../lib/community/models/message";
 import {
   appendComposerAttachmentSession,
@@ -119,6 +121,9 @@ function createDraftId() {
 function revokeThumbnailUrls(files: readonly PendingFile[]) { for (const file of files) if (file.thumbnailUrl) URL.revokeObjectURL(file.thumbnailUrl); }
 type PreparationLease = { generation: number; controller: AbortController };
 function cancelPreparations(queued: ReadonlyMap<string, PreparationLease>) { for (const lease of queued.values()) lease.controller.abort(); }
+const hasInlinePreviewDims = (file: Pick<File, "type">, width?: number, height?: number) =>
+  isInlineAttachmentContentType(file.type) && width !== undefined && height !== undefined
+
 function pendingDraft(draft: AttachmentDraftFile): PendingFile { return { ...draft, thumbnailUrl: null, thumbnailBlob: null, preparing: true }; }
 
 export function useFileAttachments(draftSessionScope?: string) {
@@ -131,7 +136,7 @@ export function useFileAttachments(draftSessionScope?: string) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     protocol.setState((state) => ({ ...state, active: true, controller: state.controller.signal.aborted ? new AbortController() : state.controller, files: state.files.map((file) => {
-      const preview = file.thumbnailBlob ?? (file.width !== undefined && file.height !== undefined ? file.file : null);
+      const preview = file.thumbnailBlob ?? (hasInlinePreviewDims(file.file, file.width, file.height) ? file.file : null);
       return preview && !file.thumbnailUrl ? { ...file, thumbnailUrl: URL.createObjectURL(preview) } : file;
     }) }));
     return () => {
@@ -171,9 +176,17 @@ export function useFileAttachments(draftSessionScope?: string) {
             void prepareCommunityImage(effectiveFile, decoding.signal).then((value) => { cleanup(); resolve(value); }, (error) => { cleanup(); reject(error); });
           });
           if (!owns()) continue;
-          const blob = thumbnail?.blob ?? null;
+          const videoPrep = !thumbnail && isVideoUploadFile(effectiveFile)
+            ? await prepareCommunityVideo(effectiveFile, fileSignal)
+            : null;
+          if (!owns()) continue;
+          if (videoPrep) effectiveFile = videoPrep.file;
+          const blob = thumbnail?.blob ?? videoPrep?.blob ?? null;
           const preview = blob ?? (thumbnail ? effectiveFile : null);
-          prepared = { draftId, file: effectiveFile, thumbnailUrl: preview ? URL.createObjectURL(preview) : null, thumbnailBlob: blob, width: thumbnail?.width, height: thumbnail?.height };
+          prepared = {
+            draftId, file: effectiveFile, thumbnailUrl: preview ? URL.createObjectURL(preview) : null,
+            thumbnailBlob: blob, width: thumbnail?.width ?? videoPrep?.width, height: thumbnail?.height ?? videoPrep?.height,
+          };
         } catch (error) {
           if (owns()) {
             if (error instanceof UnreadableAttachmentError || error instanceof OversizedAttachmentError) {
@@ -238,7 +251,7 @@ export function useFileAttachments(draftSessionScope?: string) {
       if (!result.accepted) return;
     }
     const nextFiles: PendingFile[] = slice.map((att, idx) => {
-      const preview = att.thumbnailBlob ?? (att.width !== undefined && att.height !== undefined ? att.file : null);
+      const preview = att.thumbnailBlob ?? (hasInlinePreviewDims(att.file, att.width, att.height) ? att.file : null);
       return {
         draftId: drafts[idx]!.draftId,
         file: att.file,

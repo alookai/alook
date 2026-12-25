@@ -227,4 +227,38 @@ describe("HTML preview attachment identity", () => {
       id: "html-id", kind: "file", name: "page.html", url: "/attachment/html-id", contentType: "text/html", sizeBytes: 1024, size: "1.0 KB",
     })
   })
+
+  it("preserves thumbnailUrl, width, and height on video FileAttachments and appends video thumbnails for octet-stream", async () => {
+    const { presentMessageAttachment } = await import("./attachment-presentation")
+    const { appendGeneratedThumbnail } = await import("./attachment-upload")
+    expect(presentMessageAttachment({
+      id: "vid-1",
+      name: "demo.mp4",
+      url: "/api/community/channels/c1/attachments/vid-1",
+      contentType: "application/octet-stream",
+      sizeBytes: 2048,
+      thumbnailUrl: "/api/community/channels/c1/attachments/vid-1/thumbnail",
+      width: 1280,
+      height: 720,
+    })).toEqual({
+      id: "vid-1",
+      kind: "file",
+      name: "demo.mp4",
+      url: "/api/community/channels/c1/attachments/vid-1",
+      contentType: "application/octet-stream",
+      sizeBytes: 2048,
+      size: "2.0 KB",
+      thumbnailUrl: "/api/community/channels/c1/attachments/vid-1/thumbnail",
+      width: 1280,
+      height: 720,
+    })
+
+    const thumb = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })
+    const formVideo = new FormData()
+    expect(appendGeneratedThumbnail(formVideo, "application/octet-stream", thumb, "demo.mp4")).toBe(true)
+    expect(formVideo.get("thumbnail")).toBeTruthy()
+    const formArchive = new FormData()
+    expect(appendGeneratedThumbnail(formArchive, "application/octet-stream", thumb, "archive.zip")).toBe(false)
+    expect(formArchive.get("thumbnail")).toBeNull()
+  })
 })
