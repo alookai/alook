@@ -1,5 +1,16 @@
 [
   {
+    "version": "v0.1.119",
+    "date": "2026-12-25",
+    "summary": "macOS Startup PATH Hardening, Public Agents Bundle Slimming, and Retired Workbench Table Cleanup",
+    "highlights": [
+      "Hardened Desktop startup shell environment parsing by sanitizing non-absolute PATH segments, guarding POSIX printf against user overrides, preserving running external daemons under degraded shell probes, and adding granular boot failure telemetry.",
+      "Decoupled public /agents pages from the authenticated /c runtime bundle to reduce public page payloads and enforce stricter bundle budgets.",
+      "Completed final database cleanup of retired Workbench tables (0177) and removed dead schema references."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.119"
+  },
+  {
     "version": "v0.1.118",
     "date": "2026-12-25",
     "summary": "Full Workbench Retirement, macOS Startup Fix, Redesigned Tasks Dock, and Security Hardening",
