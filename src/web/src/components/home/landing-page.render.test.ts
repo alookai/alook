@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -217,5 +219,21 @@ describe("standalone interactive second screen", () => {
     } finally {
       dom.window.close()
     }
+  })
+
+  it("keeps mobile hero full-screen without translateY(-12%) yank or 100svh-120px squeeze while preserving desktop 100svh", () => {
+    const landingCss = readFileSync(fileURLToPath(new URL("./landing-page.module.css", import.meta.url)), "utf8")
+    const cueCss = readFileSync(fileURLToPath(new URL("./hero-scroll-cue.module.css", import.meta.url)), "utf8")
+    const desktopHeroIdx = landingCss.indexOf(".page :global(.hero-section) {\n  height: 100svh;\n  min-height: 100svh;")
+    const mobileHeroIdx = landingCss.indexOf(
+      ".page :global(.hero-section) {\n    height: auto;\n    min-height: 100vh;\n    min-height: 100lvh;",
+    )
+    expect(desktopHeroIdx).toBeGreaterThan(-1)
+    expect(mobileHeroIdx).toBeGreaterThan(desktopHeroIdx)
+    expect(landingCss).toContain("flex: 1 1 auto;\n    min-height: 100vh;\n    min-height: 100dvh;")
+    expect(landingCss).not.toContain("translateY(-12%)")
+    expect(landingCss).not.toContain("calc(100svh - 120px)")
+    expect(landingCss).toContain("height: auto !important;\n    flex: 1 1 auto;\n    container-type: normal;")
+    expect(cueCss).toContain("bottom: max(12px, env(safe-area-inset-bottom));")
   })
 })
