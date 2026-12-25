@@ -6,6 +6,7 @@ import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import {
   isTelemetryPreviewEnvironment,
   reportOnlineRetryAction,
+  toLazyStallStage,
   useOnlineErrorSurfaceTelemetry,
 } from "./use-client-error-telemetry"
 
@@ -215,5 +216,17 @@ describe("online Retry surface telemetry guardrails", () => {
     for (const ev of events) {
       expect(ev.stack).toEqual([])
     }
+  })
+
+  it("normalizes lazy stallStage slugs within schema regex and length limits", () => {
+    const stageRe = /^[a-z0-9_:-]{1,32}$/
+    expect(toLazyStallStage(undefined)).toBe("lazy:view")
+    expect(toLazyStallStage("   ")).toBe("lazy:view")
+    expect(toLazyStallStage("the app")).toBe("lazy:the_app")
+    expect(toLazyStallStage("Server Settings!")).toBe("lazy:server_settings")
+    const truncated = toLazyStallStage("a very long descriptive lazy module name exceeding limit")
+    expect(truncated.length).toBeLessThanOrEqual(32)
+    expect(stageRe.test(truncated)).toBe(true)
+    expect(truncated.endsWith("_")).toBe(false)
   })
 })

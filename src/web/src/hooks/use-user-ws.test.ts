@@ -3032,7 +3032,8 @@ describe("useUserWs", () => {
       expect(onlineManager.isOnline()).toBe(false)
       expect(sentBeacons).toHaveLength(0)
 
-      // Genuine self-heal while navigator.onLine === true -> flips online and emits sync_online_reconciled once
+      // Genuine self-heal while navigator.onLine === true -> flips online and emits sync_online_reconciled once with shellVersion
+      Object.assign(mockWindow, { __ALOOK_NATIVE_RUNTIME__: { appVersion: "0.2.7" } })
       mockNavigator.onLine = true
       reconcileOnlineManager()
       await flushPromises()
@@ -3047,6 +3048,7 @@ describe("useUserWs", () => {
         code: "online_manager_reconciled",
         message: "Reconciled stuck offline QueryClient onlineManager",
         stack: [],
+        state: expect.objectContaining({ shellVersion: "0.2.7" }),
       })
 
       // Repeated calls while healthy online emit zero additional events
@@ -3060,6 +3062,7 @@ describe("useUserWs", () => {
       } else {
         ;(mockNavigator as { sendBeacon?: unknown }).sendBeacon = prevSendBeacon
       }
+      Reflect.deleteProperty(mockWindow, "__ALOOK_NATIVE_RUNTIME__")
       onlineManager.setOnline(true)
       mockNavigator.onLine = true
       resetClientErrorTelemetryForTests()

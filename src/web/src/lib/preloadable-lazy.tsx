@@ -8,7 +8,13 @@ import type { ViewRecovery } from "./view-recovery"
 
 const ignoreUpdates = () => () => {}
 
-export function createPreloadableResource<T extends object>(loader: () => Promise<T>) {
+type ResourceFailure = {
+  error: unknown
+  elapsedMs: number
+  recoveryAttempt: number
+}
+
+export function createPreloadableResource<T extends object>(loader: () => Promise<T>, label?: string) {
   let cached: T | null = null
   let pending: Promise<T> | null = null
   let lastError: unknown = null
@@ -22,6 +28,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
 
   function start(): Promise<T> {
     if (pending) return pending
+    lastError = null
     let raw: Promise<T>
     try { raw = Promise.resolve(loader()) } catch (error) { raw = Promise.reject(error) }
     const attempt = raw.then(value => {
@@ -48,31 +55,43 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
     return attempt
   }
 
-  function useResource(active: boolean, onFailure?: () => void, scope?: string, onSlow?: () => void, ssr = false) {
+  function useResource(
+    active: boolean,
+    onFailure?: (detail: ResourceFailure) => void,
+    scope?: string,
+    onSlow?: () => void,
+    ssr = false,
+    attemptOffset = 0,
+  ) {
     const value = useSyncExternalStore(active ? subscribe : ignoreUpdates, read, ssr ? read : () => null)
     const [retryId, setRetryId] = useState(0)
     const [expired, setExpired] = useState<Promise<T> | null>(null)
     const notifySlow = useEffectEvent(() => onSlow?.())
     const [phase, setPhase] = useState<"loading" | "slow" | "failed">("loading")
-    const [error, setError] = useState<unknown>(null)
+    const [failureDetail, setFailureDetail] = useState<ResourceFailure | null>(null)
     const [prevActive, setPrevActive] = useState(active)
     if (active !== prevActive) {
       setPrevActive(active)
       if (active && phase === "failed") {
         setPhase("loading")
-        setError(null)
+        setFailureDetail(null)
       }
     }
-    const failure = useEffectEvent(() => onFailure?.())
+    const failure = useEffectEvent((detail: ResourceFailure) => onFailure?.(detail))
     useEffect(() => {
       if (!active || value) return
       setPhase("loading")
-      setError(null)
+      setFailureDetail(null)
+      const startedAt = Date.now()
+      const currentAttempt = retryId + attemptOffset
       const attempt = start()
       const slow = setTimeout(() => { setPhase("slow"); notifySlow() }, 3_000)
       const deadline = setTimeout(() => {
         setExpired(pending)
-        fail(lastError ?? "Lazy resource load timed out after 15s")
+        const timeoutMessage = label
+          ? `Lazy resource load (${label}) timed out after 15s`
+          : "Lazy resource load timed out after 15s"
+        fail(lastError ?? timeoutMessage)
         if (!consumers.size) pending = null
         void discoverDocumentUpdate({ reloadIfClean: true, force: true })
       }, 15_000)
@@ -83,9 +102,14 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
       }
       function fail(caught?: unknown) {
         detach()
-        setError(caught ?? lastError)
+        const detail: ResourceFailure = {
+          error: caught ?? lastError,
+          elapsedMs: Math.max(0, Math.round(Date.now() - startedAt)),
+          recoveryAttempt: currentAttempt,
+        }
+        setFailureDetail(detail)
         setPhase("failed")
-        failure()
+        failure(detail)
       }
       consumers.add(fail)
       void attempt.catch(() => undefined)
@@ -93,16 +117,23 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
         detach()
         if (!consumers.size && pending === attempt) pending = null
       }
-    }, [active, value, retryId, scope])
+    }, [active, value, retryId, scope, attemptOffset])
     function retry() {
       if (expired && pending === expired) pending = null
       lastError = null
       setExpired(null)
-      setError(null)
+      setFailureDetail(null)
       setPhase("loading")
       setRetryId(id => id + 1)
     }
-    return { value, phase, error, retry }
+    return {
+      value,
+      phase,
+      error: failureDetail?.error ?? null,
+      elapsedMs: failureDetail?.elapsedMs,
+      recoveryAttempt: failureDetail?.recoveryAttempt,
+      retry,
+    }
   }
 
   return {
@@ -125,11 +156,23 @@ export function createPreloadableLazy<P extends object>(
   fallback?: () => ReactNode,
   options?: PreloadableLazyOptions,
 ) {
-  const resource = createPreloadableResource(loader)
+  const resource = createPreloadableResource(loader, options?.label)
   type Props = P & { loadControl?: LoadControl }
-  function LazyComponent({ loadControl = {}, hydrationView, ...props }: Props & { hydrationView?: ComponentType<P> }) {
+  function LazyComponent({
+    loadControl = {},
+    hydrationView,
+    attemptOffset = 0,
+    ...props
+  }: Props & { hydrationView?: ComponentType<P>; attemptOffset?: number }) {
     const { active = true, scope, onFailure } = loadControl
-    const { value: loaded, phase, error, retry } = resource.useResource(active, onFailure, scope, loadControl.onSlow, Boolean(options?.view))
+    const { value: loaded, phase, error, elapsedMs, recoveryAttempt, retry } = resource.useResource(
+      active,
+      onFailure,
+      scope,
+      loadControl.onSlow,
+      Boolean(options?.view),
+      attemptOffset,
+    )
     const hydrated = useHydratedClient()
     const value = !hydrated && active && !loaded ? hydrationView : loaded
     const [shown, setShown] = useState(false)
@@ -138,7 +181,16 @@ export function createPreloadableLazy<P extends object>(
     if (value) {
       const content = createElement(value, props as P)
       if (options?.view) return loadControl.wrapReady ? loadControl.wrapReady(content) : content
-      return <LazyRenderBoundary control={loadControl} silent={options?.silent} placeholder={options?.silent ? fallback?.() : null}>{content}</LazyRenderBoundary>
+      return (
+        <LazyRenderBoundary
+          control={loadControl}
+          label={options?.label}
+          silent={options?.silent}
+          placeholder={options?.silent ? fallback?.() : null}
+        >
+          {content}
+        </LazyRenderBoundary>
+      )
     }
     if (!active) return null
     if (options?.silent) return fallback?.() ?? null
@@ -150,34 +202,67 @@ export function createPreloadableLazy<P extends object>(
       compact={options?.compact}
       phase="failed"
       error={error}
+      elapsedMs={elapsedMs}
+      recoveryAttempt={recoveryAttempt}
       retry={retry}
     />
   }
-  function HydrationStatus({ control, fail }: { control?: LoadControl; fail: () => void }) {
+  function HydrationStatus({
+    control,
+    fail,
+    attemptOffset = 0,
+  }: {
+    control?: LoadControl
+    fail: (detail: ResourceFailure) => void
+    attemptOffset?: number
+  }) {
     const hydrated = useHydratedClient()
     const [watch] = useState(!hydrated)
-    resource.useResource(watch && control?.active !== false, fail, control?.scope, control?.onSlow)
+    resource.useResource(watch && control?.active !== false, fail, control?.scope, control?.onSlow, false, attemptOffset)
     return null
   }
   function View(props: Props) {
     // Keep the lazy type above Suspense so hydration can resume the same
     // request. A rejected type belongs only to this mounted view.
     const [hydrationView] = useState(() => lazy(async () => ({ default: await resource.preload() })))
-    const [failed, setFailed] = useState(false)
+    const [failed, setFailed] = useState<ResourceFailure | null>(null)
     const [failedScope, setFailedScope] = useState<string | undefined>(props.loadControl?.scope)
+    const [viewAttempt, setViewAttempt] = useState(0)
     if (failed && props.loadControl?.scope !== failedScope) {
-      setFailed(false)
+      setFailed(null)
       setFailedScope(props.loadControl?.scope)
+      setViewAttempt(0)
     }
-    if (failed) return <LazyFeedback control={props.loadControl ?? {}} phase="failed" error={resource.getLastError()} view={options?.view} compact={options?.compact} retry={() => setFailed(false)} />
+    if (failed) {
+      return (
+        <LazyFeedback
+          control={props.loadControl ?? {}}
+          label={options?.label}
+          phase="failed"
+          error={failed.error}
+          elapsedMs={failed.elapsedMs}
+          recoveryAttempt={failed.recoveryAttempt}
+          view={options?.view}
+          compact={options?.compact}
+          retry={() => {
+            setViewAttempt(count => count + 1)
+            setFailed(null)
+          }}
+        />
+      )
+    }
     return <>
-      <HydrationStatus control={props.loadControl} fail={() => {
-        props.loadControl?.onFailure?.()
-        setFailedScope(props.loadControl?.scope)
-        setFailed(true)
-      }} />
+      <HydrationStatus
+        control={props.loadControl}
+        attemptOffset={viewAttempt}
+        fail={(detail) => {
+          props.loadControl?.onFailure?.()
+          setFailedScope(props.loadControl?.scope)
+          setFailed(detail)
+        }}
+      />
       <Suspense fallback={props.loadControl?.fallback ?? fallback?.() ?? null}>
-        <LazyComponent {...props} hydrationView={hydrationView} />
+        <LazyComponent {...props} hydrationView={hydrationView} attemptOffset={viewAttempt} />
       </Suspense>
     </>
   }

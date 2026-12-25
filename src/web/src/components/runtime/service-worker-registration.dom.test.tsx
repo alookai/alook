@@ -1196,6 +1196,10 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           boundary: "service_worker_registration",
           code: "sw_waiting_stuck",
           noStack: true,
+          state: expect.objectContaining({
+            elapsedMs: 15_000,
+            stallStage: "sw_waiting",
+          }),
           force: true,
         }),
       )
@@ -1288,43 +1292,70 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
     }))
     try {
-      const { BusinessSchemaUpdateOverlay: IsolatedOverlay } = await import("./business-schema-update-overlay")
+      const [{ BusinessSchemaUpdateOverlay: IsolatedOverlay }, { businessSchemaLifecycle: isolatedLifecycle }] = await Promise.all([
+        import("./business-schema-update-overlay"),
+        import("@/lib/business-schema-lifecycle"),
+      ])
+      isolatedLifecycle.setState(() => ({
+        phase: "updating",
+        expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+        availableBuildId: "build-timeout-diag",
+      }))
+      const origNativeRuntime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
+      ;(window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__ = { appVersion: "0.2.5" }
       const onRetry = vi.fn()
       const onReload = vi.fn()
 
-      // 1. budgetExhausted skips updating_timeout (already reported via budget_exhausted)
-      const exhaustedView = render(
-        <IsolatedOverlay phase="updating" budgetExhausted onRetry={onRetry} onReload={onReload} />,
-      )
-      await advance(30_000)
-      expect(reportClientErrorSpy).not.toHaveBeenCalled()
-      exhaustedView.unmount()
+      try {
+        // 1. budgetExhausted skips updating_timeout (already reported via budget_exhausted)
+        const exhaustedView = render(
+          <IsolatedOverlay phase="updating" budgetExhausted onRetry={onRetry} onReload={onReload} />,
+        )
+        await advance(30_000)
+        expect(reportClientErrorSpy).not.toHaveBeenCalled()
+        exhaustedView.unmount()
 
-      // 2. Normal updating emits updating_timeout strictly once at 25s
-      const view = render(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
-      await advance(24_500)
-      expect(reportClientErrorSpy).not.toHaveBeenCalled()
-      await advance(1_000)
-      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
-      expect(reportClientErrorSpy).toHaveBeenCalledWith(
-        "Business schema update updating_timeout",
-        expect.objectContaining({
-          kind: "sw_update_failed",
-          boundary: "business_schema_update_overlay",
-          code: "updating_timeout",
-          noStack: true,
-          force: true,
-        }),
-      )
-      await advance(30_000)
-      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+        // 2. Normal updating emits updating_timeout strictly once at 25s with enriched state + shellVersion
+        const view = render(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
+        await advance(24_500)
+        expect(reportClientErrorSpy).not.toHaveBeenCalled()
+        await advance(1_000)
+        expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+        expect(reportClientErrorSpy).toHaveBeenCalledWith(
+          "Business schema update updating_timeout",
+          expect.objectContaining({
+            kind: "sw_update_failed",
+            boundary: "business_schema_update_overlay",
+            code: "updating_timeout",
+            noStack: true,
+            state: expect.objectContaining({
+              stallStage: "updating_timeout",
+              expectedSchemaVersion: BUSINESS_SCHEMA_VERSION + 1,
+              availableBuildId: "build-timeout-diag",
+              recoveryAttempt: 0,
+              shellVersion: "0.2.5",
+            }),
+            force: true,
+          }),
+        )
+        const firstCallOptions = reportClientErrorSpy.mock.calls[0]?.[1] as { state?: { elapsedMs?: number } } | undefined
+        expect(firstCallOptions?.state?.elapsedMs).toBeGreaterThanOrEqual(25_000)
+        await advance(30_000)
+        expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
 
-      // 3. New attempt (failed -> updating) resets and can report once again
-      view.rerender(<IsolatedOverlay phase="failed" onRetry={onRetry} onReload={onReload} />)
-      view.rerender(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
-      await advance(25_500)
-      expect(reportClientErrorSpy).toHaveBeenCalledTimes(2)
-      view.unmount()
+        // 3. New attempt (failed -> updating) resets and can report once again
+        view.rerender(<IsolatedOverlay phase="failed" onRetry={onRetry} onReload={onReload} />)
+        view.rerender(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
+        await advance(25_500)
+        expect(reportClientErrorSpy).toHaveBeenCalledTimes(2)
+        view.unmount()
+      } finally {
+        if (origNativeRuntime === undefined) {
+          delete (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
+        } else {
+          ;(window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__ = origNativeRuntime
+        }
+      }
     } finally {
       vi.doUnmock("@alook/shared/client-errors/collector")
       vi.resetModules()

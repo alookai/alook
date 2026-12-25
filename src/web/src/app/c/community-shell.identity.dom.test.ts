@@ -407,7 +407,34 @@ it("times out a stalled self-profile request and offers Try again recovery", asy
   }
 })
 
-it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 20s", async () => {
+it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 20s and emits profile_stall state without shifting fingerprint", async () => {
+  const { computeClientErrorFingerprint, resetClientErrorTelemetryForTests } = await import("@alook/shared/client-errors")
+  resetClientErrorTelemetryForTests()
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  const baseWindow = window
+  vi.stubGlobal("window", new Proxy(baseWindow, {
+    get(target, key) {
+      if (key === "location") {
+        return {
+          href: "https://alook.ai/c/me",
+          origin: "https://alook.ai",
+          hostname: "alook.ai",
+          pathname: "/c/me",
+          search: "",
+          hash: "",
+          reload: vi.fn(),
+        }
+      }
+      const value = Reflect.get(target, key, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  }))
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    userAgent: "Mozilla/5.0",
+    sendBeacon,
+    serviceWorker: { controller: { state: "activated" } },
+  })
   const normal = fixtures.fetch.getMockImplementation()!
   fixtures.fetch.mockImplementation((path: string, options: unknown) => path === "/api/community/users/me/profile"
     ? new Promise(() => {})
@@ -419,10 +446,49 @@ it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
     const alert = await waitFor(() => view.getByRole("alert"))
     expect(alert.textContent).toContain("Could not load your profile")
-    expect(view.getByRole("button", { name: "Try again" })).toBeEnabled()
+    const retryBtn = view.getByRole("button", { name: "Try again" })
+    expect(retryBtn).toBeEnabled()
     expect(view.getByRole("button", { name: "Reload" })).toBeEnabled()
+    fireEvent.click(retryBtn)
+
+    const events: Array<Record<string, unknown>> = []
+    for (const call of sendBeacon.mock.calls) {
+      if (call[0] !== "/api/client-errors") continue
+      const parsed = JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+      events.push(...parsed.events)
+    }
+    const stallEvent = events.find((e) => e.boundary === "community_shell_bootstrap" && e.code === "profile_stall")
+    expect(stallEvent).toMatchObject({
+      kind: "ui_load_failed",
+      boundary: "community_shell_bootstrap",
+      code: "profile_stall",
+      fingerprint: computeClientErrorFingerprint({
+        kind: "ui_load_failed",
+        boundary: "community_shell_bootstrap",
+        name: "Error",
+        code: "profile_stall",
+        surface: "/c/me",
+        message: "community_shell_bootstrap profile_stall",
+      }),
+      state: expect.objectContaining({
+        endpoint: "/api/community/users/me/profile",
+        stallStage: "profile_bootstrap",
+        recoveryAttempt: 0,
+        elapsedMs: 20_000,
+      }),
+    })
+    const retryEvent = events.find((e) => e.boundary === "community_shell_bootstrap" && e.kind === "ui_retry" && e.code === "try_again")
+    expect(retryEvent).toMatchObject({
+      state: expect.objectContaining({
+        endpoint: "/api/community/users/me/profile",
+        stallStage: "profile_bootstrap",
+        recoveryAttempt: 0,
+        elapsedMs: 20_000,
+      }),
+    })
   } finally {
     view.unmount()
+    resetClientErrorTelemetryForTests()
   }
 })
 
