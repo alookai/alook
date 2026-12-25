@@ -1,4 +1,4 @@
-export interface OklchColor {
+export interface ThemeOklchColor {
   readonly l: number
   readonly c: number
   readonly h: number
@@ -143,7 +143,7 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`
 }
 
-export function hexToOklch(hex: string): OklchColor {
+export function hexToOklch(hex: string): ThemeOklchColor {
   const { r, g, b } = parseHexToRgb(hex)
   const lr = srgbChannelToLinear(r / 255)
   const lg = srgbChannelToLinear(g / 255)
@@ -187,7 +187,7 @@ function isInSrgbGamut(lr: number, lg: number, lb: number): boolean {
   return lr >= -eps && lr <= 1 + eps && lg >= -eps && lg <= 1 + eps && lb >= -eps && lb <= 1 + eps
 }
 
-export function oklchToHex(color: OklchColor): string {
+export function oklchToHex(color: ThemeOklchColor): string {
   const l = clamp(color.l, 0, 1)
   const targetC = Math.max(0, color.c)
   const h = normalizeHue(color.h)
@@ -289,7 +289,7 @@ function ensureContrastAgainstSurfaces(
 }
 
 function derivePrimaryPair(
-  rawAccent: OklchColor,
+  rawAccent: ThemeOklchColor,
   mode: PaletteColorMode,
 ): { primaryHex: string; primaryForegroundHex: string; hue: number } {
   const hue = rawAccent.c < 1e-4 ? DEFAULT_ACHROMATIC_HUE : rawAccent.h
