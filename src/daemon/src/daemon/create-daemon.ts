@@ -38,6 +38,7 @@ import {
   createDaemonManagerOptions,
   createDaemonRouter,
   createEffectiveActivitySync,
+  isDmThreadRef,
   isVerifiedOwnerDmThreadRef,
   startDaemonStatusWriter,
 } from "./daemon-manager-wiring.js";
@@ -562,8 +563,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const bot = botSync.getBot(agentId);
     return bot?.ownerName && bot?.ownerDiscriminator ? formatHandle(bot.ownerName, bot.ownerDiscriminator) : undefined;
   };
-  const isOwnerDmWake = (cmd: { agentId: string; unreadNotice: { channelId?: string; channel: string } }): boolean =>
-    Boolean(cmd.unreadNotice.channelId && isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, resolveOwnerHandle(cmd.agentId)));
+  const isOwnerDmWake = (cmd: { agentId: string; unreadNotice: { channelId?: string; channel: string } }): boolean => {
+    const cid = cmd.unreadNotice.channelId;
+    if (!cid) return false;
+    if (isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, resolveOwnerHandle(cmd.agentId))) return true;
+    return Boolean(
+      isDmThreadRef(cmd.unreadNotice.channel)
+      && localClones.runtime.store.findByOwnerDmChannelId(cmd.agentId, cid),
+    );
+  };
 
   const proxy = await startCredentialProxy(
     broker,

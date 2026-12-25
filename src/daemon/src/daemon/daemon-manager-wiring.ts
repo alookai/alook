@@ -328,18 +328,19 @@ export function startDaemonStatusWriter(args: {
   return statusTimer;
 }
 
-export function isVerifiedOwnerDmThreadRef(channelRef: string, ownerHandle: string | undefined): boolean {
-  const cleanOwner = ownerHandle?.trim().replace(/^@+/, "").toLowerCase();
-  if (!cleanOwner) return false;
+export function isDmThreadRef(channelRef: string): boolean {
   try {
     const p = parseRef(channelRef.trim());
-    return p.server === DM_SERVER
-      && p.threadRootSeq !== undefined
-      && p.seq === undefined
-      && p.channel.toLowerCase() === cleanOwner;
+    return p.server === DM_SERVER && p.threadRootSeq !== undefined && p.seq === undefined;
   } catch {
     return false;
   }
+}
+
+export function isVerifiedOwnerDmThreadRef(channelRef: string, ownerHandle: string | undefined): boolean {
+  const cleanOwner = ownerHandle?.trim().replace(/^@+/, "").toLowerCase();
+  if (!cleanOwner || !isDmThreadRef(channelRef)) return false;
+  return parseRef(channelRef.trim()).channel.toLowerCase() === cleanOwner;
 }
 
 export function createDaemonRouter(args: {

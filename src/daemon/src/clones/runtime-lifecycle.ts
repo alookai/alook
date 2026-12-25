@@ -69,6 +69,10 @@ export async function createOwnerDmThread(
   name: string,
 ): Promise<{ channelId: string; ref: string } | undefined> {
   if (!baseUrl || !runnerKey) return undefined;
+  const trimmed = name.trim();
+  const safeName = trimmed.length > 100 && trimmed.charCodeAt(99) >= 0xd800 && trimmed.charCodeAt(99) <= 0xdbff
+    ? trimmed.slice(0, 99)
+    : trimmed.slice(0, 100);
   try {
     const res = await fetch(`${baseUrl}/api/community/channels`, {
       method: "POST",
@@ -78,7 +82,7 @@ export async function createOwnerDmThread(
         "x-agent-id": agentId,
         "x-client": "daemon",
       },
-      body: JSON.stringify({ type: "thread", botId: agentId, name: name.trim().slice(0, 100) }),
+      body: JSON.stringify({ type: "thread", botId: agentId, name: safeName }),
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) return undefined;
