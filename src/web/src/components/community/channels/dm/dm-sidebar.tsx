@@ -59,32 +59,30 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
-const ROW_ACTION_CLASS =
-  "pointer-events-auto rounded-md px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
 
 function DmBotSidechatThreadsLoader({ dmChannelId }: { dmChannelId: string }) {
   useChannelThreadsSync(dmChannelId)
   return null
 }
 
-function DmBotSidechatCreateButton({ dmId, botId, onOpenSidechat }: {
+function NewBotChatMenuItem({ dmId, botId, onOpenSidechat }: {
   dmId: string; botId: string; onOpenSidechat: (id: string) => void
 }) {
   const createThread = useCreateThread()
   return (
-    <IconButton
-      type="button" variant="ghost" size="icon-sm" tooltip="New chat"
-      data-slot="dm-bot-sidechat-new" data-testid={tid.dmBotSidechatNew(botId)}
-      disabled={createThread.isPending} aria-busy={createThread.isPending || undefined}
-      className={cn(styles.actionButton, ROW_ACTION_CLASS)}
-      onClick={(e) => {
-        e.stopPropagation()
+    <ContextMenuItem
+      data-testid={tid.dmBotSidechatNew(botId)}
+      disabled={createThread.isPending}
+      onClick={() => {
         if (createThread.isPending) return
         void createThread.mutateAsync({ serverId: null, channelId: dmId, name: "New chat" })
           .then((created) => onOpenSidechat(created.id))
           .catch((error) => { if (!isAbortError(error)) toastApiError(error, "Failed to create chat") })
       }}
-    >{createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-3.5" />}</IconButton>
+    >
+      {createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-4" />}
+      New chat
+    </ContextMenuItem>
   )
 }
 
@@ -215,37 +213,37 @@ const DmSidebarRow = memo(function DmSidebarRow({
               />
             </span>
           )}
-          {isOwnedBot && dm.userId && (
+          {canExpandTasks && dm.userId && (
             <span
               aria-hidden="true"
               data-slot="dm-sidebar-tasks-toggle-spacer"
-              className={canExpandTasks ? styles.actionsSpacerDual : styles.actionsSpacerSingle}
+              className={styles.chevronSpacer}
             />
           )}
         </span>
       </CommunityNavigationLink>
-      {isOwnedBot && dm.userId && (
-        <span className={cn(styles.actionsOverlay, "pointer-events-none absolute inset-y-0 right-1.5 z-10 flex items-center")}>
-          {queryClient && <DmBotSidechatCreateButton dmId={dm.id} botId={dm.userId} onOpenSidechat={onOpenSidechat} />}
-          {canExpandTasks && (
-            <IconButton
-              type="button" variant="ghost" size="icon-sm"
-              data-slot="dm-bot-tasks-toggle" data-testid={tid.dmBotTasksToggle(dm.userId)}
-              tooltip={isTasksExpanded ? "Collapse chats" : "Expand chats"}
-              aria-expanded={isTasksExpanded}
-              aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
-              className={cn(styles.chevronButton, ROW_ACTION_CLASS)}
-              onClick={(event) => {
-                event.stopPropagation()
-                setTasksExpanded(!isTasksExpanded)
-                setCollapsedForActiveId(isTasksExpanded && activeIsChildOfThisDm ? activeDm : null)
-              }}
-            >
-              <ChevronRight
-                className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isTasksExpanded && "rotate-90")}
-              />
-            </IconButton>
-          )}
+      {canExpandTasks && dm.userId && (
+        <span className="pointer-events-none absolute inset-y-0 right-1.5 z-10 flex items-center">
+          <IconButton
+            type="button" variant="ghost" size="icon-sm"
+            data-slot="dm-bot-tasks-toggle" data-testid={tid.dmBotTasksToggle(dm.userId)}
+            tooltip={isTasksExpanded ? "Collapse chats" : "Expand chats"}
+            aria-expanded={isTasksExpanded}
+            aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
+            className={cn(
+              styles.chevronButton,
+              "pointer-events-auto rounded-md px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+            )}
+            onClick={(event) => {
+              event.stopPropagation()
+              setTasksExpanded(!isTasksExpanded)
+              setCollapsedForActiveId(isTasksExpanded && activeIsChildOfThisDm ? activeDm : null)
+            }}
+          >
+            <ChevronRight
+              className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isTasksExpanded && "rotate-90")}
+            />
+          </IconButton>
         </span>
       )}
     </div>
@@ -269,7 +267,8 @@ const DmSidebarRow = memo(function DmSidebarRow({
 
   const openInTab = useOptionalDesktopTabActions()?.openInTab
   const canOpenInTab = Boolean(openInTab)
-  if (!onTogglePinDm && !canOpenInTab) {
+  const canCreateChat = Boolean(isOwnedBot && dm.userId && queryClient)
+  if (!onTogglePinDm && !canOpenInTab && !canCreateChat) {
     return (
       <div className="flex w-full flex-col">
         {rowHeader}
@@ -294,6 +293,9 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </ContextMenuTrigger>
         {menuActivated && (
           <ContextMenuContent className="w-44">
+            {canCreateChat && dm.userId && (
+              <NewBotChatMenuItem dmId={dm.id} botId={dm.userId} onOpenSidechat={onOpenSidechat} />
+            )}
             <OpenInNewTabMenuItem href={dmHref(dm.id)} />
             {onTogglePinDm && (
               <ContextMenuItem onClick={handleTogglePin}>

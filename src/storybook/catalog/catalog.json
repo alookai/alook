@@ -3317,10 +3317,10 @@
       "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
       "application": "Web",
       "candidates": [
-        "DmBotSidechatCreateButton",
         "DmBotSidechatThreadsLoader",
         "DmSidebar",
-        "DmSidebarRow"
+        "DmSidebarRow",
+        "NewBotChatMenuItem"
       ],
       "kind": "composition",
       "examples": [

@@ -26,7 +26,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
 
 const NOW = "2026-12-25T02:00:00.000Z"
-const makeBotDm = (o: Partial<DM> = {}): DM => ({
+const makeDm = (o: Partial<DM> = {}): DM => ({
   id: "dm-alli", userId: "bot-alli", peerKind: "bot", kind: "dm", name: "Alli",
   discriminator: "6011", avatar: "A", avatarVersion: 1, status: "online", preview: "Ready", ...o,
 })
@@ -34,67 +34,94 @@ const makeTask = (o: Partial<BotCloneSummary> = {}): BotCloneSummary => ({
   id: "ch-live-1", purpose: "Fix OAuth callback", status: "working",
   createdAt: NOW, workingSince: NOW, backend: "codex-cli", model: "gpt-5.4", ...o,
 })
-const makeChannelRow = (id: string, name: string | null, parentChannelId = "dm-alli", extra: Record<string, unknown> = {}) => ({
-  id, serverId: null, categoryId: null, name, type: "thread" as const, topic: "", position: 0, parentChannelId,
-  parentMessageId: null, creatorId: "viewer", messageCount: 2, archived: false, muted: false, lastMessageAt: NOW,
-  createdAt: NOW, tags: [], pending: false, ...extra,
+const makeChannelRow = (id: string, name: string | null, parentChannelId: string | null = "dm-alli", type: "thread" | "dm" = "thread") => ({
+  id, serverId: null, categoryId: null, name, type, topic: "", position: 0, parentChannelId,
+  parentMessageId: null, creatorId: "viewer", messageCount: 2, archived: false, muted: false,
+  lastMessageAt: NOW, createdAt: NOW, tags: [], pending: false,
 })
-const makeThreadsRead = (dmId: string, threads: Array<{ id: string; name: string | null }>) => CommunityThreadsReadSchema.parse({
-  contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION, channelId: dmId,
-  channel: CommunityChannelResourceSchema.parse(makeChannelRow(dmId, null, null as unknown as string, { type: "dm" })),
-  threads: threads.map((t) => CommunityChannelResourceSchema.parse(makeChannelRow(t.id, t.name, dmId))),
-  included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] }, page: { nextCursor: null, hasMore: false },
-})
-const seedBotProfile = (r: NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>) => r.collections.profiles.utils.writeInsert({
-  id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1,
-  kind: "bot", ownerUserId: "viewer", presence: "online",
-})
+const makeThreadsRead = (dmId: string, threads: Array<{ id: string; name: string | null }>) =>
+  CommunityThreadsReadSchema.parse({
+    contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION, channelId: dmId,
+    channel: CommunityChannelResourceSchema.parse(makeChannelRow(dmId, null, null, "dm")),
+    threads: threads.map((t) => CommunityChannelResourceSchema.parse(makeChannelRow(t.id, t.name, dmId))),
+    included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+    page: { nextCursor: null, hasMore: false },
+  })
+const seedProfiles = (r: NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>, extra: Array<Record<string, unknown>> = []) =>
+  r.collections.profiles.utils.writeInsert([
+    { id: "bot-alli", name: "Alli", kind: "bot", ownerUserId: "viewer" }, ...extra,
+  ].map((p, i) => ({ discriminator: String(6011 + i), avatar: "A", avatarVersion: 1, presence: "online", ...p }) as never))
+
 const makeScope = (id: string, parentChannelId: string, lastUnreadSeq: number) => ({
   scopeId: id, serverId: null, channelId: id, parentChannelId, ordinaryUnread: true, passiveUnread: false,
   attentionCount: 0, unreadCount: 1, lastUnreadSeq, lastAttentionSeq: 0,
 })
 
+const groupDm = makeDm({ id: "gdm-1", userId: "gdm-1", peerKind: undefined, kind: "group_dm", name: "Crew" })
+const setClones = (r: NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>, clones: BotCloneSummary[]) =>
+  r.runtime.ws.actions.applyBotRuntimeSnapshot([
+    { botId: "bot-alli", machineId: "m1", online: true, state: clones.length ? "working" : "idle", clones },
+  ], [])
+
 afterEach(() => { apiFetchMock.mockReset(); vi.mocked(toast.error).mockClear() })
 
 describe("DM sidebar pure-reuse sidechats", () => {
-  it("renders default-visible + on owned bots, hides empty chevron, creates via POST /channels, and handles errors", async () => {
+  it("omits permanent +, opens New chat via ContextMenu, and stays fail-closed for non-owned/hidden/human/group", async () => {
     const onPickDm = vi.fn()
-    const dm = makeBotDm()
+    const dms = [
+      makeDm(), makeDm({ id: "dm-other", userId: "bot-other", name: "Other Bot" }),
+      makeDm({ id: "dm-hidden", userId: "bot-hidden", name: "Hidden Bot" }),
+      makeDm({ id: "dm-human", userId: "u-human", peerKind: "human", name: "Alice" }), groupDm,
+    ]
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
-    const view = renderCommunity(<DmSidebar dms={[dm]} activeDm={null} onPickDm={onPickDm} onShowFriends={vi.fn()} />)
-    await act(async () => { await seedBotProfile(registry) })
-    const addBtn = screen.getByTestId(tid.dmBotSidechatNew("bot-alli"))
+    const view = renderCommunity(
+      <DmSidebar dms={dms} activeDm={null} onPickDm={onPickDm} onTogglePinDm={vi.fn()} onShowFriends={vi.fn()} />,
+    )
+    await act(async () => {
+      await seedProfiles(registry, [
+        { id: "bot-other", name: "Other Bot", kind: "bot", ownerUserId: "someone-else" },
+        { id: "bot-hidden", name: "Hidden Bot", kind: "human" },
+      ])
+    })
+    expect(screen.queryByTestId(tid.dmBotSidechatNew("bot-alli"))).toBeNull()
     expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
-    expect(view.container.textContent?.toLowerCase()).not.toMatch(/clone|daemon/)
-
-    apiFetchMock.mockResolvedValueOnce(CommunityChannelResourceSchema.parse(makeChannelRow("ch-new-1", "New chat", "dm-alli")))
-    fireEvent.click(addBtn)
+    expect(view.container.textContent?.toLowerCase()).not.toMatch(/clone|daemon|sidechat/)
+    const openMenu = (dmId: string) => {
+      const row = screen.getByTestId(tid.dmRow(dmId))
+      fireEvent.pointerEnter(row); fireEvent.contextMenu(row)
+    }
+    for (const dmId of ["dm-other", "dm-hidden", "dm-human", "gdm-1"]) {
+      openMenu(dmId)
+      expect(await screen.findByText("Pin to top")).toBeInTheDocument()
+      expect(screen.queryByText("New chat")).toBeNull()
+      fireEvent.keyDown(document.body, { key: "Escape" })
+    }
+    apiFetchMock.mockResolvedValueOnce(CommunityChannelResourceSchema.parse(makeChannelRow("ch-new-1", "New chat")))
+    openMenu("dm-alli")
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatNew("bot-alli")))
     await waitFor(() => expect(onPickDm).toHaveBeenCalledWith("ch-new-1"))
     expect(apiFetchMock).toHaveBeenCalledWith("/api/community/channels", expect.objectContaining({
       method: "POST", body: JSON.stringify({ type: "thread", parentChannelId: "dm-alli", name: "New chat" }),
     }))
-
-    apiFetchMock.mockRejectedValueOnce(new Error("boom"))
-    fireEvent.click(addBtn)
-    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    apiFetchMock.mockRejectedValueOnce({})
+    openMenu("dm-alli")
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatNew("bot-alli")))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to create chat"))
   })
 
   it("merges live + historical sidechats, distinguishes navigable vs offline c_<16hex>, prunes ghosts, and isolates unread", async () => {
     const onPickDm = vi.fn()
-    const dm = makeBotDm({ hasSidechats: true })
-    const threads = [{ id: "ch-live-1", name: "New chat" }, { id: "ch-hist-1", name: "Older topic" }]
-    apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", threads))
-    const groupDm: DM = {
-      id: "gdm-1", userId: "gdm-1", kind: "group_dm", name: "Crew",
-      discriminator: "0000", avatar: "C", avatarVersion: 1, status: "online", preview: "Hi",
-    }
+    const dm = makeDm({ hasSidechats: true })
+    apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", [
+      { id: "ch-live-1", name: "New chat" }, { id: "ch-hist-1", name: "Older topic" },
+    ]))
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const client = registry.queryClient
     const bar = (dms: DM[], activeDm: string | null) =>
       <DmSidebar dms={dms} activeDm={activeDm} onPickDm={onPickDm} onShowFriends={vi.fn()} />
     const view = renderCommunity(bar([dm, groupDm], "dm-alli"))
     await act(async () => {
-      await seedBotProfile(registry)
+      await seedProfiles(registry)
       ingestDms(registry, { conversations: [dmListRowFixture({
         id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", status: "online", preview: "",
       })] })
@@ -104,34 +131,23 @@ describe("DM sidebar pure-reuse sidechats", () => {
       await registry.collections.attentionScopes.utils.writeInsert([
         makeScope("ch-hist-1", "dm-alli", 3), makeScope("th-gdm-1", "gdm-1", 2),
       ])
-      registry.runtime.ws.actions.applyBotRuntimeSnapshot([{
-        botId: "bot-alli", machineId: "m1", online: true, state: "working", clones: [
-          makeTask({ id: "ch-live-1", purpose: "Fix OAuth callback" }),
-          makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle", model: null }),
-        ],
-      }], [])
+      setClones(registry, [
+        makeTask(), makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle", model: null }),
+      ])
     })
     const unreadDot = (dmId: string) => screen.getByTestId(tid.dmRow(dmId)).querySelector('[data-slot="dm-sidebar-unread-indicator"]')
     const taskRow = (id: string) => screen.getByTestId(tid.dmBotTasksRow(id))
-
-    // Collapsed owned bot shows aggregated child unread dot; active Group DM suppresses it (P1 #9)
     expect(unreadDot("dm-alli")).not.toBeNull()
     view.rerender(bar([dm, groupDm], "gdm-1"))
     expect(unreadDot("gdm-1")).toBeNull()
     view.rerender(bar([dm, groupDm], "dm-alli"))
-
-    // Expand chevron -> fetches GET /threads, merges live + historical, prunes ghost row, preserves live purpose (P1 #10)
     fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
     await waitFor(() => expect(screen.queryByTestId(tid.dmBotTasksRow("ch-ghost-1"))).toBeNull())
     expect(screen.getByRole("region", { name: "Chats" })).toBeInTheDocument()
     expect(taskRow("ch-live-1").tagName).toBe("BUTTON")
     expect(taskRow("ch-live-1")).toHaveTextContent("Fix OAuth callback")
     expect(taskRow("c_0123456789abcdef").tagName).toBe("DIV")
-    for (const [id, ok] of [["ch-live-1", true], ["c_0123456789abcdef", false], ["", false], ["   ", false]] as const) {
-      expect(isNavigableSidechatId(id)).toBe(ok)
-    }
-
-    // Historical row shows unread dot + font-medium, idle offline row uses font-normal (P1 #8)
+    expect(["ch-live-1", "c_0123456789abcdef", "", "   "].map(isNavigableSidechatId)).toEqual([true, false, false, false])
     const histRow = taskRow("ch-hist-1")
     expect(histRow.querySelector('[data-slot="dm-bot-tasks-purpose"]')?.className).toContain("font-medium")
     expect(taskRow("c_0123456789abcdef").querySelector('[data-slot="dm-bot-tasks-purpose"]')?.className).toContain("font-normal")
@@ -140,15 +156,11 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(unreadDot("dm-alli")).toBeNull()
     fireEvent.click(histRow)
     expect(onPickDm).toHaveBeenCalledWith("ch-hist-1")
-
-    // Active sidechat auto-expands, sets aria-current="page", hides unread dot, and allows explicit collapse
     view.rerender(bar([dm], "ch-hist-1"))
     expect(taskRow("ch-hist-1")).toHaveAttribute("aria-current", "page")
     expect(taskRow("ch-hist-1").querySelector('[data-slot="dm-bot-sidechat-unread"]')).toBeNull()
     fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
     expect(screen.queryByTestId(tid.dmBotTasksFolder("bot-alli"))).toBeNull()
-
-    // Direct publishCommunityForumFeed pruning check when hasMore: false
     const token = captureCommunityLiveSnapshotToken(client)
     const pruned = makeThreadsRead("dm-alli", [{ id: "ch-live-1", name: "Kept" }])
     await act(async () => {
@@ -157,16 +169,12 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(registry.collections.channels.get("ch-hist-1")).toBeUndefined()
     expect(registry.collections.channels.get("ch-live-1")?.name).toBe("Kept")
 
-    // R8: community:channel.delete removes DM child threads live and clears hasSidechatsIds + chevron when last thread deleted
-    const delEvt = (channelId: string) => ({
-      type: "community:channel.delete" as const, serverId: null, channelId, parentChannelId: "dm-alli",
-    })
+    const delEvt = (channelId: string) =>
+      ({ type: "community:channel.delete" as const, serverId: null, channelId, parentChannelId: "dm-alli" })
     const proj = { invalidate: vi.fn(), fence: vi.fn(), project: (fn: () => void) => fn() } as never
     client.setQueryData(communityKeys.dms(), { ids: ["dm-alli"], hasSidechatsIds: ["dm-alli"] })
     await act(async () => {
-      registry.runtime.ws.actions.applyBotRuntimeSnapshot([
-        { botId: "bot-alli", machineId: "m1", online: true, state: "idle", clones: [] },
-      ], [])
+      setClones(registry, [])
       for (const id of ["ch-hist-1", "ch-live-1"]) {
         projectCommunityWsEventToDb(client, delEvt(id))
         handleChannelEvent(delEvt(id), { queryClient: client, projection: proj })
@@ -174,7 +182,7 @@ describe("DM sidebar pure-reuse sidechats", () => {
     })
     expect(registry.collections.channels.get("ch-live-1")).toBeUndefined()
     expect(client.getQueryData(communityKeys.dms())).toEqual({ ids: ["dm-alli"] })
-    view.rerender(bar([makeBotDm()], "dm-alli"))
+    view.rerender(bar([makeDm()], "dm-alli"))
     expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
   })
 
@@ -189,9 +197,8 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(topicBtn.textContent).toBe("Untitled")
     expect(topicBtn).toHaveAttribute("aria-label", "Edit topic: Untitled")
     fireEvent.click(topicBtn)
-    const input = await screen.findByLabelText("Chat topic")
-    fireEvent.change(input, { target: { value: "Fix OAuth" } })
-    fireEvent.keyDown(input, { key: "Enter" })
+    fireEvent.change(await screen.findByLabelText("Chat topic"), { target: { value: "Fix OAuth" } })
+    fireEvent.keyDown(screen.getByLabelText("Chat topic"), { key: "Enter" })
     await waitFor(() => expect(onRename).toHaveBeenCalledWith("Fix OAuth"))
   })
 
