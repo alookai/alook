@@ -1,6 +1,6 @@
 {
   "name": "@alook/web",
-  "version": "0.1.121",
+  "version": "0.1.122",
   "private": true,
   "scripts": {
     "dev": "node scripts/dev-zones.mjs",

@@ -1,5 +1,16 @@
 [
   {
+    "version": "v0.1.122",
+    "date": "2026-12-26",
+    "summary": "Bot DM Side Chats, Personal Appearance Themes, and Public Polish",
+    "highlights": [
+      "Start dedicated side conversations with your own bots directly from the DM sidebar via right-click or long-press (`New chat`), with scoped bot chat capabilities and clean side-chat deletion once a topic wraps up.",
+      "Customize your workspace look in Appearance settings with Personal Appearance themes: switch between Technostalgia and the new Clean Warm style, choose from six OKLCH color presets (Cobalt, Terracotta, Matcha, Amber, Slate, Plum), set how server themes apply (`Follow`, `Accent`, or `Personal`), and preserve light-mode polarity on dark-only server themes.",
+      "Polished public download CTAs, interactive tool copy flows, blog navigation bridges, and inline code rendering on `/changelog`, and synced updated model pricing and aliases for `gemini-3.5-flash`, `qwen3.7-max`, and Qwen/GLM snapshots."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.122"
+  },
+  {
     "version": "v0.1.121",
     "date": "2026-12-25",
     "summary": "Pricing Session Stability and Public CSS Budget Fix",
