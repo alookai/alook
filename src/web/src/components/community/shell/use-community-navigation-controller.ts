@@ -23,6 +23,12 @@ import {
   normalizeCommunityHref,
   type CommunityCommittedFrame,
 } from "@/lib/community/navigation/community-route"
+import {
+  pushMobileReturnEntry,
+  readMobileReturnHref,
+  rewindMobileReturnStack,
+  type MobileReturnStackEntry,
+} from "@/lib/community/navigation/mobile-return-stack"
 import type { CommunityNavigationController } from "@/contexts/community/route-frame"
 export type { CommunityNavigationController } from "@/contexts/community/route-frame"
 
@@ -80,15 +86,37 @@ export function useCommunityNavigationController(
   const pendingBaselineLeafRef = useRef(committedFrame.leafKey)
   const pendingState = useCreateAtom(false)
   const [navigationPending, setNavigationPending] = useAtom(pendingState)
-  const [pendingHref, setPendingHref] = useAtom(useCreateAtom<string | null>(null))
-  const [entryIntent, setEntryIntent] = useAtom(useCreateAtom<{ href: string; resume?: boolean } | null>(null))
+  const pendingHrefState = useCreateAtom<string | null>(null)
+  const [pendingHref, setPendingHref] = useAtom(pendingHrefState)
+  const entryIntentState = useCreateAtom<{ href: string; resume?: boolean } | null>(null)
+  const [entryIntent, setEntryIntent] = useAtom(entryIntentState)
+  const mobileReturnStackState = useCreateAtom<readonly MobileReturnStackEntry[]>([])
+  const [mobileReturnStack, setMobileReturnStack] = useAtom(mobileReturnStackState)
+
+  const currentSourceHref = useCallback(() => {
+    const currentPending = pendingHrefState.get()
+    if (
+      currentPending !== null
+      && hasPendingParentReturn({
+        entryIntent: entryIntentState.get(),
+        navigationPending: pendingState.get(),
+        pendingHref: currentPending,
+      })
+    ) {
+      return currentPending
+    }
+    return committedFrameRef.current.href
+  }, [entryIntentState, pendingHrefState, pendingState])
 
   const cancelPendingNavigation = useCallback(() => {
     supersedeNavigationIntent(gateRef.current)
-    if (pendingState.get()) setEntryIntent(null)
+    if (pendingState.get()) {
+      setEntryIntent(null)
+      setMobileReturnStack((stack) => rewindMobileReturnStack(stack, committedFrameRef.current.href))
+    }
     setNavigationPending(false)
     setPendingHref(null)
-  }, [pendingState, setEntryIntent, setNavigationPending, setPendingHref])
+  }, [pendingState, setEntryIntent, setMobileReturnStack, setNavigationPending, setPendingHref])
 
   const publishedHrefRef = useLatestRef(publishedHref)
   const captureEntryIntent = useCallback((href: string, resume = false) => {
@@ -101,7 +129,15 @@ export function useCommunityNavigationController(
   }, [pendingState, publishedHrefRef, setEntryIntent])
 
   useEffect(() => {
-    if (pendingHref === null) return
+    if (pendingHref === null) {
+      if (
+        committedFrame.surface === "list"
+        && normalizeCommunityHref(publishedHref).surface === "list"
+      ) {
+        setMobileReturnStack((stack) => (stack.length === 0 ? stack : []))
+      }
+      return
+    }
     const target = normalizeCommunityHref(pendingHref)
     const settled = target.leafKey === pendingBaselineLeafRef.current
       ? isPublishedNonStructuralCommit(committedFrame, publishedHref, pendingHref)
@@ -119,16 +155,27 @@ export function useCommunityNavigationController(
     supersedeNavigationIntent(gateRef.current)
     setNavigationPending(false)
     setPendingHref(null)
-  }, [committedFrame, pendingHref, publishedHref, setNavigationPending, setPendingHref])
+  }, [committedFrame, pendingHref, publishedHref, setMobileReturnStack, setNavigationPending, setPendingHref])
 
   useEffect(() => {
     if (typeof window === "undefined") return
-    const onPopState = () => { setEntryIntent(null); cancelPendingNavigation() }
+    const onPopState = () => {
+      setEntryIntent(null)
+      cancelPendingNavigation()
+      const nextPathname = typeof window.location?.pathname === "string"
+        ? window.location.pathname
+        : null
+      setMobileReturnStack((stack) => (
+        nextPathname
+          ? rewindMobileReturnStack(stack, nextPathname)
+          : (stack.length === 0 ? stack : [])
+      ))
+    }
     window.addEventListener("popstate", onPopState)
     return () => {
       window.removeEventListener("popstate", onPopState)
     }
-  }, [cancelPendingNavigation, setEntryIntent])
+  }, [cancelPendingNavigation, setEntryIntent, setMobileReturnStack])
 
   const submitNavigation = useCallback((submit: () => void, isCurrent?: () => boolean) => {
     if (isCurrent && !isCurrent()) return
@@ -136,10 +183,13 @@ export function useCommunityNavigationController(
     try {
       submit()
     } catch (error) {
-      if (revision === gateRef.current.revision) cancelPendingNavigation()
+      if (revision === gateRef.current.revision) {
+        cancelPendingNavigation()
+        setMobileReturnStack((stack) => rewindMobileReturnStack(stack, committedFrameRef.current.href))
+      }
       throw error
     }
-  }, [cancelPendingNavigation])
+  }, [cancelPendingNavigation, setMobileReturnStack])
 
   const usesInAppHistory = useCallback((href: string) => {
     if (!applicationNavigation || typeof window === "undefined" || !window.location?.href) {
@@ -159,19 +209,22 @@ export function useCommunityNavigationController(
     settledIntentRef.current = null
     const search = new URLSearchParams(normalizeCommunityHref(href).search)
     setEntryIntent(search.has("seq") ? { href } : null)
+    setMobileReturnStack((stack) => rewindMobileReturnStack(stack, href))
     void prepareNavigationMetadata(queryClient, href)
     submitNavigation(() => commitCommunityApplicationHistory("push", href, slot))
-  }, [cancelPendingNavigation, queryClient, setEntryIntent, submitNavigation, usesInAppHistory])
+  }, [cancelPendingNavigation, queryClient, setEntryIntent, setMobileReturnStack, submitNavigation, usesInAppHistory])
 
   const push = useCallback((...args: Parameters<typeof router.push>) => {
     const [href] = args
     if (captureEntryIntent(href)) { settledIntentRef.current = null; return }
+    const fromHref = currentSourceHref()
     void prepareNavigationMetadata(queryClient, href)
     supersedeNavigationIntent(gateRef.current)
     const isCurrent = captureIntent({ pendingCommitHref: href })
     pendingBaselineRevisionRef.current = committedFrameRef.current.revision
     pendingBaselineLeafRef.current = committedFrameRef.current.leafKey
     if (usesInAppHistory(href)) {
+      setMobileReturnStack((stack) => pushMobileReturnEntry(stack, { fromHref, toHref: href }))
       if (pendingState.get()) {
         setNavigationPending(false)
         setPendingHref(null)
@@ -180,14 +233,28 @@ export function useCommunityNavigationController(
       return
     }
     flushSync(() => {
+      setMobileReturnStack((stack) => pushMobileReturnEntry(stack, { fromHref, toHref: href }))
       setNavigationPending(true)
       setPendingHref(href)
     })
     submitNavigation(() => router.push(...args), isCurrent)
-  }, [captureEntryIntent, captureIntent, pendingState, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
+  }, [
+    captureEntryIntent,
+    captureIntent,
+    currentSourceHref,
+    pendingState,
+    queryClient,
+    router,
+    setMobileReturnStack,
+    setNavigationPending,
+    setPendingHref,
+    submitNavigation,
+    usesInAppHistory,
+  ])
 
   const pushImmediate = useCallback((href: string, prepare?: () => void) => {
     if (captureEntryIntent(href)) { settledIntentRef.current = null; prepare?.(); return }
+    const fromHref = currentSourceHref()
     if (prepare) prepare()
     else void prepareNavigationMetadata(queryClient, href)
     supersedeNavigationIntent(gateRef.current)
@@ -195,6 +262,7 @@ export function useCommunityNavigationController(
     pendingBaselineRevisionRef.current = committedFrameRef.current.revision
     pendingBaselineLeafRef.current = committedFrameRef.current.leafKey
     if (usesInAppHistory(href)) {
+      setMobileReturnStack((stack) => pushMobileReturnEntry(stack, { fromHref, toHref: href }))
       if (pendingState.get()) {
         setNavigationPending(false)
         setPendingHref(null)
@@ -203,18 +271,33 @@ export function useCommunityNavigationController(
       return
     }
     flushSync(() => {
+      setMobileReturnStack((stack) => pushMobileReturnEntry(stack, { fromHref, toHref: href }))
       setNavigationPending(true)
       setPendingHref(href)
     })
     submitNavigation(() => router.push(href), isCurrent)
-  }, [captureEntryIntent, captureIntent, pendingState, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
+  }, [
+    captureEntryIntent,
+    captureIntent,
+    currentSourceHref,
+    pendingState,
+    queryClient,
+    router,
+    setMobileReturnStack,
+    setNavigationPending,
+    setPendingHref,
+    submitNavigation,
+    usesInAppHistory,
+  ])
 
   const replace = useCallback((href: string, options?: { resume?: boolean }) => {
     if (captureEntryIntent(href, options?.resume)) { settledIntentRef.current = null; return }
+    const fromHref = pendingHrefState.get() ?? committedFrameRef.current.href
     void prepareNavigationMetadata(queryClient, href)
     supersedeNavigationIntent(gateRef.current)
     pendingBaselineRevisionRef.current = committedFrameRef.current.revision
     pendingBaselineLeafRef.current = committedFrameRef.current.leafKey
+    setMobileReturnStack((stack) => rewindMobileReturnStack(stack, href, { fromHref }))
     if (usesInAppHistory(href)) {
       if (pendingState.get()) {
         setNavigationPending(false)
@@ -226,29 +309,42 @@ export function useCommunityNavigationController(
     setNavigationPending(true)
     setPendingHref(href)
     submitNavigation(() => router.replace(href))
-  }, [captureEntryIntent, pendingState, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
+  }, [
+    captureEntryIntent,
+    pendingHrefState,
+    pendingState,
+    queryClient,
+    router,
+    setMobileReturnStack,
+    setNavigationPending,
+    setPendingHref,
+    submitNavigation,
+    usesInAppHistory,
+  ])
 
   const resolveAndPush = useCallback(async (resolve: () => Promise<string>) => {
+    const fromHref = currentSourceHref()
     pendingBaselineRevisionRef.current = committedFrameRef.current.revision
     pendingBaselineLeafRef.current = committedFrameRef.current.leafKey
     setNavigationPending(true)
     setPendingHref(null)
     const operation = commitLatestNavigationIntent(gateRef.current, resolve, (href) => {
-        if (href === publishedHrefRef.current) {
-          setNavigationPending(false)
-          setPendingHref(null)
-          return
-        }
-        setEntryIntent({ href })
-        void prepareNavigationMetadata(queryClient, href)
-        if (usesInAppHistory(href)) {
-          setNavigationPending(false)
-          setPendingHref(null)
-          router.push(href)
-          return
-        }
-        setPendingHref(href)
+      if (href === publishedHrefRef.current) {
+        setNavigationPending(false)
+        setPendingHref(null)
+        return
+      }
+      setEntryIntent({ href })
+      setMobileReturnStack((stack) => pushMobileReturnEntry(stack, { fromHref, toHref: href }))
+      void prepareNavigationMetadata(queryClient, href)
+      if (usesInAppHistory(href)) {
+        setNavigationPending(false)
+        setPendingHref(null)
         router.push(href)
+        return
+      }
+      setPendingHref(href)
+      router.push(href)
     })
     const revision = gateRef.current.revision
     try {
@@ -260,10 +356,26 @@ export function useCommunityNavigationController(
       }
       throw error
     }
-  }, [publishedHrefRef, queryClient, router, setEntryIntent, setNavigationPending, setPendingHref, usesInAppHistory])
+  }, [
+    currentSourceHref,
+    publishedHrefRef,
+    queryClient,
+    router,
+    setEntryIntent,
+    setMobileReturnStack,
+    setNavigationPending,
+    setPendingHref,
+    usesInAppHistory,
+  ])
+
+  const mobileReturnHref = readMobileReturnHref(
+    mobileReturnStack,
+    pendingHref ?? committedFrame.href,
+  )
 
   return useMemo(() => ({
     entryIntent,
+    mobileReturnHref,
     captureIntent,
     publishedHref,
     navigationPending,
@@ -276,6 +388,7 @@ export function useCommunityNavigationController(
     cancelPendingNavigation,
   }), [
     entryIntent,
+    mobileReturnHref,
     captureIntent,
     publishedHref,
     navigationPending,

@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => {
     selectedHref: { current: "/c/channels/s1" },
     pendingHref: { current: null as string | null },
     navigationPending: { current: false },
+    mobileReturnHref: { current: null as string | null },
     serverCache,
     queryClient: {
       getQueryData: (key: unknown[]) => serverCache.has(String(key.at(-1)))
@@ -151,6 +152,7 @@ vi.mock("./use-community-navigation-controller", async (importOriginal) => {
       publishedHref: mocks.currentHref.current,
       navigationPending: mocks.navigationPending.current,
       pendingHref: mocks.pendingHref.current,
+      mobileReturnHref: mocks.mobileReturnHref.current,
       push: mocks.push,
       replace: mocks.replace,
       prefetch: vi.fn(),
@@ -383,6 +385,7 @@ describe("ShellFrame orchestration", () => {
     mocks.selectedHref.current = "/c/channels/s1"
     mocks.pendingHref.current = null
     mocks.navigationPending.current = false
+    mocks.mobileReturnHref.current = null
     mocks.serverCache.clear()
     mocks.projectedServer.current = undefined
     mocks.projectedChannel.current = undefined
@@ -620,6 +623,50 @@ describe("ShellFrame orchestration", () => {
     expect(event.defaultPrevented).toBe(true)
     if (expected) expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(expected, { resume: true })
     else expect(mocks.replace).not.toHaveBeenCalled()
+    renderer.unmount()
+  })
+
+  it.each([
+    [
+      "/c/channels/s1/thread1",
+      { id: "thread1", serverId: "s1", parentChannelId: "parent1" },
+      "/c/channels/s1",
+      "/c/channels/s1",
+    ],
+    [
+      "/c/channels/s1/thread1",
+      { id: "thread1", serverId: "s1", parentChannelId: "parent1" },
+      "/c/channels/s1/c2",
+      "/c/channels/s1/c2",
+    ],
+    [
+      "/c/channels/s1/thread1",
+      { id: "thread1", serverId: "s1", parentChannelId: "parent1" },
+      "/c/me",
+      "/c/me",
+    ],
+    [
+      "/c/me/sc1",
+      { id: "sc1", serverId: null, parentChannelId: "dm1" },
+      "/c/me",
+      "/c/me",
+    ],
+    [
+      "/c/me/sc1",
+      { id: "sc1", serverId: null, parentChannelId: "dm1" },
+      null,
+      "/c/me/dm1",
+    ],
+  ])("routes native back on thread %s with mobileReturnHref=%s to %s", (href, channel, returnHref, expected) => {
+    mocks.breakpoint.current = "mobile"
+    mocks.currentHref.current = href
+    mocks.projectedChannel.current = channel
+    mocks.mobileReturnHref.current = returnHref
+    const renderer = render(createElement(ShellFrame, { ...baseProps, frameHref: href }))
+    const event = new Event("alook:native-back", { cancelable: true })
+    act(() => { window.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(true)
+    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(expected, { resume: true })
     renderer.unmount()
   })
 

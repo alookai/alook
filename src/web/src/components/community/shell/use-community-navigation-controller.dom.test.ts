@@ -476,4 +476,96 @@ describe("useCommunityNavigationController", () => {
     expect(hook.current.replace).toBe(initialReplace)
     expect(hook.current.resolveAndPush).toBe(initialResolveAndPush)
   })
+
+  it("tracks and unwinds mobileReturnHref across push, pushImmediate, resolveAndPush, resume replace, and list roots", async () => {
+    const hook = await renderController()
+    expect(hook.current.mobileReturnHref).toBeNull()
+
+    // /c/me -> /c/me/dm1 -> /c/me/thread1?seq=9
+    await act(async () => hook.current.push("/c/me/dm1"))
+    expect(hook.current.mobileReturnHref).toBe("/c/me")
+    mocks.pathname.current = "/c/me/dm1"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/dm1"), revision: 1 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me")
+
+    await act(async () => hook.current.pushImmediate("/c/me/thread1?seq=9"))
+    expect(hook.current.mobileReturnHref).toBe("/c/me/dm1")
+    mocks.pathname.current = "/c/me/thread1"
+    mocks.search.current = new URLSearchParams("seq=9")
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/thread1"), revision: 2 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me/dm1")
+
+    // Same-leaf query cleanup must preserve mobileReturnHref.
+    await act(async () => hook.current.replace("/c/me/thread1"))
+    mocks.search.current = new URLSearchParams()
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me/dm1")
+
+    // Async jump via resolveAndPush into a server thread preserves previous screen.
+    await act(async () => {
+      await expect(hook.current.resolveAndPush(async () => "/c/channels/s1/t1?seq=3")).resolves.toBe(true)
+    })
+    expect(hook.current.mobileReturnHref).toBe("/c/me/thread1")
+    mocks.pathname.current = "/c/channels/s1/t1"
+    mocks.search.current = new URLSearchParams("seq=3")
+    mocks.frame.current = { ...normalizeCommunityHref("/c/channels/s1/t1"), revision: 3 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me/thread1")
+
+    // Unwind step by step via resume replace: t1 -> thread1 -> dm1 -> /c/me (list root clears stack).
+    await act(async () => hook.current.replace("/c/me/thread1", { resume: true }))
+    expect(hook.current.mobileReturnHref).toBe("/c/me/dm1")
+    mocks.pathname.current = "/c/me/thread1"
+    mocks.search.current = new URLSearchParams()
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/thread1"), revision: 4 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me/dm1")
+
+    await act(async () => hook.current.replace("/c/me/dm1", { resume: true }))
+    expect(hook.current.mobileReturnHref).toBe("/c/me")
+    mocks.pathname.current = "/c/me/dm1"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/dm1"), revision: 5 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me")
+
+    await act(async () => hook.current.replace("/c/me", { resume: true }))
+    mocks.pathname.current = "/c/me"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me"), revision: 6 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBeNull()
+    await hook.unmount()
+  })
+
+  it("rewinds mobileReturnHref on popstate and clears on synchronous push failure", async () => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { pathname: "/c/me/dm1", origin: "https://alook.test", href: "https://alook.test/c/me/dm1" },
+    })
+    const hook = await renderController()
+    await act(async () => hook.current.push("/c/me/dm1"))
+    mocks.pathname.current = "/c/me/dm1"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/dm1"), revision: 1 }
+    await hook.rerender()
+
+    await act(async () => hook.current.push("/c/me/thread1"))
+    mocks.pathname.current = "/c/me/thread1"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/thread1"), revision: 2 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me/dm1")
+
+    // Browser back to /c/me/dm1 pops thread1 and restores dm1's /c/me return target.
+    await act(async () => window.dispatchEvent(new Event("popstate")))
+    mocks.pathname.current = "/c/me/dm1"
+    mocks.frame.current = { ...normalizeCommunityHref("/c/me/dm1"), revision: 3 }
+    await hook.rerender()
+    expect(hook.current.mobileReturnHref).toBe("/c/me")
+
+    // Synchronous push failure rolls back the stack cleanly.
+    mocks.push.mockImplementationOnce(() => { throw new Error("router failed") })
+    await expect(act(async () => hook.current.push("/c/me/thread2"))).rejects.toThrow("router failed")
+    expect(hook.current.mobileReturnHref).toBe("/c/me")
+    await hook.unmount()
+  })
 })

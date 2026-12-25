@@ -9,6 +9,7 @@ import type { CommunityCommittedFrame } from "@/lib/community/navigation/communi
 
 export type CommunityNavigationController = {
   entryIntent?: { href: string; resume?: boolean } | null
+  mobileReturnHref?: string | null
   captureIntent: (options?: { nextCommitHref: string } | { pendingCommitHref: string }) => () => boolean
   publishedHref: string
   navigationPending: boolean

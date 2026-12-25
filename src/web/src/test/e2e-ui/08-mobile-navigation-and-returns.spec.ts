@@ -207,10 +207,7 @@ test.describe("mobile parent return", () => {
         await page.setViewportSize({ width: 390, height: 844 })
         await page.emulateMedia({ reducedMotion: "reduce" })
 
-        if (parentType === "forum" && input === "button") {
-          await page.goto(rootPath, { waitUntil: "commit" })
-          await page.getByTestId(tid.forumSidebarThread(childId)).click()
-        } else await page.goto(childPath, { waitUntil: "commit" })
+        await page.goto(childPath, { waitUntil: "commit" })
 
         const foreground = page.locator('[data-mobile-page-active="true"]')
         const back = foreground.getByRole("banner").getByRole("button", { name: "Back", exact: true })
@@ -255,4 +252,29 @@ test.describe("mobile parent return", () => {
       })
     }
   }
+
+  test("mobile sidebar thread returns directly to server channel list instead of structural parent", async ({ caseActors }) => {
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel, seedForumThread } = actors.seed
+    const serverId = await seedServer("alice", "Sidebar thread direct return")
+    const parentId = await seedChannel("alice", serverId, "ideas", "forum")
+    const childId = await seedForumThread("alice", parentId, "Direct return post", "Body")
+    const rootPath = `/c/channels/${serverId}`
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ reducedMotion: "reduce" })
+
+    await page.goto(rootPath, { waitUntil: "commit" })
+    await page.getByTestId(tid.forumSidebarThread(childId)).click()
+
+    const foreground = page.locator('[data-mobile-page-active="true"]')
+    const back = foreground.getByRole("banner").getByRole("button", { name: "Back", exact: true })
+    await expect(back).toBeVisible()
+    await expect(page.locator('[data-mobile-page-active="false"]')).toHaveCount(0)
+
+    await back.click()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(rootPath)
+    await expect(page.getByTestId(tid.channelRow(parentId))).toBeVisible()
+    await expect(foreground).toBeHidden()
+  })
 })
