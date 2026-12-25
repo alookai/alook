@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useRef } from "react"
-import { type ClientErrorKind } from "@alook/shared/client-errors"
+import { useEffect, useEffectEvent, useRef } from "react"
+import { type ClientErrorKind, type ClientErrorState } from "@alook/shared/client-errors"
 import {
   recordClientErrorBreadcrumb,
   reportClientError,
@@ -12,6 +12,18 @@ export interface OnlineErrorTelemetryContext {
   error?: unknown
   endpoint?: string
   source?: string
+  state?: Partial<ClientErrorState>
+}
+
+export function toLazyStallStage(label?: string): string {
+  const slug = (label ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 27)
+    .replace(/_+$/, "")
+  return `lazy:${slug || "view"}`
 }
 
 export function isTelemetryPreviewEnvironment(): boolean {
@@ -61,12 +73,16 @@ export function reportOnlineRetryAction(
   recordClientErrorBreadcrumb(`retry:${resolvedBoundary}:${code}`)
   const hasError = ctx.error !== undefined && ctx.error !== null
   const fallbackMessage = ctx.detail ? `${resolvedBoundary}: ${ctx.detail}` : `${resolvedBoundary} ${code}`
+  const state: ClientErrorState = {
+    ...ctx.state,
+    ...(ctx.endpoint ? { endpoint: ctx.endpoint } : {}),
+  }
   return reportClientError(hasError ? ctx.error : fallbackMessage, {
     kind: "ui_retry",
     boundary: resolvedBoundary,
     code,
     noStack: !hasError,
-    ...(ctx.endpoint ? { state: { endpoint: ctx.endpoint } } : {}),
+    ...(Object.keys(state).length > 0 ? { state } : {}),
     force: true,
   })
 }
@@ -82,6 +98,7 @@ export function useOnlineErrorSurfaceTelemetry(
   const error = ctx.error
   const endpoint = ctx.endpoint
   const source = ctx.source
+  const readState = useEffectEvent(() => ctx.state)
   const reportedForShowRef = useRef(false)
   useEffect(() => {
     if (!visible) {
@@ -95,12 +112,16 @@ export function useOnlineErrorSurfaceTelemetry(
     recordClientErrorBreadcrumb(`err_surface:${resolvedBoundary}:${code}`)
     const hasError = error !== undefined && error !== null
     const fallbackMessage = detail ? `${resolvedBoundary}: ${detail}` : `${resolvedBoundary} ${code}`
+    const state: ClientErrorState = {
+      ...readState(),
+      ...(endpoint ? { endpoint } : {}),
+    }
     reportClientError(hasError ? error : fallbackMessage, {
       kind: "ui_load_failed",
       boundary: resolvedBoundary,
       defaultCode: code,
       noStack: !hasError,
-      ...(endpoint ? { state: { endpoint } } : {}),
+      ...(Object.keys(state).length > 0 ? { state } : {}),
     })
   }, [visible, boundary, code, detail, error, endpoint, source])
 }
@@ -123,15 +144,25 @@ export function useReportLazyFeedbackFailure(
   phase: "failed" | "render",
   label?: string,
   error?: unknown,
+  options?: { elapsedMs?: number; recoveryAttempt?: number },
 ): void {
+  const elapsedMs = options?.elapsedMs
+  const recoveryAttempt = options?.recoveryAttempt
   useEffect(() => {
     if (phase !== "failed") return
     const hasError = error !== undefined && error !== null
+    const state: ClientErrorState = {
+      stallStage: toLazyStallStage(label),
+      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+      ...(recoveryAttempt !== undefined ? { recoveryAttempt } : {}),
+    }
     reportClientError(hasError ? error : `Lazy view load failed: ${label ?? "view"}`, {
       kind: "chunk_load",
       boundary: "lazy_feedback",
       code: "chunk_load",
       noStack: !hasError,
+      state,
+      force: recoveryAttempt !== undefined && recoveryAttempt > 0 && recoveryAttempt <= 3,
     })
-  }, [phase, label, error])
+  }, [phase, label, error, elapsedMs, recoveryAttempt])
 }

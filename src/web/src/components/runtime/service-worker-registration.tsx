@@ -151,6 +151,7 @@ export function ServiceWorkerRegistration() {
       clearWaitingStuck()
       trackedWaiting = worker
       worker.addEventListener?.("statechange", onWaitingStateChange)
+      const watchStartedAt = Date.now()
       waitingStuckTimer = setTimeout(() => {
         waitingStuckTimer = undefined
         const stillStuck = isWaitingWatchActive() && registration.waiting === worker && worker.state === "installed"
@@ -162,6 +163,10 @@ export function ServiceWorkerRegistration() {
             boundary: "service_worker_registration",
             code: "sw_waiting_stuck",
             noStack: true,
+            state: {
+              elapsedMs: Math.max(SW_WAITING_STUCK_TIMEOUT_MS, Math.round(Date.now() - watchStartedAt)),
+              stallStage: "sw_waiting",
+            },
             force: true,
           })
         }

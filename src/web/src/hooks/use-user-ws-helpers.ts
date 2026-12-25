@@ -3,7 +3,7 @@ import {
   isCommunityEventType,
   type CommunityBrowserEventFailureReason,
 } from "@alook/shared"
-import { reportClientError } from "@alook/shared/client-errors/collector"
+import { reportClientError } from "@/lib/client-errors"
 import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { authClient } from "@/lib/auth-client"
 

@@ -184,6 +184,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const bootstrapContext = {
     error: selfProfileError,
     endpoint: "/api/community/users/me/profile",
+    state: {
+      stallStage: "profile_bootstrap",
+      recoveryAttempt: stallRetry,
+      ...(stalled ? { elapsedMs: SELF_PROFILE_BOOT_STALL_TIMEOUT_MS } : {}),
+    },
   }
   useCommunityBootStageSignal("profile_bootstrap", !runtimeBoot.blocking && bootstrapFailed, selfReady)
   useOnlineErrorSurfaceTelemetry(
