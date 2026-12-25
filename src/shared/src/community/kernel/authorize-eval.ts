@@ -273,13 +273,13 @@ export function evaluateResolvedAuthRow(
   const role = ctx.serverMemberRole ?? "member";
   const perm = resolveChannelPermission(
     { postingPolicy: head.postingPolicy, botDefaultPermission: head.botDefaultPermission },
-    { userId: accountId, role, isBot: ctx.isBot },
+    { userId: accountId, role, isBot: ctx.isBot, applyBotDefault: ctx.applyBotDefault },
     ctx.permissionOverride,
   );
   if (perm === "none") return { ok: false, status: 404, code: "not_found", error: "not found" };
 
   const canWrite = evaluateChannelCapability(
-    { userId: accountId, role, isBot: ctx.isBot },
+    { userId: accountId, role, isBot: ctx.isBot, applyBotDefault: ctx.applyBotDefault },
     ch.parentChannelId ? "channel.reply_thread" : "channel.post",
     {
       isPrivate: false,
@@ -293,7 +293,7 @@ export function evaluateResolvedAuthRow(
   return okResolved({
     canWrite,
     canManage: !isBotAccount && (canManageServer(role) || (ctx.anchorCategoryPrivate && isCreator)),
-    isHiddenBot: isBotAccount && !ctx.isBot,
+    isHiddenBot: ctx.isHiddenBot,
     isUnattendedPrivateBot,
     serverRole: role,
   });

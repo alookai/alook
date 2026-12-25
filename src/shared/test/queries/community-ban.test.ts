@@ -57,6 +57,11 @@ describe("communityBan queries & atomic invite enforcement", () => {
       await db.insert(communityBotChannelFollow).values([
         { botId: "target-bot", channelId: "ch-1", serverId: "srv-1" },
       ]).run();
+      await db.insert(communityServerInvite).values([
+        { id: "inv-target-1", serverId: "srv-1", createdBy: "target", token: "tok-t1", maxUses: 5 },
+        { id: "inv-owner-1", serverId: "srv-1", createdBy: "owner", token: "tok-o1", maxUses: 5 },
+        { id: "inv-target-2", serverId: "srv-2", createdBy: "target", token: "tok-t2", maxUses: 5 },
+      ]).run();
 
       const res = await banQueries.banUserFromServer(db, {
         serverId: "srv-1",
@@ -100,6 +105,12 @@ describe("communityBan queries & atomic invite enforcement", () => {
         .from(communityMessageMark)
         .all();
       expect(remainingMarks).toEqual([{ channelId: "ch-2", userId: "target" }]);
+
+      const remainingInvites = await db
+        .select({ id: communityServerInvite.id })
+        .from(communityServerInvite)
+        .all();
+      expect(remainingInvites.map((r) => r.id).sort()).toEqual(["inv-owner-1", "inv-target-2"]);
 
       // Direct ban lookup and bot-owner lookup both resolve "target" in srv-1 only.
       expect(await banQueries.findBannedUserIdInServer(db, "srv-1", "target")).toBe("target");

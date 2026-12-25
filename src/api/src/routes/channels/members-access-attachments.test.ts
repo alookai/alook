@@ -266,6 +266,28 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       expect.anything(),
       expect.objectContaining({ userId: "bot_visible", permission: "read", targetIsBot: true }),
     )
+
+    // Orphaned bot (ownerHideMyBots: null) fails closed to botDefaultPermission on override clear (never "write").
+    q.communityChannel.clearChannelPermissionOverride.mockClear()
+    const botNoneChannel = { ...channel, botDefaultPermission: "none" }
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce({
+      channel: botNoneChannel,
+      anchor: botNoneChannel,
+      role: "owner",
+      isCreator: true,
+      isPrivate: false,
+      isChannelMember: true,
+    })
+    q.communityMember.getMembersByUserIds.mockResolvedValueOnce([
+      { userId: "bot_orphan", role: "member", userIsBot: true, ownerHideMyBots: null },
+    ])
+    const clearOrphanRes = await req.human("DELETE", "/api/community/channels/ch_1/permissions/bot_orphan", { env })
+    expect(clearOrphanRes.status).toBe(200)
+    await expect(clearOrphanRes.json()).resolves.toMatchObject({ resultingPermission: "none" })
+    expect(q.communityChannel.clearChannelPermissionOverride).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: "bot_orphan", targetIsBot: true, resultingPermission: "none" }),
+    )
   })
 
   it("returns 429 with Retry-After when POST /api/community/channels/:id/attachments is rate-limited", async () => {

@@ -10,6 +10,7 @@ import {
   communityMessage,
   communityMessageMark,
   communityServer,
+  communityServerInvite,
   communityServerMember,
 } from "../../src/db/community-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
@@ -103,6 +104,8 @@ describe("removeMemberAndOwnerBots", () => {
     botsStatement.where = vi.fn(() => botsStatement);
     const taskEventsStatement: any = {};
     taskEventsStatement.where = vi.fn(() => taskEventsStatement);
+    const invitesStatement: any = {};
+    invitesStatement.where = vi.fn(() => invitesStatement);
     const db: any = {
       select: vi.fn(() => createSelectMock([])),
       update: vi
@@ -119,6 +122,7 @@ describe("removeMemberAndOwnerBots", () => {
         .mockReturnValueOnce(messageMarkStatement)
         .mockReturnValueOnce(taskEventsStatement)
         .mockReturnValueOnce(channelPinStatement)
+        .mockReturnValueOnce(invitesStatement)
         .mockReturnValueOnce(botsStatement)
         .mockReturnValueOnce(targetStatement),
       batch: vi.fn().mockResolvedValue([
@@ -133,6 +137,8 @@ describe("removeMemberAndOwnerBots", () => {
         { rowsAffected: 2 },
         { rowsAffected: 0 },
         { rowsAffected: 0 },
+        { rowsAffected: 0 },
+        { rowsAffected: 1 },
       ]),
     };
 
@@ -157,6 +163,7 @@ describe("removeMemberAndOwnerBots", () => {
       channelPinStatement,
       taskEventsStatement,
       accountCursorStatement,
+      invitesStatement,
     ]);
   });
 
@@ -224,6 +231,12 @@ describe("removeMemberAndOwnerBots", () => {
         { id: "mk-bot-dm", userId: "bot", channelId: "ch-dm", messageId: "msg-dm" },
       ]).run();
 
+      await db.insert(communityServerInvite).values([
+        { id: "inv-owner-leave", serverId: "srv-leave", createdBy: "owner", token: "tok-ol", maxUses: 10 },
+        { id: "inv-peer-leave", serverId: "srv-leave", createdBy: "peer", token: "tok-pl", maxUses: 10 },
+        { id: "inv-owner-keep", serverId: "srv-keep", createdBy: "owner", token: "tok-ok", maxUses: 10 },
+      ]).run();
+
       const removed = await memberQueries.removeMemberAndOwnerBots(
         db,
         "mem-owner-leave",
@@ -232,6 +245,11 @@ describe("removeMemberAndOwnerBots", () => {
         ["bot"],
       );
       expect(removed).toMatchObject({ id: "mem-owner-leave", serverId: "srv-leave", userId: "owner" });
+
+      const remainingInviteIds = (
+        sqlite.prepare("SELECT id FROM community_server_invite ORDER BY id").all() as Array<{ id: string }>
+      ).map((row) => row.id);
+      expect(remainingInviteIds).toEqual(["inv-owner-keep", "inv-peer-leave"]);
 
       const remainingMarkIds = (
         sqlite.prepare("SELECT id FROM community_message_mark ORDER BY id").all() as Array<{ id: string }>

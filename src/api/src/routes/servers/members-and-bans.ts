@@ -338,7 +338,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     if (c.req.param("id") && !memberId) return c.json({ error: "missing member id" }, 400)
     const [ctx, err] = await resolveServerAdminPrimary(c)
     if (err) return err
-    const { serverId, db, member: caller } = ctx
+    const { serverId, userId: callerUserId, db, member: caller } = ctx
 
     const [body, bodyErr] = await parseJsonBody<{ role?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -358,6 +358,19 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     }
     if (canManageServer(target.role) && !isServerOwner(caller.role)) {
       return c.json({ error: "only the owner can change an admin's role" }, 403)
+    }
+    if (body.role === "admin") {
+      const targetUser = await queries.user.getUserInternal(db, target.userId)
+      if (targetUser?.isBot) {
+        const isHidden = await getActorEgress(c, db, callerUserId).isBotHidden(
+          { kind: "server", serverId, viewerId: callerUserId },
+          { id: targetUser.id, isBot: true, ownerUserId: targetUser.ownerUserId },
+        )
+        return c.json(
+          { error: isHidden ? "cannot promote this member to admin" : "cannot promote a bot to admin" },
+          400,
+        )
+      }
     }
 
     const updated = await queries.communityMember.updateRole(db, memberId, body.role)

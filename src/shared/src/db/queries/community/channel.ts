@@ -1001,10 +1001,10 @@ export function resolveViewerServerChannelPermission(
   ) {
     return "none" as const;
   }
-  const effectiveIsBot = Boolean(row.viewerIsBot) && row.botOwnerHideMyBots === false;
+  const isBot = Boolean(row.viewerIsBot);
   return resolveChannelPermission(
     { postingPolicy: row.postingPolicy, botDefaultPermission: row.botDefaultPermission },
-    { userId, role: row.memberRole, isBot: effectiveIsBot },
+    { userId, role: row.memberRole, isBot, applyBotDefault: isBot && row.botOwnerHideMyBots !== true },
     overrideByChannelId.get(row.id),
   );
 }
@@ -1355,10 +1355,10 @@ export async function listServerChannelPermissionStates(
 
   for (const member of serverMembers) {
     if (privateAudience && !privateAudience.has(member.userId)) continue;
-    const isHiddenBot = Boolean(member.isBot) && member.ownerHideMyBots !== false;
+    const isBot = Boolean(member.isBot);
     const permission = resolveChannelPermission(
       { postingPolicy, botDefaultPermission },
-      { userId: member.userId, role: member.role, isBot: isHiddenBot ? false : Boolean(member.isBot) },
+      { userId: member.userId, role: member.role, isBot, applyBotDefault: isBot && member.ownerHideMyBots !== true },
       overrideByUser.get(member.userId),
     );
     if (permission === "read") readOnlyUserIds.push(member.userId);

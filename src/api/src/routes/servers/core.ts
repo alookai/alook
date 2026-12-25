@@ -2,7 +2,12 @@ import { createLogger, isReservedServerName, isServerDefaultNotificationLevel, i
 import { discoverVisibleTopLevelChannelsForUser } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import {
+  delegatedBotForbiddenResponse,
+  isAgentActor,
+  requireCommunityActor,
+  requireHumanAuth,
+} from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
@@ -34,13 +39,17 @@ const REF_PLACEHOLDER_ID = "resolve"
 const serverLog = createLogger({ service: "community/servers" })
 
 export const serverCoreRoutes = new Hono<AppEnv>()
-  .get("/channels", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+  .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const actor = c.get("actor")!
     if (!isAgentActor(actor)) {
       return c.json({ error: "not found" }, 404)
     }
+    const view = c.req.query("view")
+    if (view !== undefined && actor.kind === "bot" && actor.delegatedByUserId) {
+      return delegatedBotForbiddenResponse()
+    }
     const db = getDb(c.env.DB)
-    if (c.req.query("view") === "recent") {
+    if (view === "recent") {
       const parsedLimit = parseCliChannelListLimit(c.req.query("limit"))
       if (!parsedLimit.ok) {
         return c.json({ error: "limit must be an integer between 1 and 100" }, 400)
@@ -357,7 +366,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
 
     return c.body(null, 204)
   })
-  .post("/:id/leave", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+  .post("/:id/leave", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const pathServerId = c.req.param("id")
     if (!pathServerId) return c.json({ error: "missing server id" }, 400)
     const actor = c.get("actor")!

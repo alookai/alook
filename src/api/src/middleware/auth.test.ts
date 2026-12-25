@@ -45,6 +45,7 @@ import {
   requireHumanAuth,
 } from "./auth"
 import { communityResponseMiddleware } from "./community-contract"
+import { requireBotActor } from "../routes/route-helpers"
 
 const SECRET = "auth-middleware-test-secret"
 const testEnv = {
@@ -67,6 +68,11 @@ function buildApp() {
     .get(
       "/community/dual-inactive",
       requireCommunityActor({ allowInactiveBot: true }),
+      (c) => c.json(c.get("actor")!, 200),
+    )
+    .get(
+      "/community/dual-delegated",
+      requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }),
       (c) => c.json(c.get("actor")!, 200),
     )
     .post("/community/cookie-human", requireCookieHumanAuth(), (c) =>
@@ -340,7 +346,7 @@ describe("Hono community auth middleware", () => {
     expect(q.communityBot.getBotBinding).not.toHaveBeenCalled()
   })
 
-  it("supports inactive bot opt-in and human X-Alook-Bot-Actor delegation", async () => {
+  it("supports inactive bot opt-in, defaults delegated X-Alook-Bot-Id to 403, and requires allowDelegatedHuman opt-in", async () => {
     const app = buildApp()
     q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue({
       userId: "owner_1",
@@ -369,13 +375,53 @@ describe("Hono community auth middleware", () => {
       isActive: false,
     })
 
+    for (const path of ["/api/community/dual", "/api/community/dual-inactive"]) {
+      const deniedRaw = await app.request(
+        `https://alook.ai${path}`,
+        {
+          headers: {
+            Cookie: cookieFor("tok_1"),
+            [COMMUNITY_BOT_ACTOR_HEADER]: "bot_owned",
+          },
+        },
+        testEnv,
+      )
+      expect(deniedRaw.status).toBe(403)
+      expect(deniedRaw.headers.get("Vary")).toContain(COMMUNITY_BOT_ACTOR_HEADER)
+      await expect(deniedRaw.json()).resolves.toEqual({
+        error: "delegated bot actor is not allowed on this route",
+        code: "DELEGATED_BOT_FORBIDDEN",
+      })
+
+      const deniedDelegated = await app.request(
+        `https://alook.ai${path}`,
+        {
+          headers: {
+            ...VALID_CONTRACT,
+            Cookie: cookieFor("tok_1"),
+            [COMMUNITY_BOT_ACTOR_HEADER]: "bot_owned",
+          },
+        },
+        testEnv,
+      )
+      expect(deniedDelegated.status).toBe(403)
+      expect(deniedDelegated.headers.get("Vary")).toContain(COMMUNITY_BOT_ACTOR_HEADER)
+      await expect(deniedDelegated.json()).resolves.toMatchObject({
+        error: {
+          code: "not_allowed",
+          message: "delegated bot actor is not allowed on this route",
+        },
+      })
+    }
+    expect(q.communityBot.getBotOwnedBy).not.toHaveBeenCalled()
+
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
       id: "bot_owned",
       machineId: "machine_1",
       isActive: false,
     })
     const delegated = await app.request(
-      "https://alook.ai/api/community/dual-inactive",
+      "https://alook.ai/api/community/dual-delegated",
       {
         headers: {
           ...VALID_CONTRACT,
@@ -386,7 +432,15 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(delegated.status).toBe(200)
-    await expect(delegated.json()).resolves.toEqual({
+    const delegatedActor = (await delegated.json()) as {
+      kind: "bot"
+      userId: string
+      ownerUserId: string
+      machineId: string
+      isActive: boolean
+      delegatedByUserId: string
+    }
+    expect(delegatedActor).toEqual({
       kind: "bot",
       userId: "bot_owned",
       ownerUserId: "user_1",
@@ -394,6 +448,12 @@ describe("Hono community auth middleware", () => {
       isActive: false,
       delegatedByUserId: "user_1",
     })
+
+    const gate = requireBotActor(delegatedActor)
+    expect(gate.ok).toBe(false)
+    if (!gate.ok) {
+      expect(gate.response.status).toBe(403)
+    }
   })
 
   it("fails closed on Bearer cmk_ for default GET/POST routes and human-only routes even with a valid session cookie", async () => {

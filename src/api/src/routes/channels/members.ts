@@ -329,7 +329,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
 
     return c.json({ ok: true }, 201)
   })
-  .delete("/:id/members/:userId", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+  .delete("/:id/members/:userId", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)

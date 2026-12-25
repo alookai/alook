@@ -148,6 +148,21 @@ export async function useInvite(
         )
       : eq(communityServerBan.userId, userId);
 
+  const ownerMemberGuard =
+    ownerUserId && ownerUserId !== userId
+      ? exists(
+          db
+            .select({ id: communityServerMember.id })
+            .from(communityServerMember)
+            .where(
+              and(
+                eq(communityServerMember.serverId, communityServerInvite.serverId),
+                eq(communityServerMember.userId, ownerUserId),
+              ),
+            ),
+        )
+      : undefined;
+
   const insertMember = db
     .insert(communityServerMember)
     .select(
@@ -165,6 +180,7 @@ export async function useInvite(
         .where(
           and(
             eq(communityServerInvite.id, invite.id),
+            ...(ownerMemberGuard ? [ownerMemberGuard] : []),
             notExists(
               db
                 .select({ userId: communityServerBan.userId })

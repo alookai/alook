@@ -7,6 +7,7 @@ import {
   communityMessageMark,
   communityServerFolder,
   communityServerFolderItem,
+  communityServerInvite,
   communityServerMember,
   communityUserProfile,
 } from "../../community-schema";
@@ -119,6 +120,12 @@ export function buildMemberRemovalCleanupStatements(
     serverChannelIds,
     removedUserIds,
   );
+  const cleanupInvites = db
+    .delete(communityServerInvite)
+    .where(and(
+      eq(communityServerInvite.serverId, serverId),
+      eq(communityServerInvite.createdBy, targetUserId),
+    ));
   const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds);
   return {
     handoffCreators,
@@ -131,6 +138,7 @@ export function buildMemberRemovalCleanupStatements(
     cleanupBotTaskEvents,
     cleanupChannelPins,
     cleanupAccountCursors,
+    cleanupInvites,
     removeBots,
   };
 }
@@ -165,6 +173,7 @@ export async function removeMemberAndOwnerBots(
     cleanup.cleanupChannelPins,
     cleanup.cleanupBotTaskEvents,
     cleanup.cleanupAccountCursors,
+    cleanup.cleanupInvites,
   ] as any)) as any[];
   const removed = (results[7] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
   if (!removed) return null;

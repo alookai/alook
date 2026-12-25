@@ -96,6 +96,10 @@ describe("community bots audit-log, marks, and notification override routes", ()
 
     const res = await req.human("GET", "/api/community/bots/bot-1/marks")
     expect(res.status).toBe(200)
+    expect(q.communityAgentInbox.listAccessVisibleAnchorScopeForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+    )
     const body = (await res.json()) as {
       marked: Array<{ server: string; channel: string; m: { authorAvatar: string; seq: number } }>
     }

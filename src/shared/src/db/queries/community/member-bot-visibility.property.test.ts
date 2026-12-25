@@ -179,11 +179,9 @@ describe("member-bot-visibility SQLite property invariants", () => {
           } else {
             expect(res.ok).toBe(true)
             if (res.ok) {
-              // Fail-closed: only explicit 0 reveals a bot; 1 or null hides it
-              expect(res.resolved.isHiddenBot).toBe(tc.hideMyBots !== 0)
-              if (tc.hideMyBots !== 0) {
-                expect(res.resolved.canWrite).toBe(true)
-              }
+              // Fail-closed: missing ownerMember (null) is NOT hidden and stays subject to botDefaultPermission.
+              expect(res.resolved.isHiddenBot).toBe(tc.hideMyBots === 1)
+              expect(res.resolved.canWrite).toBe(tc.hideMyBots === 1)
             }
           }
         },

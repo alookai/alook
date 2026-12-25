@@ -187,7 +187,7 @@ export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
     if (!bot) return c.json({ error: "bot not found" }, 404)
 
     const anchorScope = await withD1Retry(
-      () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botId),
+      () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, authUser.userId),
       { route: "community/bots/[id]/marks:visibility" },
     )
     if (anchorScope.anchorChannelIds.length === 0) {

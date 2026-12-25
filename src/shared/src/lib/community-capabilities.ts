@@ -44,6 +44,7 @@ export type PermissionSubject = {
   userId?: string | null
   role?: CommunityRole | string | null
   isBot?: boolean
+  applyBotDefault?: boolean
   roleIds?: readonly string[]
 }
 
@@ -148,6 +149,7 @@ export function resolveChannelPermission(
     userId?: string | null
     role?: CommunityRole | string | null
     isBot?: boolean
+    applyBotDefault?: boolean
   },
   overrideRelation?: string | null,
 ): ChannelPermission {
@@ -159,7 +161,8 @@ export function resolveChannelPermission(
     return override
   }
   const postingPolicy = normalizeChannelPostingPolicy(channel.postingPolicy)
-  if (subject.isBot) {
+  const applyBotDefault = subject.applyBotDefault ?? Boolean(subject.isBot)
+  if (applyBotDefault) {
     const botDefault = normalizeChannelBotDefaultPermission(channel.botDefaultPermission)
     if (postingPolicy === "admins_only" && botDefault === "write") {
       return "read"
@@ -221,9 +224,8 @@ export function evaluateServerCapability(
     case "server.manage_categories":
     case "server.create_public_channel":
     case "server.view_private_directory":
-      return isHuman && isAdmin
     case "server.onboard":
-      return isAdmin
+      return isHuman && isAdmin
     case "server.create_private_channel":
       if (!isHuman) return false
       return policy.privateChannelCreatePolicy === "everyone" ? true : isAdmin
@@ -337,6 +339,8 @@ export function buildMessageSurfaceAccessContext<TChannel extends { serverId: st
   const isUnattendedPrivateBot = isBotFlag && Boolean(input.channel.serverId) && anchorCategoryPrivate
     && Boolean(input.selfOwnerUserId) && !(input.botOwnerAllowInPrivate === true || input.botOwnerAllowInPrivate === 1)
     && anchorCreatorId !== input.selfOwnerUserId && input.botOwnerAccessId === null
+  const isHiddenBot = isBotFlag && Boolean(input.channel.serverId)
+    && (input.botOwnerHideMyBots === true || input.botOwnerHideMyBots === 1)
   return {
     channel: input.channel, parentChannel: parentExists ? (input.parentChannel ?? null) : null,
     serverMemberId: input.serverMemberId, serverMemberRole: input.serverMemberRole,
@@ -344,7 +348,7 @@ export function buildMessageSurfaceAccessContext<TChannel extends { serverId: st
     parentPostingPolicy: input.parentPostingPolicy ?? null, parentBotDefaultPermission: input.parentBotDefaultPermission ?? null,
     anchorCategoryPrivate, hasAnchorAccess: input.selfAccessId !== null && !isUnattendedPrivateBot,
     isAllowedPoster: input.permissionOverride === "poster", permissionOverride: input.permissionOverride,
-    isBot: isBotFlag && (!input.channel.serverId || input.botOwnerHideMyBots === false || input.botOwnerHideMyBots === 0),
+    isBot: isBotFlag, applyBotDefault: isBotFlag && !isHiddenBot, isHiddenBot,
     dmOtherUserId: input.dmOtherUserId ?? null, dmBlocked: Boolean(input.dmBlocked), dmAreFriends: input.dmAreFriends ?? false,
   }
 }
