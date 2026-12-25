@@ -17,9 +17,15 @@ import {
   getAccountAttentionProjection,
   MAX_ATTENTION_TODO_LIMIT,
 } from "../../src/db/queries/community/attention";
+import { appendMessage } from "../../src/community/kernel/append";
+import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
 
 const MIGRATION_0122 = readFileSync(
   new URL("../../../web/migrations/0122_community_question_todo.sql", import.meta.url),
+  "utf8",
+);
+const MIGRATION_0178 = readFileSync(
+  new URL("../../../web/migrations/0178_d1_audit_20261225_indexes_and_todo_backfill.sql", import.meta.url),
   "utf8",
 );
 
@@ -210,7 +216,7 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
       .prepare(`EXPLAIN QUERY PLAN ${prodQuery.sql}`)
       .all(...prodQuery.params) as Array<{ detail: string }>;
     const planText = plan.map((row) => row.detail).join("\n");
-    expect(planText).toContain("idx_community_question_todo_user_active");
+    expect(planText).toContain("idx_community_question_todo_user_pending");
     expect(planText).toContain("idx_community_message_channel_reply_author");
     expect(planText).not.toContain("TEMP B-TREE");
 
@@ -347,5 +353,116 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
         lastUnreadSeq: 0,
       }),
     ]);
+  });
+
+  it("0178 answered_at backfill (with MIN/MAX-trap EQP), appendMessage reply, channel scoping, and softDeleteMessage restore", async () => {
+    const { sqlite, db } = createSqliteAttentionDb(true);
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+          ('viewer', 'Gus', 'viewer@test.local', '1813', 0),
+          ('bot', 'Evan', 'bot@test.local', '6524', 1);
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+          VALUES ('s1', 'Alook', '5620', 'viewer', '2026-01-01T00:00:00.000Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+          VALUES ('m1', 's1', 'viewer', 'owner', '2026-01-01T00:00:00.000Z');
+        INSERT INTO community_channel (id, server_id, name, type, last_seq, last_visible_seq, created_at)
+          VALUES ('c1', 's1', 'general', 'text', 10, 10, '2026-01-01T00:00:00.000Z'),
+                 ('c2', 's1', 'other', 'text', 1, 1, '2026-01-01T00:00:00.000Z');
+      `);
+      const embeds = makeCardEmbeds([{ userId: "viewer", handle: "Gus#1813" }], "Pick one");
+      sqlite.prepare(`
+        INSERT INTO community_message (id, author_id, content, type, embeds, channel_id, seq, created_at)
+        VALUES ('q_hist', 'bot', 'Historical', 'question', ?, 'c1', 1, '2026-01-01T00:01:00.000Z'),
+               ('q_deleted_rep', 'bot', 'DeletedReply', 'question', ?, 'c1', 2, '2026-01-01T00:02:00.000Z'),
+               ('q_open', 'bot', 'Open', 'question', ?, 'c1', 3, '2026-01-01T00:03:00.000Z'),
+               ('q_live', 'bot', 'Live', 'question', ?, 'c1', 4, '2026-01-01T00:04:00.000Z')
+      `).run(embeds, embeds, embeds, embeds);
+      sqlite.prepare(`
+        INSERT INTO community_message (id, author_id, content, type, reply_to_id, channel_id, seq, created_at, deleted_at)
+        VALUES ('r_hist', 'viewer', 'Done', 'default', 'q_hist', 'c1', 5, '2026-01-01T00:05:00.000Z', NULL),
+               ('r_del', 'viewer', '', 'default', 'q_deleted_rep', 'c1', 6, '2026-01-01T00:06:00.000Z', '2026-01-01T00:07:00.000Z')
+      `).run();
+      sqlite.prepare(`
+        INSERT INTO community_question_todo (user_id, message_id, channel_id, created_at, dismissed_at, answered_at)
+        VALUES ('viewer', 'q_hist', 'c1', '2026-01-01T00:01:00.000Z', NULL, NULL),
+               ('viewer', 'q_deleted_rep', 'c1', '2026-01-01T00:02:00.000Z', NULL, NULL),
+               ('viewer', 'q_open', 'c1', '2026-01-01T00:03:00.000Z', NULL, NULL),
+               ('viewer', 'q_live', 'c1', '2026-01-01T00:04:00.000Z', NULL, NULL)
+      `).run();
+
+      // Verify 0178 backfill UPDATE defeats SQLite's MIN/MAX index-substitution trap (O(1) via reply_author index).
+      const backfillSql = MIGRATION_0178.match(/UPDATE community_question_todo[\s\S]*?;/)?.[0];
+      expect(backfillSql).toBeTruthy();
+      const backfillPlan = (sqlite.prepare(`EXPLAIN QUERY PLAN ${backfillSql!}`).all() as Array<{ detail: string }>)
+        .map((r) => r.detail)
+        .join("\n");
+      expect(backfillPlan).toContain("idx_community_message_channel_reply_author");
+      expect(backfillPlan).not.toContain("idx_message_channel_created");
+
+      // Backfill sets answered_at (never dismissed_at), skips soft-deleted replies, and is idempotent.
+      sqlite.exec(backfillSql!);
+      sqlite.exec(backfillSql!);
+      const afterBackfill = sqlite
+        .prepare("SELECT message_id, dismissed_at, answered_at FROM community_question_todo ORDER BY message_id")
+        .all() as Array<{ message_id: string; dismissed_at: string | null; answered_at: string | null }>;
+      expect(afterBackfill).toEqual([
+        { message_id: "q_deleted_rep", dismissed_at: null, answered_at: null },
+        { message_id: "q_hist", dismissed_at: null, answered_at: "2026-01-01T00:05:00.000Z" },
+        { message_id: "q_live", dismissed_at: null, answered_at: null },
+        { message_id: "q_open", dismissed_at: null, answered_at: null },
+      ]);
+
+      // System reply & cross-channel reply must NOT mark q_open as answered.
+      await appendMessage(db, {
+        channelId: "c1", authorId: "viewer", authorKind: "human",
+        content: "system event", type: "system", replyToId: "q_open",
+      });
+      await appendMessage(db, {
+        channelId: "c2", authorId: "viewer", authorKind: "human",
+        content: "wrong channel", replyToId: "q_open",
+      });
+      const openRow = sqlite
+        .prepare("SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_open'")
+        .get() as { dismissed_at: string | null; answered_at: string | null };
+      expect(openRow).toEqual({ dismissed_at: null, answered_at: null });
+
+      // Live human reply sets answered_at atomically (leaving dismissed_at NULL).
+      const liveReply1 = await appendMessage(db, {
+        channelId: "c1", authorId: "viewer", authorKind: "human",
+        content: "Yes, ship it", replyToId: "q_live",
+      });
+      const liveReply2 = await appendMessage(db, {
+        channelId: "c1", authorId: "viewer", authorKind: "human",
+        content: "Second confirmation", replyToId: "q_live",
+      });
+      const liveRow = sqlite
+        .prepare("SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_live'")
+        .get() as { dismissed_at: string | null; answered_at: string | null };
+      expect(liveRow.dismissed_at).toBeNull();
+      expect(liveRow.answered_at).not.toBeNull();
+
+      // Pending list shows q_open and q_deleted_rep (soft-deleted reply does not hide todo).
+      const pendingBeforeDel = await listPendingQuestionMessages(db, "viewer", [], [], { limit: 10, unscoped: true });
+      expect(pendingBeforeDel.map((row) => row.id).sort()).toEqual(["q_deleted_rep", "q_open"]);
+
+      // Soft-deleting 1 of 2 replies keeps answered_at set; soft-deleting the last reply restores answered_at = NULL.
+      await softDeleteMessage(db, { channelId: "c1", messageId: liveReply1.message.id });
+      const afterFirstDel = sqlite
+        .prepare("SELECT answered_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_live'")
+        .get() as { answered_at: string | null };
+      expect(afterFirstDel.answered_at).not.toBeNull();
+
+      await softDeleteMessage(db, { channelId: "c1", messageId: liveReply2.message.id });
+      const afterLastDel = sqlite
+        .prepare("SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_live'")
+        .get() as { dismissed_at: string | null; answered_at: string | null };
+      expect(afterLastDel).toEqual({ dismissed_at: null, answered_at: null });
+
+      const pendingAfterDel = await listPendingQuestionMessages(db, "viewer", [], [], { limit: 10, unscoped: true });
+      expect(pendingAfterDel.map((row) => row.id).sort()).toEqual(["q_deleted_rep", "q_live", "q_open"]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

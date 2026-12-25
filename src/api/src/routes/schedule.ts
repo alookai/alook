@@ -18,7 +18,18 @@ import {
   validateScheduleFields,
 } from "../services/schedule"
 import type { AppEnv } from "../types"
-import { parseJsonBody, parseValidatedJsonBody, requireBotActor } from "./route-helpers"
+import { parseJsonBody, parseValidatedJsonBody, requireBotActor, tryGetExecutionCtx } from "./route-helpers"
+
+async function deferOwnerScheduleAlarm(
+  c: Parameters<typeof tryGetExecutionCtx>[0] & { env: AppEnv["Bindings"] },
+  ownerUserId: string,
+  change: Parameters<typeof syncOwnerScheduleAlarm>[2],
+): Promise<void> {
+  const work = syncOwnerScheduleAlarm(c.env, ownerUserId, change)
+  const execCtx = tryGetExecutionCtx(c)
+  if (execCtx) execCtx.waitUntil(work)
+  else await work
+}
 
 async function requireScheduleEventCreator(
   db: ReturnType<typeof getPrimaryDb>,
@@ -208,7 +219,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
           )
         }
 
-        await syncOwnerScheduleAlarm(c.env, bot.ownerUserId, {
+        await deferOwnerScheduleAlarm(c, bot.ownerUserId, {
           eventId: created.event.id,
           reason: "created",
         })
@@ -222,14 +233,12 @@ export const scheduleRoutes = new Hono<AppEnv>()
           durationMs: Date.now() - startedAt,
         })
 
-        const creators = await listHouseholdCreators(db, bot.ownerUserId)
         const [event] = await hydrateScheduleEvents(
           db,
           bot.ownerUserId,
           bot.userId,
           [created.event],
           { [created.event.id]: created.latestRun },
-          creators,
         )
 
         return Response.json({ event }, { status: 201 })
@@ -249,14 +258,13 @@ export const scheduleRoutes = new Hono<AppEnv>()
     )
     if (!payload) return c.json({ error: "schedule event not found" }, 404)
 
-    const creators = await listHouseholdCreators(db, ownerUserId)
     const [event] = await hydrateScheduleEvents(
       db,
       ownerUserId,
       actor.userId,
       [payload.event],
       { [payload.event.id]: payload.latestRun },
-      creators,
+      undefined,
       { callerIsBot: actor.kind === "bot" },
     )
     return c.json({ event }, 200)
@@ -290,12 +298,12 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const ownerUserId = bot.ownerUserId
-    const ownershipErr = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "modify")
-    if (ownershipErr) return ownershipErr
 
     let sourceMessageId: string | undefined
     let sourceChannelId: string | undefined
     if (parsed.data.sourceMessageRef !== undefined) {
+      const ownershipErr = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "modify")
+      if (ownershipErr) return ownershipErr
       const refParts = parseFullMessageRef(parsed.data.sourceMessageRef)
       if (!refParts) {
         return c.json(
@@ -354,19 +362,17 @@ export const scheduleRoutes = new Hono<AppEnv>()
       return c.json({ error: updated.error }, status)
     }
 
-    await syncOwnerScheduleAlarm(c.env, ownerUserId, {
+    await deferOwnerScheduleAlarm(c, ownerUserId, {
       eventId,
       reason: parsed.data.ack === true ? "run_updated" : "updated",
     })
 
-    const creators = await listHouseholdCreators(db, ownerUserId)
     const [event] = await hydrateScheduleEvents(
       db,
       ownerUserId,
       bot.userId,
       [updated.event],
       { [updated.event.id]: updated.latestRun },
-      creators,
     )
     return c.json({ event }, 200)
   })
@@ -388,7 +394,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
     )
     if (!deleted) return c.json({ error: "schedule event not found" }, 404)
 
-    await syncOwnerScheduleAlarm(c.env, ownerUserId, {
+    await deferOwnerScheduleAlarm(c, ownerUserId, {
       eventId,
       reason: "deleted",
     })

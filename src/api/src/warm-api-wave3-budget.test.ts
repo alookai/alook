@@ -1,6 +1,6 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
+import { buildDecisionCardEmbed, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DECISION_CARD_MESSAGE_TYPE, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { app } from "./app"
 import { hashBotWebhookToken } from "./services/bot-webhook-crypto"
@@ -2034,5 +2034,158 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     } finally {
       env.COMMUNITY_MEDIA = prevBucket
     }
+  })
+
+  it("2026-12-25 audit: schedule POST/PATCH defer alarm sync, entry=1 prefetches anchors & null read_pointer (0-scan valid rp), and replied Decision Card tracks answered_at", async () => {
+    // 1) Schedule POST & PATCH defer syncOwnerScheduleAlarm via waitUntil (non-blocking even if DO stalls!)
+    slowDoGate = createDeferred()
+    try {
+      budgeted.reset()
+      const createRes = await botJson("/api/community/schedule/events", {
+        title: "Daily Audit Check",
+        startAt: new Date(nowMs + 3_600_000).toISOString(),
+        timeZone: "UTC",
+        sourceMessageRef: "/studio#0042/general#1",
+      })
+      const createWaves = budgeted.counters.d1Waves
+      expect(createRes.status).toBe(201)
+      const created = (await createRes.json()) as { event: { id: string; title: string } }
+      expect(created.event.title).toBe("Daily Audit Check")
+      expect(createWaves).toBeLessThanOrEqual(7)
+      expect(wsDoCalls.some((u) => u.includes("/owner-schedule/") && u.includes("/sync-alarm"))).toBe(true)
+
+      budgeted.reset()
+      const patchRes = await botJson(
+        `/api/community/schedule/events/${created.event.id}`,
+        { title: "Daily Audit Updated" },
+        undefined,
+        "PATCH",
+      )
+      const patchWaves = budgeted.counters.d1Waves
+      expect(patchRes.status).toBe(200)
+      expect(patchWaves).toBeLessThanOrEqual(5)
+
+      const delRes = await callApi(`/api/community/schedule/events/${created.event.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${botBearer}` },
+      })
+      expect(delRes.status).toBe(204)
+    } finally {
+      slowDoGate.resolve()
+      slowDoGate = null
+      await Promise.allSettled(waitUntilPromises.splice(0))
+    }
+
+    // 2) GET /channels/:id/messages?entry=1 prefetches anchorSeq AND null read_pointer in Wave 3 (4 waves total)
+    //    AND P0-1: valid read_pointer short-circuits tail-fallback BEFORE SeekLE (IsNull guard -> 0 rows read)
+    sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'u-alice' AND channel_id = 'ch-gen'`).run()
+    budgeted.reset()
+    const nullRpEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1", {
+      headers: humanHeaders(),
+    })
+    const nullRpWaves = budgeted.counters.d1Waves
+    expect(nullRpEntry.status).toBe(200)
+    expect(nullRpWaves).toBeLessThanOrEqual(4)
+
+    upsertCursor("u-alice", "ch-gen", 1, { readMessageId: "msg-1", hasUnread: 0 })
+    const capturedTailSql: Array<{ sql: string; params: SQLInputValue[] }> = []
+    const origPrepare = sqlite.prepare.bind(sqlite)
+    sqlite.prepare = ((sqlText: string) => {
+      const stmt = origPrepare(sqlText)
+      const origAll = stmt.all.bind(stmt)
+      stmt.all = ((...params: SQLInputValue[]) => {
+        if (sqlText.includes("CASE WHEN NOT EXISTS (SELECT 1 FROM entry_rp_anchor)")) {
+          capturedTailSql.push({ sql: sqlText, params })
+        }
+        return origAll(...params)
+      }) as typeof stmt.all
+      return stmt
+    }) as typeof sqlite.prepare
+    try {
+      budgeted.reset()
+      const validRpEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1", {
+        headers: humanHeaders(),
+      })
+      expect(validRpEntry.status).toBe(200)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    } finally {
+      sqlite.prepare = origPrepare
+    }
+    expect(capturedTailSql.length).toBeGreaterThanOrEqual(1)
+    const tailBytecode = sqlite
+      .prepare(`EXPLAIN ${capturedTailSql[0]!.sql}`)
+      .all(...capturedTailSql[0]!.params) as Array<{ opcode: string }>
+    const isNullIdx = tailBytecode.findIndex((op) => op.opcode === "IsNull")
+    const seekLeIdx = tailBytecode.findIndex((op) => op.opcode === "SeekLE")
+    expect(isNullIdx).toBeGreaterThanOrEqual(0)
+    expect(seekLeIdx).toBeGreaterThan(isNullIdx)
+
+    budgeted.reset()
+    const anchorSeqEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1&anchorSeq=1", {
+      headers: humanHeaders(),
+    })
+    const anchorSeqWaves = budgeted.counters.d1Waves
+    expect(anchorSeqEntry.status).toBe(200)
+    expect(anchorSeqWaves).toBeLessThanOrEqual(4)
+
+    // 4) Replied Decision Card sets answered_at (leaving dismissed_at NULL) and soft-deleting the reply restores answered_at=NULL
+    const qEmbed = JSON.stringify([buildDecisionCardEmbed(
+      {
+        summary: "Ship PR?",
+        questions: [{
+          id: "q1",
+          question: "Approve?",
+          multiSelect: false,
+          allowOther: false,
+          options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+        }],
+      },
+      [{ userId: "u-alice", handle: "Alice#1001" }],
+    )])
+    const qCreated = await queries.communityMessage.createMessage(createDb(budgeted.d1), {
+      authorId: "u-bob",
+      authorKind: "human",
+      channelId: "ch-gen",
+      content: "Ship PR? @Alice#1001",
+      type: DECISION_CARD_MESSAGE_TYPE,
+      embeds: qEmbed,
+      questionAssigneeUserIds: ["u-alice"],
+    })
+    const replyRes = await humanJson("/api/community/channels/ch-gen/messages", {
+      content: "Approved!",
+      replyToId: qCreated.id,
+      nonce: "nonce-audit-20261225-q-reply",
+    })
+    expect(replyRes.status).toBe(201)
+    const replyBody = (await replyRes.json()) as { message: { id: string } }
+    const todoAfter = sqlite
+      .prepare(`SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'u-alice' AND message_id = ?`)
+      .get(qCreated.id) as { dismissed_at: string | null; answered_at: string | null }
+    expect(todoAfter.dismissed_at).toBeNull()
+    expect(todoAfter.answered_at).not.toBeNull()
+
+    const msgListRes = await callApi(`/api/community/channels/ch-gen/messages?anchor=${encodeURIComponent(qCreated.id)}`, {
+      headers: humanHeaders(),
+    })
+    expect(msgListRes.status).toBe(200)
+    const msgListBody = (await msgListRes.json()) as {
+      messages: Array<{ id: string; embeds?: Array<{ kind?: string; viewerDismissed?: boolean; respondedUserIds?: string[] }> }>
+    }
+    const cardMsg = msgListBody.messages.find((m) => m.id === qCreated.id)
+    const card = cardMsg?.embeds?.find((e) => e.kind === "decision_card")
+    expect(card?.respondedUserIds).toContain("u-alice")
+    expect(card?.viewerDismissed).toBe(false)
+
+    // Soft-deleting the reply restores answered_at = NULL and keeps viewerDismissed = false
+    const delReplyRes = await callApi(`/api/community/messages/${replyBody.message.id}`, {
+      method: "DELETE",
+      headers: humanHeaders(),
+    })
+    expect(delReplyRes.status).toBe(204)
+    const todoAfterDel = sqlite
+      .prepare(`SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'u-alice' AND message_id = ?`)
+      .get(qCreated.id) as { dismissed_at: string | null; answered_at: string | null }
+    expect(todoAfterDel).toEqual({ dismissed_at: null, answered_at: null })
+    await flushWaitUntil()
   })
 })
