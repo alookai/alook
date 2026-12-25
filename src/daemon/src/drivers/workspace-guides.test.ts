@@ -82,8 +82,8 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("before ending the turn or clearing a mark");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toMatch(/update or replace obsolete or duplicate entries instead of appending/i);
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("one-off task status");
-    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("exceeds ~32 KiB");
-    expect(ALOOK_MEMORY_GUIDE_CONTENT).not.toContain("6 KiB");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("exceeds ~16 KiB");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).not.toMatch(/\b(?:6|32) KiB/);
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("four sections (in order)");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).not.toContain("three sections");
     const redLinesIdx = ALOOK_MEMORY_GUIDE_CONTENT.indexOf("- `## Red Lines`");

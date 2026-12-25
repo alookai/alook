@@ -400,8 +400,8 @@ describe("AgentRouter — agent:reset", () => {
     expect(resets[0].rewakePrompt).toContain("Communicate task-relevant results, questions, and blockers normally");
     expect(resets[0].rewakePrompt).toContain("If nothing needs a user-facing response, send no message");
     expect(resets[0].rewakePrompt).toContain("resume outstanding work and handle your inbox messages");
-    expect(resets[0].rewakePrompt).toContain("target <= 32 KiB");
-    expect(resets[0].rewakePrompt).not.toContain("6 KiB");
+    expect(resets[0].rewakePrompt).toContain("target <= 16 KiB");
+    expect(resets[0].rewakePrompt).not.toMatch(/\b(?:6|32) KiB/);
     expect(resets[0].rewakePrompt).toContain("four sections (in order)");
     expect(resets[0].rewakePrompt).not.toContain("three sections");
     const rewakeStep1RedLines = resets[0].rewakePrompt.indexOf("`## Red Lines`");

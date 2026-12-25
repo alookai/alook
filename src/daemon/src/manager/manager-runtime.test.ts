@@ -6096,8 +6096,8 @@ describe("JIT pre-delivery unread preparation", () => {
     await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
     expect(sentTexts[1]).toContain("First, read `@alook-memory.md`");
     expect(sentTexts[1]).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
-    expect(sentTexts[1]).toContain("target <= 32 KiB");
-    expect(sentTexts[1]).not.toContain("6 KiB");
+    expect(sentTexts[1]).toContain("target <= 16 KiB");
+    expect(sentTexts[1]).not.toMatch(/\b(?:6|32) KiB/);
     expect(sentTexts[1]).toContain("four sections (in order)");
     expect(sentTexts[1]).not.toContain("three sections");
     const maintStep1RedLines = sentTexts[1].indexOf("`## Red Lines`");
