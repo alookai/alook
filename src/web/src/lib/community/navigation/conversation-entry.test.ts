@@ -1004,4 +1004,28 @@ describe("local New boundary derivation and cross-window lookup", () => {
     expect(client.getQueryData(communityKeys.pinnedIdsSeed("c1"))).toBeUndefined()
     expect(client.getQueryData(communityKeys.pins("c1"))).toEqual({ pins: [], observed: true })
   })
+
+  it("qualifies a DM sidechat without parentMessageId and rejects archived DM parents in assessConversationScope", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const at = "2026-10-01T00:00:00.000Z"
+    const base = {
+      serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+      creatorId: "viewer", messageCount: 1, archived: false, muted: false, lastMessageAt: at, createdAt: at, tags: [], pending: false,
+    }
+    await writeCommunityCollectionRows(registry, "channels", [
+      { ...base, id: "dm_p", name: null, type: "dm", parentChannelId: null },
+      { ...base, id: "th_dm", name: "Sidechat", type: "thread", parentChannelId: "dm_p" },
+    ], row => row.id)
+    await writeCommunityCollectionRows(registry, "channelMemberships", [
+      { id: "dm_p:viewer:access", channelId: "dm_p", userId: "viewer", relation: "access", source: "explicit" },
+      { id: "th_dm:viewer:access", channelId: "th_dm", userId: "viewer", relation: "access", source: "explicit" },
+    ], row => row.id)
+    expect(assessConversationScope(client, { serverId: null, channelId: "th_dm" }).reason).toBe("qualified")
+
+    await writeCommunityCollectionRows(registry, "channels", [
+      { ...base, id: "dm_p", name: null, type: "dm", parentChannelId: null, archived: true },
+      { ...base, id: "th_dm", name: "Sidechat", type: "thread", parentChannelId: "dm_p" },
+    ], row => row.id)
+    expect(assessConversationScope(client, { serverId: null, channelId: "th_dm" }).reason).toBe("parent_mismatch")
+  })
 })

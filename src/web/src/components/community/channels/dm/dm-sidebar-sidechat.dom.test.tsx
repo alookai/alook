@@ -83,13 +83,17 @@ describe("DM sidebar pure-reuse sidechats", () => {
     const onPickDm = vi.fn()
     const dm = makeBotDm({ hasSidechats: true })
     apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", [
-      { id: "ch-live-1", name: "Renamed live topic" },
+      { id: "ch-live-1", name: "Sidechat" },
       { id: "ch-hist-1", name: "Older sidechat" },
     ]))
+    const groupDm: DM = {
+      id: "gdm-1", userId: "gdm-1", kind: "group_dm", name: "Crew",
+      discriminator: "0000", avatar: "C", avatarVersion: 1, status: "online", preview: "Hi",
+    }
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const client = registry.queryClient
     const view = renderCommunity(
-      <DmSidebar dms={[dm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />,
+      <DmSidebar dms={[dm, groupDm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />,
     )
     await act(async () => {
       await registry.collections.profiles.utils.writeInsert({
@@ -103,37 +107,53 @@ describe("DM sidebar pure-reuse sidechats", () => {
         makeChannelRow("ch-ghost-1", "Deleted ghost"),
         makeChannelRow("ch-hist-1", "Older sidechat"),
       ])
-      await registry.collections.attentionScopes.utils.writeInsert({
-        scopeId: "ch-hist-1", serverId: null, channelId: "ch-hist-1",
-        parentChannelId: "dm-alli", ordinaryUnread: true, passiveUnread: false,
-        attentionCount: 0, unreadCount: 1, lastUnreadSeq: 3, lastAttentionSeq: 0,
-      })
+      await registry.collections.attentionScopes.utils.writeInsert([
+        {
+          scopeId: "ch-hist-1", serverId: null, channelId: "ch-hist-1",
+          parentChannelId: "dm-alli", ordinaryUnread: true, passiveUnread: false,
+          attentionCount: 0, unreadCount: 1, lastUnreadSeq: 3, lastAttentionSeq: 0,
+        },
+        {
+          scopeId: "th-gdm-1", serverId: null, channelId: "th-gdm-1",
+          parentChannelId: "gdm-1", ordinaryUnread: true, passiveUnread: false,
+          attentionCount: 0, unreadCount: 1, lastUnreadSeq: 2, lastAttentionSeq: 0,
+        },
+      ])
       registry.runtime.ws.actions.applyBotRuntimeSnapshot([{
         botId: "bot-alli", machineId: "m1", online: true, state: "working",
         clones: [
-          makeTask({ id: "ch-live-1", purpose: "Fallback live" }),
+          makeTask({ id: "ch-live-1", purpose: "Fix OAuth callback" }),
           makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle", model: null }),
         ],
       }], [])
     })
 
-    // Collapsed while viewing parent DM still shows aggregated child unread dot
-    expect(view.container.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+    // Collapsed owned bot shows aggregated child unread dot even while parent DM is active
+    expect(screen.getByTestId(tid.dmRow("dm-alli")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+    // Active Group DM row with unread child thread must NOT suppress active or show unread dot (P1 #9)
+    view.rerender(<DmSidebar dms={[dm, groupDm]} activeDm="gdm-1" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    expect(screen.getByTestId(tid.dmRow("gdm-1")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()
+    view.rerender(<DmSidebar dms={[dm, groupDm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
 
     // Expand chevron -> fetches GET /threads, merges live + historical, prunes ghost row!
+    // Default persisted "Sidechat" placeholder does NOT clobber live task.purpose (P1 #10)!
     fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
     await waitFor(() => expect(screen.queryByTestId(tid.dmBotTasksRow("ch-ghost-1"))).toBeNull())
     expect(screen.getByTestId(tid.dmBotTasksRow("ch-live-1")).tagName).toBe("BUTTON")
-    expect(screen.getByTestId(tid.dmBotTasksRow("ch-live-1"))).toHaveTextContent("Renamed live topic")
+    expect(screen.getByTestId(tid.dmBotTasksRow("ch-live-1"))).toHaveTextContent("Fix OAuth callback")
     expect(screen.getByTestId(tid.dmBotTasksRow("c_0123456789abcdef")).tagName).toBe("DIV")
     expect(isNavigableSidechatId("ch-live-1")).toBe(true)
     expect(isNavigableSidechatId("c_0123456789abcdef")).toBe(false)
+    expect(isNavigableSidechatId("")).toBe(false)
+    expect(isNavigableSidechatId("   ")).toBe(false)
 
-    // Historical row shows unread dot, hides model meta, navigates on click; parent row drops collapsed child unread
+    // Historical row shows unread dot + font-medium, idle offline row uses font-normal (P1 #8)
     const histRow = screen.getByTestId(tid.dmBotTasksRow("ch-hist-1"))
+    expect(histRow.querySelector('[data-slot="dm-bot-tasks-purpose"]')?.className).toContain("font-medium")
+    expect(screen.getByTestId(tid.dmBotTasksRow("c_0123456789abcdef")).querySelector('[data-slot="dm-bot-tasks-purpose"]')?.className).toContain("font-normal")
     expect(histRow.querySelector('[data-slot="dm-bot-sidechat-unread"]')).not.toBeNull()
     expect(histRow.querySelector('[data-slot="dm-bot-task-meta"]')).toBeNull()
-    expect(view.container.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()
+    expect(screen.getByTestId(tid.dmRow("dm-alli")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()
     fireEvent.click(histRow)
     expect(onPickDm).toHaveBeenCalledWith("ch-hist-1")
 
@@ -167,6 +187,7 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(view.container.querySelector('[data-slot="channel-header-title"]')?.textContent).toBe("Alli")
     const topicBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="channel-header-topic"]')!
     expect(topicBtn.textContent).toBe("Untitled")
+    expect(topicBtn).toHaveAttribute("aria-label", "Edit topic: Untitled")
     fireEvent.click(topicBtn)
     const input = await screen.findByLabelText("Sidechat topic")
     fireEvent.change(input, { target: { value: "Fix OAuth" } })

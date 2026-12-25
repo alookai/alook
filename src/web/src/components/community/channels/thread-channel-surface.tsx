@@ -18,6 +18,7 @@ import { ThreadOpener } from "@/components/community/messages/thread-opener"
 import type { Presence } from "@/lib/community/models/people"
 import { formatQuoteSourceRef, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
   useClaimThreadOpenerReadHandoff,
   type ThreadOpenerReadHandoff,
@@ -187,8 +188,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
   ) : undefined
 
   const sidechatBotName = sidechatPeer?.name?.trim() || "Bot"
-  const trimmedName = channelName.trim()
-  const sidechatTopic = trimmedName && trimmedName.toLowerCase() !== "sidechat" ? trimmedName : ""
+  const sidechatTopic = normalizeSidechatTopic(channelName)
   const sidechatAvatar = (size: number) => sidechatPeer
     && <Avatar label={sidechatPeer.avatar} seed={sidechatPeer.userId} size={size} presence={sidechatPeer.presence} />
   const hero = isDmSidechat ? (

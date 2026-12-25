@@ -29,14 +29,11 @@ const loadDms = (context: QueryFunctionContext, token: ReturnType<typeof capture
   const registry = getCommunityDbRegistry(context.client)
   return loadAndSeedProfiles(
     async origin => {
-      const raw = await apiFetch<unknown>("/api/community/users/me/dms", { ...origin, signal: context.signal })
+      const data = await apiFetch<unknown>("/api/community/users/me/dms", { ...origin, signal: context.signal })
       if (!registry?.accountId) throw new DOMException("Missing DM viewer", "AbortError")
-      const convs = (raw as { conversations?: Array<{ id?: unknown; hasSidechats?: unknown }> })?.conversations
-      const hasSidechatsIds = Array.isArray(convs)
-        ? convs.flatMap((c) => (c?.hasSidechats === true && typeof c.id === "string" ? [c.id] : [])) : []
-      return { data: parseCommunityDmsRead(raw, registry.accountId), hasSidechatsIds }
+      return parseCommunityDmsRead(data, registry.accountId)
     },
-    ({ data }) => data.conversations.flatMap(item =>
+    data => data.conversations.flatMap(item =>
       isGroupDmConversationItem(item)
         ? item.memberPreviews.map(profile => communityUserProfilePatch(profile.id, profile))
         : [communityUserProfilePatch(item.profile.id, item.profile)],
@@ -51,12 +48,15 @@ export const dmsProjectedQueryFn = (
   queryClient: QueryClient,
 ) => async (context: QueryFunctionContext) => {
   const publicationToken = captureCommunityLiveSnapshotToken(queryClient)
-  const { data, hasSidechatsIds } = await loadDms(context, publicationToken)
+  const data = await loadDms(context, publicationToken)
   assertCommunityLiveSnapshotTokenCurrent(queryClient, publicationToken, context.signal)
   await publishCommunityLiveSnapshot(queryClient, {
     snapshot: { kind: "dms", data },
     proof: { kind: "structural", token: publicationToken, signal: context.signal },
   })
+  const hasSidechatsIds = data.conversations.flatMap((dm) => (
+    !isGroupDmConversationItem(dm) && dm.hasSidechats ? [dm.id] : []
+  ))
   return { ids: data.conversations.map((dm) => dm.id), ...(hasSidechatsIds.length > 0 ? { hasSidechatsIds } : {}) }
 }
 

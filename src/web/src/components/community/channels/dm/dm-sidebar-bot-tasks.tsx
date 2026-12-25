@@ -15,7 +15,7 @@ import styles from "./dm-sidebar-bot-tasks.module.css"
 
 const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
-export const isNavigableSidechatId = (id: string) => !/^c_[0-9a-f]{16}$/.test(id)
+export const isNavigableSidechatId = (id: string) => id.trim().length > 0 && !/^c_[0-9a-f]{16}$/.test(id)
 
 export type BotSidechatRowItem = BotCloneSummary & { unread?: boolean; historical?: boolean }
 
@@ -112,7 +112,9 @@ export function DmSidebarBotTasksFolder({
                       data-slot="dm-bot-tasks-purpose"
                       className={cn(
                         styles.purpose, "flex-1",
-                        isActive || showUnread ? "font-medium text-foreground" : working ? styles.purposeWorking : styles.purposeIdle,
+                        isActive || showUnread
+                          ? "font-medium text-foreground"
+                          : cn("font-normal", working ? styles.purposeWorking : styles.purposeIdle),
                       )}
                     >{task.purpose}</span>
                     {showUnread && (
@@ -147,7 +149,10 @@ export function DmSidebarBotTasksFolder({
           data-slot="dm-bot-tasks-show-more"
           data-testid={testIds?.showMore ?? tid.dmBotTasksShowMore(botId)}
           onClick={() => setShowAll((prev) => !prev)}
-          className={cn(styles.showMore, "max-sm:inline-flex max-sm:min-h-11 max-sm:items-center motion-reduce:transition-none")}
+          className={cn(
+            styles.showMore,
+            "transition-colors duration-150 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center motion-reduce:transition-none",
+          )}
         >
           {showAll ? "Show fewer" : "Show more"}
         </button>

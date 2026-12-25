@@ -14,6 +14,7 @@ import {
   useDmProjection,
 } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import type { UnreadServer } from "@/lib/community/models/inbox"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
@@ -148,12 +149,6 @@ export function InboxServerCardIdentity({ server, name, kind, location, showJump
   )
 }
 
-export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean) {
-  const clean = topic?.trim() || ""
-  if (!isDmThread) return `${parentName} · ${clean || "Thread"}`
-  return clean && clean.toLowerCase() !== "sidechat" ? `${parentName} · ${clean}` : parentName
-}
-
 export function resolveInboxDirectCardMeta({ channel, parentChannel, peer, parentChannelId, fallbackChannel, fallbackServer }: {
   channel?: { type?: string; name?: string | null; parentChannelId?: string | null }
   parentChannel?: { type?: string; name?: string | null }
@@ -166,9 +161,11 @@ export function resolveInboxDirectCardMeta({ channel, parentChannel, peer, paren
   const isGroupDm = isGroupThread || (!isDmThread && (peer?.kind === "group_dm" || channel?.type === "group_dm"))
   const parentName = peer?.name ?? (isGroupThread ? (parentChannel?.name ?? (fallbackServer || "Group chat"))
     : isDmThread ? (fallbackServer || "Direct Messages") : (channel?.name ?? fallbackChannel ?? ""))
+  const rawTopic = channel?.name ?? fallbackChannel
   return {
     isGroupDm,
-    name: isThread ? formatDirectThreadTitle(parentName, channel?.name ?? fallbackChannel, isDmThread) : parentName,
+    hasTopic: isDmThread && Boolean(normalizeSidechatTopic(rawTopic)),
+    name: isThread ? formatDirectThreadTitle(parentName, rawTopic, isDmThread) : parentName,
     context: isGroupThread ? (peer?.name ?? parentChannel?.name ?? (fallbackServer || "Group chat"))
       : isGroupDm ? "Group chat" : "Direct Messages",
   }

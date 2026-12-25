@@ -17,6 +17,7 @@ import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/commu
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
+import { useDms } from "@/hooks/community/use-dms"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
@@ -73,20 +74,24 @@ function GroupDmThreadPane({
   const notifications = useNotificationSettings(false)
   const setNotification = useSetChannelNotif()
   const routeChannel = useRouteChannelProjection(threadId)
-  const parentAccess = useChannelRosterRows(isDmSidechat && !sidechatParentDm ? parentGroupDmId : "", "access")
-  const rosterPeerId = isDmSidechat
-    ? (sidechatParentDm?.userId || parentAccess.find((row) => row.userId !== currentUser.id)?.userId || null) : null
+  const needsColdPeer = isDmSidechat && !sidechatParentDm
+  const { dms: coldDms } = useDms(needsColdPeer, needsColdPeer)
+  const resolvedParentDm = sidechatParentDm ?? (needsColdPeer ? coldDms.find((dm) => dm.id === parentGroupDmId) : undefined)
+  const parentAccess = useChannelRosterRows(needsColdPeer && !resolvedParentDm ? parentGroupDmId : "", "access")
+  const threadAccess = useChannelRosterRows(needsColdPeer && !resolvedParentDm ? threadId : "", "access")
+  const rosterPeerId = !isDmSidechat ? null
+    : (resolvedParentDm?.userId ?? [...parentAccess, ...threadAccess].find((r) => r.userId !== currentUser.id)?.userId ?? null)
   const peerProfile = useCanonicalCommunityProfile(rosterPeerId)
   const sidechatPeer = useMemo(() => {
     if (!isDmSidechat || !rosterPeerId) return null
     const p = readCommunityProfile(peerProfile, rosterPeerId)
     return {
       userId: rosterPeerId,
-      name: peerProfile?.name ?? sidechatParentDm?.name ?? p.name,
-      avatar: peerProfile?.avatar ?? sidechatParentDm?.avatar ?? p.avatar,
-      presence: peerProfile?.presence ?? sidechatParentDm?.status ?? p.presence,
+      name: peerProfile?.name ?? resolvedParentDm?.name ?? p.name,
+      avatar: peerProfile?.avatar ?? resolvedParentDm?.avatar ?? p.avatar,
+      presence: peerProfile?.presence ?? resolvedParentDm?.status ?? p.presence,
     }
-  }, [isDmSidechat, peerProfile, rosterPeerId, sidechatParentDm])
+  }, [isDmSidechat, peerProfile, resolvedParentDm, rosterPeerId])
   const { anchorSeq } = useGroupDmThreadRouteLifecycle({
     threadId,
     viewerId: currentUser.id,

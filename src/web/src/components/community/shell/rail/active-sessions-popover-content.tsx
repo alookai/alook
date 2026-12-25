@@ -167,7 +167,7 @@ function ActiveSessionsLiveList({
                           defaultShowAll
                           fallbackModelProvider={group.modelProvider}
                           fallbackModelLabel={group.modelLabel}
-                          onOpenSidechat={onOpenSidechat}
+                          onOpenSidechat={onOpenSidechat ? (id) => { onOpenSidechat(id); onClose?.() } : undefined}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
                         />
                       )}
@@ -250,7 +250,6 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
   const openSidechat = (channelId: string) => {
     if (props.onOpenSidechat) props.onOpenSidechat(channelId)
     else registry?.runtime.ui.get().uiHandlers.navigatePath?.(dmHref(channelId))
-    props.onClose?.()
   }
   return <ActiveSessionsPopoverBodyView {...props} onOpenBot={openBot} onOpenSidechat={openSidechat} />
 }

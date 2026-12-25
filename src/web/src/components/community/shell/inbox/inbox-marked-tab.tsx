@@ -121,7 +121,8 @@ function MarkedDeckCard({
                   server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
                   showJumpCue={Boolean(open)} />
               : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
-                  userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
+                  userId={peer?.userId ?? mk.channelId}
+                  discriminator={directMeta?.hasTopic ? undefined : peer?.discriminator}
                   groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
                   showJumpCue={Boolean(open)} />}
           </InboxIdentityBadge>

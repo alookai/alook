@@ -13,7 +13,7 @@ import {
   useDmProjection,
 } from "@/lib/community-db/projections"
 import { normalizeTabRouteKey, type TabKind } from "@/lib/community/navigation/tab-route-key"
-import { formatDirectThreadTitle } from "../inbox/inbox-unread-indicator"
+import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { DesktopTabBar } from "./desktop-tab-bar"
 import type { DesktopTabViewItem } from "./desktop-tab-item"
 
@@ -141,8 +141,12 @@ export function DesktopTabsHost({
         } else {
           const meta = isDmSidechat ? parentMeta : dmMeta
           kind = "dm"
-          const baseName = meta?.name || channel?.name || title
-          title = isDmSidechat ? formatDirectThreadTitle(baseName, channel?.name, true) : baseName
+          const baseName = meta?.name || (!isDmSidechat ? channel?.name : undefined) || title
+          title = isDmSidechat
+            ? (meta?.name
+              ? formatDirectThreadTitle(meta.name, channel?.name, true)
+              : (normalizeSidechatTopic(channel?.name) || "Direct Message"))
+            : baseName
           dmKind = isDmSidechat ? "dm" : (meta?.dmKind ?? (channel?.type === "group_dm" ? "group_dm" : "dm"))
           if (dmKind === "dm") {
             avatarUrl = meta?.avatarUrl ?? null

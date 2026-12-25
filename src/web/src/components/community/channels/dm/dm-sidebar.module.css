@@ -39,13 +39,11 @@
 .slot { width: 22px; }
 .unreadSlot { width: 14px; }
 .workingSlot { width: 18px; }
-.actionsSpacerSingle { width: 32px; }
-.actionsSpacerDual { width: 62px; }
-.chevronButton { position: relative; width: 28px; height: 36px; }
-.actionButton { position: relative; width: 32px; height: 36px; }
-.chevronButton::before,
-.actionButton::before { content: ""; position: absolute; inset: -4px -2px; }
-.actionsOverlay { gap: 2px; }
+.actionsSpacerSingle { width: 44px; }
+.actionsSpacerDual { width: 88px; }
+.chevronButton,
+.actionButton { width: 44px; height: 44px; }
+.actionsOverlay { gap: 0; }
 
 @media (min-width: 640px) {
   .slot { width: 18px; }
@@ -53,8 +51,7 @@
   .actionsSpacerDual { width: 42px; }
   .chevronButton { width: 18px; height: 24px; }
   .actionButton { width: 22px; height: 24px; }
-  .chevronButton::before,
-  .actionButton::before { content: none; }
+  .actionsOverlay { gap: 2px; }
 }
 
 /* Progressive narrow-sidebar hiding: working count + Pin (+ group avatars) hide first,
@@ -78,18 +75,14 @@
 
 @container (max-width: 184px) {
   .row [data-slot="channel-row-following-bots"],
-  .row [data-slot="dm-bot-sidechat-new"] {
-    display: none;
-  }
-
+  .row [data-slot="dm-bot-sidechat-new"] { display: none; }
   .actionsSpacerSingle { display: none; width: 0; }
-  .actionsSpacerDual { width: 16px; }
-
-  .trailing:not(:has(
-    [data-slot="dm-sidebar-blocked-indicator"],
-    [data-slot="dm-sidebar-unread-indicator"],
-    .actionsSpacerDual
-  )) {
+  .actionsSpacerDual { width: 44px; }
+  .trailing:not(:has([data-slot="dm-sidebar-blocked-indicator"], [data-slot="dm-sidebar-unread-indicator"], .actionsSpacerDual)) {
     display: none;
   }
+}
+
+@media (min-width: 640px) {
+  @container (max-width: 184px) { .actionsSpacerDual { width: 18px; } }
 }

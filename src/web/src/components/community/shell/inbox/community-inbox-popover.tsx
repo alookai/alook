@@ -20,6 +20,7 @@ import { ComposerStaticShell } from "../../messages/composer/composer-static-she
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
 import { InboxMarkedTab } from "./inbox-marked-tab"
+import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
   entityIconClassName,
   InboxDeckCardScrollPreview,
@@ -27,7 +28,6 @@ import {
   InboxDmCardIdentity,
   InboxIdentityBadge,
   InboxServerCardIdentity,
-  formatDirectThreadTitle,
   resolveInboxChannelLocation,
   resolveInboxDirectCardMeta,
   useInboxCardDirectory,
@@ -673,7 +673,8 @@ function UnreadsTab({
         replyPlaceholder: isGroupDm ? `Reply in ${name}…` : `Reply to ${parentName}…`, canReply: true,
         identity: (
           <InboxDmCardIdentity name={name} avatar={profile?.avatar ?? dm.otherUserAvatar} userId={dm.otherUserId}
-            discriminator={profile?.discriminator} groupMembers={isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined} showJumpCue />
+            discriminator={isDmThread && normalizeSidechatTopic(dm.threadName) ? undefined : profile?.discriminator}
+            groupMembers={isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined} showJumpCue />
         ),
       }
     })() : entry.kind === "channel" ? (() => {

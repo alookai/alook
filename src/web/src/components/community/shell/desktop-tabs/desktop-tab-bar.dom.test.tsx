@@ -134,13 +134,16 @@ describe("DesktopTabBar", () => {
     host.chrome.mockReturnValue({ chrome: adapter.getSnapshot(), adapter })
     host.channels = new Map([
       ["dm-bot", { id: "dm-bot", type: "dm", serverId: null, name: null }],
+      ["dm-cold", { id: "dm-cold", type: "dm", serverId: null, name: null }],
       ["th-dm", { id: "th-dm", type: "thread", serverId: null, parentChannelId: "dm-bot", name: "OAuth fix" }],
+      ["th-cold", { id: "th-cold", type: "thread", serverId: null, parentChannelId: "dm-cold", name: "Cold topic" }],
       ["th-gdm", { id: "th-gdm", type: "thread", serverId: null, parentChannelId: "gdm-1", name: "Group topic" }],
     ])
     host.dms = [{ id: "dm-bot", userId: "bot-alli", kind: "dm", name: "Alli", avatar: "A", avatarVersion: 1 }]
     host.tabs.mockReturnValue({
       state: { activeTabId: "t-dm", closedStack: [], tabs: [
         { id: "t-dm", kind: "dm", routeKey: "/c/me/th-dm", pinned: false, ephemeral: false },
+        { id: "t-cold", kind: "dm", routeKey: "/c/me/th-cold", pinned: false, ephemeral: false },
         { id: "t-gdm", kind: "dm", routeKey: "/c/me/th-gdm", pinned: false, ephemeral: false },
       ] },
       canOpenNewTab: true, togglePin: vi.fn(),
@@ -150,6 +153,8 @@ describe("DesktopTabBar", () => {
       <DesktopTabsHost accountId="viewer" frameHref="/c/me/th-dm" frameTabId="t-dm" onNavigate={vi.fn()} onBridgeChange={vi.fn()} />
     </ThemeScopeProvider></TooltipProvider>)
     expect(screen.getByTestId("desktop-tab-t-dm")).toHaveTextContent("Alli · OAuth fix")
+    expect(screen.getByTestId("desktop-tab-t-cold")).toHaveTextContent("Cold topic")
+    expect(screen.getByTestId("desktop-tab-t-cold").textContent).not.toContain("Cold topic · Cold topic")
     expect(screen.getByTestId("desktop-tab-t-gdm")).toHaveTextContent("Group topic")
     host.channels = new Map(); host.dms = []
   })

@@ -144,7 +144,7 @@ function useCollectionRows<N extends CommunityCollectionName>(
 }
 
 const EMPTY_ATTENTION_SCOPES: readonly AttentionScopeRow[] = Object.freeze([])
-
+const EMPTY_CHANNELS: readonly ChannelRow[] = Object.freeze([])
 function useStableIds(ids?: readonly string[]): readonly string[] | undefined {
   const key = ids === undefined ? undefined : ids.join("\0")
   return useMemo(() => {
@@ -560,15 +560,16 @@ function useCollectionById<N extends "categories" | "channels" | "servers">(name
   const rows = useCollectionRows(name)
   return useMemo(() => new Map((rows ?? []).map((row) => [row.id, row])), [rows])
 }
-
 export function useCanonicalChannelsById(): ReadonlyMap<string, ChannelRow> { return useCollectionById("channels") }
-
 export function useChildChannelsByParentId(parentChannelId: string | null | undefined, enabled = true): ReadonlyMap<string, ChannelRow> {
   const { data } = useCollectionQuery("channels", ({ row }) => eq(row.parentChannelId, parentChannelId ?? ""), enabled && !!parentChannelId, ["by-parent", parentChannelId ?? ""])
   return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
 }
 export function useDmChildThreadRows(enabled = true): readonly ChannelRow[] {
-  return useCollectionQuery("channels", ({ row }) => and(isNull(row.serverId), eq(row.type, "thread")), enabled, ["dm-threads"]).data ?? []
+  const { data } = useCollectionQuery(
+    "channels", ({ row }) => and(isNull(row.serverId), eq(row.type, "thread")), enabled, ["dm-threads"],
+  )
+  return data ?? EMPTY_CHANNELS
 }
 export function useChannelsByIds(channelIds: readonly string[], enabled = true): ReadonlyMap<string, ChannelRow> {
   const stableIds = useStableIds(channelIds) ?? []
@@ -577,7 +578,6 @@ export function useChannelsByIds(channelIds: readonly string[], enabled = true):
 }
 
 export function useCanonicalCategoriesById() { return useCollectionById("categories") }
-
 export function useFriendshipProjection(ids?: readonly string[], enabled = true) {
   const stableIds = useStableIds(ids)
   return useCollectionQuery(

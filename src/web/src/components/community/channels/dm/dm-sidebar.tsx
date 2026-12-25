@@ -11,7 +11,8 @@ import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { useCreateThread } from "@/hooks/community/mutations/messages"
-import { useThreads } from "@/hooks/community/use-channel-panels"
+import { useChannelThreadsSync } from "@/hooks/community/use-channel-panels"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { useDmAttentionScopes, useDmChildThreadRows, useRouteChannelProjection } from "@/lib/community-db/projections"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { PinOff, type LucideIcon } from "lucide-react";
@@ -62,7 +63,7 @@ const ROW_ACTION_CLASS =
   "pointer-events-auto rounded-md px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
 
 function DmBotSidechatThreadsLoader({ dmChannelId }: { dmChannelId: string }) {
-  useThreads(dmChannelId)
+  useChannelThreadsSync(dmChannelId)
   return null
 }
 
@@ -94,7 +95,8 @@ function mergeDmSidechatTasks(
   const live = liveTasks.map((task): BotSidechatRowItem => {
     const thread = persisted.get(task.id)
     persisted.delete(task.id)
-    return { ...task, purpose: thread?.name?.trim() || task.purpose.trim() || "Sidechat", unread: Boolean(unreadChildIds?.has(task.id)) }
+    const purpose = normalizeSidechatTopic(thread?.name) || task.purpose.trim() || "Sidechat"
+    return { ...task, purpose, unread: Boolean(unreadChildIds?.has(task.id)) }
   })
   const byRecent = (a: ChannelRow, b: ChannelRow) =>
     (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt) || b.id.localeCompare(a.id)
@@ -135,7 +137,8 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const [tasksExpanded, setTasksExpanded] = useState(false)
   const [collapsedForActiveId, setCollapsedForActiveId] = useState<string | null>(null)
   const isTasksExpanded = canExpandTasks && (tasksExpanded || (activeIsChildOfThisDm && collapsedForActiveId !== activeDm))
-  const collapsedChildUnread = !isTasksExpanded && Boolean(unreadChildIds && [...unreadChildIds].some((id) => id !== activeDm))
+  const collapsedChildUnread = isOwnedBot && !isTasksExpanded
+    && Boolean(unreadChildIds && [...unreadChildIds].some((id) => id !== activeDm))
   const unread = selectUnreadPresentation({
     accountUnread: dm.unread === true || collapsedChildUnread,
     active: active && !collapsedChildUnread,

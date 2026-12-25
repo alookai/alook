@@ -6,6 +6,17 @@ import { communityKeys } from "@/lib/query-keys"
 import type { UnreadDm } from "../models/inbox"
 import type { DM } from "../models/people"
 
+export function normalizeSidechatTopic(topic: string | null | undefined): string {
+  const clean = topic?.trim() || ""
+  return clean.toLowerCase() === "sidechat" ? "" : clean
+}
+
+export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean): string {
+  if (!isDmThread) return `${parentName} · ${topic?.trim() || "Thread"}`
+  const clean = normalizeSidechatTopic(topic)
+  return clean ? `${parentName} · ${clean}` : parentName
+}
+
 export function dmSummaryFromInbox(unread: UnreadDm): DM {
   return {
     id: unread.channelId,

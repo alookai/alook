@@ -8,6 +8,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query"
 import type { TauriWindow } from "@/lib/native-window-lifecycle"
 import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
+import { formatDirectThreadTitle } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import type { ChannelRow } from "@/lib/community-db/schema"
@@ -55,7 +56,9 @@ function collectionConversation(
     if (channel?.type === "thread" || create.parentChannelId) {
       const parentId = channel?.parentChannelId ?? create.parentChannelId
       const parent = parentId ? registry.collections.channels.get(parentId) : undefined
-      if (parent?.type === "dm") return { conversationKind: "dm_thread", channelName: channel?.name, parentChannelName: null }
+      if (parent?.type === "dm") {
+        return { conversationKind: "dm_thread", channelName: channel ? (channel.name ?? "") : undefined, parentChannelName: null }
+      }
       if (parent?.type === "group_dm") {
         return { conversationKind: "group_dm_thread", channelName: channel?.name, parentChannelName: parent.name }
       }
@@ -119,8 +122,7 @@ export function buildDesktopSystemNotificationCandidate(
     channelName: conversation?.channelName,
     parentChannelName: conversation?.parentChannelName,
   })
-  const topic = isDmThread ? conversation?.channelName?.trim() || "" : ""
-  const title = isDmThread && topic && topic.toLowerCase() !== "sidechat" ? `${copy.title} · ${topic}` : copy.title
+  const title = isDmThread ? formatDirectThreadTitle(copy.title, conversation?.channelName, true) : copy.title
   return { viewerUserId, ...copy, title, target }
 }
 
@@ -139,30 +141,33 @@ export async function resolveDesktopSystemNotificationCandidate(
   if (!create.serverId) {
     const isDmThreadCached = cached?.conversationKind === "dm_thread"
     const isGroupThreadCached = cached?.conversationKind === "group_dm_thread"
-    if ((isDmThreadCached && cached.channelName) || (isGroupThreadCached && cached.channelName && cached.parentChannelName)) return fallback
-    if (!isDmThreadCached && !isGroupThreadCached && !create.parentChannelId) return fallback
+    const channels = getCommunityDbRegistry(queryClient)?.collections.channels
+    const cachedChannel = channels?.get(create.channelId)
+    if (isDmThreadCached && cachedChannel) return fallback
+    if (isGroupThreadCached && cached.channelName && cached.parentChannelName) return fallback
+    if (!isDmThreadCached && !isGroupThreadCached && !create.parentChannelId && cachedChannel?.type !== "thread") return fallback
     const token = captureCommunityLiveSnapshotToken(queryClient)
     try {
-      await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
-      assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-      const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(create.channelId)
+      if (!cachedChannel) {
+        await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
+        assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
+      }
+      const channel = channels?.get(create.channelId)
       if (!channel) return fallback
       const parentId = channel.parentChannelId ?? create.parentChannelId ?? null
-      let parent: ChannelRow | undefined = parentId ? getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId) : undefined
-      if (!isDmThreadCached && parentId && !parent?.name && parent?.type !== "dm") {
+      let parent: ChannelRow | undefined = parentId ? channels?.get(parentId) : undefined
+      if (!isDmThreadCached && parentId && parent?.type !== "dm" && (!parent || !parent.name)) {
         await queryClient.query({ ...channelMetadataOptions(queryClient, null, parentId), select: undefined })
         assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-        parent = getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
+        parent = channels?.get(parentId)
       }
-      const kind = isDmThreadCached || parent?.type === "dm" ? "dm_thread" : "group_dm_thread"
+      const kind = isDmThreadCached || parent?.type === "dm" ? "dm_thread"
+        : parent?.type === "group_dm" ? "group_dm_thread" : null
+      if (!kind) return fallback
       return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
-        conversationKind: kind,
-        channelName: channel.name,
-        parentChannelName: kind === "dm_thread" ? null : parent?.name,
+        conversationKind: kind, channelName: channel.name, parentChannelName: kind === "dm_thread" ? null : parent?.name,
       })
-    } catch {
-      return fallback
-    }
+    } catch { return fallback }
   }
 
   if (

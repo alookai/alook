@@ -76,6 +76,14 @@ export function materializeThreadsResponse(data: ThreadsResponse | undefined, me
   return items.map((entry) => entry.item)
 }
 
+export function useChannelThreadsSync(channelId: string): void {
+  const queryClient = useQueryClient()
+  useQuery({
+    queryKey: communityKeys.threads(channelId), queryFn: threadsQueryFn(channelId, queryClient),
+    enabled: useCommunityOnlineAccount(), subscribed: true, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
+  })
+}
+
 export function useThreads(channelId: string | null, requested = true): UseQueryResult<ThreadsResponse> & {
   threads: Thread[]
   canonicalPending: boolean

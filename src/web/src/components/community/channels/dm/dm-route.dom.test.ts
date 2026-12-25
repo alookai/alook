@@ -293,7 +293,7 @@ it("renders DM sidechat with bot peer (warm + cold roster), hides Leave, enables
       { ...base, id: "th-sidechat", name: null, type: "thread", parentChannelId: "dm-bot", creatorId: "bot-alli" },
     ])
     await registry.collections.channelMemberships.utils.writeInsert({
-      id: "dm-bot:bot-alli:access", channelId: "dm-bot", userId: "bot-alli", relation: "access", source: "explicit",
+      id: "th-sidechat:bot-alli:access", channelId: "th-sidechat", userId: "bot-alli", relation: "access", source: "explicit",
     })
   })
   mocks.verification.status = "readable"

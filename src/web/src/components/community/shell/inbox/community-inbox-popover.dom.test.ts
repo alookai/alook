@@ -2494,7 +2494,9 @@ describe("InboxPopover inline reply in Unreads", () => {
     const dmView = renderPopoverWithQuery({ unreadDms: [dmThreadUnread, dmThreadDefault], hasProjectedUnreads: true })
     try {
       expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-1"))).toHaveTextContent("Alli · OAuth fix")
+      expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-1")).textContent).not.toContain("#6011")
       expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-2")).textContent).not.toContain("Sidechat")
+      expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-2"))).toHaveTextContent("#6011")
     } finally { dmView.unmount() }
 
     const cardView = renderPopoverWithQuery({ todos: [todoItem], marked: [markedItem], hasProjectedUnreads: true })
@@ -2503,6 +2505,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(cardView.getByTestId(tid.inboxTodoCard("m-todo-1"))).toHaveTextContent("Direct Messages")
       expect(cardView.getByTestId(tid.inboxTodoCard("m-todo-1")).querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
       expect(cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1"))).toHaveTextContent("Alli · OAuth fix")
+      expect(cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1")).textContent).not.toContain("#6011")
       expect(cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1")).querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
     } finally { cardView.unmount() }
   })

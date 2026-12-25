@@ -684,9 +684,12 @@ describe("desktop system notification activation bridge", () => {
   it.each([
     { name: "Fix OAuth", cached: true, parentCached: true, expectedTitle: "Ada · Fix OAuth", fetches: 0 },
     { name: "Sidechat", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
+    { name: "", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
+    { name: "Warm child", cached: true, parentCached: false, expectedTitle: "Ada · Warm child", fetches: 1 },
     { name: "Cold topic", cached: false, parentCached: true, expectedTitle: "Ada · Cold topic", fetches: 1 },
     { name: "Cold parent", cached: false, parentCached: false, expectedTitle: "Ada · Cold parent", fetches: 2 },
-  ])("resolves dm_thread notification ($name) cleanly without group misclassification", async ({ name, cached, parentCached, expectedTitle, fetches }) => {
+    { name: "Unresolved parent", cached: true, parentCached: false, parentMissing: true, expectedTitle: "Ada", fetches: 1 },
+  ])("resolves dm_thread notification ($name) cleanly without group misclassification", async ({ name, cached, parentCached, parentMissing, expectedTitle, fetches }) => {
     channelMetadataMocks.fetch.mockReset()
     const queryClient = await createClient()
     const registry = getCommunityDbRegistry(queryClient)!
@@ -700,7 +703,10 @@ describe("desktop system notification activation bridge", () => {
     const seed = [...(parentCached ? [dmParent] : []), ...(cached ? [dmChild] : [])]
     if (seed.length) await registry.collections.channels.utils.writeInsert(seed)
     if (!cached) channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel(dmChild, "viewer_1"))
-    if (!parentCached) channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel(dmParent, "viewer_1"))
+    if (!parentCached) {
+      if (parentMissing) channelMetadataMocks.fetch.mockRejectedValueOnce(new Error("not_found"))
+      else channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel(dmParent, "viewer_1"))
+    }
     const candidate = await resolveDesktopSystemNotificationCandidate(
       { type: "community:message.create", channelId: "th_dm_1", parentChannelId: "dm_bot_1", message: create.message },
       { type: "community:unread.bump", userId: "viewer_1", channelId: "th_dm_1" },
