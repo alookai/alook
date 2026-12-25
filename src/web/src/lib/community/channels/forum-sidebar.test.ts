@@ -317,36 +317,4 @@ describe("passive unread picker projections", () => {
     expect(dmAttention.unreadChannelIds.has("gdm-thread-muted")).toBe(true)
     expect(dmAttention.lastUnreadSeqByChannelId.get("dm-muted")).toBe(4)
   })
-
-  it("excludes work_thread scopes from projectDmAttention so workbench unreads never pollute DM badges", () => {
-    const dmAttention = projectDmAttention([
-      {
-        scopeId: "wt-1",
-        channelId: "wt-1",
-        kind: "work_thread",
-        serverId: null,
-        parentChannelId: null,
-        ordinaryUnread: true,
-        passiveUnread: true,
-        lastUnreadSeq: 5,
-        lastAttentionSeq: null,
-        attentionCount: 0,
-      },
-      {
-        scopeId: "wt-wait",
-        channelId: "wt-wait",
-        kind: "work_thread",
-        serverId: null,
-        parentChannelId: null,
-        ordinaryUnread: false,
-        needsInput: true,
-        lastUnreadSeq: 0,
-        lastAttentionSeq: null,
-        attentionCount: 0,
-      },
-    ])
-
-    expect(dmAttention.unreadChannelIds.size).toBe(0)
-    expect(dmAttention.lastUnreadSeqByChannelId.size).toBe(0)
-  })
 })

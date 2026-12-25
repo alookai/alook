@@ -81,7 +81,7 @@ export function projectDmAttention(attention: readonly AttentionScopeRow[]) {
   const directUnreadChannelIds = new Set<string>()
   const lastUnreadSeqByChannelId = new Map<string, number>()
   for (const scope of attention) {
-    if (scope.serverId || scope.kind === "work_thread") continue
+    if (scope.serverId) continue
     const unread = scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0
     if (!lastUnreadSeqByChannelId.has(scope.channelId)) {
       lastUnreadSeqByChannelId.set(scope.channelId, scope.lastUnreadSeq)

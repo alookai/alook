@@ -669,7 +669,6 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
     await db.insert(communityChannel).values([
       { id: "dm_1", type: "dm" },
       { id: "dm_blocked", type: "dm" },
-      { id: "wt_1", type: "work_thread", creatorId: "owner_1" },
       { id: "gdm_1", type: "group_dm", creatorId: "owner_1" },
       { id: "gdm_th", type: "thread", parentChannelId: "gdm_1", creatorId: "owner_1" },
       { id: "ch_pub", serverId: "srv_1", categoryId: "cat_pub", name: "general", type: "text", botDefaultPermission: "none" },
@@ -681,9 +680,6 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
       { id: "cm_dm_o1", channelId: "dm_1", userId: "owner_1", relation: "access" },
       { id: "cm_dmb_a", channelId: "dm_blocked", userId: "bot_a", relation: "access" },
       { id: "cm_dmb_o2", channelId: "dm_blocked", userId: "owner_2", relation: "access" },
-      { id: "cm_wt_a", channelId: "wt_1", userId: "bot_a", relation: "access" },
-      { id: "cm_wt_b", channelId: "wt_1", userId: "bot_b", relation: "access" },
-      { id: "cm_wt_i", channelId: "wt_1", userId: "bot_inactive", relation: "access" },
       { id: "cm_gdm_a", channelId: "gdm_1", userId: "bot_a", relation: "access" },
       { id: "cm_gdm_b", channelId: "gdm_1", userId: "bot_b", relation: "access" },
       { id: "cm_gdm_th_a", channelId: "gdm_th", userId: "bot_a", relation: "notify" },
@@ -703,7 +699,6 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
     const cases: Array<[string, Record<string, boolean>]> = [
       ["dm_1", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
       ["dm_blocked", { bot_a: false, bot_b: false, bot_inactive: false, bot_out: false }],
-      ["wt_1", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
       ["gdm_1", { bot_a: true, bot_b: true, bot_inactive: false, bot_out: false }],
       ["gdm_th", { bot_a: true, bot_b: false, bot_inactive: false, bot_out: false }],
       ["ch_pub", { bot_a: true, bot_b: true, bot_inactive: false, bot_out: false }],
@@ -719,10 +714,9 @@ it("evaluates canBotsReadWakeScope identically to canBotReadWakeScope across all
         expect(await memberQueries.canBotReadWakeScope(db, uid, { channelId })).toBe(expected[uid]);
       }
     }
-    // Single-id and empty-id fast paths + work_thread creator access
+    // Single-id and empty-id fast paths
     expect(await memberQueries.canBotsReadWakeScope(db, [], { channelId: "dm_1" })).toEqual(new Map());
     expect(Object.fromEntries(await memberQueries.canBotsReadWakeScope(db, ["bot_a"], { channelId: "dm_1" }))).toEqual({ bot_a: true });
-    expect(Object.fromEntries(await memberQueries.canBotsReadWakeScope(db, ["owner_1", "bot_a"], { channelId: "wt_1" }))).toEqual({ owner_1: true, bot_a: true });
   } finally {
     sqlite.close();
   }

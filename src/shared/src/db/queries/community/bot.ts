@@ -488,7 +488,7 @@ function activationCursorCatchupBuilder(db: Database, botId: string, ownerId: st
 
   const parentCh = aliasedTable(communityChannel, "act_parent_ch");
   const anchorId = sql<string>`COALESCE(${channel.parentChannelId}, ${channel.id})`;
-  const participatingSql = sql<number>`CASE WHEN ${channel.type} IN ('dm', 'group_dm', 'thread', 'work_thread') THEN 1 ELSE 0 END`;
+  const participatingSql = sql<number>`CASE WHEN ${channel.type} IN ('dm', 'group_dm', 'thread') THEN 1 ELSE 0 END`;
   const latestVisibleMessages = db.select({
     accountId: sql<string>`${botId}`.as("account_id"),
     channelId: message.channelId,

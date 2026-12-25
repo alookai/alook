@@ -352,7 +352,7 @@ describe("Page ownership, bindings, and public share", () => {
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 
-  it("allows human owner (work_thread_machine) createPage while rejecting foreign users and foreign-owned bots", async () => {
+  it("allows human owner createPage while rejecting foreign users and foreign-owned bots", async () => {
     const ownerArchive = await createAttachment(store.db, {
       uploaderId: "owner",
       r2Key: "attachments/owner-doc.md",

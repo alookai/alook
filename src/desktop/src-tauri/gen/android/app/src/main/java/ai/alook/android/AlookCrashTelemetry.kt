@@ -311,7 +311,6 @@ internal object AlookCrashTelemetry {
                 path.startsWith("/c/dms/") -> "/c/dm"
                 path.startsWith("/c/me") -> "/c/me"
                 path.startsWith("/c/invite") -> "/c/invite"
-                path.startsWith("/c/work") -> "/c/work"
                 else -> "/c"
             }
             path == "/sign-in" || path.startsWith("/sign-in/") -> "/sign-in"

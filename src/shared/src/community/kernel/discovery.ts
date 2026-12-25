@@ -14,7 +14,6 @@ import {
   communityServer,
   communityServerMember,
 } from "../../db/community-schema";
-import { communityBotBinding } from "../../db/community-machine-schema";
 import { user } from "../../db/schema";
 import type { NotificationLevelValue } from "../../constants/community";
 import { isChannelDefaultNotificationLevel } from "../notification-level";
@@ -153,15 +152,11 @@ export function buildAccountBlockedPeerIdsQuery(db: Database, userId: string) {
 export function buildAccountHomeChannelsWithCursorQuery(
   db: Database,
   userId: string,
-  opts?: { includeWorkThreads?: boolean },
 ) {
   const peerMember = alias(communityChannelMember, "home_dm_peer_member");
   const peerUser = alias(user, "home_dm_peer_user");
-  const wtViewer = alias(user, "home_wt_viewer");
-  const wtBinding = alias(communityBotBinding, "home_wt_binding");
-  const includeWt = opts?.includeWorkThreads === true;
 
-  const base = db
+  return db
     .select({
       ...CHANNEL_COLUMNS,
       lastSeq: communityChannel.lastSeq,
@@ -200,49 +195,14 @@ export function buildAccountHomeChannelsWithCursorQuery(
         ne(peerMember.userId, userId),
       ),
     )
-    .leftJoin(peerUser, eq(peerUser.id, peerMember.userId));
-
-  const joined = includeWt
-    ? base
-        .leftJoin(
-          wtViewer,
-          and(
-            sql`${communityChannel.type} = 'work_thread'`,
-            eq(wtViewer.id, communityChannelMember.userId),
-          ),
-        )
-        .leftJoin(
-          wtBinding,
-          and(sql`${communityChannel.type} = 'work_thread'`, eq(wtBinding.userId, wtViewer.id)),
-        )
-    : base;
-
-  const typePred = includeWt
-    ? or(
-        eq(communityChannel.type, "dm"),
-        eq(communityChannel.type, "group_dm"),
-        and(
-          eq(communityChannel.type, "work_thread"),
-          or(
-            eq(communityChannel.creatorId, communityChannelMember.userId),
-            and(
-              sql`+${wtViewer.isBot} = 1`,
-              eq(wtViewer.ownerUserId, communityChannel.creatorId),
-              isNull(wtViewer.deletedAt),
-              eq(wtBinding.isActive, true),
-            ),
-          ),
-        ),
-      )
-    : or(eq(communityChannel.type, "dm"), eq(communityChannel.type, "group_dm"));
-
-  return joined.where(
-    and(
-      eq(communityChannelMember.userId, userId),
-      eq(communityChannelMember.relation, "access"),
-      typePred,
-    ),
-  );
+    .leftJoin(peerUser, eq(peerUser.id, peerMember.userId))
+    .where(
+      and(
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "access"),
+        or(eq(communityChannel.type, "dm"), eq(communityChannel.type, "group_dm")),
+      ),
+    );
 }
 
 function buildParticipatingUnreadThreadsWithChannelQuery(
@@ -388,8 +348,6 @@ export function foldAccountDiscovery(
   >();
   const groupDmChannelIds: string[] = [];
   const candidateGroupDmIds: string[] = [];
-  const workThreadChannelIds: string[] = [];
-  const candidateWorkThreadIds: string[] = [];
   const blockedDmIds = new Set(
     homeRows
       .filter((r) => r.type === "dm" && r.peerUserId !== null && blockedPeerIds.has(r.peerUserId))
@@ -415,9 +373,6 @@ export function foldAccountDiscovery(
     } else if (r.type === "group_dm") {
       groupDmChannelIds.push(r.id);
       if (hasPotentialUnread(r)) candidateGroupDmIds.push(r.id);
-    } else if (r.type === "work_thread") {
-      workThreadChannelIds.push(r.id);
-      if (r.archived === 0 && hasPotentialUnread(r)) candidateWorkThreadIds.push(r.id);
     } else {
       continue;
     }
@@ -460,8 +415,6 @@ export function foldAccountDiscovery(
     dmPeerByChannelId,
     groupDmChannelIds,
     candidateGroupDmIds,
-    workThreadChannelIds,
-    candidateWorkThreadIds,
     candidateServerThreads,
     candidateGroupDmThreads,
     parentMessageSeqByThreadId,
@@ -475,15 +428,11 @@ export function addAccountDiscoverySlots(
   plan: ReturnType<typeof createBatchPlan>,
   db: Database,
   userId: string,
-  opts?: { includeWorkThreads?: boolean; includeFriendships?: boolean; includeThreadOpenerSeq?: boolean },
+  opts?: { includeFriendships?: boolean; includeThreadOpenerSeq?: boolean },
 ) {
   const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
   const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));
-  const homeSlot = plan.add(
-    buildAccountHomeChannelsWithCursorQuery(db, userId, {
-      includeWorkThreads: opts?.includeWorkThreads,
-    }),
-  );
+  const homeSlot = plan.add(buildAccountHomeChannelsWithCursorQuery(db, userId));
   const friendshipSlot = plan.addIf(
     opts?.includeFriendships === true,
     () => buildAccountFriendshipAttentionQuery(db, userId),
@@ -565,9 +514,7 @@ export async function discoverAccountAnchorScope(db: Database, userId: string) {
   const plan = createBatchPlan();
   const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
   const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));
-  const homeSlot = plan.add(
-    buildAccountHomeChannelsWithCursorQuery(db, userId, { includeWorkThreads: true }),
-  );
+  const homeSlot = plan.add(buildAccountHomeChannelsWithCursorQuery(db, userId));
   const blockedSlot = plan.add(buildAccountBlockedPeerIdsQuery(db, userId));
   const res = await plan.execute(db);
   const discovery = foldAccountDiscovery(
@@ -582,7 +529,6 @@ export async function discoverAccountAnchorScope(db: Database, userId: string) {
   const dmAndGroupChannels = [
     ...discovery.dmChannelIds,
     ...discovery.groupDmChannelIds,
-    ...discovery.workThreadChannelIds,
   ].flatMap((id) => {
     const ch = discovery.channelById.get(id);
     return ch

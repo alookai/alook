@@ -122,11 +122,11 @@ function resolveUsageCalendar(
  * audience rather than a bot-specific delivery path.
  */
 const AgentActivityBaseSchema = AgentActivityMessageSchema
-  .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, workThreadUsage: true, quota: true, modelObservation: true, clones: true })
+  .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, quota: true, modelObservation: true, clones: true })
   .loose()
 
 const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
-  .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true, analyticsEvents: true })
+  .omit({ usageTimeZone: true, usageDay: true, analyticsEvents: true })
   .loose()
 
 const HostAgentCloneSnapshotListSchema = HostAgentCloneSnapshotSchema

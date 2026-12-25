@@ -1330,7 +1330,9 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(unknownKind.body).toMatchObject({ code: "unsupported_operation" });
   });
 
-  it("enforces fail-closed remote bot auth before decryption/TOFU, validates work:* and sourceMachineId, syncs allowedRemoteBotIds with 5s cooldown, and enforces per-bot PII alongside work_threads", async () => {
+  it(
+    "enforces fail-closed remote bot auth before TOFU, rejects retired work:*, syncs allowedRemoteBotIds, and checks per-bot + machine PII",
+    async () => {
     const dir = mkTmp("alook-sec-tunnel-auth-");
     const kA = loadOrCreateMachineE2eeKey(path.join(dir, "a.json"));
     const kB = loadOrCreateMachineE2eeKey(path.join(dir, "b.json"));
@@ -1341,7 +1343,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     );
     cleanups.push(() => ctrl.dispose());
     const { sealTunnelReq, openTunnelRes } = await import("../clones/e2ee.js");
-    const { PiiStore, WORK_THREADS_PII_ID } = await import("../pii/store.js");
+    const { PiiStore, MACHINE_INHERITED_PII_ID } = await import("../pii/store.js");
     const { createDaemonBotSync } = await import("../daemon/daemon-bot-sync.js");
     const { createLogger } = await import("../logger.js");
 
@@ -1397,13 +1399,13 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       expect(res.envelope).toBeUndefined();
       expect(pinB.get(workAgentId, "cm_A")).toBeUndefined();
     }
-    expect(pinB.get(WORK_THREADS_PII_ID, "cm_A")).toBeUndefined();
+    expect(pinB.get(MACHINE_INHERITED_PII_ID, "cm_A")).toBeUndefined();
 
-    // 3. Per-bot PII rules enforced alongside WORK_THREADS_PII_ID without creating stray PII dirs for unconfigured remote bots
+    // 3. Per-bot PII rules enforced alongside MACHINE_INHERITED_PII_ID without creating stray PII dirs for unconfigured remote bots
     const piiDir = path.join(dir, "pii");
     const piiStore = new PiiStore(piiDir, { getActiveBotIds: () => [] });
     cleanups.push(() => piiStore.close());
-    await piiStore.local(WORK_THREADS_PII_ID, {
+    await piiStore.local(MACHINE_INHERITED_PII_ID, {
       action: "add",
       name: "HostSecret",
       description: "Host secret",
@@ -1440,7 +1442,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((await runRead("bot_custom_pii", hostSecretFile, "pii_1")).status).toBe(422);
     expect((await runRead("bot_custom_pii", botSecretFile, "pii_2")).status).toBe(422);
     expect((await runRead("bot_custom_pii", cleanFile, "pii_3")).status).toBe(200);
-    // Unconfigured remote bot still enforces WORK_THREADS_PII_ID and does NOT write a stray pii dir on disk
+    // Unconfigured remote bot still enforces MACHINE_INHERITED_PII_ID and does NOT write a stray pii dir on disk
     expect((await runRead("bot_no_local_pii", hostSecretFile, "pii_4")).status).toBe(422);
     expect((await runRead("bot_no_local_pii", cleanFile, "pii_5")).status).toBe(200);
     expect(fs.existsSync(path.join(piiDir, "bot_no_local_pii"))).toBe(false);

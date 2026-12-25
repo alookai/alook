@@ -64,7 +64,7 @@ export function syncSeededKernelState(sqlite: Sqlite.Database): void {
     FROM community_channel_member cm
     INNER JOIN community_channel c ON c.id = cm.channel_id
     WHERE (c.type = 'thread' AND cm.relation = 'notify')
-       OR (c.type IN ('dm', 'group_dm', 'work_thread') AND cm.relation = 'access');
+       OR (c.type IN ('dm', 'group_dm') AND cm.relation = 'access');
 
     UPDATE account_channel_cursor
     SET has_unread = CASE
@@ -74,12 +74,12 @@ export function syncSeededKernelState(sqlite: Sqlite.Database): void {
           FROM community_channel c
           INNER JOIN community_message m ON m.channel_id = c.id
           WHERE c.id = account_channel_cursor.channel_id
-            AND c.type IN ('dm', 'group_dm', 'thread', 'work_thread')
+            AND c.type IN ('dm', 'group_dm', 'thread')
             AND COALESCE(c.archived, 0) = 0
             AND m.deleted_at IS NULL
             AND COALESCE(m.type, 'default') != 'system'
             AND m.seq > MAX(account_channel_cursor.read_seq, account_channel_cursor.floor_seq)
-            AND (m.author_id != account_channel_cursor.account_id OR (c.type = 'work_thread' AND m.author_role = 'work_agent'))
+            AND m.author_id != account_channel_cursor.account_id
         )
       THEN 1
       ELSE 0

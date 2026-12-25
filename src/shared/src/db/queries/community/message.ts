@@ -56,7 +56,7 @@ export type CreateMessageData = Omit<
 > & {
   authorKind?: "human" | "bot";
   extraStatements?: unknown[];
-  attachmentUploadScope?: "bot" | "work_thread";
+  attachmentUploadScope?: "bot";
   skipAuthorWatermark?: boolean;
 };
 

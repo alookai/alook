@@ -46,7 +46,6 @@ export interface DMAccess {
 export type MessageSurfaceAccess =
   | { surface: "dm"; dm: DMAccess; channel: CommunityChannelRow; canSend?: boolean }
   | { surface: "group_dm"; channel: CommunityChannelRow; canSend?: boolean }
-  | { surface: "work_thread"; channel: CommunityChannelRow; canSend?: boolean }
   | {
       surface: "channel";
       channel: CommunityChannelRow;
@@ -275,7 +274,7 @@ function kernelResultToSurfaceAccess(
       ...(opts.includeCanSendOnDm ? { canSend: resolved.dmAreFriends } : {}),
     });
   }
-  if (ch.type === "group_dm" || ch.type === "work_thread") {
+  if (ch.type === "group_dm") {
     return ok({ surface: ch.type, channel, canSend: true });
   }
   if (opts.checkCommunication && opts.enforcePostingPolicy && !resolved.canWrite) {

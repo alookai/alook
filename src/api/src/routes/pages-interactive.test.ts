@@ -30,7 +30,6 @@ vi.mock("../services/fanout", () => ({
   fanOutToChannel: vi.fn(),
   fanOutToChannelUsers: vi.fn(),
   fanOutToServer: vi.fn(),
-  fanOutToWorkThread: vi.fn(),
 }))
 vi.mock("../services/dispatch-message", () => ({
   dispatchMessage: (...args: unknown[]) => mockDispatchMessage(...args),

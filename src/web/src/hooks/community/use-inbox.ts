@@ -72,7 +72,6 @@ export function useInboxAttention() {
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
     for (const scope of query.scopes) {
-      if (scope.kind === "work_thread") continue
       ids.add(scope.channelId)
       if (scope.parentChannelId) ids.add(scope.parentChannelId)
     }
@@ -103,7 +102,6 @@ export function useInboxAttention() {
     const dms: UnreadDm[] = []
 
     for (const scope of query.scopes) {
-      if (scope.kind === "work_thread") continue
       if (!scope.ordinaryUnread && scope.attentionCount <= 0) continue
       const channel = channelsById.get(scope.channelId)
       if (!scope.serverId) {

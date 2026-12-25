@@ -102,7 +102,7 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
             "Content-Type": "application/json",
             [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
           },
-          body: JSON.stringify({ conversationType: "workbench" }),
+          body: JSON.stringify({ conversationType: "channel" }),
         },
         env,
       )
@@ -132,7 +132,7 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
         entry_source: "web_landing",
         signup_method: "google",
         first_landing_page: "/blog/openclaw",
-        first_human_message_surface: "workbench",
+        first_human_message_surface: "channel",
       })
     } finally {
       sqlite.close()

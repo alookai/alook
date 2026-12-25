@@ -421,20 +421,11 @@ async function softDeleteMessageAttempt(
         MAX(${accountChannelCursor.readSeq}, ${accountChannelCursor.floorSeq}) >= COALESCE((
           SELECT MAX(m.seq)
           FROM community_message m
-          INNER JOIN community_channel c ON c.id = ${accountChannelCursor.channelId}
           WHERE m.channel_id = ${accountChannelCursor.channelId}
             AND m.id != ${input.messageId}
             AND m.deleted_at IS NULL
             AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
-            AND (
-              m.author_id != ${accountChannelCursor.accountId}
-              OR (c.type = 'work_thread' AND m.author_role = 'work_agent')
-            )
-            AND NOT (
-              c.type = 'work_thread'
-              AND m.author_role = 'work_agent'
-              AND trim(COALESCE(m.content, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
-            )
+            AND m.author_id != ${accountChannelCursor.accountId}
         ), 0)
       `,
       messageDeletedGuard,

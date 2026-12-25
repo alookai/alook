@@ -7,8 +7,12 @@ import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
 import { compilePiiSource, PiiError, PiiRunner, type PiiBatchOptions, type PiiRunnerOptions } from "./evaluator.js";
 import { isTrustedNativeBuiltinSource } from "./native-builtins.js";
 
-export const WORK_THREADS_PII_ID = "work_threads";
+export const MACHINE_INHERITED_PII_ID = "machine";
+const LEGACY_MACHINE_PII_ID = "work_threads";
 const BOT_ID_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const isReservedMachinePiiId = (id: string): boolean =>
+  id === MACHINE_INHERITED_PII_ID || id === LEGACY_MACHINE_PII_ID;
 
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
 const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
@@ -76,6 +80,7 @@ export interface PiiStoreOptions {
 export class PiiStore {
   private readonly runner: PiiRunner;
   private readonly pipelines = new Map<string, Pipeline>();
+  private readonly persisted = new Set<string>();
   private readonly compiled = new WeakMap<Pipeline, readonly { id: string; code: string }[]>();
   private mutationVersion = 0;
   private inheritedCache: { key: string; pipeline: Pipeline } | null = null;
@@ -90,33 +95,55 @@ export class PiiStore {
     return join(this.directory, botId, "pii");
   }
 
-  private readOwn(botId: string, persist = true): Pipeline {
-    const directory = this.directoryFor(botId);
-    const cached = this.pipelines.get(botId);
-    if (cached) return cached;
-    if (!existsSync(directory)) {
-      if (!persist) return DEFAULT_PIPELINE;
-      const created: Pipeline = { version: 1, revision: 0, plugins: PII_DEFAULTS.map((plugin) => ({ ...plugin, enabled: true })) };
-      this.save(botId, created);
-      return created;
-    }
-    let parsed: Pipeline;
+  private readPipelineFile(directory: string): Pipeline {
     try {
       const file = join(directory, "pipelines.json");
       if (statSync(file).size > 16 * 1024 * 1024) throw 0;
-      parsed = storedPipeline.parse(JSON.parse(readFileSync(file, "utf8")));
+      return storedPipeline.parse(JSON.parse(readFileSync(file, "utf8")));
     } catch {
       throw new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
         hint: "Local privacy filter config is missing or unreadable (pipelines.json). "
           + "Inspect or restore it in Home -> Privacy -> Privacy filters.",
       });
     }
-    const { pipeline, upgraded } = upgradeLegacyBuiltins(parsed);
+  }
+
+  private readOwn(botId: string, persist = true): Pipeline {
+    const directory = this.directoryFor(botId);
+    const cached = this.pipelines.get(botId);
+    if (cached) {
+      if (persist && !this.persisted.has(botId)) this.save(botId, cached);
+      return cached;
+    }
+    if (!existsSync(directory)) {
+      if (botId === MACHINE_INHERITED_PII_ID) {
+        const legacyDir = this.directoryFor(LEGACY_MACHINE_PII_ID);
+        if (existsSync(legacyDir)) {
+          const { pipeline } = upgradeLegacyBuiltins(this.readPipelineFile(legacyDir));
+          if (persist) {
+            this.save(botId, pipeline);
+          } else {
+            this.pipelines.set(botId, pipeline);
+          }
+          return pipeline;
+        }
+      }
+      if (!persist) return DEFAULT_PIPELINE;
+      const created: Pipeline = { version: 1, revision: 0, plugins: PII_DEFAULTS.map((plugin) => ({ ...plugin, enabled: true })) };
+      this.save(botId, created);
+      return created;
+    }
+    const { pipeline, upgraded } = upgradeLegacyBuiltins(this.readPipelineFile(directory));
     if (upgraded) {
-      try { this.save(botId, pipeline); }
-      catch { this.pipelines.set(botId, pipeline); }
+      try {
+        this.save(botId, pipeline);
+      } catch {
+        this.pipelines.set(botId, pipeline);
+        this.persisted.add(botId);
+      }
     } else {
       this.pipelines.set(botId, pipeline);
+      this.persisted.add(botId);
     }
     return pipeline;
   }
@@ -124,7 +151,7 @@ export class PiiStore {
   private scanOnDiskBotIds(): string[] {
     if (!existsSync(this.directory)) return [];
     return readdirSync(this.directory, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(e.name))
+      .filter((e) => e.isDirectory() && !isReservedMachinePiiId(e.name) && BOT_ID_SEGMENT_RE.test(e.name))
       .map((e) => e.name)
       .sort();
   }
@@ -136,7 +163,7 @@ export class PiiStore {
         return {
           ready: true,
           botIds: [...new Set(active)]
-            .filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id))
+            .filter((id) => !isReservedMachinePiiId(id) && BOT_ID_SEGMENT_RE.test(id))
             .sort(),
         };
       }
@@ -146,7 +173,7 @@ export class PiiStore {
   }
 
   private readMachineInherited(persist = true): Pipeline {
-    const base = this.readOwn(WORK_THREADS_PII_ID, persist);
+    const base = this.readOwn(MACHINE_INHERITED_PII_ID, persist);
     const { ready, botIds } = this.resolveInheritedBotIds();
     const key = `${this.mutationVersion}|${base.revision}|${ready ? 1 : 0}|${botIds.join(",")}`;
     if (this.inheritedCache?.key === key) return this.inheritedCache.pipeline;
@@ -180,7 +207,7 @@ export class PiiStore {
   }
 
   private read(botId: string, persist = true): Pipeline {
-    return botId === WORK_THREADS_PII_ID ? this.readMachineInherited(persist) : this.readOwn(botId, persist);
+    return botId === MACHINE_INHERITED_PII_ID ? this.readMachineInherited(persist) : this.readOwn(botId, persist);
   }
 
   private save(botId: string, pipeline: Pipeline): void {
@@ -188,6 +215,7 @@ export class PiiStore {
     const serialized = JSON.stringify(pipeline);
     const markSaved = () => {
       this.pipelines.set(botId, pipeline);
+      this.persisted.add(botId);
       this.mutationVersion += 1;
       this.inheritedCache = null;
     };
@@ -248,17 +276,19 @@ export class PiiStore {
   }
 
   hasEnabledFilters(botId: string): boolean {
-    return this.read(botId).plugins.some((plugin) => plugin.enabled);
+    return this.read(botId, botId !== MACHINE_INHERITED_PII_ID).plugins.some((plugin) => plugin.enabled);
   }
 
   hasConfiguredPipeline(botId: string): boolean {
     if (!BOT_ID_SEGMENT_RE.test(botId)) return false;
-    return this.pipelines.has(botId) || existsSync(join(this.directory, botId, "pii"));
+    if (this.pipelines.has(botId) || existsSync(join(this.directory, botId, "pii"))) return true;
+    return botId === MACHINE_INHERITED_PII_ID
+      && existsSync(join(this.directory, LEGACY_MACHINE_PII_ID, "pii"));
   }
 
   policyRevision(botId: string): string {
-    if (botId === WORK_THREADS_PII_ID) {
-      const base = this.readOwn(WORK_THREADS_PII_ID, false);
+    if (botId === MACHINE_INHERITED_PII_ID) {
+      const base = this.readOwn(MACHINE_INHERITED_PII_ID, false);
       const { ready, botIds } = this.resolveInheritedBotIds();
       return `${this.mutationVersion}|${base.revision}|${ready ? 1 : 0}|${botIds.join(",")}`;
     }
@@ -326,7 +356,7 @@ export class PiiStore {
     text: string,
     options?: { excludePluginIds?: ReadonlySet<string> },
   ): Promise<{ text: string; triggeredFilters: { id: string; name: string }[] }> {
-    const pipeline = this.read(botId);
+    const pipeline = this.read(botId, botId !== MACHINE_INHERITED_PII_ID);
     return this.filterPipelineWithResult(pipeline, text, options?.excludePluginIds);
   }
 
@@ -335,7 +365,7 @@ export class PiiStore {
     texts: readonly string[],
     options?: PiiBatchOptions,
   ): Promise<{ texts: string[]; triggeredFilters: { id: string; name: string }[] }> {
-    const pipeline = this.read(botId);
+    const pipeline = this.read(botId, botId !== MACHINE_INHERITED_PII_ID);
     const plugins = this.selectCompiledPlugins(pipeline, options?.excludePluginIds);
     let evaluations;
     try {

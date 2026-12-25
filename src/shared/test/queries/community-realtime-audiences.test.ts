@@ -200,7 +200,9 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
     expect(countChannelReads()).toBe(0);
   });
 
-  it("matches exact union parity in resolveChannelsContentRecipientUserIdsBatch across public, private, botDefault=none, perm_none, DM, blocked DM, group_dm, and work_thread", async () => {
+  it(
+    "matches union parity in resolveChannelsContentRecipientUserIdsBatch across public, private, botDefault=none, DM, and group_dm",
+    async () => {
     const now = "2026-12-24T00:00:00.000Z";
     sqlite.exec(`
       INSERT INTO user (id, name, email, discriminator, "createdAt", "updatedAt", "isBot", "ownerUserId") VALUES
@@ -218,8 +220,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
       INSERT INTO community_channel (id, server_id, name, type, bot_default_permission, creator_id, created_at) VALUES
         ('bot_none_ch', 'server', 'bots-off', 'text', 'none', 'author', '${now}'),
         ('dm_blocked', NULL, NULL, 'dm', 'write', NULL, '${now}'),
-        ('gdm_batch', NULL, 'Team', 'group_dm', 'write', 'author', '${now}'),
-        ('wt_batch', NULL, 'Work', 'work_thread', 'write', 'author', '${now}');
+        ('gdm_batch', NULL, 'Team', 'group_dm', 'write', 'author', '${now}');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
         ('pn_adm', 'bot_none_ch', 'admin_h', 'perm_none', '${now}'),
         ('pn_mut', 'bot_none_ch', 'muted_h', 'perm_none', '${now}'),
@@ -234,8 +235,8 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
 
     const cases: string[][] = [
       ["bot_none_ch", "dm_blocked"],
-      ["dm", "gdm_batch", "wt_batch", "missing"],
-      ["bot_none_ch", "private-text", "private-post", "dm", "dm_blocked", "gdm_batch", "wt_batch", "missing"],
+      ["dm", "gdm_batch", "missing"],
+      ["bot_none_ch", "private-text", "private-post", "dm", "dm_blocked", "gdm_batch", "missing"],
       ["text", "bot_none_ch", "private-text", "dm"],
     ];
 

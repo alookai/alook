@@ -250,20 +250,6 @@ export function evaluateResolvedAuthRow(
     });
   }
 
-  if (type === "work_thread") {
-    const isOwner = ch.creatorId === accountId;
-    const isInvitedOwnerBot =
-      ctx.hasAnchorAccess &&
-      isBotAccount &&
-      row.selfOwnerUserId !== null &&
-      row.selfOwnerUserId === ch.creatorId &&
-      toBool(row.selfBotActive);
-    if (!isOwner && !isInvitedOwnerBot) {
-      return { ok: false, status: 404, code: "not_found", error: "not found" };
-    }
-    return okResolved({ canWrite: true, canManage: isOwner });
-  }
-
   if (type === "group_dm" || isGroupDmSideThread) {
     if ((ch.parentChannelId && (!ctx.parentExists || parent?.type !== "group_dm")) || !ctx.hasAnchorAccess) {
       return { ok: false, status: 404, code: "not_found", error: "not found" };

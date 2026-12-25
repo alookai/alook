@@ -108,7 +108,7 @@ function stubWindowStorage(ownerId = OWNER_ID): Storage {
 
 const readStored = (storage: Storage) => JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}") as StoredUnread
 
-const makeAttentionSnapshot = (channelId: string, lastMessageAt: string | null, lastUnreadSeq: number): AccountAttentionSnapshot => ({
+const makeAttentionSnapshot = (channelId: string, lastUnreadSeq: number): AccountAttentionSnapshot => ({
   scopes: [{
     scopeId: channelId, channelId, kind: "work_thread", serverId: null, parentChannelId: null,
     ordinaryUnread: true, passiveUnread: true, lastUnreadSeq, unreadCount: 1, lastAttentionSeq: null, attentionCount: 0,
@@ -116,18 +116,13 @@ const makeAttentionSnapshot = (channelId: string, lastMessageAt: string | null, 
   items: [], limit: 50, truncated: false,
   included: {
     servers: [], channels: [], dms: [], profiles: [], messages: [],
-    workThreads: [{ channelId, projectId: "proj_1", machineId: "mach_1", title: channelId, status: "idle", lastMessageAt, lastUnreadSeq, unreadCount: 1, pendingInput: null }],
   },
   resources: {
     viewerId: OWNER_ID, servers: [], serverMemberships: [], profiles: [], messages: [],
-    channels: [{
-      id: channelId, type: "work_thread", serverId: null, categoryId: null, name: channelId, topic: "",
-      parentChannelId: null, parentMessageId: null, creatorId: OWNER_ID, position: 0, archived: false,
-      createdAt: SERVER_T_EARLIER, lastMessageAt, messageCount: lastUnreadSeq,
-    }],
-    memberships: [{ channelId, userId: OWNER_ID, relation: "access", source: "explicit" }],
+    channels: [],
+    memberships: [],
   },
-})
+}) as unknown as AccountAttentionSnapshot
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -214,7 +209,7 @@ describe("±10 minute client/server clock-skew behavioral contract", () => {
         const { clearAttentionOptimistically, clearAttentionScopeOptimistically, ingestAttentionSnapshot, restoreAttentionOptimisticSnapshot } = await import("@/lib/community-db/sync-attention")
         const { registry } = await createCommunityQueryOwner(OWNER_ID)
 
-        ingestAttentionSnapshot(registry, makeAttentionSnapshot("wt_with_ts", SERVER_T0, 3))
+        ingestAttentionSnapshot(registry, makeAttentionSnapshot("wt_with_ts", 3))
         expect(registry.collections.attentionScopes.get("wt_with_ts")).toBeUndefined()
         const single = clearAttentionScopeOptimistically(registry, "wt_with_ts", 3)
         expect(readStored(storage)).toEqual(initial)

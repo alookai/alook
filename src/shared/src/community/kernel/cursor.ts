@@ -44,7 +44,7 @@ import type {
 
 const participatingWithNotifySql = (notifyIdCol: SQLWrapper) => sql<number>`
   CASE
-    WHEN ${communityChannel.type} IN ('dm', 'group_dm', 'work_thread') THEN 1
+    WHEN ${communityChannel.type} IN ('dm', 'group_dm') THEN 1
     WHEN ${communityChannel.type} = 'thread' AND ${notifyIdCol} IS NOT NULL THEN 1
     ELSE 0
   END
@@ -53,42 +53,18 @@ const participatingWithNotifySql = (notifyIdCol: SQLWrapper) => sql<number>`
 const userRevSql = (accountId: string) =>
   sql<number>`COALESCE((SELECT r.revision FROM community_read_state_revision r WHERE r.user_id = ${accountId}), 0)`;
 
-const BOT_CREATION_CARD_TYPE = "bot_creation_request";
-const SERVER_SETUP_CARD_TYPE = "server_setup_request";
-const BOT_TRIGGER_CARD_TYPE = "bot_trigger_request";
-
 const hasUnreadAfterSeqInChannelSql = (
   accountId: string,
   channelIdRef: SQLWrapper,
-  channelTypeRef: SQLWrapper,
   watermarkSeqExpr: SQLWrapper,
 ) => sql<boolean>`EXISTS (
   SELECT 1
   FROM community_message k_rem
-  LEFT JOIN community_message_attachment k_rem_att
-    ON k_rem_att.message_id = k_rem.id
-    AND k_rem_att.position = 0
   WHERE k_rem.channel_id = ${channelIdRef}
     AND k_rem.seq > ${watermarkSeqExpr}
     AND k_rem.deleted_at IS NULL
     AND COALESCE(k_rem.type, 'default') NOT IN ('system', 'thread_created')
-    AND (
-      k_rem.author_id != ${accountId}
-      OR (
-        ${channelTypeRef} = 'work_thread'
-        AND (
-          k_rem.author_role = 'work_agent'
-          OR k_rem.type IN (${BOT_CREATION_CARD_TYPE}, ${SERVER_SETUP_CARD_TYPE}, ${BOT_TRIGGER_CARD_TYPE})
-        )
-      )
-    )
-    AND NOT (
-      ${channelTypeRef} = 'work_thread'
-      AND k_rem.author_role = 'work_agent'
-      AND COALESCE(k_rem.type, 'default') NOT IN (${BOT_CREATION_CARD_TYPE}, ${SERVER_SETUP_CARD_TYPE}, ${BOT_TRIGGER_CARD_TYPE}, ${DECISION_CARD_MESSAGE_TYPE})
-      AND k_rem_att.message_id IS NULL
-      AND trim(COALESCE(k_rem.content, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
-    )
+    AND k_rem.author_id != ${accountId}
 )`;
 
 const cursorAdvanceSet = (hasUnread: SQL | number) => ({
@@ -205,7 +181,6 @@ export async function advanceCursor(
             AND ${hasUnreadAfterSeqInChannelSql(
               accountId,
               communityChannel.id,
-              communityChannel.type,
               communityMessage.seq,
             )}
           THEN 1
@@ -355,7 +330,7 @@ export function markManyKernelCursorsBuilder(
             WHEN ${participatingExpr} = 1
               AND ${communityChannel.lastVisibleSeq} > 0
               AND ${targetSeq} < ${communityChannel.lastVisibleSeq}
-              AND ${hasUnreadAfterSeqInChannelSql(userId, communityChannel.id, communityChannel.type, targetSeq)}
+              AND ${hasUnreadAfterSeqInChannelSql(userId, communityChannel.id, targetSeq)}
             THEN 1
             ELSE 0
           END
@@ -388,7 +363,6 @@ export function markManyKernelCursorsBuilder(
           WHEN NOT ${hasUnreadAfterSeqInChannelSql(
             userId,
             accountChannelCursor.channelId,
-            sql`COALESCE((SELECT c.type FROM community_channel c WHERE c.id = excluded.channel_id), 'text')`,
             sql`MAX(excluded.read_seq, ${accountChannelCursor.floorSeq})`,
           )} THEN 0
           ELSE ${accountChannelCursor.hasUnread}

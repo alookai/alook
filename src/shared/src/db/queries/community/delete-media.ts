@@ -143,9 +143,10 @@ async function deleteChannelWithMediaAttempt(
   attempt: number,
 ): Promise<DeleteCommunityMediaResult> {
   const rootScopePredicate = input.serverId === null
-    ? and(isNull(communityChannel.serverId), or(
-      eq(communityChannel.type, "group_dm"), eq(communityChannel.type, "work_thread"), eq(communityChannel.type, "thread"),
-    ))!
+    ? and(
+        isNull(communityChannel.serverId),
+        or(eq(communityChannel.type, "group_dm"), eq(communityChannel.type, "thread")),
+      )!
     : eq(communityChannel.serverId, input.serverId)
   const scopedServerPredicate = input.serverId === null
     ? isNull(communityChannel.serverId)

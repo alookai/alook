@@ -65,8 +65,7 @@ describe("batchReadThreadCreatePreflight (real migrated SQLite)", () => {
         ('ch_priv', 's1', 'cat_priv', 'secret', 'text', 3, 'u_member', 'everyone', 'write', '2026-10-01T00:00:00.000Z'),
         ('grp_1', NULL, NULL, 'Squad', 'group_dm', 0, 'u_owner', 'everyone', 'write', '2026-10-01T00:00:00.000Z'),
         ('dm_1', NULL, NULL, NULL, 'dm', 0, NULL, 'everyone', 'write', '2026-10-01T00:00:00.000Z'),
-        ('dm_blk', NULL, NULL, NULL, 'dm', 0, NULL, 'everyone', 'write', '2026-10-01T00:00:00.000Z'),
-        ('wt_1', NULL, NULL, 'Work', 'work_thread', 0, 'u_owner', 'everyone', 'write', '2026-10-01T00:00:00.000Z');
+        ('dm_blk', NULL, NULL, NULL, 'dm', 0, NULL, 'everyone', 'write', '2026-10-01T00:00:00.000Z');
 
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread) VALUES
         ('cm_poster', 'ch_ro', 'u_poster', 'poster', 'added', '2026-10-01T00:00:00.000Z', 0),
@@ -79,9 +78,7 @@ describe("batchReadThreadCreatePreflight (real migrated SQLite)", () => {
         ('cm_dm1_a', 'dm_1', 'u_owner', 'access', 'added', '2026-10-01T00:00:00.000Z', 0),
         ('cm_dm1_b', 'dm_1', 'u_member', 'access', 'added', '2026-10-01T00:00:00.000Z', 0),
         ('cm_dmb_a', 'dm_blk', 'u_owner', 'access', 'added', '2026-10-01T00:00:00.000Z', 0),
-        ('cm_dmb_b', 'dm_blk', 'u_outsider', 'access', 'added', '2026-10-01T00:00:00.000Z', 0),
-        ('cm_wt_vis', 'wt_1', 'b_visible', 'access', 'added', '2026-10-01T00:00:00.000Z', 0),
-        ('cm_wt_rev', 'wt_1', 'b_revoked', 'access', 'added', '2026-10-01T00:00:00.000Z', 0);
+        ('cm_dmb_b', 'dm_blk', 'u_outsider', 'access', 'added', '2026-10-01T00:00:00.000Z', 0);
 
       INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
         ('fr_blk', 'u_outsider', 'u_owner', 'blocked', '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z');
@@ -98,8 +95,7 @@ describe("batchReadThreadCreatePreflight (real migrated SQLite)", () => {
         ('m_grp', 'grp_1', 'u_member', 'Squad msg', 'default', 1, '2026-10-01T00:01:00.000Z', NULL),
         ('m_grp_removed', 'grp_1', 'u_removed', 'Left squad', 'default', 2, '2026-10-01T00:02:00.000Z', NULL),
         ('m_dm', 'dm_1', 'u_member', 'DM msg', 'default', 1, '2026-10-01T00:01:00.000Z', NULL),
-        ('m_dm_blk', 'dm_blk', 'u_outsider', 'Blocked DM', 'default', 1, '2026-10-01T00:01:00.000Z', NULL),
-        ('m_wt', 'wt_1', 'u_owner', 'Work msg', 'default', 1, '2026-10-01T00:01:00.000Z', NULL);
+        ('m_dm_blk', 'dm_blk', 'u_outsider', 'Blocked DM', 'default', 1, '2026-10-01T00:01:00.000Z', NULL);
 
       INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, creator_id, created_at) VALUES
         ('th_existing', 's1', 'Existing', 'thread', 'ch_pub', 'm_pub_has_th', 'u_owner', '2026-10-01T00:06:00.000Z');
@@ -140,10 +136,6 @@ describe("batchReadThreadCreatePreflight (real migrated SQLite)", () => {
       ["m_dm", "u_owner"],
       ["m_dm", "u_outsider"],
       ["m_dm_blk", "u_owner"],
-      ["m_wt", "u_owner"],
-      ["m_wt", "b_visible"],
-      ["m_wt", "b_revoked"],
-      ["m_wt", "u_outsider"],
       ["m_in_thread", "u_owner"],
     ];
 
@@ -193,7 +185,6 @@ describe("batchReadThreadCreatePreflight (real migrated SQLite)", () => {
         legacyMessage.authorId !== actorUserId
         && !fastAccess.value.channel.parentChannelId
         && fastAccess.value.surface !== "dm"
-        && fastAccess.value.surface !== "work_thread"
       ) {
         const legacyAuthorMember = await requireChannelMember(db, legacyMessage.channelId, legacyMessage.authorId);
         const fastAuthorMember = evaluatePrefetchedMessageSurfaceAccess(

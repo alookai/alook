@@ -51,8 +51,9 @@ import { DiagnosticCollectCommandSchema, type DiagnosticCollectCommand } from ".
 import { RuntimeModelDiscoveryCommandSchema, type RuntimeModelDiscoveryCommand, type RuntimeModelDiscoveryError } from "../models/runtime-models-contract";
 export { RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../models/runtime-models-contract";
 import type {
-  DailyUsageSnapshot, HostMachineTelemetry,
-  ProviderQuotaSnapshot, WorkThreadDailyUsageSnapshot,
+  DailyUsageSnapshot,
+  HostMachineTelemetry,
+  ProviderQuotaSnapshot,
 } from "../models/provider-telemetry";
 
 /* ------------------------------------------------------------------ */
@@ -123,10 +124,10 @@ export interface Sender {
 /* Target — path-style, server-scoped addressing                      */
 /* ------------------------------------------------------------------ */
 
-import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER, WORK_SERVER } from "./ref-constants";
+import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER } from "./ref-constants";
 export {
   DM_SERVER, GROUP_SERVER, LOCAL_CLONES_CHANNEL, LOCAL_CLONES_REF,
-  LOCAL_SERVER, RESERVED_SERVER_NAMES, WORK_SERVER, isReservedServerName,
+  LOCAL_SERVER, RESERVED_SERVER_NAMES, isReservedServerName,
 } from "./ref-constants";
 
 /**
@@ -519,7 +520,7 @@ export interface ListChannelsRequest {
   limit?: number;
 }
 export interface ChannelListLastMessage { at: string; from: string; text: string }
-export interface ChannelListItem<TType extends string = ChannelType | "dm" | "group_dm" | "work_thread" | "thread"> {
+export interface ChannelListItem<TType extends string = ChannelType | "dm" | "group_dm" | "thread"> {
   ref: ChannelRef;
   name: string;
   type: TType;
@@ -532,7 +533,10 @@ export interface ChannelListItem<TType extends string = ChannelType | "dm" | "gr
 }
 export type ListChannelsResult = { groups: ChannelGroup<ChannelListItem["type"]>[] } | { channels: ChannelListItem[] };
 export interface CategoryRef { name: string; private: boolean }
-export interface ChannelGroup<TType extends string = ChannelType | "group_dm" | "work_thread"> { category: CategoryRef | null; channels: ChannelListItem<TType>[] }
+export interface ChannelGroup<TType extends string = ChannelType | "group_dm"> {
+  category: CategoryRef | null;
+  channels: ChannelListItem<TType>[];
+}
 
 /**
  * `alook channel member` result — public channels/forums return a hint
@@ -1000,7 +1004,7 @@ export interface HostAgentActivity {
   state: AgentActivityState;
   usageTimeZone?: string;
   usageDay?: string;
-  dailyUsage?: DailyUsageSnapshot[]; workThreadUsage?: WorkThreadDailyUsageSnapshot[];
+  dailyUsage?: DailyUsageSnapshot[];
   quota?: ProviderQuotaSnapshot;
   modelObservation?: import("../models/model-observation").AgentModelReport; clones?: import("../schemas").HostAgentCloneSnapshot[];
 }
@@ -1284,7 +1288,7 @@ export function parseRef(ref: ChannelRef): ParsedRef {
   if (parts.length < 2) throw new Error(`ref needs /<server>/<channel>: ${ref}`);
   if (parts.length > 3) throw new Error(`ref has too many segments: ${ref}`);
   const server = parts[0];
-  if (server !== DM_SERVER && server !== GROUP_SERVER && server !== WORK_SERVER && server !== LOCAL_SERVER && !parseNameAndTag(server)) {
+  if (server !== DM_SERVER && server !== GROUP_SERVER && server !== LOCAL_SERVER && !parseNameAndTag(server)) {
     throw new Error(`server ref must use a name#discriminator handle: ${ref}`);
   }
   // Trailing "#N" on the last segment pins a message seq.
@@ -1468,8 +1472,6 @@ export type CanonicalRefScope = {
   peerSegment?: string;
   /** Group DM short channel id (`[0-9a-z]{8}`) — for by-group-id or group thread by-root-seq. */
   groupId?: string;
-  /** Work Thread channel id — for by-work-id (`/.work/<channelId>`). */
-  workThreadId?: string;
   /** Optional message seq inside the scoped conversation. */
   seq?: Seq;
 };
@@ -1498,11 +1500,6 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       // Group DM: `/.group/<id>` or `/.group/<id>#<seq>`.
       if (scope.groupId === undefined) return null;
       return formatRef({ server: GROUP_SERVER, channel: scope.groupId, ...seqPart });
-    }
-    case "by-work-id": {
-      // Work Thread: `/.work/<channelId>` or `/.work/<channelId>#<seq>`.
-      if (scope.workThreadId === undefined) return null;
-      return formatRef({ server: WORK_SERVER, channel: scope.workThreadId, ...seqPart });
     }
     default: {
       // Exhaustiveness: a new AddressingTrait value must add a case above.

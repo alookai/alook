@@ -3,7 +3,6 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
-import { hasWorkTurnEmbed } from "../work-turn-embed";
 import { isStoredChannelType, type StoredChannelType } from "../../lib/community-roles";
 import type { Database } from "../../db";
 import { runAtomicBatch } from "../../db/batch";
@@ -67,57 +66,6 @@ function serializeMentionIds(
     ),
   ].sort();
   return ids.length > 0 ? JSON.stringify(ids) : null;
-}
-
-const WORK_TURN_NONCE_PREFIX = "srv:work-turn:";
-const APPROVAL_CARD_TYPES = new Set([
-  "bot_creation_request",
-  "server_setup_request",
-  "bot_trigger_request",
-]);
-
-function isApprovalCardType(type: string | null | undefined): boolean {
-  return typeof type === "string" && APPROVAL_CARD_TYPES.has(type);
-}
-
-function isWorkTurnEmbed(embeds: string | null | undefined): boolean {
-  if (!embeds || !embeds.includes('"work_turn"')) return false;
-  try {
-    const parsed: unknown = JSON.parse(embeds);
-    return Array.isArray(parsed) && hasWorkTurnEmbed(parsed);
-  } catch {
-    return false;
-  }
-}
-
-function inferAuthorRole(
-  cmd: KernelAppendMessageCommand,
-  channelType: StoredChannelType,
-): MessageAuthorRole {
-  if (cmd.authorRole) return cmd.authorRole;
-  if (cmd.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) return "work_agent";
-  if (
-    channelType === "work_thread"
-    && (isApprovalCardType(cmd.type) || isWorkTurnEmbed(cmd.embeds))
-  ) {
-    return "work_agent";
-  }
-  return "member";
-}
-
-function isSilentNoReplyWorkTurn(
-  channelType: StoredChannelType,
-  authorRole: MessageAuthorRole,
-  content: string,
-  msgType: string,
-  attachmentCount: number,
-): boolean {
-  if (channelType !== "work_thread" || authorRole !== "work_agent") return false;
-  if (isApprovalCardType(msgType) || msgType === DECISION_CARD_MESSAGE_TYPE || attachmentCount > 0) {
-    return false;
-  }
-  const trimmed = content.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
-  return trimmed === "NO_REPLY" || trimmed === "`NO_REPLY`";
 }
 
 async function readChannelHeadForAppend(
@@ -249,7 +197,7 @@ async function commitAppendBatch(
   const messageId = cmd.id ?? nanoid();
   const msgType = cmd.type ?? "default";
   const isSystem = msgType === "system" || msgType === "thread_created";
-  const authorRole = inferAuthorRole(cmd, channelType);
+  const authorRole: MessageAuthorRole = cmd.authorRole ?? "member";
   const mentionIdsJson = serializeMentionIds(cmd.mentions);
   const caps = getChannelCaps(channelType, cmd.channelIsPrivate === true);
   const shouldAdvanceAuthor = cmd.advanceAuthorRead !== false;
@@ -454,12 +402,8 @@ async function commitAppendBatch(
     caps.maintainHasUnread &&
     !isSystem &&
     !channelArchived &&
-    !cmd.isArchivedForumPost &&
-    !isSilentNoReplyWorkTurn(channelType, authorRole, cmd.content, msgType, attachmentIds.length)
+    !cmd.isArchivedForumPost
   ) {
-    const includeSelfInWorkThread =
-      caps.supportsWorkAgentRole &&
-      (authorRole === "work_agent" || isApprovalCardType(msgType));
     statements.push(
       db
         .update(accountChannelCursor)
@@ -469,6 +413,7 @@ async function commitAppendBatch(
             eq(accountChannelCursor.channelId, cmd.channelId),
             eq(accountChannelCursor.participating, 1),
             eq(accountChannelCursor.hasUnread, 0),
+            ne(accountChannelCursor.accountId, cmd.authorId),
             sql`MAX(${accountChannelCursor.readSeq}, ${accountChannelCursor.floorSeq}) < ${seqExpr}`,
             ...(channelType === "thread"
               ? [
@@ -480,7 +425,6 @@ async function commitAppendBatch(
                   )`,
                 ]
               : []),
-            ...(includeSelfInWorkThread ? [] : [ne(accountChannelCursor.accountId, cmd.authorId)]),
           ),
         ),
     );

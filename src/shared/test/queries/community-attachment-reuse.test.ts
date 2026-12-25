@@ -239,7 +239,9 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     ).toBeNull();
   });
 
-  it("strictly blocks bots from forwarding 1:1 DM, group_dm, group_dm thread, and work_thread human attachments outward while allowing shared server reuse, same-channel reuse, and remote_clone isolation", async () => {
+  it(
+    "blocks bots from forwarding DM, group_dm, and retired-scope attachments outward while allowing server & same-channel reuse",
+    async () => {
     fixture.sqlite.exec(`
       INSERT INTO user(id, isBot, ownerUserId) VALUES
         ('owner-u', 0, NULL),
@@ -252,17 +254,14 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       INSERT INTO community_channel(id, type, creator_id, created_at) VALUES
         ('owner-dm', 'dm', NULL, 'now'),
         ('other-dm', 'dm', NULL, 'now'),
-        ('gdm-1', 'group_dm', 'owner-u', 'now'),
-        ('wt-1', 'work_thread', 'owner-u', 'now');
+        ('gdm-1', 'group_dm', 'owner-u', 'now');
       INSERT INTO community_channel_member(id, channel_id, user_id, relation, added_at) VALUES
         ('dm-o', 'owner-dm', 'owner-u', 'access', 'now'),
         ('dm-b', 'owner-dm', 'bot-a', 'access', 'now'),
         ('dm2-o', 'other-dm', 'other-u', 'access', 'now'),
         ('dm2-b', 'other-dm', 'bot-a', 'access', 'now'),
         ('gdm-o', 'gdm-1', 'owner-u', 'access', 'now'),
-        ('gdm-b', 'gdm-1', 'bot-a', 'access', 'now'),
-        ('wt-o', 'wt-1', 'owner-u', 'access', 'now'),
-        ('wt-b', 'wt-1', 'bot-a', 'access', 'now');
+        ('gdm-b', 'gdm-1', 'bot-a', 'access', 'now');
       INSERT INTO community_server_member(id, server_id, user_id) VALUES
         ('m-o', 's1', 'owner-u'),
         ('m-ba', 's1', 'bot-a'),
@@ -276,8 +275,6 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     await send("owner-u", "channel", [humanServerFile.id], { authorKind: "human" });
     const humanGroupDmFile = await upload("att-human-gdm", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "gdm-1", [humanGroupDmFile.id], { authorKind: "human" });
-    const humanWorkThreadFile = await upload("att-human-wt", { uploaderId: "owner-u", uploadScope: "human" });
-    await send("owner-u", "wt-1", [humanWorkThreadFile.id], { authorKind: "human" });
     const humanUnsentDraft = await upload("att-human-unsent", { uploaderId: "owner-u", uploadScope: "human" });
 
     // bot-a can READ owner-u's 1:1 DM file, and CAN reuse it within the SAME 1:1 DM
@@ -300,7 +297,11 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     });
     const botBOwn = await upload("att-bot-b", { uploaderId: "bot-b", uploadScope: "bot" });
     await send("bot-b", "channel", [botBOwn.id], { authorKind: "bot" });
-    const ownerWorkThreadUpload = await upload("att-wt", { uploaderId: "owner-u", uploadScope: "work_thread" });
+    // Legacy historical prod D1 row with retired upload_scope='work_thread' must remain unreadable for bot reuse
+    fixture.sqlite.exec(`
+      INSERT INTO community_attachment(id, uploader_id, r2_key, filename, upload_scope, created_at)
+      VALUES ('att-legacy-wt', 'owner-u', 'attachments/legacy-wt.bin', 'legacy-wt.bin', 'work_thread', 'now');
+    `);
 
     // Add a group_dm side thread (type='thread', server_id IS NULL) to verify private side-thread isolation
     fixture.sqlite.exec(`
@@ -309,14 +310,14 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     const humanGroupDmThreadFile = await upload("att-human-gdm-thread", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "gdm-thread-1", [humanGroupDmThreadFile.id], { authorKind: "human" });
 
-    // 1A: Bot MUST NOT forward 1:1 DM, group_dm, group_dm side-thread, work_thread human attachments,
+    // 1A: Bot MUST NOT forward 1:1 DM, group_dm, group_dm side-thread, legacy retired-scope,
     // unsent human drafts, or remote_clone attachments outward
     for (const forbiddenId of [
       humanDmFile.id,
       botAInboundDm.id,
       humanGroupDmFile.id,
       humanGroupDmThreadFile.id,
-      humanWorkThreadFile.id,
+      "att-legacy-wt",
       humanUnsentDraft.id,
       botARemoteB.id,
     ]) {
@@ -324,10 +325,10 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       expect(isMessageAttachmentConflict(err), `${forbiddenId} -> destination`).toBe(true);
       expect(await getBotAttachableAttachmentById(fixture.db, forbiddenId, "bot-a")).toBeNull();
     }
+    expect(await getOwnedAttachmentById(fixture.db, "att-legacy-wt", "owner-u")).toMatchObject({ id: "att-legacy-wt" });
     expect(fixture.sqlite.prepare("SELECT count(*) AS n FROM community_message WHERE channel_id = 'destination'").get()).toEqual({ n: 0 });
-    // Same-channel reuse inside group_dm / work_thread / group_dm side-thread remains permitted
+    // Same-channel reuse inside group_dm / group_dm side-thread remains permitted
     expect(await getBotAttachableAttachmentById(fixture.db, humanGroupDmFile.id, "bot-a", { targetChannelId: "gdm-1" })).toMatchObject({ id: humanGroupDmFile.id });
-    expect(await getBotAttachableAttachmentById(fixture.db, humanWorkThreadFile.id, "bot-a", { targetChannelId: "wt-1" })).toMatchObject({ id: humanWorkThreadFile.id });
     expect(await getBotAttachableAttachmentById(fixture.db, humanGroupDmThreadFile.id, "bot-a", { targetChannelId: "gdm-thread-1" })).toMatchObject({ id: humanGroupDmThreadFile.id });
 
     // 1B: Bot CAN freely reuse/forward shared server-channel, sibling-bot channel, and its own 'bot' uploads!
@@ -345,36 +346,6 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       botBOwn.id,
       botAOwn.id,
     ]);
-
-    // 1D: work_thread scope blocks owner's 1:1 DM & cross-thread work_thread files outward,
-    // allows owner's 'work_thread' upload & shared server files, and scopes work_thread_machine reads strictly to wt-1
-    const wtDmErr = await send("owner-u", "destination", [humanDmFile.id], {
-      authorKind: "human",
-      attachmentUploadScope: "work_thread",
-    }).catch((e) => e);
-    expect(isMessageAttachmentConflict(wtDmErr)).toBe(true);
-    const wtPrivateOutErr = await send("owner-u", "destination", [humanWorkThreadFile.id], {
-      authorKind: "human",
-      attachmentUploadScope: "work_thread",
-    }).catch((e) => e);
-    expect(isMessageAttachmentConflict(wtPrivateOutErr)).toBe(true);
-    const wtOk = await send("owner-u", "channel", [ownerWorkThreadUpload.id, humanServerFile.id], {
-      authorKind: "human",
-      attachmentUploadScope: "work_thread",
-    });
-    expect((await listMessageAttachments(fixture.db, wtOk!.id)).map((r) => r.id)).toEqual([
-      ownerWorkThreadUpload.id,
-      humanServerFile.id,
-    ]);
-    // Scoped work_thread_machine read allows wt-1 attachment and unattached work_thread upload, blocks DM/group_dm/remote_clone
-    const ownerWorkThreadDraft = await upload("att-wt-draft", { uploaderId: "owner-u", uploadScope: "work_thread" });
-    const ownerRemoteClone = await upload("att-owner-rc", { uploaderId: "owner-u", uploadScope: "remote_clone" });
-    const wtReadOpts = { channelId: "wt-1", ownUploadScope: "work_thread" as const, excludeRemoteClone: true };
-    expect(await getReadableAttachmentById(fixture.db, humanWorkThreadFile.id, "owner-u", wtReadOpts)).toMatchObject({ id: humanWorkThreadFile.id });
-    expect(await getReadableAttachmentById(fixture.db, ownerWorkThreadDraft.id, "owner-u", wtReadOpts)).toMatchObject({ id: ownerWorkThreadDraft.id });
-    expect(await getReadableAttachmentById(fixture.db, humanDmFile.id, "owner-u", wtReadOpts)).toBeNull();
-    expect(await getReadableAttachmentById(fixture.db, humanGroupDmFile.id, "owner-u", wtReadOpts)).toBeNull();
-    expect(await getReadableAttachmentById(fixture.db, ownerRemoteClone.id, "owner-u", wtReadOpts)).toBeNull();
 
     // Human forwarding still succeeds for readable 1:1 DM & server attachments, and rejects remote_clone
     const fwdOk = await send("owner-u", "channel", [humanDmFile.id, botBOwn.id], { authorKind: "human" });
@@ -498,20 +469,7 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       botOwnFresh.id,
     ]);
 
-    // 5: Owner's work_thread upload posted inside wt-1 cannot leak outward via work_thread or bot scope
-    const wtPosted = await upload("att-wt-posted", { uploaderId: "owner-u", uploadScope: "work_thread" });
-    await send("owner-u", "wt-1", [wtPosted.id], { authorKind: "human", attachmentUploadScope: "work_thread" });
-    expect(
-      await getBotAttachableAttachmentById(fixture.db, wtPosted.id, "owner-u", { ownUploadScope: "work_thread" }),
-    ).toBeNull();
-    const wtLeakErr = await send("owner-u", "destination", [wtPosted.id], {
-      authorKind: "human",
-      attachmentUploadScope: "work_thread",
-    }).catch((e) => e);
-    expect(isMessageAttachmentConflict(wtLeakErr)).toBe(true);
-    expect(await getBotAttachableAttachmentById(fixture.db, ownerWorkThreadUpload.id, "bot-a")).toBeNull();
-
-    // 6: Unscanned inbound IM attachment (uploadScope='im_inbound') is readable by the bot for local download,
+    // 5: Unscanned inbound IM attachment (uploadScope='im_inbound') is readable by the bot for local download,
     // but NEVER directly attachable/forwardable to any channel, DM, Page, or external-send
     const imInbound = await upload("att-im-inbound", {
       uploaderId: "bot-a",

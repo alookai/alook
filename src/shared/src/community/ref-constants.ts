@@ -4,7 +4,6 @@
  */
 export const DM_SERVER = ".dm";
 export const GROUP_SERVER = ".group";
-export const WORK_SERVER = ".work";
 export const LOCAL_SERVER = ".local";
 export const LOCAL_CLONES_CHANNEL = "clones";
 export const LOCAL_CLONES_REF = `/${LOCAL_SERVER}/${LOCAL_CLONES_CHANNEL}`;
@@ -13,7 +12,6 @@ export const LOCAL_CLONES_REF = `/${LOCAL_SERVER}/${LOCAL_CLONES_CHANNEL}`;
 export const RESERVED_SERVER_NAMES: ReadonlySet<string> = new Set([
   DM_SERVER,
   GROUP_SERVER,
-  WORK_SERVER,
   LOCAL_SERVER,
 ]);
 

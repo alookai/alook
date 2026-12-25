@@ -33,7 +33,7 @@ describe("Messaging Kernel R3 targeted service coverage (resolve-ref, message-di
     expect(await resolveTargetForMember(h.db, "alice", "not-a-valid-ref")).toMatchObject({ error: 400 })
     expect(await resolveTargetForMember(h.db, "alice", "/Kernel#0001/general#1")).toMatchObject({ error: 400 })
     expect(await resolveTargetForMember(h.db, "alice", "/.dm/Bob#0002/#1")).toMatchObject({ error: 404 })
-    expect(await resolveTargetForMember(h.db, "alice", "/.work/wt-1/#1")).toMatchObject({ error: 404 })
+    expect(await resolveTargetForMember(h.db, "alice", "/.work/wt-1/#1")).toMatchObject({ error: 400 })
     expect(await resolveTargetForMember(h.db, "alice", "/.group/bad")).toMatchObject({ error: 400 })
 
     // resolveTargetForMember DM branches: invalid handle, missing user, existing DM, createDmIfMissing=false/true
@@ -52,13 +52,13 @@ describe("Messaging Kernel R3 targeted service coverage (resolve-ref, message-di
       await resolveTargetForMember(h.db, "alice", "/.dm/Carol#0003", { createDmIfMissing: true, callerKind: "human" }),
     ).toMatchObject({ error: 403 })
 
-    // Resolve missing group / work refs
+    // Resolve missing group / retired work refs
     expect(await resolveTargetForMember(h.db, "alice", "/.group/abcd1234")).toMatchObject({
       error: 404,
       message: "group not found",
     })
     expect(await resolveTargetForMember(h.db, "alice", "/.work/nonexistent-wt")).toMatchObject({
-      error: 404,
+      error: 400,
     })
 
     // resolveMessageTarget invalid ref & createDmIfMissing guard failure

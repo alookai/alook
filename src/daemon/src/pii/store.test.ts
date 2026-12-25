@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiiStore } from "./store.js";
+import { MACHINE_INHERITED_PII_ID, PiiStore } from "./store.js";
 import { compilePiiSource, evaluatePii, PiiRunner } from "./evaluator.js";
 import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
 import { PHONE_NUMBER_PLANS } from "./phone-number-plans.js";
@@ -583,7 +583,7 @@ describe("default filter categories", () => {
   });
 });
 
-describe("work_threads local-machine custom PII inheritance", () => {
+describe("machine local-machine custom PII inheritance", () => {
   it("inherits enabled custom PII rules from owned bots, ignores disabled rules, and attributes broken filters", async () => {
     const { store, path } = create();
     await store.local("bot_alpha", {
@@ -612,16 +612,16 @@ describe("work_threads local-machine custom PII inheritance", () => {
       expectedRevision: betaDisabledSnap.revision,
     });
 
-    expect(await store.filterWithResult("work_threads", "send ALPHA_TOKEN now")).toMatchObject({
+    expect(await store.filterWithResult(MACHINE_INHERITED_PII_ID, "send ALPHA_TOKEN now")).toMatchObject({
       triggeredFilters: [{ name: "AlphaSecret" }],
     });
-    expect(await store.filterWithResult("work_threads", "send BETA_TOKEN now")).toMatchObject({
+    expect(await store.filterWithResult(MACHINE_INHERITED_PII_ID, "send BETA_TOKEN now")).toMatchObject({
       triggeredFilters: [{ name: "BetaSecret" }],
     });
-    expect(await store.filterWithResult("work_threads", "contact alice@example.com")).toMatchObject({
+    expect(await store.filterWithResult(MACHINE_INHERITED_PII_ID, "contact alice@example.com")).toMatchObject({
       triggeredFilters: [{ id: "builtin.emails" }],
     });
-    expect(await store.filter("work_threads", "send DISABLED_TOKEN now")).toBe(false);
+    expect(await store.filter(MACHINE_INHERITED_PII_ID, "send DISABLED_TOKEN now")).toBe(false);
 
     const betaPlugin = betaSnap.plugins.find((p) => p.name === "BetaSecret")!;
     await store.manage("bot_beta", {
@@ -630,16 +630,16 @@ describe("work_threads local-machine custom PII inheritance", () => {
       enabled: false,
       expectedRevision: store.list("bot_beta").revision,
     });
-    expect(await store.filter("work_threads", "send BETA_TOKEN now")).toBe(false);
+    expect(await store.filter(MACHINE_INHERITED_PII_ID, "send BETA_TOKEN now")).toBe(false);
 
-    await store.local("work_threads", {
+    await store.local(MACHINE_INHERITED_PII_ID, {
       action: "add",
-      name: "WtLocal",
-      description: "Blocks WT_LOCAL_SECRET",
-      source: 'export default (text: string): boolean => text.includes("WT_LOCAL_SECRET");',
+      name: "MachineLocal",
+      description: "Blocks MACHINE_LOCAL_SECRET",
+      source: 'export default (text: string): boolean => text.includes("MACHINE_LOCAL_SECRET");',
     });
-    expect(await storeAt(path).filter("work_threads", "ALPHA_TOKEN")).toBe(true);
-    expect(await storeAt(path).filter("work_threads", "WT_LOCAL_SECRET")).toBe(true);
+    expect(await storeAt(path).filter(MACHINE_INHERITED_PII_ID, "ALPHA_TOKEN")).toBe(true);
+    expect(await storeAt(path).filter(MACHINE_INHERITED_PII_ID, "MACHINE_LOCAL_SECRET")).toBe(true);
 
     await store.local("bot_alpha", {
       action: "add",
@@ -647,14 +647,14 @@ describe("work_threads local-machine custom PII inheritance", () => {
       description: "Throws on CRASH_ME",
       source: 'export default (text: string): boolean => { if (text.includes("CRASH_ME")) throw new Error("boom"); return false; };',
     });
-    await expect(store.filterWithResult("work_threads", "please CRASH_ME")).rejects.toMatchObject({
+    await expect(store.filterWithResult(MACHINE_INHERITED_PII_ID, "please CRASH_ME")).rejects.toMatchObject({
       code: "PII_PLUGIN_FAILED",
       pluginName: "FlakyFilter",
       hint: expect.stringContaining("Home -> Privacy"),
     });
   });
 
-  it("merges only active host-owned bots into work_threads and ignores stale/deleted bot dirs on disk", async () => {
+  it("merges only active host-owned bots into machine PII and ignores stale/deleted bot dirs on disk", async () => {
     const { store, path } = create();
     await store.local("bot_active", {
       action: "add",
@@ -673,15 +673,15 @@ describe("work_threads local-machine custom PII inheritance", () => {
     const scoped = new PiiStore(path, { getActiveBotIds: () => activeIds });
     stores.push(scoped);
 
-    const revWithBot = scoped.policyRevision("work_threads");
+    const revWithBot = scoped.policyRevision(MACHINE_INHERITED_PII_ID);
     expect(scoped.policyRevision("bot_active")).toBe("1");
-    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
-    expect(await scoped.filter("work_threads", "DELETED_SECRET")).toBe(false);
+    expect(await scoped.filter(MACHINE_INHERITED_PII_ID, "ACTIVE_SECRET")).toBe(true);
+    expect(await scoped.filter(MACHINE_INHERITED_PII_ID, "DELETED_SECRET")).toBe(false);
     writeFileSync(fileFor(path, "bot_deleted"), "corrupt-stale-dir");
-    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
+    expect(await scoped.filter(MACHINE_INHERITED_PII_ID, "ACTIVE_SECRET")).toBe(true);
     activeIds = [];
-    expect(scoped.policyRevision("work_threads")).not.toBe(revWithBot);
-    expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(false);
+    expect(scoped.policyRevision(MACHINE_INHERITED_PII_ID)).not.toBe(revWithBot);
+    expect(await scoped.filter(MACHINE_INHERITED_PII_ID, "ACTIVE_SECRET")).toBe(false);
   });
 
   it("fails closed on corrupt inherited active bot configs with warn log while isolating inactive/deleted dirs", async () => {
@@ -710,8 +710,8 @@ describe("work_threads local-machine custom PII inheritance", () => {
     stores.push(scoped);
 
     // Before botSync is ready (undefined), corrupt on-disk bot config fails closed instead of silently dropping rules
-    const unreadyRev = scoped.policyRevision("work_threads");
-    await expect(scoped.filter("work_threads", "GOOD_SECRET")).rejects.toMatchObject({
+    const unreadyRev = scoped.policyRevision(MACHINE_INHERITED_PII_ID);
+    await expect(scoped.filter(MACHINE_INHERITED_PII_ID, "GOOD_SECRET")).rejects.toMatchObject({
       code: "PII_CONFIG_UNAVAILABLE",
     });
     expect(warnings).toContainEqual({
@@ -719,19 +719,96 @@ describe("work_threads local-machine custom PII inheritance", () => {
       fields: { botId: "bot_corrupt", code: "PII_CONFIG_UNAVAILABLE" },
     });
 
-    // Once active bots include bot_corrupt, work_threads still fails closed (never silently drops bot_corrupt rules)
+    // Once active bots include bot_corrupt, machine PII still fails closed (never silently drops bot_corrupt rules)
     activeIds = ["bot_good", "bot_corrupt"];
-    expect(scoped.policyRevision("work_threads")).not.toBe(unreadyRev);
-    await expect(scoped.filter("work_threads", "GOOD_SECRET")).rejects.toMatchObject({
+    expect(scoped.policyRevision(MACHINE_INHERITED_PII_ID)).not.toBe(unreadyRev);
+    await expect(scoped.filter(MACHINE_INHERITED_PII_ID, "GOOD_SECRET")).rejects.toMatchObject({
       code: "PII_CONFIG_UNAVAILABLE",
     });
     // Independent per-bot evaluation for bot_good remains unaffected
     expect(await scoped.filter("bot_good", "GOOD_SECRET")).toBe(true);
 
-    // Once active bots exclude corrupt/stale dirs, work_threads narrows cleanly to active bots
+    // Once active bots exclude corrupt/stale dirs, machine PII narrows cleanly to active bots
     activeIds = ["bot_good"];
-    expect(await scoped.filter("work_threads", "GOOD_SECRET")).toBe(true);
-    expect(await scoped.filter("work_threads", "STALE_SECRET")).toBe(false);
+    expect(await scoped.filter(MACHINE_INHERITED_PII_ID, "GOOD_SECRET")).toBe(true);
+    expect(await scoped.filter(MACHINE_INHERITED_PII_ID, "STALE_SECRET")).toBe(false);
+  });
+
+  it("uses machine/pii on fresh stores, reads legacy work_threads/pii, and makes machine/pii authoritative on write", async () => {
+    // a. Fresh store only creates <dir>/machine/pii and never creates <dir>/work_threads
+    const fresh = create();
+    expect(fresh.store.hasConfiguredPipeline(MACHINE_INHERITED_PII_ID)).toBe(false);
+    expect(await fresh.store.filter(MACHINE_INHERITED_PII_ID, "alice@example.com")).toBe(true);
+    expect(existsSync(join(fresh.path, "work_threads"))).toBe(false);
+    await fresh.store.local(MACHINE_INHERITED_PII_ID, {
+      action: "add",
+      name: "FreshRule",
+      description: "Blocks FRESH_SECRET",
+      source: 'export default (text: string): boolean => text.includes("FRESH_SECRET");',
+    });
+    expect(existsSync(fileFor(fresh.path, MACHINE_INHERITED_PII_ID))).toBe(true);
+    expect(existsSync(join(fresh.path, "work_threads"))).toBe(false);
+    expect(fresh.store.hasConfiguredPipeline(MACHINE_INHERITED_PII_ID)).toBe(true);
+
+    // b. Upgrade with pre-existing legacy <dir>/work_threads/pii/pipelines.json reads transparently without mutating legacy dir
+    const upgraded = create();
+    const legacyDir = join(upgraded.path, "work_threads", "pii");
+    const legacyFile = join(legacyDir, "pipelines.json");
+    mkdirSync(legacyDir, { recursive: true });
+    const legacyPayload = JSON.stringify({
+      version: 1,
+      revision: 4,
+      plugins: [
+        ...PII_DEFAULTS.map((plugin) => ({ ...plugin, enabled: true })),
+        {
+          id: "legacy-custom-1",
+          name: "LegacyRule",
+          description: "Blocks LEGACY_WT_SECRET",
+          enabled: true,
+          source: 'export default (text: string): boolean => text.includes("LEGACY_WT_SECRET");',
+        },
+      ],
+    });
+    writeFileSync(legacyFile, legacyPayload);
+
+    expect(upgraded.store.hasConfiguredPipeline(MACHINE_INHERITED_PII_ID)).toBe(true);
+    expect(upgraded.store.policyRevision(MACHINE_INHERITED_PII_ID)).toContain("|4|");
+    expect(await upgraded.store.filterWithResult(MACHINE_INHERITED_PII_ID, "send LEGACY_WT_SECRET")).toMatchObject({
+      triggeredFilters: [{ id: "legacy-custom-1", name: "LegacyRule" }],
+    });
+    expect(existsSync(join(upgraded.path, MACHINE_INHERITED_PII_ID, "pii"))).toBe(false);
+    expect(readFileSync(legacyFile, "utf8")).toBe(legacyPayload);
+
+    // Corrupt legacy pipelines.json fails closed when machine/pii does not exist yet
+    const corruptLegacy = create();
+    const corruptLegacyDir = join(corruptLegacy.path, "work_threads", "pii");
+    mkdirSync(corruptLegacyDir, { recursive: true });
+    writeFileSync(join(corruptLegacyDir, "pipelines.json"), "{corrupt-legacy");
+    expect(corruptLegacy.store.hasConfiguredPipeline(MACHINE_INHERITED_PII_ID)).toBe(true);
+    expect(() => corruptLegacy.store.policyRevision(MACHINE_INHERITED_PII_ID)).toThrow("PII_CONFIG_UNAVAILABLE");
+    await expect(corruptLegacy.store.filter(MACHINE_INHERITED_PII_ID, "anything")).rejects.toMatchObject({
+      code: "PII_CONFIG_UNAVAILABLE",
+    });
+
+    // c. Mutating MACHINE_INHERITED_PII_ID writes to machine/pii preserving legacy rules; machine/pii becomes strictly authoritative
+    const added = await upgraded.store.local(MACHINE_INHERITED_PII_ID, {
+      action: "add",
+      name: "NewMachineRule",
+      description: "Blocks NEW_MACHINE_SECRET",
+      source: 'export default (text: string): boolean => text.includes("NEW_MACHINE_SECRET");',
+    });
+    expect(added.revision).toBe(5);
+    expect(existsSync(fileFor(upgraded.path, MACHINE_INHERITED_PII_ID))).toBe(true);
+    // Legacy file stays intact for rollback safety
+    expect(readFileSync(legacyFile, "utf8")).toBe(legacyPayload);
+
+    // Even if leftover work_threads/pii is corrupted later, machine/pii stays authoritative
+    // and work_threads is never scanned as a bot directory
+    writeFileSync(legacyFile, "{stale-corrupt-legacy-after-migration");
+    const restarted = storeAt(upgraded.path);
+    expect(await restarted.filter(MACHINE_INHERITED_PII_ID, "LEGACY_WT_SECRET")).toBe(true);
+    expect(await restarted.filter(MACHINE_INHERITED_PII_ID, "NEW_MACHINE_SECRET")).toBe(true);
+    expect(await restarted.filter(MACHINE_INHERITED_PII_ID, "clean text")).toBe(false);
   });
 
   it("leaves no empty pii directory on failed save (incl. 0o000 EACCES), isolates sandbox cache & interrupt flag, and supports excludePluginIds", async () => {

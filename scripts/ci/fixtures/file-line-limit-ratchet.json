@@ -3,7 +3,7 @@
   "policy": "monotonic_1000_line_production_file_ratchet",
   "maxLines": 1000,
   "maxLinesByFile": {
-    "src/shared/src/community/cli-contract.ts": 1632,
+    "src/shared/src/community/cli-contract.ts": 1629,
     "src/shared/src/db/queries/community/bot.ts": 1203,
     "src/shared/src/db/queries/community/channel.ts": 1550,
     "src/shared/src/db/queries/community/friendship.ts": 1108,

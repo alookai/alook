@@ -9,21 +9,18 @@ export function getChannelCaps(
   type: StoredChannelType,
   isPrivate: boolean,
 ): KernelChannelCaps {
-  const participating =
-    type === "dm" || type === "group_dm" || type === "thread" || type === "work_thread";
-  const effectivePrivate =
-    type === "dm" || type === "group_dm" || type === "work_thread" ? true : isPrivate;
+  const participating = type === "dm" || type === "group_dm" || type === "thread";
+  const effectivePrivate = type === "dm" || type === "group_dm" ? true : isPrivate;
   return {
     type,
     isPrivate: effectivePrivate,
     cursorModel: participating ? "participating" : "sparse",
     participating,
     maintainHasUnread: participating,
-    defaultNotificationLevel: type === "work_thread" ? "mentions" : "all",
+    defaultNotificationLevel: "all",
     systemAdvancesVisibleHead: false,
     supportsThreads: type === "text" || type === "forum" || type === "group_dm",
     supportsForumArchive: type === "forum" || type === "thread",
-    supportsWorkAgentRole: type === "work_thread",
-    usesFloorSeqOnJoin: type !== "dm" && type !== "work_thread",
+    usesFloorSeqOnJoin: type !== "dm",
   };
 }

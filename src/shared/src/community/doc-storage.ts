@@ -82,7 +82,6 @@ export interface DocStorageEnv {
 export type DocAccessActor =
   | { kind: "human"; userId: string }
   | { kind: "bot"; userId: string; ownerUserId: string }
-  | { kind: "work_thread_machine"; userId?: string; ownerUserId?: string; machineId?: string; workThreadId?: string }
 
 function docContentKey(pageId: string): string {
   return `docs/${pageId}/content.md`
@@ -507,7 +506,7 @@ async function findReadablePageForActor(
   sourceMessageId?: string,
   fallbackDb?: Database,
 ) {
-  const viewerId = actor.kind === "work_thread_machine" ? (actor.ownerUserId ?? actor.userId) : actor.userId
+  const viewerId = actor.userId
   if (!viewerId) return null
   const find = async (targetDb: Database) => {
     if (sourceMessageId) {
@@ -523,9 +522,7 @@ async function findReadablePageForActor(
   }
   if (!resolved) return null
   const isOwner = actor.kind === "human" && resolved.page.ownerUserId === actor.userId
-  const isHouseholdAgent =
-    (actor.kind === "bot" || actor.kind === "work_thread_machine")
-    && (actor.ownerUserId ?? actor.userId) === resolved.page.ownerUserId
+  const isHouseholdAgent = actor.kind === "bot" && actor.ownerUserId === resolved.page.ownerUserId
   return { ...resolved, viewerId, isOwner, isHousehold: isOwner || isHouseholdAgent }
 }
 
@@ -545,12 +542,9 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
   linked: ReadablePageRow | null,
   actor: DocAccessActor,
 ) {
-  const viewerId = actor.kind === "work_thread_machine" ? (actor.ownerUserId ?? actor.userId) : actor.userId
+  const viewerId = actor.userId
   const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
-  const isHousehold =
-    isOwner
-    || ((actor.kind === "bot" || actor.kind === "work_thread_machine")
-      && (actor.ownerUserId ?? actor.userId) === page.ownerUserId)
+  const isHousehold = isOwner || (actor.kind === "bot" && actor.ownerUserId === page.ownerUserId)
   const makeResult = (
     canWrite: boolean,
     canManageShare: boolean,
@@ -563,7 +557,7 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
     writableChannels,
   })
   if (isHousehold) return makeResult(true, isOwner)
-  if (!viewerId || actor.kind === "work_thread_machine") return makeResult(false, false)
+  if (!viewerId) return makeResult(false, false)
 
   const candidates = linked
     ? [{ channelId: linked.channelId, serverId: linked.channelServerId, type: linked.channelType, embeds: linked.sourceMessageEmbeds, authorId: linked.sourceAuthorId, authorIsBot: linked.sourceAuthorIsBot, authorOwnerUserId: linked.sourceAuthorOwnerUserId }]

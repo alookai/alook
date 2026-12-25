@@ -9,7 +9,6 @@ import {
   isDmRef,
   parseFullMessageRef,
   parseRef,
-  WORK_SERVER,
 } from "./cli-contract"
 import { advanceCursor } from "./kernel/cursor"
 import type { Database } from "../db"
@@ -67,12 +66,6 @@ describe("Canonical Ref / #seq and cursor monotonicity property invariants", () 
         server: fc.constant(GROUP_SERVER),
         channel: shortIdArb,
         threadRootSeq: seqArb,
-      }),
-      // Work Thread
-      fc.record({
-        server: fc.constant(WORK_SERVER),
-        channel: shortIdArb,
-        threadRootSeq: fc.constant(undefined as number | undefined),
       }),
     )
 

@@ -161,7 +161,6 @@ export async function getAccountDeletionSnapshot(
     .where(or(
       inArray(communityChannel.serverId, ownedServerIdsQuery),
       inArray(communityChannel.parentMessageId, authoredMessageIdsQuery),
-      and(eq(communityChannel.type, "work_thread"), inArray(communityChannel.creatorId, identitiesQuery)),
     ))
   const doomedMessageIdsQuery = db
     .select({ id: communityMessage.id })
@@ -299,15 +298,6 @@ function deleteOwnedMemesBuilder(
     .where(inArray(communityUserMeme.ownerUserId, identitiesQuery))
 }
 
-function deleteWorkThreadChannelsBuilder(
-  db: Database,
-  identitiesQuery: SQLWrapper,
-) {
-  return db
-    .delete(communityChannel)
-    .where(and(eq(communityChannel.type, "work_thread"), inArray(communityChannel.creatorId, identitiesQuery)))
-}
-
 export async function deleteAccountRows(
   db: Database,
   snapshot: AccountDeletionSnapshot,
@@ -409,20 +399,11 @@ export async function deleteAccountRows(
         MAX(${accountChannelCursor.readSeq}, ${accountChannelCursor.floorSeq}) >= COALESCE((
           SELECT MAX(m.seq)
           FROM community_message m
-          INNER JOIN community_channel c ON c.id = ${accountChannelCursor.channelId}
           WHERE m.channel_id = ${accountChannelCursor.channelId}
             AND m.author_id NOT IN (${identitiesQuery})
             AND m.deleted_at IS NULL
             AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
-            AND (
-              m.author_id != ${accountChannelCursor.accountId}
-              OR (c.type = 'work_thread' AND m.author_role = 'work_agent')
-            )
-            AND NOT (
-              c.type = 'work_thread'
-              AND m.author_role = 'work_agent'
-              AND trim(COALESCE(m.content, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
-            )
+            AND m.author_id != ${accountChannelCursor.accountId}
         ), 0)
       `,
     )),
@@ -444,7 +425,6 @@ export async function deleteAccountRows(
     deleteOwnedPagesBuilder(db, identitiesQuery),
     deleteOwnedMemesBuilder(db, identitiesQuery),
     db.delete(communityServer).where(inArray(communityServer.ownerId, identitiesQuery)),
-    deleteWorkThreadChannelsBuilder(db, identitiesQuery),
     db.delete(communityAttachment).where(inArray(communityAttachment.id, unreferencedOwnedAttachmentIdsQuery)),
     db.delete(communityDiagnosticReport).where(inArray(communityDiagnosticReport.ownerUserId, identitiesQuery)),
     db.delete(communityFriendship).where(inArray(communityFriendship.needsOwnerApproval, identitiesQuery)),

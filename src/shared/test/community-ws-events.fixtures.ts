@@ -398,16 +398,6 @@ export const communityWsEventFixtures = {
         ],
       },
     ],
-    runningWorkThreads: [
-      {
-        channelId: "wt-1",
-        title: "Fix tests",
-        projectId: "proj-1",
-        projectName: "alook",
-        updatedAt: "2026-01-01T00:00:05.000Z",
-        lastMessageAt: "2026-01-01T00:00:05.000Z",
-      },
-    ],
   },
   "community:bot.runtime_update": {
     type: "community:bot.runtime_update",

@@ -411,7 +411,6 @@ type ContiguousTailRow = {
   seq: number
   authorId: string
   type?: string | null
-  authorRole?: string | null
   content?: string | null
   deletedAt?: string | null
   attachments?: readonly unknown[]
@@ -427,7 +426,6 @@ function toContiguousTailRow(row: MessageRow): ContiguousTailRow {
     seq: row.seq,
     authorId: row.authorId,
     type: row.type,
-    authorRole: row.authorRole,
     content: row.content,
     deletedAt: row.deletedAt,
     attachments: row.attachments,

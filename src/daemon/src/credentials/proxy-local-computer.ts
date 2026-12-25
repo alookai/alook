@@ -16,7 +16,7 @@ import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
 import { checkTextsForPii, logPiiFailure, writePiiError, type PiiLogSink, type PiiProxy } from "../pii/proxy.js";
-import { WORK_THREADS_PII_ID } from "../pii/store.js";
+import { MACHINE_INHERITED_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
   REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
@@ -58,9 +58,9 @@ const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
 const MAX_ACTORS = 8;
 
 function resolveRemoteTunnelPiiSubjects(piiProxy: PiiProxy, agentId: string): string[] {
-  if (!agentId || agentId === WORK_THREADS_PII_ID) return [WORK_THREADS_PII_ID];
-  if (piiProxy.hasConfiguredPipeline && !piiProxy.hasConfiguredPipeline(agentId)) return [WORK_THREADS_PII_ID];
-  return [WORK_THREADS_PII_ID, agentId];
+  if (!agentId || agentId === MACHINE_INHERITED_PII_ID) return [MACHINE_INHERITED_PII_ID];
+  if (piiProxy.hasConfiguredPipeline && !piiProxy.hasConfiguredPipeline(agentId)) return [MACHINE_INHERITED_PII_ID];
+  return [MACHINE_INHERITED_PII_ID, agentId];
 }
 
 async function scanLocalPiiResponse(

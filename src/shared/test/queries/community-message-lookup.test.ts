@@ -46,7 +46,6 @@ describe("community message lookup queries", () => {
         { id: "chan-srv", serverId: "srv_1", type: "text" },
         { id: "chan-gdm", serverId: null, type: "group_dm" },
         { id: "chan-dm", serverId: null, type: "dm" },
-        { id: "chan-wt", serverId: null, type: "work_thread" },
       ]);
       await seedMessages(db, [
         { id: "m-human", channelId: "chan-srv", authorId: "u_hidden_owner", seq: 1 },
@@ -58,8 +57,6 @@ describe("community message lookup queries", () => {
         { id: "m-gdm-fr-rev", channelId: "chan-gdm", authorId: "b_friend_rev", seq: 3 },
         { id: "m-dm-hidden", channelId: "chan-dm", authorId: "b_srv_hidden", seq: 1 },
         { id: "m-dm-friend", channelId: "chan-dm", authorId: "b_friend_fwd", seq: 2 },
-        { id: "m-wt-foreign", channelId: "chan-wt", authorId: "b_friend_fwd", seq: 1 },
-        { id: "m-wt-own", channelId: "chan-wt", authorId: "b_own", seq: 2 },
       ]);
 
       // Lean lookup without visibilityForUserId
@@ -70,7 +67,7 @@ describe("community message lookup queries", () => {
       });
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 99)).resolves.toBeNull();
 
-      // Visibility-aware lookup across Server (hide_my_bots=1 vs 0), Group DM, DM, work_thread, and own bot
+      // Visibility-aware lookup across Server (hide_my_bots=1 vs 0), Group DM, DM, and own bot
       const visOpts = { visibilityForUserId: "u_owner" };
       captured.length = 0;
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 1, visOpts)).resolves.toMatchObject({
@@ -99,12 +96,6 @@ describe("community message lookup queries", () => {
       });
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-dm" }, 2, visOpts)).resolves.toMatchObject({
         id: "m-dm-friend", authorIsVisibleBot: true,
-      });
-      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-wt" }, 1, visOpts)).resolves.toMatchObject({
-        id: "m-wt-foreign", authorIsVisibleBot: false,
-      });
-      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-wt" }, 2, visOpts)).resolves.toMatchObject({
-        id: "m-wt-own", authorIsVisibleBot: true,
       });
 
       // Live-captured EQP: 0 full-table SCANs and 0 TEMP B-TREE on visibility-aware message identity lookup

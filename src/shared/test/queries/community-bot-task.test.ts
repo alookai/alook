@@ -661,7 +661,9 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(banned.removedMarks).toEqual([{ userId: "b_sam", channelId: "th_pub", messageId: "m_thread_msg" }])
   })
 
-  it("enforces bot readability boundaries across dm, work_thread, private unattended, hide_my_bots + overrides, and soft-deleted bots, and keeps EQP optimal (P1-1 / P2-2)", async () => {
+  it(
+    "enforces bot readability across dm, private unattended, hide_my_bots + overrides, and soft-deleted bots with optimal EQP",
+    async () => {
     const captured: Array<{ sql: string; params: unknown[] }> = []
     const { sqlite, db } = seedFixture({
       logQuery: (sql, params) => {
@@ -690,22 +692,17 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       INSERT INTO community_channel (id, server_id, category_id, name, type, bot_default_permission, creator_id, created_at) VALUES
         ('ch_dm_ok', NULL, NULL, 'dm', 'dm', 'write', 'u_owner', '${t0}'),
         ('ch_dm_no_bot', NULL, NULL, 'dm2', 'dm', 'write', 'u_owner', '${t0}'),
-        ('ch_wt', NULL, NULL, 'Work', 'work_thread', 'write', 'u_owner', '${t0}'),
         ('ch_priv_unatt', 'srv_1', 'cat_priv_bound', 'unattended', 'text', 'write', 'u_other', '${t0}'),
         ('ch_nobot_hide', 'srv_1', NULL, 'nobot-hide', 'text', 'none', 'u_owner', '${t0}');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
         ('cm_dm_ok_o', 'ch_dm_ok', 'u_owner', 'access', '${t0}'),
         ('cm_dm_ok_b', 'ch_dm_ok', 'b_alli', 'access', '${t0}'),
         ('cm_dm_no_o', 'ch_dm_no_bot', 'u_owner', 'access', '${t0}'),
-        ('cm_wt_alli', 'ch_wt', 'b_alli', 'access', '${t0}'),
-        ('cm_wt_sam', 'ch_wt', 'b_sam', 'access', '${t0}'),
-        ('cm_wt_other', 'ch_wt', 'b_other', 'access', '${t0}'),
         ('cm_unatt_other', 'ch_priv_unatt', 'u_other', 'access', '${t0}'),
         ('cm_unatt_alli', 'ch_priv_unatt', 'b_alli', 'access', '${t0}');
       INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
         ('m_dm_ok', 'u_owner', 'DM ok', 'default', '${t0}', 'ch_dm_ok', 1),
         ('m_dm_no_bot', 'u_owner', 'DM no bot', 'default', '${t0}', 'ch_dm_no_bot', 1),
-        ('m_wt', 'u_owner', 'Work task', 'default', '${t0}', 'ch_wt', 1),
         ('m_unatt', 'u_owner', 'Unattended priv', 'default', '${t0}', 'ch_priv_unatt', 1),
         ('m_nobot_hide', 'u_owner', 'No bot default', 'default', '${t0}', 'ch_nobot_hide', 1);
     `)
@@ -714,12 +711,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     await markMessage(db, { userId: "b_alli", channelId: "ch_dm_ok", messageId: "m_dm_ok", note: "DM active" })
     await markMessage(db, { userId: "b_alli", channelId: "ch_dm_no_bot", messageId: "m_dm_no_bot", note: "DM orphan" })
 
-    // 2. work_thread: active owned bot (b_alli) visible; inactive bot (b_sam) & foreign-owner bot (b_other) excluded
-    await markMessage(db, { userId: "b_alli", channelId: "ch_wt", messageId: "m_wt", note: "WT active" })
-    await markMessage(db, { userId: "b_sam", channelId: "ch_wt", messageId: "m_wt", note: "WT inactive" })
-    await markMessage(db, { userId: "b_other", channelId: "ch_wt", messageId: "m_wt", note: "WT wrong owner" })
-
-    // 3. Soft-deleted bot with uncleaned mark & done event excluded everywhere
+    // 2. Soft-deleted bot with uncleaned mark & done event excluded everywhere
     await markMessage(db, { userId: "b_deleted", channelId: "ch_pub", messageId: "m_pub", note: "Deleted bot mark" })
     await appendBotTaskEvent(db, {
       ownerUserId: "u_owner",
@@ -738,7 +730,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     await markMessage(db, { userId: "b_alli", channelId: "ch_nobot_hide", messageId: "m_nobot_hide", note: "NoBot" })
     await markMessage(db, { userId: "b_sam", channelId: "ch_nobot_hide", messageId: "m_nobot_hide", note: "NoBot Sam" })
 
-    const anchors = ["ch_pub", "ch_dm_ok", "ch_dm_no_bot", "ch_wt", "ch_priv_unatt", "ch_nobot_hide"]
+    const anchors = ["ch_pub", "ch_dm_ok", "ch_dm_no_bot", "ch_priv_unatt", "ch_nobot_hide"]
     const list1 = await listOwnerBotTaskData(db, {
       ownerUserId: "u_owner",
       botIds: ["b_alli", "b_sam", "b_deleted"],
@@ -748,7 +740,6 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(list1.activeMarks.map((r) => `${r.botId}:${r.messageId}`).sort()).toEqual([
       "b_alli:m_dm_ok",
       "b_alli:m_nobot_hide",
-      "b_alli:m_wt",
       "b_sam:m_nobot_hide",
     ])
     expect(list1.recentDoneEvents.some((r) => r.botId === "b_deleted")).toBe(false)

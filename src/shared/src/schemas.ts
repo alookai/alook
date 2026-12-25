@@ -30,7 +30,6 @@ import {
   DailyUsageSnapshotSchema,
   ProviderQuotaSnapshotListSchema,
   ProviderQuotaSnapshotSchema,
-  WorkThreadDailyUsageListSchema,
 } from "./models/provider-telemetry";
 import {
   ALLOWED_ICON_MIME_TYPES,
@@ -266,7 +265,6 @@ export const AgentActivityMessageSchema = z.object({
   usageTimeZone: z.string().min(1).max(128).optional(),
   usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   dailyUsage: z.array(DailyUsageSnapshotSchema).max(DAILY_TOKEN_USAGE_WINDOW_DAYS).optional(),
-  workThreadUsage: WorkThreadDailyUsageListSchema.optional(),
   quota: ProviderQuotaSnapshotSchema.optional(),
   modelObservation: AgentModelReportSchema.optional(),
   clones: z.array(HostAgentCloneSnapshotSchema).max(MAX_AGENT_CLONE_SNAPSHOTS).optional(),
@@ -277,7 +275,6 @@ export const MachineTelemetryMessageSchema = z.object({
   type: z.literal("machine_telemetry"),
   usageTimeZone: z.string().min(1).max(128).optional(),
   usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  workThreadUsage: WorkThreadDailyUsageListSchema.optional(),
   analyticsEvents: z.array(z.record(z.string(), z.unknown())).max(ANALYTICS_MAX_BATCH_EVENTS).optional(),
 });
 

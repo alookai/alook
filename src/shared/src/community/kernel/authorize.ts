@@ -5,7 +5,6 @@ import {
   formatCanonicalRef,
   GROUP_SERVER,
   parseRef,
-  WORK_SERVER,
   type ChannelRef,
 } from "../cli-contract";
 import {
@@ -323,20 +322,14 @@ export async function resolveAndAuthorize(
     return { ok: false, status: 400, code: "invalid_ref", error: "invalid ref" };
   }
 
-  if (parsed.server === WORK_SERVER || (parsed.server === GROUP_SERVER && parsed.threadRootSeq === undefined)) {
-    const type = parsed.server === WORK_SERVER ? "work_thread" : "group_dm";
+  if (parsed.server === GROUP_SERVER && parsed.threadRootSeq === undefined) {
     const row = await queryChannelIdAuthRow(
       db,
       input.accountId,
       includeComm,
-      and(eq(communityChannel.id, parsed.channel), eq(communityChannel.type, type))!,
+      and(eq(communityChannel.id, parsed.channel), eq(communityChannel.type, "group_dm"))!,
     );
-    const canonicalRef =
-      formatCanonicalRef(
-        type === "work_thread"
-          ? { type: "work_thread", workThreadId: parsed.channel }
-          : { type: "group_dm", groupId: parsed.channel },
-      ) ?? undefined;
+    const canonicalRef = formatCanonicalRef({ type: "group_dm", groupId: parsed.channel }) ?? undefined;
     return evaluateResolvedAuthRow(row, input.accountId, { includeCommunicationChecks: includeComm, canonicalRef });
   }
   if (parsed.server === DM_SERVER) return resolveDmRef(db, input.accountId, parsed.channel, includeComm, parsed.threadRootSeq);

@@ -167,7 +167,6 @@ describe("resolveNotificationEligibilityForUsers", () => {
         { id: "ch_priv", serverId: "srv_p", categoryId: "cat_priv", name: "vault", type: "text", creatorId: "owner", defaultNotificationLevel: "all" },
         { id: "th_priv", serverId: "srv_p", name: "vault-thread", type: "thread", parentChannelId: "ch_priv", creatorId: "owner" },
         { id: "gdm_1", name: "Group", type: "group_dm", creatorId: "owner" },
-        { id: "wt_1", name: "Work", type: "work_thread", creatorId: "owner" },
       ]).run();
       await db.insert(communityChannelMember).values([
         // perm_none on ch_bot_none for admin (human admin bypasses!) and member (blocked!)
@@ -179,18 +178,15 @@ describe("resolveNotificationEligibilityForUsers", () => {
         { id: "cm_4", channelId: "ch_priv", userId: "member", relation: "access" },
         { id: "cm_5", channelId: "ch_priv", userId: "bot_hidden", relation: "access" },
         { id: "cm_6", channelId: "ch_priv", userId: "bot_visible", relation: "access" },
-        // Group DM & work thread access
+        // Group DM access
         { id: "cm_7", channelId: "gdm_1", userId: "owner", relation: "access" },
         { id: "cm_8", channelId: "gdm_1", userId: "member", relation: "access" },
-        { id: "cm_9", channelId: "wt_1", userId: "owner", relation: "access" },
-        { id: "cm_10", channelId: "wt_1", userId: "bot_inactive", relation: "access" },
       ]).run();
       await db.insert(communityMessage).values([
         { id: "m_bn", channelId: "ch_bot_none", authorId: "owner", content: "hi", seq: 2 },
         { id: "m_th", channelId: "th_priv", authorId: "owner", content: "thread msg", seq: 3 },
         { id: "m_sys", channelId: "th_priv", authorId: "owner", content: "sys", type: "system", seq: 4 },
         { id: "m_gdm", channelId: "gdm_1", authorId: "owner", content: "group hi", seq: 1 },
-        { id: "m_wt", channelId: "wt_1", authorId: "owner", content: "work hi", seq: 1 },
       ]).run();
       await db.insert(communityNotificationSetting).values([
         { id: "ns_s", userId: "member", serverId: "srv_p", level: "nothing" },
@@ -245,12 +241,6 @@ describe("resolveNotificationEligibilityForUsers", () => {
       const gdmRes = await resolveNotificationEligibilityForUsers(db, ["member", "admin"], "m_gdm");
       expect(gdmRes.get("member")?.isReadable).toBe(true);
       expect(gdmRes.get("admin")?.isReadable).toBe(false);
-
-      // Legacy work_thread row: owner readable, inactive owner bot & non-member unreadable.
-      const wtRes = await resolveNotificationEligibilityForUsers(db, ["owner", "bot_inactive", "member"], "m_wt");
-      expect(wtRes.get("owner")).toMatchObject({ isReadable: true });
-      expect(wtRes.get("bot_inactive")).toMatchObject({ isReadable: false });
-      expect(wtRes.get("member")).toMatchObject({ isReadable: false });
     } finally {
       sqlite.close();
     }

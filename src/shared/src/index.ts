@@ -267,7 +267,6 @@ export {
   AgentInterruptRequestSchema,
   DM_SERVER,
   GROUP_SERVER,
-  WORK_SERVER,
   LOCAL_SERVER,
   LOCAL_CLONES_CHANNEL,
   LOCAL_CLONES_REF,
@@ -296,7 +295,6 @@ export type {
 export {
   RUNTIME_CONFIG_VERSION,
   MODEL_NAME_REGEX,
-  WORK_MODEL_REGEX,
   makeRuntimeConfig,
   stripUntrustedRuntimeConfigOverrides,
 } from "./runtime-config";
@@ -419,7 +417,6 @@ export type {
   BotCloneSummary,
   OwnedBotRuntimeState,
   OwnedBotRuntimeEntry,
-  ActiveWorkThreadSnapshot,
   CommunityBotFollowUpdate,
   CommunityBotTaskUpdate,
   CommunityBotImStatus,
@@ -583,7 +580,6 @@ export {
   isThread,
   isDm,
   isGroupDm,
-  isWorkThread,
   isMessageBearingSurface,
   ROLES,
   ASSIGNABLE_ROLES,
@@ -751,7 +747,6 @@ export * from "./community/state-machines";
 export type {
   StoredBotWebhook,
 } from "./db/queries/community/bot-webhook";
-export * from "./community/work-turn-embed";
 export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/community/read-state";
 export { mapWithConcurrency, pipelineBounded, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
 export { detectRasterImageMime } from "./lib/raster-image-mime";

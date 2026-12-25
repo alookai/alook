@@ -729,9 +729,6 @@ export async function resolveChannelRefsBatch(
     } else if (storedType === "group_dm") {
       const ref = formatCanonicalRef({ type: "group_dm", groupId: ch.id });
       if (ref) out.set(ch.id, ref);
-    } else if (storedType === "work_thread") {
-      const ref = formatCanonicalRef({ type: "work_thread", workThreadId: ch.id });
-      if (ref) out.set(ch.id, ref);
     } else if (ch.parentChannelId && ch.parentMessageId) {
       parentChannelIds.push(ch.parentChannelId);
       parentMessageIds.push(ch.parentMessageId);

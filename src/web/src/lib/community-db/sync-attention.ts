@@ -250,7 +250,7 @@ function confirmedAttentionProjection(
   const filteredWorkScopeIds = new Set<string>()
   const activeScopes: AttentionScopeRow[] = []
   for (const scope of scopes) {
-    if (scope.kind === "work_thread") {
+    if ((scope as { kind?: string }).kind === "work_thread") {
       filteredWorkScopeIds.add(scope.scopeId)
       continue
     }
@@ -325,7 +325,17 @@ function projectConfirmedAttention(registry: CommunityDbRegistry, changedReads: 
   notifyManager.batch(() => {
     const scopes = collectionRows(registry, "attentionScopes")
     const items = collectionRows(registry, "attentionItems")
-    writeAttentionProjection(registry, scopes, items, confirmedAttentionProjection(registry, scopes, items, changedReads))
+    const projected = confirmedAttentionProjection(registry, scopes, items, changedReads)
+    const validScopeIds = new Set(scopes.map((scope) => scope.scopeId))
+    const hasInvalidWarmScope = Array.from(registry.collections.attentionScopes.keys()).some(
+      (scopeId) => !validScopeIds.has(scopeId),
+    )
+    if (hasInvalidWarmScope) {
+      withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => {
+        replaceRows(registry, "attentionScopes", projected.scopes, () => true)
+      })
+    }
+    writeAttentionProjection(registry, hasInvalidWarmScope ? projected.scopes : scopes, items, projected)
   })
 }
 
@@ -580,7 +590,10 @@ export function absorbPassiveUnreadBumpInMemory(
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.channelId === channelId)
-  if (!scope || scope.kind === "work_thread" || scope.needsInput || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
+  const legacyScope = scope as (AttentionScopeRow & { kind?: string; needsInput?: boolean }) | undefined
+  if (!scope || legacyScope?.kind === "work_thread" || legacyScope?.needsInput || (!scope.ordinaryUnread && !scope.passiveUnread)) {
+    return false
+  }
   const readFloor = readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq ?? -1
   let optimisticFloor = -1
   for (const intent of attentionTransactionStores.get(registry)?.get().intents.values() ?? []) {
@@ -625,7 +638,7 @@ export function ingestAttentionSnapshot(
   const filteredWorkScopeIds = new Set<string>()
   const incomingScopes: AttentionScopeRow[] = []
   for (const scope of snapshot.scopes) {
-    if (scope.kind === "work_thread") {
+    if ((scope as { kind?: string }).kind === "work_thread") {
       filteredWorkScopeIds.add(scope.scopeId)
       continue
     }
