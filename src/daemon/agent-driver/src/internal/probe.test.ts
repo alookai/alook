@@ -487,8 +487,11 @@ describe("Windows npm PATH resolution", () => {
     const nodeDir = dirname(process.execPath);
 
     // POSIX: lowercase `path` must not wipe uppercase `PATH` or lose dirname(process.execPath)
-    vi.stubEnv("PATH", "/real-posix/bin");
-    vi.stubEnv("path", "/unrelated-lower/bin");
+    // Stub process.env as a plain case-sensitive object so this runs reliably on Windows too.
+    const posixEnvSpy = vi.spyOn(process, "env", "get").mockReturnValue({
+      PATH: "/real-posix/bin",
+      path: "/unrelated-lower/bin",
+    });
     vi.mocked(execFileSync).mockReturnValue("codex 1.2.3\n");
     try {
       expect(probeCommandVersion("codex", [], {}, "linux")).toEqual({
@@ -500,12 +503,14 @@ describe("Windows npm PATH resolution", () => {
       if (process.platform !== "win32") expect(posixEnv.PATH).toContain(nodeDir);
       expect(posixEnv.PATH).not.toContain("/unrelated-lower/bin");
     } finally {
-      vi.unstubAllEnvs();
+      posixEnvSpy.mockRestore();
     }
 
     // Windows: colliding-case keys in process.env + overrides fold cleanly without stale duplicates
-    vi.stubEnv("PATH", "C:\\StaleUpper");
-    vi.stubEnv("path", "C:\\StaleLower");
+    const winEnvSpy = vi.spyOn(process, "env", "get").mockReturnValue({
+      PATH: "C:\\StaleUpper",
+      path: "C:\\StaleLower",
+    });
     vi.mocked(execFileSync).mockReturnValue("codex 1.2.3\n");
     try {
       expect(probeCommandVersion("codex", [], { env: { Path: "C:\\Winner" } }, "win32")).toEqual({
@@ -520,7 +525,7 @@ describe("Windows npm PATH resolution", () => {
       expect(winEnv[pathKeys[0]!]).not.toContain("C:\\StaleUpper");
       expect(winEnv[pathKeys[0]!]).not.toContain("C:\\StaleLower");
     } finally {
-      vi.unstubAllEnvs();
+      winEnvSpy.mockRestore();
     }
   });
 
