@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { isMainOnlyRoute, PROXY_ROUTE_TABLE } from "../credentials/route-policy.js";
 import { buildCliSystemPrompt } from "./system-prompt";
+import { ALOOK_LOCAL_CLONES_GUIDE_CONTENT } from "./workspace-guides.js";
 import type { HostLaunchConfig as LaunchConfig } from "../manager/host-context.js";
 
 const baseConfig: LaunchConfig = {
@@ -249,5 +251,101 @@ describe("buildCliSystemPrompt", () => {
     );
     expect(mainRendered).toContain("resume any `msg_ref` handoffs alongside `message mark list`");
     expect(mainRendered).not.toContain("board-only");
+  });
+
+  it("allows ownerDmRef in both loyalty/privacy and communication sections and aligns with route-policy.ts", () => {
+    const ownerDmRef = "/.dm/alice#0001/#7";
+    const config = { ...baseConfig, agentName: "Nova", agentHandle: "@Nova#7392", ownerHandle: "@alice#0001" };
+    const mainRendered = buildCliSystemPrompt(config);
+    const boundClone = buildCliSystemPrompt(config, {
+      clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Chat", ownerDmRef },
+    });
+    const unboundClone = buildCliSystemPrompt(config, {
+      clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Background" },
+    });
+
+    const lineStarting = (text: string, prefix: string) =>
+      text.split("\n").find((l) => l.startsWith(prefix)) ?? "";
+    expect(lineStarting(boundClone, "- **Loyalty**:")).toContain(`${ownerDmRef} and /.local/clones`);
+    expect(lineStarting(boundClone, "- **Owner DM")).toContain(ownerDmRef);
+    expect(lineStarting(boundClone, "- **Messaging**:")).toContain(ownerDmRef);
+    expect(lineStarting(boundClone, "- **Messaging**:")).toContain("--ask");
+    expect(lineStarting(unboundClone, "- **Loyalty**:")).toContain("strictly within /.local/clones");
+    expect(lineStarting(unboundClone, "- **Scoped access**:")).toContain("return `403`");
+    expect(unboundClone).toContain("Local chat (`/.local/clones` only)");
+    expect(unboundClone).not.toContain("channel rename");
+    expect(unboundClone).not.toContain("schedule list|create");
+
+    // Lock assertions strictly inside `### Local clones` allowed vs `return 403` deny clauses.
+    const localClonesSec = mainRendered.slice(
+      mainRendered.indexOf("### Local clones"),
+      mainRendered.indexOf("### Privacy and safety boundaries"),
+    );
+    const [mainAllowClause = "", mainDenyClause = ""] = localClonesSec.split("other cloud writes and self-resources");
+    for (const token of ["reply to your owner", "rename topics", "scoped schedules", "upload|write|state|asset", "computer schema|exec"]) {
+      expect(mainAllowClause).toContain(token);
+    }
+    for (const token of ["memory/resets", "triggers", "clones", "PII", "profile", "friends/leave", "`page delete`", "IM/email", "`403`"]) {
+      expect(mainDenyClause).toContain(token);
+    }
+    const cloneCliSec = boundClone.slice(
+      boundClone.indexOf("## CLI commands"),
+      boundClone.indexOf("## Privacy & Safety"),
+    );
+    const cloneCliTokens = [
+      "channel list|history|member|rename",
+      "upload|write|state|asset",
+      "`page delete`",
+      "schedule list|create",
+      "computer schema|exec",
+    ];
+    for (const token of cloneCliTokens) expect(cloneCliSec).toContain(token);
+    expect(lineStarting(boundClone, "- **Owner DM")).toContain("main-bot self-resources return `403`");
+    expect(lineStarting(boundClone, "- **Memory & rules**:")).toContain("never edit main memory or `commit`");
+
+    const guideBoundary = lineStarting(ALOOK_LOCAL_CLONES_GUIDE_CONTENT, "- **Full local execution;");
+    const [guideAllow = "", guideDeny = ""] = guideBoundary.split("Main-bot self-resources");
+    for (const token of ["upload|write|state|asset", "channel rename", "create scoped schedules", "computer schema|exec"]) {
+      expect(guideAllow).toContain(token);
+    }
+    const guideDenyTokens = [
+      "`commit`", "`page delete`", "triggers", "clones",
+      "PII", "profile", "friends/leave", "external IM/email", "`403`",
+    ];
+    for (const token of guideDenyTokens) expect(guideDeny).toContain(token);
+
+    // Exact bidirectional (id, method) lock against route-policy.ts (no prefix wildcards).
+    const actualMainOnly = PROXY_ROUTE_TABLE.flatMap((spec) =>
+      spec.methods === "*"
+        ? []
+        : spec.methods.filter((m) => isMainOnlyRoute(spec, m)).map((m) => `${spec.id}:${m}`),
+    );
+    expect(actualMainOnly).toEqual([
+      "local.memoryCommit:POST", "local.pii:GET", "local.pii:POST",
+      "local.clones.create:POST", "local.clones.deleted:GET", "local.clones.recover:POST", "local.clones.delete:DELETE",
+      "local.mail.accounts:GET", "local.mail.messages:GET", "local.mail.message:GET", "local.mail.drafts:POST", "local.mail.send:POST",
+      "machines.discoverModels:POST", "messages.externalSend:POST",
+      "channels.attachments.download:POST", "channels.members:DELETE", "channels.participants.self:DELETE",
+      "users.inbox.snapshot:GET", "users.inbox.snapshot:POST", "users.profile:GET", "users.profile:PATCH", "users.avatar:POST",
+      "users.notifications.list:GET", "users.notifications.channel:PUT", "users.notifications.channel:DELETE",
+      "users.notifications.server:PUT", "users.notifications.server:DELETE",
+      "servers.leave:POST", "servers.list:POST", "invites.join:POST",
+      "friends.list:GET", "friends.blocked:GET", "friends.request:POST", "friends.remove:DELETE",
+      "bots.me.webhooks.list:GET", "bots.me.webhooks.deliveries:GET", "bots.me.webhooks.test:POST", "bots.me.webhooks.imQr:GET",
+      "bots.triggerRequests:POST", "platform.feedback:POST",
+      "schedule.events.item:PATCH", "schedule.events.item:DELETE", "pages.delete:DELETE",
+    ]);
+    for (const [id, method] of [
+      ["pages.collection", "POST"], ["pages.doc.write", "PUT"], ["pages.state.write", "PUT"], ["pages.assets.upload", "POST"],
+      ["channels.messages.send", "POST"], ["channels.rename", "PATCH"], ["schedule.events.collection", "POST"], ["local.computer", "POST"],
+    ] as const) {
+      const spec = PROXY_ROUTE_TABLE.find((entry) => entry.id === id);
+      expect(spec, id).toBeDefined();
+      expect(isMainOnlyRoute(spec!, method), `${id} ${method}`).toBe(false);
+    }
+    expect(PROXY_ROUTE_TABLE.filter((s) => s.channelScoped).map((s) => `${s.id}:${s.channelScoped}`)).toEqual([
+      "channels.messages.send:send", "channels.attachments.upload:send", "channels.rename:rename",
+      "messages.properties:property", "users.inbox.ack:ack", "schedule.events.collection:schedule",
+    ]);
   });
 });

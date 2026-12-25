@@ -1735,4 +1735,144 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(membershipEvents.some((e) => e.userId === "owner_u")).toBe(true)
     expect(membershipEvents.some((e) => e.userId === "bot_stealth")).toBe(false)
   })
+
+  it("masks orphan bots on identity/error surfaces while failing closed on permission SQL twins", async () => {
+    const db = createDb(env.DB)
+    const wsPayloads = (env as unknown as {
+      __wsPayloads: Array<{ url: string; body: unknown }>
+    }).__wsPayloads
+    const orphanPreset = pickMaskedBotStatus("bot_orphan")
+
+    // owner_orphan_u is NOT a member of srv_open, so bot_orphan has no ownerMember row there.
+    sqlite.exec(`
+      INSERT OR REPLACE INTO user (
+        id, name, email, "emailVerified", "avatarVersion", "createdAt", "updatedAt", discriminator, "isBot", "ownerUserId"
+      ) VALUES
+        ('owner_orphan_u', 'OrphanOwner', 'orphan-owner@hmb.test', 1, 0, '${oldIso}', '${oldIso}', '1099', 0, NULL),
+        ('bot_orphan', 'OrphanBot', 'bot-orphan@bots.alook.local', 1, 0, '${oldIso}', '${oldIso}', '6099', 1, 'owner_orphan_u');
+      INSERT OR REPLACE INTO community_user_profile (user_id, about_me, status_emoji, status_text)
+      VALUES ('bot_orphan', 'Orphan secret bio', '🤖', 'Running orphan');
+      INSERT OR REPLACE INTO community_machine (
+        id, user_id, display_name, hostname, platform, arch, status, last_seen_at, created_at, updated_at
+      ) VALUES
+        ('m-orphan', 'owner_orphan_u', 'OrphanMac', 'orphan.local', 'darwin', 'arm64', 'online', '${nowIso}', '${oldIso}', '${nowIso}');
+      INSERT OR REPLACE INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+      VALUES ('bot_orphan', 'm-orphan', 'claude-code', 1, '${oldIso}');
+      INSERT OR REPLACE INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+      VALUES ('sm_open_orphan', 'srv_open', 'bot_orphan', 'member', 1, '${oldIso}');
+      INSERT OR REPLACE INTO community_channel (
+        id, server_id, name, type, topic, position, creator_id, message_count, archived,
+        bot_default_permission, last_message_at, created_at
+      ) VALUES
+        ('ch_open_none', 'srv_open', 'open-no-bots', 'text', '', 20, 'admin_u', 0, 0, 'none', '${nowIso}', '${oldIso}'),
+        ('ch_open_read', 'srv_open', 'open-read-bots', 'text', '', 21, 'admin_u', 0, 0, 'read', '${nowIso}', '${oldIso}');
+    `)
+    try {
+      const issuedOrphan = await queries.communityMachine.mintAgentRunnerKey(db, {
+        userId: "owner_orphan_u",
+        machineId: "m-orphan",
+        agentId: "bot_orphan",
+      })
+      const postAsOrphan = (channel: string, text: string) =>
+        callApi("/api/community/channels/resolve/messages", {
+          method: "POST",
+          headers: { authorization: `Bearer ${issuedOrphan.runnerKey}`, "content-type": "application/json" },
+          body: JSON.stringify({ channel, content: { text }, seenUpToSeq: 0 }),
+        })
+
+      // 1. Identity & error surfaces mask orphan bot as human (user-profile, members, promote error).
+      for (const tok of ["tok-admin", "tok-stranger"]) {
+        const res = await callApi("/api/community/users/bot_orphan/profile?serverId=srv_open", {
+          headers: headersFor(tok),
+        })
+        expect(res.status).toBe(200)
+        expect(await res.json()).toMatchObject({
+          id: "bot_orphan",
+          kind: "human",
+          aboutMe: "",
+          statusEmoji: orphanPreset.statusEmoji,
+          statusText: orphanPreset.statusText,
+        })
+      }
+      const membersRes = await callApi("/api/community/servers/srv_open/members", { headers: headersFor("tok-admin") })
+      expect(membersRes.status).toBe(200)
+      const orphanRow = ((await membersRes.json()) as { members: Array<Record<string, unknown>> }).members
+        .find((m) => m.userId === "bot_orphan")
+      expect(orphanRow?.isBot).toBeUndefined()
+      expect(orphanRow?.statusEmoji).toBe(orphanPreset.statusEmoji)
+
+      const promoteRes = await callApi("/api/community/servers/srv_open/members/sm_open_orphan", {
+        method: "PATCH",
+        headers: headersFor("tok-admin"),
+        body: JSON.stringify({ role: "admin" }),
+      })
+      expect(promoteRes.status).toBe(400)
+      const promoteText = await promoteRes.text()
+      expect(promoteText).toContain("cannot promote this member to admin")
+      expect(promoteText.toLowerCase()).not.toContain("bot")
+
+      // 2. Permission & SQL readability twins fail closed (effectiveIsBot = true, zero bypass).
+      expect(await queries.communityChannel.filterChannelReadableUserIds(db, "ch_open_none", ["admin_u", "bot_orphan"]))
+        .toEqual(["admin_u"])
+      expect((await callApi("/api/community/channels/ch_open_none/messages", {
+        headers: { authorization: `Bearer ${issuedOrphan.runnerKey}` },
+      })).status).toBe(404)
+      expect((await postAsOrphan("/OpenSrv#5621/open-no-bots", "orphan none write attempt")).status).toBe(404)
+      expect((await postAsOrphan("/OpenSrv#5621/open-read-bots", "orphan write bypass attempt")).status).toBe(403)
+
+      const readableMemberIds = await queries.communityChannel.listReadableServerChannelMemberUserIds(
+        db,
+        "srv_open",
+        "ch_open_none",
+        "none",
+      )
+      expect(readableMemberIds).toContain("admin_u")
+      expect(readableMemberIds).not.toContain("bot_orphan")
+
+      const nonePerms = (await (await callApi("/api/community/channels/ch_open_none/permissions", {
+        headers: headersFor("tok-admin"),
+      })).json()) as { noAccessUserIds: string[] }
+      expect(nonePerms.noAccessUserIds).toContain("bot_orphan")
+      const readPerms = (await (await callApi("/api/community/channels/ch_open_read/permissions", {
+        headers: headersFor("tok-admin"),
+      })).json()) as { readOnlyUserIds: string[] }
+      expect(readPerms.readOnlyUserIds).toContain("bot_orphan")
+
+      expect((await callApi("/api/community/channels/ch_open_none/permissions/bot_orphan", {
+        method: "PUT",
+        headers: headersFor("tok-admin"),
+        body: JSON.stringify({ permission: "read" }),
+      })).status).toBe(200)
+      wsPayloads.length = 0
+      const delPermRes = await callApi("/api/community/channels/ch_open_none/permissions/bot_orphan", {
+        method: "DELETE",
+        headers: headersFor("tok-admin"),
+      })
+      expect(delPermRes.status).toBe(200)
+      expect(await delPermRes.json()).toMatchObject({
+        ok: true,
+        channelId: "ch_open_none",
+        userId: "bot_orphan",
+        permission: null,
+        resultingPermission: "none",
+      })
+      const permEvents = wsPayloads
+        .map((p) => (typeof p.body === "string" ? JSON.parse(p.body) : p.body) as Record<string, unknown>)
+        .map((b) => (b.payload ?? b.message ?? b) as Record<string, unknown>)
+        .filter((e) => e?.type === WS_EVENTS.CHANNEL_PERMISSION_CHANGE)
+      expect(permEvents).toContainEqual(
+        expect.objectContaining({ channelId: "ch_open_none", userId: "bot_orphan", permission: "none" }),
+      )
+    } finally {
+      sqlite.exec(`
+        DELETE FROM community_channel_member WHERE channel_id IN ('ch_open_none', 'ch_open_read');
+        DELETE FROM community_channel WHERE id IN ('ch_open_none', 'ch_open_read');
+        DELETE FROM community_server_member WHERE id = 'sm_open_orphan';
+        DELETE FROM community_bot_binding WHERE user_id = 'bot_orphan';
+        DELETE FROM community_machine WHERE id = 'm-orphan';
+        DELETE FROM community_user_profile WHERE user_id = 'bot_orphan';
+        DELETE FROM user WHERE id IN ('bot_orphan', 'owner_orphan_u');
+      `)
+    }
+  })
 })

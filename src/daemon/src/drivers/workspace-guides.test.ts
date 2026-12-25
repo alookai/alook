@@ -1,8 +1,10 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
+import { registerCommunityCommands } from "../cli/cli-community-commands.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
@@ -195,5 +197,22 @@ describe("syncWorkspaceGuides", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("documents /.dm/<peer>/#N in channel rename -h help output", () => {
+    const program = new Command();
+    registerCommunityCommands(program);
+    const renameCmd = program.commands
+      .find((cmd) => cmd.name() === "channel")
+      ?.commands.find((cmd) => cmd.name() === "rename");
+    expect(renameCmd).toBeDefined();
+    let helpOutput = "";
+    renameCmd!.configureOutput({
+      writeOut: (chunk) => {
+        helpOutput += chunk;
+      },
+    });
+    renameCmd!.outputHelp();
+    expect(helpOutput).toContain("/.dm/<peer>/#N");
   });
 });

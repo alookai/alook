@@ -210,4 +210,138 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
     })
     expect(allowed).toEqual([])
   })
+
+  it("locks requireCommunityActor delegated opt-ins to the 3 audited routes and forbids indirect options", () => {
+    const blocked = scanActorEgressContracts(REPO_ROOT, {
+      file: "src/api/src/routes/servers/core.ts",
+      source: `
+        const allowDelegatedHuman = true
+        const opts: any = {}
+        opts.allowDelegatedHuman = true
+        export const r = new Hono()
+          .get("/:id/members", requireCommunityActor({ allowDelegatedHuman: true }), (c: any) => c.json({}))
+          .post("/a", requireCommunityActor({ allowDelegatedHuman }), (c: any) => c.json({}))
+          .post("/b", requireCommunityActor(opts), (c: any) => c.json({}))
+          .post("/c", requireCommunityActor({ ...opts }), (c: any) => c.json({}))
+          .post("/d", requireCommunityActor({ ["allowDelegatedHuman"]: true }), (c: any) => c.json({}))
+          .post("/e", requireCommunityActor({ get allowDelegatedHuman() { return true } }), (c: any) => c.json({}))
+      `,
+    })
+    expect(blocked.map((v) => `${v.kind}:${v.symbol}`)).toEqual([
+      "disallowed-delegated-human-route:src/api/src/routes/servers/core.ts:GET /:id/members",
+      "disallowed-delegated-human-route:src/api/src/routes/servers/core.ts:POST /a",
+      "disallowed-delegated-human-route:src/api/src/routes/servers/core.ts:<non-literal-options>",
+      "disallowed-delegated-human-route:src/api/src/routes/servers/core.ts:<non-literal-options>",
+      "disallowed-delegated-human-route:src/api/src/routes/servers/core.ts:<computed-key>",
+      "disallowed-delegated-human-route:src/api/src/routes/servers/core.ts:<non-literal-options>",
+    ])
+
+    expect(
+      scanActorEgressContracts(REPO_ROOT, {
+        file: "src/api/src/routes/servers/core.ts",
+        source: `
+          export const r = new Hono()
+            .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), (c: any) => c.json({}))
+            .post("/:id/leave", requireCommunityActor({ allowDelegatedHuman: true }), (c: any) => c.json({}))
+            .get("/other", requireCommunityActor({ allowDelegatedHuman: false }), (c: any) => c.json({}))
+        `,
+      }),
+    ).toEqual([])
+    expect(
+      scanActorEgressContracts(REPO_ROOT, {
+        file: "src/api/src/routes/channels/members.ts",
+        source: `
+          export const r = new Hono().delete(
+            "/:id/members/:userId",
+            requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }),
+            (c: any) => c.json({}),
+          )
+        `,
+      }),
+    ).toEqual([])
+  })
+
+  it("blocks cross-user bot error oracles across target_is_bot, bypasses, and alternate sinks", () => {
+    const blocked = scanActorEgressContracts(REPO_ROOT, {
+      file: "src/api/src/routes/servers/core.ts",
+      source: `
+        export const r = new Hono()
+          .post("/transfer", async (c: any) => {
+            switch (res.reason) {
+              case "target_is_bot": return c.json({ error: "cannot transfer to a bot" }, 400)
+            }
+          })
+          .patch("/bypasses", async (c: any, actor: any, target: any, cond: boolean) => {
+            if (cond && await getActorEgress(c, db, "u1").isBotHidden({ kind: "server", serverId: "s1" }, target)) {}
+            await getActorEgress(c, db, "u1").isBotHidden({ kind: "server", serverId: "s1" }, target)
+            if (await getActorEgress(c, db, "u1").isBotHidden({ kind: "server", serverId: "s1" }, target)) { console.log("noop") }
+            if (!(actor.kind === "bot") && target["isBot"]) return c.json({ error: "negated bot oracle" }, 400)
+            if (actor.kind === "bot") {
+              if (target.isBot) return c.json({ error: "nested bot oracle" }, 400)
+            }
+            let msg = "ok"
+            msg = "reassigned bot oracle"
+            const spread = { error: "spread bot oracle" }
+            if (target.isBot) return c.json({ ...spread }, 400)
+            if (target.isBot) return new Response(JSON.stringify({ error: msg }), { status: 400 })
+            if (target.isBot) throw new HTTPException(400, { message: \`http-exc \${"bot"} oracle\` })
+            const isHidden = await getActorEgress(c, db, "u1").isBotHidden({ kind: "server", serverId: "s1" }, target)
+            if (isHidden) return c.json({ error: "inverted if bot oracle" }, 400)
+            if (isHidden || !isHidden) return c.json({ error: "tautology bot oracle" }, 400)
+            if (target.isBot) return c.json({ error: isHidden ? "inverted ternary bot oracle" : "generic" }, 400)
+            if (target.isBot) return c.json({ error: cond && isHidden ? "generic" : "demorgan bot oracle" }, 400)
+            if (!(cond && isHidden)) return c.json({ error: "demorgan if bot oracle" }, 400)
+            if (actor.kind === "bot") return c.json({ error: target.isBot ? "inline caller-self bot oracle" : "ok" }, 400)
+            if (actor.kind === "bot") return target.isBot ? c.json({ error: "nested ternary bot oracle" }, 400) : c.json({})
+            return c.json(target?.isBot ? { error: "payload ternary bot oracle" } : { ok: true })
+          })
+      `,
+    })
+    expect(blocked.map((v) => `${v.kind}:${v.symbol}`)).toEqual([
+      "hidden-bot-error-oracle:cannot transfer to a bot",
+      "hidden-bot-error-oracle:negated bot oracle",
+      "hidden-bot-error-oracle:nested bot oracle",
+      "hidden-bot-error-oracle:spread bot oracle",
+      "hidden-bot-error-oracle:reassigned bot oracle",
+      "hidden-bot-error-oracle:bot",
+      "hidden-bot-error-oracle:inverted if bot oracle",
+      "hidden-bot-error-oracle:tautology bot oracle",
+      "hidden-bot-error-oracle:inverted ternary bot oracle",
+      "hidden-bot-error-oracle:demorgan bot oracle",
+      "hidden-bot-error-oracle:demorgan if bot oracle",
+      "hidden-bot-error-oracle:inline caller-self bot oracle",
+      "hidden-bot-error-oracle:nested ternary bot oracle",
+      "hidden-bot-error-oracle:payload ternary bot oracle",
+    ])
+
+    const conciseArrow = scanActorEgressContracts(REPO_ROOT, {
+      file: "src/api/src/routes/servers/members-and-bans.ts",
+      source: `export const f = (c: any, t: any) => (t.isBot ? c.json({ error: "not " + "a bot" }, 400) : c.json({}))`,
+    })
+    expect(conciseArrow.map((v) => `${v.kind}:${v.symbol}`)).toEqual([
+      "hidden-bot-error-oracle:a bot",
+    ])
+
+    expect(
+      scanActorEgressContracts(REPO_ROOT, {
+        file: "src/api/src/routes/servers/members-and-bans.ts",
+        source: `
+          export const r = new Hono().patch("/:id/members/:memberId", async (c: any) => {
+            const actor = c.get("actor")
+            if (actor.kind === "bot") return c.json({ error: "forbidden: bots cannot manage roles" }, 403)
+            const targetUser = await getTarget()
+            if (targetUser?.isBot) {
+              const isHidden = await getActorEgress(c, db, actor.userId).isBotHidden(
+                { kind: "server", serverId: "s1", viewerId: actor.userId },
+                targetUser,
+              )
+              if (!isHidden) return c.json({ error: "cannot promote a bot to admin" }, 400)
+              return c.json({ error: isHidden ? "cannot promote this member" : "cannot promote a bot" }, 400)
+            }
+            return c.json({ ok: true })
+          })
+        `,
+      }),
+    ).toEqual([])
+  })
 })
