@@ -703,11 +703,22 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         .getFollowingBotPublicProfile(db, agentActor.userId)
         .catch(() => null))
 
+    const ownerUserId = agentActor.ownerUserId
+    const isOwnerAuthored = Boolean(ownerUserId && target.authorId === ownerUserId)
+
     if (action === "remove") {
       const finalNote =
         changedRow && typeof changedRow === "object" && "note" in changedRow && typeof changedRow.note === "string"
           ? normalizeMarkNote(changedRow.note)
           : null
+      const prevBlocked = Boolean(
+        changedRow && typeof changedRow === "object" && "blocked" in changedRow && Number(changedRow.blocked) !== 0,
+      )
+      const prevBlockedBy =
+        changedRow && typeof changedRow === "object" && "blockedBy" in changedRow
+          ? parseStoredBlockedBy(changedRow.blockedBy)
+          : []
+      const wasRelevant = isOwnerAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
       const [follow] = await Promise.all([
         syncMarkChannelFollow(fanoutDeps, c, {
           botId: agentActor.userId,
@@ -716,10 +727,16 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           resetBackoff: false,
           loadBotProfile,
         }),
-        changed && agentActor.ownerUserId
+        changed && ownerUserId && wasRelevant
           ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
-              ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
-              messageId: target.messageId, kind: "done", state: "done", note: finalNote, at: new Date().toISOString(),
+              ownerUserId,
+              botId: agentActor.userId,
+              channelId: target.channelId,
+              messageId: target.messageId,
+              kind: isOwnerAuthored ? "done" : null,
+              state: "done",
+              note: finalNote,
+              at: new Date().toISOString(),
             })
           : Promise.resolve(),
       ])
@@ -752,11 +769,27 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       resolvedBlockedByIds,
       resolvedHoldByIds,
     )
-    const appendTaskEventPromise = changed && taskMutation.broadcast && agentActor.ownerUserId
+    const prevBlocked = Boolean(prevMark?.blocked)
+    const prevBlockedBy = prevMark?.blockedBy ?? []
+    const nextBlocked = effectiveBlocked !== undefined ? effectiveBlocked : prevBlocked
+    const nextBlockedBy = !nextBlocked
+      ? []
+      : resolvedBlockedByIds !== undefined
+        ? (resolvedBlockedByIds ?? [])
+        : prevBlockedBy
+    const wasRelevant = isOwnerAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+    const isRelevant = isOwnerAuthored || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
+    const appendTaskEventPromise = changed && taskMutation.broadcast && ownerUserId && (wasRelevant || isRelevant)
       ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
-          ownerUserId: agentActor.ownerUserId, botId: agentActor.userId, channelId: target.channelId,
-          messageId: target.messageId, kind: taskMutation.kind, state: taskMutation.state,
-          note: taskMutation.note, blockedBy: taskMutation.blockedBy, at: knownMark?.updatedAt ?? new Date().toISOString(),
+          ownerUserId,
+          botId: agentActor.userId,
+          channelId: target.channelId,
+          messageId: target.messageId,
+          kind: isRelevant ? taskMutation.kind : null,
+          state: isRelevant ? taskMutation.state : "done",
+          note: taskMutation.note,
+          blockedBy: isRelevant ? taskMutation.blockedBy : undefined,
+          at: knownMark?.updatedAt ?? new Date().toISOString(),
         })
       : Promise.resolve()
     const [peers, resolvedMark, follow, hydratedKnownBlockedBy, hydratedKnownHoldBy] = knownMark

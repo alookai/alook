@@ -196,7 +196,7 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(budgeted.counters.withSessionModes).toEqual(["first-primary", "first-primary"])
   })
 
-  it("multi-bot task (visible peer events + owned blocker + reply attachment) completes in <= 4 total D1 waves (3 post-auth)", async () => {
+  it("multi-bot task (with visible foreign peer bot excluded) completes in <= 4 total D1 waves (3 post-auth) with 0 peer leakage", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-multi")
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
@@ -206,14 +206,14 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     }
     expect(body.task.status).toBe("blocked")
     expect(body.task.blockedBy?.map((b) => b.id)).toEqual(["u-owner"])
-    expect(body.task.participants.map((p) => p.botId)).toEqual(["b-own", "b-peer-vis"])
+    expect(body.task.participants.map((p) => p.botId)).toEqual(["b-own"])
     expect(body.replies[0]?.attachments?.map((a) => a.id)).toEqual(["att-reply"])
-    expect(body.events.map((e) => e.id)).toEqual(["ev-m-2", "ev-m-1"])
+    expect(body.events.map((e) => e.id)).toEqual(["ev-m-1"])
 
-    // Wave 0: auth | Wave 1: preflight | Wave 2: detail | Wave 3: Promise.all([resolvePeers, hydrateReplies, resolveOwnedBlockers])
+    // Wave 0: auth | Wave 1: preflight | Wave 2: detail (owned bots only in SQL) | Wave 3: Promise.all([hydrateReplies, resolveOwnedBlockers])
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(16)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(14)
   })
 
   it("historical pagination (?before=) routes data reads to first-unconstrained replica", async () => {
@@ -223,16 +223,16 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(res.status).toBe(200)
     const body = (await res.json()) as { replies: Array<{ id: string }>; events: Array<{ id: string }> }
     expect(body.replies.map((r) => r.id)).toEqual(["msg-multi-r1"])
-    expect(body.events.map((e) => e.id)).toEqual(["ev-m-2"])
+    expect(body.events).toEqual([])
 
     // Auth middleware uses first-primary; route data queries use first-unconstrained for ?before=
     expect(budgeted.counters.withSessionModes).toEqual(["first-primary", "first-unconstrained"])
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(16)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(14)
   })
 
-  it("Hide My Bots fail-closed isolation with hasMoreEvents + hiddenPeerBotIds > 0 completes in <= 5 waves with zero leakage", async () => {
+  it("owned-only SQL filtering excludes hidden peer bots with 0 re-fetch waves and completes in <= 3 total D1 waves", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-hmb?limit=2")
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
@@ -253,25 +253,26 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(rawJson).not.toContain("u-secret-blocker")
     expect(rawJson).not.toContain("SecretBlocker")
 
-    // Wave 0: auth | Wave 1: preflight | Wave 2: detail | Wave 3: resolvePeers | Wave 4: listBotTaskEventsPage
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    // Wave 0: auth | Wave 1: preflight | Wave 2: detail (0 peer lookup, 0 re-fetch wave!)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(15)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(11)
   })
 
-  it("visible-peer-only blocker resolves via delta lookup after peer visibility gate", async () => {
+  it("excludes foreign peer-only blocked mark so task stays running with 0 peer blocker lookups (<= 3 waves)", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-peer-blk")
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
-      task: { status: string; blockedBy?: Array<{ id: string; name: string }> }
+      task: { status: string; blockedBy?: Array<{ id: string; name: string }>; participants: Array<{ botId: string }> }
       events: Array<{ id: string; blockedBy?: Array<{ id: string }> }>
     }
-    expect(body.task.status).toBe("blocked")
-    expect(body.task.blockedBy).toEqual([expect.objectContaining({ id: "u-peer-vis", name: "PeerVisOwner" })])
-    expect(body.events[0]?.blockedBy?.map((b) => b.id)).toEqual(["u-peer-vis"])
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(body.task.status).toBe("running")
+    expect(body.task.blockedBy).toBeUndefined()
+    expect(body.task.participants.map((p) => p.botId)).toEqual(["b-own"])
+    expect(body.events).toEqual([])
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(15)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(11)
   })
 
   it("unauthorized private channel request returns 404 in <= 2 waves (preflight only, zero detail queries)", async () => {

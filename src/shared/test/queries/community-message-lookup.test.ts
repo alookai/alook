@@ -24,6 +24,7 @@ describe("community message lookup queries", () => {
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 2)).resolves.toEqual({
         id: "msg-2",
         channelId: "chan-1",
+        authorId: "author",
       });
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 99)).resolves.toBeNull();
     } finally {

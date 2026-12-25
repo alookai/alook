@@ -14,15 +14,16 @@ vi.mock("nanoid", () => ({ nanoid: vi.fn(() => "m_generated") }));
 
 describe("getMessageIdentityByChannelAndSeq", () => {
   it("projects only message identity for channel-scoped resolution", async () => {
-    const db = createSelectMock([{ id: "m_42", channelId: "ch_1" }]);
+    const db = createSelectMock([{ id: "m_42", channelId: "ch_1", authorId: "u_1" }]);
     await expect(messageQueries.getMessageIdentityByChannelAndSeq(
       db,
       { channelId: "ch_1" },
       42,
-    )).resolves.toEqual({ id: "m_42", channelId: "ch_1" });
+    )).resolves.toEqual({ id: "m_42", channelId: "ch_1", authorId: "u_1" });
     expect(db.select).toHaveBeenCalledWith({
       id: communityMessage.id,
       channelId: communityMessage.channelId,
+      authorId: communityMessage.authorId,
     });
   });
 });

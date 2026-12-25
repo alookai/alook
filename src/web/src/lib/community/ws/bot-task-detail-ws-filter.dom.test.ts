@@ -206,4 +206,47 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       h.cleanup()
     }
   })
+
+  it("invalidates multi-page TaskDetailSheet query when background refresh returns 404 (e.g. blockedBy-owner task exited)", async () => {
+    vi.useFakeTimers()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = communityKeys.botTaskDetail("m_blk_exit")
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          error: { code: "not_found", message: "task not found", retryable: false },
+        }),
+        {
+          status: 404,
+          headers: {
+            "content-type": "application/json",
+            "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+    )
+    client.setQueryData(key, {
+      pages: [makePage({ task: { id: "m_blk_exit", messageId: "m_blk_exit", channelId: "ch_parent" } }), makePage()],
+      pageParams: [null, "2026-12-22T01:00:00.000Z|r_1"],
+    })
+    const query = client.getQueryCache().find({ queryKey: key, exact: true })!
+    const fakeObserver = { onQueryUpdate: () => {}, options: { queryKey: key } }
+    query.addObserver(fakeObserver as never)
+    try {
+      const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit")
+      await vi.advanceTimersByTimeAsync(300)
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        { queryKey: key, exact: true, refetchType: "active" },
+        { cancelRefetch: false },
+      )
+      actual.cancelBotTaskDetailRefresh(client, "m_blk_exit")
+    } finally {
+      query.removeObserver(fakeObserver as never)
+      fetchSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })
