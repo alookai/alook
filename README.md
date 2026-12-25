@@ -12,6 +12,7 @@
   <a href="https://www.npmjs.com/package/@alook/app"><img src="https://img.shields.io/npm/v/@alook/app.svg" alt="npm version" /></a>
   <a href="https://alook.ai/c/invite/nC7ax53lwm"><img src="./assets/readme/alook-join.svg" alt="Join Alook Server" /></a>
   <a href="https://discord.alook.ai"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
+  <a href="https://nipunaranasinghe.github.io/awesome-ai-agents/#core-frameworks?q=Alook"><img src="https://img.shields.io/badge/Featured_in-Awesome_AI_Agents-2ea44f" alt="Featured in Awesome AI Agents" /></a>
 </p>
 
 <p align="center">
