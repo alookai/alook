@@ -752,11 +752,14 @@ export async function scanBytesForPii(
       try {
         await scanArchiveBytes(bytes, kind, archiveName, archiveDepth, state, callbacks);
       } catch (err) {
-        if (isPolyglot && err instanceof PiiError && err.code === "PII_ARCHIVE_UNSCANNABLE") {
-          unscannableError ??= err;
-        } else {
-          throw err;
+        if (err instanceof PiiError && err.code === "PII_ARCHIVE_UNSCANNABLE") {
+          if (activeBatcher) await activeBatcher.flush();
+          if (isPolyglot) {
+            unscannableError ??= err;
+            continue;
+          }
         }
+        throw err;
       }
       if (isPolyglot && activeBatcher) await activeBatcher.flush();
     }

@@ -95,6 +95,8 @@ function buildSingleEntryZip(opts: {
   localMethod?: number;
   localExtra?: Buffer;
   cdExtra?: Buffer;
+  entryComment?: Buffer;
+  archiveComment?: Buffer;
   slack?: Buffer;
   preamble?: Buffer;
 }): Buffer {
@@ -103,6 +105,8 @@ function buildSingleEntryZip(opts: {
   const nameBytes = Buffer.from(opts.name, "utf8");
   const localExtra = opts.localExtra ?? Buffer.alloc(0);
   const cdExtra = opts.cdExtra ?? Buffer.alloc(0);
+  const entryComment = opts.entryComment ?? Buffer.alloc(0);
+  const archiveComment = opts.archiveComment ?? Buffer.alloc(0);
   const slack = opts.slack ?? Buffer.alloc(0);
   const preamble = opts.preamble ?? Buffer.alloc(0);
   const compressed = method === 8 ? deflateRawSync(opts.payload) : opts.payload;
@@ -128,17 +132,22 @@ function buildSingleEntryZip(opts: {
   centralHeader.writeUInt32LE(opts.payload.byteLength, 24);
   centralHeader.writeUInt16LE(nameBytes.byteLength, 28);
   centralHeader.writeUInt16LE(cdExtra.byteLength, 30);
+  centralHeader.writeUInt16LE(entryComment.byteLength, 32);
   centralHeader.writeUInt32LE(preamble.byteLength, 42);
 
   const cdOffset = preamble.byteLength + localHeader.byteLength + nameBytes.byteLength + localExtra.byteLength + compressed.byteLength + slack.byteLength;
-  const cdSize = centralHeader.byteLength + nameBytes.byteLength + cdExtra.byteLength;
+  const cdSize = centralHeader.byteLength + nameBytes.byteLength + cdExtra.byteLength + entryComment.byteLength;
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(1, 8);
   eocd.writeUInt16LE(1, 10);
   eocd.writeUInt32LE(cdSize, 12);
   eocd.writeUInt32LE(cdOffset, 16);
-  return Buffer.concat([preamble, localHeader, nameBytes, localExtra, compressed, slack, centralHeader, nameBytes, cdExtra, eocd]);
+  eocd.writeUInt16LE(archiveComment.byteLength, 20);
+  return Buffer.concat([
+    preamble, localHeader, nameBytes, localExtra, compressed, slack,
+    centralHeader, nameBytes, cdExtra, entryComment, eocd, archiveComment,
+  ]);
 }
 
 function buildGzipWithHeaderFields(payload: Buffer, fields: { fname?: string; fcomment?: string }): Buffer {
@@ -1547,11 +1556,14 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       filterPiiAttachmentUploadRequest(makeMultipartRequest("bundle.zip", zipWithStoredPdf, "application/zip"), botId, store),
     ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
 
-    // (b) /CCITTFaxDecode, /CCF, and /JBIG2Decode streams with raw PII fail closed with PII_ARCHIVE_UNSCANNABLE
+    // (b) /CCITTFaxDecode, /CCF, and /JBIG2Decode streams with raw PII fail closed with a clear image-filter reason
     const rawPiiBytes = Buffer.from("Contact alice@fax-stream.example immediately", "utf8");
     for (const filter of ["/CCITTFaxDecode", "/CCF", "/JBIG2Decode"]) {
       const faxReq = makeMultipartRequest("fax.pdf", buildPdfStream(filter, rawPiiBytes), "application/pdf");
-      await expectPiiErrorCode(filterPiiAttachmentUploadRequest(faxReq, botId, store), "PII_ARCHIVE_UNSCANNABLE");
+      await expect(filterPiiAttachmentUploadRequest(faxReq, botId, store)).rejects.toMatchObject({
+        code: "PII_ARCHIVE_UNSCANNABLE",
+        message: expect.stringContaining(`unsupported PDF image filter (${filter})`),
+      });
     }
 
     // /DCTDecode JPEG stream smuggling PK\x03\x04 or PK\x05\x06 fails closed with PII_ARCHIVE_UNSCANNABLE
@@ -1650,5 +1662,79 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     await expect(
       filterPiiAttachmentUploadRequest(makeMultipartRequest("photo-report.pdf", validJpegPdf, "application/pdf"), botId, store),
     ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // R2 P0/P1-1: ZIP-first polyglots hiding %PDF-1.7 + /FlateDecode PII in ZIP metadata regions are blocked
+    const flatedZipMetaPii = deflateSync(Buffer.from("BT (alice@zip-meta-pdf.example) Tj ET", "utf8"));
+    const embeddedSecretPdf = buildPdfStream("/FlateDecode", flatedZipMetaPii);
+    for (const [label, zipBytes] of [
+      ["local-extra", buildSingleEntryZip({ name: "ok.txt", payload: Buffer.from("clean"), localExtra: embeddedSecretPdf })],
+      ["cd-extra", buildSingleEntryZip({ name: "ok.txt", payload: Buffer.from("clean"), cdExtra: embeddedSecretPdf })],
+      ["entry-comment", buildSingleEntryZip({ name: "ok.txt", payload: Buffer.from("clean"), entryComment: embeddedSecretPdf })],
+      ["archive-comment", buildSingleEntryZip({ name: "ok.txt", payload: Buffer.from("clean"), archiveComment: embeddedSecretPdf })],
+    ] as const) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(`${label}.zip`, zipBytes, "application/zip"), botId, store),
+        "PII_BLOCKED",
+      );
+    }
+    // Split ZIP-first polyglot: %PDF-1.7 header in localExtra + object body in stored entry fails closed
+    const splitZipMetaPdf = buildSingleEntryZip({
+      name: "a.bin",
+      payload: Buffer.concat([
+        Buffer.from(`\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedZipMetaPii.length} >>\nstream\n`, "latin1"),
+        flatedZipMetaPii,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]),
+      localExtra: Buffer.from("\x00\x00\x0a\x00%PDF-1.7\n%", "latin1"),
+    });
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("split-meta.zip", splitZipMetaPdf, "application/zip"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // R2 P1-2: Uncompressed PDF stream (filters.length === 0) recursively scans embedded GZIP & >64 KiB padded ZIP
+    const gzStreamPii = gzipSync(Buffer.from("Contact alice@raw-stream-gz.example", "utf8"));
+    const rawGzPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Length ${gzStreamPii.length} >>\nstream\n`, "latin1"),
+      gzStreamPii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("raw-gz.pdf", rawGzPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    const padOver64k = Buffer.from(`% ${"P".repeat(70_000)}\n`, "latin1");
+    const rawPaddedZipPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Length ${secretZip.length} >>\nstream\n`, "latin1"),
+      secretZip,
+      Buffer.from("\nendstream\nendobj\n", "latin1"),
+      padOver64k,
+      Buffer.from("%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("raw-padded-zip.pdf", rawPaddedZipPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // R2 P2: UTF-16BE embedded NUL (0000) word-splitting evasion is stripped and blocked in metadata and streams
+    const utf16NulEmail = "FEFF" + Array.from("alice@utf16-nul.example")
+      .map((ch, idx) => (idx % 3 === 1 ? "0000" : "") + ch.charCodeAt(0).toString(16).padStart(4, "0"))
+      .join("");
+    const utf16NulMetaPdf = Buffer.from(
+      `%PDF-1.7\n1 0 obj\n<< /Title <${utf16NulEmail}> /Empty () >>\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("utf16-nul-meta.pdf", utf16NulMetaPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    const utf16NulStreamPdf = Buffer.from(
+      `%PDF-1.7\n1 0 obj\n<< /Length ${utf16NulEmail.length + 12} >>\nstream\nBT <${utf16NulEmail}> Tj ET\nendstream\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("utf16-nul-stream.pdf", utf16NulStreamPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
   });
 });
