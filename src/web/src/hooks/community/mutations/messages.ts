@@ -3,7 +3,7 @@ import { type ActiveViewGuard, type SendMessageArgs, type SendMessageResult, typ
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
 import { CommunityChannelResourceSchema, type CommunityChannelResource, type MentionType } from "@alook/shared"
-import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/media/attachment-upload"
+import { uploadFormWithVideoThumbFallback, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { SendAttachment } from "@/lib/community/models/message"
 
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
@@ -491,16 +491,16 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
             attachments.map((attachment) => (
               measureAnalyticsOperation(
                 "attachment.upload",
-                () => origin.request<UploadFileResult>(original, uploadPath, {
-                  method: "POST",
-                  body: buildAttachmentUploadFormData({
+                () => uploadFormWithVideoThumbFallback(
+                  {
                     file: attachment.file,
                     thumbnailBlob: attachment.thumbnailBlob,
                     width: attachment.width,
                     height: attachment.height,
                     ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
-                  }),
-                }),
+                  },
+                  (body) => origin.request<UploadFileResult>(original, uploadPath, { method: "POST", body }),
+                ),
                 { surface: "inbox" },
               )
             )),

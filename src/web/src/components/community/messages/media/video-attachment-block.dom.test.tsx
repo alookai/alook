@@ -8,12 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { VideoAttachmentBlock } from "./video-attachment-block"
+import { AttachmentCard } from "./attachment-card"
 import { Message } from "../message"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { createIdbPersister, clearAllPersistedCaches } from "@/lib/query-persister"
 import { captureVideoPreviewOwner, readVideoPreview, saveVideoPreview } from "@/lib/community/media/video-preview-cache"
 import * as previewCache from "@/lib/community/media/video-preview-cache"
+import { resetVideoProbeQueueForTests } from "@/lib/community/media/video-telemetry"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
+import * as clientErrors from "@/lib/client-errors"
 import { keys } from "idb-keyval"
 import { cacheStore } from "@/lib/query-cache-store"
 import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
@@ -43,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const screen of mounted.splice(0)) screen.unmount()
+  resetVideoProbeQueueForTests()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   for (const style of styles.splice(0)) style.parentNode?.removeChild(style)
@@ -176,6 +181,9 @@ describe("video attachment", () => {
     await waitFor(async () => expect((await readVideoPreview(owner, cachedAttachment.url))?.poster).toBeInstanceOf(Blob))
     expect(draw).toHaveBeenCalledExactlyOnceWith(video, 0, 0, 640, 480)
     expect(play).not.toHaveBeenCalled()
+    // After legacy poster capture, detach <video src> to cut off Chrome's ~1 MiB continuation download
+    await waitFor(() => expect(video.getAttribute("src")).toBeNull())
+    expect(video.poster).toBe("blob:restored-video-preview")
     first.unmount()
     const second = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(second)
     const restored = second.container.querySelector("video")!
@@ -185,10 +193,105 @@ describe("video attachment", () => {
     metadata(restored)
     expect(restored.currentTime).toBe(0)
     expect(draw).toHaveBeenCalledTimes(1)
-    expect(platform.create).toHaveBeenCalledTimes(1)
+    expect(platform.create).toHaveBeenCalledTimes(2)
     second.unmount()
-    expect(platform.revoke).toHaveBeenCalledExactlyOnceWith("blob:restored-video-preview")
+    expect(platform.revoke).toHaveBeenCalledTimes(2)
     persister.stopPersisting()
+  })
+
+  it("restores detached legacy video src cleanly on Play without React re-mutating src mid-play", async () => {
+    previewPlatform()
+    const { owner, persister } = await previewOwner(cachedAttachment.url)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => {
+      queueMicrotask(() => cb(new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })))
+    })
+    const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
+    const video = view.container.querySelector("video")!
+    await waitFor(() => expect(video.preload).toBe("metadata"))
+    metadata(video); fireEvent.seeked(video)
+    await waitFor(async () => expect((await readVideoPreview(owner, cachedAttachment.url))?.poster).toBeInstanceOf(Blob))
+    await waitFor(() => expect(video.getAttribute("src")).toBeNull())
+
+    const setAttrSpy = vi.spyOn(video, "setAttribute")
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip.mp4" })))
+    expect(video.getAttribute("src")).toBe(cachedAttachment.url)
+    expect(setAttrSpy.mock.calls.filter(([k]) => k === "src")).toHaveLength(1)
+    expect(play).toHaveBeenCalledOnce()
+    persister.stopPersisting()
+  })
+
+  it("restores detached src when opening expanded player from context menu after legacy capture", async () => {
+    previewPlatform()
+    const { owner, persister } = await previewOwner(cachedAttachment.url)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    const jpeg = new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => cb(jpeg))
+    const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
+    const video = view.container.querySelector("video")!
+    await waitFor(() => expect(video.preload).toBe("metadata"))
+    metadata(video); fireEvent.seeked(video)
+    await waitFor(async () => expect((await readVideoPreview(owner, cachedAttachment.url))?.poster).toBeInstanceOf(Blob))
+    await waitFor(() => expect(video.getAttribute("src")).toBeNull())
+
+    fireEvent.contextMenu(view.getByTestId("community-media-block-clip.mp4"), { button: 2 })
+    await act(async () => fireEvent.click(await view.findByRole("menuitem", { name: "Open" })))
+    expect(video.getAttribute("src")).toBe(cachedAttachment.url)
+    persister.stopPersisting()
+  })
+
+  it("does not detach src when context-menu Open races in-flight legacy poster capture", async () => {
+    previewPlatform()
+    const { persister } = await previewOwner(cachedAttachment.url)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    let finishBlob: BlobCallback | undefined
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => { finishBlob = cb })
+    const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
+    const video = view.container.querySelector("video")!
+    await waitFor(() => expect(video.preload).toBe("metadata"))
+    metadata(video); fireEvent.seeked(video)
+    await waitFor(() => expect(finishBlob).toBeDefined())
+
+    fireEvent.contextMenu(view.getByTestId("community-media-block-clip.mp4"), { button: 2 })
+    await act(async () => fireEvent.click(await view.findByRole("menuitem", { name: "Open" })))
+    await act(async () => finishBlob!(new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })))
+    expect(video.getAttribute("src")).toBe(cachedAttachment.url)
+    persister.stopPersisting()
+  })
+
+  it("clears revoked captured poster URL on retry", async () => {
+    previewPlatform()
+    const { owner, persister } = await previewOwner(cachedAttachment.url)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    const jpeg = new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => cb(jpeg))
+    const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
+    const video = view.container.querySelector("video")!
+    await waitFor(() => expect(video.preload).toBe("metadata"))
+    metadata(video); fireEvent.seeked(video)
+    await waitFor(async () => expect((await readVideoPreview(owner, cachedAttachment.url))?.poster).toBeInstanceOf(Blob))
+    await waitFor(() => expect(video.getAttribute("poster")).toMatch(/^blob:/))
+
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip.mp4" })))
+    fireEvent.error(view.container.querySelector("video")!)
+    await act(async () => fireEvent.click(view.getByTestId("community-media-retry-clip.mp4")))
+    expect(view.container.querySelector("video")!.getAttribute("poster")).toBeNull()
+    persister.stopPersisting()
+  })
+
+  it("preserves playing video src across thumbnailUrl prop updates without detaching", async () => {
+    const view = render(<VideoAttachmentBlock attachment={attachment} />); mounted.push(view)
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip.mp4" })))
+    const video = view.container.querySelector("video")!
+    expect(video.getAttribute("src")).toBe(attachment.url)
+    view.rerender(<VideoAttachmentBlock attachment={{ ...attachment, thumbnailUrl: "/api/thumb-late" }} />)
+    expect(view.container.querySelector("video")!.getAttribute("src")).toBe(attachment.url)
   })
 
   it("does not capture a later playing frame or rewind an early user play for the cache", async () => {
@@ -512,5 +615,220 @@ describe("video attachment", () => {
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Expand video" })))
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
     expect(document.querySelector("[data-desktop-side-pane]")).toBeNull()
+  })
+
+  it("emits WAE video.poster_paint, video.play_ttff, video.seek, video.playback and reports playback errors", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+    const { screen, video } = setup()
+    metadata(video)
+    fireEvent.seeked(video)
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.poster_paint",
+      surface: "client_probe",
+      target: "cold",
+      outcome: "ok",
+    }))
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Play video clip.mp4" })))
+    fireEvent.playing(video)
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.play_ttff",
+      surface: "inline_player",
+      target: "cold",
+      outcome: "ok",
+    }))
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.playback",
+      surface: "player",
+      target: "inline",
+      outcome: "ok",
+    }))
+
+    fireEvent.seeking(video)
+    fireEvent.seeked(video)
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.seek",
+      surface: "player",
+      target: "scrub",
+      outcome: "ok",
+    }))
+
+    Object.defineProperty(video, "error", { configurable: true, value: { code: 2 } })
+    fireEvent.error(video)
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.playback",
+      surface: "player",
+      target: "inline",
+      outcome: "error",
+      errorCode: "media_err_network",
+    }))
+    expect(errSpy).toHaveBeenCalledWith(
+      "Video playback failed (media_err_network)",
+      expect.objectContaining({
+        kind: "ui_load_failed",
+        boundary: "video_player",
+        code: "media_err_network",
+      }),
+    )
+  })
+
+  it("deduplicates video.playback error WAE when both play() rejects and <video onError> fire in one attempt", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+    play.mockRejectedValueOnce(new Error("decode failed"))
+    const { screen, video } = setup()
+    Object.defineProperty(video, "error", { configurable: true, value: { code: 3 } })
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Play video clip.mp4" })))
+    fireEvent.error(video)
+
+    const playbackErrors = trackSpy.mock.calls.filter(
+      ([e]) => e.kind === "operation" && e.name === "video.playback" && e.outcome === "error",
+    )
+    expect(playbackErrors).toHaveLength(1)
+    expect(errSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("caps concurrent legacy metadata probes at 4, releases stalled probes on timeout, and lets Play bypass immediately", async () => {
+    const files: FileAttachment[] = [1, 2, 3, 4, 5].map((n) => ({
+      ...attachment,
+      name: `clip-${n}.mp4`,
+      url: `/attachments/clip-${n}`,
+    }))
+    const view = render(
+      <>
+        {files.map((file) => <VideoAttachmentBlock key={file.url} attachment={file} />)}
+      </>,
+    )
+    mounted.push(view)
+    const videos = [...view.container.querySelectorAll("video")]
+    expect(videos).toHaveLength(5)
+    await waitFor(() => {
+      expect(videos[0]!.preload).toBe("metadata")
+      expect(videos[1]!.preload).toBe("metadata")
+      expect(videos[2]!.preload).toBe("metadata")
+      expect(videos[3]!.preload).toBe("metadata")
+    })
+    expect(videos[4]!.preload).toBe("none")
+
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip-5.mp4" })))
+    expect(videos[4]!.preload).toBe("metadata")
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it("releases a stalled legacy probe slot after timeout so queued videos are not starved", async () => {
+    vi.useFakeTimers()
+    try {
+      const files: FileAttachment[] = [1, 2, 3, 4, 5].map((n) => ({
+        ...attachment,
+        name: `stall-${n}.mp4`,
+        url: `/attachments/stall-${n}`,
+      }))
+      const view = render(
+        <>
+          {files.map((file) => <VideoAttachmentBlock key={file.url} attachment={file} />)}
+        </>,
+      )
+      mounted.push(view)
+      const videos = [...view.container.querySelectorAll("video")]
+      await act(async () => { await Promise.resolve() })
+      expect(videos.slice(0, 4).every(v => v.preload === "metadata")).toBe(true)
+      expect(videos[4]!.preload).toBe("none")
+
+      await act(async () => { vi.advanceTimersByTime(10_000) })
+      expect(videos[4]!.preload).toBe("metadata")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("gates legacy probe via IntersectionObserver until visible", async () => {
+    let ioCallback: IntersectionObserverCallback | undefined
+    const disconnect = vi.fn()
+    class MockIO {
+      constructor(cb: IntersectionObserverCallback) { ioCallback = cb }
+      observe = vi.fn()
+      disconnect = disconnect
+      unobserve = vi.fn()
+    }
+    vi.stubGlobal("IntersectionObserver", MockIO)
+    try {
+      const view = render(<VideoAttachmentBlock attachment={attachment} />); mounted.push(view)
+      const video = view.container.querySelector("video")!
+      await act(async () => { await Promise.resolve() })
+      expect(video.preload).toBe("none")
+      act(() => {
+        ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+      })
+      expect(video.preload).toBe("none")
+      act(() => {
+        ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      })
+      expect(video.preload).toBe("metadata")
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("mounts <video> from AttachmentCard on Play click with poster, ratio, and TTFF telemetry", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    const posterVideo: FileAttachment = {
+      kind: "file",
+      name: "demo-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v-poster",
+      contentType: "application/octet-stream",
+      size: "2 KB",
+      sizeBytes: 2048,
+      thumbnailUrl: "/api/community/channels/c1/attachments/v-poster/thumbnail",
+      width: 1280,
+      height: 720,
+    }
+    const view = render(<AttachmentCard attachment={posterVideo} />)
+    mounted.push(view)
+    const posterCard = view.getByTestId("community-media-block-demo-poster.mp4")
+    expect(posterCard).toHaveAttribute("data-video-poster-card")
+    expect(posterCard.style.aspectRatio).toBe("1280/720")
+    expect(posterCard.querySelectorAll("video")).toHaveLength(0)
+
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video demo-poster.mp4" })))
+    await waitFor(() => expect(view.container.querySelector("video")).not.toBeNull())
+    const mountedVideo = view.container.querySelector("video")!
+    expect(mountedVideo.getAttribute("poster")).toBe(posterVideo.thumbnailUrl)
+    expect(view.getByTestId("community-media-block-demo-poster.mp4").style.aspectRatio).toBe("1280/720")
+    expect(play).toHaveBeenCalledOnce()
+    fireEvent.playing(mountedVideo)
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.play_ttff",
+      surface: "poster_card",
+      target: "cold",
+      outcome: "ok",
+    }))
+  })
+
+  it("opens expanded dialog paused without autoplaying on AttachmentCard poster context-menu Open", async () => {
+    const posterVideo: FileAttachment = {
+      kind: "file",
+      name: "ctx-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v-ctx",
+      contentType: "video/mp4",
+      size: "2 KB",
+      sizeBytes: 2048,
+      thumbnailUrl: "/api/community/channels/c1/attachments/v-ctx/thumbnail",
+      width: 1280,
+      height: 720,
+    }
+    const view = render(<AttachmentCard attachment={posterVideo} />)
+    mounted.push(view)
+    fireEvent.contextMenu(view.getByTestId("community-media-block-ctx-poster.mp4"), { button: 2 })
+    await act(async () => fireEvent.click(await view.findByRole("menuitem", { name: "Open" })))
+    await waitFor(() => expect(document.querySelector("video")).not.toBeNull())
+    expect(play).not.toHaveBeenCalled()
   })
 })

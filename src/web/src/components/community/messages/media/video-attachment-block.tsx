@@ -10,6 +10,7 @@ import { Check, ChevronLeft, ChevronRight, Download, Gauge, Maximize, Minimize, 
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { analyticsNowMs } from "@/lib/analytics-foundation"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
 import { tid } from "@/lib/community/testids"
@@ -23,6 +24,10 @@ import {
   writeVideoMemoryDimensions,
   type VideoPreviewOwner,
 } from "@/lib/community/media/video-preview-cache"
+import {
+  detachVideoElement, observeVideoFirstFrame, trackVideoOp,
+  useVideoAutoPlay, useVideoProbeGate, videoMediaErrorCode,
+} from "@/lib/community/media/video-telemetry"
 import { attachmentImageFrameStyle } from "./attachment-layout"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import "@videojs/react/video/neutral-skin.css"
@@ -149,36 +154,48 @@ function VideoControls({ attachment, download, expanded, onExpand }: {
   </>
 }
 
-function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
-  attachment: FileAttachment
-  registry: CommunityDbRegistry | null
-  contextMenuDisabled?: boolean
-}) {
+type VideoAttachmentProps = {
+  attachment: FileAttachment; contextMenuDisabled?: boolean
+  autoPlay?: boolean; initialExpanded?: boolean; playStartMs?: number
+}
+
+function VideoAttachmentSession(props: VideoAttachmentProps & { registry: CommunityDbRegistry | null }) {
+  const { attachment, registry, contextMenuDisabled, autoPlay = false, initialExpanded = false, playStartMs } = props
   const hydrated = useHydratedClient()
   const hoverCapable = useHoverCapable()
+  const serverPoster = attachment.thumbnailUrl?.trim() || undefined
+  const posterSurface = serverPoster ? "poster_card" : "inline_player"
   const host = useMemo(() => {
     if (!hydrated) return null
     const element = document.createElement("div")
     element.className = "alook-video-host"
     return element
   }, [hydrated])
+  const [cardElement, setCardElement] = useState<HTMLElement | null>(null)
   const [inlineSlot, setInlineSlot] = useState<HTMLDivElement | null>(null)
   const [maskSlot, setMaskSlot] = useState<HTMLDivElement | null>(null)
   const [video, setVideo] = useState<HTMLVideoElement | null>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [activated, setActivated] = useState(false)
-  const [ready, setReady] = useState(false)
+  const [expanded, setExpanded] = useState(initialExpanded)
+  const [activated, setActivated] = useState(autoPlay)
+  const [ready, setReady] = useState(Boolean(serverPoster))
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(
-    () => readVideoMemoryDimensions(registry, attachment.url),
-  )
-  const [previewState, setPreviewState] = useState<{ url: string; registry: CommunityDbRegistry | null; poster?: string; settled: boolean }>({ url: attachment.url, registry, settled: false })
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(() => (
+    attachment.width && attachment.height && attachment.width > 0 && attachment.height > 0
+      ? { width: attachment.width, height: attachment.height }
+      : readVideoMemoryDimensions(registry, attachment.url)
+  ))
+  const [previewState, setPreviewState] = useState<{
+    url: string; registry: CommunityDbRegistry | null; poster?: string; settled: boolean
+  }>(() => ({ url: attachment.url, registry, poster: serverPoster, settled: Boolean(serverPoster) }))
   const previewMatches = previewState.url === attachment.url && previewState.registry === registry
-  const poster = previewMatches ? previewState.poster : undefined
-  const previewSettled = previewMatches ? previewState.settled : false
+  const poster = serverPoster ?? (previewMatches ? previewState.poster : undefined)
+  const previewSettled = Boolean(serverPoster) || (previewMatches ? previewState.settled : false)
+  const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
+  const probeAllowed = useVideoProbeGate(cardElement, needProbe)
   const download = useFileDownload(attachment)
-  const activatedRef = useRef(false)
+  const activatedRef = useRef(autoPlay)
+  const expandedRef = useRef(initialExpanded)
   const previewSeeked = useRef(false)
   const currentVideo = useRef<HTMLVideoElement | null>(null)
   const metadataSeen = useRef(false)
@@ -186,9 +203,17 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
   const capturedFrame = useRef(false)
   const frameController = useRef<AbortController | null>(null)
   const previewLease = useRef<{ active: boolean; current: () => boolean; ready: Promise<VideoPreviewOwner | null> } | null>(null)
+  const [mountedAt] = useState(analyticsNowMs)
+  const metrics = useRef({
+    posterDone: Boolean(serverPoster), playStart: autoPlay ? (playStartMs ?? mountedAt) : (null as number | null),
+    ttffDone: false, errDone: false, plays: 0, seekStart: null as number | null,
+    stopFrame: null as (() => void) | null, capturedUrl: null as string | null,
+  })
   const bindVideo = useCallback((node: HTMLVideoElement | null) => { currentVideo.current = node; setVideo(node) }, [])
 
   useEffect(() => {
+    if (serverPoster) return
+    const m = metrics.current
     const generation = registry?.runtime.lifecycle.get().generation
     const version = retryVersion.current
     let objectUrl: string | undefined
@@ -220,6 +245,10 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
                 settled: previous.url === attachment.url && previous.registry === registry ? previous.settled : false,
               }))
               setReady(true)
+              if (!m.posterDone) {
+                m.posterDone = true
+                trackVideoOp("video.poster_paint", "idb_cache", "warm", "ok", { startedAtMs: mountedAt })
+              }
             } catch {}
           }
         }
@@ -239,9 +268,13 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
       lease.active = false
       frameController.current?.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
+      if (m.capturedUrl) {
+        URL.revokeObjectURL(m.capturedUrl)
+        m.capturedUrl = null
+      }
       if (previewLease.current === lease) previewLease.current = null
     }
-  }, [attachment.url, registry])
+  }, [attachment.url, mountedAt, registry, serverPoster])
 
   async function rememberPreview(media: HTMLVideoElement, frame = false) {
     const lease = previewLease.current
@@ -269,7 +302,17 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
       } catch { return }
       if (controller.signal.aborted || activatedRef.current) return
     }
-    if (lease.current() && currentVideo.current === media) await saveVideoPreview(owner, attachment.url, { width, height, poster: image })
+    if (lease.current() && currentVideo.current === media) {
+      await saveVideoPreview(owner, attachment.url, { width, height, poster: image })
+      if (image && !activatedRef.current && !expandedRef.current && lease.current() && currentVideo.current === media) {
+        try {
+          if (metrics.current.capturedUrl) URL.revokeObjectURL(metrics.current.capturedUrl)
+          metrics.current.capturedUrl = URL.createObjectURL(image)
+          setPreviewState({ url: attachment.url, registry, poster: metrics.current.capturedUrl, settled: true })
+          detachVideoElement(media)
+        } catch {}
+      }
+    }
   }
 
   useLayoutEffect(() => {
@@ -277,30 +320,75 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
   }, [host])
 
   useLayoutEffect(() => {
+    expandedRef.current = expanded
     const target = expanded ? maskSlot : inlineSlot
     if (host && target && host.parentNode !== target) target.appendChild(host)
   }, [expanded, host, inlineSlot, maskSlot])
 
-  useLayoutEffect(() => {
-    if (!video) return
-    if (!video.getAttribute("src")) video.setAttribute("src", attachment.url)
-    return () => { video.pause(); video.removeAttribute("src"); video.load() }
-  }, [attachment.url, video])
+  const reportPlayError = useCallback((media: HTMLVideoElement | null) => {
+    const m = metrics.current
+    if (m.errDone) return
+    m.errDone = true
+    const code = videoMediaErrorCode(media)
+    if (!m.ttffDone && m.playStart !== null) {
+      m.ttffDone = true
+      trackVideoOp("video.play_ttff", posterSurface, m.plays > 0 ? "warm" : "cold", "error", { startedAtMs: m.playStart, errorCode: code })
+    }
+    trackVideoOp("video.playback", "player", expandedRef.current ? "dialog" : "inline", "error", { errorCode: code })
+  }, [posterSurface])
 
-  function play() {
-    if (!video) return
+  const startPlayback = useCallback((playing: HTMLVideoElement, startedAt: number) => {
+    const m = metrics.current
     activatedRef.current = true
+    m.errDone = false
     setActivated(true)
     setError(null)
-    const playing = video
+    if (!playing.getAttribute("src")) playing.setAttribute("src", attachment.url)
+    if (!m.ttffDone) {
+      m.playStart = startedAt
+      m.stopFrame?.()
+      m.stopFrame = observeVideoFirstFrame(playing, () => {
+        if (currentVideo.current !== playing || m.ttffDone) return
+        m.ttffDone = true
+        trackVideoOp("video.play_ttff", posterSurface, m.plays++ > 0 ? "warm" : "cold", "ok", { startedAtMs: m.playStart ?? startedAt })
+        trackVideoOp("video.playback", "player", expandedRef.current ? "dialog" : "inline", "ok")
+      })
+    }
     void playing.play().catch((reason: unknown) => {
       if (currentVideo.current !== playing) return
-      setError(reason instanceof DOMException && reason.name === "NotAllowedError" ? "Playback was blocked — try again" : "Couldn’t play this file")
+      const blocked = reason instanceof DOMException && reason.name === "NotAllowedError"
+      setError(blocked ? "Playback was blocked — try again" : "Couldn’t play this file")
+      if (!blocked && !(reason instanceof DOMException && reason.name === "AbortError")) reportPlayError(playing)
     })
-  }
+  }, [attachment.url, posterSurface, reportPlayError])
+
+  useLayoutEffect(() => {
+    if (!video) return
+    const m = metrics.current
+    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) {
+      video.setAttribute("src", attachment.url)
+    }
+    return () => {
+      m.stopFrame?.()
+      m.stopFrame = null
+      detachVideoElement(video)
+    }
+  }, [attachment.url, video])
+
+  useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback)
+
+  const play = () => { if (video) startPlayback(video, analyticsNowMs()) }
 
   function retry() {
+    const m = metrics.current
     frameController.current?.abort()
+    m.stopFrame?.()
+    const revoked = m.capturedUrl
+    if (revoked) {
+      URL.revokeObjectURL(revoked)
+      setPreviewState(previous => (previous.poster === revoked ? { ...previous, poster: undefined } : previous))
+    }
+    Object.assign(m, { stopFrame: null, capturedUrl: null, ttffDone: false, errDone: false, playStart: null, seekStart: null })
     capturedFrame.current = false
     retryVersion.current += 1
     activatedRef.current = false
@@ -320,7 +408,7 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
     <Container className="media-skin media-container video-skin alook-video-player" data-theme="neutral" data-preset="video" data-active={activated || undefined} data-expanded={expanded || undefined}>
       <div className="alook-video-picture">
       <Video key={attempt} ref={bindVideo} src={attachment.url} poster={poster}
-        preload={previewSettled && (!poster || attempt > 0) ? "metadata" : "none"} playsInline controls={false}
+        preload={activated || probeAllowed || attempt > 0 ? "metadata" : "none"} playsInline controls={false}
         data-testid={tid.mediaPlayer(attachment.name)} className="alook-video-element"
         onLoadedMetadata={event => {
           const media = event.currentTarget
@@ -336,10 +424,33 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
           previewSeeked.current = true
           media.currentTime = Number.isFinite(media.duration) && media.duration > 0 ? Math.min(0.1, media.duration / 2) : 0.1
         }}
-        onSeeked={event => { setReady(true); void rememberPreview(event.currentTarget, true) }}
+        onSeeking={() => { if (activatedRef.current) metrics.current.seekStart = analyticsNowMs() }}
+        onSeeked={event => {
+          const m = metrics.current
+          setReady(true)
+          if (activatedRef.current && m.seekStart !== null) {
+            trackVideoOp("video.seek", "player", "scrub", "ok", { startedAtMs: m.seekStart })
+            m.seekStart = null
+          } else if (!activatedRef.current && !m.posterDone) {
+            m.posterDone = true
+            trackVideoOp("video.poster_paint", "client_probe", "cold", "ok", { startedAtMs: mountedAt })
+          }
+          void rememberPreview(event.currentTarget, true)
+        }}
         onLoadedData={() => { if (activatedRef.current) setReady(true) }}
         onPlay={() => { activatedRef.current = true; setActivated(true); setError(null) }}
-        onError={() => setError("Couldn’t play this file")}
+        onError={event => {
+          const m = metrics.current
+          setError("Couldn’t play this file")
+          if (m.seekStart !== null) {
+            trackVideoOp("video.seek", "player", "scrub", "error", { startedAtMs: m.seekStart })
+            m.seekStart = null
+          }
+          if (!activatedRef.current && !m.posterDone) {
+            m.posterDone = true
+            trackVideoOp("video.poster_paint", "client_probe", "cold", "error", { startedAtMs: mountedAt })
+          } else if (activatedRef.current) reportPlayError(event.currentTarget)
+        }}
       />
       {!activated && !error && (() => {
         const startButton = (
@@ -363,7 +474,7 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
     </Container>
   </VideoPlayer>
 
-  const card = <article data-testid={tid.mediaBlock(attachment.name)} data-media-kind="video"
+  const card = <article ref={setCardElement} data-testid={tid.mediaBlock(attachment.name)} data-media-kind="video"
       className="alook-video-attachment block max-w-full overflow-hidden rounded-lg border border-border [--attachment-image-max-height:200px] transition-colors hover:border-primary/40 sm:[--attachment-image-max-height:240px]"
       style={attachmentImageFrameStyle(dimensions?.width, dimensions?.height)}>
       <div ref={setInlineSlot} className="alook-video-slot" />
@@ -375,7 +486,11 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
       attachmentName={attachment.name}
       trigger={card}
       disabled={contextMenuDisabled}
-      onOpen={() => setExpanded(true)}
+      onOpen={() => {
+        expandedRef.current = true
+        if (video && !video.getAttribute("src")) video.setAttribute("src", attachment.url)
+        setExpanded(true)
+      }}
       onDownload={() => { void download.start() }}
       downloading={download.state.status === "downloading"}
     />
@@ -403,11 +518,8 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
   </>
 }
 
-export function VideoAttachmentBlock({ attachment, contextMenuDisabled }: {
-  attachment: FileAttachment
-  contextMenuDisabled?: boolean
-}) {
+export function VideoAttachmentBlock(props: VideoAttachmentProps) {
   const registry = getCommunityDbRegistry(useQueryClient())
-  return <VideoAttachmentSession key={`${registry?.accountId ?? ""}\u0000${attachment.url}\u0000${attachment.name}`}
-    attachment={attachment} registry={registry} contextMenuDisabled={contextMenuDisabled} />
+  const key = `${registry?.accountId ?? ""}\u0000${props.attachment.url}\u0000${props.attachment.name}`
+  return <VideoAttachmentSession key={key} {...props} registry={registry} />
 }

@@ -207,4 +207,27 @@ describe("useUploadFile timeout and transient retry", () => {
       removeProbe()
     }
   })
+
+  it("retries video upload once without thumbnail on HTTP 400 and preserves transient retry budget", async () => {
+    vi.useFakeTimers()
+    const videoFile = new File(["mp4"], "clip.mp4", { type: "video/mp4" })
+    const thumb = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })
+    api
+      .mockRejectedValueOnce(new ApiError("Thumbnail is only supported for images", 400))
+      .mockRejectedValueOnce(new ApiError("Unable to connect", 0))
+      .mockResolvedValueOnce(okResult)
+
+    const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
+    const uploadPromise = result.current.mutateAsync({
+      target: { channelId: "ch_1" },
+      file: videoFile,
+      thumbnailBlob: thumb,
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    await expect(uploadPromise).resolves.toEqual(okResult)
+    expect(api).toHaveBeenCalledTimes(3)
+    expect((api.mock.calls[0]?.[1]?.body as FormData).has("thumbnail")).toBe(true)
+    expect((api.mock.calls[1]?.[1]?.body as FormData).has("thumbnail")).toBe(false)
+    expect((api.mock.calls[2]?.[1]?.body as FormData).has("thumbnail")).toBe(false)
+  })
 })

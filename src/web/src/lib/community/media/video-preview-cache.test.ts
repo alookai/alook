@@ -107,11 +107,23 @@ describe("derived video preview persistence", () => {
     expect(await get(key, storage.cacheStore)).toBeUndefined()
   })
 
-  it("bounds all derived previews and keeps the newest committed entry", async () => {
+  it("uses a readonly transaction for normal preview reads", async () => {
     const { owner } = await qualified()
-    for (let index = 0; index < 35; index++) expect(await saveVideoPreview(owner, `${url}${index}`, { width: 640, height: 360 })).toBe(true)
-    expect((await keys(storage.cacheStore)).filter(key => isVideoPreviewCacheKey(key))).toHaveLength(32)
-    expect(await readVideoPreview(owner, `${url}34`)).toMatchObject({ width: 640, height: 360 })
+    expect(await saveVideoPreview(owner, url, { width: 640, height: 360, poster: poster() })).toBe(true)
+    const txSpy = vi.spyOn(storage, "cacheTransaction")
+    const restored = await readVideoPreview(owner, url)
+    expect(restored).toMatchObject({ width: 640, height: 360 })
+    expect(txSpy).toHaveBeenCalledWith("readonly", expect.any(Function))
+    expect(txSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("bounds all derived previews at 256 entries and keeps the newest committed entry", async () => {
+    const { owner } = await qualified()
+    for (let index = 0; index < 260; index++) {
+      expect(await saveVideoPreview(owner, `${url}${index}`, { width: 640, height: 360 })).toBe(true)
+    }
+    expect((await keys(storage.cacheStore)).filter(key => isVideoPreviewCacheKey(key))).toHaveLength(256)
+    expect(await readVideoPreview(owner, `${url}259`)).toMatchObject({ width: 640, height: 360 })
   })
 
   it("falls back when storage is unavailable or the source has no canonical private scope", async () => {
@@ -192,6 +204,35 @@ describe("derived video preview persistence", () => {
 
     const wrongClaimScope = {}
     expect(await warmVideoMemoryDimensions(wrongClaimScope, `other-${crypto.randomUUID()}`)).toBe(0)
+    persister.stopPersisting()
+  })
+
+  it("enforces 12 MiB byte-budget LRU eviction below MAX_ENTRIES and skips unchanged writes", async () => {
+    const { owner, persister } = await qualified()
+    const bigPoster = () => new Blob([new Uint8Array(240 * 1024)], { type: "image/jpeg" })
+    const now = vi.spyOn(Date, "now")
+    const urls: string[] = []
+    for (let i = 0; i < 60; i++) {
+      const nextUrl = `/api/community/channels/${channel}/attachments/big-${i}`
+      urls.push(nextUrl)
+      now.mockReturnValue(1_000 + i)
+      expect(await saveVideoPreview(owner, nextUrl, { width: 1280, height: 720, poster: bigPoster() })).toBe(true)
+    }
+    // 60 * 240 KiB = ~14.4 MiB > 12 MiB cap, so oldest entries must be evicted while newest remain
+    expect(await readVideoPreview(owner, urls[0]!)).toBeNull()
+    expect(await readVideoPreview(owner, urls[59]!)).toMatchObject({ width: 1280, height: 720 })
+
+    // Unchanged metadata-only save must not overwrite savedAt or drop existing poster
+    const newestUrl = urls[59]!
+    now.mockReturnValue(999_999)
+    expect(await saveVideoPreview(owner, newestUrl, { width: 1280, height: 720 })).toBe(true)
+    const after = await readVideoPreview(owner, newestUrl)
+    expect(after?.poster).toBeInstanceOf(Blob)
+    const stored = await get<{ savedAt: number }>(
+      (await keys(storage.cacheStore)).find(k => typeof k === "string" && k.endsWith(encodeURIComponent(newestUrl)))!,
+      storage.cacheStore,
+    )
+    expect(stored?.savedAt).toBe(1_059)
     persister.stopPersisting()
   })
 })

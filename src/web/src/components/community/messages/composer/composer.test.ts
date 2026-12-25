@@ -68,6 +68,21 @@ describe("pendingFilesToSendAttachments", () => {
     expect(result?.[0].thumbnailBlob).toBe(thumbnailBlob)
   })
 
+  it("maps a video PendingFile poster URL to thumbnailObjectUrl instead of previewObjectUrl", () => {
+    const file = new File(["mp4"], "clip.mp4", { type: "video/mp4" })
+    const thumbnailBlob = new Blob(["poster"], { type: "image/jpeg" })
+    const pending: PendingFile[] = [
+      { file, thumbnailUrl: "blob:video-poster", thumbnailBlob, width: 1280, height: 720 },
+    ]
+    expect(pendingFilesToSendAttachments(pending)).toEqual([{
+      file,
+      thumbnailBlob,
+      thumbnailObjectUrl: "blob:video-poster",
+      width: 1280,
+      height: 720,
+    }])
+  })
+
   it("carries width/height through as undefined for a non-image PendingFile", () => {
     const file = new File(["x"], "notes.txt", { type: "text/plain" })
     const pending: PendingFile[] = [

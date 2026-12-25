@@ -44,10 +44,11 @@
 .alook-video-start {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: grid;
   place-items: center;
   border-radius: inherit;
-  color: var(--media-foreground);
+  color: var(--media-foreground, #fff);
   cursor: pointer;
 }
 
@@ -58,7 +59,7 @@
   height: 48px;
   padding: 10px;
   border-radius: 50%;
-  background: var(--media-controls);
+  background: var(--media-controls, #00000059);
 }
 
 .alook-video-start-badge svg {

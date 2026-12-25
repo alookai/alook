@@ -4986,7 +4986,7 @@
         "Icon",
         "LazyVideoAttachmentBlock",
         "PanePreview",
-        "VideoAttachmentFallback"
+        "VideoAttachmentCard"
       ],
       "kind": "composition",
       "examples": [

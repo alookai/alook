@@ -18,7 +18,8 @@ export { isVideoPreviewCacheKey }
 
 const CACHE_PREFIX = "alook:video-preview:"
 const PREFIX = `${CACHE_PREFIX}v1:`
-const MAX_ENTRIES = 32
+const MAX_ENTRIES = 256
+const MAX_TOTAL_BYTES = 12 * 1024 * 1024
 const MAX_MEMORY_DIMENSION_ENTRIES = 256
 
 export type VideoDimensions = { width: number; height: number }
@@ -68,15 +69,22 @@ async function eligible(store: IDBObjectStore, owner: VideoPreviewOwner, url: st
 export const captureVideoPreviewOwner = capturePersistedPreviewOwner
 export async function readVideoPreview(owner: VideoPreviewOwner, url: string): Promise<VideoPreview | null> {
   try {
-    return await cacheTransaction("readwrite", async store => {
+    let deleteStaleKey: string | null = null
+    const found = await cacheTransaction("readonly", async store => {
       if (!await eligible(store, owner, url)) return null
       const key = keyFor(owner.id, url)
       const raw = await promisifyRequest<unknown>(store.get(key))
       const row = storedPreview(raw, owner, url)
-      if (!row) { if (raw !== undefined) store.delete(key); return null }
-      store.put({ ...row, savedAt: Date.now() }, key)
+      if (!row) {
+        if (raw !== undefined) deleteStaleKey = key
+        return null
+      }
       return { width: row.width, height: row.height, poster: row.poster }
     })
+    if (deleteStaleKey) {
+      await cacheTransaction("readwrite", async store => { store.delete(deleteStaleKey!) }).catch(() => undefined)
+    }
+    return found
   } catch { return null }
 }
 export async function saveVideoPreview(owner: VideoPreviewOwner, url: string, preview: VideoPreview): Promise<boolean> {
@@ -86,9 +94,14 @@ export async function saveVideoPreview(owner: VideoPreviewOwner, url: string, pr
       if (!await eligible(store, owner, url)) return false
       const key = keyFor(owner.id, url)
       const previous = storedPreview(await promisifyRequest<unknown>(store.get(key)), owner, url)
-      const row: StoredPreview = { ...preview, poster: preview.poster ?? previous?.poster, version: 1, owner, url, savedAt: Date.now() }
+      if (!preview.poster && previous?.width === preview.width && previous.height === preview.height) return true
+      const row: StoredPreview = {
+        ...preview, poster: preview.poster ?? previous?.poster, version: 1, owner, url, savedAt: Date.now(),
+      }
       store.put(row, key)
-      await pruneIdbPrefixCache(store, CACHE_PREFIX, isVideoPreviewCacheKey, MAX_ENTRIES, key)
+      await pruneIdbPrefixCache(store, CACHE_PREFIX, isVideoPreviewCacheKey, MAX_ENTRIES, key, {
+        limit: MAX_TOTAL_BYTES, sizeOf: videoPreviewSizeBytes,
+      })
       return true
     })
   } catch { return false }

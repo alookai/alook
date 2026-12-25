@@ -1,14 +1,20 @@
 "use client"
 
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
+import { analyticsNowMs } from "@/lib/analytics-foundation"
 import { cn } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
-import type { ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { FileAudio, FileCode2, FileVideo } from "lucide-react"
-import { Archive, CircleCheck, Download, Eye, File, FileImage, FileSpreadsheet, FileText, LoaderCircle, Presentation, RefreshCw } from "@/components/icons/lucide"
+import {
+  Archive, CircleCheck, Download, Eye, File, FileImage,
+  FileSpreadsheet, FileText, LoaderCircle, Play, Presentation, RefreshCw,
+} from "@/components/icons/lucide"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { attachmentImageFrameStyle } from "./attachment-layout"
 import { MediaAttachmentBlock } from "./media-attachment-block"
@@ -18,10 +24,12 @@ import {
   resolveAttachmentPresentation,
   type AttachmentCategory,
 } from "@/lib/community/media/attachment-presentation"
+import { measurePosterPaint, trackVideoOp } from "@/lib/community/media/video-telemetry"
 import {
   fileDownloadStatusText,
   useFileDownload,
 } from "@/lib/file-download"
+import "./video-attachment.css"
 
 const panePreviewLazy = createPreloadableLazy(
   () => import("./attachment-preview-sheet").then(module => module.AttachmentPreviewSheet),
@@ -44,29 +52,99 @@ const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
   unknown: File,
 }
 
-const LazyVideoAttachmentBlock = createPreloadableLazy(
+const videoAttachmentLazy = createPreloadableLazy(
   () => import("./video-attachment-block").then(module => module.VideoAttachmentBlock),
   undefined, { label: "video" },
-).Component
+)
+const LazyVideoAttachmentBlock = videoAttachmentLazy.Component
 
-function VideoAttachmentFallback({ attachment, children }: { attachment: FileAttachment; children?: ReactNode }) {
-  return (
+const VIDEO_FRAME_CLASS =
+  "alook-video-attachment block max-w-full overflow-hidden rounded-lg border border-border "
+  + "[--attachment-image-max-height:200px] transition-colors hover:border-primary/40 sm:[--attachment-image-max-height:240px]"
+
+function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: FileAttachment; contextMenuDisabled?: boolean }) {
+  const [intent, setIntent] = useState<{ mode: "play" | "expand"; clickedAt: number } | null>(null)
+  const [mountedAt] = useState(analyticsNowMs)
+  const [failedPosterUrl, setFailedPosterUrl] = useState<string | null>(null)
+  const reportedRef = useRef(false)
+  const hoverCapable = useHoverCapable()
+  const download = useFileDownload(attachment)
+  const posterUrl = attachment.thumbnailUrl?.trim() || undefined
+  const posterFailed = Boolean(posterUrl && failedPosterUrl === posterUrl)
+  const preload = () => { if (!isDataSaverEnabled()) void videoAttachmentLazy.preload().catch(() => undefined) }
+  const renderFrame = (body: ReactNode, extra?: string, posterCard?: boolean) => (
     <article
-      data-testid={tid.mediaBlock(attachment.name)}
-      data-media-kind="video"
-      className="alook-video-attachment flex max-w-full flex-col items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40 [--attachment-image-max-height:200px] sm:[--attachment-image-max-height:240px]"
-      style={attachmentImageFrameStyle(undefined, undefined)}
-    >
-      {children}
-    </article>
+      data-testid={tid.mediaBlock(attachment.name)} data-media-kind="video"
+      data-video-poster-card={posterCard ? "" : undefined}
+      className={cn(VIDEO_FRAME_CLASS, extra)}
+      style={attachmentImageFrameStyle(attachment.width ?? undefined, attachment.height ?? undefined)}
+      onPointerEnter={posterCard ? preload : undefined}
+    >{body}</article>
+  )
+
+  if (posterUrl && intent === null) {
+    const reportPoster = (ok: boolean, src?: string) => {
+      if (reportedRef.current) return
+      reportedRef.current = true
+      const stats = ok ? measurePosterPaint(src || posterUrl, mountedAt) : null
+      trackVideoOp("video.poster_paint", "server_thumb", stats?.target ?? "cold", ok ? "ok" : "error",
+        stats ? { durationMs: stats.durationMs } : { startedAtMs: mountedAt })
+    }
+    const startButton = (
+      <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`}
+        onFocus={preload} onTouchStart={preload} onClick={() => setIntent({ mode: "play", clickedAt: analyticsNowMs() })}>
+        <span className="alook-video-start-badge"><Play /></span>
+      </button>
+    )
+    const card = renderFrame(
+      <div className="alook-video-picture">
+        {!posterFailed && (
+          <img src={posterUrl} alt={attachment.name} loading="lazy" decoding="async" className="alook-video-element"
+            onLoad={(event) => reportPoster(true, event.currentTarget.currentSrc)}
+            onError={() => { setFailedPosterUrl(posterUrl ?? null); reportPoster(false) }} />
+        )}
+        {hoverCapable
+          ? <Tooltip><TooltipTrigger render={startButton} /><TooltipContent>Play video</TooltipContent></Tooltip>
+          : startButton}
+      </div>,
+      undefined, true,
+    )
+    return (
+      <>
+        <AttachmentContextMenu attachmentName={attachment.name} trigger={card} disabled={contextMenuDisabled}
+          onOpen={() => setIntent({ mode: "expand", clickedAt: analyticsNowMs() })}
+          onDownload={() => { void download.start() }} downloading={download.state.status === "downloading"} />
+        {download.state.status === "error" && (
+          <div className="alook-video-download-error" role="alert">
+            <span>{fileDownloadStatusText(download.state)}</span>
+            <button type="button" onClick={() => { void download.start() }}>Retry download</button>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  const fallbackClass = "relative flex flex-col items-center justify-center bg-muted/40"
+  return (
+    <LazyVideoAttachmentBlock
+      key={attachment.url} attachment={attachment} contextMenuDisabled={contextMenuDisabled}
+      autoPlay={intent?.mode === "play"} initialExpanded={intent?.mode === "expand"}
+      playStartMs={intent?.mode === "play" ? intent.clickedAt : undefined}
+      loadControl={{
+        fallback: renderFrame(
+          !posterFailed && posterUrl && <img src={posterUrl} alt={attachment.name} className="alook-video-element" />,
+          fallbackClass,
+        ),
+        wrapStatus: status => renderFrame(<>
+          <div className="flex flex-1 items-center justify-center">{status}</div>
+          <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
+        </>, fallbackClass),
+      }}
+    />
   )
 }
 
-export function AttachmentCard({
-  attachment,
-  onPreview,
-  contextMenuDisabled,
-}: {
+export function AttachmentCard({ attachment, onPreview, contextMenuDisabled }: {
   attachment: FileAttachment
   onPreview?: (attachment: FileAttachment) => void
   contextMenuDisabled?: boolean
@@ -74,31 +152,10 @@ export function AttachmentCard({
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const hasUrl = attachment.url.trim().length > 0
   if (hasUrl && presentation.category === "video") {
-    return (
-      <LazyVideoAttachmentBlock
-        key={attachment.url}
-        attachment={attachment}
-        contextMenuDisabled={contextMenuDisabled}
-        loadControl={{
-          fallback: <VideoAttachmentFallback attachment={attachment} />,
-          wrapStatus: status => (
-            <VideoAttachmentFallback attachment={attachment}>
-              <div className="flex flex-1 items-center justify-center">{status}</div>
-              <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
-            </VideoAttachmentFallback>
-          ),
-        }}
-      />
-    )
+    return <VideoAttachmentCard key={attachment.url} attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
   }
   if (hasUrl && presentation.category === "audio") {
-    return (
-      <MediaAttachmentBlock
-        attachment={attachment}
-        mediaKind={presentation.category}
-        contextMenuDisabled={contextMenuDisabled}
-      />
-    )
+    return <MediaAttachmentBlock attachment={attachment} mediaKind="audio" contextMenuDisabled={contextMenuDisabled} />
   }
   return <FileAttachmentCard attachment={attachment} onPreview={onPreview} contextMenuDisabled={contextMenuDisabled} />
 }

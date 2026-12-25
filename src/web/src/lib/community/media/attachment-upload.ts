@@ -1,5 +1,7 @@
 import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES, type BuiltinMemeSlug } from "@alook/shared"
+import { ApiError } from "@/lib/errors"
 import { isInlineAttachmentContentType } from "./attachment-content-type"
+import { resolveAttachmentPresentation } from "./attachment-presentation"
 
 export type UploadTarget = {
   channelId?: string
@@ -37,11 +39,12 @@ export function appendGeneratedThumbnail(
   formData: FormData,
   originalContentType: string,
   thumbnailBlob?: Blob,
+  filename?: string,
 ): boolean {
-  if (
-    !isInlineAttachmentContentType(originalContentType) ||
-    !thumbnailBlob
-  ) return false
+  const supportsThumbnail =
+    isInlineAttachmentContentType(originalContentType)
+    || resolveAttachmentPresentation(filename ?? "", originalContentType).category === "video"
+  if (!supportsThumbnail || !thumbnailBlob) return false
   if (thumbnailBlob.type !== "image/jpeg") {
     throw new Error("Generated thumbnail must be image/jpeg")
   }
@@ -63,11 +66,34 @@ export function buildAttachmentUploadFormData({
 }: Pick<UploadFileArgs, "file" | "thumbnailBlob" | "width" | "height" | "displayMode">): FormData {
   const formData = new FormData()
   formData.append("file", file)
-  appendGeneratedThumbnail(formData, file.type, thumbnailBlob)
+  appendGeneratedThumbnail(formData, file.type, thumbnailBlob, file.name)
   if (width !== undefined) formData.append("width", String(width))
   if (height !== undefined) formData.append("height", String(height))
   if (displayMode) formData.append("displayMode", displayMode)
   return formData
+}
+
+export function isVideoThumbnailRejectError(
+  error: unknown,
+  file: Pick<File, "name" | "type">,
+  thumbnailBlob?: Blob,
+): boolean {
+  return Boolean(
+    thumbnailBlob && resolveAttachmentPresentation(file.name, file.type).category === "video"
+    && error instanceof ApiError && error.status === 400 && /thumbnail/i.test(error.message),
+  )
+}
+
+export async function uploadFormWithVideoThumbFallback<T>(
+  input: Pick<UploadFileArgs, "file" | "thumbnailBlob" | "width" | "height" | "displayMode">,
+  send: (body: FormData) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(buildAttachmentUploadFormData(input))
+  } catch (error) {
+    if (!isVideoThumbnailRejectError(error, input.file, input.thumbnailBlob)) throw error
+    return await send(buildAttachmentUploadFormData({ ...input, thumbnailBlob: undefined }))
+  }
 }
 
 // Pair results with their original input indices; File references may repeat.

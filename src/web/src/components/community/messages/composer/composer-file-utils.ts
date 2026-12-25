@@ -1,4 +1,5 @@
 import type { PendingFile, useFileAttachments } from "@/hooks/use-file-attachments"
+import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { ComposerViewProps } from "./composer-view"
 
@@ -35,7 +36,9 @@ export function pendingFilesToSendAttachments(
   return pendingFiles.map((pendingFile) => ({
     file: pendingFile.file,
     thumbnailBlob: pendingFile.thumbnailBlob ?? undefined,
-    previewObjectUrl: pendingFile.thumbnailUrl ?? undefined,
+    ...(isVideoUploadFile(pendingFile.file)
+      ? { thumbnailObjectUrl: pendingFile.thumbnailUrl ?? undefined }
+      : { previewObjectUrl: pendingFile.thumbnailUrl ?? undefined }),
     width: pendingFile.width,
     height: pendingFile.height,
   }))

@@ -1,3 +1,4 @@
+import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/shared"
 import type { AttachmentPreview } from "../models/message"
 import type { Attachment } from "../models/message"
 import { isInlineAttachmentContentType } from "./attachment-content-type"
@@ -63,18 +64,6 @@ export type AttachmentPresentation = {
   category: AttachmentCategory
   previewKind: AttachmentPreviewKind | null
   shikiLanguage: ShikiLanguage | null
-}
-
-const GENERIC_CONTENT_TYPES = new Set(["", "application/octet-stream", "binary/octet-stream"])
-
-const MEDIA_EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  m4a: "audio/mp4",
-  ogg: "audio/ogg",
-  mp4: "video/mp4",
-  webm: "video/webm",
-  mov: "video/quicktime",
 }
 
 const MIME_PRESENTATIONS: ReadonlyArray<{
@@ -203,6 +192,7 @@ const EXTENSION_PRESENTATIONS: Readonly<Record<string, AttachmentPresentation>> 
   m4a: { category: "audio", previewKind: null, shikiLanguage: null },
   ogg: { category: "audio", previewKind: null, shikiLanguage: null },
   mp4: { category: "video", previewKind: null, shikiLanguage: null },
+  m4v: { category: "video", previewKind: null, shikiLanguage: null },
   mov: { category: "video", previewKind: null, shikiLanguage: null },
   webm: { category: "video", previewKind: null, shikiLanguage: null },
   zip: { category: "archive", previewKind: null, shikiLanguage: null },
@@ -413,12 +403,18 @@ export function presentMessageAttachment(
     ...(attachment.contentType != null ? { contentType: attachment.contentType } : {}),
     ...(attachment.sizeBytes != null ? { sizeBytes: attachment.sizeBytes } : {}),
   }
-  if (kind === "image") return {
-    ...metadata, kind,
+  const mediaMeta = {
     ...(attachment.thumbnailUrl != null ? { thumbnailUrl: attachment.thumbnailUrl } : {}),
     ...(attachment.width != null ? { width: attachment.width } : {}),
     ...(attachment.height != null ? { height: attachment.height } : {}),
+  }
+  if (kind === "image") return {
+    ...metadata, kind, ...mediaMeta,
     ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
   }
-  return { ...metadata, kind, size: formatAttachmentSize(attachment.sizeBytes ?? undefined) }
+  const isVideo = resolveAttachmentPresentation(attachment.name ?? "", attachment.contentType).category === "video"
+  return {
+    ...metadata, kind, size: formatAttachmentSize(attachment.sizeBytes ?? undefined),
+    ...(isVideo ? mediaMeta : {}),
+  }
 }
