@@ -7504,7 +7504,6 @@
       "candidates": [
         "ImageCropDialog",
         "MemoServerSidebar",
-        "ServerSettings",
         "ServerSettingsHost",
         "ServerSidebar",
         "ServerSidebarSlot"
@@ -7525,8 +7524,7 @@
         "AttachmentPreviewSheet",
         "ForwardedMessagesSheet",
         "ImageCropDialog",
-        "ShellFrameOverlays",
-        "UserSettings"
+        "ShellFrameOverlays"
       ],
       "kind": "composition",
       "examples": [

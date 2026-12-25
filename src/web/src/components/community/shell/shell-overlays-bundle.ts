@@ -1,12 +1,6 @@
 "use client"
 
 export { CreateServerDialog } from "../settings/create-server-dialog"
-export { UserSettings } from "../settings/user-settings"
-export { ImageLightbox } from "../messages/media/image-lightbox"
-export { AttachmentPreviewSheet } from "../messages/media/attachment-preview-sheet"
-export { ForwardedMessagesSheet } from "../messages/forwarded-messages-sheet"
-export { ImageCropDialog } from "../image-crop-dialog"
-export { ServerSettings } from "../settings/server-settings"
 export { MessageShareDialog } from "../messages/message-share-dialog"
 export { ForwardMessageDialog } from "../messages/forward-message-dialog"
 export { CreateChannelDialog } from "../settings/create-channel-dialog"

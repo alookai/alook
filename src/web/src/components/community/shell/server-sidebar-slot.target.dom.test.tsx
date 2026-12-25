@@ -33,7 +33,7 @@ vi.mock("@/components/community/channels/sidebar/channel-sidebar-tree-owner", ()
   mocks.props(props)
   return <aside><h1>{props.serverName}</h1><input aria-label="Sidebar state" />{props.categories.flatMap(category => category.channels).map(channel => <span key={channel.id}>{channel.name}</span>)}</aside>
 } }))
-vi.mock("./shell-overlays-bundle", () => ({ ServerSettings: () => <div>Server settings</div> }))
+vi.mock("../settings/server-settings", () => ({ ServerSettings: () => <div>Server settings</div> }))
 beforeEach(() => { vi.clearAllMocks(); mocks.pathname = "/c/channels/source/channel"; mocks.search = "settings=1"; mocks.breakpoint = "desktop"; mocks.load.mockImplementation(() => new Promise(() => {})) })
 
 it("uses the canonical target sidebar before commit, retaining its node while deferred side effects gain the real route", async () => {

@@ -24,16 +24,22 @@ vi.mock("./quick-switcher-dialog", () => ({
   QuickSwitcherDialog: () => null,
 }))
 
-vi.mock("./shell-overlays-bundle", async () => {
+vi.mock("../settings/user-settings", () => ({
+  UserSettings: () => null,
+}))
+
+vi.mock("../image-crop-dialog", () => ({
+  ImageCropDialog: () => null,
+}))
+
+vi.mock("./media-overlays-bundle", async () => {
   const { ForwardedMessagesSheet } = await vi.importActual<typeof import("../messages/forwarded-messages-sheet")>(
     "../messages/forwarded-messages-sheet",
   )
   return {
     ForwardedMessagesSheet,
-    UserSettings: () => null,
     ImageLightbox: () => null,
     AttachmentPreviewSheet: () => null,
-    ImageCropDialog: () => null,
   }
 })
 

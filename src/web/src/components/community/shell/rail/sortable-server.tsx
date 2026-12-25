@@ -29,6 +29,7 @@ import { RailDndBinding, type RailDndController } from "./use-server-rail-dnd"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { serverRootHref } from "@/lib/community/navigation/community-route"
 import { useDndContextMenu } from "../../use-dnd-context-menu"
+import { preloadServerSettings } from "../../settings/server-settings-lazy"
 
 type SortableServerProps = {
   href?: string;
@@ -161,12 +162,24 @@ function SortableServerImpl({
             </ContextMenuItem>
           )}
           {onOpenNotifications && (
-            <ContextMenuItem onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
+            <ContextMenuItem
+              onPointerEnter={preloadServerSettings}
+              onFocus={preloadServerSettings}
+              onTouchStart={preloadServerSettings}
+              onClick={onOpenNotifications}
+              data-testid={tid.serverNotificationsOpen}
+            >
               Notification Settings
             </ContextMenuItem>
           )}
           {onOpenSettings && (
-            <ContextMenuItem onClick={onOpenSettings} data-testid={tid.serverSettingsOpen}>
+            <ContextMenuItem
+              onPointerEnter={preloadServerSettings}
+              onFocus={preloadServerSettings}
+              onTouchStart={preloadServerSettings}
+              onClick={onOpenSettings}
+              data-testid={tid.serverSettingsOpen}
+            >
               Server settings
             </ContextMenuItem>
           )}

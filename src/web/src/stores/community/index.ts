@@ -25,6 +25,7 @@ export function useUiHandlers() {
     previewImage: (image: ImagePreview) => ui.get().uiHandlers.previewImage?.(image),
     previewAttachment: (attachment: FileAttachment) => ui.get().uiHandlers.previewAttachment?.(attachment),
     previewForwardedMessages: (target: ForwardedMessagesPreviewTarget) => ui.get().uiHandlers.previewForwardedMessages?.(target),
+    preloadMediaOverlays: () => ui.get().uiHandlers.preloadMediaOverlays?.(),
     openPage: (page: AlookPageOpenTarget) => ui.get().uiHandlers.openPage?.(page),
     openProfile: (name: string, event: React.MouseEvent, discriminator?: string, userId?: string) => ui.get().uiHandlers.openProfile?.(name, event, discriminator, userId),
     openUserSettings: (initialTab?: UserSettingsInitialTab) => ui.get().uiHandlers.openUserSettings?.(initialTab),
