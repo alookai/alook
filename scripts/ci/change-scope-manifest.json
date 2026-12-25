@@ -1117,6 +1117,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/worker-analytics-contract.test.ts",
+      "prefixes": [
+        "src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/worker-cron-contract.test.ts",
       "prefixes": [
         "src/"
