@@ -86,9 +86,6 @@ export function resolveOwnedBotSessionModelMeta(
   return resolveModelMeta(observedModel ?? bot?.modelName ?? null, botRuntime)
 }
 
-const countWorkingTasks = (tasks: readonly BotCloneSummary[]): number =>
-  tasks.reduce((sum, task) => sum + Number(task.status === "working"), 0)
-
 export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
@@ -102,18 +99,17 @@ export function buildActiveSessionsSnapshot(input: {
     const runtime = input.botRuntimeById.get(bot.id)
     if (!runtime || !runtime.online || runtime.state === "offline") continue
     const isWorking = runtime.state === "working"
-    const tasks = [...runtime.clones].sort((a, b) => {
-      const aWorking = a.status === "working"
-      const bWorking = b.status === "working"
-      if (aWorking !== bWorking) return Number(bWorking) - Number(aWorking)
-      const aTime = aWorking ? (a.workingSince ?? a.createdAt) : a.createdAt
-      const bTime = bWorking ? (b.workingSince ?? b.createdAt) : b.createdAt
-      return aTime.localeCompare(bTime) || a.id.localeCompare(b.id)
-    })
+    const tasks = runtime.clones
+      .filter((task) => task.status === "working")
+      .sort((a, b) => {
+        const aTime = a.workingSince ?? a.createdAt
+        const bTime = b.workingSince ?? b.createdAt
+        return aTime.localeCompare(bTime) || a.id.localeCompare(b.id)
+      })
     if (!isWorking && tasks.length === 0) continue
 
     const profile = input.profilesByUserId.get(bot.id)
-    total += countWorkingTasks(tasks) + Number(isWorking)
+    total += tasks.length + Number(isWorking)
     botGroups.push({
       botId: bot.id,
       name: profile?.name?.trim() || "Bot",
@@ -125,8 +121,8 @@ export function buildActiveSessionsSnapshot(input: {
   }
 
   botGroups.sort((a, b) => {
-    const aWorking = countWorkingTasks(a.tasks) + Number(a.isWorking)
-    const bWorking = countWorkingTasks(b.tasks) + Number(b.isWorking)
+    const aWorking = a.tasks.length + Number(a.isWorking)
+    const bWorking = b.tasks.length + Number(b.isWorking)
     return bWorking - aWorking
       || b.tasks.length - a.tasks.length
       || Number(b.isWorking) - Number(a.isWorking)

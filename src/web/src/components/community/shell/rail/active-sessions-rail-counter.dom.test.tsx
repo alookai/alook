@@ -236,17 +236,17 @@ describe("active-sessions-model", () => {
       botRuntimeById,
     })
 
-    // RC-3 main-bot +1 preserved: bot-owned-working (1 main + 1 working task = 2; idle t2 excluded from total) + bot-owned-idle-with-task (1) = 3
+    // Strictly running-only: bot-owned-working (1 main + 1 working task = 2; idle t2 excluded) + bot-owned-idle-with-task (1) = 3
     expect(snap.total).toBe(3)
     expect(snap.tier).toBe("warm")
     expect(snap.botGroups.map((g) => g.botId)).toEqual(["bot-owned-working", "bot-owned-idle-with-task"])
     expect(snap.botGroups[0]?.isWorking).toBe(true)
-    expect(snap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["t1", "t2"])
+    expect(snap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["t1"])
     expect(snap.botGroups[1]?.isWorking).toBe(false)
     expect(snap.botGroups[1]?.tasks.map((t) => t.id)).toEqual(["t3"])
   })
 
-  it("excludes idle clones from total and hides at total === 0, while surfacing sorted working + idle clones and idle-clone-only bots when total > 0", () => {
+  it("excludes idle clones and idle-clone-only bots from both total and botGroups so Combo count always matches Live rows", () => {
     const idleOnlySnap = buildActiveSessionsSnapshot({
       ownedBots: [{ id: "bot-maia", isActive: true, runtime: "claude" }],
       profilesByUserId: new Map([["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }]]),
@@ -305,13 +305,12 @@ describe("active-sessions-model", () => {
       ]),
     })
 
-    // Strictly running-only: Alli main (+1) + c-work-a (+1) + c-work-b (+1) = 3 (5 idle clones excluded)
+    // Strictly running-only: Alli main (+1) + c-work-a (+1) + c-work-b (+1) = 3; idle bots & idle clones excluded
     expect(mixedSnap.total).toBe(3)
-    // Active bots first (Alli), then idle-clone-only bots ordered by tasks.length desc (Zoe: 2, Maia: 1)
-    expect(mixedSnap.botGroups.map((g) => g.botId)).toEqual(["bot-alli", "bot-zoe", "bot-maia"])
-    // Working clones sorted by workingSince ?? createdAt first, then idle clones sorted by createdAt
-    expect(mixedSnap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["c-work-a", "c-work-b", "c-idle-early", "c-idle-late"])
-    expect(mixedSnap.botGroups[1]?.tasks.map((t) => t.id)).toEqual(["c-zoe-1", "c-zoe-2"])
+    expect(mixedSnap.botGroups.map((g) => g.botId)).toEqual(["bot-alli"])
+    expect(mixedSnap.botGroups[0]?.tasks.map((t) => t.id)).toEqual(["c-work-a", "c-work-b"])
+    const liveRowCount = mixedSnap.botGroups.reduce((sum, g) => sum + Number(g.isWorking) + g.tasks.length, 0)
+    expect(liveRowCount).toBe(mixedSnap.total)
   })
 
   it("excludes offline bots with leftover working clones so total stays 0", () => {
@@ -1157,7 +1156,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       ]),
     })
 
-    const { getByTestId } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
+    const { getByTestId, queryByTestId } = render(<ActiveSessionsRailCounterView snapshot={snap} initialOpen />)
     await waitFor(() => {
       expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-parent-agy"))).toBeInTheDocument()
     })
@@ -1167,13 +1166,11 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     const metaFor = (taskId: string) => rowFor(taskId).querySelector('[data-slot="dm-bot-task-meta"]')
     const labelFor = (taskId: string) => rowFor(taskId).querySelector('[data-slot="dm-bot-task-model-label"]')
 
-    // a) agy parent + claude task (working & idle) -> Claude logo + stripped sonnet-4-5 + raw title
+    // a) agy parent + claude working task -> Claude logo + stripped sonnet-4-5 + raw title; idle clone excluded from Live
     expect(iconFor("t-claude-work")).toHaveAttribute("data-provider", "claude")
     expect(labelFor("t-claude-work")).toHaveTextContent("sonnet-4-5")
     expect(metaFor("t-claude-work")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
-    expect(iconFor("t-claude-idle")).toHaveAttribute("data-provider", "claude")
-    expect(labelFor("t-claude-idle")).toHaveTextContent("sonnet-4-5")
-    expect(metaFor("t-claude-idle")).toHaveAttribute("title", "claude-sonnet-4-5-20250929")
+    expect(queryByTestId(tid.serverRailActiveSessionsBotTasksRow("t-claude-idle"))).toBeNull()
 
     // b) agy parent + agy task running claude-sonnet-4-5 -> agy logo (strict backend precedence)
     expect(iconFor("t-agy-sonnet")).toHaveAttribute("data-provider", "agy")
@@ -1191,14 +1188,16 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(metaFor("t-claude-no-model")).toHaveAttribute("title", "Claude")
   })
 
-  it("renders working clones above idle clones with idle dot + dimmed icon, shows idle-clone-only bots cleanly, and keeps counter strictly running-only", async () => {
+  it("omits idle clones and idle-clone-only bots from Live popover while keeping idle-main + working-clone bots visible", async () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [
         { id: "bot-alli", isActive: true, runtime: "claude", modelName: "claude-opus-4-6" },
+        { id: "bot-claudette", isActive: true, runtime: "agy", modelName: "gemini-4-neon" },
         { id: "bot-maia", isActive: true, runtime: "claude", modelName: "claude-sonnet-4-6" },
       ],
       profilesByUserId: new Map([
         ["bot-alli", { id: "bot-alli", name: "Alli", presence: "online" }],
+        ["bot-claudette", { id: "bot-claudette", name: "Claudette", presence: "online" }],
         ["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }],
       ]),
       botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
@@ -1210,6 +1209,22 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           clones: [
             makeTask({ id: "t-idle", purpose: "Standby watcher", status: "idle", createdAt: "2026-12-15T12:10:00.000Z", workingSince: null, model: "claude-sonnet-4-6" }),
             makeTask({ id: "t-work", purpose: "Active build", status: "working", createdAt: "2026-12-15T12:12:00.000Z", workingSince: "2026-12-15T12:12:00.000Z", model: "claude-opus-4-6" }),
+          ],
+        }],
+        ["bot-claudette", {
+          botId: "bot-claudette",
+          machineId: "m-1",
+          online: true,
+          state: "idle",
+          clones: [
+            makeTask({ id: "t-claudette-work", purpose: "Review PR", status: "working", createdAt: "2026-12-15T12:06:00.000Z" }),
+            makeTask({
+              id: "t-claudette-idle",
+              purpose: "Old sidechat",
+              status: "idle",
+              createdAt: "2026-12-15T12:01:00.000Z",
+              workingSince: null,
+            }),
           ],
         }],
         ["bot-maia", {
@@ -1225,35 +1240,33 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     })
 
     const onOpenBot = vi.fn()
-    const { getByTestId } = render(
+    const { getByTestId, queryByTestId } = render(
       <ActiveSessionsRailCounterView snapshot={snap} initialOpen onOpenBot={onOpenBot} />,
     )
 
-    // Strictly running-only: Alli main (1) + t-work (1) = 2 (idle clones excluded)
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
+    // Strictly running-only: Alli main (1) + t-work (1) + Claudette t-claudette-work (1) = 3
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
     await waitFor(() => {
-      expect(getByTestId(tid.serverRailActiveSessionsBotGroup("bot-maia"))).toBeInTheDocument()
+      expect(getByTestId(tid.serverRailActiveSessionsBotGroup("bot-alli"))).toBeInTheDocument()
     })
 
-    // Alli renders working spinner row above idle dot row with dimmed icon class on idle row only
+    // Alli shows only its 1 working task; idle t-idle is excluded from Live
+    const alliGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-alli"))
+    expect(alliGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("1 task")
     const alliRows = getByTestId(tid.serverRailActiveSessionsBotTasksFolder("bot-alli")).querySelectorAll('[data-slot="dm-bot-tasks-row"]')
     expect([...alliRows].map((el) => el.getAttribute("data-testid"))).toEqual([
       tid.serverRailActiveSessionsBotTasksRow("t-work"),
-      tid.serverRailActiveSessionsBotTasksRow("t-idle"),
     ])
-    const workRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-work"))
-    const idleRow = getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-idle"))
-    expect(workRow.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
-    expect(idleRow.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
-    expect(workRow.querySelector('[data-slot="dm-bot-task-meta"]')?.className).not.toContain("metaIdle")
-    expect(idleRow.querySelector('[data-slot="dm-bot-task-meta"]')?.className).toContain("metaIdle")
+    expect(queryByTestId(tid.serverRailActiveSessionsBotTasksRow("t-idle"))).toBeNull()
 
-    // Idle-clone-only bot Maia renders 1 task subline, toggle, icon, idle row, and opens Bot DM on row click
-    const maiaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-maia"))
-    expect(maiaGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("1 task")
-    expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow("t-maia-idle")).querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
-    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-maia")))
-    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-maia")
+    // Idle main bot with a working clone (Claudette) shows Home icon + 1 working task only; idle-only bot Maia is omitted
+    const claudetteGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-claudette"))
+    expect(claudetteGroup.querySelector('[data-slot="active-sessions-bot-idle-icon"]')).not.toBeNull()
+    expect(claudetteGroup.querySelector('[data-slot="active-sessions-bot-task-count"]')).toHaveTextContent("1 task")
+    expect(queryByTestId(tid.serverRailActiveSessionsBotTasksRow("t-claudette-idle"))).toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsBotGroup("bot-maia"))).toBeNull()
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-claudette")))
+    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-claudette")
   })
 
   it("omits outer avatar working ring, renders line-2 spinner vs Home status icon alongside online dot, tightens expanded rows, and marks cross-model tasks cleanly in Option B well", async () => {
@@ -1278,7 +1291,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
           state: "working",
           clones: [
             makeTask({ id: "t-same-dated", purpose: "Same model with snapshot date", status: "working", backend: "claude", model: "claude-sonnet-4-5-20250929" }),
-            makeTask({ id: "t-same-inherited", purpose: "Inherited parent model", status: "idle", workingSince: null, model: null }),
+            makeTask({ id: "t-same-inherited", purpose: "Inherited parent model", status: "working", model: null }),
             makeTask({ id: "t-diff-model", purpose: "Different model same provider", status: "working", backend: "claude", model: "claude-opus-4-6" }),
             makeTask({ id: "t-diff-provider", purpose: "Different provider override", status: "working", backend: "codex-cli", model: "gpt-5.4" }),
           ],
@@ -1389,7 +1402,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       botId: "bot-nav", machineId: "m1", online: true, state: "working",
       clones: [
         makeTask({ id: "ch-sidechat-42", purpose: "Navigable sidechat", status: "working" }),
-        makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle" }),
+        makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "working" }),
       ],
     }])
     const { getByTestId, queryByTestId } = render(<QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>)

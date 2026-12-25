@@ -787,4 +787,56 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     });
     expect(noClones.activeAgentIds()).toEqual([]);
   });
+
+  it("emits mainState:'idle' separately from effective state:'running' during clone-only work and resyncActivities", async () => {
+    const dir = makeTempDir("daemon-telemetry-main-state-");
+    const sent: HostAgentActivity[] = [];
+    let parentState: HostAgentActivity["state"] = "idle";
+    const cloneSnap = {
+      handle: "Bot#0001#9001",
+      purpose: "Background task",
+      status: "working" as const,
+      createdAt: "2026-12-26T00:00:00.000Z",
+      workingSince: "2026-12-26T00:00:01.000Z",
+    };
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-main-state",
+      getManager: () => ({
+        agentActivity: () => parentState,
+        agentBackendId: () => "claude",
+        agentCurrentModel: () => "claude-opus-4-6",
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [{ agentId: "bot-1", state: parentState }],
+      }),
+      getLocalClones: () => ({
+        hasWorkingClones: () => true,
+        workingCloneAgentIds: () => ["bot-1"],
+        loadedCloneAgentIds: () => ["bot-1"],
+        listCloneSnapshots: () => [cloneSnap],
+        activeBackendId: () => "claude",
+        activeModel: () => "claude-opus-4-6",
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
+      }),
+    });
+
+    telemetry.reportAgentActivity({ agentId: "bot-1", state: "running", mainState: "idle" });
+    telemetry.reportClonesSnapshot("bot-1");
+    expect(sent).toHaveLength(2);
+    for (const frame of sent) {
+      expect(frame).toMatchObject({ agentId: "bot-1", state: "running", mainState: "idle", clones: [cloneSnap] });
+      expect(AgentActivityMessageSchema.safeParse({ type: "agent_activity", ...frame }).success).toBe(true);
+    }
+
+    const resynced = await telemetry.resyncActivities();
+    expect(resynced).toHaveLength(1);
+    expect(resynced[0]).toMatchObject({ agentId: "bot-1", state: "running", mainState: "idle", clones: [cloneSnap] });
+
+    parentState = "running";
+    telemetry.reportClonesSnapshot("bot-1");
+    expect(sent.at(-1)).toMatchObject({ agentId: "bot-1", state: "running", mainState: "running" });
+  });
 });

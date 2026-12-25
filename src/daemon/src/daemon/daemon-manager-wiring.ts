@@ -101,6 +101,7 @@ export function createEffectiveActivitySync(deps: {
   getLocalClones: () => LocalCloneRuntime | null;
 }): EffectiveActivitySync {
   const lastEffectiveState = new Map<string, HostAgentActivity["state"]>();
+  const lastMainState = new Map<string, HostAgentActivity["state"]>();
 
   const sync = (
     agentId: string,
@@ -113,16 +114,22 @@ export function createEffectiveActivitySync(deps: {
     const localClones = deps.getLocalClones();
     const hasWorkingClones = localClones?.hasWorkingClones(agentId) ?? false;
     const parentState = parentStateOverride ?? manager?.agentActivity(agentId) ?? null;
+    const nextMainState: HostAgentActivity["state"] = parentState ?? "idle";
     const nextState: HostAgentActivity["state"] = hasWorkingClones
       ? "running"
-      : (parentState ?? "idle");
+      : nextMainState;
     const prevState = lastEffectiveState.get(agentId);
+    const prevMainState = lastMainState.get(agentId);
     if (prevState === nextState) {
       if (nextState === "running") deps.getLivenessReminder?.()?.observeActivity(agentId, true);
-      return false;
+      if (prevMainState === nextMainState) return false;
+      lastMainState.set(agentId, nextMainState);
+      deps.telemetry.reportAgentActivity({ agentId, state: nextState, mainState: nextMainState });
+      return true;
     }
     if (source === "clone" && prevState === undefined && nextState === "idle") return false;
     lastEffectiveState.set(agentId, nextState);
+    lastMainState.set(agentId, nextMainState);
 
     deps.getFollowWatchdog()?.observeAgentActivity(agentId, nextState !== "idle");
     deps.getLivenessReminder?.()?.observeActivity(agentId, nextState === "running");
@@ -131,7 +138,7 @@ export function createEffectiveActivitySync(deps: {
       ?? localClones?.activeBackendId(agentId)
       ?? backendIdOverride
       ?? null;
-    deps.telemetry.reportAgentActivity({ agentId, state: nextState });
+    deps.telemetry.reportAgentActivity({ agentId, state: nextState, mainState: nextMainState });
     if (nextState === "idle") {
       deps.telemetry.refreshMachineQuota(backendId ?? undefined);
       deps.telemetry.stopActivityReassert(agentId);
@@ -150,6 +157,7 @@ export function createEffectiveActivitySync(deps: {
   return Object.assign(sync, {
     clearAgent(agentId: string): void {
       lastEffectiveState.delete(agentId);
+      lastMainState.delete(agentId);
       deps.getLivenessReminder?.()?.clearAgent(agentId);
     },
   });
