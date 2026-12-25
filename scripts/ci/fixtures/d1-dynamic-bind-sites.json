@@ -81,9 +81,6 @@
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteOwnedPagesBuilder:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/account-deletion.ts:deleteWorkThreadChannelsBuilder:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:1"
   },
   {
@@ -109,9 +106,6 @@
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:17"
-  },
-  {
-    "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:18"
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:2"

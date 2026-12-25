@@ -114,13 +114,11 @@ const OWNER_ONLY_SURFACE_FILES = new Set([
   "src/ws-do/src/ws-durable/machine-models.ts",
   "src/ws-do/src/ws-durable/machine-pii.ts",
   "src/ws-do/src/ws-durable/machine-telemetry.ts",
-  "src/ws-do/src/ws-durable/machine-work.ts",
-  "src/ws-do/src/ws-durable/machine-work-broadcast.ts",
   "src/ws-do/src/ws-durable/owned-bot-runtime.ts",
 ])
 
 const OWNER_ONLY_SERVICE_FILE_PATTERNS = [
-  /^src\/api\/src\/services\/(?:bot-|daemon-|automation-|work-thread)/,
+  /^src\/api\/src\/services\/(?:bot-|daemon-|automation-)/,
   /^src\/ws-do\/src\/routes\/community-machine-/,
 ]
 

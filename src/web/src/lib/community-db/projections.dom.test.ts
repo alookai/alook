@@ -1742,9 +1742,8 @@ describe("community DB projections", () => {
 
   it("filters pre-existing warm-IDB work_thread rows out of useAttentionScopes while keeping DM and server scopes", async () => {
     const h = await createProjectionHarness()
-    await writeCommunityCollectionRows(
-      h.registry,
-      "attentionScopes",
+    h.registry.queryClient.setQueryData(
+      communityKeys.communityDbCollection(h.registry.scopeId, "attentionScopes"),
       [
         {
           scopeId: "wt-warm-1",
@@ -1779,8 +1778,8 @@ describe("community DB projections", () => {
           attentionCount: 0,
         },
       ],
-      (row) => row.scopeId,
     )
+    restoreCommunityCollections(h.registry, ["attentionScopes"])
 
     const view = h.renderHook(() => useAttentionScopes())
     await waitFor(() => {

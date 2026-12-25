@@ -755,7 +755,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     })
   })
 
-  it("rejects reserved srv: nonces with 400 and retired work_thread targets with 404 without inserting rows", async () => {
+  it("rejects reserved srv: nonces with 400 and retired work_thread targets with 400 without inserting rows", async () => {
     const env = makeEnv()
 
     for (const badNonce of ["srv:work-turn:wt_1", "  SRV:work-turn:wt_1"]) {
@@ -776,15 +776,6 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       expect(res.status).toBe(400)
     }
 
-    q.communityChannel.getChannel.mockResolvedValueOnce({
-      id: "wt_abcd1",
-      type: "work_thread",
-      serverId: null,
-      parentChannelId: null,
-      creatorId: "u_owner",
-      archived: false,
-    })
-
     const wtRes = await app.request(
       "https://alook.ai/api/community/automation/messages",
       {
@@ -799,7 +790,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       },
       env,
     )
-    expect(wtRes.status).toBe(404)
+    expect(wtRes.status).toBe(400)
     expect(q.communityMessage.createMessage).not.toHaveBeenCalled()
   })
 })

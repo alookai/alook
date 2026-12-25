@@ -144,7 +144,7 @@ export async function mockMessagingKernelFromLegacyQueries(
           const canManage =
             accessCtx.canManage !== undefined
               ? Boolean(accessCtx.canManage)
-              : head.type === "work_thread" || head.type === "group_dm"
+              : head.type === "group_dm"
                 ? Boolean(accessCtx.isCreator || head.creatorId === input.accountId)
                 : isAdmin || Boolean(accessCtx.isPrivate && accessCtx.isCreator)
           const canWrite =
@@ -201,29 +201,6 @@ export async function mockMessagingKernelFromLegacyQueries(
                 dmOtherUserId: ctx.dmOtherUserId,
                 dmBlocked: false,
                 dmAreFriends: Boolean(ctx.dmAreFriends),
-                serverRole: null,
-              },
-            }
-          }
-          if (type === "work_thread") {
-            const isOwner = ch.creatorId === input.accountId
-            if (!isOwner && !(ctx.hasAnchorAccess && isBot)) {
-              return { ok: false, status: 404, code: "not_found", error: "not found" }
-            }
-            return {
-              ok: true,
-              resolved: {
-                channel: toHead(ch, true),
-                caps: actual.getChannelCaps("work_thread", true),
-                canRead: true,
-                canWrite: true,
-                canManage: isOwner,
-                isBot,
-                isHiddenBot: false,
-                isUnattendedPrivateBot: false,
-                dmOtherUserId: null,
-                dmBlocked: false,
-                dmAreFriends: false,
                 serverRole: null,
               },
             }

@@ -202,10 +202,8 @@ function mapMessageResource(
     embeds = [...(embeds ?? []), { kind: "bot_trigger_request", payload: rawBotTrigger }]
   }
   const attachments = (ctx.attachmentsByMessage[row.id] ?? []).map(stripAllPiiFlagsFromAttachment)
-  const isWorkAgent = row.authorRole === "work_agent"
   return CommunityMessageResourceSchema.parse({
     ...coreFields(row, ctx.replyMap),
-    ...(isWorkAgent ? { authorRole: "work_agent" as const } : {}),
     channelId,
     authorAvatar: canonicalCommunityUserImage(row.authorId, row.authorImage, row.authorAvatarVersion),
     clientNonce: clientNonce && !clientNonce.startsWith("srv:") ? clientNonce : null,

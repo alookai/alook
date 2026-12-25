@@ -656,7 +656,9 @@ describe("registerPageArchive", () => {
     }
   });
 
-  it("enforces upload_scope provenance for bot vs work_thread publishers across registerSlidesAttachment, registerPageArchive, and updatePageArchive", async () => {
+  it(
+    "enforces upload_scope provenance for bot publishers across registerSlidesAttachment, registerPageArchive, and updatePageArchive",
+    async () => {
     vi.restoreAllMocks();
     vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValue(null as never);
     vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValue({ ownedCount: 0, limit: 20 } as never);
@@ -672,24 +674,17 @@ describe("registerPageArchive", () => {
       ALOOK_PAGE_SERVICE_KEY: "k".repeat(40),
     };
 
-    // 1:1 DM attachment (getBotAttachableAttachmentById returns null) is rejected for work_thread_machine and bot
+    // 1:1 DM attachment (getBotAttachableAttachmentById returns null) is rejected for bots
     const getAttachableSpy = vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById");
     getAttachableSpy.mockResolvedValueOnce(null as never);
-    const wtDmDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_human_dm_md", undefined, { requiredUploadScope: "work_thread" });
-    expect(wtDmDoc).toMatchObject({
+    const dmDoc = await registerSlidesAttachment(db, env, "owner_1", "bot_1", "att_human_dm_md", undefined, { requiredUploadScope: "bot" });
+    expect(dmDoc).toMatchObject({
       ok: false,
       status: 403,
       code: "ATTACHMENT_FORWARD_FORBIDDEN",
       hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
     });
-    expect(getAttachableSpy).toHaveBeenLastCalledWith(db, "att_human_dm_md", "owner_1", { ownUploadScope: "work_thread" });
-
-    // work_thread_machine succeeds with 'work_thread' upload OR readable server/work_thread human attachment
-    getAttachableSpy.mockResolvedValueOnce({
-      id: "att_wt_md", r2Key: "att/private.md", filename: "private.md", contentType: "text/markdown", size: md.byteLength, uploadScope: "work_thread",
-    } as never);
-    const wtOkDoc = await registerSlidesAttachment(db, env, "owner_1", "owner_1", "att_wt_md", undefined, { requiredUploadScope: "work_thread" });
-    expect(wtOkDoc.ok).toBe(true);
+    expect(getAttachableSpy).toHaveBeenLastCalledWith(db, "att_human_dm_md", "bot_1", { ownUploadScope: "bot" });
 
     // bot can publish readable server-channel 'human' attachment returned by getBotAttachableAttachmentById
     getAttachableSpy.mockResolvedValueOnce({
@@ -713,8 +708,10 @@ describe("registerPageArchive", () => {
       id: "page_1", artifactId: "art_1", archiveAttachmentId: "att_old", ownerUserId: "owner_1", botId: "bot_1", type: "page", title: "Old",
     } as never);
     getAttachableSpy.mockResolvedValueOnce(null as never);
-    const wtUpdateRejected = await updatePageArchive(db, env, "owner_1", "owner_1", "page_1", "att_dm_zip", "New", { requiredUploadScope: "work_thread" });
-    expect(wtUpdateRejected).toMatchObject({ ok: false, status: 403, code: "ATTACHMENT_FORWARD_FORBIDDEN" });
+    const updateRejected = await updatePageArchive(
+      db, env, "owner_1", "bot_1", "page_1", "att_dm_zip", "New", { requiredUploadScope: "bot" },
+    );
+    expect(updateRejected).toMatchObject({ ok: false, status: 403, code: "ATTACHMENT_FORWARD_FORBIDDEN" });
     expect(hostFetch).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 export const ATTRIBUTION_ENTRY_SOURCES = ["web_landing", "invite", "desktop", "mobile", "web_direct"] as const;
 export const ATTRIBUTION_CLIENT_TYPES = ["web", "desktop", "mobile"] as const;
 export const ATTRIBUTION_SIGNUP_METHODS = ["email", "google", "github", "apple", "unknown"] as const;
-export const ATTRIBUTION_CONVERSATION_TYPES = ["dm", "channel", "thread", "workbench"] as const;
+export const ATTRIBUTION_CONVERSATION_TYPES = ["dm", "channel", "thread"] as const;
 
 const PUBLIC_ANALYTICS_PATH_RE =
   /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|tools(?:\/[^/]+)?|compare(?:\/[^/]+)?|agents(?:\/[^/]+)?|tutorials(?:\/[^/]+)?|usecases(?:\/[^/]+)?|blog(?:\/.*)?)?$/;

@@ -8,7 +8,6 @@ import { parseNameAndTag } from "../lib/discriminator"
 import {
   DM_SERVER,
   GROUP_SERVER,
-  WORK_SERVER,
   formatRef,
   parseRef,
 } from "./cli-contract"
@@ -22,7 +21,7 @@ export function asciiNoCase(value: string): string {
 export function parseChannelRefDestination(ref: string) {
   try {
     const parsed = parseRef(ref)
-    if (parsed.server === DM_SERVER || parsed.server === WORK_SERVER) return null
+    if (parsed.server === DM_SERVER) return null
     if (parsed.server === GROUP_SERVER) {
       if (!GROUP_DM_ID_RE.test(parsed.channel)) return null
       return {

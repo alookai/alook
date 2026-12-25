@@ -237,7 +237,7 @@ export async function resolveUnreadNoticeChannel(
 
 /**
  * Batched 1..N strict ref resolver: resolves all non-DM channels
- * (text/forum/thread/group_dm/work_thread) in 1 SQL query and all DM peers in
+ * (text/forum/thread/group_dm) in 1 SQL query and all DM peers in
  * at most 1 additional SQL query.
  */
 export async function resolveUnreadNoticeChannelsBatch(

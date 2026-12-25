@@ -341,11 +341,13 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // pre-reload v25/v26 browser tabs harmlessly drop 5-pool events until reload, and purely additive
 // optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived},
 // m.authorRole) are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
-// Removing retired zero-producer events (community:work.stream, community:work_thread.updated) after all
-// WS-DO/API emitters were retired in N3 is similarly rolling-safe without bumping v26.
+// Removing retired zero-producer events (community:work.stream, community:work_thread.updated) and
+// zero-producer retired workbench fields (runningWorkThreads under non-strict bot.runtime_snapshot,
+// m.authorRole, and channel type "work_thread") after all WS-DO/API emitters were retired is similarly
+// rolling-safe without bumping v26.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "ee9245cc0e7a090142b312e67c673d48d3aa907ef24c66715c9b57a2259e22b2",
+  fingerprint: "06b36a456df275af8ab706dac40aadbd1f1bc0398b0a4bbf264dd29e51070c6a",
 } as const
 
 function assertCommunityWsContractLock(
@@ -587,27 +589,31 @@ it("keeps m.thread optional enrichment fields N-1 rolling-compatible under v26",
   }
 })
 
-it("keeps m.authorRole optional and N-1 rolling-compatible under v26", () => {
-  const baseMsgEvent = clone(communityWsEventFixtures[WS_EVENTS.MESSAGE_CREATE]) as CommunityMessageCreate
-  const withoutAuthorRole = validateCommunityWsEvent(baseMsgEvent)
-  expect(withoutAuthorRole.ok).toBe(true)
-  if (withoutAuthorRole.ok && withoutAuthorRole.event.type === WS_EVENTS.MESSAGE_CREATE) {
-    expect(withoutAuthorRole.event.message.authorRole).toBeUndefined()
-  }
+it("tolerates and strips legacy v0.1.121 runningWorkThreads and m.authorRole under v26", () => {
+  const snapshotFixture = communityWsEventFixtures[WS_EVENTS.BOT_RUNTIME_SNAPSHOT]
+  const legacySnapshot = validateCommunityWsEvent({
+    ...snapshotFixture,
+    runningWorkThreads: [
+      {
+        channelId: "wt-1",
+        title: "Legacy task",
+        projectId: "proj-1",
+        projectName: "alook",
+        updatedAt: "2026-01-01T00:00:05.000Z",
+        lastMessageAt: "2026-01-01T00:00:05.000Z",
+      },
+    ],
+  })
+  expect(legacySnapshot).toEqual({ ok: true, event: snapshotFixture })
 
-  const workAgentEvent = validateCommunityWsEvent({
+  const baseMsgEvent = clone(communityWsEventFixtures[WS_EVENTS.MESSAGE_CREATE]) as CommunityMessageCreate
+  const legacyMsgEvent = validateCommunityWsEvent({
     ...baseMsgEvent,
     message: { ...baseMsgEvent.message, authorRole: "work_agent", futureAdditiveField: "strip" },
   })
-  expect(workAgentEvent.ok).toBe(true)
-  if (workAgentEvent.ok && workAgentEvent.event.type === WS_EVENTS.MESSAGE_CREATE) {
-    expect(workAgentEvent.event.message.authorRole).toBe("work_agent")
-    expect("futureAdditiveField" in workAgentEvent.event.message).toBe(false)
+  expect(legacyMsgEvent.ok).toBe(true)
+  if (legacyMsgEvent.ok && legacyMsgEvent.event.type === WS_EVENTS.MESSAGE_CREATE) {
+    expect("authorRole" in legacyMsgEvent.event.message).toBe(false)
+    expect("futureAdditiveField" in legacyMsgEvent.event.message).toBe(false)
   }
-
-  const invalidRole = validateCommunityWsEvent({
-    ...baseMsgEvent,
-    message: { ...baseMsgEvent.message, authorRole: "unknown_role" },
-  })
-  expect(invalidRole.ok).toBe(false)
 })

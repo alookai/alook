@@ -18,7 +18,6 @@ export interface KernelChannelCaps {
   readonly systemAdvancesVisibleHead: false;
   readonly supportsThreads: boolean;
   readonly supportsForumArchive: boolean;
-  readonly supportsWorkAgentRole: boolean;
   readonly usesFloorSeqOnJoin: boolean;
 }
 
@@ -121,7 +120,7 @@ export interface KernelAppendMessageCommand {
   expectedSeq?: number;
   initialSeq?: number;
   attachmentIds?: string[];
-  attachmentUploadScope?: "bot" | "work_thread" | null;
+  attachmentUploadScope?: "bot" | null;
   mentions?: ReadonlyArray<{ userId: string; kind: string }>;
   participants?: ReadonlyArray<{ userId: string; source: string; floorSeq?: number }>;
   questionAssigneeUserIds?: readonly string[];

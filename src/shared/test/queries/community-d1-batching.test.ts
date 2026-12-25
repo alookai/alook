@@ -353,7 +353,9 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     expect(singleServerBundle.serverRows.map((s) => s.id)).toEqual(["srv-1"]);
   });
 
-  it("batchReadEntryCore, batchEnrichEntryMessages, batchReadArchivedForumPostOpenerAndTags, and listMessagesAround cover all modes and work_thread", async () => {
+  it(
+    "batchReadEntryCore, batchEnrichEntryMessages, batchReadArchivedForumPostOpenerAndTags, and listMessagesAround cover all modes",
+    async () => {
     const t1 = "2026-01-01T00:00:01.000Z";
     const t2 = "2026-01-01T00:00:02.000Z";
     const t3 = "2026-01-01T00:00:03.000Z";
@@ -369,7 +371,6 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     await seedChannels(db, [
       { id: "ch-forum", serverId: "srv-1", name: "forum", type: "forum" },
       { id: "th-1", serverId: "srv-1", name: "Post 1", type: "thread", parentChannelId: "ch-forum", parentMessageId: "fm-1" },
-      { id: "wt-1", serverId: null, name: "Work 1", type: "work_thread", creatorId: "alice" },
     ]);
     await seedMessages(db, [
       { id: "fm-reply", channelId: "ch-forum", authorId: "alice", content: "Earlier", seq: 1, createdAt: t1 },
@@ -377,8 +378,6 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       { id: "m-1", channelId: "th-1", authorId: "alice", content: "Self msg", seq: 1, createdAt: t1 },
       { id: "m-2", channelId: "th-1", authorId: "bob", content: "Peer unread", seq: 2, replyToId: "m-1", createdAt: t2 },
       { id: "m-3", channelId: "th-1", authorId: "bob", content: "Later peer", seq: 3, createdAt: t3 },
-      { id: "wt-m1", channelId: "wt-1", authorId: "alice", content: "Prompt", seq: 1, createdAt: t1 },
-      { id: "wt-m2", channelId: "wt-1", authorId: "alice", authorRole: "work_agent", content: "Assistant turn", seq: 2, clientNonce: "srv:work-turn:t1:1", createdAt: t2 },
     ]);
     await db.insert(communityMessageTag).values([
       { id: "t-arch", messageId: "fm-1", channelId: "ch-forum", tag: FORUM_ARCHIVE_TAG },

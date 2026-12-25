@@ -2,7 +2,6 @@
   "schemaVersion": 1,
   "policy": "monotonic_correlated_exists_in_scan_ratchet",
   "maxSubqueriesBySite": {
-    "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:selectDistinct:2": 1,
     "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:selectDistinct:3": 1,
     "src/shared/src/db/queries/community/agent-inbox.ts:runSnapshotGroup:select:2": 1,
     "src/shared/src/db/queries/community/attachment.ts:getReadableAttachmentById:select:1": 2,

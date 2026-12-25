@@ -149,7 +149,7 @@ describe("0166 community_attachment upload_scope migration", () => {
       id: "att_legacy_server",
     });
 
-    // 3. Pre-0166 1:1 DM attachment can be reused inside the SAME DM, but is REJECTED for bot/work_thread outward forwarding!
+    // 3. Pre-0166 1:1 DM attachment can be reused inside the SAME DM, but is REJECTED for bot outward forwarding!
     const botSameDm = await createMessage(fixture.db, {
       authorId: "bot_legacy",
       authorKind: "bot",
@@ -169,20 +169,7 @@ describe("0166 community_attachment upload_scope migration", () => {
     expect(isMessageAttachmentConflict(botDmOutErr)).toBe(true);
     expect(await getBotAttachableAttachmentById(fixture.db, "att_legacy_dm", "bot_legacy")).toBeNull();
 
-    const wtDmOutErr = await createMessage(fixture.db, {
-      authorId: "author",
-      authorKind: "human",
-      attachmentUploadScope: "work_thread",
-      channelId: "dest",
-      content: "rebind legacy dm outward from work thread",
-      attachmentIds: ["att_legacy_dm"],
-    }).catch((err) => err);
-    expect(isMessageAttachmentConflict(wtDmOutErr)).toBe(true);
-
-    // 4. Pre-0166 rows are rejected for work_thread own-upload lookup and remote_clone scoped lookup.
-    expect(
-      await getOwnedAttachmentById(fixture.db, "att_legacy_dm", "author", { uploadScope: "work_thread" }),
-    ).toBeNull();
+    // 4. Pre-0166 rows are rejected for remote_clone scoped lookup.
     expect(
       await getOwnedAttachmentById(fixture.db, "att_legacy_bot_unsent", "bot_legacy", {
         uploadScope: "remote_clone",

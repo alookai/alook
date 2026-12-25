@@ -174,7 +174,7 @@ describe("product analytics D1 attribution queries", () => {
       expect(
         await recordFirstHumanMessage(db, {
           userId: "u1",
-          conversationType: "workbench",
+          conversationType: "channel",
           appVersion: "0.1.104",
           now: "2026-04-20T10:05:00.000Z",
         }),
@@ -209,7 +209,7 @@ describe("product analytics D1 attribution queries", () => {
       expect(
         sqlite.prepare("SELECT first_human_message_surface, first_human_message_app_version, first_checkout_plan_id, first_checkout_app_version FROM user_attribution WHERE user_id = ?").get("u1"),
       ).toEqual({
-        first_human_message_surface: "workbench",
+        first_human_message_surface: "channel",
         first_human_message_app_version: "0.1.104",
         first_checkout_plan_id: "studio",
         first_checkout_app_version: "0.1.104",

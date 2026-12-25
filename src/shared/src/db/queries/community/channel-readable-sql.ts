@@ -7,7 +7,6 @@ import {
   communityFriendship,
   communityServerMember,
 } from "../../community-schema";
-import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 
 /** Shared flat-join server/side-thread readability predicate for `channelReadableSql` & `attachmentReadableSql`. */
@@ -76,35 +75,12 @@ export function buildServerAnchorReadableWhereSql(refs: {
   )`;
 }
 
-/** Shared direct-scope (dm / group_dm / work_thread) readability predicate. */
+/** Shared direct-scope (dm / group_dm) readability predicate. */
 export function buildDirectChannelReadableWhereSql(refs: {
-  channelType: SQLWrapper;
-  channelCreatorId: SQLWrapper;
   viewerId: SQLWrapper;
-  viewerIsBot: SQLWrapper;
-  viewerOwnerUserId: SQLWrapper;
-  viewerDeletedAt: SQLWrapper;
   selfAccessChannelId: SQLWrapper;
-  viewerBotIsActive: SQLWrapper;
 }) {
-  return sql<boolean>`(
-    ${refs.viewerId} IS NOT NULL
-    AND (
-      (${refs.channelType} = 'work_thread' AND ${refs.channelCreatorId} = ${refs.viewerId} AND ${refs.viewerDeletedAt} IS NULL)
-      OR (
-        ${refs.selfAccessChannelId} IS NOT NULL
-        AND (
-          ${refs.channelType} <> 'work_thread'
-          OR (
-            +${refs.viewerIsBot} = 1
-            AND ${refs.viewerOwnerUserId} = ${refs.channelCreatorId}
-            AND ${refs.viewerDeletedAt} IS NULL
-            AND ${refs.viewerBotIsActive} = 1
-          )
-        )
-      )
-    )
-  )`;
+  return sql<boolean>`(${refs.viewerId} IS NOT NULL AND ${refs.selfAccessChannelId} IS NOT NULL)`;
 }
 
 /**
@@ -128,16 +104,6 @@ export function channelReadableSql(
           on readable_bot_owner_access.channel_id = readable_anchor.id
           and readable_bot_owner_access.user_id = readable_perm_user."ownerUserId"
           and readable_bot_owner_access.relation = 'access'`;
-  const directPred = buildDirectChannelReadableWhereSql({
-    channelType: sql`wt_ch.type`,
-    channelCreatorId: sql`wt_ch.creator_id`,
-    viewerId: sql`wt_u.id`,
-    viewerIsBot: sql`wt_u."isBot"`,
-    viewerOwnerUserId: sql`wt_u."ownerUserId"`,
-    viewerDeletedAt: sql`wt_u."deletedAt"`,
-    selfAccessChannelId: sql`wt_m.channel_id`,
-    viewerBotIsActive: sql`wt_b.is_active`,
-  });
   const serverPred = buildServerAnchorReadableWhereSql({
     channelServerId: channel.serverId,
     anchorId: sql`readable_anchor.id`,
@@ -162,13 +128,13 @@ export function channelReadableSql(
   });
   return sql<boolean>`(
     case
-      when ${channel.type} in ('dm', 'group_dm', 'work_thread') then exists(
-        select 1 from community_channel as wt_ch
-        left join "user" as wt_u on wt_u.id = ${userId}
-        left join ${communityChannelMember} as wt_m
-          on wt_m.channel_id = wt_ch.id and wt_m.user_id = wt_u.id and wt_m.relation = 'access'
-        left join community_bot_binding as wt_b on wt_b.user_id = wt_u.id
-        where wt_ch.id = ${channel.id} and ${directPred}
+      when ${channel.type} in ('dm', 'group_dm') then exists(
+        select 1 from "user" as direct_u
+        inner join ${communityChannelMember} as direct_m
+          on direct_m.channel_id = ${channel.id}
+          and direct_m.user_id = direct_u.id
+          and direct_m.relation = 'access'
+        where direct_u.id = ${userId}
       )
       else exists(
         select 1
@@ -232,7 +198,6 @@ export function createFlatChannelReadablePlan(
   const anchorCh = opts?.prefetchedAnchor?.channel ?? aliasedTable(communityChannel, `${prefix}_anchor`);
   const anchorCat = opts?.prefetchedAnchor?.category ?? alias(communityCategory, `${prefix}_cat`);
   const viewerU = opts?.viewerUser ?? alias(user, `${prefix}_u`);
-  const viewerBot = alias(communityBotBinding, `${prefix}_bot`);
   const selfSm = alias(communityServerMember, `${prefix}_sm`);
   const botOwnerSm = alias(communityServerMember, `${prefix}_owner_sm`);
   const selfAccess = alias(communityChannelMember, `${prefix}_access`);
@@ -253,7 +218,6 @@ export function createFlatChannelReadablePlan(
       joined = joined.leftJoin(viewerU, and(eq(viewerU.id, userId), isNull(viewerU.deletedAt)));
     }
     return joined
-      .leftJoin(viewerBot, and(sql`+${viewerU.isBot} = 1`, eq(viewerBot.userId, viewerU.id)))
       .leftJoin(selfSm, and(eq(selfSm.serverId, effectiveServerExpr), eq(selfSm.userId, userId)))
       .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorCh.id), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
       .leftJoin(permNone, and(eq(permNone.channelId, anchorCh.id), eq(permNone.userId, viewerU.id), eq(permNone.relation, "perm_none")))
@@ -275,16 +239,10 @@ export function createFlatChannelReadablePlan(
   const activeUserGuard = opts?.viewerUser ? sql`AND +${viewerU.deletedAt} IS NULL` : sql``;
   const where = sql<boolean>`(
     CASE
-      WHEN ${communityChannel.type} IN ('dm', 'group_dm', 'work_thread') THEN (
+      WHEN ${communityChannel.type} IN ('dm', 'group_dm') THEN (
         ${buildDirectChannelReadableWhereSql({
-          channelType: communityChannel.type,
-          channelCreatorId: communityChannel.creatorId,
           viewerId: viewerU.id,
-          viewerIsBot: viewerU.isBot,
-          viewerOwnerUserId: viewerU.ownerUserId,
-          viewerDeletedAt: viewerU.deletedAt,
           selfAccessChannelId: selfAccess.channelId,
-          viewerBotIsActive: viewerBot.isActive,
         })}
         ${activeUserGuard}
       )
@@ -355,7 +313,7 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
  * - A message author is a **visible bot** iff `author.isBot = 1` AND:
  *   1. `author.ownerUserId = viewerUserId` (viewer's own bot — always visible as bot), OR
  *   2. server channel (`channel.serverId IS NOT NULL`) AND `COALESCE(owner_sm.hide_my_bots, 1) = 0`, OR
- *   3. non-server non-`work_thread` channel (`dm`/`group_dm`/group thread) AND an `accepted`
+ *   3. non-server channel (`dm`/`group_dm`/group thread) AND an `accepted`
  *      `community_friendship` row connects `viewerUserId` and `author.id`.
  * - Otherwise (`isHumanOrHiddenBotWhere`), the author is either a human (`isBot = 0`)
  *   or a foreign bot masked as human in `channel`'s scope.
@@ -367,13 +325,13 @@ export function createAuthorVisibleBotPlan(
   viewerUserId: string | SQLWrapper,
   refs: {
     author: { id: SQLWrapper; isBot: SQLWrapper; ownerUserId: SQLWrapper };
-    channel?: { serverId: SQLWrapper; type: SQLWrapper };
+    channel?: { serverId: SQLWrapper; type?: SQLWrapper };
   },
 ) {
   const ownerSm = alias(communityServerMember, `${prefix}_owner_sm`);
   const friend = alias(communityFriendship, `${prefix}_fr`);
   const { author } = refs;
-  const channel = refs.channel ?? { serverId: communityChannel.serverId, type: communityChannel.type };
+  const channel = refs.channel ?? { serverId: communityChannel.serverId };
 
   // Single O(1) UNIQUE seek on uq_friendship_active(MIN(requester_id, addressee_id), MAX(requester_id, addressee_id))
   // WHERE status IN ('pending', 'accepted'), plus single O(1) UNIQUE seek on uq_server_member_server_user.
@@ -394,7 +352,6 @@ export function createAuthorVisibleBotPlan(
         and(
           sql`+${author.isBot} = 1`,
           isNull(channel.serverId),
-          sql`${channel.type} <> 'work_thread'`,
           sql`MIN(${friend.requesterId}, ${friend.addresseeId}) = MIN(${viewerUserId}, ${author.id})`,
           sql`MAX(${friend.requesterId}, ${friend.addresseeId}) = MAX(${viewerUserId}, ${author.id})`,
           sql`${friend.status} IN ('pending', 'accepted')`,
@@ -407,11 +364,7 @@ export function createAuthorVisibleBotPlan(
     AND (
       COALESCE(${author.ownerUserId}, '') = ${viewerUserId}
       OR (${channel.serverId} IS NOT NULL AND COALESCE(${ownerSm.hideMyBots}, 1) = 0)
-      OR (
-        ${channel.serverId} IS NULL
-        AND ${channel.type} <> 'work_thread'
-        AND ${friend.id} IS NOT NULL
-      )
+      OR (${channel.serverId} IS NULL AND ${friend.id} IS NOT NULL)
     )
   )`;
 
@@ -421,10 +374,7 @@ export function createAuthorVisibleBotPlan(
       COALESCE(${author.ownerUserId}, '') <> ${viewerUserId}
       AND (
         (${channel.serverId} IS NOT NULL AND COALESCE(${ownerSm.hideMyBots}, 1) = 1)
-        OR (
-          ${channel.serverId} IS NULL
-          AND (${channel.type} = 'work_thread' OR ${friend.id} IS NULL)
-        )
+        OR (${channel.serverId} IS NULL AND ${friend.id} IS NULL)
       )
     )
   )`;

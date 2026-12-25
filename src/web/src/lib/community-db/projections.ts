@@ -919,7 +919,7 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
 
 export function useAttentionScopes(): readonly AttentionScopeRow[] {
   const { data } = useCollectionQuery("attentionScopes")
-  return useMemo(() => (data?.length ? data.filter((row) => row.kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
+  return useMemo(() => (data?.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
 export function useServerAttentionScopes(serverId: string | null, enabled = true): readonly AttentionScopeRow[] {
@@ -929,7 +929,7 @@ export function useServerAttentionScopes(serverId: string | null, enabled = true
 
 export function useDmAttentionScopes(enabled = true): readonly AttentionScopeRow[] {
   const { data } = useCollectionQuery("attentionScopes", ({ row }) => isNull(row.serverId), enabled, ["dm"])
-  return useMemo(() => (data?.length ? data.filter((row) => row.kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
+  return useMemo(() => (data?.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
 export function useAttentionItems(): readonly AttentionItemRow[] {

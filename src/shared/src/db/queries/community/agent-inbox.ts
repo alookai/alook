@@ -462,7 +462,6 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
     ...discovery.candidateTopLevelIds,
     ...discovery.candidateDmIds,
     ...discovery.candidateGroupDmIds,
-    ...discovery.candidateWorkThreadIds,
   ]) {
     const ch = discovery.channelById.get(id);
     if (ch && !reachIsParticipantSet(ch.type)) addByLevel(ch);

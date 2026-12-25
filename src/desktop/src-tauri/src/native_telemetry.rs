@@ -552,8 +552,6 @@ pub(crate) fn sanitize_surface(url: Option<&str>) -> String {
             "/c/me".to_string()
         } else if path.starts_with("/c/invite") {
             "/c/invite".to_string()
-        } else if path.starts_with("/c/work") {
-            "/c/work".to_string()
         } else {
             "/c".to_string()
         }

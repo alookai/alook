@@ -50,7 +50,7 @@ export interface ReadableAttachmentOptions {
   requireHuman?: boolean
   channelId?: string
   excludeDmExceptChannelId?: string | null
-  ownUploadScope?: "bot" | "work_thread"
+  ownUploadScope?: "bot"
   excludeRemoteClone?: boolean
 }
 
@@ -75,7 +75,6 @@ export function attachmentReadableSql(
   const nonPrivateChannel = and(
     ne(communityChannel.type, "dm"),
     ne(communityChannel.type, "group_dm"),
-    ne(communityChannel.type, "work_thread"),
     or(ne(communityChannel.type, "thread"), isNotNull(communityChannel.serverId)),
     sql`COALESCE(${channelRead.anchorCategory.private}, 0) = 0`,
   )!;
@@ -141,14 +140,13 @@ export function attachmentReadableSql(
   ];
   const uploaderReadable =
     uploaderPredicates.length === 1 ? uploaderPredicates[0]! : and(...uploaderPredicates)!;
+  // Keep legacy retired-scope rows excluded from bot reuse without blocking read/delete.
   const scopeExclusions =
     options?.excludeDmExceptChannelId !== undefined
       ? [
           ne(communityAttachment.uploadScope, "remote_clone"),
           ne(communityAttachment.uploadScope, "im_inbound"),
-          ...(options.ownUploadScope !== "work_thread"
-            ? [ne(communityAttachment.uploadScope, "work_thread")]
-            : []),
+          sql`${communityAttachment.uploadScope} <> 'work_thread'`,
         ]
       : options?.excludeRemoteClone
         ? [ne(communityAttachment.uploadScope, "remote_clone")]
@@ -177,7 +175,7 @@ export interface OwnedAttachmentOptions {
 }
 
 export interface BotAttachableAttachmentOptions {
-  ownUploadScope?: "bot" | "work_thread"
+  ownUploadScope?: "bot"
   targetChannelId?: string
 }
 

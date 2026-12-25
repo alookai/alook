@@ -50,8 +50,8 @@ export async function resolveHiddenBotIds(
   scope: ActorVisibilityScope,
   candidates: readonly BotMaskCandidate[],
 ): Promise<Set<string>> {
-  if (scope.kind === "owner_self" || scope.kind === "work_thread") {
-    const allowedOwner = scope.kind === "owner_self" ? scope.ownerUserId : scope.viewerId;
+  if (scope.kind === "owner_self") {
+    const allowedOwner = scope.ownerUserId;
     return new Set(
       candidates
         .filter((c) => c.isBot === true && c.id !== allowedOwner && c.ownerUserId !== allowedOwner)

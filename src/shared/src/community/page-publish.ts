@@ -158,15 +158,7 @@ function resolveStaticPageHostConfig(env: PagePublishEnv) {
   }
 }
 
-type PagePublishUploadScope = "bot" | "work_thread"
-
-function resolvePagePublishUploadScope(
-  ownerUserId: string,
-  botId: string,
-  explicit?: PagePublishUploadScope,
-): PagePublishUploadScope {
-  return explicit ?? (botId === ownerUserId ? "work_thread" : "bot")
-}
+type PagePublishUploadScope = "bot"
 
 async function readStaticPageArchive(
   db: Database,
@@ -313,7 +305,7 @@ export async function registerPageArchive(
   }
   const hostConfig = resolveStaticPageHostConfig(env)
   if (!hostConfig) return fail(503, "Page host unavailable")
-  const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
+  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
   const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId, requiredUploadScope)
   if (!archive.ok) return archive.failure
   const cap = await checkPageCapacity(db, ownerUserId)
@@ -383,7 +375,7 @@ export async function updatePageArchive(
   }
   const hostConfig = resolveStaticPageHostConfig(env)
   if (!hostConfig) return fail(503, "Page host unavailable")
-  const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
+  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
   const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId, requiredUploadScope)
   if (!archive.ok) return archive.failure
   const staged = await postStaticPageImport(env, hostConfig, {
@@ -551,7 +543,7 @@ async function registerMarkdownAttachment(
     }
   }
   if (!env.COMMUNITY_MEDIA) return fail(503, kind === "slides" ? "Slides storage unavailable" : "Doc storage unavailable")
-  const requiredUploadScope = resolvePagePublishUploadScope(ownerUserId, botId, options?.requiredUploadScope)
+  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
   const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
     db,
     attachmentId,

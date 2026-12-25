@@ -64,7 +64,6 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         systemAdvancesVisibleHead: false,
         supportsThreads: true,
         supportsForumArchive: false,
-        supportsWorkAgentRole: false,
         usesFloorSeqOnJoin: true,
       });
 
@@ -90,12 +89,6 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       expect(groupDm.participating).toBe(true);
       expect(groupDm.supportsThreads).toBe(true);
       expect(groupDm.usesFloorSeqOnJoin).toBe(true);
-
-      const wt = getChannelCaps("work_thread", false);
-      expect(wt.participating).toBe(true);
-      expect(wt.defaultNotificationLevel).toBe("mentions");
-      expect(wt.supportsWorkAgentRole).toBe(true);
-      expect(wt.usesFloorSeqOnJoin).toBe(false);
     });
   });
 
@@ -207,14 +200,6 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         creatorId: "u_owner",
         createdAt: t0,
       },
-      {
-        id: "ch_wt",
-        serverId: null,
-        name: "Kernel task",
-        type: "work_thread",
-        creatorId: "u_owner",
-        createdAt: t0,
-      },
     ]).run();
 
     await db.insert(communityChannelMember).values([
@@ -223,7 +208,6 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       { id: "cm_dm_p", channelId: "ch_dm", userId: "u_peer", relation: "access", source: "added", addedAt: t0 },
       { id: "cm_gdm_o", channelId: "ch_gdm", userId: "u_owner", relation: "access", source: "added", addedAt: t0 },
       { id: "cm_gdm_p", channelId: "ch_gdm", userId: "u_peer", relation: "access", source: "added", addedAt: t0 },
-      { id: "cm_wt_bo", channelId: "ch_wt", userId: "b_owner", relation: "access", source: "added", addedAt: t0 },
     ]).run();
 
     const zeroCursor = { participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 0, updatedRev: 0 };
@@ -232,8 +216,6 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       { accountId: "u_peer", channelId: "ch_dm", ...zeroCursor },
       { accountId: "u_owner", channelId: "ch_gdm", ...zeroCursor },
       { accountId: "u_peer", channelId: "ch_gdm", ...zeroCursor },
-      { accountId: "u_owner", channelId: "ch_wt", ...zeroCursor },
-      { accountId: "b_owner", channelId: "ch_wt", ...zeroCursor },
     ]).onConflictDoUpdate({
       target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
       set: zeroCursor,
@@ -287,7 +269,9 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
   const NOT_FOUND = { ok: false, status: 404, code: "not_found", error: "not found" } as const;
 
   describe("resolveAndAuthorize", () => {
-    it("resolves channel_id and canonical refs with exact ACL, hideMyBots, unattendedPrivate, readonly bot, DM, group_dm, thread, and work_thread semantics", async () => {
+    it(
+      "resolves channel_id and canonical refs with exact ACL, hideMyBots, unattendedPrivate, readonly bot, DM, group_dm, and thread rules",
+      async () => {
       const { db } = await seedKernelFixture();
 
       // Public text channel by ref
@@ -330,15 +314,11 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         expect(dmRef.resolved.canWrite).toBe(true);
       }
 
-      // Group DM ref + WorkThread ref (owner & invited owner bot allowed, outsider denied)
+      // Group DM ref (retired /.work/* refs fail closed with invalid_ref)
       const gdmRef = await resolveAndAuthorize(db, { kind: "ref", ref: "/.group/ch_gdm", accountId: "u_peer" });
       expect(gdmRef.ok && gdmRef.resolved.channel.id === "ch_gdm").toBe(true);
-      const wtOwner = await resolveAndAuthorize(db, { kind: "ref", ref: "/.work/ch_wt", accountId: "u_owner" });
-      expect(wtOwner.ok && wtOwner.resolved.canManage).toBe(true);
-      const wtBot = await resolveAndAuthorize(db, { kind: "ref", ref: "/.work/ch_wt", accountId: "b_owner" });
-      expect(wtBot.ok && wtBot.resolved.canRead).toBe(true);
-      const wtOut = await resolveAndAuthorize(db, { kind: "ref", ref: "/.work/ch_wt", accountId: "u_outsider" });
-      expect(wtOut.ok).toBe(false);
+      const retiredWorkRef = await resolveAndAuthorize(db, { kind: "ref", ref: "/.work/ch_wt", accountId: "u_owner" });
+      expect(retiredWorkRef.ok).toBe(false);
 
       // Thread ref: thread_not_found before creation, resolves after creation (server + group_dm)
       const rootRes = await post(db, "ch_pub", "Root post");
@@ -438,7 +418,9 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
   });
 
   describe("appendMessage, updateMessage, softDeleteKernelMessage, advanceCursor, and N <-> N+1 dual-write", () => {
-    it("enforces client_nonce idempotency before alignment, PR #2305 system rule, participating has_unread, work_agent role, attachments, mentions, todos, and soft-delete recalc", async () => {
+    it(
+      "enforces client_nonce idempotency, PR #2305 system rule, participating has_unread, attachments, mentions, todos, and soft-delete",
+      async () => {
       const { db, sqlite: raw } = await seedKernelFixture();
 
       // Seed an attachment owned by u_owner
@@ -503,20 +485,7 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         expect(sysMsg.channelHead.messageCount).toBe(2);
       }
 
-      // 4. WorkThread work_agent turn sets author_role = 'work_agent' AND marks owner's has_unread = 1
-      await post(db, "ch_wt", "Run tests");
-      const wtTurn = await post(db, "ch_wt", "All green", {
-        authorKind: "bot",
-        clientNonce: "srv:work-turn:turn-42",
-        advanceAuthorRead: false,
-      });
-      expect(wtTurn.kind).toBe("committed");
-      if (wtTurn.kind === "committed") {
-        expect(wtTurn.message.authorRole).toBe("work_agent");
-      }
-      expect(cursorOf(raw, "u_owner", "ch_wt", "read_seq, has_unread")).toEqual({ read_seq: 1, has_unread: 1 });
-
-      // 5. Public channel write is O(1): does NOT create or touch other members' cursors
+      // 4. Public channel write is O(1): does NOT create or touch other members' cursors
       const pubM1 = await post(db, "ch_pub", "Broadcast to 50k");
       expect(pubM1.kind).toBe("committed");
       const pubCursorCount = raw
@@ -724,24 +693,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       const peerPubCursor = raw.prepare("SELECT read_seq FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'ch_pub'").get() as { read_seq: number };
       expect(peerPubCursor.read_seq).toBe(peerReplyPostJoin.kind === "committed" ? peerReplyPostJoin.message.seq : -1);
 
-      // P2-3: forumThread atomic creation, work-thread approval card infers author_role='work_agent', silent NO_REPLY skips has_unread=1
+      // P2-3: forumThread atomic creation
       await db.insert(communityChannel).values({ id: "ch_forum_k", serverId: "srv_main", name: "board", type: "forum", creatorId: "u_owner" }).run();
       const forumPost = await post(db, "ch_forum_k", "New RFC", {
         forumThread: { id: "th_rfc", serverId: "srv_main", name: "New RFC" },
       });
       expect(forumPost.kind === "committed" && forumPost.createdThread?.id === "th_rfc").toBe(true);
-
-      await post(db, "ch_wt", "Start");
-      const silentTurn = await post(db, "ch_wt", "NO_REPLY", {
-        authorKind: "bot", clientNonce: "srv:work-turn:silent-1", advanceAuthorRead: false,
-      });
-      expect(silentTurn.kind).toBe("committed");
-      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_owner' AND channel_id = 'ch_wt'").get()).toEqual({ has_unread: 0 });
-      const approvalTurn = await post(db, "ch_wt", "Approve bot", {
-        authorKind: "bot", type: "bot_creation_request", advanceAuthorRead: false,
-      });
-      expect(approvalTurn.kind === "committed" && approvalTurn.message.authorRole === "work_agent").toBe(true);
-      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_owner' AND channel_id = 'ch_wt'").get()).toEqual({ has_unread: 1 });
 
       // P0-3: softDeleteKernelMessage cleans all 12 FK child tables (approval requests + child thread), bumps revision + full_sync_revision (including threadMentionHumans!), and uses MAX(read_seq, floor_seq) for has_unread!
       const openerMsg = await post(db, "ch_pub", "Opener with approvals & child thread", {
@@ -1001,7 +958,7 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       await post(db, "th_arch_post", "Reply inside archived post");
       expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_arch_post'").get()).toEqual({ has_unread: 0 });
 
-      // [P1-4] markManyKernelCursorsBuilder clears has_unread -> 0 when tail has only self-authored (DM) or silent NO_REPLY (work_thread) messages
+      // [P1-4] markManyKernelCursorsBuilder clears has_unread -> 0 when tail has only self-authored DM messages
       await db.insert(communityChannel).values({ id: "dm_bulk_tail", serverId: null, name: null, type: "dm" }).run();
       await db.insert(communityChannelMember).values([
         { channelId: "dm_bulk_tail", userId: "u_owner", relation: "access", source: "added" },
@@ -1014,22 +971,6 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         { id: bt1.kind === "committed" ? bt1.message.id : "", channelId: "dm_bulk_tail", createdAt: "2026-12-22T00:00:00.000Z", seq: 1 },
       ]);
       expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'dm_bulk_tail'").get()).toEqual({ has_unread: 0 });
-      await db.insert(communityChannel).values({ id: "wt_bulk_tail", serverId: null, name: "Bulk Tail", type: "work_thread", creatorId: "u_owner" }).run();
-      const wbt1 = await post(db, "wt_bulk_tail", "Agent reply", {
-        authorKind: "bot",
-        clientNonce: "srv:work-turn:bt-1",
-        advanceAuthorRead: false,
-      });
-      await post(db, "wt_bulk_tail", "NO_REPLY", {
-        authorKind: "bot",
-        clientNonce: "srv:work-turn:bt-2",
-        advanceAuthorRead: false,
-      });
-      expect(wbt1.kind).toBe("committed");
-      await markManyKernelCursorsBuilder(db, "u_owner", [
-        { id: wbt1.kind === "committed" ? wbt1.message.id : "", channelId: "wt_bulk_tail", createdAt: "2026-12-22T00:00:00.000Z", seq: 1 },
-      ]);
-      expect(cursorOf(raw, "u_owner", "wt_bulk_tail")).toEqual({ has_unread: 0 });
 
       // [P1-6] Removed original creator of group_dm cannot read attachments or channelReadableSql
       await db.insert(communityChannel).values([

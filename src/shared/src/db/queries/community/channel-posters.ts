@@ -98,7 +98,7 @@ export async function getChannelScopeDescriptor(
 
 export async function isChannelPrivate(db: Database, channelId: string): Promise<boolean> {
   const [row] = await selectChannelAnchorRows(db, [channelId]).limit(1);
-  return row?.anchorType === "group_dm" || row?.anchorType === "work_thread" || (row?.anchorPrivate ?? 0) === 1;
+  return row?.anchorType === "group_dm" || (row?.anchorPrivate ?? 0) === 1;
 }
 
 export const MAX_CHANNEL_POSTERS_LIMIT = 200;

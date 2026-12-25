@@ -38,7 +38,6 @@ export async function hydrateAttentionResources(
     readState?: CommunityReadStateSnapshot
   },
 ): Promise<AccountAttentionSnapshot> {
-  const liveScopes = projection.scopes.filter((scope) => scope.kind === undefined)
   const liveIncluded = {
     servers: projection.included.servers,
     channels: projection.included.channels,
@@ -72,7 +71,6 @@ export async function hydrateAttentionResources(
   })
   return AccountAttentionSnapshotSchema.parse({
     ...projection,
-    scopes: liveScopes,
     included: liveIncluded,
     resources: {
       ...resources,

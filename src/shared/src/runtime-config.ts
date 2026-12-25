@@ -103,7 +103,6 @@ export function makeRuntimeConfig(
 }
 
 export const MODEL_NAME_REGEX = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
-export const WORK_MODEL_REGEX = MODEL_NAME_REGEX;
 
 const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
   "version",

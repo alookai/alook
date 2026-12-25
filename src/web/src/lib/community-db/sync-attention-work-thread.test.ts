@@ -9,6 +9,7 @@ import {
   ingestAttentionSnapshot,
   ingestMessages,
   ingestReadStateSnapshot,
+  restoreCommunityCollections,
 } from "./sync"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 
@@ -17,24 +18,28 @@ describe("work_thread attention sync invariants", () => {
     const { client, registry } = await createCommunityQueryOwner("viewer")
 
     // Seed pre-existing warm-IDB work_thread row and verify read-state projection purges it cleanly.
-    await registry.collections.attentionScopes.utils.writeInsert([
-      {
-        scopeId: "wt-legacy",
-        channelId: "wt-legacy",
-        kind: "work_thread",
-        serverId: null,
-        parentChannelId: null,
-        ordinaryUnread: true,
-        needsInput: true,
-        lastUnreadSeq: 2,
-        lastAttentionSeq: null,
-        attentionCount: 0,
-      },
-    ])
+    registry.queryClient.setQueryData(
+      communityKeys.communityDbCollection(registry.scopeId, "attentionScopes"),
+      [
+        {
+          scopeId: "wt-legacy",
+          channelId: "wt-legacy",
+          kind: "work_thread",
+          serverId: null,
+          parentChannelId: null,
+          ordinaryUnread: true,
+          needsInput: true,
+          lastUnreadSeq: 2,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+      ],
+    )
+    restoreCommunityCollections(registry, ["attentionScopes"])
     ingestReadStateSnapshot(registry, { revision: 1, readStates: [] })
     expect(registry.collections.attentionScopes.get("wt-legacy")).toBeUndefined()
 
-    const snapshot: AccountAttentionSnapshot = {
+    const snapshot = {
       scopes: [
         {
           scopeId: "wt-wait",
@@ -110,20 +115,6 @@ describe("work_thread attention sync invariants", () => {
             lastUnreadSeq: 5,
           },
         ],
-        // Intentionally omit matching work_thread rows from resources.channels to verify no mismatch throw.
-        workThreads: [
-          {
-            channelId: "wt-wait",
-            projectId: null,
-            machineId: "mach-1",
-            title: "Waiting",
-            status: "waiting_input",
-            lastMessageAt: "2026-10-01T00:00:00.000Z",
-            lastUnreadSeq: 0,
-            unreadCount: 0,
-            pendingInput: null,
-          },
-        ],
         profiles: [
           { userId: "peer-1", name: "Peer", discriminator: "0001", avatar: "P", avatarVersion: 0 },
         ],
@@ -159,7 +150,7 @@ describe("work_thread attention sync invariants", () => {
         ],
         messages: [],
       },
-    }
+    } as unknown as AccountAttentionSnapshot
 
     expect(() => ingestAttentionSnapshot(registry, snapshot)).not.toThrow()
     expect(registry.collections.attentionScopes.get("wt-wait")).toBeUndefined()

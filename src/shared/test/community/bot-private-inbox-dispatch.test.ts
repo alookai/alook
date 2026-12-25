@@ -883,7 +883,7 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     expect(await listActivity()).toHaveLength(1)
   })
 
-  it("resolves thread (deduped needRefFallback), group_dm, and work_thread channel refs and skips acked runs in batch", async () => {
+  it("resolves thread (deduped needRefFallback) and group_dm channel refs and skips acked runs in batch", async () => {
     seedSecondBot()
     seedChannelWithMessage({
       id: "ch_thread_1", serverId: "srv_1", name: "Thread", type: "thread",
@@ -894,20 +894,15 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       id: "grp_1", name: "Ops Group", type: "group_dm",
       members: ["owner_1", "bot_1"], msgId: "msg_grp_1", seq: 3, content: "Group",
     })
-    seedChannelWithMessage({
-      id: "wt_1", name: "Workbench", type: "work_thread",
-      members: ["owner_1", "bot_1"], msgId: "msg_wt_1", seq: 4, content: "Work",
-    })
 
     const baseMs = 1_700_000_500_000
     const sThread1 = await createSchedule({ title: "Thread job 1", sourceMessageId: "msg_thread_1", sourceChannelId: "ch_thread_1", startAtMs: baseMs })
     const sThread2 = await createSchedule({ createdByUserId: "bot_2", title: "Thread job 2", sourceMessageId: "msg_thread_1", sourceChannelId: "ch_thread_1", startAtMs: baseMs + 1_000 })
     const sGroup = await createSchedule({ title: "Group job", sourceMessageId: "msg_grp_1", sourceChannelId: "grp_1", startAtMs: baseMs + 1_500 })
-    const sWork = await createSchedule({ title: "Work job", sourceMessageId: "msg_wt_1", sourceChannelId: "wt_1", startAtMs: baseMs + 1_800 })
     const sAcked = await createSchedule({ title: "Already acked", startAtMs: baseMs + 2_000 })
     const claimed = await communitySchedule.claimDueEventOccurrences(
       db,
-      [sThread1, sThread2, sGroup, sWork, sAcked],
+      [sThread1, sThread2, sGroup, sAcked],
       baseMs + 3_000,
     )
     await communitySchedule.updateScheduleEvent(db, "owner_1", sAcked.id, { ack: true, nowMs: baseMs + 4_000 })
@@ -923,12 +918,11 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       claimed.map((c) => c.inboxEvent!),
     )
 
-    expect(res.dispatched).toBe(4)
-    expect(res.attempted).toBe(4)
+    expect(res.dispatched).toBe(3)
+    expect(res.attempted).toBe(3)
     expect(resolveSpy).toHaveBeenCalledTimes(1)
     expect(pushedPrompts.filter((p) => p.includes("/Alook#5620/general/#42"))).toHaveLength(2)
     expect(pushedPrompts.some((p) => p.includes("/.group/grp_1"))).toBe(true)
-    expect(pushedPrompts.some((p) => p.includes("/.work/wt_1"))).toBe(true)
     resolveSpy.mockRestore()
   })
 

@@ -30,15 +30,6 @@ describe("actor-egress scopeForChannel fail-closed mapping", () => {
     })
   })
 
-  it("isolates work_thread strictly from group_dm", () => {
-    const scope = scopeForChannel("u_owner", { serverId: null, type: "work_thread" })
-    expect(scope).toEqual({
-      kind: "work_thread",
-      viewerId: "u_owner",
-    })
-    expect(scope.kind).not.toBe("group_dm")
-  })
-
   it("fails closed to group_dm for any unknown or missing channel type when serverId is null", () => {
     for (const type of [undefined, null, "", "voice", "text", "forum", "unknown_future_type"]) {
       expect(scopeForChannel("u_viewer", { serverId: null, type })).toEqual({

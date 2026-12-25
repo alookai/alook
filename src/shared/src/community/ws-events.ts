@@ -526,20 +526,11 @@ export const OwnedBotRuntimeEntrySchema = z.strictObject({
 })
 export type OwnedBotRuntimeEntry = z.infer<typeof OwnedBotRuntimeEntrySchema>
 
-const activeWorkThreadSnapshotSchema = z.strictObject({
-  channelId: string,
-  title: z.string().max(256),
-  projectId: nullableString,
-  projectName: nullableString,
-  updatedAt: string,
-  lastMessageAt: nullableString,
-})
-export type ActiveWorkThreadSnapshot = z.infer<typeof activeWorkThreadSnapshotSchema>
-
-const communityBotRuntimeSnapshotSchema = z.strictObject({
+// Use non-strict z.object so pre-removal v0.1.121 snapshot frames carrying
+// deprecated optional keys (e.g. runningWorkThreads) parse and strip cleanly.
+const communityBotRuntimeSnapshotSchema = z.object({
   type: z.literal("community:bot.runtime_snapshot"),
   bots: z.array(OwnedBotRuntimeEntrySchema).max(64),
-  runningWorkThreads: z.array(activeWorkThreadSnapshotSchema).max(64).optional(),
   snapshotAt: string.optional(),
 })
 

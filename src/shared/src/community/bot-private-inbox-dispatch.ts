@@ -197,8 +197,6 @@ function evaluateSurfaceAuthRow(
     }
   } else if (storedType === "group_dm") {
     channelRef = formatCanonicalRef({ type: "group_dm", groupId: chId })
-  } else if (storedType === "work_thread") {
-    channelRef = formatCanonicalRef({ type: "work_thread", workThreadId: chId })
   } else if (!ch.parentChannelId && !ch.parentMessageId && ch.serverId && row.srvName && row.srvDisc) {
     channelRef = formatCanonicalRef({
       type: storedType,

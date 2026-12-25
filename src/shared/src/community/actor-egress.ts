@@ -11,7 +11,6 @@ export type ActorVisibilityScope =
   | { kind: "server"; serverId: string; viewerId?: string; revealToOwner?: boolean }
   | { kind: "group_dm"; viewerId: string }
   | { kind: "dm"; viewerId: string }
-  | { kind: "work_thread"; viewerId: string }
   | { kind: "viewer"; viewerId: string; alwaysHideNonFriends?: boolean; preloadedViewerServerIds?: readonly string[] }
   | { kind: "broadcast_server"; serverId: string }
   | { kind: "broadcast_group_dm" }
@@ -23,7 +22,6 @@ export function scopeForChannel(
 ): ActorVisibilityScope {
   if (channel.serverId) return { kind: "server", serverId: channel.serverId, viewerId }
   if (channel.type === "dm") return { kind: "dm", viewerId }
-  if (channel.type === "work_thread") return { kind: "work_thread", viewerId }
   return { kind: "group_dm", viewerId }
 }
 

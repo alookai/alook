@@ -59,8 +59,6 @@ vi.mock("../../../community/kernel/discovery", () => ({
             dmPeerByChannelId,
             groupDmChannelIds: groupDmChannelIds ?? [],
             candidateGroupDmIds: groupDmChannelIds ?? [],
-            workThreadChannelIds: [],
-            candidateWorkThreadIds: [],
             candidateServerThreads: [],
             candidateGroupDmThreads: [],
             channelById: new Map(),

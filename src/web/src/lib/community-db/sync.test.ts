@@ -3574,35 +3574,4 @@ describe("revision tracking and typing membership lookup", () => {
       chSub.unsubscribe()
     }
   })
-
-  it("preserves authorRole work_agent through live community:message.create WS projection and ingestMessages without reload", async () => {
-    const db = await registry()
-    const channelId = "wt-live-role"
-    await publishCommunityChannelMetadata(db.queryClient, {
-      metadata: channelResourceFixture({ id: channelId, serverId: null, type: "work_thread", name: "Work" }),
-      proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-    })
-    const viewerProfile = [profileResourceFixture({ id: "viewer", name: "Viewer" })]
-
-    projectWsMessageCreate(
-      db,
-      channelId,
-      { id: "m-agent-live", seq: 2, authorId: "viewer", authorRole: "work_agent", content: "Live work agent message" },
-      viewerProfile,
-    )
-    projectWsMessageCreate(
-      db,
-      channelId,
-      { id: "m-member-live", seq: 3, authorId: "viewer", content: "Normal owner prompt" },
-      viewerProfile,
-    )
-
-    expect(db.collections.messages.get("m-agent-live")?.authorRole).toBe("work_agent")
-    expect(db.collections.messages.get("m-member-live")?.authorRole).toBeUndefined()
-
-    ingestMessages(db, channelId, [
-      messageResourceFixture({ id: "m-agent-ingest", channelId, seq: 4, authorId: "viewer", authorRole: "work_agent", content: "Ingested agent turn" }),
-    ])
-    expect(db.collections.messages.get("m-agent-ingest")?.authorRole).toBe("work_agent")
-  })
 })

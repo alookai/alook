@@ -9,31 +9,6 @@ import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
-import { hasWorkTurnEmbed } from "./work-turn-embed"
-
-const LEGACY_WORK_THREAD_APPROVAL_TYPES = new Set([
-  "bot_creation_request",
-  "server_setup_request",
-  "bot_trigger_request",
-])
-
-function isLegacyWorkThreadOwnerUnreadCandidate(message: {
-  type?: string | null
-  authorRole?: string | null
-  botCreation?: unknown
-  serverSetup?: unknown
-  botTrigger?: unknown
-  embeds?: readonly unknown[]
-}): boolean {
-  if (message.type === "system") return false
-  if (message.authorRole === "work_agent") return true
-  if (typeof message.type === "string" && LEGACY_WORK_THREAD_APPROVAL_TYPES.has(message.type)) return true
-  if (message.botCreation != null || message.serverSetup != null || message.botTrigger != null) return true
-  if (hasWorkTurnEmbed(message.embeds)) return true
-  return Array.isArray(message.embeds) && message.embeds.some(
-    (embed) => typeof embed === "object" && embed !== null && (embed as { kind?: unknown }).kind === "bot_trigger_request",
-  )
-}
 
 const id = z.string().min(1)
 const nullableId = id.nullable()
@@ -68,7 +43,7 @@ export const CommunityCategoryResourceSchema = z.object({
 
 export const CommunityChannelResourceSchema = z.object({
   id,
-  type: z.enum(["text", "forum", "thread", "dm", "group_dm", "work_thread"]),
+  type: z.enum(["text", "forum", "thread", "dm", "group_dm"]),
   serverId: nullableId,
   categoryId: nullableId,
   name: z.string().nullable(),
@@ -137,7 +112,6 @@ export const CommunityMessageResourceSchema = z.object({
   channelId: id,
   seq: z.number().int().nonnegative(),
   authorId: id,
-  authorRole: z.enum(["member", "work_agent"]).optional(),
   createdAt: z.string(),
   deletedAt: z.string().nullable().optional(),
   type: z.enum(["chat", "system", "question"]),
@@ -356,7 +330,11 @@ export const CommunityChannelReadSchema = z.object({ ...envelope, channel: Commu
 export const CommunityMessagesReadSchema = CommunityMessageResourcesSchema.safeExtend({ ...envelope, page: CommunityPageSchema,
   relatedMessages: z.array(CommunityMessageResourceSchema).optional(),
   refs: CommunityMessageRefsSchema.optional(),
-  surfaceReceipt: z.object({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm", "work_thread"]) }) }).superRefine(validateRelatedMessageGraph)
+  surfaceReceipt: z.object({
+    channelId: id,
+    surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm"]),
+  }),
+}).superRefine(validateRelatedMessageGraph)
 export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.safeExtend({
   viewerId: id,
   peer: CommunityResourceProfileSchema.nullable(),
@@ -382,14 +360,15 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   }
   if (entry.newBoundary.target) {
     const target = entry.newBoundary.target
-    const message = entry.messages.find(message => message.id === target.id)
-    const allowedWorkThreadAssistantTarget =
-      entry.channel.type === "work_thread"
-      && (message ? isLegacyWorkThreadOwnerUnreadCandidate(message) : true)
-    if (entry.channel.type === "forum" || target.channelId !== entry.channelId
-      || (target.authorId === entry.viewerId && !allowedWorkThreadAssistantTarget)
-      || target.seq <= entry.newBoundary.afterSeq || target.seq > entry.page.latestSeq
-      || message && (message.seq !== target.seq || message.authorId !== target.authorId || message.type === "system")) {
+    const message = entry.messages.find((item) => item.id === target.id)
+    if (
+      entry.channel.type === "forum"
+      || target.channelId !== entry.channelId
+      || target.authorId === entry.viewerId
+      || target.seq <= entry.newBoundary.afterSeq
+      || target.seq > entry.page.latestSeq
+      || (message && (message.seq !== target.seq || message.authorId !== target.authorId || message.type === "system"))
+    ) {
       ctx.addIssue({ code: "custom", path: ["newBoundary", "target"], message: "Conversation New target mismatch" })
     }
   }

@@ -325,8 +325,6 @@ export async function listBotChannelFollowsForMachine(
       }
     } else if (storedType === "group_dm") {
       ref = formatCanonicalRef({ type: "group_dm", groupId: row.channelId });
-    } else if (storedType === "work_thread") {
-      ref = formatCanonicalRef({ type: "work_thread", workThreadId: row.channelId });
     } else if (row.parentChannelId && row.parentMessageId) {
       const parent = parentChannelById.get(row.parentChannelId);
       const rootSeq = parentSeqById.get(row.parentMessageId);
@@ -745,7 +743,6 @@ export async function listFollowingBotsForUserDms(
           or(
             eq(communityChannel.type, "dm"),
             eq(communityChannel.type, "group_dm"),
-            eq(communityChannel.type, "work_thread"),
           ),
           eq(communityChannel.archived, 0),
           eq(user.isBot, true),

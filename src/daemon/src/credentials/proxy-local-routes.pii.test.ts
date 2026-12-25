@@ -25,9 +25,9 @@ async function startAttachmentUpstream(
       body: Buffer;
       filename: string;
       contentType: string;
-      uploadScope?: "bot" | "human" | "remote_clone" | "work_thread";
+      uploadScope?: "bot" | "human" | "remote_clone";
       uploaderId?: string;
-      sourceChannelType?: "dm" | "text" | "group_dm" | "work_thread";
+      sourceChannelType?: "dm" | "text" | "group_dm";
     }
   >,
 ): Promise<{ url: string; requestedUrls: string[] }> {

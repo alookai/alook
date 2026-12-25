@@ -181,7 +181,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders["keep-alive"];
   delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
   delete outHeaders["x-alook-shell-ppid"];
-  delete outHeaders["x-work-thread-id"];
   delete outHeaders[COMMUNITY_BOT_ACTOR_HEADER.toLowerCase()];
   delete outHeaders[PII_ATTACHMENT_FILTERS_HEADER];
   delete outHeaders[PII_ATTACHMENT_FILTERED_HEADER];

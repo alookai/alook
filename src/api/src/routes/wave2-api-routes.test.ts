@@ -202,7 +202,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       { userId: "bot1", role: "member" },
     ])
 
-    // Text channel, forum channel, readonly forum channel, forum post thread, DM, work_thread
+    // Text channel, forum channel, readonly forum channel, forum post thread, DM
     store.sqlite
       .prepare(
         "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id,posting_policy,bot_default_permission) VALUES (?,?,?,?,?,0,0,1,?,?,?,?)",
@@ -228,11 +228,6 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
         "INSERT INTO community_channel_member (id,channel_id,user_id,relation,added_at) VALUES ('dm_m1','ch_dm','owner','access',?),('dm_m2','ch_dm','bot1','access',?)",
       )
       .run(STAMP, STAMP)
-    store.sqlite
-      .prepare(
-        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('ch_wt',NULL,'WT','work_thread','',0,0,1,?,'owner')",
-      )
-      .run(STAMP)
 
     // Messages
     store.sqlite
@@ -260,11 +255,6 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
         "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES (?,?,?,?,?,?,?)",
       )
       .run("m_dm", "owner", "hi bot", "default", "ch_dm", 1, STAMP)
-    store.sqlite
-      .prepare(
-        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES (?,?,?,?,?,?,?)",
-      )
-      .run("m_wt", "owner", "wt msg", "default", "ch_wt", 1, STAMP)
 
     // Forum threads for m_opener and m_ro_opener
     store.sqlite
@@ -463,13 +453,6 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
     expect(
       await listReactionsForActor(store.db, { messageId: "m_text", userId: "owner" }),
     ).toMatchObject({ ok: true })
-    expect(
-      await listReactionsForActor(store.db, {
-        messageId: "m_wt",
-        userId: "owner",
-        prefetched: { channelId: "ch_wt", channelType: "work_thread", serverId: null },
-      }),
-    ).toMatchObject({ ok: true })
   })
 
   it("covers conversation-entry DM peer (human + owned bot), forum feed, read pointer, opener dedup, and archived post", async () => {
@@ -639,7 +622,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       { userId: "bobbot", role: "member" },
     ])
 
-    // Public channel, private category + private channel, thread, forum + post thread, group DM, DM, work_thread
+    // Public channel, private category + private channel, thread, forum + post thread, group DM, DM
     store.sqlite
       .prepare(
         "INSERT INTO community_category (id,server_id,name,position,private) VALUES ('cat_priv','srv_ch','Secret',0,1)",
@@ -692,13 +675,6 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
         "INSERT INTO community_channel_member (id,channel_id,user_id,relation,added_at) VALUES ('gm1','gdm_1','owner','access',?),('gm2','gdm_1','bob','access',?),('gm3','gdm_1','carol','access',?)",
       )
       .run(STAMP, STAMP, STAMP)
-
-    // Work thread
-    store.sqlite
-      .prepare(
-        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('wt_del',NULL,'Temp WT','work_thread','',0,0,0,?,'owner')",
-      )
-      .run(STAMP)
 
     const { env } = makeEnv()
 
@@ -841,7 +817,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
     )
     expect(leaveGroup.status).toBe(204)
 
-    // 6. DELETE /channels/:id: forum post -> 409; private channel -> 200; work_thread -> 200
+    // 6. DELETE /channels/:id: forum post -> 409; private channel -> 204
     const delForumPost = await app.request(
       "https://alook.ai/api/community/channels/th_fpost",
       { method: "DELETE", headers: humanHeaders("tok_owner") },
@@ -855,13 +831,6 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       env,
     )
     expect(delPriv.status).toBe(204)
-
-    const delWt = await app.request(
-      "https://alook.ai/api/community/channels/wt_del",
-      { method: "DELETE", headers: humanHeaders("tok_owner") },
-      env,
-    )
-    expect(delWt.status).toBe(204)
   })
 
   it("covers message-create @everyone, explicit mentions, replies, group-dm invitee validation, and dm-guard", async () => {
