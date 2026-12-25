@@ -8,7 +8,7 @@ import type { DM } from "../models/people"
 
 export function normalizeSidechatTopic(topic: string | null | undefined): string {
   const clean = topic?.trim() || ""
-  return clean.toLowerCase() === "sidechat" ? "" : clean
+  return /^(new chat|sidechat)$/i.test(clean) ? "" : clean
 }
 
 export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean): string {

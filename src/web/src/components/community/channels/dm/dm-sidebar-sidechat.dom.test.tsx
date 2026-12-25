@@ -67,11 +67,11 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
     expect(view.container.textContent?.toLowerCase()).not.toMatch(/clone|daemon/)
 
-    apiFetchMock.mockResolvedValueOnce(CommunityChannelResourceSchema.parse(makeChannelRow("ch-new-1", "Sidechat", "dm-alli")))
+    apiFetchMock.mockResolvedValueOnce(CommunityChannelResourceSchema.parse(makeChannelRow("ch-new-1", "New chat", "dm-alli")))
     fireEvent.click(addBtn)
     await waitFor(() => expect(onPickDm).toHaveBeenCalledWith("ch-new-1"))
     expect(apiFetchMock).toHaveBeenCalledWith("/api/community/channels", expect.objectContaining({
-      method: "POST", body: JSON.stringify({ type: "thread", parentChannelId: "dm-alli", name: "Sidechat" }),
+      method: "POST", body: JSON.stringify({ type: "thread", parentChannelId: "dm-alli", name: "New chat" }),
     }))
 
     apiFetchMock.mockRejectedValueOnce(new Error("boom"))
@@ -83,8 +83,8 @@ describe("DM sidebar pure-reuse sidechats", () => {
     const onPickDm = vi.fn()
     const dm = makeBotDm({ hasSidechats: true })
     apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", [
-      { id: "ch-live-1", name: "Sidechat" },
-      { id: "ch-hist-1", name: "Older sidechat" },
+      { id: "ch-live-1", name: "New chat" },
+      { id: "ch-hist-1", name: "Older topic" },
     ]))
     const groupDm: DM = {
       id: "gdm-1", userId: "gdm-1", kind: "group_dm", name: "Crew",
@@ -108,7 +108,7 @@ describe("DM sidebar pure-reuse sidechats", () => {
       })
       await registry.collections.channels.utils.writeInsert([
         makeChannelRow("ch-ghost-1", "Deleted ghost"),
-        makeChannelRow("ch-hist-1", "Older sidechat"),
+        makeChannelRow("ch-hist-1", "Older topic"),
       ])
       await registry.collections.attentionScopes.utils.writeInsert([
         {
@@ -139,9 +139,10 @@ describe("DM sidebar pure-reuse sidechats", () => {
     view.rerender(<DmSidebar dms={[dm, groupDm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
 
     // Expand chevron -> fetches GET /threads, merges live + historical, prunes ghost row!
-    // Default persisted "Sidechat" placeholder does NOT clobber live task.purpose (P1 #10)!
+    // Default persisted "New chat" placeholder does NOT clobber live task.purpose (P1 #10)!
     fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
     await waitFor(() => expect(screen.queryByTestId(tid.dmBotTasksRow("ch-ghost-1"))).toBeNull())
+    expect(screen.getByRole("region", { name: "Chats" })).toBeInTheDocument()
     expect(screen.getByTestId(tid.dmBotTasksRow("ch-live-1")).tagName).toBe("BUTTON")
     expect(screen.getByTestId(tid.dmBotTasksRow("ch-live-1"))).toHaveTextContent("Fix OAuth callback")
     expect(screen.getByTestId(tid.dmBotTasksRow("c_0123456789abcdef")).tagName).toBe("DIV")
@@ -187,7 +188,7 @@ describe("DM sidebar pure-reuse sidechats", () => {
       <ChannelHeader
         channel="Alli" kind="thread" rightPanel={null} onToggle={vi.fn()}
         secondaryTopic={{ value: "", placeholder: "Untitled" }}
-        allowFreeformRename renameValue="" renameTitle="Rename sidechat" onRename={onRename}
+        allowFreeformRename renameValue="" renameTitle="Rename chat" onRename={onRename}
       />,
     )
     expect(view.container.querySelector('[data-slot="channel-header-title"]')?.textContent).toBe("Alli")
@@ -195,7 +196,7 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(topicBtn.textContent).toBe("Untitled")
     expect(topicBtn).toHaveAttribute("aria-label", "Edit topic: Untitled")
     fireEvent.click(topicBtn)
-    const input = await screen.findByLabelText("Sidechat topic")
+    const input = await screen.findByLabelText("Chat topic")
     fireEvent.change(input, { target: { value: "Fix OAuth" } })
     fireEvent.keyDown(input, { key: "Enter" })
     await waitFor(() => expect(onRename).toHaveBeenCalledWith("Fix OAuth"))

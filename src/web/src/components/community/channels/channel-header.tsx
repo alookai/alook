@@ -623,7 +623,7 @@ function HeaderRenameDialog({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
             placeholder={isTopic ? "Topic name" : freeform ? "Group name (optional)" : "thread-name"}
-            aria-label={isTopic ? "Sidechat topic" : freeform ? "Group name" : "Thread name"}
+            aria-label={isTopic ? "Chat topic" : freeform ? "Group name" : "Thread name"}
             className="h-10"
             autoFocus
           />

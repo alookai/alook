@@ -209,7 +209,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       kind="thread"
       {...(isDmSidechat ? {
         leadingIcon: sidechatAvatar(24), secondaryTopic: { value: sidechatTopic, placeholder: "Untitled" },
-        allowFreeformRename: true, renameValue: sidechatTopic, renameTitle: "Rename sidechat",
+        allowFreeformRename: true, renameValue: sidechatTopic, renameTitle: "Rename chat",
       } : {})}
       rightPanel={rightPanel}
       onToggle={togglePanel}

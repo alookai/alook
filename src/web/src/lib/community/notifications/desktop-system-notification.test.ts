@@ -683,6 +683,7 @@ describe("desktop system notification activation bridge", () => {
 
   it.each([
     { name: "Fix OAuth", cached: true, parentCached: true, expectedTitle: "Ada · Fix OAuth", fetches: 0 },
+    { name: "New chat", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
     { name: "Sidechat", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
     { name: "", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
     { name: "Warm child", cached: true, parentCached: false, expectedTitle: "Ada · Warm child", fetches: 1 },

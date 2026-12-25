@@ -73,16 +73,16 @@ function DmBotSidechatCreateButton({ dmId, botId, onOpenSidechat }: {
   const createThread = useCreateThread()
   return (
     <IconButton
-      type="button" variant="ghost" size="icon-sm" tooltip="New sidechat"
+      type="button" variant="ghost" size="icon-sm" tooltip="New chat"
       data-slot="dm-bot-sidechat-new" data-testid={tid.dmBotSidechatNew(botId)}
       disabled={createThread.isPending} aria-busy={createThread.isPending || undefined}
       className={cn(styles.actionButton, ROW_ACTION_CLASS)}
       onClick={(e) => {
         e.stopPropagation()
         if (createThread.isPending) return
-        void createThread.mutateAsync({ serverId: null, channelId: dmId, name: "Sidechat" })
+        void createThread.mutateAsync({ serverId: null, channelId: dmId, name: "New chat" })
           .then((created) => onOpenSidechat(created.id))
-          .catch((error) => { if (!isAbortError(error)) toastApiError(error, "Failed to create sidechat") })
+          .catch((error) => { if (!isAbortError(error)) toastApiError(error, "Failed to create chat") })
       }}
     >{createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-3.5" />}</IconButton>
   )
@@ -95,13 +95,13 @@ function mergeDmSidechatTasks(
   const live = liveTasks.map((task): BotSidechatRowItem => {
     const thread = persisted.get(task.id)
     persisted.delete(task.id)
-    const purpose = normalizeSidechatTopic(thread?.name) || task.purpose.trim() || "Sidechat"
+    const purpose = normalizeSidechatTopic(thread?.name) || task.purpose.trim() || "New chat"
     return { ...task, purpose, unread: Boolean(unreadChildIds?.has(task.id)) }
   })
   const byRecent = (a: ChannelRow, b: ChannelRow) =>
     (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt) || b.id.localeCompare(a.id)
   return [...live, ...[...persisted.values()].sort(byRecent).map((t): BotSidechatRowItem => ({
-    id: t.id, purpose: t.name?.trim() || "Sidechat", status: "idle",
+    id: t.id, purpose: normalizeSidechatTopic(t.name) || "New chat", status: "idle",
     createdAt: t.lastMessageAt ?? t.createdAt, historical: true, unread: Boolean(unreadChildIds?.has(t.id)),
   }))]
 }
@@ -231,7 +231,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
             <IconButton
               type="button" variant="ghost" size="icon-sm"
               data-slot="dm-bot-tasks-toggle" data-testid={tid.dmBotTasksToggle(dm.userId)}
-              tooltip={isTasksExpanded ? "Collapse sidechats" : "Expand sidechats"}
+              tooltip={isTasksExpanded ? "Collapse chats" : "Expand chats"}
               aria-expanded={isTasksExpanded}
               aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
               className={cn(styles.chevronButton, ROW_ACTION_CLASS)}

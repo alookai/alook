@@ -65,7 +65,7 @@ export function DmSidebarBotTasksFolder({
       data-slot="dm-bot-tasks-folder"
       data-testid={folderId}
       role="region"
-      aria-label="Sidechats"
+      aria-label="Chats"
       className={cn(styles.folder, className)}
     >
       <ul data-slot="dm-bot-tasks-list" className={styles.list}>
