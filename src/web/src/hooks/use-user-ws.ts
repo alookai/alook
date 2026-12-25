@@ -60,279 +60,233 @@ export type UseUserWsOptions = {
   onConnectionStateChange?: (phase: UserWsConnectionPhase) => void | Promise<void>
 }
 
-export function useUserWs(
-  onMessage: (msg: WsMessageIncoming, assertCurrent?: () => void, communityContract?: CommunityContract) => void | Promise<void>,
-  options?: UseUserWsOptions,
-): { send: (msg: object) => void; reconnectNow: () => void } {
-  const viewerUserId = options?.viewerUserId
-  const previousViewerRef = useRef(viewerUserId)
-  const wsPortRef = useRef(resolveLocalDefaultWsPort())
-  const credentialRetryRef = useRef<CredentialRetry>({
-    rejectedSessionId: null, refreshUsed: false, stopped: false, refetchUsed: false,
-  })
-  const wsRef = useRef<WebSocket | null>(null)
-  const reconnectDelay = useRef(WS_RECONNECT_INIT)
-  const reconnectAttemptRef = useRef(0)
-  const onMessageRef = useRef(onMessage)
-  const requestedCommunityContractRef = useRef(options?.communityContract ?? COMMUNITY_CONTRACT_VERSION)
-  const onReconnectRef = useRef(options?.onReconnect)
-  const onDisconnectRef = useRef(options?.onDisconnect)
-  const onAuthenticatedRef = useRef(options?.onAuthenticated)
-  const onInitialAuthenticatedRef = useRef(options?.onInitialAuthenticated)
-  const onForegroundRef = useRef(options?.onForeground)
-  const onConnectionStateChangeRef = useRef(options?.onConnectionStateChange)
-  const lastConnectionPhaseRef = useRef<UserWsConnectionPhase | null>(null)
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingTokenRef = useRef<PendingTokenAttempt | null>(null)
-  const tokenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const connectStartedAtRef = useRef(0)
-  const connectTelemetryRef = useRef<ReturnType<typeof createWsConnectTelemetry> | null>(null)
-  connectTelemetryRef.current ??= createWsConnectTelemetry()
-  const hasAuthenticatedBeforeRef = useRef(false)
-  const authenticatedGenerationRef = useRef<number | null>(null)
-  const disconnectedAtRef = useRef<number | null>(null)
-  const lastMessageAtRef = useRef(0)
-  const lastRoomRenewPingAtRef = useRef(0)
-  const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const livenessIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const connectionGenerationRef = useRef(0)
-  const connectionValidationRef = useRef<PendingConnectionValidation | null>(null)
-  const connectionValidationNeededRef = useRef(isPageHidden())
-  const suspendedAtRef = useRef<number | null>(null)
-  const frozenRef = useRef(false)
-  const nativeSuspendedRef = useRef(false)
-  const isBackground = useCallback(() => isPageHidden() || nativeSuspendedRef.current, [])
-  const sentinelIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const lastSentinelTickAtRef = useRef(0)
-  const offlineRef = useRef(isBrowserOffline())
-  const offlineCleanupAppliedRef = useRef(false)
-  const isOffline = useCallback(() => {
+type UserWsMessageHandler = (
+  msg: WsMessageIncoming,
+  assertCurrent?: () => void,
+  communityContract?: CommunityContract,
+) => void | Promise<void>
+
+function clearTimer(timer: ReturnType<typeof setTimeout> | null): null {
+  if (timer !== null) clearTimeout(timer)
+  return null
+}
+
+function clearIntervalTimer(timer: ReturnType<typeof setInterval> | null): null {
+  if (timer !== null) clearInterval(timer)
+  return null
+}
+
+function createCredentialRetry(rejectedSessionId: string | null = null): CredentialRetry {
+  return { rejectedSessionId, refreshUsed: false, stopped: false, refetchUsed: false }
+}
+
+function createUserWsController(
+  initialViewerUserId: string | null | undefined,
+  onMessageRef: { current: UserWsMessageHandler },
+  initialOptions: UseUserWsOptions | undefined,
+) {
+  let viewerUserId = initialViewerUserId
+  let previousViewerUserId = initialViewerUserId
+  let wsPort = resolveLocalDefaultWsPort()
+  let credentialRetry = createCredentialRetry()
+  let socket: WebSocket | null = null
+  let reconnectDelay = WS_RECONNECT_INIT
+  let currentOptions = initialOptions
+  let lastConnectionPhase: UserWsConnectionPhase | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingToken: PendingTokenAttempt | null = null
+  let tokenTimeout: ReturnType<typeof setTimeout> | null = null
+  let connectTimeout: ReturnType<typeof setTimeout> | null = null
+  let connectStartedAt = 0
+  const connectTelemetry = createWsConnectTelemetry()
+  let hasAuthenticatedBefore = false
+  let authenticatedGeneration: number | null = null
+  let disconnectedAt: number | null = null
+  let lastMessageAt = 0
+  let lastRoomRenewPingAt = 0
+  let pingInterval: ReturnType<typeof setInterval> | null = null
+  let livenessInterval: ReturnType<typeof setInterval> | null = null
+  let connectionGeneration = 0
+  let connectionValidation: PendingConnectionValidation | null = null
+  let connectionValidationNeeded = isPageHidden()
+  let suspendedAt: number | null = null
+  let frozen = false
+  let nativeSuspended = false
+  let sentinelInterval: ReturnType<typeof setInterval> | null = null
+  let lastSentinelTickAt = 0
+  let offline = isBrowserOffline()
+  let offlineCleanupApplied = false
+  let activityReporter: DesktopWsActivityReporter | null = null
+
+  const isBackground = () => isPageHidden() || nativeSuspended
+
+  const isOffline = () => {
     if (!isBrowserOffline()) return false
-    offlineRef.current = true
+    offline = true
     return true
-  }, [])
+  }
 
-  useEffect(() => {
-    onMessageRef.current = onMessage
-    requestedCommunityContractRef.current = options?.communityContract ?? COMMUNITY_CONTRACT_VERSION
-  }, [onMessage, options?.communityContract])
+  const isConnectionPaused = () => isBackground() || isOffline() || frozen
 
-  useEffect(() => {
-    onReconnectRef.current = options?.onReconnect
-  }, [options?.onReconnect])
+  const resolveInactivePhase = (
+    offlineFallback: "offline" | "reconnecting" = "reconnecting",
+  ): UserWsConnectionPhase => (
+    isBackground() || frozen
+      ? "suspended"
+      : offlineFallback === "offline" || isOffline()
+        ? "offline"
+        : "reconnecting"
+  )
 
-  useEffect(() => {
-    onDisconnectRef.current = options?.onDisconnect
-    onAuthenticatedRef.current = options?.onAuthenticated
-    onInitialAuthenticatedRef.current = options?.onInitialAuthenticated
-    onForegroundRef.current = options?.onForeground
-    onConnectionStateChangeRef.current = options?.onConnectionStateChange
-  }, [
-    options?.onAuthenticated, options?.onInitialAuthenticated, options?.onForeground,
-    options?.onConnectionStateChange, options?.onDisconnect,
-  ])
+  const invalidateGeneration = () => {
+    connectionGeneration += 1
+    connectTelemetry.clear()
+  }
 
-  const connectRef = useRef<(() => Promise<void>) | null>(null)
-  const activityReporterRef = useRef<DesktopWsActivityReporter | null>(null)
-
-  const publishConnectionPhase = useCallback((phase: UserWsConnectionPhase) => {
-    if (lastConnectionPhaseRef.current === phase) return
-    lastConnectionPhaseRef.current = phase
+  const publishConnectionPhase = (phase: UserWsConnectionPhase) => {
+    if (lastConnectionPhase === phase) return
+    lastConnectionPhase = phase
     runLifecycleCallback("connection-state", () =>
-      onConnectionStateChangeRef.current?.(phase))
-  }, [])
+      currentOptions?.onConnectionStateChange?.(phase))
+  }
 
-  const ownsConnection = useCallback((ws: WebSocket, generation: number) => (
-    ws === wsRef.current && generation === connectionGenerationRef.current
+  const ownsConnection = (ws: WebSocket, generation: number) => (
+    ws === socket
+    && generation === connectionGeneration
     && isCurrentWsAccount(viewerUserId)
-  ), [viewerUserId])
+  )
 
-  const ownsAuthenticatedConnection = useCallback((ws: WebSocket, generation: number) => (
+  const ownsAuthenticatedConnection = (ws: WebSocket, generation: number) => (
     ownsConnection(ws, generation)
-    && authenticatedGenerationRef.current === generation
+    && authenticatedGeneration === generation
     && ws.readyState === WebSocket.OPEN
-  ), [ownsConnection])
+  )
 
-  const clearConnectionValidation = useCallback(() => {
-    const pending = connectionValidationRef.current
-    connectionValidationRef.current = null
+  const clearConnectionValidation = () => {
+    const pending = connectionValidation
+    connectionValidation = null
     if (pending) clearTimeout(pending.timeout)
-  }, [])
+  }
 
-  const abortPendingToken = useCallback(() => {
-    const attempt = pendingTokenRef.current
-    pendingTokenRef.current = null
-    if (attempt) {
-      attempt.controller.abort()
-    }
-    if (tokenTimeoutRef.current !== null) {
-      clearTimeout(tokenTimeoutRef.current)
-      tokenTimeoutRef.current = null
-    }
-  }, [])
+  const abortPendingToken = () => {
+    const attempt = pendingToken
+    pendingToken = null
+    if (attempt) attempt.controller.abort()
+    tokenTimeout = clearTimer(tokenTimeout)
+  }
 
-  const closeSocket = useCallback((ws: WebSocket) => {
-    ws.close()
-  }, [])
+  const stopHeartbeat = () => {
+    pingInterval = clearIntervalTimer(pingInterval)
+    livenessInterval = clearIntervalTimer(livenessInterval)
+  }
 
-  const clearReconnectTimer = useCallback(() => {
-    if (reconnectTimerRef.current !== null) {
-      clearTimeout(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
-  }, [])
-
-  const stopHeartbeat = useCallback(() => {
-    if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
-    if (livenessIntervalRef.current) { clearInterval(livenessIntervalRef.current); livenessIntervalRef.current = null }
-  }, [])
-
-  const retireSocket = useCallback((reportDisconnect: boolean) => {
-    const ws = wsRef.current
-    const disconnected = reportDisconnect && authenticatedGenerationRef.current !== null
-    wsRef.current = null
+  const retireSocket = (reportDisconnect: boolean) => {
+    const ws = socket
+    const disconnected = reportDisconnect && authenticatedGeneration !== null
+    socket = null
     clearConnectionValidation()
-    activityReporterRef.current?.onSocketClosed()
+    activityReporter?.onSocketClosed()
     if (disconnected) {
-      authenticatedGenerationRef.current = null
-      disconnectedAtRef.current ??= Date.now()
+      authenticatedGeneration = null
+      disconnectedAt ??= Date.now()
     }
     stopHeartbeat()
-    if (connectTimeoutRef.current !== null) { clearTimeout(connectTimeoutRef.current); connectTimeoutRef.current = null }
-    if (ws) closeSocket(ws)
-    if (disconnected) runLifecycleCallback("disconnect", onDisconnectRef.current)
-  }, [clearConnectionValidation, closeSocket, stopHeartbeat])
+    connectTimeout = clearTimer(connectTimeout)
+    ws?.close()
+    if (disconnected) runLifecycleCallback("disconnect", currentOptions?.onDisconnect)
+  }
 
-  const stopCredentialRetry = useCallback(() => {
-    const retry = credentialRetryRef.current
-    retry.stopped = true
+  const stopCredentialRetry = () => {
+    credentialRetry.stopped = true
     retireSocket(true)
-    if (viewerUserId === undefined || retry.refetchUsed) return
-    retry.refetchUsed = true
+    if (viewerUserId === undefined || credentialRetry.refetchUsed) return
+    credentialRetry.refetchUsed = true
     void authClient.$store.atoms.session.get().refetch({ query: { disableCookieCache: true } }).catch(() => {
       console.warn("[ws] session refetch failed")
     })
-  }, [retireSocket, viewerUserId])
+  }
 
-  const scheduleReconnect = useCallback((generation: number) => {
-    if (generation !== connectionGenerationRef.current) return
-    if (credentialRetryRef.current.stopped || !isCurrentWsAccount(viewerUserId)) return
-    if (isBackground() || isOffline() || frozenRef.current) return
-    const windowMs = Math.min(reconnectDelay.current, WS_RECONNECT_MAX)
+  const scheduleReconnect = (generation: number) => {
+    if (generation !== connectionGeneration) return
+    if (credentialRetry.stopped || !isCurrentWsAccount(viewerUserId)) return
+    if (isConnectionPaused()) return
+    const windowMs = Math.min(reconnectDelay, WS_RECONNECT_MAX)
     const delayMs = Math.floor(Math.random() * windowMs)
-    const attempt = reconnectAttemptRef.current + 1
-    reconnectAttemptRef.current = attempt
-    reconnectDelay.current = Math.min(windowMs * 2, WS_RECONNECT_MAX)
+    reconnectDelay = Math.min(windowMs * 2, WS_RECONNECT_MAX)
 
-    reconnectTimerRef.current = setTimeout(() => {
-      reconnectTimerRef.current = null
-      if (
-        generation !== connectionGenerationRef.current
-        || isBackground()
-        || isOffline()
-        || frozenRef.current
-      ) return
-      void connectRef.current?.()
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (generation !== connectionGeneration || isConnectionPaused()) return
+      void connect()
     }, delayMs)
-  }, [isBackground, isOffline, viewerUserId])
+  }
 
-  const recoverTimedOutConnection = useCallback((
-    ws: WebSocket,
-    generation: number,
-    immediate = false,
-  ) => {
+  const recoverTimedOutConnection = (ws: WebSocket, generation: number, immediate = false) => {
     if (!ownsConnection(ws, generation)) return
     retireSocket(true)
-    if (generation !== connectionGenerationRef.current || !isCurrentWsAccount(viewerUserId)) return
-    publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "reconnecting")
-    if (generation !== connectionGenerationRef.current || !isCurrentWsAccount(viewerUserId)) return
-    if (
-      immediate
-      && !credentialRetryRef.current.stopped
-      && !isBackground()
-      && !isOffline()
-      && !frozenRef.current
-    ) {
-      reconnectDelay.current = WS_RECONNECT_INIT
-      reconnectAttemptRef.current = 0
-      void connectRef.current?.()
+    if (generation !== connectionGeneration || !isCurrentWsAccount(viewerUserId)) return
+    publishConnectionPhase(isBackground() || frozen ? "suspended" : "reconnecting")
+    if (generation !== connectionGeneration || !isCurrentWsAccount(viewerUserId)) return
+    if (immediate && !credentialRetry.stopped && !isConnectionPaused()) {
+      reconnectDelay = WS_RECONNECT_INIT
+      void connect()
       return
     }
     scheduleReconnect(generation)
-  }, [isBackground, isOffline, ownsConnection, publishConnectionPhase, retireSocket, scheduleReconnect, viewerUserId])
+  }
 
-  const startHeartbeat = useCallback((ws: WebSocket, generation: number) => {
+  const startHeartbeat = (ws: WebSocket, generation: number) => {
     stopHeartbeat()
-    if (
-      isBackground()
-      || isOffline()
-      || frozenRef.current
-      || !ownsAuthenticatedConnection(ws, generation)
-    ) return
-    lastMessageAtRef.current = Date.now()
-    pingIntervalRef.current = setInterval(() => {
-      if (
-        !isOffline()
-        && !isBackground()
-        && !frozenRef.current
-        && ownsAuthenticatedConnection(ws, generation)
-      ) {
+    if (isConnectionPaused() || !ownsAuthenticatedConnection(ws, generation)) return
+    lastMessageAt = Date.now()
+    pingInterval = setInterval(() => {
+      if (!isConnectionPaused() && ownsAuthenticatedConnection(ws, generation)) {
         const now = Date.now()
-        if (now - lastRoomRenewPingAtRef.current >= WS_ROOM_RENEW_INTERVAL_MS) {
-          lastRoomRenewPingAtRef.current = now
+        if (now - lastRoomRenewPingAt >= WS_ROOM_RENEW_INTERVAL_MS) {
+          lastRoomRenewPingAt = now
           ws.send(JSON.stringify({ type: "connection.ping", nonce: crypto.randomUUID() }))
         } else {
           ws.send("ping")
         }
       }
     }, 25_000)
-    livenessIntervalRef.current = setInterval(() => {
+    livenessInterval = setInterval(() => {
       if (
-        !isOffline()
-        && !isBackground()
-        && !frozenRef.current
+        !isConnectionPaused()
         && ownsAuthenticatedConnection(ws, generation)
-        && Date.now() - lastMessageAtRef.current > 30_000
-      ) recoverTimedOutConnection(ws, generation)
+        && Date.now() - lastMessageAt > 30_000
+      ) {
+        recoverTimedOutConnection(ws, generation)
+      }
     }, 5_000)
-  }, [isBackground, isOffline, ownsAuthenticatedConnection, recoverTimedOutConnection, stopHeartbeat])
+  }
 
-  const failConnectionValidation = useCallback((
-    ws: WebSocket,
-    generation: number,
-    nonce: string,
-  ) => {
-    const pending = connectionValidationRef.current
+  const failConnectionValidation = (ws: WebSocket, generation: number, nonce: string) => {
+    const pending = connectionValidation
     if (
       !pending
       || pending.ws !== ws
       || pending.generation !== generation
       || pending.nonce !== nonce
-      || ws !== wsRef.current
-      || generation !== connectionGenerationRef.current
+      || ws !== socket
+      || generation !== connectionGeneration
     ) return
     recoverTimedOutConnection(ws, generation, true)
-  }, [recoverTimedOutConnection])
+  }
 
-  const validateCurrentConnection = useCallback((ws: WebSocket, generation: number) => {
-    if (
-      isOffline()
-      || isBackground()
-      || frozenRef.current
-      || !ownsAuthenticatedConnection(ws, generation)
-    ) return
-    const current = connectionValidationRef.current
+  const validateCurrentConnection = (ws: WebSocket, generation: number) => {
+    if (isConnectionPaused() || !ownsAuthenticatedConnection(ws, generation)) return
+    const current = connectionValidation
     if (
       current?.ws === ws
       && current.generation === generation
-      && ws === wsRef.current
-      && generation === connectionGenerationRef.current
+      && ws === socket
+      && generation === connectionGeneration
     ) return
     clearConnectionValidation()
     stopHeartbeat()
     const nonce = crypto.randomUUID()
-    const pending: PendingConnectionValidation = {
+    connectionValidation = {
       ws,
       generation,
       nonce,
@@ -340,58 +294,47 @@ export function useUserWs(
         failConnectionValidation(ws, generation, nonce)
       }, WS_FOREGROUND_VALIDATION_TIMEOUT_MS),
     }
-    connectionValidationRef.current = pending
     try {
       ws.send(JSON.stringify({ type: "connection.ping", nonce }))
     } catch {
       failConnectionValidation(ws, generation, nonce)
     }
-  }, [
-    clearConnectionValidation,
-    failConnectionValidation,
-    isBackground,
-    isOffline,
-    ownsAuthenticatedConnection,
-    stopHeartbeat,
-  ])
+  }
 
-  const connect = useCallback(async () => {
-    if (credentialRetryRef.current.stopped || !isCurrentWsAccount(viewerUserId)) return
-    if (isBackground() || isOffline() || frozenRef.current) {
-      publishConnectionPhase(
-        isBackground() || frozenRef.current
-          ? "suspended"
-          : isOffline()
-            ? "offline"
-            : "reconnecting",
-      )
+  const connect = async () => {
+    if (credentialRetry.stopped || !isCurrentWsAccount(viewerUserId)) return
+    if (isConnectionPaused()) {
+      publishConnectionPhase(resolveInactivePhase())
       return
     }
-    if (pendingTokenRef.current) return
-    suspendedAtRef.current = null
-    const previousGeneration = connectionGenerationRef.current
+    if (pendingToken) return
+    suspendedAt = null
+    const previousGeneration = connectionGeneration
     publishConnectionPhase("reconnecting")
     if (
-      pendingTokenRef.current
-      || previousGeneration !== connectionGenerationRef.current
-      || isBackground()
-      || isOffline()
-      || frozenRef.current
+      pendingToken
+      || previousGeneration !== connectionGeneration
+      || isConnectionPaused()
       || !isCurrentWsAccount(viewerUserId)
     ) return
     const generation = previousGeneration + 1
-    connectionGenerationRef.current = generation
-    connectTelemetryRef.current!.start(generation, hasAuthenticatedBeforeRef.current)
-    clearReconnectTimer()
+    connectionGeneration = generation
+    connectTelemetry.start(generation, hasAuthenticatedBefore)
+    reconnectTimer = clearTimer(reconnectTimer)
+    const isStaleGeneration = () => (
+      generation !== connectionGeneration
+      || isOffline()
+      || !isCurrentWsAccount(viewerUserId)
+    )
     const currentSession = currentSdkWsSession(viewerUserId)
-    const canReuseSession = hasAuthenticatedBeforeRef.current || !useLocalServices
+    const canReuseSession = hasAuthenticatedBefore || !useLocalServices
       || Number(window.location.port) === resolveLocalDefaultWsPort(useLocalServices)
     const sdkSession = canReuseSession
-      && currentSession?.session.id !== credentialRetryRef.current.rejectedSessionId
+      && currentSession?.session.id !== credentialRetry.rejectedSessionId
       ? currentSession : undefined
     let userId: string
     let authToken: string
-    let wsPort = wsPortRef.current
+    let resolvedWsPort = wsPort
     if (sdkSession) {
       userId = sdkSession.user.id
       authToken = sdkSession.session.token
@@ -401,32 +344,28 @@ export function useUserWs(
         controller: tokenController,
         generation,
       }
-      pendingTokenRef.current = tokenAttempt
+      pendingToken = tokenAttempt
       let tokenTimedOut = false
-      tokenTimeoutRef.current = setTimeout(() => {
-        if (pendingTokenRef.current !== tokenAttempt) return
+      tokenTimeout = setTimeout(() => {
+        if (pendingToken !== tokenAttempt) return
         tokenTimedOut = true
-        pendingTokenRef.current = null
-        tokenTimeoutRef.current = null
+        pendingToken = null
+        tokenTimeout = null
         tokenController.abort()
-        connectTelemetryRef.current!.finish(generation, "timeout", "token_timeout")
+        connectTelemetry.finish(generation, "timeout", "token_timeout")
         scheduleReconnect(generation)
       }, WS_TOKEN_TIMEOUT_MS)
-      const retry = credentialRetryRef.current
-      const refresh = Boolean(retry.rejectedSessionId) && !retry.refreshUsed
-      if (refresh) retry.refreshUsed = true
-      const isStaleTokenAttempt = () => (
-        pendingTokenRef.current !== tokenAttempt
-        || generation !== connectionGenerationRef.current
-        || isOffline()
-        || !isCurrentWsAccount(viewerUserId)
-      )
+      const refresh = Boolean(credentialRetry.rejectedSessionId) && !credentialRetry.refreshUsed
+      if (refresh) credentialRetry.refreshUsed = true
+      const isStaleTokenAttempt = () => pendingToken !== tokenAttempt || isStaleGeneration()
       try {
-        const res = await fetch(refresh ? "/api/ws/token?refresh=1" : "/api/ws/token", { signal: tokenController.signal })
+        const res = await fetch(refresh ? "/api/ws/token?refresh=1" : "/api/ws/token", {
+          signal: tokenController.signal,
+        })
         if (isStaleTokenAttempt()) return
         if (!res.ok) {
           console.warn("[ws] token fetch failed:", res.status)
-          connectTelemetryRef.current!.finish(generation, "error", `http_${res.status}`)
+          connectTelemetry.finish(generation, "error", `http_${res.status}`)
           if (viewerUserId !== undefined && (res.status === 401 || res.status === 403)) stopCredentialRetry()
           else scheduleReconnect(generation)
           return
@@ -434,78 +373,78 @@ export function useUserWs(
         const body = await res.json() as { userId: string; token: string; wsPort?: number }
         if (isStaleTokenAttempt()) return
         if (viewerUserId !== undefined && body.userId !== viewerUserId) {
-          connectTelemetryRef.current!.finish(generation, "error", "viewer_mismatch")
+          connectTelemetry.finish(generation, "error", "viewer_mismatch")
           stopCredentialRetry()
           return
         }
         userId = body.userId
         authToken = body.token
-        if (body.wsPort) wsPort = body.wsPort
-        wsPortRef.current = wsPort
+        if (body.wsPort) resolvedWsPort = body.wsPort
+        wsPort = resolvedWsPort
       } catch (err) {
         if (isStaleTokenAttempt()) return
         if (tokenController.signal.aborted || tokenTimedOut) return
         console.warn("[ws] token fetch error:", err)
-        connectTelemetryRef.current!.finish(generation, "error", "token_fetch_failed")
+        connectTelemetry.finish(generation, "error", "token_fetch_failed")
         scheduleReconnect(generation)
         return
       } finally {
-        if (pendingTokenRef.current === tokenAttempt) {
-          if (tokenTimeoutRef.current !== null) {
-            clearTimeout(tokenTimeoutRef.current)
-            tokenTimeoutRef.current = null
-          }
-          pendingTokenRef.current = null
+        if (pendingToken === tokenAttempt) {
+          tokenTimeout = clearTimer(tokenTimeout)
+          pendingToken = null
         }
       }
     }
 
-    if (generation !== connectionGenerationRef.current || isOffline() || !isCurrentWsAccount(viewerUserId)) return
+    if (isStaleGeneration()) return
 
     const wsBaseUrl = useLocalServices
-      ? websocketUrl("user", { local: true, port: wsPort })
+      ? websocketUrl("user", { local: true, port: resolvedWsPort })
       : websocketUrl("user", { local: false, origin: location.origin })
     const url = `${wsBaseUrl}?userId=${userId}`
 
     let protocolRejection: "reconnect" | "stop" | undefined
-
     let communityContract: CommunityContract = COMMUNITY_CONTRACT_VERSION
-    const requestedCommunityContract = requestedCommunityContractRef.current
+    const requestedCommunityContract = currentOptions?.communityContract ?? COMMUNITY_CONTRACT_VERSION
     let communityAdmission = Promise.resolve()
     let pendingAdmissions = 0
     let ws: WebSocket
     try {
-      if (generation !== connectionGenerationRef.current || isOffline() || !isCurrentWsAccount(viewerUserId)) return
+      if (isStaleGeneration()) return
       retireSocket(true)
-      if (generation !== connectionGenerationRef.current || isOffline() || !isCurrentWsAccount(viewerUserId)) return
+      if (isStaleGeneration()) return
       ws = new WebSocket(url)
     } catch (err) {
-      if (generation !== connectionGenerationRef.current) return
+      if (generation !== connectionGeneration) return
 
       console.warn("[ws] WebSocket creation failed:", err)
-      connectTelemetryRef.current!.finish(generation, "error", "ws_create_failed")
+      connectTelemetry.finish(generation, "error", "ws_create_failed")
       scheduleReconnect(generation)
       return
     }
-    wsRef.current = ws
-    connectStartedAtRef.current = Date.now()
-    connectTimeoutRef.current = setTimeout(() => {
+    socket = ws
+    connectStartedAt = Date.now()
+    connectTimeout = setTimeout(() => {
       if (!ownsConnection(ws, generation)) return
-      connectTelemetryRef.current!.finish(generation, "timeout", "connect_timeout")
+      connectTelemetry.finish(generation, "timeout", "connect_timeout")
       recoverTimedOutConnection(ws, generation)
     }, WS_CONNECTION_VALIDATION_TIMEOUT_MS)
 
     const rejectCommunityContract = (version: unknown) => {
-      const peerVersion = typeof version === "number" && Number.isSafeInteger(version) && version > 0 ? version : undefined
+      const peerVersion = typeof version === "number" && Number.isSafeInteger(version) && version > 0
+        ? version
+        : undefined
       protocolRejection = peerVersion !== undefined && peerVersion < COMMUNITY_CONTRACT_VERSION ? "reconnect" : "stop"
-      if (peerVersion !== undefined && peerVersion > COMMUNITY_CONTRACT_VERSION) requestBusinessSchemaUpdate(peerVersion)
+      if (peerVersion !== undefined && peerVersion > COMMUNITY_CONTRACT_VERSION) {
+        requestBusinessSchemaUpdate(peerVersion)
+      }
       ws.close()
     }
 
     ws.onopen = () => {
       if (!ownsConnection(ws, generation)) return
       if (isOffline()) {
-        closeSocket(ws)
+        ws.close()
         return
       }
 
@@ -517,13 +456,13 @@ export function useUserWs(
           clientKind: resolveUserWsClientKind(),
         }))
       } catch {
-        closeSocket(ws)
+        ws.close()
       }
     }
 
     ws.onmessage = (e) => {
       if (!ownsConnection(ws, generation) || isOffline()) return
-      lastMessageAtRef.current = Date.now()
+      lastMessageAt = Date.now()
       if (typeof e.data !== "string") {
         reportDroppedFrame("invalid-json")
         return
@@ -550,27 +489,24 @@ export function useUserWs(
         return
       }
       if (msg.type === "connection.pong") {
-        const pending = connectionValidationRef.current
+        const pending = connectionValidation
         if (
           isUserWsConnectionPong(msg)
           && pending?.ws === ws
           && pending.generation === generation
           && pending.nonce === msg.nonce
-          && authenticatedGenerationRef.current === generation
+          && authenticatedGeneration === generation
         ) {
-          const disconnectedAt = disconnectedAtRef.current
+          const prevDisconnectedAt = disconnectedAt
           clearConnectionValidation()
           publishConnectionPhase("authenticated")
-          if (
-            isOffline()
-            || !ownsAuthenticatedConnection(ws, generation)
-          ) return
+          if (isOffline() || !ownsAuthenticatedConnection(ws, generation)) return
           reconcileOnlineManager()
-          if (disconnectedAt !== null) {
-            disconnectedAtRef.current = null
+          if (prevDisconnectedAt !== null) {
+            disconnectedAt = null
             runLifecycleCallback("reconnect", () =>
-              onReconnectRef.current?.({
-                reconnectDurationMs: Math.max(0, Date.now() - disconnectedAt),
+              currentOptions?.onReconnect?.({
+                reconnectDurationMs: Math.max(0, Date.now() - prevDisconnectedAt),
               }))
             if (isOffline() || !ownsAuthenticatedConnection(ws, generation)) return
           }
@@ -579,7 +515,7 @@ export function useUserWs(
         return
       }
       if (msg.type === "auth.ok") {
-        if (authenticatedGenerationRef.current === generation) {
+        if (authenticatedGeneration === generation) {
           reportDroppedFrame("duplicate-auth-ok", msg)
           return
         }
@@ -591,38 +527,34 @@ export function useUserWs(
         }
         communityContract = confirmed
 
-        authenticatedGenerationRef.current = generation
-        connectTelemetryRef.current!.finish(generation, "ok")
-        if (connectTimeoutRef.current !== null) {
-          clearTimeout(connectTimeoutRef.current)
-          connectTimeoutRef.current = null
-        }
-        const isReconnect = hasAuthenticatedBeforeRef.current
-        hasAuthenticatedBeforeRef.current = true
-        const reconnectDurationMs = disconnectedAtRef.current === null
+        authenticatedGeneration = generation
+        connectTelemetry.finish(generation, "ok")
+        connectTimeout = clearTimer(connectTimeout)
+        const isReconnect = hasAuthenticatedBefore
+        hasAuthenticatedBefore = true
+        const reconnectDurationMs = disconnectedAt === null
           ? 0
-          : Math.max(0, Date.now() - disconnectedAtRef.current)
-        disconnectedAtRef.current = null
+          : Math.max(0, Date.now() - disconnectedAt)
+        disconnectedAt = null
         publishConnectionPhase("authenticated")
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline()) return
         reconcileOnlineManager()
-        runLifecycleCallback("authenticated", onAuthenticatedRef.current)
+        runLifecycleCallback("authenticated", currentOptions?.onAuthenticated)
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline()) return
         if (isReconnect) {
           runLifecycleCallback("reconnect", () =>
-            onReconnectRef.current?.({ reconnectDurationMs }))
+            currentOptions?.onReconnect?.({ reconnectDurationMs }))
         } else {
-          runLifecycleCallback("initial-authenticated", onInitialAuthenticatedRef.current)
+          runLifecycleCallback("initial-authenticated", currentOptions?.onInitialAuthenticated)
         }
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline()) return
-        reconnectDelay.current = WS_RECONNECT_INIT
-        reconnectAttemptRef.current = 0
-        lastRoomRenewPingAtRef.current = Date.now()
+        reconnectDelay = WS_RECONNECT_INIT
+        lastRoomRenewPingAt = Date.now()
         startHeartbeat(ws, generation)
-        activityReporterRef.current?.onAuthenticated()
+        activityReporter?.onAuthenticated()
         return
       }
-      if (authenticatedGenerationRef.current !== generation) {
+      if (authenticatedGeneration !== generation) {
         reportDroppedFrame("pre-auth-frame", msg)
         return
       }
@@ -640,21 +572,38 @@ export function useUserWs(
       if ((isCommunityBatch && msg.type !== communityBrowserEventBatchType(communityContract))
         || (isCommunityEventCandidate(msg) && !isCommunityBatch && msg.schemaVersion !== communityContract)) {
         reportDroppedFrame("invalid-payload", msg)
-        rejectCommunityContract(isCommunityBatch ? (Number(/^community:events\.batch\.v(\d+)$/.exec(msg.type)?.[1]) || msg.schemaVersion) : msg.schemaVersion)
+        const rawVersion = isCommunityBatch
+          ? (Number(/^community:events\.batch\.v(\d+)$/.exec(msg.type)?.[1]) || msg.schemaVersion)
+          : msg.schemaVersion
+        rejectCommunityContract(rawVersion)
         return
       }
 
       const callback = onMessageRef.current
+      const isAdmissionRetired = () => (
+        !ownsAuthenticatedConnection(ws, generation)
+        || isOffline()
+        || callback !== onMessageRef.current
+      )
       const assertAdmissionCurrent = () => {
-        if (!ownsAuthenticatedConnection(ws, generation) || isOffline() || callback !== onMessageRef.current) throw new DOMException("Retired WebSocket admission", "AbortError")
+        if (isAdmissionRetired()) {
+          throw new DOMException("Retired WebSocket admission", "AbortError")
+        }
       }
       if (isCommunityBatch || pendingAdmissions > 0) {
-        if (pendingAdmissions >= 32) { ws.close(WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, "Community admission overloaded"); return }
+        if (pendingAdmissions >= 32) {
+          ws.close(WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, "Community admission overloaded")
+          return
+        }
         pendingAdmissions++
         communityAdmission = communityAdmission.then(async () => {
-          if (!ownsAuthenticatedConnection(ws, generation) || isOffline() || callback !== onMessageRef.current) return
+          if (isAdmissionRetired()) return
           await callback(msg as WsMessageIncoming, assertAdmissionCurrent, communityContract)
-        }).catch(() => { reportDroppedFrame("invalid-payload", msg) }).finally(() => { pendingAdmissions-- })
+        }).catch(() => {
+          reportDroppedFrame("invalid-payload", msg)
+        }).finally(() => {
+          pendingAdmissions--
+        })
         return
       }
       try {
@@ -672,129 +621,107 @@ export function useUserWs(
     ws.onclose = (event) => {
       if (!ownsConnection(ws, generation)) return
       if (Number.isInteger(event?.code)) recordClientErrorBreadcrumb(`ws:close:${event.code}`)
-      const validation = connectionValidationRef.current
-      const failedValidation = Boolean(validation?.ws === ws
-        && validation.generation === generation)
+      const validation = connectionValidation
+      const failedValidation = Boolean(validation?.ws === ws && validation.generation === generation)
       if (failedValidation) clearConnectionValidation()
-      const wasAuthenticated = authenticatedGenerationRef.current === generation
-      wsRef.current = null
+      const wasAuthenticated = authenticatedGeneration === generation
+      socket = null
       if (wasAuthenticated) {
-        authenticatedGenerationRef.current = null
-        activityReporterRef.current?.onSocketClosed()
-        disconnectedAtRef.current ??= Date.now()
-        runLifecycleCallback("disconnect", onDisconnectRef.current)
-        if (generation !== connectionGenerationRef.current) return
+        authenticatedGeneration = null
+        activityReporter?.onSocketClosed()
+        disconnectedAt ??= Date.now()
+        runLifecycleCallback("disconnect", currentOptions?.onDisconnect)
+        if (generation !== connectionGeneration) return
       }
       stopHeartbeat()
-      if (connectTimeoutRef.current !== null) { clearTimeout(connectTimeoutRef.current); connectTimeoutRef.current = null }
-      if (!wasAuthenticated) connectTelemetryRef.current!.onPreAuthClose(generation, isBackground() || frozenRef.current || isOffline(), protocolRejection, event?.code)
+      connectTimeout = clearTimer(connectTimeout)
+      if (!wasAuthenticated) {
+        connectTelemetry.onPreAuthClose(
+          generation,
+          isBackground() || frozen || isOffline(),
+          protocolRejection,
+          event?.code,
+        )
+      }
       if (!wasAuthenticated && viewerUserId !== undefined && !protocolRejection && isWsCredentialRejection(event)) {
-        if (sdkSession) credentialRetryRef.current.rejectedSessionId = sdkSession.session.id
+        if (sdkSession) credentialRetry.rejectedSessionId = sdkSession.session.id
         else stopCredentialRetry()
       }
-      publishConnectionPhase(
-        isBackground() || frozenRef.current
-          ? "suspended"
-          : isOffline()
-            ? "offline"
-            : "reconnecting",
-      )
-      if (generation !== connectionGenerationRef.current) return
-      if (protocolRejection === "stop") { credentialRetryRef.current.stopped = true; return }
-      if (failedValidation && !isBackground() && !isOffline() && !frozenRef.current) {
-        reconnectDelay.current = WS_RECONNECT_INIT
-        reconnectAttemptRef.current = 0
-        void connectRef.current?.()
+      publishConnectionPhase(resolveInactivePhase())
+      if (generation !== connectionGeneration) return
+      if (protocolRejection === "stop") {
+        credentialRetry.stopped = true
+        return
+      }
+      if (failedValidation && !isConnectionPaused()) {
+        reconnectDelay = WS_RECONNECT_INIT
+        void connect()
       } else {
         scheduleReconnect(generation)
       }
     }
-  }, [
-    clearConnectionValidation, clearReconnectTimer, closeSocket, isBackground, isOffline,
-    ownsAuthenticatedConnection, ownsConnection, publishConnectionPhase, retireSocket,
-    recoverTimedOutConnection, scheduleReconnect, startHeartbeat, stopCredentialRetry,
-    stopHeartbeat, viewerUserId,
-  ])
+  }
 
-  useEffect(() => {
-    connectRef.current = connect
-  }, [connect])
-
-  const suspendConnection = useCallback((retireAuthenticatedSocket: boolean) => {
-    connectionValidationNeededRef.current = true
-    suspendedAtRef.current ??= Date.now()
+  const suspendConnection = (retireAuthenticatedSocket: boolean) => {
+    connectionValidationNeeded = true
+    suspendedAt ??= Date.now()
     clearConnectionValidation()
     stopHeartbeat()
     publishConnectionPhase("suspended")
-    clearReconnectTimer()
+    reconnectTimer = clearTimer(reconnectTimer)
 
-    const generation = connectionGenerationRef.current
-    const ws = wsRef.current
-    const authenticated = authenticatedGenerationRef.current === generation
-    if (!retireAuthenticatedSocket && authenticated && ws?.readyState === WebSocket.OPEN) return
+    const authenticated = authenticatedGeneration === connectionGeneration
+    if (!retireAuthenticatedSocket && authenticated && socket?.readyState === WebSocket.OPEN) return
 
-    connectionGenerationRef.current += 1
-    connectTelemetryRef.current!.clear()
+    invalidateGeneration()
     abortPendingToken()
     retireSocket(retireAuthenticatedSocket)
-  }, [abortPendingToken, clearConnectionValidation, clearReconnectTimer, publishConnectionPhase, retireSocket, stopHeartbeat])
+  }
 
-  const suspendForOffline = useCallback(() => {
-    offlineRef.current = true
-    if (offlineCleanupAppliedRef.current) return
-    offlineCleanupAppliedRef.current = true
-    connectionValidationNeededRef.current = true
+  const suspendForOffline = () => {
+    offline = true
+    if (offlineCleanupApplied) return
+    offlineCleanupApplied = true
+    connectionValidationNeeded = true
     clearConnectionValidation()
     stopHeartbeat()
-    clearReconnectTimer()
+    reconnectTimer = clearTimer(reconnectTimer)
     abortPendingToken()
 
-    const ws = wsRef.current
-    const generation = connectionGenerationRef.current
-    const retainAuthenticatedSocket = ws
-      ? ownsAuthenticatedConnection(ws, generation)
+    const retainAuthenticatedSocket = socket
+      ? ownsAuthenticatedConnection(socket, connectionGeneration)
       : false
     if (retainAuthenticatedSocket) {
-      disconnectedAtRef.current ??= Date.now()
+      disconnectedAt ??= Date.now()
     } else {
-      connectionGenerationRef.current += 1
-      connectTelemetryRef.current!.clear()
+      invalidateGeneration()
       retireSocket(true)
     }
-    publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
-  }, [
-    abortPendingToken,
-    clearConnectionValidation,
-    clearReconnectTimer,
-    isBackground,
-    ownsAuthenticatedConnection,
-    publishConnectionPhase,
-    retireSocket,
-    stopHeartbeat,
-  ])
+    publishConnectionPhase(resolveInactivePhase("offline"))
+  }
 
-  const consumeOfflineRecoveryEdge = useCallback(() => {
+  const consumeOfflineRecoveryEdge = () => {
     if (isBrowserOffline()) {
       suspendForOffline()
       return false
     }
-    if (!offlineRef.current && !offlineCleanupAppliedRef.current) return false
-    offlineRef.current = false
-    offlineCleanupAppliedRef.current = false
-    connectionValidationNeededRef.current = true
+    if (!offline && !offlineCleanupApplied) return false
+    offline = false
+    offlineCleanupApplied = false
+    connectionValidationNeeded = true
     reconcileOnlineManager()
     return true
-  }, [suspendForOffline])
+  }
 
-  const requestForegroundRecovery = useCallback((
+  const requestForegroundRecovery = (
     trigger: CommunityWsLifecycleRecoveryTrigger,
     forceValidation: boolean,
     observedSuspendMs?: number,
   ) => {
     consumeOfflineRecoveryEdge()
     if (isOffline()) {
-      connectionValidationNeededRef.current = true
-      publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
+      connectionValidationNeeded = true
+      publishConnectionPhase(resolveInactivePhase("offline"))
       return
     }
     if (isBackground()) {
@@ -802,138 +729,125 @@ export function useUserWs(
       return
     }
 
-    frozenRef.current = false
-    const recoveryNeeded = forceValidation || connectionValidationNeededRef.current
-    if (!recoveryNeeded) return
+    frozen = false
+    const recoveryNeeded = forceValidation || connectionValidationNeeded
+    if (!recoveryNeeded || connectionValidation) return
 
-    if (connectionValidationRef.current) return
     recordClientErrorBreadcrumb(`ws:fg:${trigger}`)
-    const suspendedDurationMs = Math.max(suspendedAtRef.current === null ? 0 : Math.max(0, Date.now() - suspendedAtRef.current), observedSuspendMs ?? 0)
-    const willReconnect = !pendingTokenRef.current && authenticatedGenerationRef.current === connectionGenerationRef.current && wsRef.current?.readyState === WebSocket.OPEN && suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS
-    if (trigger !== "focus" || connectionValidationNeededRef.current) {
-      const cb = onForegroundRef.current
+    const sinceSuspendMs = suspendedAt === null ? 0 : Math.max(0, Date.now() - suspendedAt)
+    const suspendedDurationMs = Math.max(sinceSuspendMs, observedSuspendMs ?? 0)
+    const isLongSuspend = suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS
+    const willReconnect = !pendingToken
+      && authenticatedGeneration === connectionGeneration
+      && socket?.readyState === WebSocket.OPEN
+      && isLongSuspend
+    if (trigger !== "focus" || connectionValidationNeeded) {
+      const cb = currentOptions?.onForeground
       runLifecycleCallback("foreground", cb ? () => cb(willReconnect ? { willReconnect: true } : undefined) : undefined)
     }
-    if (isOffline() || isBackground()) return
-    if (pendingTokenRef.current) return
-    suspendedAtRef.current = null
+    if (isOffline() || isBackground() || pendingToken) return
+    suspendedAt = null
 
-    const ws = wsRef.current
-    const generation = connectionGenerationRef.current
-    const authenticated = authenticatedGenerationRef.current === generation
+    const ws = socket
+    const generation = connectionGeneration
+    const authenticated = authenticatedGeneration === generation
     const awaitingAuthentication = (
       ws?.readyState === WebSocket.CONNECTING
       || ws?.readyState === WebSocket.OPEN
     )
       && !authenticated
-      && Date.now() - connectStartedAtRef.current <= WS_CONNECTION_VALIDATION_TIMEOUT_MS
-    if (authenticated && ws?.readyState === WebSocket.OPEN) {
-      connectionValidationNeededRef.current = false
-
-      if (suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS) {
-        clearReconnectTimer()
-        reconnectDelay.current = WS_RECONNECT_INIT
-        reconnectAttemptRef.current = 0
-        retireSocket(true)
-        if (
-          generation !== connectionGenerationRef.current
-          || isOffline()
-          || isBackground()
-          || frozenRef.current
-          || !isCurrentWsAccount(viewerUserId)
-        ) return
-        void connectRef.current?.()
-        return
-      }
-
+      && Date.now() - connectStartedAt <= WS_CONNECTION_VALIDATION_TIMEOUT_MS
+    if (authenticated && ws?.readyState === WebSocket.OPEN && !isLongSuspend) {
+      connectionValidationNeeded = false
       validateCurrentConnection(ws, generation)
       return
     }
     if (awaitingAuthentication) return
 
-    connectionValidationNeededRef.current = false
-    clearReconnectTimer()
-    if (suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS) {
-      reconnectDelay.current = WS_RECONNECT_INIT
-      reconnectAttemptRef.current = 0
-    }
+    connectionValidationNeeded = false
+    reconnectTimer = clearTimer(reconnectTimer)
+    if (isLongSuspend) reconnectDelay = WS_RECONNECT_INIT
     retireSocket(true)
-    if (generation !== connectionGenerationRef.current || isOffline()) return
+    if (
+      generation !== connectionGeneration
+      || isConnectionPaused()
+      || (authenticated && !isCurrentWsAccount(viewerUserId))
+    ) return
 
-    void connectRef.current?.()
-  }, [
-    clearReconnectTimer,
-    consumeOfflineRecoveryEdge,
-    isBackground,
-    isOffline,
-    publishConnectionPhase,
-    retireSocket,
-    suspendConnection,
-    validateCurrentConnection,
-    viewerUserId,
-  ])
+    void connect()
+  }
 
-  useEffect(() => {
-    if (previousViewerRef.current !== viewerUserId) {
-      previousViewerRef.current = viewerUserId
-      credentialRetryRef.current = { rejectedSessionId: null, refreshUsed: false, stopped: false, refetchUsed: false }
-      wsPortRef.current = resolveLocalDefaultWsPort()
-      hasAuthenticatedBeforeRef.current = false
-      authenticatedGenerationRef.current = null
-      disconnectedAtRef.current = null
-      suspendedAtRef.current = null
-      reconnectDelay.current = WS_RECONNECT_INIT
-      reconnectAttemptRef.current = 0
+  const syncOptions = (next: UseUserWsOptions | undefined) => {
+    currentOptions = next
+  }
+
+  const syncViewer = (nextViewerUserId: string | null | undefined) => {
+    viewerUserId = nextViewerUserId
+    if (previousViewerUserId !== nextViewerUserId) {
+      previousViewerUserId = nextViewerUserId
+      credentialRetry = createCredentialRetry()
+      wsPort = resolveLocalDefaultWsPort()
+      hasAuthenticatedBefore = false
+      authenticatedGeneration = null
+      disconnectedAt = null
+      suspendedAt = null
+      reconnectDelay = WS_RECONNECT_INIT
     }
-    if (!viewerUserId) return
+    if (!nextViewerUserId) return
     return authClient.$store.atoms.session.listen((current, previous) => {
       if (current.isPending || current.error) return
-      const sameOwner = current.data?.user?.id === viewerUserId
+      const sameOwner = current.data?.user?.id === nextViewerUserId
       const previousSession = previous?.data?.session
       const session = current.data?.session
       const changed = previousSession?.id !== session?.id || previousSession?.token !== session?.token
       if (sameOwner && !changed) return
       if (sameOwner) {
-        credentialRetryRef.current = { rejectedSessionId: null, refreshUsed: false, stopped: false, refetchUsed: false }
-        if (!previousSession && (wsRef.current || pendingTokenRef.current)) return
-      } else credentialRetryRef.current.stopped = true
-      connectionGenerationRef.current += 1
-      connectTelemetryRef.current!.clear()
+        credentialRetry = createCredentialRetry()
+        if (!previousSession && (socket || pendingToken)) return
+      } else {
+        credentialRetry.stopped = true
+      }
+      invalidateGeneration()
       abortPendingToken()
-      clearReconnectTimer()
+      reconnectTimer = clearTimer(reconnectTimer)
       retireSocket(true)
-      if (sameOwner) void connectRef.current?.()
+      if (sameOwner) void connect()
     })
-  }, [abortPendingToken, clearReconnectTimer, retireSocket, viewerUserId])
+  }
 
-  useEffect(() => {
+  const tryRecoverFromOfflineEdge = () => {
+    if (!consumeOfflineRecoveryEdge()) return false
+    if (!isBackground() && !frozen) requestForegroundRecovery("online", true)
+    return true
+  }
+
+  const mountLifecycle = () => {
     const mountedAt = Date.now()
-    lastSentinelTickAtRef.current = mountedAt
-    if (isPageHidden()) suspendedAtRef.current ??= mountedAt
-    const activityReporter = createDesktopWsActivityReporter({
+    lastSentinelTickAt = mountedAt
+    if (isPageHidden()) suspendedAt ??= mountedAt
+    const reporter = createDesktopWsActivityReporter({
       clientKind: resolveUserWsClientKind(),
       initialBackground: isBackground(),
-      getAuthenticatedSocket: () => {
-        const ws = wsRef.current
-        return ws && ownsAuthenticatedConnection(ws, connectionGenerationRef.current) && !isOffline() ? ws : null
-      },
+      getAuthenticatedSocket: () => (
+        socket && ownsAuthenticatedConnection(socket, connectionGeneration) && !isOffline() ? socket : null
+      ),
     })
-    activityReporterRef.current = activityReporter
+    activityReporter = reporter
     const unlistenNative = listenNativeWindowLifecycle({
       suspended: () => {
-        nativeSuspendedRef.current = true
-        activityReporter.setBackground(true)
+        nativeSuspended = true
+        reporter.setBackground(true)
         suspendConnection(false)
       },
       resumed: () => {
-        nativeSuspendedRef.current = false
-        activityReporter.setBackground(isBackground())
+        nativeSuspended = false
+        reporter.setBackground(isBackground())
         requestForegroundRecovery("resume", true)
       },
     })
     void connect()
     const onVisibilityChange = () => {
-      activityReporter.setBackground(isBackground())
+      reporter.setBackground(isBackground())
       if (isBackground()) {
         suspendConnection(false)
         return
@@ -941,135 +855,135 @@ export function useUserWs(
       requestForegroundRecovery("visibility", false)
     }
     const onFreeze = () => {
-      frozenRef.current = true
+      frozen = true
       suspendConnection(true)
     }
     const onResume = () => requestForegroundRecovery("resume", true)
-    const onPageShow = (event: PageTransitionEvent) => {
-      recordClientErrorBreadcrumb(event?.persisted ? "vis:pageshow:bf" : "vis:pageshow")
-      requestForegroundRecovery("pageshow", event.persisted)
+    const onPageShow = (event: Event) => {
+      const persisted = (event as PageTransitionEvent)?.persisted
+      recordClientErrorBreadcrumb(persisted ? "vis:pageshow:bf" : "vis:pageshow")
+      requestForegroundRecovery("pageshow", Boolean(persisted))
     }
-    const onWindowFocus = (event: FocusEvent) => {
+    const onWindowFocus = (event: Event) => {
       if (event.target !== window) return
       requestForegroundRecovery("focus", true)
     }
     const onOnline = () => {
-      if (consumeOfflineRecoveryEdge()) {
-        if (!isBackground() && !frozenRef.current) requestForegroundRecovery("online", true)
-        return
-      }
-      if (isOffline() || isBackground() || frozenRef.current || pendingTokenRef.current) return
-      const ws = wsRef.current
-      const generation = connectionGenerationRef.current
-      if (ws && ownsAuthenticatedConnection(ws, generation)) {
+      if (tryRecoverFromOfflineEdge() || isConnectionPaused() || pendingToken) return
+      if (socket && ownsAuthenticatedConnection(socket, connectionGeneration)) {
         reconcileOnlineManager()
-        validateCurrentConnection(ws, generation)
+        validateCurrentConnection(socket, connectionGeneration)
       }
     }
     const onOffline = () => suspendForOffline()
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibilityChange)
-      document.addEventListener("freeze", onFreeze)
-      document.addEventListener("resume", onResume)
-    }
-    if (typeof window !== "undefined") {
-      window.addEventListener("pageshow", onPageShow)
-      window.addEventListener("focus", onWindowFocus)
-      window.addEventListener("online", onOnline)
-      window.addEventListener("offline", onOffline)
-    }
-    sentinelIntervalRef.current = setInterval(() => {
-      const now = Date.now()
-      const elapsedMs = Math.max(0, now - lastSentinelTickAtRef.current)
-      lastSentinelTickAtRef.current = now
-      if (consumeOfflineRecoveryEdge()) {
-        if (!isBackground() && !frozenRef.current) requestForegroundRecovery("online", true)
-        return
+    const docListeners: ReadonlyArray<readonly [string, EventListener]> = [
+      ["visibilitychange", onVisibilityChange],
+      ["freeze", onFreeze],
+      ["resume", onResume],
+    ]
+    const winListeners: ReadonlyArray<readonly [string, EventListener]> = [
+      ["pageshow", onPageShow],
+      ["focus", onWindowFocus],
+      ["online", onOnline],
+      ["offline", onOffline],
+    ]
+    const toggleListeners = (op: "addEventListener" | "removeEventListener") => {
+      if (typeof document !== "undefined") {
+        for (const [type, listener] of docListeners) document[op](type, listener)
       }
-      if (
-        isBackground()
-        || isOffline()
-        || elapsedMs < WS_FOREGROUND_SUSPENSION_GAP_MS
-      ) return
+      if (typeof window !== "undefined") {
+        for (const [type, listener] of winListeners) window[op](type, listener)
+      }
+    }
+    toggleListeners("addEventListener")
+    sentinelInterval = setInterval(() => {
+      const now = Date.now()
+      const elapsedMs = Math.max(0, now - lastSentinelTickAt)
+      lastSentinelTickAt = now
+      if (tryRecoverFromOfflineEdge()) return
+      if (isBackground() || isOffline() || elapsedMs < WS_FOREGROUND_SUSPENSION_GAP_MS) return
       requestForegroundRecovery("sentinel", true, elapsedMs)
     }, WS_FOREGROUND_SENTINEL_INTERVAL_MS)
     return () => {
-      activityReporter.dispose()
-      activityReporterRef.current = null
+      reporter.dispose()
+      activityReporter = null
       unlistenNative()
-      nativeSuspendedRef.current = false
-      suspendedAtRef.current = null
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange)
-        document.removeEventListener("freeze", onFreeze)
-        document.removeEventListener("resume", onResume)
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("pageshow", onPageShow)
-        window.removeEventListener("focus", onWindowFocus)
-        window.removeEventListener("online", onOnline)
-        window.removeEventListener("offline", onOffline)
-      }
-      if (sentinelIntervalRef.current !== null) {
-        clearInterval(sentinelIntervalRef.current)
-        sentinelIntervalRef.current = null
-      }
-      connectionGenerationRef.current += 1
-      connectTelemetryRef.current!.clear()
+      nativeSuspended = false
+      suspendedAt = null
+      toggleListeners("removeEventListener")
+      sentinelInterval = clearIntervalTimer(sentinelInterval)
+      invalidateGeneration()
       clearConnectionValidation()
       abortPendingToken()
-      clearReconnectTimer()
-      if (connectTimeoutRef.current !== null) { clearTimeout(connectTimeoutRef.current); connectTimeoutRef.current = null }
+      reconnectTimer = clearTimer(reconnectTimer)
+      connectTimeout = clearTimer(connectTimeout)
       stopHeartbeat()
       retireSocket(false)
     }
-  }, [
-    abortPendingToken, clearConnectionValidation, clearReconnectTimer, connect, consumeOfflineRecoveryEdge,
-    isBackground, isOffline, ownsAuthenticatedConnection, requestForegroundRecovery,
-    retireSocket, stopHeartbeat, suspendConnection, suspendForOffline, validateCurrentConnection,
-  ])
+  }
 
-  const send = useCallback((msg: object) => {
-    const ws = wsRef.current
-    if (!isOffline() && isCurrentWsAccount(viewerUserId) && ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(isCommunityEventCandidate(msg) ? { ...msg, schemaVersion: COMMUNITY_CONTRACT_VERSION } : msg))
+  const send = (msg: object) => {
+    if (!isOffline() && isCurrentWsAccount(viewerUserId) && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(
+        isCommunityEventCandidate(msg) ? { ...msg, schemaVersion: COMMUNITY_CONTRACT_VERSION } : msg,
+      ))
     }
-  }, [isOffline, viewerUserId])
+  }
 
-  const reconnectNow = useCallback(() => {
-    credentialRetryRef.current = {
-      rejectedSessionId: credentialRetryRef.current.rejectedSessionId,
-      refreshUsed: false, stopped: false, refetchUsed: false,
-    }
+  const reconnectNow = () => {
+    credentialRetry = createCredentialRetry(credentialRetry.rejectedSessionId)
     clearConnectionValidation()
-    clearReconnectTimer()
+    reconnectTimer = clearTimer(reconnectTimer)
     abortPendingToken()
     consumeOfflineRecoveryEdge()
     if (isOffline()) {
-      connectionValidationNeededRef.current = true
+      connectionValidationNeeded = true
       stopHeartbeat()
-      publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
+      publishConnectionPhase(resolveInactivePhase("offline"))
       return
     }
     retireSocket(true)
-    if (isBackground() || frozenRef.current) {
-      connectionGenerationRef.current += 1
+    if (isBackground() || frozen) {
+      connectionGeneration += 1
       publishConnectionPhase("suspended")
       return
     }
-    connectionValidationNeededRef.current = false
-    void connectRef.current?.()
-  }, [
-    abortPendingToken,
-    clearConnectionValidation,
-    clearReconnectTimer,
-    consumeOfflineRecoveryEdge,
-    isBackground,
-    isOffline,
-    publishConnectionPhase,
-    retireSocket,
-    stopHeartbeat,
-  ])
+    connectionValidationNeeded = false
+    void connect()
+  }
+
+  return { syncOptions, syncViewer, mountLifecycle, send, reconnectNow }
+}
+
+export function useUserWs(
+  onMessage: (
+    msg: WsMessageIncoming,
+    assertCurrent?: () => void,
+    communityContract?: CommunityContract,
+  ) => void | Promise<void>,
+  options?: UseUserWsOptions,
+): { send: (msg: object) => void; reconnectNow: () => void } {
+  const viewerUserId = options?.viewerUserId
+  const onMessageRef = useRef(onMessage)
+  const controllerRef = useRef<ReturnType<typeof createUserWsController> | null>(null)
+  controllerRef.current ??= createUserWsController(viewerUserId, onMessageRef, options)
+
+  useEffect(() => {
+    onMessageRef.current = onMessage
+    controllerRef.current!.syncOptions(options)
+  }, [onMessage, options])
+
+  useEffect(() => controllerRef.current!.syncViewer(viewerUserId), [viewerUserId])
+
+  useEffect(() => controllerRef.current!.mountLifecycle(), [viewerUserId])
+
+  const send = useCallback((msg: object) => {
+    controllerRef.current!.send(msg)
+  }, [])
+
+  const reconnectNow = useCallback(() => {
+    controllerRef.current!.reconnectNow()
+  }, [])
 
   return { send, reconnectNow }
 }
