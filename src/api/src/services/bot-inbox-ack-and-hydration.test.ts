@@ -73,7 +73,10 @@ describe("deterministic call-count regressions: bot inbox ack batching & memoize
       { channel: "/S#1234/c2", channelId: "ch_2", seq: 2 },
     ]
     vi.spyOn(queries.communityChannel, "listReadableMessageChannelsForUser").mockResolvedValue(
-      cursors.map((c) => ({ id: c.channelId, serverId: "srv_1", parentChannelId: null, type: "text", isPrivate: false, archived: false, name: c.channelId })) as never,
+      cursors.map((c) => ({
+        id: c.channelId, serverId: "srv_1", parentChannelId: null,
+        type: "text", isPrivate: false, archived: false, name: c.channelId,
+      })) as never,
     )
     const scopeSpy = vi
       .spyOn(queries.communityChannel, "getChannelScopeDescriptors")

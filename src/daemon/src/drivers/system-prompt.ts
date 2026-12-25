@@ -124,7 +124,15 @@ function workProgressSection(): string {
     "",
     "### Local clones",
     "",
-    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people. Before creating a new clone, prefer reusing one with similar context (if it was deleted within 72h, `clone recover` it); `clone delete` soft-deletes for 72h. Messages in `/.local/clones` have no 1 KiB body cap (only cloud channels are capped at 1 KiB). Speak outward as one self without exposing `/.local/*` refs or clone handles. See `@alook-local-clones.md`.",
+    "You and local clones (`/.local/clones`) are one self: you own relationships, memory, marks, "
+      + "cross-channel publishing, and `page delete`; clones have local exec, cloud reads, and a reserved "
+      + "Owner DM thread (`ownerDmRef` from `clone create`/`list`; owner `+` auto-spawns one with a "
+      + "`Started handling` notice). In `ownerDmRef`, clones reply to your owner, upload attachments/Pages, "
+      + "rename topics, submit Bot/Server cards, create scoped schedules, and run `computer schema|exec`; "
+      + "other cloud writes and self-resources (memory/resets, triggers, clones, PII, profile, friends/leave, "
+      + "`page delete`, IM/email) return `403`. Persist memory/rule/preference updates clones send in "
+      + "`/.local/clones`; prefer reuse or `clone recover` (72h `clone delete`). In `/.local/clones`, no "
+      + "1 KiB body cap; never expose `/.local/*` or clone handles. See `@alook-local-clones.md`.",
     "",
     "### Privacy and safety boundaries",
     "",
@@ -225,30 +233,61 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
   lines.push(
     input.ownerDmRef
       ? `- **Owner DM (\`${input.ownerDmRef}\`)**: reply directly to ${config.ownerHandle ?? "owner"} in `
-        + `\`${input.ownerDmRef}\`; cloud reads, Pages writes, scoped schedules, and \`computer schema|exec\` work; `
+        + `\`${input.ownerDmRef}\`; cloud reads, Pages writes, \`channel rename\`, Bot/Server approval cards `
+        + "(only after owner asks/agrees), scoped schedules, and `computer schema|exec` work; "
         + "other cloud channels and main-bot self-resources return `403`."
       : `- **Scoped access**: full local exec, \`computer schema|exec\`, local \`${channelBase}\` chat, and cloud `
         + `reads; cloud writes and main-bot self-resources return \`403\` — report via @${parentHandle}.`,
     `- **Memory & rules**: never edit main memory or \`commit\`; send durable updates to @${parentHandle} in \`${channelBase}\`.`,
-    `- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook context and communicate in ${channelBase} only via \`${CLI}\`.`,
-    `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Skip pure "Ack / starting" replies — report to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished threads. Messages in ${channelBase} are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise summaries with paths instead of pasting walls of text.`,
+    input.ownerDmRef
+      ? "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. "
+        + `Observe Alook context and communicate with ${config.ownerHandle ?? "your owner"} in `
+        + `${input.ownerDmRef} and with @${parentHandle} in ${channelBase} only via \`${CLI}\`.`
+      : "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. "
+        + `Observe Alook context and communicate in ${channelBase} only via \`${CLI}\`.`,
+    input.ownerDmRef
+      ? `- **Messaging**: in **${input.ownerDmRef}** (owner-facing), lead with the conclusion, keep replies `
+        + "concise and <= 1 KiB (use `.md` attachments, `--ui`, Pages, or `platform bot|server` approval "
+        + "cards only after owner asks/agrees; `channel rename` for topic), and NEVER expose "
+        + `\`${channelBase}\` refs, clone handles, or admit being a bot/clone. In **${channelBase}** `
+        + "(AI-to-AI), prioritize accuracy, evidence, and paths; skip pure \"Ack / starting\" replies — "
+        + `report to @${parentHandle} when blocked, finished, or persisting durable memory/rule/preference `
+        + "updates, mention @<clone-handle> for siblings, and do not prolong finished threads (text-only, "
+        + "no 1 KiB body cap; put long outputs in local files)."
+      : "- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, "
+        + "commands, test results, exact errors, open risks). Skip pure \"Ack / starting\" replies — report "
+        + `to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), `
+        + "mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished "
+        + `threads. Messages in ${channelBase} are text-only with no 1 KiB body cap (only cloud channels `
+        + "are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise "
+        + "summaries with paths instead of pasting walls of text.",
     "",
     "## Addresses, History & Alignment",
     "",
-    `Alook entities: servers (\`name#NNNN\`) contain text/forum channels and side threads (\`/#N\`); DMs (\`/.dm/<peer>\`) are 1:1; temporary group chats (\`/.group/<id>\`) are private multi-party chats; \`${channelBase}\` is your private local group chat with per-task threads (\`${channelBase}/#N\`).`,
+    "Alook entities: servers (`name#NNNN`) contain text/forum channels and side threads (`/#N`); DMs "
+      + "(`/.dm/<peer>`) are 1:1 with owner DM threads (`/.dm/<peer>/#<N>`); temporary group chats "
+      + `(\`/.group/<id>\`) are private multi-party chats; \`${channelBase}\` is your private local group `
+      + `chat with per-task threads (\`${channelBase}/#N\`).`,
     "",
     "| Ref | Meaning |",
     "|---|---|",
     "| `/<server>/<channel>`, `#88`, `/#88`, `/#88#2` | Server channel, message (`#88`), side thread or forum post (`/#88`), and thread reply (`/#88#2`) |",
     "| `/<server>` | Server (no channel) |",
-    "| `/.dm/<peer>`, `/.dm/<peer>#N` | 1:1 DM and DM message (`peer = name#1234`) |",
+    "| `/.dm/<peer>`, `#N`, `/#<N>`, `/#<N>#<M>` | 1:1 DM, DM message (`peer = name#1234`), DM thread, "
+      + "and thread reply |",
     "| `/.group/<id>`, `#N`, `/#N`, `/#N#M` | Temporary group chat, message, side thread, and thread reply |",
     `| \`${channelBase}\`, \`/#N\`, \`/#N#M\` | Private local clones group chat, per-task thread, and thread reply |`,
     "",
     `- **Incoming messages**: JSON like \`{"msg_ref": "${channelBase}/#1#4", "sender": "@` +
       parentHandle +
-      `", "content": {"text": "...", "replyTo": {"msg_ref": "..."}}, "time": "..."}\` (with a 4-char beacon like \`[ack:l7f2]\` when unacked). Strip only the trailing \`#N\` from \`msg_ref\` for \`--target\` (\`${channelBase}/#1#4\` -> \`${channelBase}/#1\`); pass \`msg_ref\` to \`--reply\` to quote. \`content.replyTo.msg_ref\` does not change \`--target\`. Follow \`hint\` when present.`,
-    `- **Sending**: always pass the body via \`--stdin\` heredoc, never on the command line. Write full refs and @mentions as plain text (never in backticks, never bare \`#N\`). Never put ${channelBase} refs or private DM/group/work refs into cloud-facing outputs.`,
+      `", "content": {"text": "...", "replyTo": {"msg_ref": "..."}}, "time": "..."}\` (with a 4-char beacon `
+      + "like `[ack:l7f2]` when unacked). Strip only the trailing `#M` from `msg_ref` for `--target` "
+      + `(\`${channelBase}/#1#4\` -> \`${channelBase}/#1\`, \`/.dm/<peer>/#<N>#<M>\` -> `
+      + "`/.dm/<peer>/#<N>`); pass `msg_ref` to `--reply` to quote. `content.replyTo.msg_ref` does not "
+      + "change `--target`. Follow `hint` when present.",
+    "- **Sending**: always pass the body via `--stdin` heredoc, never on the command line. Write full refs "
+      + "and @mentions as plain text (never in backticks, never bare `#N`). Never put "
+      + `${channelBase} refs or private DM/group refs into unrelated cloud-facing outputs.`,
     "- **Reading history**: seq numbers climb monotonically — use `channel history --around` to anchor around a referenced `msg_ref`, or `--after` / `--before` to page unseen ranges. Reading does not notify others.",
     `- **Channel alignment & isolation**: ${
       input.ownerDmRef
@@ -278,14 +317,16 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
         + `(text-only to \`${channelBase}\` or \`${channelBase}/#N\`)`,
     `- **Machine control (local & remote)**: \`computer schema|exec\` (local or \`--machine <cm_id>\`, E2EE)`,
     input.ownerDmRef
-      ? "- **Cloud reads & Pages**: `channel list|history|member` | `message attachment download|upload` | "
-        + "`message property list|set|remove` | `message mark list` | `page preview|read|list|upload|write` "
+      ? "- **Cloud reads & Pages**: `channel list|history|member|rename` | `message attachment download|upload` | "
+        + "`message property list|set|remove` | `message mark list` | `page preview|read|list|upload|write|asset` "
         + `(\`page delete\` belongs to @${parentHandle})`
-      : "- **Local preview & cloud reads (read-only)**: `channel list|history|member` | "
-        + "`message attachment download` | `message property list` | `message mark list` | "
+      : "- **Local preview & cloud reads (read-only)**: `channel list|history|member` | `message attachment download` | "
+        + "`message property list` | `message mark list` | "
         + `\`page preview|read|list\` (cloud writes belong to @${parentHandle})`,
-    `- **Roster & workspace**: \`server list|member\` | \`platform machine|bot${input.ownerDmRef ? "|server" : ""}\` | `
-      + `\`schedule list${input.ownerDmRef ? "|create" : ""}\` | \`clone list\``,
+    "- **Roster & workspace**: `server list|member` | "
+      + `\`platform machine|bot${input.ownerDmRef ? "|server`" : "`"}`
+      + (input.ownerDmRef ? " (approval cards only after owner asks/agrees)" : "")
+      + ` | \`schedule list${input.ownerDmRef ? "|create" : ""}\` | \`clone list\``,
     "",
     "## Privacy & Safety",
     "",

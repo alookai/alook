@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
@@ -109,12 +110,21 @@ export async function wakeOrCreateSidechatCloneInHost(
     const handle = found.deleted
       ? host.recoverClone(p.agentId, found.record.handle).handle
       : found.record.handle;
-    if (p.channelRef && found.record.ownerDmRef !== p.channelRef) {
-      host.broker.updateCloneOwnerDmRef(p.agentId, handle, p.channelRef);
+    const refChanged = Boolean(p.channelRef && found.record.ownerDmRef !== p.channelRef);
+    if (refChanged) host.broker.updateCloneOwnerDmRef(p.agentId, handle, p.channelRef);
+    const shouldWake = host.store.recordCloudUnread(p.agentId, handle, notice);
+    if (refChanged) {
+      const updated = host.store.getClone(p.agentId, handle);
+      const cloneDir = cloneWorkspaceDir(host.workspaceRootDir, p.agentId, handle);
+      if (updated && fs.existsSync(cloneDir)) {
+        const refreshed = buildCloneSystemPrompt({
+          cloneHandle: updated.handle, parentHandle: main.handle, purpose: updated.purpose,
+          ownerDmRef: p.channelRef, hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
+        });
+        try { fs.writeFileSync(path.join(cloneDir, "AGENTS.md"), refreshed, { encoding: "utf8", mode: 0o600 }); } catch {}
+      }
     }
-    if (host.store.recordCloudUnread(p.agentId, handle, notice)) {
-      host.wakeClone(p.agentId, handle);
-    }
+    if (shouldWake) host.wakeClone(p.agentId, handle);
     return true;
   }
   const purpose = (p.title?.trim() || `Owner DM thread ${p.channelRef}`).slice(0, 500);

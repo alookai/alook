@@ -1,35 +1,24 @@
 import { describe, expect, it } from "vitest"
 import {
-  AccountAttentionSnapshotSchema,
-  BotCreationSubmitSchema,
-  communityChannelResourceFromStorage,
-  CommunityAgentInboxPullRequestSchema,
-  CommunityDmReadItemSchema,
-  CommunityMessageRefsSchema,
-  DECISION_CARD_MESSAGE_TYPE,
-  formatCanonicalRef,
-  HostAgentCloneSnapshotSchema,
-  ServerSetupSubmitSchema,
+  AccountAttentionSnapshotSchema, BotCreationSubmitSchema, communityChannelResourceFromStorage,
+  CommunityAgentInboxPullRequestSchema, CommunityDmReadItemSchema, CommunityMessageRefsSchema,
+  DECISION_CARD_MESSAGE_TYPE, formatCanonicalRef, HostAgentCloneSnapshotSchema, ServerSetupSubmitSchema,
 } from "../../src/index"
 import { appendMessage } from "../../src/community/kernel/append"
 import { resolveAndAuthorize } from "../../src/community/kernel/authorize"
 import { discoverAccountAnchorScope } from "../../src/community/kernel/discovery"
-import * as agentInbox from "../../src/db/queries/community/agent-inbox"
+import { queries } from "../../src/db/exports"
 import * as attachment from "../../src/db/queries/community/attachment"
-import * as attention from "../../src/db/queries/community/attention"
-import * as batchReads from "../../src/db/queries/community/batch-reads"
-import * as batchResync from "../../src/db/queries/community/batch-resync"
-import * as botQueries from "../../src/db/queries/community/bot"
-import * as botCreation from "../../src/db/queries/community/bot-creation"
-import * as channelQueries from "../../src/db/queries/community/channel"
-import * as dm from "../../src/db/queries/community/dm"
-import * as inbox from "../../src/db/queries/community/inbox"
-import * as membersResolver from "../../src/db/queries/community/members-resolver"
-import * as notifEligibility from "../../src/db/queries/community/notification-eligibility"
 import * as notificationTarget from "../../src/db/queries/community/notification-target"
-import * as readState from "../../src/db/queries/community/read-state"
-import * as serverSetup from "../../src/db/queries/community/server-setup"
 import { createMigratedDb } from "../helpers/migrated-db"
+
+const {
+  communityAgentInbox: agentInbox, communityAttention: attention, communityBatchReads: batchReads,
+  communityBatchResync: batchResync, communityBot: botQueries, communityBotCreation: botCreation,
+  communityChannel: channelQueries, communityDm: dm, communityInbox: inbox,
+  communityMembersResolver: membersResolver, communityNotificationEligibility: notifEligibility,
+  communityReadState: readState, communityServerSetup: serverSetup,
+} = queries
 
 const NOW = "2026-01-01T00:00:00.000Z"
 
@@ -72,11 +61,8 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect(HostAgentCloneSnapshotSchema.parse({
       id: "c1", handle: "@bot#1", purpose: "Sidechat", status: "idle", createdAt: NOW, channelId: "  th_1  ",
     }).channelId).toBe("th_1")
-    expect(CommunityAgentInboxPullRequestSchema.parse({
-      channelId: "th_1", excludeChannelIds: ["th_2"], excludeDmChildThreads: true,
-    })).toMatchObject({
-      channelId: "th_1", excludeChannelIds: ["th_2"], excludeDmChildThreads: true,
-    })
+    const pullReq = { channelId: "th_1", excludeChannelIds: ["th_2"], excludeDmChildThreads: true }
+    expect(CommunityAgentInboxPullRequestSchema.parse(pullReq)).toMatchObject(pullReq)
     const chDm = {
       id: "dm_bot", serverId: null, categoryId: null, parentChannelId: null, parentMessageId: null,
       name: null, type: "dm" as const, topic: "", position: 0, creatorId: null, messageCount: 0,
@@ -87,34 +73,23 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
       ...chDm, id: "th_1", parentChannelId: "dm_bot", parentMessageId: "m1",
       name: "Side", type: "thread" as const, creatorId: "owner_u",
     }
-    const botProfile = {
-      id: "bot_u", name: "Cecilia", discriminator: "7971",
-      avatar: null, avatarVersion: 0, isBot: true, ownerUserId: "owner_u",
-    }
+    const mem = (memberId: string, userId: string) => ({
+      memberId, channelId: "dm_bot", userId, relation: "access" as const, source: "explicit" as const, isCreator: false, role: "member",
+    })
     expect(CommunityDmReadItemSchema.parse({
-      id: "dm_bot", userId: "bot_u", channel: chDm, profile: botProfile,
-      memberships: [
-        {
-          memberId: "cm_1", channelId: "dm_bot", userId: "owner_u",
-          relation: "access" as const, source: "explicit" as const, isCreator: false, role: "member",
-        },
-        {
-          memberId: "cm_2", channelId: "dm_bot", userId: "bot_u",
-          relation: "access" as const, source: "explicit" as const, isCreator: false, role: "member",
-        },
-      ],
+      id: "dm_bot", userId: "bot_u", channel: chDm,
+      profile: { id: "bot_u", name: "Cecilia", discriminator: "7971", avatar: null, avatarVersion: 0, isBot: true, ownerUserId: "owner_u" },
+      memberships: [mem("cm_1", "owner_u"), mem("cm_2", "bot_u")],
       preview: "", activityAt: NOW, unread: false, hasSidechats: true,
     }).hasSidechats).toBe(true)
     expect(BotCreationSubmitSchema.parse({
       requestId: "r1", targetChannelId: "th_1",
       bots: [{ name: "B", machineId: "mach_1", backendId: "claude-code", reason: "help" }],
     }).targetChannelId).toBe("th_1")
-    expect(ServerSetupSubmitSchema.parse({
-      requestId: "r2", name: "SideLab", reason: "lab", targetChannelId: "th_1",
-    }).targetChannelId).toBe("th_1")
-    expect(CommunityMessageRefsSchema.parse({
-      servers: [], channels: [chDm, chTh], messages: [], resolvedRefs: [],
-    }).channels).toHaveLength(2)
+    const ssParsed = ServerSetupSubmitSchema.parse({ requestId: "r2", name: "SideLab", reason: "lab", targetChannelId: "th_1" })
+    expect(ssParsed.targetChannelId).toBe("th_1")
+    const refsParsed = CommunityMessageRefsSchema.parse({ servers: [], channels: [chDm, chTh], messages: [], resolvedRefs: [] })
+    expect(refsParsed.channels).toHaveLength(2)
   })
 
   it("covers append, authz, readability, attachments, notices, attention, inbox, read-state, and approval targeting", async () => {
@@ -196,11 +171,12 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
         }],
       }]),
     })
-    const m1 = await appendMessage(db, {
-      channelId: "th_active", authorId: "owner_u", content: "hello @Cecilia#7971",
-      mentions: [{ userId: "bot_u", kind: "mention" }],
-      advanceAuthorRead: false,
-    })
+    const sendMsg = (
+      channelId: string, authorId: string, content: string,
+      extra?: Partial<Parameters<typeof appendMessage>[1]>,
+    ) => appendMessage(db, { channelId, authorId, content, advanceAuthorRead: false, ...extra })
+
+    const m1 = await sendMsg("th_active", "owner_u", "hello @Cecilia#7971", { mentions: [{ userId: "bot_u", kind: "mention" }] })
     expect(m2.message.seq).toBe(1)
     expect(m1.message.seq).toBe(2)
     const msgId = m1.message.id
@@ -214,16 +190,8 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect(await attachment.getReadableAttachmentById(db, "att_1", "stranger_u")).toBeNull()
 
     // P1 #5: top-level DM @mention must NOT leak into Mentions feed; DM child-thread mention stays.
-    const topDmMention = await appendMessage(db, {
-      channelId: "dm_bot", authorId: "bot_u", content: "hi @Alice#1001",
-      mentions: [{ userId: "owner_u", kind: "mention" }],
-      advanceAuthorRead: false,
-    })
-    await appendMessage(db, {
-      channelId: "th_active", authorId: "bot_u", content: "ping @Alice#1001",
-      mentions: [{ userId: "owner_u", kind: "mention" }],
-      advanceAuthorRead: false,
-    })
+    const topDmMention = await sendMsg("dm_bot", "bot_u", "hi @Alice#1001", { mentions: [{ userId: "owner_u", kind: "mention" }] })
+    await sendMsg("th_active", "bot_u", "ping @Alice#1001", { mentions: [{ userId: "owner_u", kind: "mention" }] })
     const attn = await attention.getAccountAttentionProjectionWithChannels(db, "owner_u")
     expect(attn.projection.included.dms.some((d) => d.id === "dm_bot")).toBe(true)
     expect(attn.projection.included.channels.some((c) => c.id === "th_active")).toBe(true)
@@ -236,10 +204,9 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
       resources: {
         viewerId: "owner_u", servers: [], serverMemberships: [],
         dmPeers: [{ channelId: "dm_bot", userId: "bot_u" }],
-        memberships: [
-          { channelId: "dm_bot", userId: "owner_u", relation: "access", source: "explicit" },
-          { channelId: "th_active", userId: "owner_u", relation: "access", source: "explicit" },
-        ],
+        memberships: ["dm_bot", "th_active"].map((channelId) => ({
+          channelId, userId: "owner_u", relation: "access" as const, source: "explicit" as const,
+        })),
         channels: [
           communityChannelResourceFromStorage((await channelQueries.listReadableMessageChannelsForUser(db, "owner_u", ["dm_bot"]))[0]!),
           communityChannelResourceFromStorage(thRow[0]!),
@@ -271,21 +238,9 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
       INSERT INTO account_channel_cursor (account_id, channel_id, participating, has_unread)
       VALUES ('owner_u', 'th_active_2', 1, 0), ('bot_u', 'th_active_2', 1, 0);
     `)
-    const topDmForBot = await appendMessage(db, {
-      channelId: "dm_bot", authorId: "owner_u", content: "older main dm",
-      createdAt: "2026-01-01T00:00:05.000Z",
-      advanceAuthorRead: false,
-    })
-    const newerChildForBot = await appendMessage(db, {
-      channelId: "th_active", authorId: "owner_u", content: "newer sidechat 1",
-      createdAt: "2026-01-01T00:00:10.000Z",
-      advanceAuthorRead: false,
-    })
-    const newerChild2ForBot = await appendMessage(db, {
-      channelId: "th_active_2", authorId: "owner_u", content: "newer sidechat 2",
-      createdAt: "2026-01-01T00:00:15.000Z",
-      advanceAuthorRead: false,
-    })
+    const topDmForBot = await sendMsg("dm_bot", "owner_u", "older main dm", { createdAt: "2026-01-01T00:00:05.000Z" })
+    const newerChildForBot = await sendMsg("th_active", "owner_u", "newer sidechat 1", { createdAt: "2026-01-01T00:00:10.000Z" })
+    const newerChild2ForBot = await sendMsg("th_active_2", "owner_u", "newer sidechat 2", { createdAt: "2026-01-01T00:00:15.000Z" })
     const emptySettings = { byChannelId: new Map(), byServerId: new Map() }
     const expectedResync = {
       messageId: topDmForBot.message.id,
@@ -301,8 +256,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect((await inbox.listEligibleUnreadDms(db, "bot_u", { dmChannelIds: ["dm_bot"], settings: emptySettings })).length).toBe(1)
     // P2: activationCursorCatchupBuilder catches up DM child thread cursors on bot activation.
     sqlite.exec("UPDATE community_bot_binding SET is_active = 0 WHERE user_id = 'bot_u'")
-    const actRes = await botQueries.setBotActive(db, "bot_u", "owner_u", true)
-    expect(actRes.state).toBe("updated")
+    expect((await botQueries.setBotActive(db, "bot_u", "owner_u", true)).state).toBe("updated")
     const botCursor = sqlite
       .prepare("SELECT read_seq, has_unread FROM account_channel_cursor WHERE account_id = 'bot_u' AND channel_id = 'th_active'")
       .get() as { read_seq: number; has_unread: number }
@@ -315,20 +269,16 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     // Approval card DB routing: valid DM child thread succeeds, invalid target throws 403 INVALID_TARGET_CHANNEL.
     const runtimesJson = JSON.stringify([{ id: "claude-code", label: "Claude", available: true, models: [] }])
     sqlite.prepare("UPDATE community_machine SET available_runtimes = ? WHERE id = 'mach_1'").run(runtimesJson)
-    const bc = await botCreation.submitCreationRequest(db, "owner_u", "bot_u", {
-      requestId: "bc_1", targetChannelId: "th_active",
-      bots: [{ name: "Helper", machineId: "mach_1", backendId: "claude-code", reason: "help" }],
-    })
-    expect(bc.row.channelId).toBe("th_active")
+    const bcBot = [{ name: "Helper", machineId: "mach_1", backendId: "claude-code", reason: "help" }]
+    expect((await botCreation.submitCreationRequest(db, "owner_u", "bot_u", {
+      requestId: "bc_1", targetChannelId: "th_active", bots: bcBot,
+    })).row.channelId).toBe("th_active")
     await expect(botCreation.submitCreationRequest(db, "owner_u", "bot_u", {
-      requestId: "bc_2", targetChannelId: "dm_human",
-      bots: [{ name: "Bad", machineId: "mach_1", backendId: "claude-code", reason: "bad" }],
+      requestId: "bc_2", targetChannelId: "dm_human", bots: bcBot,
     })).rejects.toMatchObject({ code: "INVALID_TARGET_CHANNEL", status: 403 })
-
-    const ss = await serverSetup.submitServerSetupRequest(db, "owner_u", "bot_u", {
+    expect((await serverSetup.submitServerSetupRequest(db, "owner_u", "bot_u", {
       requestId: "ss_1", targetChannelId: "th_active", name: "Lab", reason: "lab",
-    })
-    expect(ss.row.channelId).toBe("th_active")
+    })).row.channelId).toBe("th_active")
     await expect(serverSetup.submitServerSetupRequest(db, "owner_u", "bot_u", {
       requestId: "ss_2", targetChannelId: "dm_human", name: "Bad", reason: "bad",
     })).rejects.toMatchObject({ code: "INVALID_TARGET_CHANNEL", status: 403 })
@@ -336,8 +286,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     // P0 #3: Blocked friendship denies DM child thread access, attachment readability, content recipients, & notification eligibility.
     expect((await membersResolver.resolveChannelContentRecipientUserIds(db, "th_active")).sort()).toEqual(["bot_u", "owner_u"])
     expect(await membersResolver.resolveChannelsContentRecipientUserIdsBatch(db, ["th_active", "dm_human"])).toContain("bot_u")
-    const eligBefore = await notifEligibility.buildNotificationEligibilityQuery(db, ["bot_u"], msgId)
-    expect(Boolean(eligBefore[0]?.isReadable)).toBe(true)
+    expect(Boolean((await notifEligibility.buildNotificationEligibilityQuery(db, ["bot_u"], msgId))[0]?.isReadable)).toBe(true)
 
     sqlite.exec("UPDATE community_friendship SET status = 'blocked' WHERE id = 'fr_ob'")
     const blockedAuth = await resolveAndAuthorize(db, {
@@ -348,8 +297,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect(await channelQueries.listReadableMessageChannelsForUser(db, "bot_u", ["th_active"])).toEqual([])
     expect(await membersResolver.resolveChannelContentRecipientUserIds(db, "th_active")).toEqual([])
     expect(await membersResolver.resolveChannelsContentRecipientUserIdsBatch(db, ["th_active", "dm_human"])).not.toContain("bot_u")
-    const eligBlocked = await notifEligibility.buildNotificationEligibilityQuery(db, ["bot_u"], msgId)
-    expect(Boolean(eligBlocked[0]?.isReadable)).toBe(false)
+    expect(Boolean((await notifEligibility.buildNotificationEligibilityQuery(db, ["bot_u"], msgId))[0]?.isReadable)).toBe(false)
     sqlite.close()
   })
 })

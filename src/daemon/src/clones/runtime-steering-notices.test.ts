@@ -10,6 +10,7 @@ import {
   type CloneManagedSession,
   type CloneSessionEvent,
 } from "./runtime.js";
+import { LocalClonesStore } from "./store.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
 
 const tmpDirs: string[] = [];
@@ -588,7 +589,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       upstreamBaseUrl: "http://127.0.0.1:9",
       voucherDir: makeTmpDir("alook-vch-sidechat-"),
     });
-    const sessions: FakeCloneSession[] = [];
+    const sessions: Array<FakeCloneSession & { workingDirectory?: string }> = [];
     const mainNotices: string[] = [];
     const runtime = new LocalCloneRuntime({
       stateDir,
@@ -605,8 +606,8 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         online: true,
         workingDirectory: mainDir,
       }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
+      openSession: async ({ workingDirectory }) => {
+        const s = Object.assign(new FakeCloneSession(), { workingDirectory });
         s.midTurnDelivery = "steer";
         sessions.push(s);
         return s;
@@ -622,7 +623,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1));
       expect(sessions[0]!.sent[0]).toContain("/.dm/gus#1813/#9");
       expect(mainNotices.some((t) => t.includes("Started handling /.dm/gus#1813/#9"))).toBe(true);
-      // P2: owner handle rename updates persisted ownerDmRef + live broker voucher ref
+      // P2: owner handle rename persists updated ownerDmRef to disk, refreshes live broker voucher & workspace AGENTS.md
       const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
       const renamedVch = broker.mintClone("bot-1", liveHandle, "rk_1", ["read", "send"], {
         channelId: "ch_dm_9",
@@ -630,8 +631,10 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       });
       await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus_renamed#1813/#9", 1);
       expect(runtime.store.getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      expect(new LocalClonesStore(stateDir).getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
       const checkedRenamed = broker.check(`Bearer ${renamedVch.voucher}`);
       expect(checkedRenamed.ok && checkedRenamed.reg.clone?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      expect(fs.readFileSync(path.join(sessions[0]!.workingDirectory!, "AGENTS.md"), "utf8")).toContain("/.dm/gus_renamed#1813/#9");
       await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 1);
 
       // 2. turn_failed BEFORE turn_started keeps admittedSeq=0 -> retried automatically

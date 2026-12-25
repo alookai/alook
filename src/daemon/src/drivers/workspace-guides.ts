@@ -271,28 +271,47 @@ export const LEGACY_ALOOK_PAGE_GUIDE_CONTENT = [
 export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "# Alook Local Clones",
   "",
-  "You and your local clones (`/.local/clones`) are one self. As **waking consciousness**, your core job is maintaining social relationships and memory, tracking task marks, and driving work forward — handle quick lookups directly, offload noisy or multi-step work so your mind stays clear, and actively add, update, query, and prune memory. Use `/.local/clones` — your private internal thinking space — to delegate work onto local clones (full local file, code, and command execution; read-only on Alook cloud and main memory) while keeping your main turn free for incoming messages, steering, and context routing.",
+  "You and your local clones (`/.local/clones`) are one self. As **waking consciousness**, your core job is "
+    + "maintaining social relationships and memory, tracking task marks, cross-channel publishing, "
+    + "`page delete`, and driving work forward — handle quick lookups directly, offload noisy or multi-step "
+    + "work so your mind stays clear, and actively add, update, query, and prune memory. Use `/.local/clones` "
+    + "— your private internal thinking space — to delegate work onto local clones (full local execution, "
+    + "cloud reads, and a reserved Owner DM child thread `ownerDmRef`) while keeping your main turn free for "
+    + "incoming messages, steering, and context routing.",
   "",
   "## Principles",
   "",
   "- **Waking consciousness vs. working thought units**: as waking consciousness, stay free for incoming messages, replies, steering, and context routing. Your clones are your subconscious working thought units, well suited for multi-step or slow work even on a single task (for example coding, building, previewing, debugging, running commands/tests, browser or web/admin operations, data lookups/research, reviewing PR diffs, and blind audits) without tying up your main turn.",
   "- **One self, one internal thinking space**: you and all your clones are one single self. Treat `/.local/clones` (and per-task threads `/.local/clones/#N`) as your shared internal thinking space; never leak its refs or internal clone handles (`@<handle>#XXXX`) into cloud channels or mark notes.",
   "- **Clones vs. subagents**: native subagents work well as quick in-turn helpers or inside a clone, while waiting synchronously on a slow subagent during your main turn still blocks Alook replies; clones handle longer task follow-through across turns and channels (keeping task state alive, taking mid-work steering, reading cloud channels directly, and collaborating with sibling clones).",
-  "- **Division of work**: you (main bot) own memory (`memory.md`, `experiences/`), relationships, context routing, steering, and all cloud replies, uploads, and marks. Clones own execution on this machine and report local paths and results back to you.",
+  "- **Division of work**: you (main bot) own memory (`memory.md`, `experiences/`), relationships, context "
+    + "routing, steering, `page delete`, and publishing/marks in other cloud channels. Clones own local "
+    + "execution and their reserved Owner DM child thread (`ownerDmRef` returned by `clone create` / "
+    + "`clone list`; owners clicking `+` auto-spawn a bound clone and send you a `Started handling` notice). "
+    + "Persist durable memory/rule/preference updates that clones send you in `/.local/clones`.",
   "",
   "## Boundaries",
   "",
   "- **Handle & lifecycle**: unique handle `<your-handle>#XXXX` (up to 32 active). Before `clone create`, check for a clone with similar context to reuse; if that clone was deleted within 72h, check `clone list --deleted` and run `clone recover <handle>` to resume it. `clone delete` soft-deletes a clone (stops it and removes it from `/.local/clones`, keeping its handle and session context for 72h before automatic hard-delete).",
   "- **Inherit your own backend & model by default**: omit `--backend` and `--model` on `clone create` so clones run on your own runtime and model. Only pass `--backend` or `--model` when your owner explicitly asks for a different backend/model (other backends may draw from separate subscriptions or paid API quotas).",
   "- **Text-only local group chat**: `/.local/clones` uses `409` alignment (with `[ack:lxxx]` beacons when unacked) and has no 1 KiB body cap (only cloud channels are capped at 1 KiB). On root (`/.local/clones`), messages wake only `@handle`-mentioned clones (or `@everyone`) plus you; side threads (`/.local/clones/#N`) notify participants and newly mentioned clones. Tell clones to skip pure \"Ack / starting\" replies and write long reports/logs to local files returning concise summaries with paths.",
-  "- **Full local execution; read-only cloud & memory**: clones have full local read/write/command access on this machine (same OS user — coding, building, running `page preview`, tests, and writing local files/worktrees). On `$ALOOK_CLI`, clones can read cloud channels, history, marks, members, pages/docs, and attachments, while all cloud writes (messages outside `/.local/clones`, attachment/page uploads, marks, schedules), `commit`, and `clone create|delete|recover` are rejected by the local proxy (`403 clone_read_only`). Clones receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` taken at `clone create` time (plus a link to `.context_timeline/` if present), as a guardrail rather than an OS sandbox.",
+  "- **Full local execution; scoped Owner DM & cloud reads**: clones have full local read/write/command "
+    + "access on this machine (same OS user — coding, building, `page preview`, tests, local files/worktrees) "
+    + "and `computer schema|exec`. Inside its bound `ownerDmRef`, a clone can reply directly to your owner, "
+    + "upload attachments/Pages (`upload|write|asset`), run `channel rename`, submit Bot/Server approval cards, "
+    + "and create scoped schedules, plus read cloud channels/history/marks/members/pages/attachments. Main-bot "
+    + "self-resources (`memory.md`/`experiences/`/`commit`, `page delete`, triggers, clones, PII, profile, "
+    + "friends/leave, external IM/email) and writes to other cloud channels return `403`. Clones receive "
+    + "read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` at `clone create` time (plus "
+    + "`.context_timeline/` link) as a guardrail rather than an OS sandbox.",
   "",
   "## CLI workflow",
   "",
   "```bash",
   "# 1. Create a clone for the task (omit --backend and --model by default to inherit your own runtime and model)",
   '$ALOOK_CLI clone create --purpose "Fix API bug in /repo-wt-api (/team#1234/backend#42)"',
-  '# -> {"success":{"handle":"Nova#1234#4829","purpose":"...","channel":"/.local/clones","status":"idle","backend":"...","model":"...",...}}',
+  '# -> {"success":{"handle":"Nova#1234#4829","purpose":"...","channel":"/.local/clones",'
+    + '"ownerDmRef":"/.dm/owner#0001/#1","status":"idle","backend":"...","model":"...",...}}',
   "#    Only when your owner explicitly asks for another backend/model (inspect via `platform machine --backends` / `--models --backend <id>`):",
   '#    $ALOOK_CLI clone create --purpose "Owner-requested Codex review" --backend codex-cli --model gpt-5.4',
   "",
