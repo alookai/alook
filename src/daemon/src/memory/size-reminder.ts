@@ -1,7 +1,7 @@
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
 import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 
-export const MEMORY_SIZE_REMINDER_THRESHOLD_BYTES = 32 * 1024;
+export const MEMORY_SIZE_REMINDER_THRESHOLD_BYTES = 16 * 1024;
 export const DEFAULT_MEMORY_SIZE_REMINDER_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const DEFAULT_MEMORY_SIZE_REMINDER_GROWTH_BYTES = 4 * 1024;
 const MAX_LOG_ERROR_LEN = 160;
@@ -38,13 +38,17 @@ const positiveInt = (value: number | undefined, fallback: number): number =>
 export function formatMemorySizeKiB(bytes: number): string {
   const safeBytes = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   const rounded = Math.round((safeBytes / 1024) * 10) / 10;
-  const display = safeBytes > MEMORY_SIZE_REMINDER_THRESHOLD_BYTES && rounded <= 32 ? 32.1 : rounded;
+  const thresholdKiB = MEMORY_SIZE_REMINDER_THRESHOLD_BYTES / 1024;
+  const display = safeBytes > MEMORY_SIZE_REMINDER_THRESHOLD_BYTES && rounded <= thresholdKiB
+    ? thresholdKiB + 0.1
+    : rounded;
   return `${display.toFixed(1)} KiB`;
 }
 
 export function buildMemorySizeReminderPrompt(sizeBytes: number): string {
+  const targetKiB = MEMORY_SIZE_REMINDER_THRESHOLD_BYTES / 1024;
   return (
-    `[Memory Size Reminder] Your \`memory.md\` is now ${formatMemorySizeKiB(sizeBytes)} (target <= 32 KiB); `
+    `[Memory Size Reminder] Your \`memory.md\` is now ${formatMemorySizeKiB(sizeBytes)} (target <= ${targetKiB} KiB); `
     + "read `@alook-memory.md` to deduplicate/trim entries and move multi-step detail into `experiences/` "
     + "while preserving `## Red Lines` (no need to reply to this reminder)."
   );
