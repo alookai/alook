@@ -3,7 +3,6 @@
   "policy": "monotonic_loop_await_db_ratchet",
   "maxHitsBySite": {
     "src/api/src/routes/automation/operations.ts#GET /machines": 1,
-    "src/api/src/routes/bots/tasks.ts#resolveVisiblePeerBotsByScope": 1,
     "src/api/src/routes/machines/core.ts#DELETE /:id": 3,
     "src/api/src/routes/messages/forward.ts#POST /forward": 1,
     "src/api/src/routes/messages/properties.ts#GET /:id/properties": 1,

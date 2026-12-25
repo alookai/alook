@@ -312,4 +312,78 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
       waitUntilSpy.mockRestore()
     }
   })
+
+  it("P0-1 end-to-end: properties write/WS gating and Tasks read surfaces match Hide My Bots SSOT across server, Group DM, and owner's own bot", async () => {
+    const t0 = "2026-12-20T00:00:00.000Z"
+    handle.sqlite.exec(`
+      UPDATE community_server_member SET hide_my_bots = 1 WHERE id IN ('sm_owner_main', 'sm_other_main');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_otherbot_gdm', 'grp12345', 'b_other', 'access', '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('msg_srv_foreign_bot', 'b_other', 'Foreign bot in server', 'default', '${t0}', 'ch_main_pub', 10),
+        ('msg_srv_own_bot', 'b_maia', 'Owner own bot in server', 'default', '${t0}', 'ch_main_pub', 11),
+        ('msg_gdm_foreign_bot', 'b_other', 'Foreign bot in Group DM', 'default', '${t0}', 'grp12345', 2);
+    `)
+    const countEvents = (msgId: string) =>
+      (handle.sqlite.prepare("SELECT COUNT(*) as c FROM community_bot_task_event WHERE message_id = ?").get(msgId) as { c: number }).c
+
+    // 1. Server hide_my_bots=1 on u_other: b_other is hidden as human -> PUT writes 'marked' + WS, GET list & detail include it, DELETE writes 'done' + WS
+    wsEvents = []
+    expect((await botReq("PUT", "/messages/resolve/properties", {
+      channel: "/Alook#5620/general", seq: 10, property: { type: "mark", value: true, note: "Helping hidden bot" },
+    })).status).toBe(200)
+    expect(countEvents("msg_srv_foreign_bot")).toBe(1)
+    expect(taskUpdateEvents()).toHaveLength(1)
+    expect(((await (await humanReq("GET", "/bots/tasks")).json()) as { tasks: Array<{ id: string }> }).tasks.map((t) => t.id))
+      .toContain("msg_srv_foreign_bot")
+    expect((await humanReq("GET", "/bots/tasks/msg_srv_foreign_bot")).status).toBe(200)
+
+    wsEvents = []
+    expect((await botReq("DELETE", "/messages/resolve/properties", {
+      channel: "/Alook#5620/general", seq: 10, property: { type: "mark", value: true },
+    })).status).toBe(200)
+    expect(countEvents("msg_srv_foreign_bot")).toBe(2)
+    expect(taskUpdateEvents()).toHaveLength(1)
+
+    // 2. Owner's OWN bot (b_maia) even when u_owner has hide_my_bots=1 -> visible bot -> 0 events, 0 WS, 404 on detail
+    wsEvents = []
+    expect((await botReq("PUT", "/messages/resolve/properties", {
+      channel: "/Alook#5620/general", seq: 11, property: { type: "mark", value: true, note: "Own bot chatter" },
+    })).status).toBe(200)
+    expect(countEvents("msg_srv_own_bot")).toBe(0)
+    expect(taskUpdateEvents()).toEqual([])
+    expect((await humanReq("GET", "/bots/tasks/msg_srv_own_bot")).status).toBe(404)
+
+    // 3. Flip u_other to hide_my_bots=0 -> b_other is now visible bot -> 0 new events, 0 WS, 404 on detail (even with prior done rows!)
+    handle.sqlite.exec("UPDATE community_server_member SET hide_my_bots = 0 WHERE id = 'sm_other_main';")
+    wsEvents = []
+    expect((await botReq("PUT", "/messages/resolve/properties", {
+      channel: "/Alook#5620/general", seq: 10, property: { type: "mark", value: true, note: "Now visible bot" },
+    })).status).toBe(200)
+    expect(countEvents("msg_srv_foreign_bot")).toBe(2)
+    expect(taskUpdateEvents()).toEqual([])
+    expect((await humanReq("GET", "/bots/tasks/msg_srv_foreign_bot")).status).toBe(404)
+
+    // 4. Group DM non-friend foreign bot -> hidden as human -> writes event + WS + 200 on detail
+    wsEvents = []
+    expect((await botReq("PUT", "/messages/resolve/properties", {
+      channel: "/.group/grp12345", seq: 2, property: { type: "mark", value: true, note: "Helping gdm hidden bot" },
+    })).status).toBe(200)
+    expect(countEvents("msg_gdm_foreign_bot")).toBe(1)
+    expect(taskUpdateEvents()).toHaveLength(1)
+    expect((await humanReq("GET", "/bots/tasks/msg_gdm_foreign_bot")).status).toBe(200)
+
+    // 5. After accepted friendship in Group DM -> b_other becomes visible bot -> unmark/mark writes 0 events + 0 WS + 404 on detail
+    handle.sqlite.exec(`
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_owner_otherbot', 'u_owner', 'b_other', 'accepted', '${t0}', '${t0}');
+    `)
+    wsEvents = []
+    expect((await botReq("DELETE", "/messages/resolve/properties", {
+      channel: "/.group/grp12345", seq: 2, property: { type: "mark", value: true },
+    })).status).toBe(200)
+    expect(countEvents("msg_gdm_foreign_bot")).toBe(1)
+    expect(taskUpdateEvents()).toEqual([])
+    expect((await humanReq("GET", "/bots/tasks/msg_gdm_foreign_bot")).status).toBe(404)
+  })
 })

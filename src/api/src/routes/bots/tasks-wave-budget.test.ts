@@ -154,11 +154,24 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     insertEvent.run("ev-h-hid-2", "u-peer-hid", "b-peer-hid", "ch-pub", "msg-hmb", "progress", "Stealth 2", null, "2026-12-23T09:23:00.000Z")
     insertEvent.run("ev-h-hid-3", "u-peer-hid", "b-peer-hid", "ch-pub", "msg-hmb", "blocked", "Stealth 3", '["u-secret-blocker"]', "2026-12-23T09:24:00.000Z")
 
-    // 4. Multi-bot task where ONLY a visible peer is blocked on a distinct user (exercises delta blocker hydration)
+    // 4. Multi-bot task where a foreign peer bot is blocked on a distinct user (peer mark excluded from owned-bot view)
     insertMessage.run("msg-peer-blk", "ch-pub", "u-owner", "Peer-only blocker task", null, "2026-12-23T09:30:00.000Z", 6)
     insertMark.run("mk-pb-own", "b-own", "ch-pub", "msg-peer-blk", "Own running", 1, 0, null, "2026-12-23T09:30:10.000Z", "2026-12-23T09:30:10.000Z")
     insertMark.run("mk-pb-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "Blocked on PeerVisOwner", 0, 1, '["u-peer-vis"]', "2026-12-23T09:30:20.000Z", "2026-12-23T09:30:20.000Z")
     insertEvent.run("ev-pb-1", "u-peer-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "blocked", "Blocked on PeerVisOwner", '["u-peer-vis"]', "2026-12-23T09:30:20.000Z")
+
+    // 5. Other human teammate (included), hidden foreign bot in server with hide_my_bots=1 (included as human!),
+    // visible foreign bot running (404), owner's own bot even with hide_my_bots=1 (404), and visible bot blockedBy owner (200)
+    insertMessage.run("msg-human-teammate", "ch-pub", "u-peer-vis", "Teammate human request", null, "2026-12-23T09:40:00.000Z", 7)
+    insertMark.run("mk-ht-own", "b-own", "ch-pub", "msg-human-teammate", "Helping teammate", 1, 0, null, "2026-12-23T09:40:10.000Z", "2026-12-23T09:40:10.000Z")
+    insertMessage.run("msg-hidden-foreign-bot", "ch-pub", "b-peer-hid", "Hidden foreign bot request", null, "2026-12-23T09:40:30.000Z", 10)
+    insertMark.run("mk-hfb-own", "b-own", "ch-pub", "msg-hidden-foreign-bot", "Helping hidden bot as human", 1, 0, null, "2026-12-23T09:40:40.000Z", "2026-12-23T09:40:40.000Z")
+    insertMessage.run("msg-own-bot-chatter", "ch-pub", "b-own", "Owner own bot chatter", null, "2026-12-23T09:40:50.000Z", 11)
+    insertMark.run("mk-obc-own", "b-own", "ch-pub", "msg-own-bot-chatter", "Self chatter", 1, 0, null, "2026-12-23T09:40:55.000Z", "2026-12-23T09:40:55.000Z")
+    insertMessage.run("msg-bot-chatter", "ch-pub", "b-peer-vis", "Bot chatter", null, "2026-12-23T09:41:00.000Z", 8)
+    insertMark.run("mk-bc-own", "b-own", "ch-pub", "msg-bot-chatter", "Bot-to-bot note", 1, 0, null, "2026-12-23T09:41:10.000Z", "2026-12-23T09:41:10.000Z")
+    insertMessage.run("msg-bot-blocked-owner", "ch-pub", "b-peer-vis", "Bot escalation", null, "2026-12-23T09:42:00.000Z", 9)
+    insertMark.run("mk-bbo-own", "b-own", "ch-pub", "msg-bot-blocked-owner", "Need owner decision", 1, 1, '["u-owner"]', "2026-12-23T09:42:10.000Z", "2026-12-23T09:42:10.000Z")
 
     budgeted = createBudgetedD1(sqlite)
     env = {
@@ -196,7 +209,7 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(budgeted.counters.withSessionModes).toEqual(["first-primary", "first-primary"])
   })
 
-  it("multi-bot task (visible peer events + owned blocker + reply attachment) completes in <= 4 total D1 waves (3 post-auth)", async () => {
+  it("multi-bot task (with visible foreign peer bot excluded) completes in <= 4 total D1 waves (3 post-auth) with 0 peer leakage", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-multi")
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
@@ -206,14 +219,14 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     }
     expect(body.task.status).toBe("blocked")
     expect(body.task.blockedBy?.map((b) => b.id)).toEqual(["u-owner"])
-    expect(body.task.participants.map((p) => p.botId)).toEqual(["b-own", "b-peer-vis"])
+    expect(body.task.participants.map((p) => p.botId)).toEqual(["b-own"])
     expect(body.replies[0]?.attachments?.map((a) => a.id)).toEqual(["att-reply"])
-    expect(body.events.map((e) => e.id)).toEqual(["ev-m-2", "ev-m-1"])
+    expect(body.events.map((e) => e.id)).toEqual(["ev-m-1"])
 
-    // Wave 0: auth | Wave 1: preflight | Wave 2: detail | Wave 3: Promise.all([resolvePeers, hydrateReplies, resolveOwnedBlockers])
+    // Wave 0: auth | Wave 1: preflight | Wave 2: detail (owned bots only in SQL) | Wave 3: Promise.all([hydrateReplies, resolveOwnedBlockers])
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(16)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(14)
   })
 
   it("historical pagination (?before=) routes data reads to first-unconstrained replica", async () => {
@@ -223,16 +236,16 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(res.status).toBe(200)
     const body = (await res.json()) as { replies: Array<{ id: string }>; events: Array<{ id: string }> }
     expect(body.replies.map((r) => r.id)).toEqual(["msg-multi-r1"])
-    expect(body.events.map((e) => e.id)).toEqual(["ev-m-2"])
+    expect(body.events).toEqual([])
 
     // Auth middleware uses first-primary; route data queries use first-unconstrained for ?before=
     expect(budgeted.counters.withSessionModes).toEqual(["first-primary", "first-unconstrained"])
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(16)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(14)
   })
 
-  it("Hide My Bots fail-closed isolation with hasMoreEvents + hiddenPeerBotIds > 0 completes in <= 5 waves with zero leakage", async () => {
+  it("owned-only SQL filtering excludes hidden peer bots with 0 re-fetch waves and completes in <= 3 total D1 waves", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-hmb?limit=2")
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
@@ -253,25 +266,26 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(rawJson).not.toContain("u-secret-blocker")
     expect(rawJson).not.toContain("SecretBlocker")
 
-    // Wave 0: auth | Wave 1: preflight | Wave 2: detail | Wave 3: resolvePeers | Wave 4: listBotTaskEventsPage
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    // Wave 0: auth | Wave 1: preflight | Wave 2: detail (0 peer lookup, 0 re-fetch wave!)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(15)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(11)
   })
 
-  it("visible-peer-only blocker resolves via delta lookup after peer visibility gate", async () => {
+  it("excludes foreign peer-only blocked mark so task stays running with 0 peer blocker lookups (<= 3 waves)", async () => {
     const res = await callApi("/api/community/bots/tasks/msg-peer-blk")
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
-      task: { status: string; blockedBy?: Array<{ id: string; name: string }> }
+      task: { status: string; blockedBy?: Array<{ id: string; name: string }>; participants: Array<{ botId: string }> }
       events: Array<{ id: string; blockedBy?: Array<{ id: string }> }>
     }
-    expect(body.task.status).toBe("blocked")
-    expect(body.task.blockedBy).toEqual([expect.objectContaining({ id: "u-peer-vis", name: "PeerVisOwner" })])
-    expect(body.events[0]?.blockedBy?.map((b) => b.id)).toEqual(["u-peer-vis"])
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(body.task.status).toBe("running")
+    expect(body.task.blockedBy).toBeUndefined()
+    expect(body.task.participants.map((p) => p.botId)).toEqual(["b-own"])
+    expect(body.events).toEqual([])
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
     expect(budgeted.counters.d1Batches).toBe(2)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(15)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(11)
   })
 
   it("unauthorized private channel request returns 404 in <= 2 waves (preflight only, zero detail queries)", async () => {
@@ -281,5 +295,37 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(budgeted.counters.d1Batches).toBe(1)
     expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(4)
     expect(budgeted.counters.sqlLog.some((sql) => sql.includes("community_bot_task_event"))).toBe(false)
+  })
+
+  it("honors Hide My Bots across list & detail: includes human teammates & hidden foreign bots while excluding visible bots and owner's own bots unless blockedBy owner", async () => {
+    const listRes = await callApi("/api/community/bots/tasks")
+    expect(listRes.status).toBe(200)
+    const listBody = (await listRes.json()) as { tasks: Array<{ id: string }> }
+    const ids = listBody.tasks.map((t) => t.id)
+    expect(ids).toContain("msg-human-teammate")
+    expect(ids).toContain("msg-hidden-foreign-bot")
+    expect(ids).toContain("msg-bot-blocked-owner")
+    expect(ids).not.toContain("msg-bot-chatter")
+    expect(ids).not.toContain("msg-own-bot-chatter")
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+
+    budgeted.reset()
+    const teammateRes = await callApi("/api/community/bots/tasks/msg-human-teammate")
+    expect(teammateRes.status).toBe(200)
+
+    const hiddenForeignRes = await callApi("/api/community/bots/tasks/msg-hidden-foreign-bot")
+    expect(hiddenForeignRes.status).toBe(200)
+
+    const ownBotRes = await callApi("/api/community/bots/tasks/msg-own-bot-chatter")
+    expect(ownBotRes.status).toBe(404)
+
+    const botChatterRes = await callApi("/api/community/bots/tasks/msg-bot-chatter")
+    expect(botChatterRes.status).toBe(404)
+
+    const botBlockedOwnerRes = await callApi("/api/community/bots/tasks/msg-bot-blocked-owner")
+    expect(botBlockedOwnerRes.status).toBe(200)
+    const body = (await botBlockedOwnerRes.json()) as { task: { status: string; blockedBy?: Array<{ id: string }> } }
+    expect(body.task.status).toBe("blocked")
+    expect(body.task.blockedBy?.map((b) => b.id)).toEqual(["u-owner"])
   })
 })
