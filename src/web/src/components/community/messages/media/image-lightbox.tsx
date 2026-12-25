@@ -15,12 +15,14 @@ import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
 import {
+  computePaintedImageRect,
   type ImageDimensions,
   isPointInsidePaintedImage,
   validImageDimensions,
 } from "./image-lightbox-layout"
 import { useRemoteImageAttempt } from "@/components/remote-image/remote-image-attempt"
 import { useImageLightboxZoom } from "./image-lightbox-zoom"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useLightboxFlight, useLightboxSession, type LightboxCloseRunner, type LightboxTransitionKind } from "@/hooks/use-lightbox-flight"
 
 function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseRunner, closing, transitionKind }: {
@@ -57,6 +59,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
 
   const thumbnailReady = !!image.thumbnailUrl && thumbnailStatus === "ready"
   const originalReady = originalStatus === "ready"
+  const canInteract = thumbnailReady || originalReady
   const stageRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<{ pointerId: number; x: number; y: number; suppressClose: boolean; swipe: boolean } | null>(null)
   const activePointersRef = useRef(new Set<number>())
@@ -68,10 +71,14 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
   const saveMeme = useSaveAttachmentToMemes(image.attachmentId, image.originalUrl)
   const downloading = download.state.status === "downloading"
   const downloadStatus = fileDownloadStatusText(download.state)
-  const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady, {
+  const { frameRef, view, reset, compensateScale, zoomIn, zoomOut, handlers } = useImageLightboxZoom(canInteract, {
     disableFitTouchPan: Boolean(onNavigate),
     onInteractionReset: clearRootInteraction,
   })
+  const viewRef = useLatestRef(view)
+  const dimensionsRef = useLatestRef(dimensions)
+  const thumbnailImageRef = useLatestRef(thumbnailImage)
+  const compensatedLegacyDimsRef = useRef(false)
   const naturalDimensions = dimensions
     ?? validImageDimensions(originalImage?.naturalWidth, originalImage?.naturalHeight)
     ?? validImageDimensions(thumbnailImage?.naturalWidth, thumbnailImage?.naturalHeight)
@@ -96,7 +103,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     originRect: image.originRect,
     naturalDimensions,
     maxDimensions: dimensions,
-    hasVisual: thumbnailReady || originalReady,
+    hasVisual: canInteract,
     view,
     transitionKind,
     registerCloseRunner,
@@ -108,9 +115,50 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
 
   useLayoutEffect(() => {
     if (originalStatus !== "ready" || !originalImage) return
-    const naturalDimensions = validImageDimensions(originalImage.naturalWidth, originalImage.naturalHeight)
-    setDimensions(knownDimensions ?? naturalDimensions)
-  }, [knownDimensions, originalImage, originalStatus, setDimensions])
+    const originalNatural = validImageDimensions(originalImage.naturalWidth, originalImage.naturalHeight)
+    if (!knownDimensions && !dimensionsRef.current && !compensatedLegacyDimsRef.current && originalNatural) {
+      const currentView = viewRef.current
+      const isZoomedOrPanned = currentView.scale !== 1 || currentView.x !== 0 || currentView.y !== 0
+      const bounds = frameRef.current?.getBoundingClientRect()
+      if (isZoomedOrPanned && bounds && bounds.width > 0 && bounds.height > 0) {
+        const thumb = thumbnailImageRef.current
+        const prevNatural = validImageDimensions(thumb?.naturalWidth, thumb?.naturalHeight) ?? originalNatural
+        const prevFit = computePaintedImageRect({
+          frame: bounds,
+          natural: prevNatural,
+          maxDimensions: undefined,
+          view: { scale: 1, x: 0, y: 0 },
+        })
+        const nextFit = computePaintedImageRect({
+          frame: bounds,
+          natural: originalNatural,
+          maxDimensions: originalNatural,
+          view: { scale: 1, x: 0, y: 0 },
+        })
+        if (
+          prevFit
+          && nextFit
+          && prevFit.width > 0
+          && nextFit.width > 0
+          && Math.abs(prevFit.width - nextFit.width) > 0.5
+        ) {
+          compensatedLegacyDimsRef.current = true
+          compensateScale(prevFit.width / nextFit.width)
+        }
+      }
+    }
+    setDimensions(knownDimensions ?? originalNatural)
+  }, [
+    compensateScale,
+    dimensionsRef,
+    frameRef,
+    knownDimensions,
+    originalImage,
+    originalStatus,
+    setDimensions,
+    thumbnailImageRef,
+    viewRef,
+  ])
 
   function handleRootPointerDown(event: PointerEvent<HTMLDivElement>) {
     activePointersRef.current.add(event.pointerId)
@@ -215,9 +263,9 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         data-closing={closing ? "true" : undefined}
         className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-1 self-center rounded-lg border border-border bg-background p-1"
       >
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom out" disabled={!originalReady} onClick={zoomOut}><MinusIcon /></IconButton>
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Fit image" disabled={!originalReady || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></IconButton>
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom in" disabled={!originalReady} onClick={zoomIn}><PlusIcon /></IconButton>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom out" disabled={!canInteract} onClick={zoomOut}><MinusIcon /></IconButton>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Fit image" disabled={!canInteract || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></IconButton>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom in" disabled={!canInteract} onClick={zoomIn}><PlusIcon /></IconButton>
         <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
         {saveMeme.canSave && (
           <IconButton
@@ -267,9 +315,9 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         data-native-context-menu="true"
         role="region"
         aria-label={onNavigate ? "Image preview. Use left and right arrows to change image when fitted, plus and minus to zoom, arrow keys to pan when zoomed, and zero to fit." : "Image preview. Use plus and minus to zoom, arrow keys to pan, and zero to fit."}
-        tabIndex={originalReady || onNavigate ? 0 : -1}
-        className={`relative z-0 min-h-0 w-full flex-1 select-none overflow-visible ${originalReady ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
-        style={{ touchAction: originalReady ? "none" : undefined }}
+        tabIndex={canInteract || onNavigate ? 0 : -1}
+        className={`relative z-0 min-h-0 w-full flex-1 select-none overflow-visible ${canInteract ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
+        style={{ touchAction: canInteract ? "none" : undefined }}
         {...handlers}
         onKeyDown={event => {
           if (onNavigate && view.scale === 1 && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
@@ -328,6 +376,18 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           </div>
         )}
       </div>
+      {thumbnailReady && originalStatus === "pending" && (
+        <div
+          data-testid={tid.imageLightboxOriginalLoading}
+          data-closing={closing ? "true" : undefined}
+          role="status"
+          aria-live="polite"
+          className="alook-lightbox-chrome pointer-events-none absolute bottom-3 left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur-sm"
+        >
+          <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+          <span>Loading original…</span>
+        </div>
+      )}
       {originalStatus === "error" && (
         <div
           data-testid={tid.imageLightboxError}
