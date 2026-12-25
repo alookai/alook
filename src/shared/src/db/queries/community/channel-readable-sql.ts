@@ -1,9 +1,10 @@
-import { aliasedTable, and, eq, isNull, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { aliasedTable, and, eq, isNotNull, isNull, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityServerMember,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
@@ -338,4 +339,90 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
 } {
   const plan = createFlatChannelReadablePlan(prefix, userId, opts);
   return { query: plan.apply(query), where: plan.where, viewerUser: plan.viewerUser, anchorCategory: plan.anchorCategory };
+}
+
+/**
+ * Single-query SQL form of canonical `Hide My Bots` / `hide as human`
+ * classification (`resolveHiddenBotIds` / `scopeForChannel`) for a human
+ * viewer `viewerUserId` in `channel` (0 extra D1 waves, 0 full-table scans):
+ * - A message author is a **visible bot** iff `author.isBot = 1` AND:
+ *   1. `author.ownerUserId = viewerUserId` (viewer's own bot — always visible as bot), OR
+ *   2. server channel (`channel.serverId IS NOT NULL`) AND `COALESCE(owner_sm.hide_my_bots, 1) = 0`, OR
+ *   3. non-server non-`work_thread` channel (`dm`/`group_dm`/group thread) AND an `accepted`
+ *      `community_friendship` row connects `viewerUserId` and `author.id`.
+ * - Otherwise (`isHumanOrHiddenBotWhere`), the author is either a human (`isBot = 0`)
+ *   or a foreign bot masked as human in `channel`'s scope.
+ * Both LEFT JOINs are guarded by `+author.isBot = 1` so human authors
+ * short-circuit with zero extra index seeks.
+ */
+export function createAuthorVisibleBotPlan(
+  prefix: string,
+  viewerUserId: string | SQLWrapper,
+  refs: {
+    author: { id: SQLWrapper; isBot: SQLWrapper; ownerUserId: SQLWrapper };
+    channel?: { serverId: SQLWrapper; type: SQLWrapper };
+  },
+) {
+  const ownerSm = alias(communityServerMember, `${prefix}_owner_sm`);
+  const friend = alias(communityFriendship, `${prefix}_fr`);
+  const { author } = refs;
+  const channel = refs.channel ?? { serverId: communityChannel.serverId, type: communityChannel.type };
+
+  // Single O(1) UNIQUE seek on uq_friendship_active(MIN(requester_id, addressee_id), MAX(requester_id, addressee_id))
+  // WHERE status IN ('pending', 'accepted'), plus single O(1) UNIQUE seek on uq_server_member_server_user.
+  // Both LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
+  const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
+    query
+      .leftJoin(
+        ownerSm,
+        and(
+          sql`+${author.isBot} = 1`,
+          isNotNull(channel.serverId),
+          eq(ownerSm.serverId, channel.serverId),
+          eq(ownerSm.userId, author.ownerUserId),
+        ),
+      )
+      .leftJoin(
+        friend,
+        and(
+          sql`+${author.isBot} = 1`,
+          isNull(channel.serverId),
+          sql`${channel.type} <> 'work_thread'`,
+          sql`MIN(${friend.requesterId}, ${friend.addresseeId}) = MIN(${viewerUserId}, ${author.id})`,
+          sql`MAX(${friend.requesterId}, ${friend.addresseeId}) = MAX(${viewerUserId}, ${author.id})`,
+          sql`${friend.status} IN ('pending', 'accepted')`,
+          sql`+${friend.status} = 'accepted'`,
+        ),
+      ) as TQuery;
+
+  const isVisibleBotWhere = sql<boolean>`(
+    +${author.isBot} = 1
+    AND (
+      COALESCE(${author.ownerUserId}, '') = ${viewerUserId}
+      OR (${channel.serverId} IS NOT NULL AND COALESCE(${ownerSm.hideMyBots}, 1) = 0)
+      OR (
+        ${channel.serverId} IS NULL
+        AND ${channel.type} <> 'work_thread'
+        AND ${friend.id} IS NOT NULL
+      )
+    )
+  )`;
+
+  const isHumanOrHiddenBotWhere = sql<boolean>`(
+    +${author.isBot} = 0
+    OR (
+      COALESCE(${author.ownerUserId}, '') <> ${viewerUserId}
+      AND (
+        (${channel.serverId} IS NOT NULL AND COALESCE(${ownerSm.hideMyBots}, 1) = 1)
+        OR (
+          ${channel.serverId} IS NULL
+          AND (${channel.type} = 'work_thread' OR ${friend.id} IS NULL)
+        )
+      )
+    )
+  )`;
+
+  const isVisibleBotSelect = sql<number>`CASE WHEN ${isVisibleBotWhere} THEN 1 ELSE 0 END`;
+
+  return { apply, isVisibleBotWhere, isHumanOrHiddenBotWhere, isVisibleBotSelect };
 }

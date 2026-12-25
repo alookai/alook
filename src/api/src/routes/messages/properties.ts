@@ -161,8 +161,16 @@ function hasExactMutationKeys(raw: unknown): raw is {
   )
 }
 
-async function resolveTarget(db: Database, userId: string, raw: unknown) {
-  const target = await resolveMessageRefForBot(db, userId, raw, { requireSurfaceAccess: true })
+async function resolveTarget(
+  db: Database,
+  userId: string,
+  raw: unknown,
+  opts?: { visibilityForUserId?: string | null },
+) {
+  const target = await resolveMessageRefForBot(db, userId, raw, {
+    requireSurfaceAccess: true,
+    ...(opts?.visibilityForUserId ? { visibilityForUserId: opts.visibilityForUserId } : {}),
+  })
   if (!target.ok) return target
 
   const channelType =
@@ -441,7 +449,9 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 
   const db = getPrimaryDb(c.env.DB)
   const fanoutDeps = makeFanoutDeps(c, db)
-  const target = await resolveTarget(db, agentActor.userId, raw)
+  const target = await resolveTarget(db, agentActor.userId, raw, {
+    visibilityForUserId: agentActor.ownerUserId,
+  })
   if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
 
   if (!hasExactMutationKeys(raw)) {
@@ -704,7 +714,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         .catch(() => null))
 
     const ownerUserId = agentActor.ownerUserId
-    const isHumanAuthored = target.authorIsBot === false
+    const isHumanOrHiddenAuthor = target.authorIsVisibleBot === false
 
     if (action === "remove") {
       const finalNote =
@@ -718,7 +728,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         changedRow && typeof changedRow === "object" && "blockedBy" in changedRow
           ? parseStoredBlockedBy(changedRow.blockedBy)
           : []
-      const wasRelevant = isHumanAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+      const wasRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
       const [follow] = await Promise.all([
         syncMarkChannelFollow(fanoutDeps, c, {
           botId: agentActor.userId,
@@ -733,7 +743,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
               botId: agentActor.userId,
               channelId: target.channelId,
               messageId: target.messageId,
-              kind: isHumanAuthored ? "done" : null,
+              kind: isHumanOrHiddenAuthor ? "done" : null,
               state: "done",
               note: finalNote,
               at: new Date().toISOString(),
@@ -771,14 +781,20 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     )
     const prevBlocked = Boolean(prevMark?.blocked)
     const prevBlockedBy = prevMark?.blockedBy ?? []
-    const nextBlocked = effectiveBlocked !== undefined ? effectiveBlocked : prevBlocked
+    const nextBlocked = returnedMark
+      ? returnedMark.blocked
+      : effectiveBlocked !== undefined
+        ? effectiveBlocked
+        : prevBlocked
     const nextBlockedBy = !nextBlocked
       ? []
-      : resolvedBlockedByIds !== undefined
-        ? (resolvedBlockedByIds ?? [])
-        : prevBlockedBy
-    const wasRelevant = isHumanAuthored || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
-    const isRelevant = isHumanAuthored || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
+      : returnedMark
+        ? returnedMark.blockedBy
+        : resolvedBlockedByIds !== undefined
+          ? (resolvedBlockedByIds ?? [])
+          : prevBlockedBy
+    const wasRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+    const isRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
     const appendTaskEventPromise = changed && taskMutation.broadcast && ownerUserId && (wasRelevant || isRelevant)
       ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
           ownerUserId,

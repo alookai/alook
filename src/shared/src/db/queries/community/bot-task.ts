@@ -31,7 +31,7 @@ import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize";
 import { jsonTextSet } from "../json-set";
-import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
+import { applyFlatChannelReadableFilter, createAuthorVisibleBotPlan } from "./channel-readable-sql";
 import { serializeBlockedByIds } from "./mark";
 
 export const BOT_TASK_EVENT_KINDS = ["marked", "progress", "blocked", "hold", "resumed", "done"] as const;
@@ -139,9 +139,9 @@ export function buildDeleteBotTaskEventsForUsersInChannelTree(
 
 const msgAuthor = alias(user, "msg_author");
 
-function buildOwnerTaskMarkEligibilitySql(ownerUserId: string): SQL {
+function buildOwnerTaskMarkEligibilitySql(isHumanOrHiddenBotWhere: SQL<boolean>, ownerUserId: string): SQL {
   return or(
-    sql`+${msgAuthor.isBot} = 0`,
+    isHumanOrHiddenBotWhere,
     and(
       sql`${communityMessageMark.blocked} != 0`,
       isNotNull(communityMessageMark.blockedBy),
@@ -173,24 +173,30 @@ export async function hasOwnerBotTasks(
   const uniqueBotIds = [...new Set(botIds)];
   if (uniqueBotIds.length === 0) return false;
   const ownedBotIdsJson = JSON.stringify(uniqueBotIds);
+  const activeAuthorVis = createAuthorVisibleBotPlan("hbt_act_avb", ownerUserId, { author: msgAuthor });
   const activeRead = applyFlatChannelReadableFilter(
-    db
-      .select({ ok: sql<number>`1`.as("ok") })
-      .from(sql`json_each(${ownedBotIdsJson}) AS owned_bot`)
-      .crossJoin(communityMessageMark)
-      .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
-      .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+    activeAuthorVis.apply(
+      db
+        .select({ ok: sql<number>`1`.as("ok") })
+        .from(sql`json_each(${ownedBotIdsJson}) AS owned_bot`)
+        .crossJoin(communityMessageMark)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+    ),
     "hbt_act",
     communityMessageMark.userId,
   );
+  const doneAuthorVis = createAuthorVisibleBotPlan("hbt_done_avb", ownerUserId, { author: msgAuthor });
   const doneRead = applyFlatChannelReadableFilter(
-    db
-      .select({ ok: sql<number>`1`.as("ok") })
-      .from(communityBotTaskEvent)
-      .innerJoin(communityMessage, eq(communityMessage.id, communityBotTaskEvent.messageId))
-      .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    doneAuthorVis.apply(
+      db
+        .select({ ok: sql<number>`1`.as("ok") })
+        .from(communityBotTaskEvent)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityBotTaskEvent.messageId))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    ),
     "hbt_done",
     communityBotTaskEvent.botId,
   );
@@ -199,7 +205,7 @@ export async function hasOwnerBotTasks(
       .where(and(
         eq(communityMessageMark.userId, sql<string>`CAST(owned_bot.value AS TEXT)`),
         isNull(communityMessage.deletedAt),
-        buildOwnerTaskMarkEligibilitySql(ownerUserId),
+        buildOwnerTaskMarkEligibilitySql(activeAuthorVis.isHumanOrHiddenBotWhere, ownerUserId),
         activeRead.where,
       ))
       .limit(1),
@@ -209,7 +215,7 @@ export async function hasOwnerBotTasks(
         eq(communityBotTaskEvent.kind, "done"),
         gte(communityBotTaskEvent.createdAt, doneSinceIso),
         buildOwnedBotEventIdSql(ownedBotIdsJson),
-        sql`+${msgAuthor.isBot} = 0`,
+        doneAuthorVis.isHumanOrHiddenBotWhere,
         isNull(communityMessage.deletedAt),
         doneRead.where,
       ))
@@ -219,7 +225,6 @@ export async function hasOwnerBotTasks(
 }
 
 const taskTargetCols = {
-  messageAuthorIsBot: msgAuthor.isBot,
   messageContent: communityMessage.content,
   messageSeq: communityMessage.seq,
   messageCreatedAt: sql<string>`${communityMessage.createdAt}`.as("message_created_at"),
@@ -321,28 +326,31 @@ export async function listOwnerBotTaskData(
     sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
     jsonTextSet(db, uniqueAnchorIds),
   );
-  const eligibilityCond = buildOwnerTaskMarkEligibilitySql(opts.ownerUserId);
 
   const perBotQueries = uniqueBotIds.map((botId) => {
+    const actAuthorVis = createAuthorVisibleBotPlan("lbt_act_avb", opts.ownerUserId, { author: msgAuthor });
     const read = applyFlatChannelReadableFilter(
-      db
-        .select({
-          botId: communityMessageMark.userId,
-          channelId: communityMessageMark.channelId,
-          messageId: communityMessageMark.messageId,
-          note: communityMessageMark.note,
-          blocked: communityMessageMark.blocked,
-          blockedBy: communityMessageMark.blockedBy,
-          hold: communityMessageMark.hold,
-          holdBy: communityMessageMark.holdBy,
-          createdAt: communityMessageMark.createdAt,
-          updatedAt: communityMessageMark.updatedAt,
-          ...taskTargetCols,
-        })
-        .from(communityMessageMark)
-        .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
-        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
-        .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+      actAuthorVis.apply(
+        db
+          .select({
+            botId: communityMessageMark.userId,
+            channelId: communityMessageMark.channelId,
+            messageId: communityMessageMark.messageId,
+            note: communityMessageMark.note,
+            blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
+            hold: communityMessageMark.hold,
+            holdBy: communityMessageMark.holdBy,
+            createdAt: communityMessageMark.createdAt,
+            updatedAt: communityMessageMark.updatedAt,
+            messageAuthorIsVisibleBot: actAuthorVis.isVisibleBotSelect.as("message_author_is_visible_bot"),
+            ...taskTargetCols,
+          })
+          .from(communityMessageMark)
+          .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+          .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+          .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+      ),
       "lbt_act",
       botId,
     );
@@ -350,7 +358,7 @@ export async function listOwnerBotTaskData(
       .where(and(
         eq(communityMessageMark.userId, botId),
         isNull(communityMessage.deletedAt),
-        eligibilityCond,
+        buildOwnerTaskMarkEligibilitySql(actAuthorVis.isHumanOrHiddenBotWhere, opts.ownerUserId),
         anchorCond,
         read.where,
       ))
@@ -358,20 +366,24 @@ export async function listOwnerBotTaskData(
       .limit(maxActivePerBot);
   });
 
+  const doneAuthorVis = createAuthorVisibleBotPlan("lbt_done_avb", opts.ownerUserId, { author: msgAuthor });
   const recentDoneRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        botId: communityBotTaskEvent.botId,
-        channelId: communityBotTaskEvent.channelId,
-        messageId: communityBotTaskEvent.messageId,
-        note: communityBotTaskEvent.note,
-        createdAt: communityBotTaskEvent.createdAt,
-        ...taskTargetCols,
-      })
-      .from(communityBotTaskEvent)
-      .innerJoin(communityMessage, eq(communityBotTaskEvent.messageId, communityMessage.id))
-      .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    doneAuthorVis.apply(
+      db
+        .select({
+          botId: communityBotTaskEvent.botId,
+          channelId: communityBotTaskEvent.channelId,
+          messageId: communityBotTaskEvent.messageId,
+          note: communityBotTaskEvent.note,
+          createdAt: communityBotTaskEvent.createdAt,
+          messageAuthorIsVisibleBot: doneAuthorVis.isVisibleBotSelect.as("message_author_is_visible_bot"),
+          ...taskTargetCols,
+        })
+        .from(communityBotTaskEvent)
+        .innerJoin(communityMessage, eq(communityBotTaskEvent.messageId, communityMessage.id))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    ),
     "lbt_done",
     communityBotTaskEvent.botId,
   );
@@ -381,7 +393,7 @@ export async function listOwnerBotTaskData(
       eq(communityBotTaskEvent.kind, "done"),
       gte(communityBotTaskEvent.createdAt, opts.doneSinceIso),
       buildOwnedBotEventIdSql(ownedBotIdsJson),
-      sql`+${msgAuthor.isBot} = 0`,
+      doneAuthorVis.isHumanOrHiddenBotWhere,
       isNull(communityMessage.deletedAt),
       anchorCond,
       recentDoneRead.where,
@@ -400,6 +412,7 @@ export async function getOwnerBotTaskDetailPreflight(
   ownerUserId: string,
   messageId: string,
 ) {
+  const preflightAuthorVis = createAuthorVisibleBotPlan("dbt_pre_avb", ownerUserId, { author: user });
   const [ownedBots, messageRows, authRows] = await runBatch(db, [
     db
       .select({
@@ -411,13 +424,16 @@ export async function getOwnerBotTaskDetailPreflight(
       .from(user)
       .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
       .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerUserId), isNull(user.deletedAt))),
-    db
-      .select({
-        ...messageAuthorCoreCols,
-        authorIsBot: user.isBot,
-      })
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
+    preflightAuthorVis.apply(
+      db
+        .select({
+          ...messageAuthorCoreCols,
+          authorIsVisibleBot: preflightAuthorVis.isVisibleBotSelect.as("author_is_visible_bot"),
+        })
+        .from(communityMessage)
+        .innerJoin(user, eq(communityMessage.authorId, user.id))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId)),
+    )
       .where(eq(communityMessage.id, messageId))
       .limit(1),
     buildChannelIdAuthQuery(

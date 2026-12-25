@@ -361,7 +361,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const eligibleActiveMarks = activeMarks.filter(
       (m) =>
         botById.has(m.botId)
-        && (!m.messageAuthorIsBot
+        && (!m.messageAuthorIsVisibleBot
           || (m.blocked !== 0 && parseMarkBlockedBy(m.blockedBy).includes(authUser.userId))),
     )
     const blockerIds = new Set<string>()
@@ -399,7 +399,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, blockerById, 280)
     }
     for (const d of recentDoneEvents) {
-      if (d.messageAuthorIsBot) continue
+      if (d.messageAuthorIsVisibleBot) continue
       const bot = botById.get(d.botId)
       if (bot) upsertDoneParticipant(ensureBucket(d).byBot, bot, clip(d.note, 280), d.createdAt)
     }
@@ -432,14 +432,14 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: "task not found" }, 404)
 
     const botById = buildBotMap(ownedBots)
-    const isHumanAuthored = !sourceMessage.authorIsBot
+    const isHumanOrHiddenAuthor = !sourceMessage.authorIsVisibleBot
     const detailData = await withD1Retry(
       () => queries.communityBotTask.getOwnerBotTaskDetailData(db, {
         ownerUserId: authUser.userId,
         botIds: [...botById.keys()],
         messageId,
         channelId: sourceMessage.channelId,
-        includeDoneEvents: isHumanAuthored,
+        includeDoneEvents: isHumanOrHiddenAuthor,
         ...(sourceMessage.replyToId ? { sourceReplyToId: sourceMessage.replyToId } : {}),
         ...(beforeCursor ? { before: beforeCursor } : {}),
         limit: pageLimit,
@@ -450,9 +450,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const eligibleActiveMarks = detailData.activeMarks.filter(
       (m) =>
         botById.has(m.botId)
-        && (isHumanAuthored || (m.blocked !== 0 && parseMarkBlockedBy(m.blockedBy).includes(authUser.userId))),
+        && (isHumanOrHiddenAuthor || (m.blocked !== 0 && parseMarkBlockedBy(m.blockedBy).includes(authUser.userId))),
     )
-    const doneEvents = isHumanAuthored
+    const doneEvents = isHumanOrHiddenAuthor
       ? (detailData.doneEvents ?? detailData.events.filter((ev) => ev.kind === "done"))
           .filter((ev) => botById.has(ev.botId))
       : []

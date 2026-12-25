@@ -14,19 +14,28 @@ vi.mock("nanoid", () => ({ nanoid: vi.fn(() => "m_generated") }));
 
 
 describe("getMessageIdentityByChannelAndSeq", () => {
-  it("projects only message identity and author bot flag for channel-scoped resolution", async () => {
-    const db = createSelectMock([{ id: "m_42", channelId: "ch_1", authorId: "u_1", authorIsBot: false }]);
+  it("projects only message identity for channel-scoped resolution when visibilityForUserId is omitted", async () => {
+    const db = createSelectMock([{ id: "m_42", channelId: "ch_1", authorId: "u_1" }]);
     await expect(messageQueries.getMessageIdentityByChannelAndSeq(
       db,
       { channelId: "ch_1" },
       42,
-    )).resolves.toEqual({ id: "m_42", channelId: "ch_1", authorId: "u_1", authorIsBot: false });
+    )).resolves.toEqual({ id: "m_42", channelId: "ch_1", authorId: "u_1" });
     expect(db.select).toHaveBeenCalledWith({
       id: communityMessage.id,
       channelId: communityMessage.channelId,
       authorId: communityMessage.authorId,
-      authorIsBot: user.isBot,
     });
+  });
+
+  it("projects authorIsVisibleBot when visibilityForUserId is provided", async () => {
+    const db = createSelectMock([{ id: "m_42", channelId: "ch_1", authorId: "b_1", authorIsVisibleBot: 1 }]);
+    await expect(messageQueries.getMessageIdentityByChannelAndSeq(
+      db,
+      { channelId: "ch_1" },
+      42,
+      { visibilityForUserId: "u_owner" },
+    )).resolves.toEqual({ id: "m_42", channelId: "ch_1", authorId: "b_1", authorIsVisibleBot: true });
   });
 });
 

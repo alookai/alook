@@ -134,7 +134,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       }),
     })
     mockResolveMessageRefForBot.mockResolvedValue({
-      ok: true, channelId: "ch_1", messageId: "msg_1", authorId: "owner_1", authorIsBot: false,
+      ok: true, channelId: "ch_1", messageId: "msg_1", authorId: "owner_1", authorIsVisibleBot: false,
       channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
     })
 
@@ -587,44 +587,44 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityBotTask.listOwnerBotTaskData.mockResolvedValue({
       activeMarks: [
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_1", messageAuthorIsBot: false, note: longLine, blocked: 1, blockedBy: '["owner_1"]',
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_1", messageAuthorIsVisibleBot: 0, note: longLine, blocked: 1, blockedBy: '["owner_1"]',
           createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z",
           messageContent: `${longLine}\nDetails`, messageSeq: 41, messageCreatedAt: "2026-12-22T00:55:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_2", channelId: "ch_1", messageId: "msg_2", messageAuthorIsBot: false, note: null, blocked: 0, hold: 0,
+          botId: "bot_2", channelId: "ch_1", messageId: "msg_2", messageAuthorIsVisibleBot: 0, note: null, blocked: 0, hold: 0,
           createdAt: "2026-12-22T01:02:00.000Z", updatedAt: null,
           messageContent: "   ", messageSeq: 42, messageCreatedAt: "2026-12-22T01:00:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_hold", messageAuthorIsBot: false, note: "Deferred to Q2", blocked: 0, hold: 1, holdBy: '["owner_1"]',
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_hold", messageAuthorIsVisibleBot: 0, note: "Deferred to Q2", blocked: 0, hold: 1, holdBy: '["owner_1"]',
           createdAt: "2026-12-22T01:01:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z",
           messageContent: "Deferred billing export", messageSeq: 43, messageCreatedAt: "2026-12-22T00:59:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_blk_owner", messageAuthorIsBot: true, note: "Need owner OK", blocked: 1, blockedBy: '["owner_1"]',
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_blk_owner", messageAuthorIsVisibleBot: 1, note: "Need owner OK", blocked: 1, blockedBy: '["owner_1"]',
           createdAt: "2026-12-22T01:00:30.000Z", updatedAt: "2026-12-22T01:09:30.000Z",
           messageContent: "Bot message needing owner", messageSeq: 44, messageCreatedAt: "2026-12-22T00:58:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
-        // Defense-in-depth JS filter: bot-authored running/hold/blocked-by-other and foreign bot rows are strictly dropped
+        // Defense-in-depth JS filter: visible-bot running/hold/blocked-by-other and foreign bot rows are strictly dropped
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_run", messageAuthorIsBot: true, note: "Bot running", blocked: 0, hold: 0,
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_run", messageAuthorIsVisibleBot: 1, note: "Bot running", blocked: 0, hold: 0,
           createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:08:00.000Z",
           messageContent: "Should be excluded", messageSeq: 45, messageCreatedAt: "2026-12-22T00:57:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_blk_other", messageAuthorIsBot: true, note: "Blocked by other", blocked: 1, blockedBy: '["owner_1_extra"]',
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_blk_other", messageAuthorIsVisibleBot: 1, note: "Blocked by other", blocked: 1, blockedBy: '["owner_1_extra"]',
           createdAt: "2026-12-22T01:03:30.000Z", updatedAt: "2026-12-22T01:08:30.000Z",
           messageContent: "Prefix mismatch must be excluded", messageSeq: 46, messageCreatedAt: "2026-12-22T00:57:30.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_foreign_peer", channelId: "ch_1", messageId: "msg_1", messageAuthorIsBot: false, note: "Foreign peer", blocked: 0, hold: 0,
+          botId: "bot_foreign_peer", channelId: "ch_1", messageId: "msg_1", messageAuthorIsVisibleBot: 0, note: "Foreign peer", blocked: 0, hold: 0,
           createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:07:00.000Z",
           messageContent: "Human task", messageSeq: 41, messageCreatedAt: "2026-12-22T00:55:00.000Z",
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
@@ -632,17 +632,17 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       ],
       recentDoneEvents: [
         {
-          botId: "bot_2", channelId: "ch_1", messageId: "msg_1", messageAuthorIsBot: false, note: "QA complete",
+          botId: "bot_2", channelId: "ch_1", messageId: "msg_1", messageAuthorIsVisibleBot: 0, note: "QA complete",
           createdAt: "2026-12-22T01:08:00.000Z", messageContent: "Owner task", messageSeq: 41,
           messageCreatedAt: "2026-12-22T00:55:00.000Z", channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_3", messageAuthorIsBot: false, note: "Shipped",
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_3", messageAuthorIsVisibleBot: 0, note: "Shipped",
           createdAt: "2026-12-22T00:40:00.000Z", messageContent: "Completed human task", messageSeq: 39,
           messageCreatedAt: "2026-12-22T00:10:00.000Z", channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
-          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_done", messageAuthorIsBot: true, note: "Bot-authored done excluded",
+          botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_done", messageAuthorIsVisibleBot: 1, note: "Visible-bot done excluded",
           createdAt: "2026-12-22T00:45:00.000Z", messageContent: "Bot done", messageSeq: 47,
           messageCreatedAt: "2026-12-22T00:15:00.000Z", channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
@@ -694,12 +694,12 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect((await req.human("GET", "/api/community/bots/tasks/missing", { env })).status).toBe(404)
 
     // P0-1: 404 (not 403) when owner lacks channel access -> zero cross-channel existence oracle
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_secret", channelId: "ch_secret", authorId: "u_other", authorIsBot: false, content: "secret", type: "default", seq: 1, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_secret", channelId: "ch_secret", authorId: "u_other", authorIsVisibleBot: 0, content: "secret", type: "default", seq: 1, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({ ok: false, status: 403, error: "forbidden" })
     expect((await req.human("GET", "/api/community/bots/tasks/msg_secret", { env })).status).toBe(404)
 
-    // Bot-authored message with running/hold/blocked-by-other/done mark -> 404 on detail!
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_bot_run", channelId: "ch_1", authorId: "bot_2", authorIsBot: true, authorName: "Sam", authorImage: null, authorAvatarVersion: 0, content: "Bot msg", type: "default", seq: 3, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    // Visible bot-authored message with running/hold/blocked-by-other/done mark -> 404 on detail!
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_bot_run", channelId: "ch_1", authorId: "bot_2", authorIsVisibleBot: 1, authorName: "Sam", authorImage: null, authorAvatarVersion: 0, content: "Bot msg", type: "default", seq: 3, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
       value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
@@ -719,8 +719,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       expect.objectContaining({ includeDoneEvents: false }),
     )
 
-    // Other human teammate message marked running by owned bot -> 200 on detail!
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_teammate_human", channelId: "ch_1", authorId: "u_other", authorIsBot: false, authorName: "Teammate", authorImage: null, authorAvatarVersion: 0, content: "Teammate human request", type: "default", seq: 4, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    // Other human teammate (or hidden foreign bot) message marked running by owned bot -> 200 on detail!
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_teammate_human", channelId: "ch_1", authorId: "u_other", authorIsVisibleBot: 0, authorName: "Teammate", authorImage: null, authorAvatarVersion: 0, content: "Teammate human request", type: "default", seq: 4, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
       value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
@@ -991,9 +991,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(noThreadRes.status).toBe(200)
     expect(await noThreadRes.json()).toMatchObject({ canReply: false, replyChannelId: null, threadChannelId: null, threadArchived: false })
 
-    // Bot-authored hidden bot message WITH owned blockedBy=[owner_1] -> 200 and normalizes /api/community/bots/ avatar -> /api/community/users/
+    // Hidden-as-human bot message (authorIsVisibleBot: 0) with owned mark -> 200 and normalizes /api/community/bots/ avatar -> /api/community/users/
     q.communityMessage.getMessage.mockResolvedValueOnce({
-      id: "msg_hid_src", channelId: "ch_1", authorId: "bot_hidden_src", authorIsBot: true,
+      id: "msg_hid_src", channelId: "ch_1", authorId: "bot_hidden_src", authorIsVisibleBot: 0,
       authorName: "HiddenSrc", authorImage: "/api/community/bots/bot_hidden_src/avatar?v=2", authorAvatarVersion: 2,
       content: "Hidden bot opener", type: "default", seq: 50, replyToId: null, deletedAt: null,
       createdAt: "2026-12-22T02:00:00.000Z",
@@ -1025,6 +1025,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(hidBody.sourceMessage.authorAvatar).toBe("/api/community/users/bot_hidden_src/avatar?v=2")
     expect(hidBody.replies[0]?.authorAvatar).toBe("/api/community/users/bot_hidden_reply/avatar?v=4")
     expect("authorIsBot" in hidBody.sourceMessage).toBe(false)
+    expect("authorIsVisibleBot" in hidBody.sourceMessage).toBe(false)
     expect("authorIsBot" in (hidBody.replies[0] ?? {})).toBe(false)
 
     // Text channel unarchived + child side thread archived -> canReply=true (main channel open) & threadArchived=true
@@ -1052,7 +1053,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityAgentInbox.listAccessVisibleAnchorScopeForUser.mockResolvedValueOnce({ anchorChannelIds: ["ch_1"] })
     q.communityBotTask.listOwnerBotTaskData.mockResolvedValueOnce({
       activeMarks: [{
-        botId: "bot_1", channelId: "ch_1", messageId: "msg_hmb", messageAuthorIsBot: false, note: "Waiting on hidden bot",
+        botId: "bot_1", channelId: "ch_1", messageId: "msg_hmb", messageAuthorIsVisibleBot: 0, note: "Waiting on hidden bot",
         blocked: 1, blockedBy: '["bot_hidden_blocker"]', createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z",
         channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         messageSeq: 60, messageContent: "Hide my bots blocker test", messageCreatedAt: "2026-12-22T00:50:00.000Z",
@@ -1120,9 +1121,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       }),
     })
 
-    // (2) Other human teammate message -> writes task events AND emits BOT_TASK_UPDATE on both mark & done!
+    // (2) Other human teammate (or hidden-as-human bot) message -> writes task events AND emits BOT_TASK_UPDATE on both mark & done!
     mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true, channelId: "ch_1", messageId: "msg_teammate", authorId: "u_teammate", authorIsBot: false,
+      ok: true, channelId: "ch_1", messageId: "msg_teammate", authorId: "u_teammate", authorIsVisibleBot: false,
       channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
     })
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
@@ -1130,13 +1131,19 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
       env, body: { channel: "/team#1234/general", seq: 8, property: { type: "mark", value: true, note: "Helping teammate" } },
     })).status).toBe(200)
+    expect(mockResolveMessageRefForBot).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "bot_1",
+      expect.anything(),
+      expect.objectContaining({ requireSurfaceAccess: true, visibilityForUserId: "owner_1" }),
+    )
     expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ messageId: "msg_teammate", kind: "marked" }))
     await vi.waitFor(() => expect(wsEvents).toHaveLength(1))
     expect(wsEvents[0]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_teammate", state: "running" })
 
     q.communityBotTask.appendBotTaskEvent.mockClear()
     mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true, channelId: "ch_1", messageId: "msg_teammate", authorId: "u_teammate", authorIsBot: false,
+      ok: true, channelId: "ch_1", messageId: "msg_teammate", authorId: "u_teammate", authorIsVisibleBot: false,
       channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
     })
     q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ following: 1, blocked: 0, blockedBy: null, note: "Done for teammate" })
@@ -1149,11 +1156,11 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityBotTask.appendBotTaskEvent.mockClear()
 
     mockResolveMessageRefForBot.mockResolvedValue({
-      ok: true, channelId: "ch_1", messageId: "msg_bot", authorId: "bot_2", authorIsBot: true,
+      ok: true, channelId: "ch_1", messageId: "msg_bot", authorId: "bot_2", authorIsVisibleBot: true,
       channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
     })
 
-    // (3a) Bot-authored message marked running -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
+    // (3a) Visible bot-authored message marked running -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
     q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 0, blockedBy: null, hold: 0, holdBy: null, note: "Working", updatedAt: "2026-12-22T02:00:00.000Z" })
     expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
@@ -1162,7 +1169,17 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
     expect(wsEvents).toEqual([])
 
-    // (3b) Bot-authored message marked hold or blockedBy someone else -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
+    // (3b) Visible bot-authored message marked hold: true, holdBy: [@gus#1813] -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Working", following: true, blocked: false, blockedBy: [], hold: false, holdBy: [], updatedAt: "2026-12-22T02:00:00.000Z" })
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "owner_1", name: "gus", discriminator: "1813", ownerUserId: null }])
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 0, blockedBy: null, hold: 1, holdBy: '["owner_1"]', note: "Deferred", updatedAt: "2026-12-22T02:00:30.000Z" })
+    expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true, hold: true, holdBy: ["@gus#1813"], note: "Deferred" } },
+    })).status).toBe(200)
+    expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
+    expect(wsEvents).toEqual([])
+
+    // (3c) Visible bot-authored message marked blockedBy someone else -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Working", following: true, blocked: false, blockedBy: [], hold: false, holdBy: [], updatedAt: "2026-12-22T02:00:00.000Z" })
     q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_teammate", name: "teammate", discriminator: "2001", ownerUserId: null }])
     q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["u_teammate"]', hold: 0, holdBy: null, note: "Waiting on teammate", updatedAt: "2026-12-22T02:01:00.000Z" })
@@ -1172,7 +1189,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
     expect(wsEvents).toEqual([])
 
-    // (3c) Bot-authored message unmarked while NOT blockedBy owner -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
+    // (3d) Visible bot-authored message unmarked while NOT blockedBy owner -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
     q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["u_teammate"]', note: "Waiting on teammate" })
     expect((await req.bot("DELETE", "/api/community/messages/resolve/properties", {
       env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true } },
@@ -1180,7 +1197,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
     expect(wsEvents).toEqual([])
 
-    // (4a) Bot-authored message ENTERING blockedBy: [owner_1] -> writes 'blocked' event AND emits BOT_TASK_UPDATE
+    // (4a) Visible bot-authored message ENTERING blockedBy: [owner_1] -> writes 'blocked' event AND emits BOT_TASK_UPDATE
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
     q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "owner_1", name: "gus", discriminator: "1813", ownerUserId: null }])
     q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["owner_1"]', hold: 0, holdBy: null, note: "Need owner decision", updatedAt: "2026-12-22T02:02:00.000Z" })
@@ -1191,7 +1208,19 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     await vi.waitFor(() => expect(wsEvents).toHaveLength(1))
     expect(wsEvents[0]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "blocked" })
 
-    // (4b) Bot-authored message EXITING blockedBy: [owner_1] via blocked: false -> skips appendBotTaskEvent, STILL emits BOT_TASK_UPDATE
+    // (4b) Note progress update while STAYING blockedBy: [owner_1] -> writes 'progress' event AND emits WS state: "blocked"
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Need owner decision", following: true, blocked: true, blockedBy: ["owner_1"], hold: false, holdBy: [], updatedAt: "2026-12-22T02:02:00.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["owner_1"]', hold: 0, holdBy: null, note: "Still waiting after retry", updatedAt: "2026-12-22T02:02:30.000Z" })
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([{ id: "owner_1", name: "gus", discriminator: "1813", image: null, avatarVersion: 0, isBot: false, deletedAt: null }])
+    expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true, note: "Still waiting after retry" } },
+    })).status).toBe(200)
+    expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "progress", note: "Still waiting after retry" }))
+    await vi.waitFor(() => expect(wsEvents).toHaveLength(2))
+    expect(wsEvents[1]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "blocked" })
+
+    // (4c) Exiting blockedBy: [owner_1] via blocked: false -> skips appendBotTaskEvent, STILL emits WS state: "done"
     q.communityBotTask.appendBotTaskEvent.mockClear()
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Need owner decision", following: true, blocked: true, blockedBy: ["owner_1"], hold: false, holdBy: [], updatedAt: "2026-12-22T02:02:00.000Z" })
     q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 0, blockedBy: null, hold: 0, holdBy: null, note: "Unblocked", updatedAt: "2026-12-22T02:03:00.000Z" })
@@ -1199,17 +1228,52 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true, blocked: false, note: "Unblocked" } },
     })).status).toBe(200)
     expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(wsEvents).toHaveLength(2))
-    expect(wsEvents[1]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "done" })
+    await vi.waitFor(() => expect(wsEvents).toHaveLength(3))
+    expect(wsEvents[2]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "done" })
 
-    // (4c) Bot-authored message EXITING blockedBy: [owner_1] via DELETE unmark -> skips appendBotTaskEvent (no bot-msg 'done'), STILL emits BOT_TASK_UPDATE
+    // (4d) Exiting blockedBy: [owner_1] via hold: true, holdBy: [@gus#1813] -> skips appendBotTaskEvent, STILL emits WS state: "done"
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Need owner decision", following: true, blocked: true, blockedBy: ["owner_1"], hold: false, holdBy: [], updatedAt: "2026-12-22T02:02:00.000Z" })
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "owner_1", name: "gus", discriminator: "1813", ownerUserId: null }])
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 0, blockedBy: null, hold: 1, holdBy: '["owner_1"]', note: "Deferred", updatedAt: "2026-12-22T02:03:30.000Z" })
+    expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true, hold: true, holdBy: ["@gus#1813"], note: "Deferred" } },
+    })).status).toBe(200)
+    expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(wsEvents).toHaveLength(4))
+    expect(wsEvents[3]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "done" })
+
+    // (4e) Exiting blockedBy via partial removal [owner_1, u_teammate] -> [u_teammate] -> skips appendBotTaskEvent, STILL emits WS state: "done"
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Waiting on both", following: true, blocked: true, blockedBy: ["owner_1", "u_teammate"], hold: false, holdBy: [], updatedAt: "2026-12-22T02:02:00.000Z" })
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_teammate", name: "teammate", discriminator: "2001", ownerUserId: null }])
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["u_teammate"]', hold: 0, holdBy: null, note: "Only waiting on teammate now", updatedAt: "2026-12-22T02:04:00.000Z" })
+    expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true, blockedBy: ["@teammate#2001"], note: "Only waiting on teammate now" } },
+    })).status).toBe(200)
+    expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(wsEvents).toHaveLength(5))
+    expect(wsEvents[4]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "done" })
+
+    // (4f) Exiting blockedBy: [owner_1] via DELETE unmark -> skips appendBotTaskEvent (no bot-msg 'done'), STILL emits WS state: "done"
     q.communityBotTask.appendBotTaskEvent.mockClear()
     q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["owner_1"]', note: "Resolved" })
     expect((await req.bot("DELETE", "/api/community/messages/resolve/properties", {
       env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true } },
     })).status).toBe(200)
     expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(wsEvents).toHaveLength(3))
-    expect(wsEvents[2]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "done" })
+    await vi.waitFor(() => expect(wsEvents).toHaveLength(6))
+    expect(wsEvents[5]).toMatchObject({ type: "community:bot_task.update", messageId: "msg_bot", state: "done" })
+
+    // (4g) P2-1 TOCTOU guard: committed returnedMark overrides stale Wave-1 prevMark when concurrent writer set blockedBy: [owner_1]
+    q.communityBotTask.appendBotTaskEvent.mockClear()
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_o", note: "Old note", following: true, blocked: false, blockedBy: [], hold: false, holdBy: [], updatedAt: "2026-12-22T02:04:10.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, blocked: 1, blockedBy: '["owner_1"]', hold: 0, holdBy: null, note: "Fresh note", updatedAt: "2026-12-22T02:04:20.000Z" })
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([{ id: "owner_1", name: "gus", discriminator: "1813", image: null, avatarVersion: 0, isBot: false, deletedAt: null }])
+    expect((await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env, body: { channel: "/team#1234/general", seq: 9, property: { type: "mark", value: true, note: "Fresh note" } },
+    })).status).toBe(200)
+    expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "progress", note: "Fresh note" }))
+    await vi.waitFor(() => expect(wsEvents).toHaveLength(7))
   })
 })

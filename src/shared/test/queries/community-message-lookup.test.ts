@@ -11,30 +11,108 @@ import { createMigratedDb } from "../helpers/migrated-db";
 import { seedChannelMembers, seedChannels, seedMessages, seedUsers } from "../helpers/community-fixtures";
 
 describe("community message lookup queries", () => {
-  it("resolves message identity by channel and seq", async () => {
-    const { db, sqlite } = createMigratedDb();
+  it("resolves message identity by channel and seq (with Hide-My-Bots author visibility and 0-SCAN EQP)", async () => {
+    const captured: Array<{ sql: string; params: unknown[] }> = [];
+    const { db, sqlite } = createMigratedDb({
+      logQuery: (sql, params) => {
+        captured.push({ sql, params });
+      },
+    });
     try {
-      await seedUsers(db, [{ id: "author" }, { id: "bot-author", isBot: true }]);
-      await seedChannels(db, [{ id: "chan-1" }, { id: "chan-2" }]);
-      await seedMessages(db, [
-        { id: "msg-1", channelId: "chan-1", authorId: "author", seq: 1 },
-        { id: "msg-2", channelId: "chan-1", authorId: "author", seq: 2 },
-        { id: "msg-3", channelId: "chan-1", authorId: "bot-author", seq: 3 },
-        { id: "msg-other", channelId: "chan-2", authorId: "author", seq: 2 },
+      const t0 = "2026-12-20T00:00:00.000Z";
+      await seedUsers(db, [
+        { id: "u_owner" },
+        { id: "u_hidden_owner" },
+        { id: "u_vis_owner" },
+        { id: "b_own", isBot: true, ownerUserId: "u_owner" },
+        { id: "b_srv_hidden", isBot: true, ownerUserId: "u_hidden_owner" },
+        { id: "b_srv_vis", isBot: true, ownerUserId: "u_vis_owner" },
+        { id: "b_friend_fwd", isBot: true, ownerUserId: "u_hidden_owner" },
+        { id: "b_friend_rev", isBot: true, ownerUserId: "u_hidden_owner" },
       ]);
-      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 2)).resolves.toEqual({
-        id: "msg-2",
-        channelId: "chan-1",
-        authorId: "author",
-        authorIsBot: false,
+      sqlite.prepare("INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator) VALUES (?, ?, '', ?, ?, ?)")
+        .run("srv_1", "Srv", "u_owner", t0, "1001");
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_owner", "srv_1", "u_owner", 1, t0);
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_hid", "srv_1", "u_hidden_owner", 1, t0);
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_vis", "srv_1", "u_vis_owner", 0, t0);
+      await db.insert(communityFriendship).values([
+        { id: "fr_fwd", requesterId: "u_owner", addresseeId: "b_friend_fwd", status: "accepted" },
+        { id: "fr_rev", requesterId: "b_friend_rev", addresseeId: "u_owner", status: "accepted" },
+      ]);
+      await seedChannels(db, [
+        { id: "chan-srv", serverId: "srv_1", type: "text" },
+        { id: "chan-gdm", serverId: null, type: "group_dm" },
+        { id: "chan-dm", serverId: null, type: "dm" },
+        { id: "chan-wt", serverId: null, type: "work_thread" },
+      ]);
+      await seedMessages(db, [
+        { id: "m-human", channelId: "chan-srv", authorId: "u_hidden_owner", seq: 1 },
+        { id: "m-own-bot", channelId: "chan-srv", authorId: "b_own", seq: 2 },
+        { id: "m-srv-hidden", channelId: "chan-srv", authorId: "b_srv_hidden", seq: 3 },
+        { id: "m-srv-vis", channelId: "chan-srv", authorId: "b_srv_vis", seq: 4 },
+        { id: "m-gdm-hidden", channelId: "chan-gdm", authorId: "b_srv_vis", seq: 1 },
+        { id: "m-gdm-fr-fwd", channelId: "chan-gdm", authorId: "b_friend_fwd", seq: 2 },
+        { id: "m-gdm-fr-rev", channelId: "chan-gdm", authorId: "b_friend_rev", seq: 3 },
+        { id: "m-dm-hidden", channelId: "chan-dm", authorId: "b_srv_hidden", seq: 1 },
+        { id: "m-dm-friend", channelId: "chan-dm", authorId: "b_friend_fwd", seq: 2 },
+        { id: "m-wt-foreign", channelId: "chan-wt", authorId: "b_friend_fwd", seq: 1 },
+        { id: "m-wt-own", channelId: "chan-wt", authorId: "b_own", seq: 2 },
+      ]);
+
+      // Lean lookup without visibilityForUserId
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 1)).resolves.toEqual({
+        id: "m-human",
+        channelId: "chan-srv",
+        authorId: "u_hidden_owner",
       });
-      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 3)).resolves.toEqual({
-        id: "msg-3",
-        channelId: "chan-1",
-        authorId: "bot-author",
-        authorIsBot: true,
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 99)).resolves.toBeNull();
+
+      // Visibility-aware lookup across Server (hide_my_bots=1 vs 0), Group DM, DM, work_thread, and own bot
+      const visOpts = { visibilityForUserId: "u_owner" };
+      captured.length = 0;
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 1, visOpts)).resolves.toMatchObject({
+        id: "m-human", authorIsVisibleBot: false,
       });
-      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 99)).resolves.toBeNull();
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 2, visOpts)).resolves.toMatchObject({
+        id: "m-own-bot", authorIsVisibleBot: true,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 3, visOpts)).resolves.toMatchObject({
+        id: "m-srv-hidden", authorIsVisibleBot: false,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-srv" }, 4, visOpts)).resolves.toMatchObject({
+        id: "m-srv-vis", authorIsVisibleBot: true,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-gdm" }, 1, visOpts)).resolves.toMatchObject({
+        id: "m-gdm-hidden", authorIsVisibleBot: false,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-gdm" }, 2, visOpts)).resolves.toMatchObject({
+        id: "m-gdm-fr-fwd", authorIsVisibleBot: true,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-gdm" }, 3, visOpts)).resolves.toMatchObject({
+        id: "m-gdm-fr-rev", authorIsVisibleBot: true,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-dm" }, 1, visOpts)).resolves.toMatchObject({
+        id: "m-dm-hidden", authorIsVisibleBot: false,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-dm" }, 2, visOpts)).resolves.toMatchObject({
+        id: "m-dm-friend", authorIsVisibleBot: true,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-wt" }, 1, visOpts)).resolves.toMatchObject({
+        id: "m-wt-foreign", authorIsVisibleBot: false,
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-wt" }, 2, visOpts)).resolves.toMatchObject({
+        id: "m-wt-own", authorIsVisibleBot: true,
+      });
+
+      // Live-captured EQP: 0 full-table SCANs and 0 TEMP B-TREE on visibility-aware message identity lookup
+      const visQuery = captured.find((q) => q.sql.includes("msg_id_avb_owner_sm"));
+      expect(visQuery).toBeDefined();
+      const eqp = sqlite.prepare(`EXPLAIN QUERY PLAN ${visQuery!.sql}`).all(...visQuery!.params) as Array<{ detail: string }>;
+      expect(eqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false);
+      expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false);
     } finally {
       sqlite.close();
     }

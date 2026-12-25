@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { render, waitFor } from "@testing-library/react"
+import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useBotTaskDetail } from "@/hooks/community/use-bot-tasks"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "./message-events"
@@ -247,6 +250,43 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       query.removeObserver(fakeObserver as never)
       fetchSpy.mockRestore()
       vi.useRealTimers()
+    }
+  })
+
+  it("P2-2: useBotTaskDetail skips React Query retries on HTTP 404 so removed tasks transition to error immediately", async () => {
+    // Intentionally leave default React Query retries enabled (not retry: false) to verify the hook's 404 retry guard
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } })
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          error: { code: "not_found", message: "task not found", retryable: false },
+        }),
+        {
+          status: 404,
+          headers: {
+            "content-type": "application/json",
+            "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+    )
+
+    function Probe() {
+      const { isError, isLoading } = useBotTaskDetail("m_404_no_retry")
+      return createElement("div", { "data-testid": "state" }, isError ? "error" : isLoading ? "loading" : "ok")
+    }
+
+    const rendered = render(createElement(QueryClientProvider, { client }, createElement(Probe)))
+    try {
+      await waitFor(() => {
+        expect(rendered.getByTestId("state").textContent).toBe("error")
+      })
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      rendered.unmount()
+      fetchSpy.mockRestore()
+      client.clear()
     }
   })
 })

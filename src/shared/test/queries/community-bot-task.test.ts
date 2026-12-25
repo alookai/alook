@@ -131,19 +131,6 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(overview.activeMarks.some((r) => r.messageId === "m_priv" || r.messageId === "m_thread_msg")).toBe(false)
     expect(overview.recentDoneEvents.some((r) => r.messageId === "m_priv")).toBe(false)
 
-    // P1-1 EQP: activeDoneParticipants drives from json_each -> idx_bot_task_event_done_message_created (0 full scan / 0 TEMP B-TREE)
-    const eqp = sqlite.prepare(`
-      EXPLAIN QUERY PLAN
-      SELECT community_bot_task_event.bot_id, community_bot_task_event.message_id, community_bot_task_event.note, community_bot_task_event.created_at
-      FROM json_each('["m_pub"]') AS active_msg
-      CROSS JOIN community_bot_task_event
-      WHERE community_bot_task_event.message_id = CAST(active_msg.value AS TEXT)
-        AND community_bot_task_event.kind = 'done'
-    `).all() as Array<{ detail: string }>
-    expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_done_message_created"))).toBe(true)
-    expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
-    expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
-
     // Deep multi-turn reply chain: m_pub -> m_reply -> m_reply_2 -> m_reply_3 -> m_reply_4,
     // plus soft-deleted intermediate m_reply_deleted -> m_reply_after_deleted (deleted intermediate MUST NOT sever descendant, and deleted row itself is NEVER returned)
     sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
@@ -189,15 +176,6 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(repliesEqp.some((r) => r.detail.includes("idx_message_channel_reply_seq"))).toBe(true)
     expect(repliesEqp.some((r) => /\bSCAN (?:cm|community_message|u|user)\b/.test(r.detail))).toBe(false)
     expect(repliesEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
-
-    // P0-1 EQP: eventBotRows seeks idx_bot_task_event_message_created with 0 SCAN and 0 TEMP B-TREE
-    const eventBotsEqp = sqlite.prepare(`
-      EXPLAIN QUERY PLAN
-      SELECT bot_id FROM community_bot_task_event WHERE message_id = 'm_pub'
-    `).all() as Array<{ detail: string }>
-    expect(eventBotsEqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
-    expect(eventBotsEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
-    expect(eventBotsEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
     // #9114 EQP: listOtherBotMarks batched blocker handle lookup via json_each uses PK autoindex (0 SCAN, 0 TEMP B-TREE)
     const blockerLookupEqp = sqlite.prepare(`
@@ -830,6 +808,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       createdAt: "2026-12-20T02:10:00.000Z",
     })
     captured.length = 0
+    await hasOwnerBotTasks(db, "u_owner", ["b_alli"], "2026-12-15T00:00:00.000Z")
     await listOwnerBotTaskData(db, {
       ownerUserId: "u_owner",
       botIds: ["b_alli"],
@@ -848,6 +827,38 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       expect(entry, `expected captured SQL containing ${marker}`).toBeDefined()
       return sqlite.prepare(`EXPLAIN QUERY PLAN ${entry!.sql}`).all(...entry!.params) as Array<{ detail: string }>
     }
+
+    // Live-captured EQP on hasOwnerBotTasks & listOwnerBotTaskData (including Hide-My-Bots owner_sm + friendship joins):
+    // 0 full-table SCANs (ignoring virtual table json_each `owned_bot`) and 0 TEMP B-TREE
+    for (const marker of ["hbt_act_anchor", "hbt_done_anchor", "lbt_act_anchor", "lbt_done_anchor"]) {
+      const plan = explainFor(marker)
+      expect(
+        plan.some((r) => /\bSCAN\b/.test(r.detail) && !r.detail.includes("VIRTUAL TABLE")),
+        `${marker} plan had unexpected table SCAN: ${JSON.stringify(plan)}`,
+      ).toBe(false)
+      expect(
+        plan.some((r) => r.detail.includes("TEMP B-TREE")),
+        `${marker} plan had TEMP B-TREE: ${JSON.stringify(plan)}`,
+      ).toBe(false)
+      expect(
+        plan.some((r) => r.detail.includes("uq_server_member_server_user")),
+        `${marker} should seek uq_server_member_server_user for Hide-My-Bots`,
+      ).toBe(true)
+      expect(
+        plan.some((r) => r.detail.includes("uq_friendship_active")),
+        `${marker} should seek uq_friendship_active for DM/Group-DM Hide-My-Bots`,
+      ).toBe(true)
+    }
+
+    // Live-captured EQP on owned-filtered detail rawEventsSlot: seeks idx_bot_task_event_message_created with 0 SCAN / 0 TEMP B-TREE
+    const rawEventsEntry = captured.find(
+      (q) => q.sql.includes("from \"community_bot_task_event\"") && q.sql.includes("json_each") && !q.sql.includes("dbt_dn_anchor") && !q.sql.includes("hbt_done_anchor") && !q.sql.includes("lbt_done_anchor"),
+    )
+    expect(rawEventsEntry).toBeDefined()
+    const rawEventsPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${rawEventsEntry!.sql}`).all(...rawEventsEntry!.params) as Array<{ detail: string }>
+    expect(rawEventsPlan.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(rawEventsPlan.some((r) => /\bSCAN\b/.test(r.detail) && !r.detail.includes("VIRTUAL TABLE"))).toBe(false)
+    expect(rawEventsPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
     // P1-1: detailDoneRead (dbt_dn_anchor) drives from idx_bot_task_event_done_message_created with 0 TEMP B-TREE
     const detailDonePlan = explainFor("dbt_dn_anchor")
@@ -880,8 +891,9 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     const preflightBotsPlan = explainFor("community_bot_binding")
     expect(preflightBotsPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(preflightBotsPlan.some((r) => r.detail.includes("community_machine"))).toBe(false)
-    const preflightMsgPlan = explainFor("author_avatar_version")
+    const preflightMsgPlan = explainFor("dbt_pre_avb_owner_sm")
     expect(preflightMsgPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(preflightMsgPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
     // Unauthorized caller on private channel is rejected by kernel evaluator using preflight authRow
     sqlite.prepare("DELETE FROM community_channel_member WHERE id = 'cm_unatt_o'").run()
@@ -922,9 +934,10 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
         ('u_owner_2', 'owner2@test.dev', 'OwnerTwo', '0009', 0, NULL),
         ('b_foreign', 'foreign@bot.dev', 'ForeignBot', '7777', 1, 'u_other');
-      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
-        ('sm_owner_2', 'srv_1', 'u_owner_2', 'member', '${t0}'),
-        ('sm_foreign', 'srv_1', 'b_foreign', 'member', '${t0}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_owner_2', 'srv_1', 'u_owner_2', 'member', 1, '${t0}'),
+        ('sm_other', 'srv_1', 'u_other', 'member', 0, '${t0}'),
+        ('sm_foreign', 'srv_1', 'b_foreign', 'member', 1, '${t0}');
       INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
         ('m_human_other_run', 'u_other', 'Other human request', 'default', '${t0}', 'ch_pub', 10),
         ('m_human_other_done', 'u_other', 'Other human completed', 'default', '${t0}', 'ch_pub', 11),
@@ -988,5 +1001,93 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     })
     expect(detail.activeMarks.map((r) => r.botId)).toEqual(["b_alli"])
     expect(detail.events.some((e) => e.botId === "b_foreign")).toBe(false)
+  })
+
+  it("P0-1: honors Hide My Bots / hide-as-human across server, Group DM, DM, and owner's own bot with zero deanonymization side-channel", async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+    // Owner itself has hide_my_bots = 1 in srv_1; u_hid has hide_my_bots = 1; u_vis has hide_my_bots = 0
+    sqlite.exec(`
+      UPDATE community_server_member SET hide_my_bots = 1 WHERE user_id = 'u_owner' AND server_id = 'srv_1';
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('u_hid', 'hid@test.dev', 'HiddenOwner', '0010', 0, NULL),
+        ('u_vis', 'vis@test.dev', 'VisibleOwner', '0011', 0, NULL),
+        ('b_hid', 'bhid@bot.dev', 'HiddenBot', '7010', 1, 'u_hid'),
+        ('b_vis', 'bvis@bot.dev', 'VisibleBot', '7011', 1, 'u_vis'),
+        ('b_gdm_friend', 'bgf@bot.dev', 'FriendBot', '7012', 1, 'u_hid');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_u_hid', 'srv_1', 'u_hid', 'member', 1, '${t0}'),
+        ('sm_u_vis', 'srv_1', 'u_vis', 'member', 0, '${t0}'),
+        ('sm_b_hid', 'srv_1', 'b_hid', 'member', 1, '${t0}'),
+        ('sm_b_vis', 'srv_1', 'b_vis', 'member', 1, '${t0}');
+      INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at) VALUES
+        ('ch_gdm', NULL, 'Group Chat', 'group_dm', 'u_owner', '${t0}'),
+        ('ch_dm', NULL, NULL, 'dm', 'u_owner', '${t0}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_gdm_o', 'ch_gdm', 'u_owner', 'access', '${t0}'),
+        ('cm_gdm_a', 'ch_gdm', 'b_alli', 'access', '${t0}'),
+        ('cm_gdm_h', 'ch_gdm', 'b_hid', 'access', '${t0}'),
+        ('cm_gdm_f', 'ch_gdm', 'b_gdm_friend', 'access', '${t0}'),
+        ('cm_dm_o', 'ch_dm', 'u_owner', 'access', '${t0}'),
+        ('cm_dm_a', 'ch_dm', 'b_alli', 'access', '${t0}'),
+        ('cm_dm_h', 'ch_dm', 'b_hid', 'access', '${t0}');
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
+        ('fr_gdm_bot', 'u_owner', 'b_gdm_friend', 'accepted', '${t0}', '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m_srv_hid_run', 'b_hid', 'Hidden foreign bot in server (run)', 'default', '${t0}', 'ch_pub', 20),
+        ('m_srv_hid_done', 'b_hid', 'Hidden foreign bot in server (done)', 'default', '${t0}', 'ch_pub', 21),
+        ('m_srv_vis_run', 'b_vis', 'Visible foreign bot in server (run)', 'default', '${t0}', 'ch_pub', 22),
+        ('m_srv_vis_blk', 'b_vis', 'Visible foreign bot blocked by owner', 'default', '${t0}', 'ch_pub', 23),
+        ('m_srv_own_bot', 'b_sam', 'Owner own bot even with hide_my_bots=1', 'default', '${t0}', 'ch_pub', 24),
+        ('m_gdm_hid_run', 'b_hid', 'Non-friend foreign bot in Group DM', 'default', '${t0}', 'ch_gdm', 1),
+        ('m_gdm_hid_done', 'b_hid', 'Non-friend foreign bot in Group DM (done)', 'default', '${t0}', 'ch_gdm', 2),
+        ('m_gdm_friend_run', 'b_gdm_friend', 'Accepted-friend foreign bot in Group DM', 'default', '${t0}', 'ch_gdm', 3),
+        ('m_gdm_friend_blk', 'b_gdm_friend', 'Accepted-friend foreign bot blocked by owner', 'default', '${t0}', 'ch_gdm', 4),
+        ('m_dm_hid_run', 'b_hid', 'Non-friend foreign bot in DM', 'default', '${t0}', 'ch_dm', 1);
+    `)
+
+    // Only visible bots (m_srv_vis_run, m_srv_own_bot, m_gdm_friend_run) marked running -> hasOwnerBotTasks is FALSE
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_srv_vis_run", note: "vis run" })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_srv_own_bot", note: "own bot run" })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_gdm", messageId: "m_gdm_friend_run", note: "friend bot run" })
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli"], "2026-12-15T00:00:00.000Z")).toBe(false)
+
+    // Hidden foreign bot in server (hide_my_bots=1) -> flips hasOwnerBotTasks to TRUE!
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_srv_hid_run", note: "hidden bot run" })
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli"], "2026-12-15T00:00:00.000Z")).toBe(true)
+
+    // Add remaining marks & done events
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_srv_hid_done", kind: "done", note: "hidden srv done", createdAt: "2026-12-20T01:00:00.000Z" })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_srv_vis_blk", note: "vis blk", blocked: true, blockedBy: ["u_owner"] })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_gdm", messageId: "m_gdm_hid_run", note: "gdm hid run" })
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_gdm", messageId: "m_gdm_hid_done", kind: "done", note: "gdm hid done", createdAt: "2026-12-20T01:05:00.000Z" })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_gdm", messageId: "m_gdm_friend_blk", note: "gdm friend blk", blocked: true, blockedBy: ["u_owner"] })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_dm", messageId: "m_dm_hid_run", note: "dm hid run" })
+
+    const list = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      visibleAnchorChannelIds: ["ch_pub", "ch_gdm", "ch_dm"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(list.activeMarks.map((r) => [r.messageId, Boolean(r.messageAuthorIsVisibleBot)]).sort()).toEqual([
+      ["m_dm_hid_run", false],
+      ["m_gdm_friend_blk", true],
+      ["m_gdm_hid_run", false],
+      ["m_srv_hid_run", false],
+      ["m_srv_vis_blk", true],
+    ])
+    expect(list.recentDoneEvents.map((r) => [r.messageId, Boolean(r.messageAuthorIsVisibleBot)]).sort()).toEqual([
+      ["m_gdm_hid_done", false],
+      ["m_srv_hid_done", false],
+    ])
+
+    // Preflight authorIsVisibleBot matches SSOT in every scope
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_srv_hid_run")).sourceMessage?.authorIsVisibleBot).toBe(0)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_srv_vis_run")).sourceMessage?.authorIsVisibleBot).toBe(1)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_srv_own_bot")).sourceMessage?.authorIsVisibleBot).toBe(1)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_gdm_hid_run")).sourceMessage?.authorIsVisibleBot).toBe(0)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_gdm_friend_run")).sourceMessage?.authorIsVisibleBot).toBe(1)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_dm_hid_run")).sourceMessage?.authorIsVisibleBot).toBe(0)
   })
 })

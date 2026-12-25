@@ -154,15 +154,20 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     insertEvent.run("ev-h-hid-2", "u-peer-hid", "b-peer-hid", "ch-pub", "msg-hmb", "progress", "Stealth 2", null, "2026-12-23T09:23:00.000Z")
     insertEvent.run("ev-h-hid-3", "u-peer-hid", "b-peer-hid", "ch-pub", "msg-hmb", "blocked", "Stealth 3", '["u-secret-blocker"]', "2026-12-23T09:24:00.000Z")
 
-    // 4. Multi-bot task where ONLY a visible peer is blocked on a distinct user (exercises delta blocker hydration)
+    // 4. Multi-bot task where a foreign peer bot is blocked on a distinct user (peer mark excluded from owned-bot view)
     insertMessage.run("msg-peer-blk", "ch-pub", "u-owner", "Peer-only blocker task", null, "2026-12-23T09:30:00.000Z", 6)
     insertMark.run("mk-pb-own", "b-own", "ch-pub", "msg-peer-blk", "Own running", 1, 0, null, "2026-12-23T09:30:10.000Z", "2026-12-23T09:30:10.000Z")
     insertMark.run("mk-pb-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "Blocked on PeerVisOwner", 0, 1, '["u-peer-vis"]', "2026-12-23T09:30:20.000Z", "2026-12-23T09:30:20.000Z")
     insertEvent.run("ev-pb-1", "u-peer-vis", "b-peer-vis", "ch-pub", "msg-peer-blk", "blocked", "Blocked on PeerVisOwner", '["u-peer-vis"]', "2026-12-23T09:30:20.000Z")
 
-    // 5. Other human teammate message (included) vs bot-authored running (404) vs bot-authored blockedBy owner (200)
+    // 5. Other human teammate (included), hidden foreign bot in server with hide_my_bots=1 (included as human!),
+    // visible foreign bot running (404), owner's own bot even with hide_my_bots=1 (404), and visible bot blockedBy owner (200)
     insertMessage.run("msg-human-teammate", "ch-pub", "u-peer-vis", "Teammate human request", null, "2026-12-23T09:40:00.000Z", 7)
     insertMark.run("mk-ht-own", "b-own", "ch-pub", "msg-human-teammate", "Helping teammate", 1, 0, null, "2026-12-23T09:40:10.000Z", "2026-12-23T09:40:10.000Z")
+    insertMessage.run("msg-hidden-foreign-bot", "ch-pub", "b-peer-hid", "Hidden foreign bot request", null, "2026-12-23T09:40:30.000Z", 10)
+    insertMark.run("mk-hfb-own", "b-own", "ch-pub", "msg-hidden-foreign-bot", "Helping hidden bot as human", 1, 0, null, "2026-12-23T09:40:40.000Z", "2026-12-23T09:40:40.000Z")
+    insertMessage.run("msg-own-bot-chatter", "ch-pub", "b-own", "Owner own bot chatter", null, "2026-12-23T09:40:50.000Z", 11)
+    insertMark.run("mk-obc-own", "b-own", "ch-pub", "msg-own-bot-chatter", "Self chatter", 1, 0, null, "2026-12-23T09:40:55.000Z", "2026-12-23T09:40:55.000Z")
     insertMessage.run("msg-bot-chatter", "ch-pub", "b-peer-vis", "Bot chatter", null, "2026-12-23T09:41:00.000Z", 8)
     insertMark.run("mk-bc-own", "b-own", "ch-pub", "msg-bot-chatter", "Bot-to-bot note", 1, 0, null, "2026-12-23T09:41:10.000Z", "2026-12-23T09:41:10.000Z")
     insertMessage.run("msg-bot-blocked-owner", "ch-pub", "b-peer-vis", "Bot escalation", null, "2026-12-23T09:42:00.000Z", 9)
@@ -292,9 +297,27 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     expect(budgeted.counters.sqlLog.some((sql) => sql.includes("community_bot_task_event"))).toBe(false)
   })
 
-  it("includes other human teammate messages and bot-authored blockedBy-owner messages while excluding bot-authored non-blocked messages", async () => {
+  it("honors Hide My Bots across list & detail: includes human teammates & hidden foreign bots while excluding visible bots and owner's own bots unless blockedBy owner", async () => {
+    const listRes = await callApi("/api/community/bots/tasks")
+    expect(listRes.status).toBe(200)
+    const listBody = (await listRes.json()) as { tasks: Array<{ id: string }> }
+    const ids = listBody.tasks.map((t) => t.id)
+    expect(ids).toContain("msg-human-teammate")
+    expect(ids).toContain("msg-hidden-foreign-bot")
+    expect(ids).toContain("msg-bot-blocked-owner")
+    expect(ids).not.toContain("msg-bot-chatter")
+    expect(ids).not.toContain("msg-own-bot-chatter")
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+
+    budgeted.reset()
     const teammateRes = await callApi("/api/community/bots/tasks/msg-human-teammate")
     expect(teammateRes.status).toBe(200)
+
+    const hiddenForeignRes = await callApi("/api/community/bots/tasks/msg-hidden-foreign-bot")
+    expect(hiddenForeignRes.status).toBe(200)
+
+    const ownBotRes = await callApi("/api/community/bots/tasks/msg-own-bot-chatter")
+    expect(ownBotRes.status).toBe(404)
 
     const botChatterRes = await callApi("/api/community/bots/tasks/msg-bot-chatter")
     expect(botChatterRes.status).toBe(404)
