@@ -2236,6 +2236,10 @@ describe("CI contract manifest coverage meta-contract", () => {
       .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
     expect(plan(["src/shared/src/analytics/events.ts"]).suites.ci_contracts)
       .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
+    const waeReportPlan = plan(["scripts/analytics/wae-report.mjs"])
+    expect(waeReportPlan.full).toBe(true)
+    expect(waeReportPlan.full_reason).toBe("policy_change")
+    expect(waeReportPlan.suites.unit).toEqual(expect.arrayContaining(["scripts/ci", "src/shared"]))
   })
   it("catches an unregistered contract test and a contract missing a scanned directory prefix", () => {
     const manifest = structuredClone(loadScopeManifest())

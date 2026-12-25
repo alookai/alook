@@ -12,6 +12,7 @@ const SOURCE_EXT_RE = /\.(?:ts|tsx|mts|mjs|js)$/
 const RESOLVE_EXTS = ["", ".ts", ".tsx", ".mts", ".mjs", ".js"] as const
 
 interface EventsContract { kinds: string[]; outcomes: string[]; appVersionBlobIndex: number }
+type AppVersionState = "valid" | "invalid" | "absent"
 
 const parseTs = (file: string, src = readFileSync(file, "utf8")) =>
   ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, scriptKindFor(file))
@@ -104,23 +105,40 @@ function validateWorkerAnalyticsAppVersion(root: string, appVersionBlobIndex: nu
         if (ts.isIdentifier(inner)) return pkgVersions.has(inner.text)
         return ts.isPropertyAccessExpression(inner) && inner.name.text === "version" && pkgDefaults.has(ident(inner.expression) ?? "")
       }
-      const hasPkgAppVersion = (obj: ts.ObjectLiteralExpression) => obj.properties.some((p) => (
-        (ts.isPropertyAssignment(p) && propName(p.name) === "appVersion" && isPkgVersion(p.initializer))
-        || (ts.isShorthandPropertyAssignment(p) && p.name.text === "appVersion" && pkgVersions.has("appVersion"))
-      ))
+      const evalObj = (obj: ts.ObjectLiteralExpression, resolveSpread: (e: ts.Expression) => AppVersionState): AppVersionState => {
+        let state: AppVersionState = "absent"
+        for (const p of obj.properties) {
+          if (ts.isSpreadAssignment(p)) {
+            const spread = resolveSpread(p.expression)
+            if (spread !== "absent") state = spread
+          } else if (ts.isPropertyAssignment(p) && propName(p.name) === "appVersion") {
+            state = isPkgVersion(p.initializer) ? "valid" : "invalid"
+          } else if (ts.isShorthandPropertyAssignment(p) && p.name.text === "appVersion") {
+            state = pkgVersions.has("appVersion") ? "valid" : "invalid"
+          } else if ((ts.isGetAccessorDeclaration(p) || ts.isMethodDeclaration(p)) && propName(p.name) === "appVersion") {
+            state = "invalid"
+          }
+        }
+        return state
+      }
       const validDefaults = new Set<string>()
       const exported = new Set<string>()
+      const resolveTop = (e: ts.Expression): AppVersionState => {
+        const inner = unwrap(e)
+        if (ts.isObjectLiteralExpression(inner)) return evalObj(inner, resolveTop)
+        return ts.isIdentifier(inner) && validDefaults.has(inner.text) ? "valid" : "invalid"
+      }
       for (const { stmt, decl } of topDecls(sf.statements)) {
         if (!ts.isIdentifier(decl.name) || !decl.initializer) continue
         const init = unwrap(decl.initializer)
         if (isPkgVersion(init)) pkgVersions.add(decl.name.text)
-        else if (ts.isObjectLiteralExpression(init) && hasPkgAppVersion(init)) {
+        else if (ts.isObjectLiteralExpression(init) && evalObj(init, resolveTop) === "valid") {
           validDefaults.add(decl.name.text)
           if (stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) exported.add(decl.name.text)
         }
       }
       if (exported.size > 0) exportedDefaults.set(abs, exported)
-      return { rel, abs, sf, imports, isPkgVersion, hasPkgAppVersion, validDefaults, recorderIds }
+      return { rel, abs, sf, imports, isPkgVersion, evalObj, validDefaults, recorderIds }
     })
 
     let verifiedSites = 0
@@ -139,16 +157,23 @@ function validateWorkerAnalyticsAppVersion(root: string, appVersionBlobIndex: nu
         const inner = unwrap(e)
         return ts.isPropertyAccessExpression(inner) ? inner.name.text : ts.isIdentifier(inner) ? (datasetBindings.get(inner.text) ?? null) : null
       }
-      const isValidDefaults = (expr: ts.Expression, ctx: ts.Node): boolean => {
+      const resolveExpr = (expr: ts.Expression, ctx: ts.Node): AppVersionState => {
         const inner = unwrap(expr)
-        if (ts.isObjectLiteralExpression(inner)) return info.hasPkgAppVersion(inner) || inner.properties.some((p) => ts.isSpreadAssignment(p) && isValidDefaults(p.expression, ctx))
-        if (!ts.isIdentifier(inner)) return false
-        if (info.validDefaults.has(inner.text)) return true
-        for (let cur: ts.Node | undefined = ctx.parent; cur; cur = cur.parent) {
-          const param = ts.isFunctionLike(cur) ? cur.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === inner.text) : undefined
-          if (param) return Boolean(param.initializer && isValidDefaults(param.initializer, param))
+        if (ts.isObjectLiteralExpression(inner)) return info.evalObj(inner, (e) => resolveExpr(e, ctx))
+        if (ts.isConditionalExpression(inner)) {
+          const a = resolveExpr(inner.whenTrue, ctx)
+          const b = resolveExpr(inner.whenFalse, ctx)
+          if (a === "valid" && b === "valid") return "valid"
+          return a === "absent" && b === "absent" ? "absent" : "invalid"
         }
-        return false
+        if (ts.isIdentifier(inner)) {
+          if (info.validDefaults.has(inner.text)) return "valid"
+          for (let cur: ts.Node | undefined = ctx.parent; cur; cur = cur.parent) {
+            const param = ts.isFunctionLike(cur) ? cur.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === inner.text) : undefined
+            if (param) return param.initializer ? resolveExpr(param.initializer, param) : "invalid"
+          }
+        }
+        return "invalid"
       }
       walkAst(info.sf, (node) => {
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
@@ -159,9 +184,9 @@ function validateWorkerAnalyticsAppVersion(root: string, appVersionBlobIndex: nu
         const callee = unwrap(node.expression)
         if (ts.isIdentifier(callee) && info.recorderIds.has(callee.text)) {
           const [, eventArg, defaultsArg] = node.arguments
-          const ok = Boolean((defaultsArg && isValidDefaults(defaultsArg, node))
-            || (eventArg && ts.isObjectLiteralExpression(unwrap(eventArg)) && info.hasPkgAppVersion(unwrap(eventArg) as ts.ObjectLiteralExpression)))
-          if (ok) verifiedSites += 1
+          const eventState = eventArg && ts.isObjectLiteralExpression(unwrap(eventArg)) ? resolveExpr(eventArg, node) : "absent"
+          const defaultsState = defaultsArg ? resolveExpr(defaultsArg, node) : "absent"
+          if (eventState === "valid" || (eventState === "absent" && defaultsState === "valid")) verifiedSites += 1
           else violations.push(`${info.rel}:${lineOf(info.sf, node)}: recordWorkerAnalyticsEvent must forward appVersion from ${relPkg}`)
         } else if (ts.isPropertyAccessExpression(callee) && callee.name.text === "writeDataPoint") {
           const bound = resolveBinding(callee.expression)
@@ -259,13 +284,26 @@ describe("worker analytics appVersion & WAE report coverage contract", () => {
     try {
       writeFile(dir, "src/bad-worker/package.json", JSON.stringify({ name: "bad-worker", version: "1.0.0" }))
       writeFile(dir, "src/bad-worker/wrangler.toml", `name = "bad"\nmain = "src/index.ts"\n[[analytics_engine_datasets]]\nbinding = "ANALYTICS"\ndataset = "alook_analytics"\n`)
-      writeFile(dir, "src/bad-worker/src/index.ts", `import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"\nexport const run = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x" })\n`)
+      writeFile(dir, "src/bad-worker/src/index.ts", [
+        `import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"`,
+        `import pkg from "../package.json"`,
+        `const VALID = { clientType: "api" as const, appVersion: pkg.version }`,
+        `export const okSpread = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x" }, { ...VALID, source: "ws" })`,
+        `export const okLastWins = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x" }, { appVersion: "", ...VALID })`,
+        `export const badMissing = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x" })`,
+        `export const badSpreadBlank = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x" }, { ...VALID, appVersion: "" })`,
+        `export const badSpreadUndef = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x" }, { ...VALID, appVersion: undefined })`,
+        `export const badEventOverride = (env: any) => recordWorkerAnalyticsEvent(env.ANALYTICS, { kind: "operation", name: "x", appVersion: "" }, VALID)`,
+      ].join("\n"))
       writeFile(dir, "src/bad-raw/package.json", JSON.stringify({ name: "bad-raw", version: "1.0.0" }))
       writeFile(dir, "src/bad-raw/wrangler.jsonc", `{ "name": "raw", "main": "src/index.mjs", "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "alook_analytics" }] }\n`)
       writeFile(dir, "src/bad-raw/src/index.mjs", `export function send(env) { const ds = env?.ANALYTICS; ds.writeDataPoint({ blobs: ["operation", "x", "", "api", "server", ""] }) }\n`)
       expect(validateWorkerAnalyticsAppVersion(dir, 5).violations).toEqual([
         "src/bad-raw/src/index.mjs:1: writeDataPoint on ANALYTICS must set blobs[5] from src/bad-raw/package.json",
-        "src/bad-worker/src/index.ts:2: recordWorkerAnalyticsEvent must forward appVersion from src/bad-worker/package.json",
+        "src/bad-worker/src/index.ts:6: recordWorkerAnalyticsEvent must forward appVersion from src/bad-worker/package.json",
+        "src/bad-worker/src/index.ts:7: recordWorkerAnalyticsEvent must forward appVersion from src/bad-worker/package.json",
+        "src/bad-worker/src/index.ts:8: recordWorkerAnalyticsEvent must forward appVersion from src/bad-worker/package.json",
+        "src/bad-worker/src/index.ts:9: recordWorkerAnalyticsEvent must forward appVersion from src/bad-worker/package.json",
       ])
       writeFile(dir, "scripts/analytics/wae-report.mjs", [
         `export function buildWaeReportQueries() {`,
