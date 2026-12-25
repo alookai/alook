@@ -236,10 +236,12 @@ export async function batchReadEntryCore(
   );
   const readPointerTailFallbackSlot = plan.addIf(isReadPointerMode && aroundPageSize !== undefined, () =>
     selectListedForEntry(aroundTag, true)
-      .where(and(
-        eq(communityMessage.channelId, input.channelId),
-        sql`NOT EXISTS (SELECT 1 FROM entry_rp_anchor)`,
-      ))
+      .where(
+        eq(
+          communityMessage.channelId,
+          sql<string>`CASE WHEN NOT EXISTS (SELECT 1 FROM entry_rp_anchor) THEN ${input.channelId} ELSE NULL END`,
+        ),
+      )
       .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
       .limit(aroundPageSize! + 1),
   );

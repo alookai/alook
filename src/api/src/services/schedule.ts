@@ -176,25 +176,13 @@ export async function hydrateScheduleEvents(
         creatorMap.set(creator.id, creator)
       }
     }
-    const missingCreatorIds = [
-      ...new Set(
-        storedEvents.map((event) => event.createdByUserId).filter((id) => !creatorMap.has(id)),
-      ),
-    ]
-    if (missingCreatorIds.length > 0) {
-      const extraUsers = await withD1Retry(
-        () => queries.user.getUsersByIds(db, missingCreatorIds),
-        { route: "schedule:extra-creators" },
+    const missing = missingCreatorIds(eventCreatorIds)
+    if (missing.length > 0) {
+      addCreatorUsers(
+        await withD1Retry(() => queries.user.getUsersByIds(db, missing), {
+          route: "schedule:extra-creators",
+        }),
       )
-      for (const u of extraUsers) {
-        creatorMap.set(u.id, {
-          id: u.id,
-          handle: `@${formatHandle(u.name, u.discriminator)}`,
-          name: u.name,
-          avatarVersion: u.avatarVersion,
-          isBot: u.id !== ownerUserId,
-        })
-      }
     }
 
     let next = 0

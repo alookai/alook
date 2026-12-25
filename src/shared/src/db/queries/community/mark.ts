@@ -1,4 +1,5 @@
 import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityMessageMark, communityMessage, communityChannel, communityFriendship, communityServerMember } from "../../community-schema";
 import { user } from "../../schema";
@@ -582,15 +583,15 @@ export function listOtherBotMarks(
 export function listOtherBotMarks(
   db: Database,
   viewerId: string,
-  messageIds: string[],
+  messageIds: readonly [string],
   opts: { asBatchItem: true },
-): PromiseLike<RawOtherBotMarkRow[]>;
+): BatchItem<"sqlite"> & PromiseLike<RawOtherBotMarkRow[]>;
 export function listOtherBotMarks(
   db: Database,
   viewerId: string,
-  messageIds: string[],
+  messageIds: readonly string[],
   opts?: { asBatchItem?: true },
-): Promise<Map<string, OtherBotMark[]>> | PromiseLike<RawOtherBotMarkRow[]> {
+): Promise<Map<string, OtherBotMark[]>> | (BatchItem<"sqlite"> & PromiseLike<RawOtherBotMarkRow[]>) {
   const uniqueIds = [...new Set(messageIds)];
   const chunks = opts?.asBatchItem ? [uniqueIds] : chunk(uniqueIds, maxInParams(20));
   const channel = {
@@ -670,7 +671,7 @@ export function listOtherBotMarks(
   })();
 }
 
-type RawOtherBotMarkRow = {
+export type RawOtherBotMarkRow = {
   messageId: string;
   name: string;
   discriminator: string;

@@ -30,7 +30,6 @@ import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize";
 import { jsonTextSet } from "../json-set";
-import type { BatchItem } from "drizzle-orm/batch";
 import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
 import {
   buildHasBotChannelFollowQuery,
@@ -42,6 +41,7 @@ import {
   listOtherBotMarks,
   mergeFollowingMarkRows,
   serializeBlockedByIds,
+  type RawOtherBotMarkRow,
 } from "./mark";
 
 export const BOT_TASK_EVENT_KINDS = ["marked", "progress", "blocked", "hold", "resumed", "done"] as const;
@@ -125,11 +125,8 @@ export async function batchPostMarkFollowAndTask(
   const plan = createBatchPlan();
   const otherMarksSlot = plan.addIf(
     input.includeOtherMarks,
-    () =>
-      listOtherBotMarks(db, input.botId, [input.messageId], {
-        asBatchItem: true,
-      }) as unknown as BatchItem<"sqlite"> & ReturnType<typeof listOtherBotMarks>,
-    [] as never,
+    () => listOtherBotMarks(db, input.botId, [input.messageId], { asBatchItem: true }),
+    [] as RawOtherBotMarkRow[],
   );
   const followQueries = buildListFollowingMarksQueries(db, {
     userId: input.botId,

@@ -1,27 +1,40 @@
 -- 2026-12-25 daily D1 audit fixes:
--- 1) Backfill dismissed_at on historically answered community_question_todo rows so
---    idx_community_question_todo_user_active stays bounded to genuinely unanswered todos.
+-- 1) Dedicated answered_at column + partial index on community_question_todo so
+--    pending Decision Card queries stay O(1) without overloading dismissed_at
+--    (keeps idx_community_question_todo_user_active intact for N <-> N+1 rolling deploys).
+ALTER TABLE community_question_todo ADD COLUMN answered_at TEXT;
+
+-- Backfill answered_at for historically answered todos using MIN(r.created_at || '')
+-- to defeat SQLite's MIN/MAX index-substitution trap and stay O(1) via
+-- idx_community_message_channel_reply_author.
 UPDATE community_question_todo
-SET dismissed_at = COALESCE(
+SET answered_at = COALESCE(
   (
-    SELECT MIN(r.created_at)
+    SELECT MIN(r.created_at || '')
     FROM community_message AS r
     WHERE r.channel_id = community_question_todo.channel_id
       AND r.reply_to_id = community_question_todo.message_id
       AND r.author_id = community_question_todo.user_id
+      AND r.deleted_at IS NULL
       AND COALESCE(r.type, 'default') != 'system'
   ),
   created_at
 )
 WHERE dismissed_at IS NULL
+  AND answered_at IS NULL
   AND EXISTS (
     SELECT 1
     FROM community_message AS r
     WHERE r.channel_id = community_question_todo.channel_id
       AND r.reply_to_id = community_question_todo.message_id
       AND r.author_id = community_question_todo.user_id
+      AND r.deleted_at IS NULL
       AND COALESCE(r.type, 'default') != 'system'
   );
+
+CREATE INDEX IF NOT EXISTS idx_community_question_todo_user_pending
+  ON community_question_todo (user_id, created_at DESC, message_id DESC)
+  WHERE dismissed_at IS NULL AND answered_at IS NULL;
 
 -- 2) Covering index for community_bot_private_inbox retention & latest-delivery queries
 --    (eliminates USE TEMP B-TREE FOR LAST TERM OF ORDER BY on ORDER BY created_at_ms DESC, id DESC).

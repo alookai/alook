@@ -669,6 +669,7 @@ export function listPendingQuestionMessages(
           eq(replyMessage.channelId, communityQuestionTodo.channelId),
           eq(replyMessage.replyToId, communityQuestionTodo.messageId),
           eq(replyMessage.authorId, userId),
+          isNull(replyMessage.deletedAt),
           sql`COALESCE(${replyMessage.type}, 'default') != 'system'`,
         ),
       )
@@ -676,6 +677,7 @@ export function listPendingQuestionMessages(
         and(
           eq(communityQuestionTodo.userId, userId),
           isNull(communityQuestionTodo.dismissedAt),
+          isNull(communityQuestionTodo.answeredAt),
           ...(channelPred ? [channelPred] : []),
           eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
           isNull(communityMessage.deletedAt),

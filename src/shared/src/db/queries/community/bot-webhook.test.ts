@@ -185,10 +185,46 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(latestPlan.some((row) => row.detail.includes("TEMP B-TREE"))).toBe(false)
 
     const prunePlan = sqlite.prepare(
-      `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? AND id NOT IN (SELECT id FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT 50)`,
-    ).all(created.webhook.id, created.webhook.id) as Array<{ detail: string }>
+      `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox WHERE source_kind = (CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ?) THEN 'webhook' ELSE NULL END) AND source_id = ? AND id NOT IN (SELECT id FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT 50)`,
+    ).all("inb_probe", created.webhook.id, created.webhook.id) as Array<{ detail: string }>
     expect(prunePlan.every((row) => !row.detail.includes("TEMP B-TREE"))).toBe(true)
     expect(prunePlan.some((row) => row.detail.includes("COVERING INDEX idx_community_bot_private_inbox_source_created"))).toBe(true)
+
+    // P1-5: dedupe conflict with retentionLimit must return inserted=false and never prune existing rows
+    const dedupeFirst = await createBotWebhookDelivery(db, {
+      webhookId: created.webhook.id,
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      externalDeliveryId: "dup-ret-1",
+      eventType: "generic",
+      summary: "dup first",
+      promptText: "body",
+      status: "dispatched",
+      nowMs: baseMs + 50_000,
+    })
+    expect(dedupeFirst.inserted).toBe(true)
+    const countBeforeDup = (
+      sqlite.prepare(`SELECT COUNT(*) AS cnt FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ?`).get(created.webhook.id) as { cnt: number }
+    ).cnt
+    const dedupeSecond = await enqueuePrivateInboxEvent(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      sourceKind: "webhook",
+      sourceId: created.webhook.id,
+      dedupeKey: "dup-ret-1",
+      eventType: "generic",
+      summary: "dup retry",
+      promptText: "body",
+      status: "dispatched",
+      nowMs: baseMs + 51_000,
+      retentionLimit: 1,
+    })
+    expect(dedupeSecond.inserted).toBe(false)
+    expect(dedupeSecond.event.id).toBe(dedupeFirst.delivery.id)
+    const countAfterDup = (
+      sqlite.prepare(`SELECT COUNT(*) AS cnt FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ?`).get(created.webhook.id) as { cnt: number }
+    ).cnt
+    expect(countAfterDup).toBe(countBeforeDup)
 
     expect(await deleteBotWebhook(db, "owner_1", "bot_1", created.webhook.id)).toBe(true)
     expect(await listBotWebhookDeliveries(db, "owner_1", "bot_1", created.webhook.id, 10)).toEqual([])

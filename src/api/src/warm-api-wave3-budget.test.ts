@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { buildDecisionCardEmbed, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DECISION_CARD_MESSAGE_TYPE, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
@@ -2105,7 +2105,48 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     )
     expect(unmarkRes.status).toBe(200)
 
+    // 2b) P1-4: speculative follow race (activeMarks=[] when wasFollowing=false & followAlreadyPersisted=true) clears follow without unfollowed broadcast
+    const batchSpy = vi.spyOn(queries.communityBotTask, "batchPostMarkFollowAndTask").mockImplementationOnce(async (dbArg, input) => {
+      // Simulate speculative follow upsert succeeded, then a concurrent delete emptied activeMarks while wasFollowing was false
+      await queries.communityBotFollow.buildSetBotChannelFollowStatement(dbArg, {
+        botId: input.botId, channelId: input.channelId, serverId: input.serverId, now: nowIso,
+      })
+      return { peers: new Map(), activeMarks: [], wasFollowing: false, followNow: nowIso }
+    })
+    const prevWsFetch = env.WS_DO_WORKER.fetch
+    const broadcastBodies: string[] = []
+    ;(env.WS_DO_WORKER as { fetch: typeof prevWsFetch }).fetch = async (input, init) => {
+      if (init?.body && typeof init.body === "string") broadcastBodies.push(init.body)
+      return prevWsFetch(input, init)
+    }
+    try {
+      const raceRes = await botJson(
+        "/api/community/messages/resolve/properties",
+        { channel: "/studio#0042/general", seq: 1, property: { type: "mark", value: true, note: "race-check" } },
+        undefined,
+        "PUT",
+      )
+      expect(raceRes.status).toBe(200)
+      const raceBody = (await raceRes.json()) as { follow?: { state: string } }
+      expect(raceBody.follow?.state).toBe("unfollowed")
+      const leftoverFollow = sqlite
+        .prepare(`SELECT 1 FROM community_bot_channel_follow WHERE bot_id = 'b-main' AND channel_id = 'ch-gen'`)
+        .get()
+      expect(leftoverFollow).toBeUndefined()
+      expect(broadcastBodies.some((b) => b.includes("unfollowed"))).toBe(false)
+    } finally {
+      ;(env.WS_DO_WORKER as { fetch: typeof prevWsFetch }).fetch = prevWsFetch
+      batchSpy.mockRestore()
+      await botJson(
+        "/api/community/messages/resolve/properties",
+        { channel: "/studio#0042/general", seq: 1, property: { type: "mark", value: true } },
+        undefined,
+        "DELETE",
+      )
+    }
+
     // 3) GET /channels/:id/messages?entry=1 prefetches anchorSeq AND null read_pointer in Wave 3 (4 waves total)
+    //    AND P0-1: valid read_pointer short-circuits tail-fallback BEFORE SeekLE (IsNull guard -> 0 rows read)
     sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'u-alice' AND channel_id = 'ch-gen'`).run()
     budgeted.reset()
     const nullRpEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1", {
@@ -2115,6 +2156,39 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(nullRpEntry.status).toBe(200)
     expect(nullRpWaves).toBeLessThanOrEqual(4)
 
+    upsertCursor("u-alice", "ch-gen", 1, { readMessageId: "msg-1", hasUnread: 0 })
+    const capturedTailSql: Array<{ sql: string; params: SQLInputValue[] }> = []
+    const origPrepare = sqlite.prepare.bind(sqlite)
+    sqlite.prepare = ((sqlText: string) => {
+      const stmt = origPrepare(sqlText)
+      const origAll = stmt.all.bind(stmt)
+      stmt.all = ((...params: SQLInputValue[]) => {
+        if (sqlText.includes("CASE WHEN NOT EXISTS (SELECT 1 FROM entry_rp_anchor)")) {
+          capturedTailSql.push({ sql: sqlText, params })
+        }
+        return origAll(...params)
+      }) as typeof stmt.all
+      return stmt
+    }) as typeof sqlite.prepare
+    try {
+      budgeted.reset()
+      const validRpEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1", {
+        headers: humanHeaders(),
+      })
+      expect(validRpEntry.status).toBe(200)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    } finally {
+      sqlite.prepare = origPrepare
+    }
+    expect(capturedTailSql.length).toBeGreaterThanOrEqual(1)
+    const tailBytecode = sqlite
+      .prepare(`EXPLAIN ${capturedTailSql[0]!.sql}`)
+      .all(...capturedTailSql[0]!.params) as Array<{ opcode: string }>
+    const isNullIdx = tailBytecode.findIndex((op) => op.opcode === "IsNull")
+    const seekLeIdx = tailBytecode.findIndex((op) => op.opcode === "SeekLE")
+    expect(isNullIdx).toBeGreaterThanOrEqual(0)
+    expect(seekLeIdx).toBeGreaterThan(isNullIdx)
+
     budgeted.reset()
     const anchorSeqEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1&anchorSeq=1", {
       headers: humanHeaders(),
@@ -2123,7 +2197,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(anchorSeqEntry.status).toBe(200)
     expect(anchorSeqWaves).toBeLessThanOrEqual(4)
 
-    // 4) Replied Decision Card sets dismissed_at in D1 while API message payload keeps viewerDismissed=false
+    // 4) Replied Decision Card sets answered_at (leaving dismissed_at NULL) and soft-deleting the reply restores answered_at=NULL
     const qEmbed = JSON.stringify([buildDecisionCardEmbed(
       {
         summary: "Ship PR?",
@@ -2152,10 +2226,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       nonce: "nonce-audit-20261225-q-reply",
     })
     expect(replyRes.status).toBe(201)
+    const replyBody = (await replyRes.json()) as { message: { id: string } }
     const todoAfter = sqlite
-      .prepare(`SELECT dismissed_at FROM community_question_todo WHERE user_id = 'u-alice' AND message_id = ?`)
-      .get(qCreated.id) as { dismissed_at: string | null }
-    expect(todoAfter.dismissed_at).not.toBeNull()
+      .prepare(`SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'u-alice' AND message_id = ?`)
+      .get(qCreated.id) as { dismissed_at: string | null; answered_at: string | null }
+    expect(todoAfter.dismissed_at).toBeNull()
+    expect(todoAfter.answered_at).not.toBeNull()
 
     const msgListRes = await callApi(`/api/community/channels/ch-gen/messages?anchor=${encodeURIComponent(qCreated.id)}`, {
       headers: humanHeaders(),
@@ -2168,6 +2244,17 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const card = cardMsg?.embeds?.find((e) => e.kind === "decision_card")
     expect(card?.respondedUserIds).toContain("u-alice")
     expect(card?.viewerDismissed).toBe(false)
+
+    // Soft-deleting the reply restores answered_at = NULL and keeps viewerDismissed = false
+    const delReplyRes = await callApi(`/api/community/messages/${replyBody.message.id}`, {
+      method: "DELETE",
+      headers: humanHeaders(),
+    })
+    expect(delReplyRes.status).toBe(204)
+    const todoAfterDel = sqlite
+      .prepare(`SELECT dismissed_at, answered_at FROM community_question_todo WHERE user_id = 'u-alice' AND message_id = ?`)
+      .get(qCreated.id) as { dismissed_at: string | null; answered_at: string | null }
+    expect(todoAfterDel).toEqual({ dismissed_at: null, answered_at: null })
     await flushWaitUntil()
   })
 })

@@ -130,7 +130,10 @@ export async function enqueuePrivateInboxEvent(
       .delete(communityBotPrivateInbox)
       .where(
         and(
-          eq(communityBotPrivateInbox.sourceKind, input.sourceKind),
+          eq(
+            communityBotPrivateInbox.sourceKind,
+            sql<BotPrivateInboxSourceKind>`CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}) THEN ${input.sourceKind} ELSE NULL END`,
+          ),
           eq(communityBotPrivateInbox.sourceId, input.sourceId),
           sql`${communityBotPrivateInbox.id} NOT IN (
             SELECT id FROM community_bot_private_inbox
@@ -145,7 +148,11 @@ export async function enqueuePrivateInboxEvent(
     insertedRows = await insertStmt
   }
 
-  if (insertedRows.length === 0 && rowValues.dedupeKey !== null) {
+  if (insertedRows[0]) {
+    return { inserted: true, event: mapInboxRow(insertedRows[0]) }
+  }
+
+  if (rowValues.dedupeKey !== null) {
     const existing = await db
       .select()
       .from(communityBotPrivateInbox)
@@ -162,8 +169,7 @@ export async function enqueuePrivateInboxEvent(
     }
   }
 
-  const event = insertedRows[0] ? mapInboxRow(insertedRows[0]) : rowValues
-  return { inserted: true, event }
+  return { inserted: false, event: rowValues }
 }
 
 export async function backfillSchedulePrivateInboxEventsBatch(

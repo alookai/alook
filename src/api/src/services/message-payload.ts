@@ -181,13 +181,9 @@ function mapMessageResource(
     row.type === DECISION_CARD_MESSAGE_TYPE && ctx.respondedUserIdsByMessageId?.has(row.id)
       ? (ctx.respondedUserIdsByMessageId.get(row.id) ?? []).filter((uid) => uid !== row.authorId)
       : undefined
-  const viewerResponded =
-    ctx.viewerId !== undefined
-    && checkedResponders !== undefined
-    && checkedResponders.includes(ctx.viewerId)
   const checkedDismissed =
     row.type === DECISION_CARD_MESSAGE_TYPE && ctx.dismissedQuestionMessageIds !== undefined
-      ? ctx.dismissedQuestionMessageIds.has(row.id) && !viewerResponded
+      ? ctx.dismissedQuestionMessageIds.has(row.id)
       : undefined
   let embeds: unknown[] | undefined = Array.isArray(row.embeds)
     ? stripPiiRedactionEmbeds(row.embeds)?.filter(

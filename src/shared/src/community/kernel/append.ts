@@ -552,7 +552,7 @@ async function commitAppendBatch(
     msgType === DECISION_CARD_MESSAGE_TYPE
       ? [...new Set((cmd.questionAssigneeUserIds ?? []).filter((id) => id !== cmd.authorId))]
       : [];
-  for (const batch of chunk(questionAssignees, maxRowsPerInsert(5))) {
+  for (const batch of chunk(questionAssignees, maxRowsPerInsert(6))) {
     statements.push(
       db
         .insert(communityQuestionTodo)
@@ -563,6 +563,7 @@ async function commitAppendBatch(
             channelId: cmd.channelId,
             createdAt: now,
             dismissedAt: null,
+            answeredAt: null,
           })),
         )
         .onConflictDoNothing({
@@ -574,12 +575,13 @@ async function commitAppendBatch(
     statements.push(
       db
         .update(communityQuestionTodo)
-        .set({ dismissedAt: now })
+        .set({ answeredAt: now })
         .where(
           and(
             eq(communityQuestionTodo.userId, cmd.authorId),
             eq(communityQuestionTodo.messageId, cmd.replyToId),
-            isNull(communityQuestionTodo.dismissedAt),
+            eq(communityQuestionTodo.channelId, cmd.channelId),
+            isNull(communityQuestionTodo.answeredAt),
           ),
         ),
     );

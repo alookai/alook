@@ -165,6 +165,16 @@ describe("child channel message enrichment against real SQLite", () => {
         .join(" | ");
       expect(rankedPlan).toContain("COVERING INDEX idx_channel_member_channel_relation_added_user");
       expect(rankedPlan).not.toContain("LAST 2 TERMS OF ORDER BY");
+
+      const multiRankedPlan = migrated.sqlite
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT r.channel_id, r.user_id, u.name, r.participant_count FROM (SELECT channel_id, user_id, added_at, count(*) OVER (PARTITION BY channel_id) AS participant_count, row_number() OVER (PARTITION BY channel_id ORDER BY added_at, user_id) AS participant_rank FROM community_channel_member WHERE channel_id IN (?, ?) AND relation = 'notify') r INNER JOIN user u ON u.id = r.user_id WHERE r.participant_rank <= 2 ORDER BY r.channel_id ASC, r.added_at ASC, r.user_id ASC`,
+        )
+        .all("t_1", "t_2")
+        .map((row: any) => String(row.detail))
+        .join(" | ");
+      expect(multiRankedPlan).toContain("COVERING INDEX idx_channel_member_channel_relation_added_user");
+      expect(multiRankedPlan).not.toContain("LAST 2 TERMS OF ORDER BY");
     } finally {
       migrated.sqlite.close();
     }
