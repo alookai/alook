@@ -14,7 +14,7 @@ describe("system message type SSOT contract", () => {
     expect(violations).toEqual([])
   })
 
-  it("rejects bare SQL != 'system', <> 'system', = 'system', and hardcoded NOT IN ('system', 'thread_created') outside SQL SSOT", () => {
+  it("rejects bare SQL !=, <>, =, IS, IS NOT, multi-value IN/NOT IN, and tagged sql interpolations outside SQL SSOT", () => {
     const violations = scanSystemMessageTypeContracts(root, [
       {
         file: "src/shared/src/db/queries/community/leak.ts",
@@ -25,46 +25,57 @@ describe("system message type SSOT contract", () => {
             const b = sql\`COALESCE(m.type, 'default') <> 'system'\`
             const c = sql\`m.type = 'system'\`
             const d = sql\`COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')\`
-            return [a, b, c, d]
+            const e = sql\`m.type IS 'system'\`
+            const f = sql\`m.type IS NOT 'system'\`
+            const g = sql\`m.type IN ('system', 'other', 'legacy')\`
+            const h = sql\`m.type NOT IN ('other', 'system', 'legacy')\`
+            const i = sql\`COALESCE(\${col}, 'default') != \${"system"}\`
+            const j = sql\`m.type NOT IN (\${"system"}, \${"thread_created"})\`
+            return [a, b, c, d, e, f, g, h, i, j]
           }
         `,
       },
     ])
-    expect(violations.map((v) => v.rule)).toEqual([
-      "sql-system-type",
-      "sql-system-type",
-      "sql-system-type",
-      "sql-system-type",
-    ])
+    expect(violations.map((v) => v.rule)).toEqual(Array(10).fill("sql-system-type"))
   })
 
-  it("rejects bare TS === 'system', !== 'system', Drizzle ne/eq/notInArray, and array.includes outside TS SSOT", () => {
+  it("rejects bare TS ===/!==, switch/case, reversed Drizzle eq/ne, nested/prefixed message owners, and array.includes", () => {
     const violations = scanSystemMessageTypeContracts(root, [
       {
         file: "src/api/src/services/leak.ts",
         source: `
-          import { ne, notInArray } from "drizzle-orm"
-          export function badTs(message: { type: string }, msgType: string, table: any) {
+          import { eq, ne, notInArray } from "drizzle-orm"
+          export function badTs(
+            message: { type: string },
+            channelMessage: { type: string },
+            channel: { lastMessage: { type: string } },
+            msgType: string,
+            table: any,
+          ) {
             const a = message.type === "system"
             const b = msgType !== "system"
             const c = ne(table.type, "system")
             const d = notInArray(table.type, ["system", "thread_created"])
             const e = ["system", "thread_created"].includes(message.type)
-            return [a, b, c, d, e]
+            const f = channelMessage.type === "system"
+            const g = channel.lastMessage.type === "system"
+            const h = ne("system", table.type)
+            const i = eq("system", table.type)
+            let j = false
+            switch (message.type) {
+              case "system":
+                j = true
+                break
+            }
+            return [a, b, c, d, e, f, g, h, i, j]
           }
         `,
       },
     ])
-    expect(violations.map((v) => v.rule)).toEqual([
-      "ts-system-type",
-      "ts-system-type",
-      "ts-system-type",
-      "ts-system-type",
-      "ts-system-type",
-    ])
+    expect(violations.map((v) => v.rule)).toEqual(Array(10).fill("ts-system-type"))
   })
 
-  it("allows SSOT definitions, wire creation literals, type unions, and non-message expressions", () => {
+  it("allows SSOT definitions, wire creation literals, type unions, and genuine non-message owners", () => {
     const violations = scanSystemMessageTypeContracts(root, [
       {
         file: SYSTEM_MESSAGE_TS_SSOT_FILE,
@@ -79,8 +90,9 @@ describe("system message type SSOT contract", () => {
         file: SYSTEM_MESSAGE_SQL_SSOT_FILE,
         source: `
           import { sql, type SQLWrapper } from "drizzle-orm"
+          const TYPES = sql.raw("'system', 'thread_created'")
           export function isNotSystemMessageSql(column: SQLWrapper) {
-            return sql\`COALESCE(\${column}, 'default') NOT IN ('system', 'thread_created')\`
+            return sql\`COALESCE(\${column}, 'default') NOT IN (\${TYPES})\`
           }
         `,
       },
@@ -88,10 +100,23 @@ describe("system message type SSOT contract", () => {
         file: "src/api/src/services/ok.ts",
         source: `
           export type SenderType = "human" | "agent" | "system"
-          export function createSystemPayload(theme: string, sender: { type: string }) {
+          export function createSystemPayload(
+            theme: string,
+            sender: { type: string },
+            channel: { type: string },
+            event: { type: string },
+          ) {
             const isAutoTheme = theme === "system"
             const isSystemSender = sender.type === "system"
-            return { type: "system" as const, isAutoTheme, isSystemSender }
+            const isSystemChannel = channel.type === "system"
+            const isSystemEvent = event.type === "system"
+            let switched = false
+            switch (channel.type) {
+              case "system":
+                switched = true
+                break
+            }
+            return { type: "system" as const, isAutoTheme, isSystemSender, isSystemChannel, isSystemEvent, switched }
           }
         `,
       },
