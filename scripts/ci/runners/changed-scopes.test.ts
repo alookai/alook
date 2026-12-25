@@ -223,6 +223,7 @@ const BASE_CI_CONTRACTS = [
   "process-kill-safety-contract",
   "runtime-perf-antipattern-contract",
   "vitest-mock-import-order-contract",
+  "worker-analytics-contract",
   "worker-cron-contract",
 ]
 
@@ -2231,6 +2232,10 @@ describe("CI contract manifest coverage meta-contract", () => {
       .toContain("scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts")
     expect(plan(["src/ws-do/src/routes/health.ts"]).suites.ci_contracts)
       .toContain("scripts/ci/contracts/rate-limit-policy-contract.test.ts")
+    expect(plan(["src/page-host/wrangler.jsonc"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
+    expect(plan(["src/shared/src/analytics/events.ts"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
   })
   it("catches an unregistered contract test and a contract missing a scanned directory prefix", () => {
     const manifest = structuredClone(loadScopeManifest())
