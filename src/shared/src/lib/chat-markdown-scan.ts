@@ -1,11 +1,13 @@
-import { isValidInlineQuoteSourceRef, unescapeInlineQuoteText } from "./inline-quote-syntax"
+import {
+  isValidInlineQuoteSourceRef,
+  MAX_INLINE_QUOTE_REF_CHARS,
+  unescapeInlineQuoteText,
+} from "./inline-quote-syntax"
 
 export const AUTOLINK_START_RE = /^(?:https?:\/\/|www\.)/i
 export const POTENTIAL_ANGLE_AUTOLINK_RE = /<[^><\s]+[:@]/
 export const GFM_TABLE_DELIMITER_LINE_RE =
-  /(?:^|\n)[ \t]*(?:>[ \t]*)*(?:\|[ \t]*:?-+:?[ \t]*(?:\||$|\r)|:?-+:?[ \t]*\|)/
-
-const MAX_INLINE_QUOTE_REF_CHARS = 256
+  /(?:^|\n)[ \t]*(?:>[ \t]*)*(?:\|[ \t]*:?-+:?[ \t]*(?:\||$|\r|\n)|:?-+:?[ \t]*\|)/
 
 export function matchInlineQuote(line: string, pos: number): { value: string; end: number } | null {
   if (!line.startsWith("[[> ", pos)) return null

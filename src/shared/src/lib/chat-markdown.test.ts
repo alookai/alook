@@ -343,6 +343,12 @@ describe("fast mention scanner parity with chatMarkdownProcessor", () => {
       expect(extractChatMentionHandles(engineeringMsg)).toEqual([{ name: "Alice", discriminator: "0001" }])
       expect(parseSpy).not.toHaveBeenCalled()
 
+      // Single-column LF GFM tables must fall back to AST so `|` cell boundaries match remarkGfm
+      const singleColTable = "| `foo | @Alice#0001`\n| ---\n| 1"
+      expect(extractChatMentionHandles(singleColTable)).toEqual(referenceHandles(singleColTable))
+      expect(extractChatMentionHandles("| a\n| ---\n| @Alice#0001")).toEqual([{ name: "Alice", discriminator: "0001" }])
+      expect(parseSpy).toHaveBeenCalled()
+
       // Complex constructs fall back to AST with exact parity
       expect(detectChatMentionType("_@everyone_")).toBe("everyone")
       expect(extractChatMentionHandles("__@Alice#0001__")).toEqual([{ name: "Alice", discriminator: "0001" }])

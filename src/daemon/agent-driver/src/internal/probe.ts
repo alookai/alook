@@ -172,18 +172,25 @@ function mergeProbePathOverrides(
   overrides?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const merged: NodeJS.ProcessEnv = {};
-  const keyByUpper = new Map<string, string>();
-  for (const [key, value] of Object.entries(process.env)) {
-    setEnvCaseInsensitive(merged, keyByUpper, key, value);
-  }
-  if (overrides) {
-    for (const [key, value] of Object.entries(overrides)) {
+  let merged: NodeJS.ProcessEnv;
+  if (platform === "win32") {
+    merged = {};
+    const keyByUpper = new Map<string, string>();
+    for (const [key, value] of Object.entries(process.env)) {
       setEnvCaseInsensitive(merged, keyByUpper, key, value);
     }
+    if (overrides) {
+      for (const [key, value] of Object.entries(overrides)) {
+        setEnvCaseInsensitive(merged, keyByUpper, key, value);
+      }
+    }
+  } else {
+    merged = { ...process.env, ...overrides };
   }
   const withFallback = appendFallbackPathDir(merged, path.dirname(process.execPath), platform);
-  const pathKey = Object.keys(withFallback).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const pathKey = platform === "win32"
+    ? (Object.keys(withFallback).find((k) => k.toUpperCase() === "PATH") ?? "PATH")
+    : "PATH";
   return { ...overrides, ...(withFallback[pathKey] !== undefined ? { [pathKey]: withFallback[pathKey] } : {}) };
 }
 

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
@@ -440,52 +440,85 @@ describe("Windows npm PATH resolution", () => {
     const dir = mkdtempSync(join(tmpdir(), "probe-linux-path-"));
     const binDir = join(dir, "bin");
     const nonExecDir = join(dir, "non-exec");
+    const dirNamedBin = join(nonExecDir, "codex-dir");
+    const linkDir = join(dir, "links");
     mkdirSync(binDir, { recursive: true });
     mkdirSync(nonExecDir, { recursive: true });
+    mkdirSync(dirNamedBin, { recursive: true });
+    mkdirSync(linkDir, { recursive: true });
     const nonExec = join(nonExecDir, "codex");
     const execFile = join(binDir, "codex");
+    const execLink = join(linkDir, "codex-link");
     writeFileSync(nonExec, "#!/bin/sh\nexit 0\n");
     chmodSync(nonExec, 0o644);
     writeFileSync(execFile, "#!/bin/sh\nexit 0\n");
     chmodSync(execFile, 0o755);
+    chmodSync(dirNamedBin, 0o755);
+    symlinkSync(execFile, execLink);
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     vi.mocked(execFileSync).mockReset();
     try {
       expect(resolveCommandOnPath("codex", { env: { PATH: `${nonExecDir}:${binDir}` } })).toBe(execFile);
       expect(resolveCommandOnPath("codex", { env: { PATH: `:${nonExecDir}:${binDir}` } })).toBe(execFile);
+      expect(resolveCommandOnPath("codex-dir", { env: { PATH: nonExecDir } })).toBeNull();
+      expect(resolveCommandOnPath("codex-link", { env: { PATH: linkDir } })).toBe(execLink);
       expect(resolveCommandOnPath("codex", { env: { PATH: "" } })).toBeNull();
+      expect(resolveCommandOnPath("codex", { env: { PATH: undefined } })).toBeNull();
       expect(resolveCommandOnPath("")).toBeNull();
       expect(resolveCommandOnPath(execFile)).toBe(execFile);
       expect(resolveCommandOnPath(nonExec)).toBeNull();
+      vi.stubEnv("PATH", binDir);
+      expect(resolveCommandOnPath("codex")).toBe(execFile);
       expect(vi.mocked(execFileSync)).not.toHaveBeenCalled();
     } finally {
+      vi.unstubAllEnvs();
       platform.mockRestore();
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("deduplicates colliding-case env keys in scrubbedProbeEnv and mergeProbePathOverrides", () => {
+  it("preserves exact PATH on POSIX and folds colliding-case PATH keys on Windows", () => {
     const scrubbed = scrubbedProbeEnv(
       { path: "/override/bin", REMOVE_ME: undefined },
       { Path: "/base/bin", remove_me: "1", ci: "0", ALOOK_SECRET: "drop" },
     );
     expect(scrubbed).toEqual({ path: "/override/bin", CI: "1" });
 
-    // Colliding-case keys in process.env (e.g. PATH + path on POSIX) must not leave stale duplicates
-    vi.stubEnv("PATH", "/stale-upper/bin");
-    vi.stubEnv("path", "/stale-lower/bin");
+    const nodeDir = dirname(process.execPath);
+
+    // POSIX: lowercase `path` must not wipe uppercase `PATH` or lose dirname(process.execPath)
+    vi.stubEnv("PATH", "/real-posix/bin");
+    vi.stubEnv("path", "/unrelated-lower/bin");
     vi.mocked(execFileSync).mockReturnValue("codex 1.2.3\n");
     try {
-      expect(probeCommandVersion("codex", [], { env: { Path: "/winner/bin" } }, "linux")).toEqual({
+      expect(probeCommandVersion("codex", [], {}, "linux")).toEqual({
         ok: true,
         version: "codex 1.2.3",
       });
-      const callEnv = (vi.mocked(execFileSync).mock.lastCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? {};
-      const pathKeys = Object.keys(callEnv).filter((k) => k.toUpperCase() === "PATH");
+      const posixEnv = (vi.mocked(execFileSync).mock.lastCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? {};
+      expect(posixEnv.PATH).toContain("/real-posix/bin");
+      if (process.platform !== "win32") expect(posixEnv.PATH).toContain(nodeDir);
+      expect(posixEnv.PATH).not.toContain("/unrelated-lower/bin");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    // Windows: colliding-case keys in process.env + overrides fold cleanly without stale duplicates
+    vi.stubEnv("PATH", "C:\\StaleUpper");
+    vi.stubEnv("path", "C:\\StaleLower");
+    vi.mocked(execFileSync).mockReturnValue("codex 1.2.3\n");
+    try {
+      expect(probeCommandVersion("codex", [], { env: { Path: "C:\\Winner" } }, "win32")).toEqual({
+        ok: true,
+        version: "codex 1.2.3",
+      });
+      const winEnv = (vi.mocked(execFileSync).mock.lastCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? {};
+      const pathKeys = Object.keys(winEnv).filter((k) => k.toUpperCase() === "PATH");
       expect(pathKeys).toHaveLength(1);
-      expect(callEnv[pathKeys[0]!]).toContain("/winner/bin");
-      expect(callEnv[pathKeys[0]!]).not.toContain("/stale-upper/bin");
-      expect(callEnv[pathKeys[0]!]).not.toContain("/stale-lower/bin");
+      expect(winEnv[pathKeys[0]!]).toContain("C:\\Winner");
+      if (process.platform === "win32") expect(winEnv[pathKeys[0]!]).toContain(nodeDir);
+      expect(winEnv[pathKeys[0]!]).not.toContain("C:\\StaleUpper");
+      expect(winEnv[pathKeys[0]!]).not.toContain("C:\\StaleLower");
     } finally {
       vi.unstubAllEnvs();
     }

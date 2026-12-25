@@ -305,6 +305,18 @@ describe("semantic message previews", () => {
       "a~~（hello）~~b", // cjk-fixture
       "a||（hello）||b", // cjk-fixture
       "界**（界）**界", // cjk-fixture
+      "| a\n| ---\n| 1",
+      "| `foo | @Alice#0001`\n| ---\n| 1",
+      "||foo *bar|| baz*qux*",
+      "||foo **bar|| baz**qux**",
+      "||foo ~~bar|| baz~~qux~~",
+      "||foo _bar|| baz_qux_",
+      "1. first\n- bullet\n2. second",
+      "- a\n  1. nested\n- b\n  2. literal",
+      "1. first\n2) second",
+      "- a\n      - b",
+      "    - item",
+      "1. a\n  1. nested",
     ]
     for (const sample of edgeCases) {
       expect(messagePreviewText({ content: sample }), sample).toBe(referencePreview(sample))

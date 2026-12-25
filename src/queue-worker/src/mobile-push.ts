@@ -145,6 +145,33 @@ function isEligiblePushState(state: {
   )
 }
 
+function filterMatchingDevices<T extends { installationId: string }>(
+  devices: readonly T[],
+  installationId: string | undefined,
+): T[] {
+  return installationId ? devices.filter((device) => device.installationId === installationId) : [...devices]
+}
+
+function collectEligibleUserIds(
+  eligibilityMaps: Iterable<Map<string, Parameters<typeof isEligiblePushState>[0]>>,
+): string[] {
+  const eligible = new Set<string>()
+  for (const map of eligibilityMaps) {
+    for (const [uid, state] of map) {
+      if (isEligiblePushState(state)) eligible.add(uid)
+    }
+  }
+  return [...eligible]
+}
+
+function warnBatchFallback(stage: "eligibility" | "devices" | "targets", error: unknown): null {
+  log.warn("mobile_push_batch_fallback", {
+    stage,
+    errorName: error instanceof Error ? error.name : "unknown",
+  })
+  return null
+}
+
 function userIdsWithActiveDevices(
   devicesByUser: Map<string, ReadonlyArray<unknown>>,
 ): string[] {
@@ -200,7 +227,7 @@ export function createMobilePushBatchContext(
           userIds: [...group.userIds],
         })),
       )
-      .catch(() => null),
+      .catch((error) => warnBatchFallback("eligibility", error)),
   )
   const loadEligibility = memoizeAsync(async (messageId) => {
     if (canBatchAcrossMessages) {
@@ -210,33 +237,24 @@ export function createMobilePushBatchContext(
     return dependencies.resolveEligibility(db, [...(byMessage.get(messageId)?.userIds ?? [])], messageId)
   })
 
+  const emptyDevicesMap = () =>
+    new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
+
   const loadAllDevices = memoizeOnce(async () => {
     const batchedEligibility = await loadAllEligibility()
     if (!batchedEligibility) return null
-    const eligibleUserIds = new Set<string>()
-    for (const eligibilityMap of batchedEligibility.values()) {
-      for (const [uid, state] of eligibilityMap) {
-        if (isEligiblePushState(state)) eligibleUserIds.add(uid)
-      }
-    }
-    if (eligibleUserIds.size === 0) {
-      return new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
-    }
-    return dependencies.listDevicesForUsers(db, [...eligibleUserIds]).catch(() => null)
+    const eligibleUserIds = collectEligibleUserIds(batchedEligibility.values())
+    if (eligibleUserIds.length === 0) return emptyDevicesMap()
+    return dependencies.listDevicesForUsers(db, eligibleUserIds)
+      .catch((error) => warnBatchFallback("devices", error))
   })
   const loadDevices = memoizeAsync(async (messageId) => {
     if (canBatchAcrossMessages) {
       const batched = await loadAllDevices()
       if (batched) return batched
     }
-    const eligibilityMap = await loadEligibility(messageId)
-    const eligibleUserIds: string[] = []
-    for (const [uid, state] of eligibilityMap) {
-      if (isEligiblePushState(state)) eligibleUserIds.push(uid)
-    }
-    return eligibleUserIds.length === 0
-      ? new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
-      : dependencies.listDevicesForUsers(db, eligibleUserIds)
+    const eligibleUserIds = collectEligibleUserIds([await loadEligibility(messageId)])
+    return eligibleUserIds.length === 0 ? emptyDevicesMap() : dependencies.listDevicesForUsers(db, eligibleUserIds)
   })
 
   const loadAllDesktopActive = memoizeOnce(async () => {
@@ -264,14 +282,13 @@ export function createMobilePushBatchContext(
       if (!eligibilityMap) continue
       const needsTarget = group.tasks.some((task) => {
         if (!isEligiblePushState(eligibilityMap.get(task.userId)) || batchedDesktopActive.has(task.userId)) return false
-        const matching = (batchedDevices.get(task.userId) ?? []).filter(
-          (d) => !task.installationId || d.installationId === task.installationId,
-        )
+        const matching = filterMatchingDevices(batchedDevices.get(task.userId) ?? [], task.installationId)
         return matching.length > 0 && (Boolean(task.installationId) || matching.length === 1)
       })
       if (needsTarget) neededMessageIds.push(messageId)
     }
-    return queries.communityNotificationTarget.getPushNotificationTargetsByIds(db, neededMessageIds).catch(() => null)
+    return queries.communityNotificationTarget.getPushNotificationTargetsByIds(db, neededMessageIds)
+      .catch((error) => warnBatchFallback("targets", error))
   })
   const loadTarget = memoizeAsync(async (messageId) => {
     if (canBatchAcrossMessages) {
@@ -324,7 +341,7 @@ export async function processMobilePush(
   }
 
   const activeDevices = await ctx.getActiveDevices(task.messageId, task.userId)
-  const devices = activeDevices.filter((device) => !task.installationId || device.installationId === task.installationId)
+  const devices = filterMatchingDevices(activeDevices, task.installationId)
   if (devices.length === 0) return { outcome: "skip", reason: "no_active_devices" }
 
   if (await ctx.isDesktopActive(task.messageId, task.userId)) {

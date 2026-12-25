@@ -40,7 +40,7 @@ export interface InlineQuoteNode {
   raw: string
 }
 
-const MAX_INLINE_QUOTE_REF_CHARS = 256
+export const MAX_INLINE_QUOTE_REF_CHARS = 256
 const INLINE_QUOTE_DM_REF_RE = /^#[1-9]\d*$/
 const INLINE_QUOTE_REF_SEG = `[^\\s/#${REF_TERM}]+`
 const INLINE_QUOTE_CHANNEL_REF_RE = new RegExp(

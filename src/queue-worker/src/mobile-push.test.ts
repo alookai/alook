@@ -930,8 +930,32 @@ describe("desktop-active mobile push deferral and suppression", () => {
       ])
       expect(eligSingleSpy).toHaveBeenCalledTimes(2)
       expect(targetSingleSpy).toHaveBeenCalledTimes(2)
+      expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_batch_fallback", {
+        stage: "eligibility",
+        errorName: "Error",
+      })
 
-      // Case 2: batch eligibility & devices succeed, then batch target lookup rejects -> per-message getTarget fallback
+      // Case 2: batch eligibility succeeds, batch devices rejects -> logs warning and falls back per message
+      eligBatchSpy.mockResolvedValueOnce(new Map([
+        ["m-fb-1", new Map([["u-fb-1", eligible]])],
+        ["m-fb-2", new Map([["u-fb-2", eligible]])],
+      ]))
+      devicesSpy.mockRejectedValueOnce("non-error-throw")
+      targetSingleSpy.mockClear()
+      const ctxDevicesFallback = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      await expect(
+        Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctxDevicesFallback))),
+      ).resolves.toEqual([
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+      ])
+      expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_batch_fallback", {
+        stage: "devices",
+        errorName: "unknown",
+      })
+      expect(targetSingleSpy).toHaveBeenCalledTimes(2)
+
+      // Case 3: batch eligibility & devices succeed, then batch target lookup rejects -> per-message getTarget fallback
       eligBatchSpy.mockResolvedValueOnce(new Map([
         ["m-fb-1", new Map([["u-fb-1", eligible]])],
         ["m-fb-2", new Map([["u-fb-2", eligible]])],
@@ -944,8 +968,12 @@ describe("desktop-active mobile push deferral and suppression", () => {
       ])
       expect(targetBatchSpy).toHaveBeenCalledTimes(1)
       expect(targetSingleSpy).toHaveBeenCalledTimes(2)
+      expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_batch_fallback", {
+        stage: "targets",
+        errorName: "Error",
+      })
 
-      // Case 3: all ineligible -> batch devices returns empty map without querying DB
+      // Case 4: all ineligible -> batch devices returns empty map without querying DB
       eligBatchSpy.mockResolvedValueOnce(new Map([
         ["m-fb-1", new Map([["u-fb-1", { ...eligible, isUnread: false }]])],
         ["m-fb-2", new Map([["u-fb-2", { ...eligible, isUnread: false }]])],

@@ -394,15 +394,19 @@ function matchAtxHeading(line: string, indent: number): string | null {
   return line.slice(skipLeadingIndent(line, after))
 }
 
-function matchOrderedList(line: string, indent: number): { num: string; body: string } | null {
+function matchOrderedList(line: string, indent: number): { num: string; delim: string; body: string } | null {
   let d = indent
   while (d < line.length && d - indent < 9 && line.charCodeAt(d) >= 48 && line.charCodeAt(d) <= 57) d += 1
   if (d === indent || d >= line.length) return null
-  const delim = line.charCodeAt(d)
-  if (delim !== 46 && delim !== 41) return null
+  const delimCode = line.charCodeAt(d)
+  if (delimCode !== 46 && delimCode !== 41) return null
   const after = d + 1
   if (after < line.length && !isHorizontalSpace(line.charCodeAt(after))) return null
-  return { num: line.slice(indent, d), body: line.slice(skipLeadingIndent(line, after)) }
+  return {
+    num: line.slice(indent, d),
+    delim: delimCode === 46 ? "." : ")",
+    body: line.slice(skipLeadingIndent(line, after)),
+  }
 }
 
 function hasLineBlockTrigger(content: string): boolean {
@@ -513,7 +517,9 @@ function findSimpleSpoilerClose(text: string, openPos: number): number {
   if (!isLetterOrDigitAt(text, openPos + 2, false) && !isWhitespaceAt(text, openPos - 1)) return -1
   for (let i = openPos + 2; i + 1 < n; i += 1) {
     const c = text.charCodeAt(i)
-    if (c === 92 || c === 96 || c === 91 || c === 60 || c === 36 || c === 64) return -1
+    if (c === 92 || c === 96 || c === 91 || c === 60 || c === 36 || c === 64 || c === 42 || c === 95 || c === 126) {
+      return -1
+    }
     if ((c === 104 || c === 72 || c === 119 || c === 87) && AUTOLINK_START_RE.test(text.slice(i, i + 8))) return -1
     if (c === 124) {
       if (text.charCodeAt(i + 1) !== 124) return -1
@@ -605,11 +611,20 @@ function projectInlineFast(text: string): string | null {
       i = end
       continue
     }
-    if (c === 42 || (c === 126 && i + 1 < n && text.charCodeAt(i + 1) === 126)) {
+    if (
+      c === 95
+      && isAsciiAlphaNum(i > 0 ? text.charCodeAt(i - 1) : -1)
+      && isAsciiAlphaNum(i + 1 < n ? text.charCodeAt(i + 1) : -1)
+    ) {
+      i += 1
+      continue
+    }
+    if (c === 42 || c === 95 || (c === 126 && i + 1 < n && text.charCodeAt(i + 1) === 126)) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === c) run += 1
       if (run > 2) return null
-      const closeIdx = findSimpleDelimitedClose(text, i, c === 42 ? (run === 2 ? "**" : "*") : "~~")
+      const delim = c === 42 ? (run === 2 ? "**" : "*") : c === 95 ? (run === 2 ? "__" : "_") : "~~"
+      const closeIdx = findSimpleDelimitedClose(text, i, delim, c === 95)
       if (closeIdx === -1) return null
       const rendered = projectInlineFast(text.slice(i + run, closeIdx))
       if (rendered === null) return null
@@ -619,24 +634,7 @@ function projectInlineFast(text: string): string | null {
       plainStart = i
       continue
     }
-    if (c === 95) {
-      if (isAsciiAlphaNum(i > 0 ? text.charCodeAt(i - 1) : -1) && isAsciiAlphaNum(i + 1 < n ? text.charCodeAt(i + 1) : -1)) {
-        i += 1
-        continue
-      }
-      let run = 0
-      while (i + run < n && text.charCodeAt(i + run) === 95) run += 1
-      if (run > 2) return null
-      const closeIdx = findSimpleDelimitedClose(text, i, run === 2 ? "__" : "_", true)
-      if (closeIdx === -1) return null
-      const rendered = projectInlineFast(text.slice(i + run, closeIdx))
-      if (rendered === null) return null
-      flush(i)
-      out += rendered
-      i = closeIdx + run
-      plainStart = i
-      continue
-    } else if (c === 64) {
+    if (c === 64) {
       if (nextHash !== -1 && nextHash <= i) nextHash = text.indexOf("#", i + 1)
       if (nextHash !== -1) {
         for (let k = i + 1; k < nextHash; k += 1) {
@@ -677,8 +675,8 @@ function projectMarkdownPreviewFast(
   let prevWasParagraph = false
   let prevWasBlockquote = false
   let prevWasList = false
-  let orderedListIndents: Set<number> | null = null
-  const resetBlocks = () => { prevWasParagraph = false; prevWasList = false; orderedListIndents = null }
+  let activeOrdered: { indent: number; delim: string } | null = null
+  const resetBlocks = () => { prevWasParagraph = false; prevWasList = false; activeOrdered = null }
 
   while (idx < lines.length) {
     const line = lines[idx]!
@@ -745,13 +743,28 @@ function projectMarkdownPreviewFast(
       (firstCode === 45 || firstCode === 42 || firstCode === 43)
       && (indent + 1 === line.length || isHorizontalSpace(line.charCodeAt(indent + 1)))
     const ordered = isUnordered ? null : matchOrderedList(line, indent)
-    const canStartOrdered = ordered !== null && (
-      ordered.num === "1"
-        ? (!prevWasParagraph || ordered.body.trim().length > 0)
-        : (!prevWasParagraph && (!prevWasList || Boolean(orderedListIndents?.has(indent))))
-    )
-    if (isUnordered || canStartOrdered) {
-      if (line.slice(0, indent).includes("\t")) return null
+    if (isUnordered || ordered) {
+      if (indent >= 4 || line.slice(0, indent).includes("\t")) return null
+      if (ordered) {
+        if (prevWasParagraph && (ordered.num !== "1" || ordered.body.trim().length === 0)) {
+          const rendered = projectInlineFast(line)
+          if (rendered === null) return null
+          if (rendered) out.push(rendered)
+          prevWasParagraph = true
+          idx += 1
+          continue
+        }
+        if (prevWasList) {
+          const matchesActive = activeOrdered !== null
+            && indent === activeOrdered.indent
+            && ordered.delim === activeOrdered.delim
+          if (ordered.num === "1") {
+            if (activeOrdered !== null && !matchesActive) return null
+          } else if (!matchesActive) {
+            return null
+          }
+        }
+      }
       const rawInner = isUnordered ? line.slice(skipLeadingIndent(line, indent + 1)) : ordered!.body
       if (
         rawInner.trim().length === 0
@@ -765,9 +778,10 @@ function projectMarkdownPreviewFast(
       const rendered = projectInlineFast(rawInner.replace(PREVIEW_TASK_LIST_PREFIX_RE, ""))
       if (rendered === null) return null
       if (rendered) out.push(rendered)
-      if (!isUnordered) {
-        orderedListIndents ??= new Set<number>()
-        orderedListIndents.add(indent)
+      if (ordered) {
+        activeOrdered = { indent, delim: ordered.delim }
+      } else if (activeOrdered !== null && indent <= activeOrdered.indent) {
+        activeOrdered = null
       }
       prevWasParagraph = false
       prevWasList = true
