@@ -1352,12 +1352,12 @@ describe("current socket frame version admission", () => {
       model: "gpt-5.4",
     }
 
-    await postJson({ op: "upsert_bot", botId: "bot_idle", machineId: "m_1", online: true, state: "idle", clones: [] })
+    await postJson({ op: "upsert_bot", botId: "bot_idle", machineId: "m_1", online: true, state: "idle", clones: [clone] })
     await postJson({ op: "upsert_bot", botId: "bot_work", machineId: "m_1", online: true, state: "working", clones: [clone] })
     await postJson({ op: "upsert_bot", botId: "bot_stale", machineId: "m_1", online: true, state: "working", clones: [clone] })
     ws.send.mockClear()
 
-    // In-place ready resend: bot_idle and bot_work both marked preserveOnlineState+preserveExistingClones -> unchanged!
+    // In-place ready resend: bot_idle (with idle/bound clones) and bot_work both keep state + clones!
     await expect(postJson({
       op: "replace_machine",
       machineId: "m_1",

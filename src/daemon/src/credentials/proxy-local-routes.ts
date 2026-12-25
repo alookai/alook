@@ -25,6 +25,7 @@ import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
 import {
   handleClonesChatRoute,
   handleClonesManageRoute,
+  writeCloneDenied,
 } from "./proxy-local-clones.js";
 import type { RemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
@@ -40,6 +41,7 @@ import {
 } from "./proxy-local-mail.js";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
+  isMainOnlyRoute,
   type LocalityPredicateContext,
   type MatchedProxyRoute,
 } from "./route-policy.js";
@@ -148,15 +150,8 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  const isCloneAllowedLocal =
-    matched.spec.locality.handler === "clonesChat"
-    || matched.spec.locality.handler === "computerLocal"
-    || (matched.spec.cloneReadAllowed === true && method === "GET");
-  if (localVerdict.reg.clone && !isCloneAllowedLocal) {
-    writeJson(res, 403, {
-      error: "local clone cannot perform Alook cloud writes or main-bot management actions",
-      code: "clone_read_only",
-    });
+  if (localVerdict.reg.clone && isMainOnlyRoute(matched.spec, method)) {
+    writeCloneDenied(res, "main_only_denied", "this action is restricted to the main bot");
     req.resume();
     return;
   }

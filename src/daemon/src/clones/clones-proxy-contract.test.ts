@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../credentials/credential-proxy.js";
+import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
@@ -169,8 +170,8 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       expect(allowedGet.status, `GET ${allowedPath}`).toBe(200);
     }
 
-    // P1-13 & fail-closed: local.pii, webhooks, commit, clone create, and cloud mutations are all 403 clone_read_only
-    const blocked: Array<[string, string, string?]> = [
+    // Diff-only permission model: main-only self-resources & external comms -> 403 main_only_denied
+    const mainOnlyBlocked: Array<[string, string, string?]> = [
       ["GET", "/__alook/local/pii"],
       ["POST", "/__alook/local/commit", JSON.stringify({ log: "x", reset: false })],
       ["POST", "/__alook/local/clones", JSON.stringify({ purpose: "nested" })],
@@ -180,29 +181,58 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       ["GET", "/api/community/bots/me/webhooks"],
       ["GET", "/api/community/bots/me/webhooks/wh1/deliveries"],
       ["GET", "/api/community/bots/me/webhooks/wh1/im-qr"],
-      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/demo#1234/general", content: { text: "nope" } })],
-      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/demo#1234/general/#1")}`, JSON.stringify({ name: "nope" })],
-      ["PUT", "/api/community/messages/m1/properties", JSON.stringify({})],
+      ["POST", "/api/community/bots/trigger-requests", JSON.stringify({})],
       ["PATCH", "/api/community/users/me/profile", JSON.stringify({ bio: "nope" })],
-      ["POST", "/api/community/schedule/events", JSON.stringify({})],
-      ["POST", "/api/community/pages", JSON.stringify({ archiveAttachmentId: "att_1" })],
-      ["PUT", "/api/community/pages/pg_1", JSON.stringify({ archiveAttachmentId: "att_2" })],
-      ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "nope", ifMatch: "e1" })],
+      ["GET", "/api/community/friends/accepted"],
+      ["POST", "/api/community/messages/external-send", JSON.stringify({ externalRef: "ext_tg_1", text: "hi" })],
+      ["POST", "/api/community/platform/feedback", JSON.stringify({ text: "fb" })],
+      ["DELETE", "/api/community/channels/ch1/members/self"],
+      ["POST", "/api/community/servers/s1/leave"],
+      ["POST", "/api/community/servers", JSON.stringify({ name: "S" })],
       ["DELETE", "/api/community/pages/pg_1"],
     ];
-    for (const [method, urlPath, body] of blocked) {
+    for (const [method, urlPath, body] of mainOnlyBlocked) {
       const r = await fetch(`${h.proxy.url}${urlPath}`, {
         method,
-        headers: {
-          authorization: `Bearer ${cloneVch.voucher}`,
-          ...(body ? { "content-type": "application/json" } : {}),
-        },
+        headers: { authorization: `Bearer ${cloneVch.voucher}`, ...(body ? { "content-type": "application/json" } : {}) },
         ...(body ? { body } : {}),
       });
       expect(r.status, `${method} ${urlPath}`).toBe(403);
-      const j = (await r.json()) as { code: string; error: string };
-      expect(j.code).toBe("clone_read_only");
-      expect(j.error).toContain("Alook cloud writes");
+      expect(await r.json()).toMatchObject({ code: "main_only_denied" });
+    }
+
+    // Unbound local clone cannot write to cloud channels or submit approval cards -> 403 clone_channel_denied
+    const unboundBlocked: Array<[string, string, string?]> = [
+      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/demo#1234/general", content: { text: "nope" } })],
+      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/demo#1234/general/#1")}`, JSON.stringify({ name: "nope" })],
+      ["PUT", "/api/community/messages/resolve/properties", JSON.stringify({ channel: "/demo#1234/general", seq: 1 })],
+      ["POST", "/api/community/users/me/inbox/ack", JSON.stringify({ cursors: [{ channel: "/demo#1234/general", seq: 1 }] })],
+      ["POST", "/api/community/bots/creation-requests", JSON.stringify({ requestId: "r1", bots: [] })],
+      ["POST", "/api/community/servers/setup-requests", JSON.stringify({ requestId: "r2" })],
+    ];
+    for (const [method, urlPath, body] of unboundBlocked) {
+      const r = await fetch(`${h.proxy.url}${urlPath}`, {
+        method,
+        headers: { authorization: `Bearer ${cloneVch.voucher}`, ...(body ? { "content-type": "application/json" } : {}) },
+        ...(body ? { body } : {}),
+      });
+      expect(r.status, `${method} ${urlPath}`).toBe(403);
+      expect(await r.json()).toMatchObject({ code: "clone_channel_denied" });
+    }
+
+    // Shared user-resource writes (schedule & Pages) pass for clones with zero duplicate permission checks
+    for (const [method, urlPath, body] of [
+      ["POST", "/api/community/schedule/events", JSON.stringify({ title: "Check" })],
+      ["POST", "/api/community/pages", JSON.stringify({ archiveAttachmentId: "att_1" })],
+      ["PUT", "/api/community/pages/pg_1", JSON.stringify({ archiveAttachmentId: "att_2" })],
+      ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "ok", ifMatch: "e1" })],
+    ] as const) {
+      const r = await fetch(`${h.proxy.url}${urlPath}`, {
+        method,
+        headers: { authorization: `Bearer ${cloneVch.voucher}`, "content-type": "application/json" },
+        body,
+      });
+      expect(r.status, `${method} ${urlPath}`).toBe(200);
     }
 
     // Revoking clone deletes its isolated voucher directory too
@@ -255,6 +285,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       body: JSON.stringify({ purpose: "Work" }),
     });
     const { handle: cloneHandle } = (await createRes.json()) as { handle: string };
+    h.upstreamRequests.length = 0;
     const cloneApi = createProxyServerApi({ proxyUrl: h.proxy.url, voucher: h.getCloneVoucher().voucher });
     const mainApi = createProxyServerApi({ proxyUrl: h.proxy.url, voucher: h.mainVch.voucher });
 
@@ -621,6 +652,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     // Valid cross-agent create + structured clone-readable GET /__alook/local/clones
     const okRes = await post({ purpose: "Review diff", backend: "codex-cli", model: "gpt-5.4" });
     expect(okRes.status).toBe(200);
+    upstreamHits.length = 0;
     const created = (await okRes.json()) as { handle: string; backend: string; model: string };
     expect(created).toMatchObject({ purpose: "Review diff", backend: "codex-cli", model: "gpt-5.4", status: "idle" });
 
@@ -659,5 +691,175 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(failSelf.status).toBe(400);
     expect(await failSelf.json()).toMatchObject({ code: "MACHINE_REQUIRED" });
     expect(upstreamHits).toEqual([]);
+  });
+
+  it("auto-binds Owner DM thread on clone create (with offline fallback), enforces single-channel isolation, approval targetChannelId, inbox scoping, and PII", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-bound-clone-"));
+    const mainWorkdir = path.join(tmpDir, "main");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+    let createChannelStatus = 201;
+    const seen: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+    const upstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let body: Record<string, unknown> = {};
+        try { body = raw ? JSON.parse(raw) : {}; } catch {}
+        seen.push({ method: req.method ?? "GET", url: req.url ?? "/", body });
+        if (req.method === "POST" && req.url === "/api/community/channels") {
+          if (createChannelStatus !== 201) {
+            res.writeHead(createChannelStatus, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "offline" }));
+            return;
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: { channel: { id: "ch_dm_42", ref: "/.dm/gus#1813/#42" } } }));
+          return;
+        }
+        if (req.url === "/api/community/users/me/inbox/pull") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [{ seq: "#3", channel: "/.dm/gus#1813/#42", sender: "@gus#1813", content: { text: "dm msg" }, time: "2026-12-25T00:00:00Z" }],
+            hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [],
+          }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", ok: true }));
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const port = (upstream.address() as { port: number }).port;
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}`, voucherDir: path.join(tmpDir, "v") });
+    const mainVch = broker.mint("bot-1", "main", ["read", "send", "attach", "server"], "rk_1");
+    const ackBeacons = new InboxAckBeaconStore();
+    const vouchers = new Map<string, string>();
+    const clones = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "clones"), broker, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751", name: "Maia", runnerKey: "rk_1",
+        capabilities: ["read", "send", "attach", "server"], online: true, workingDirectory: mainWorkdir,
+      }),
+      openSession: async ({ clone, voucher }) => {
+        vouchers.set(clone.handle, voucher.voucher);
+        return { onEvent: () => () => {}, send: async () => {}, close: async () => {} };
+      },
+      deliverToMain: () => true,
+    });
+    const proxy = await startCredentialProxy(broker, {
+      localServices: {
+        machine: {} as never, clones, ackBeacons,
+        pii: {
+          filterWithResult: (_b, t) => ({ text: t, triggeredFilters: t.includes("SECRET_PII") ? [{ id: "f1", name: "Sec" }] : [] }),
+          filterBatchWithResult: (_b, ts) => ({ texts: [...ts], triggeredFilters: ts.some((t) => t.includes("SECRET_PII")) ? [{ id: "f1", name: "Sec" }] : [] }),
+          local: () => ({ status: 200, body: { filters: [] } }),
+        },
+        im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
+        follow: { applyMutation: () => {} }, memory: { commit: () => ({ no: 1, reset: false }) },
+        selfUploads: { get: () => null, put: () => {}, clear: () => {} } as never, wakeIngress: async () => "rejected",
+      },
+    });
+    const noClonesProxy = await startCredentialProxy(broker, {});
+    cleanups.push(async () => {
+      await clones.closeAll();
+      await proxy.close();
+      await noClonesProxy.close();
+      await new Promise<void>((r) => upstream.close(() => r()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // 1. clone create calls POST /api/community/channels and persists ownerDmChannelId/ownerDmRef + snapshot channelId
+    const created = await clones.createClone("bot-1", "Refactor daemon");
+    expect(created.ownerDmRef).toBe("/.dm/gus#1813/#42");
+    expect(seen[0]).toMatchObject({ method: "POST", url: "/api/community/channels", body: { type: "thread", botId: "bot-1", name: "Refactor daemon" } });
+    expect(clones.listActiveClones("bot-1")[0]?.ownerDmRef).toBe("/.dm/gus#1813/#42");
+    expect((clones.listCloneSnapshots("bot-1")[0] as { channelId?: string }).channelId).toBe("ch_dm_42");
+    const boundVch = vouchers.get(created.handle)!;
+
+    // 2. Offline / 503 fallback still creates unbound local clone cleanly
+    createChannelStatus = 503;
+    const fallback = await clones.createClone("bot-1", "Offline task");
+    expect(fallback.ownerDmRef).toBeUndefined();
+    const unboundVch = vouchers.get(fallback.handle)!;
+
+    // Unbound clone inbox/pull without clonesService returns 503 cleanly (never hangs)
+    const noSvcPull = await fetch(`${noClonesProxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST", headers: { authorization: `Bearer ${unboundVch}`, "content-type": "application/json" }, body: "{}",
+    });
+    expect(noSvcPull.status).toBe(503);
+
+    const call = (vch: string, method: string, url: string, body?: unknown) =>
+      fetch(`${proxy.url}${url}`, {
+        method, headers: { authorization: `Bearer ${vch}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    // 3. Bound clone single-channel isolation (allowed on /.dm/gus#1813/#42 & ch_dm_42; 403 on everything else)
+    const allowedCalls: Array<[string, string, unknown]> = [
+      ["POST", "/api/community/channels/resolve/messages", { channel: "/.dm/gus#1813/#42", content: { text: "hello" } }],
+      ["POST", "/api/community/channels/ch_dm_42/messages", { channel: "/.dm/gus#1813/#42", content: { text: "by id" } }],
+      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/.dm/gus#1813/#42")}`, { name: "New title" }],
+      ["PUT", "/api/community/messages/resolve/properties?type=emoji", { channel: "/.dm/gus#1813/#42", seq: 1, property: { type: "emoji", value: "👍" } }],
+      ["DELETE", "/api/community/messages/resolve/properties?type=emoji", { channel: "/.dm/gus#1813/#42", seq: 1, property: { type: "emoji", value: "👍" } }],
+      ["POST", "/api/community/users/me/inbox/ack", { cursors: [{ channel: "/.dm/gus#1813/#42", channelId: "ch_dm_42", seq: 3 }] }],
+    ];
+    for (const [m, u, b] of allowedCalls) expect((await call(boundVch, m, u, b)).status, `allow ${m} ${u}`).toBe(200);
+
+    const deniedCalls: Array<[string, string, unknown]> = [
+      ["POST", "/api/community/channels/resolve/messages", { channel: "/.dm/gus#1813", content: { text: "parent dm" } }],
+      ["POST", "/api/community/channels/resolve/messages", { channel: "bad-ref", content: { text: "bad ref" } }],
+      ["POST", "/api/community/channels/ch_other/messages", { channel: "/.dm/gus#1813/#42", content: { text: "wrong id" } }],
+      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/demo#1234/general")}`, { name: "bad" }],
+      ["PUT", "/api/community/messages/msg_raw/properties", { channel: "/.dm/gus#1813/#42", seq: 1 }],
+      ["PUT", "/api/community/messages/resolve/properties", { channel: "/demo#1234/general", seq: 1 }],
+      ["POST", "/api/community/users/me/inbox/ack", { cursors: [{ channel: "/.dm/gus#1813/#42", channelId: "ch_other", seq: 3 }] }],
+    ];
+    for (const [m, u, b] of deniedCalls) {
+      const r = await call(boundVch, m, u, b);
+      expect(r.status, `deny ${m} ${u}`).toBe(403);
+      expect(await r.json()).toMatchObject({ code: "clone_channel_denied" });
+    }
+    const badAckRes = await fetch(`${proxy.url}/api/community/users/me/inbox/ack`, {
+      method: "POST", headers: { authorization: `Bearer ${boundVch}`, "content-type": "application/json" }, body: "{bad",
+    });
+    expect(badAckRes.status).toBe(403);
+
+    // 4. Approval cards inject authoritative targetChannelId (with & without PII) + preserve PII filtering
+    seen.length = 0;
+    expect((await call(boundVch, "POST", "/api/community/bots/creation-requests", { requestId: "r1", targetChannelId: "ch_spoof", bots: [] })).status).toBe(200);
+    expect(seen.at(-1)?.body.targetChannelId).toBe("ch_dm_42");
+    expect((await fetch(`${noClonesProxy.url}/api/community/bots/creation-requests`, {
+      method: "POST", headers: { authorization: `Bearer ${boundVch}`, "content-type": "application/json" }, body: JSON.stringify({ requestId: "r_np" }),
+    })).status).toBe(200);
+    expect(seen.at(-1)?.body.targetChannelId).toBe("ch_dm_42");
+    expect((await fetch(`${noClonesProxy.url}/api/community/bots/creation-requests`, {
+      method: "POST", headers: { authorization: `Bearer ${boundVch}`, "content-type": "application/json" }, body: "[]",
+    })).status).toBe(400);
+    expect((await call(boundVch, "POST", "/api/community/servers/setup-requests", { requestId: "r2", name: "SECRET_PII" })).status).toBe(422);
+    expect((await call(boundVch, "POST", "/api/community/channels/resolve/messages", { channel: "/.dm/gus#1813/#42", content: { text: "SECRET_PII" } })).status).toBe(422);
+
+    // 5. inbox/pull isolation: bound clone injects channelId + scoped beacon + merges local; main injects excludeChannelIds
+    const cloneActorKey = `bot-1::clone:${created.handle.toLowerCase()}`;
+    ackBeacons.commitAccepted(cloneActorKey, "ab12", [
+      { channel: "/.dm/gus#1813/#42", channelId: "ch_dm_42", seq: 3 },
+      { channel: "/demo#1234/general", channelId: "ch_other", seq: 9 },
+    ]);
+    clones.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${created.handle} local ping` });
+    seen.length = 0;
+    const boundPull = await call(boundVch, "POST", "/api/community/users/me/inbox/pull", { ack: "ab12", excludeChannelIds: ["ch_x"] });
+    expect(boundPull.status).toBe(200);
+    const boundPullBody = (await boundPull.json()) as { messages: Array<{ channel: string }> };
+    expect(boundPullBody.messages.map((m) => m.channel)).toEqual(["/.dm/gus#1813/#42", "/.local/clones"]);
+    expect(seen.at(-1)?.body).toMatchObject({
+      channelId: "ch_dm_42",
+      ackCursors: [{ channel: "/.dm/gus#1813/#42", channelId: "ch_dm_42", seq: 3 }],
+    });
+    expect(seen.at(-1)?.body.excludeChannelIds).toBeUndefined();
+
+    seen.length = 0;
+    expect((await call(mainVch.voucher, "POST", "/api/community/users/me/inbox/pull", { excludeChannelIds: ["ch_prev"] })).status).toBe(200);
+    expect(seen.at(-1)?.body.excludeChannelIds).toEqual(["ch_prev", "ch_dm_42"]);
+    expect(clones.store.findByOwnerDmChannelId("bot-1", "ch_missing")).toBeNull();
   });
 });

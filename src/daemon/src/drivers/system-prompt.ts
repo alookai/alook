@@ -197,6 +197,7 @@ export interface ClonePromptModeInput {
   cloneHandle: string;
   parentHandle: string;
   purpose: string;
+  ownerDmRef?: string;
 }
 
 function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput): string {
@@ -222,7 +223,12 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
   }
 
   lines.push(
-    `- **Full local execution; Alook cloud & main memory are read-only**: you have full local file, code, and command execution access on this machine to edit files, build, preview, run tests, and prepare local artifacts. Through \`${CLI}\`, you can read cloud channels, history, marks, members, schedules, pages/docs, and attachments, and run \`computer schema|exec\` locally or on another online machine (\`--machine <cm_id>\`), while all cloud writes (\`message send\` outside \`${channelBase}\`, uploads, marks (\`message property set|remove\`), \`page upload|write|delete\`), \`commit\`, and \`clone create|delete|recover\` are blocked (\`403 clone_read_only\`) — hand local paths and results back to @${parentHandle} to publish.`,
+    input.ownerDmRef
+      ? `- **Owner DM (\`${input.ownerDmRef}\`)**: reply directly to ${config.ownerHandle ?? "owner"} in \`${input.ownerDmRef}\`; `
+        + "other cloud channels and main-bot self-resources return `403`."
+      : `- **Scoped access**: full local exec, cloud reads, Pages, schedules, \`computer schema|exec\`; `
+        + `other cloud writes and main-bot self-resources return \`403\` — report via @${parentHandle}.`,
+    `- **Memory & rules**: never edit main memory or \`commit\`; send durable updates to @${parentHandle} in \`${channelBase}\`.`,
     `- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook context and communicate in ${channelBase} only via \`${CLI}\`.`,
     `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Skip pure "Ack / starting" replies — report to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished threads. Messages in ${channelBase} are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise summaries with paths instead of pasting walls of text.`,
     "",

@@ -25,6 +25,11 @@ import {
   readBoundedRawBody,
   writeJson,
 } from "./proxy-body-helpers.js";
+import {
+  canonicalChannelRef,
+  isCloneApprovalCardRoute,
+  localAlignmentActorKey,
+} from "./proxy-local-clones.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
 export type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
@@ -60,10 +65,11 @@ export async function prepareRequestBodyAndAckState(params: {
   matched: MatchedProxyRoute | null;
   piiProxy: PiiProxy | undefined;
   ackBeacons: InboxAckBeaconStore | undefined;
+  excludeChannelIds?: readonly string[];
   log?: PiiLogSink;
   onPiiError?: (error: unknown) => void;
 }): Promise<PreparedRequestBodyResult> {
-  const { req, res, reg, matched, piiProxy, ackBeacons, log, onPiiError } = params;
+  const { req, res, reg, matched, piiProxy, ackBeacons, excludeChannelIds, log, onPiiError } = params;
   let filteredBody: Buffer | undefined;
   let filteredContentType: string | undefined;
   let filteredSendChannel: string | undefined;
@@ -72,6 +78,7 @@ export async function prepareRequestBodyAndAckState(params: {
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
   const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
+  const isCloneApprovalCard = Boolean(reg.clone?.ownerDmChannelId && matched && isCloneApprovalCardRoute(matched.spec.id));
   const isPageArchiveWrite =
     (matched?.spec.id === "pages.collection" && req.method === "POST")
     || (matched?.spec.id === "pages.update" && req.method === "PUT");
@@ -97,12 +104,14 @@ export async function prepareRequestBodyAndAckState(params: {
   const sentAckChannelIdByRef = new Map<string, string | null>();
   const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
     if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read")) return;
-    const resolved = ackBeacons.resolveCumulativeCursors(reg.agentId, rawAck);
+    const resolved = ackBeacons.resolveCumulativeCursors(localAlignmentActorKey(reg), rawAck);
     if (!resolved) return;
-    const cappedCursors = capUpstreamAckCursors(
-      resolved.cursors,
-      isCommunitySend ? filteredSendChannel : undefined,
-    );
+    const cid = reg.clone?.ownerDmChannelId;
+    const ref = reg.clone?.ownerDmRef ? canonicalChannelRef(reg.clone.ownerDmRef) : null;
+    const cursors = reg.clone
+      ? resolved.cursors.filter((c) => (cid && c.channelId ? c.channelId === cid : canonicalChannelRef(c.channel) === ref))
+      : resolved.cursors;
+    const cappedCursors = capUpstreamAckCursors(cursors, isCommunitySend ? filteredSendChannel : undefined);
     if (cappedCursors.length > 0) {
       for (const cursor of cappedCursors) {
         if (!cursor.channelId) continue;
@@ -166,7 +175,9 @@ export async function prepareRequestBodyAndAckState(params: {
         filteredContentType = filtered.contentType;
       } else {
         const filtered = await filterPiiJsonStringsRequest(req, piiSubjectId, piiProxy);
-        filteredBody = filtered.body;
+        filteredBody = isCloneApprovalCard
+          ? Buffer.from(JSON.stringify({ ...filtered.bodyObj, targetChannelId: reg.clone!.ownerDmChannelId }), "utf8")
+          : filtered.body;
         if (
           isPageArchiveWrite
           && typeof filtered.bodyObj.archiveAttachmentId === "string"
@@ -179,7 +190,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return failPii(error);
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isCommunityInboxPull) {
+  } else if (isCommunitySend || isCommunityInboxPull || isCloneApprovalCard) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
@@ -196,14 +207,15 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     filteredBody = rawBody.body;
-    if (filteredBody.byteLength > 0) {
+    const isEmptyObj = filteredBody.byteLength === 0 && (isCommunityInboxPull || isCloneApprovalCard);
+    if (filteredBody.byteLength > 0 || isEmptyObj) {
       const hasUtf8Bom = filteredBody.byteLength >= 3
         && filteredBody[0] === 0xef
         && filteredBody[1] === 0xbb
         && filteredBody[2] === 0xbf;
       let parsedBody: unknown;
       try {
-        parsedBody = JSON.parse(new TextDecoder("utf-8").decode(filteredBody));
+        parsedBody = isEmptyObj ? {} : JSON.parse(new TextDecoder("utf-8").decode(filteredBody));
       } catch {
         writeJson(res, 400, { error: "invalid json payload", code: "invalid_request" });
         return { handled: true };
@@ -229,11 +241,13 @@ export async function prepareRequestBodyAndAckState(params: {
           }
           sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
         }
-        const hasRawAck = "ack" in bodyObj;
-        const hasRawAckCursors = "ackCursors" in bodyObj;
-        const hasRawPiiSpans = isCommunitySend && "piiSpans" in bodyObj;
-        const hasRawSkipAlignment = isCommunitySend && "skipAlignment" in bodyObj;
-        if (hasRawAck || hasRawAckCursors || hasRawPiiSpans || hasRawSkipAlignment || hasUtf8Bom) {
+        const needPullScope = isCommunityInboxPull
+          && (Boolean(reg.clone?.ownerDmChannelId) || Boolean(!reg.clone && excludeChannelIds?.length));
+        if (
+          "ack" in bodyObj || "ackCursors" in bodyObj
+          || (isCommunitySend && ("piiSpans" in bodyObj || "skipAlignment" in bodyObj))
+          || hasUtf8Bom || needPullScope || isCloneApprovalCard
+        ) {
           const rawAck = bodyObj.ack;
           const rewritten: Record<string, unknown> = { ...bodyObj };
           // Never pass caller-supplied raw `ackCursors`, `piiSpans`, or `skipAlignment` through the proxy;
@@ -244,9 +258,22 @@ export async function prepareRequestBodyAndAckState(params: {
             delete rewritten.piiSpans;
             delete rewritten.skipAlignment;
           }
+          if (isCloneApprovalCard) {
+            rewritten.targetChannelId = reg.clone!.ownerDmChannelId;
+          } else if (isCommunityInboxPull && reg.clone?.ownerDmChannelId) {
+            rewritten.channelId = reg.clone.ownerDmChannelId;
+            delete rewritten.excludeChannelIds;
+          } else if (isCommunityInboxPull && !reg.clone && excludeChannelIds?.length) {
+            const prev = Array.isArray(rewritten.excludeChannelIds)
+              ? rewritten.excludeChannelIds.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
+            rewritten.excludeChannelIds = [...new Set([...prev, ...excludeChannelIds])];
+          }
           expandBeaconAck(rewritten, rawAck);
           filteredBody = Buffer.from(JSON.stringify(rewritten), "utf8");
         }
+      } else if (isCloneApprovalCard) {
+        writeJson(res, 400, { error: "invalid json payload", code: "invalid_request" });
+        return { handled: true };
       } else if (hasUtf8Bom) {
         filteredBody = filteredBody.subarray(3);
       }

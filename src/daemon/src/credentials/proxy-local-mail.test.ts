@@ -21,7 +21,7 @@ import { PiiStore } from "../pii/store.js";
 import { CredentialBroker } from "./credential-broker.js";
 import { startCredentialProxy } from "./credential-proxy.js";
 import { EmailOutboundRateLimiter, executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "./proxy-local-mail.js";
-import { matchProxyRoute, resolveProxyAuditOperation } from "./route-policy.js";
+import { isMainOnlyRoute, matchProxyRoute, resolveProxyAuditOperation } from "./route-policy.js";
 
 describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", () => {
   let tmpDir: string;
@@ -72,9 +72,9 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
   });
 
   it("locks route-policy clone isolation across all mail routes and draft/send auditOperation (P1-4)", () => {
-    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.accounts)?.spec.cloneReadAllowed).toBeUndefined();
-    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.messages)?.spec.cloneReadAllowed).toBeUndefined();
-    expect(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_1"))?.spec.cloneReadAllowed).toBeUndefined();
+    expect(isMainOnlyRoute(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.accounts)!.spec, "GET")).toBe(true);
+    expect(isMainOnlyRoute(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.messages)!.spec, "GET")).toBe(true);
+    expect(isMainOnlyRoute(matchProxyRoute("GET", LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_1"))!.spec, "GET")).toBe(true);
     expect(resolveProxyAuditOperation(LOCAL_MAIL_PROXY_ROUTES.drafts, "POST")).toBe("send");
     expect(resolveProxyAuditOperation(LOCAL_MAIL_PROXY_ROUTES.send, "POST")).toBe("send");
   });
@@ -188,12 +188,12 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       });
 
     try {
-      // Read-only clone receives 403 clone_read_only on /__alook/local/mail/accounts (P1-4)
+      // Clone receives 403 main_only_denied on /__alook/local/mail/accounts (P1-4)
       const cloneRes = await fetch(`${proxy.url}${LOCAL_MAIL_PROXY_ROUTES.accounts}`, {
         headers: { authorization: `Bearer ${cloneReg.voucher}` },
       });
       expect(cloneRes.status).toBe(403);
-      expect(await cloneRes.json()).toMatchObject({ code: "clone_read_only" });
+      expect(await cloneRes.json()).toMatchObject({ code: "main_only_denied" });
 
       // Stale accessPolicy="anyone" does NOT leak unallowlisted messages when readScope="allowed_senders" (P1-2)
       imapMessages.set(3, {

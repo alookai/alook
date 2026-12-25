@@ -580,4 +580,68 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await runtime.closeAll();
     }
   });
+
+  it("routes Owner DM wakes via wakeOrCreateSidechatClone, merges cloud unread into issueUnreadBatch with turn_failed/steer_returned/hibernate rollback, and soft-deletes bound clones on expiry", async () => {
+    const stateDir = makeTmpDir("alook-sidechat-reuse-");
+    const mainDir = makeTmpDir("alook-sidechat-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-sidechat-") });
+    const sessions: FakeCloneSession[] = [];
+    const mainNotices: string[] = [];
+    const runtime = new LocalCloneRuntime({
+      stateDir, broker, idleTimeoutMs: 0, inactivityDeleteMs: 100, maxLifetimeMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10,
+      resolveMainAgent: () => ({ handle: "Main#1234", name: "Main", runnerKey: "rk_1", online: true, workingDirectory: mainDir }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.midTurnDelivery = "steer";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: (_agentId, msg) => { mainNotices.push(msg.text); },
+    });
+    try {
+      // 1. First Owner DM wake creates bound clone, notifies main bot, and delivers cloud unread #1
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 1, "Fix bug")).toBe(true);
+      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1));
+      expect(sessions[0]!.sent[0]).toContain("/.dm/gus#1813/#9");
+      expect(mainNotices.some((t) => t.includes("Started handling /.dm/gus#1813/#9"))).toBe(true);
+
+      // 2. turn_failed BEFORE turn_started keeps admittedSeq=0 -> retried automatically
+      sessions[0]!.emit({ type: "turn_failed", reason: "transient" });
+      await vi.waitFor(() => expect(sessions[0]!.sent.length).toBeGreaterThanOrEqual(2));
+      sessions[0]!.emit({ type: "turn_started" });
+
+      // 3. Mid-turn steer #2 accepted then steer_returned -> rolls back admittedSeq -> re-delivered after turn_completed!
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 2)).toBe(true);
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs.some((m) => m.steer && m.text.includes("#2"))).toBe(true));
+      sessions[0]!.emit({ type: "steer_returned" });
+      sessions[0]!.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1));
+      sessions[0]!.emit({ type: "turn_started" });
+      sessions[0]!.emit({ type: "turn_completed" });
+
+      // 4. Duplicate wake <= admittedSeq (#2) does NOT re-deliver; hibernate before turn_started (#3) rolls back & re-delivers on wake
+      const countBeforeDup = sessions[0]!.sent.length;
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 2)).toBe(true);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(sessions[0]!.sent.length).toBe(countBeforeDup);
+
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 3)).toBe(true);
+      await vi.waitFor(() => expect(sessions[0]!.sent.length).toBe(countBeforeDup + 1));
+      await runtime.hibernateAgentClones("bot-1");
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 3)).toBe(true);
+      await vi.waitFor(() => expect(sessions[1]?.sent[0]).toContain("#3"));
+      sessions[1]!.emit({ type: "turn_started" });
+      sessions[1]!.emit({ type: "turn_completed" });
+
+      // 5. Expiry soft-deletes bound clone (preserving ownerDmChannelId) & next wake auto-recovers the exact same handle!
+      const handle = runtime.listActiveClones("bot-1")[0]!.handle;
+      await new Promise((r) => setTimeout(r, 140));
+      expect(runtime.listActiveClones("bot-1")).toHaveLength(0);
+      expect(runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([handle]);
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 4)).toBe(true);
+      expect(runtime.listActiveClones("bot-1")[0]).toMatchObject({ handle, ownerDmRef: "/.dm/gus#1813/#9" });
+    } finally {
+      await runtime.closeAll();
+    }
+  });
 });

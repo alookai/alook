@@ -18,6 +18,7 @@ import {
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
+import { DM_SERVER, parseRef } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { MemoryTurnTracker } from "../memory/turn-diff.js";
@@ -327,6 +328,17 @@ export function startDaemonStatusWriter(args: {
   return statusTimer;
 }
 
+export function isVerifiedOwnerDmThreadRef(channelRef: string, ownerHandle: string | undefined): boolean {
+  if (!ownerHandle) return false;
+  try {
+    const p = parseRef(channelRef.trim());
+    return p.server === DM_SERVER && p.threadRootSeq !== undefined
+      && p.channel.toLowerCase() === ownerHandle.trim().replace(/^@+/, "").toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export function createDaemonRouter(args: {
   opts: Pick<
     CreateDaemonOptions,
@@ -347,6 +359,7 @@ export function createDaemonRouter(args: {
   botSync: DaemonBotSyncController;
   ensureAgentWorkdir?: (agentId: string) => void;
   ensureRuntimeHealthy?: (runtimeId: string) => Promise<boolean>;
+  routeWakeToClone?: ConstructorParameters<typeof AgentRouter>[0]["routeWakeToClone"];
   e2eePubKey?: string;
   hostFingerprint?: string;
   appendRecentContext: ConstructorParameters<typeof AgentRouter>[0]["appendRecentContext"];
@@ -375,6 +388,7 @@ export function createDaemonRouter(args: {
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
+    ...(args.routeWakeToClone ? { routeWakeToClone: args.routeWakeToClone } : {}),
     onBeforeAgent: async (agentId) => {
       await args.botSync.ensureBotEnrolled(agentId);
       args.ensureAgentWorkdir?.(agentId);

@@ -57,7 +57,52 @@ export interface CloneLifecycleHost {
   wakeMainBot: (agentId: string, mainHandle: string) => void;
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
+  recoverClone: (agentId: string, handle: string) => { handle: string };
+  deleteClone: (agentId: string, handleRaw: string) => Promise<unknown>;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
+}
+
+export async function createOwnerDmThread(
+  baseUrl: string, agentId: string, runnerKey: string, name: string,
+): Promise<{ channelId: string; ref: string } | undefined> {
+  if (!baseUrl || !runnerKey) return undefined;
+  try {
+    const res = await fetch(`${baseUrl}/api/community/channels`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runnerKey}`, "content-type": "application/json", "x-agent-id": agentId, "x-client": "daemon" },
+      body: JSON.stringify({ type: "thread", botId: agentId, name }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return undefined;
+    const raw = (await res.json()) as { channel?: { id?: unknown; ref?: unknown }; data?: { channel?: { id?: unknown; ref?: unknown } } };
+    const ch = raw?.data?.channel ?? raw?.channel;
+    return typeof ch?.id === "string" && ch.id.trim() && typeof ch?.ref === "string" && ch.ref.trim()
+      ? { channelId: ch.id.trim(), ref: ch.ref.trim() } : undefined;
+  } catch { return undefined; }
+}
+
+export async function wakeOrCreateSidechatCloneInHost(
+  host: CloneLifecycleHost,
+  p: { agentId: string; channelId: string; channelRef: string; latestSeq: number; title?: string },
+): Promise<boolean> {
+  const main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
+  if (!main) return false;
+  const notice = { channelId: p.channelId, channel: p.channelRef, latestSeq: p.latestSeq };
+  const found = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
+  if (found) {
+    const handle = found.deleted ? host.recoverClone(p.agentId, found.record.handle).handle : found.record.handle;
+    host.store.recordCloudUnread(p.agentId, handle, notice);
+    host.wakeClone(p.agentId, handle);
+    return true;
+  }
+  expireInactiveAgentClones(host, p.agentId);
+  const purpose = (p.title?.trim() || `Owner DM thread ${p.channelRef}`).slice(0, 500);
+  const record = host.store.createClone(p.agentId, main.handle, purpose, undefined, { channelId: p.channelId, ref: p.channelRef });
+  host.store.recordCloudUnread(p.agentId, record.handle, notice);
+  await launchCloneSession(host, { agentId: p.agentId, record, isCreate: true, initialPendingWake: true });
+  host.onClonesChanged?.(p.agentId);
+  void host.postCloneNoticeAndWake(p.agentId, record.handle, main.handle, `Started handling ${p.channelRef} (${purpose}).`);
+  return true;
 }
 
 export async function launchCloneSession(
@@ -108,6 +153,7 @@ export async function launchCloneSession(
       cloneHandle: record.handle,
       parentHandle: main.handle,
       purpose: record.purpose,
+      ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
       hostConfig: {
         ...main.hostConfig,
         agentHandle: `@${record.handle}`,
@@ -130,6 +176,7 @@ export async function launchCloneSession(
         record.handle,
         main.runnerKey ?? "",
         main.capabilities,
+        record.ownerDmChannelId ? { channelId: record.ownerDmChannelId, ref: record.ownerDmRef } : undefined,
       );
       ephemeralWorkDir = prepareCloneWorkspace(
         host.workspaceRootDir,
@@ -391,7 +438,8 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
       armCloneGcTimer(host, agentId, latest.handle);
       return;
     }
-    void host.hardDeleteClone(agentId, latest.handle).catch(() => {});
+    const expire = latest.ownerDmChannelId ? host.deleteClone : host.hardDeleteClone;
+    void expire(agentId, latest.handle).catch(() => {});
   }, safeDelayMs);
   timer.unref?.();
   host.gcTimers.set(key, timer);
@@ -410,7 +458,9 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     const expiryAt = computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs);
     if (expiryAt === null || now < expiryAt) continue;
     host.clearGcTimer(key);
-    if (entry) {
+    if (clone.ownerDmChannelId) {
+      void host.deleteClone(agentId, clone.handle).catch(() => {});
+    } else if (entry) {
       void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     } else {
       host.store.deleteClone(agentId, clone.handle);

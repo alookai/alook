@@ -800,7 +800,7 @@ describe("WebSocketDurableObject", () => {
         machineId: "cm_1",
         bots: [
           { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
-          { botId: "bot-running", online: true, state: "working", preserveExistingClones: true, preserveOnlineState: true },
+          { botId: "bot-running", online: true, state: "working", preserveExistingClones: false, preserveOnlineState: true },
         ],
       }])
     })
@@ -983,21 +983,30 @@ describe("WebSocketDurableObject", () => {
           workingSince: "2026-12-19T00:00:05.000Z",
           model: "gpt-5.4",
         })
-        // 1. Live activity sets bot-idle -> idle and bot-working -> working with an active clone.
-        await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-idle", state: "idle" })
+        // 0. Initial ready transitions socket into steady-state (controlHeartbeat: true).
+        await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [], daemonVersion: "0.1.78" }))
+        // 1. Live activity sets bot-idle -> idle (with an idle clone) and bot-working -> working (with an active clone).
+        const idleClone = { handle: "IdleBot#0001#9999", purpose: "Bound thread", status: "idle" as const, createdAt: "2026-12-19T00:00:00.000Z" }
+        await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-idle", state: "idle", clones: [idleClone] })
         await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-working", state: "running", clones: [activeClone] })
-        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [expect.objectContaining({ purpose: "Bound thread" })] })
         expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
 
-        // 2. Old-daemon quota-resend ready still includes idle resident bot-idle in runningAgents -> MUST stay idle!
+        // 2. Old-daemon steady-state ready resend preserves idle bot's clone & keeps working bot working with clones.
         await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-idle", "bot-working"], daemonVersion: "0.1.78" }))
-        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [expect.objectContaining({ purpose: "Bound thread" })] })
         expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
 
-        // 3. New-daemon quota-resend ready lists only genuinely working bot-working -> bot-idle stays idle, bot-working stays working!
+        // 3. New-daemon steady-state ready resend keeps idle & working clones intact.
         await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-working"], daemonVersion: "0.1.79" }))
-        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [expect.objectContaining({ purpose: "Bound thread" })] })
         expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
+
+        // 3b. Overlapping reconnect on a fresh socket (controlHeartbeat not yet true) clears stale clones immediately.
+        const freshWs = createMachineSocket({ userId: "u_owner", machineId: "cm_1", credentialHash: "hash_1", authenticated: true })
+        await sendWsJson(durable, freshWs, makeReadyFrame({ runningAgents: ["bot-working"], daemonVersion: "0.1.79" }))
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [] })
 
         // 4. Cold reconnect after machine offline still restores bot-working to working and bot-idle to idle.
         const offlineResp = await handleOwnedBotRuntimeRequest(userContext, new Request("http://internal/owned-bot-runtime", {
