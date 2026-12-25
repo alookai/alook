@@ -288,5 +288,34 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       fetchSpy.mockRestore()
       client.clear()
     }
+
+    // Non-404 transient errors still honor QueryClient default retry policy (default 1 retry, or disabled when retry: false)
+    for (const { retryOpt, expectedCalls, id } of [
+      { retryOpt: 1 as number | false, expectedCalls: 2, id: "m_500_retry_num" },
+      { retryOpt: undefined, expectedCalls: 2, id: "m_500_retry_default" },
+      { retryOpt: false as number | false, expectedCalls: 1, id: "m_500_retry_false" },
+    ]) {
+      const retryClient = new QueryClient({
+        defaultOptions: { queries: { ...(retryOpt !== undefined ? { retry: retryOpt } : {}), retryDelay: 1 } },
+      })
+      const errSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "content-type": "application/json" } })),
+      )
+      function RetryProbe() {
+        const { isError, isLoading } = useBotTaskDetail(id)
+        return createElement("div", { "data-testid": "retry-state" }, isError ? "error" : isLoading ? "loading" : "ok")
+      }
+      const view = render(createElement(QueryClientProvider, { client: retryClient }, createElement(RetryProbe)))
+      try {
+        await waitFor(() => {
+          expect(view.getByTestId("retry-state").textContent).toBe("error")
+        })
+        expect(errSpy).toHaveBeenCalledTimes(expectedCalls)
+      } finally {
+        view.unmount()
+        errSpy.mockRestore()
+        retryClient.clear()
+      }
+    }
   })
 })

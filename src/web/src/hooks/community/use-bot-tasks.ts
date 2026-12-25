@@ -124,10 +124,7 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
         return false
       }
       const defaultRetry = queryClient.getDefaultOptions().queries?.retry
-      if (defaultRetry === false) return false
-      if (typeof defaultRetry === "number") return failureCount < defaultRetry
-      if (typeof defaultRetry === "function") return defaultRetry(failureCount, err)
-      return failureCount < 1
+      return defaultRetry === false ? false : failureCount < (typeof defaultRetry === "number" ? defaultRetry : 1)
     },
   })
 

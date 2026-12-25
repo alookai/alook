@@ -781,18 +781,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     )
     const prevBlocked = Boolean(prevMark?.blocked)
     const prevBlockedBy = prevMark?.blockedBy ?? []
-    const nextBlocked = returnedMark
-      ? returnedMark.blocked
-      : effectiveBlocked !== undefined
-        ? effectiveBlocked
-        : prevBlocked
-    const nextBlockedBy = !nextBlocked
-      ? []
-      : returnedMark
-        ? returnedMark.blockedBy
-        : resolvedBlockedByIds !== undefined
-          ? (resolvedBlockedByIds ?? [])
-          : prevBlockedBy
+    const nextBlocked = returnedMark?.blocked ?? effectiveBlocked ?? prevBlocked
+    const nextBlockedBy = nextBlocked ? (returnedMark?.blockedBy ?? resolvedBlockedByIds ?? prevBlockedBy) : []
     const wasRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
     const isRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
     const appendTaskEventPromise = changed && taskMutation.broadcast && ownerUserId && (wasRelevant || isRelevant)
