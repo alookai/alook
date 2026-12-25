@@ -347,6 +347,7 @@ function isPositiveCallerSelfCondition(expr: ts.Expression): boolean {
 }
 
 function isPureCallerSelfBotBranch(node: ts.Node, fnNode: ts.Node): boolean {
+  if (subtreeMatches(node, isBotFlagReadNode)) return false
   let sawCallerSelf = false
   for (let cur: ts.Node | undefined = node; cur && cur !== fnNode; cur = cur.parent) {
     const p = cur.parent
@@ -438,18 +439,17 @@ function isErrorSinkGuardedByHiddenCheck(
     if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
       const l = guardPolarity(u.left)
       const r = guardPolarity(u.right)
-      return l && r ? (l === r ? l : null) : (l ?? r)
+      return l === "hidden" || r === "hidden" ? null : (l === "visible" || r === "visible" ? "visible" : null)
     }
-    if (isDirectHiddenBotCall(u) || (ts.isIdentifier(u) && hiddenVars.has(u.text))) return "hidden"
-    return null
+    return isDirectHiddenBotCall(u) || (ts.isIdentifier(u) && hiddenVars.has(u.text)) ? "hidden" : null
   }
   if (branchGuards.some((g) => guardPolarity(g.cond) === g.need)) return true
-  return errorExprs.some((expr) => {
+  const hasBot = (e: ts.Expression) => collectErrorStrings(e, fnLocalVars).some((s) => BOT_ERROR_WORD_RE.test(s))
+  return errorExprs.every((expr) => {
+    if (!hasBot(expr)) return true
     const u = unwrapAssertion(expr)
     const pol = ts.isConditionalExpression(u) ? guardPolarity(u.condition) : null
-    if (!pol || !ts.isConditionalExpression(u)) return false
-    const hiddenBranch = pol === "hidden" ? u.whenTrue : u.whenFalse
-    return !collectErrorStrings(hiddenBranch, fnLocalVars).some((s) => BOT_ERROR_WORD_RE.test(s))
+    return Boolean(pol) && ts.isConditionalExpression(u) && !hasBot(pol === "hidden" ? u.whenTrue : u.whenFalse)
   })
 }
 

@@ -289,6 +289,9 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
             if (isHidden) return c.json({ error: "inverted if bot oracle" }, 400)
             if (isHidden || !isHidden) return c.json({ error: "tautology bot oracle" }, 400)
             if (target.isBot) return c.json({ error: isHidden ? "inverted ternary bot oracle" : "generic" }, 400)
+            if (target.isBot) return c.json({ error: cond && isHidden ? "generic" : "demorgan bot oracle" }, 400)
+            if (!(cond && isHidden)) return c.json({ error: "demorgan if bot oracle" }, 400)
+            if (actor.kind === "bot") return c.json({ error: target.isBot ? "inline caller-self bot oracle" : "ok" }, 400)
             if (actor.kind === "bot") return target.isBot ? c.json({ error: "nested ternary bot oracle" }, 400) : c.json({})
             return c.json(target?.isBot ? { error: "payload ternary bot oracle" } : { ok: true })
           })
@@ -304,6 +307,9 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
       "hidden-bot-error-oracle:inverted if bot oracle",
       "hidden-bot-error-oracle:tautology bot oracle",
       "hidden-bot-error-oracle:inverted ternary bot oracle",
+      "hidden-bot-error-oracle:demorgan bot oracle",
+      "hidden-bot-error-oracle:demorgan if bot oracle",
+      "hidden-bot-error-oracle:inline caller-self bot oracle",
       "hidden-bot-error-oracle:nested ternary bot oracle",
       "hidden-bot-error-oracle:payload ternary bot oracle",
     ])
