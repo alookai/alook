@@ -155,7 +155,7 @@ export async function handleActivityFrame(
   const activityParse = AgentActivityBaseSchema.safeParse(parsed)
   if (!activityParse.success) return false
 
-  const { agentId, state } = activityParse.data
+  const { agentId, state, mainState } = activityParse.data
   const raw = parsed as Record<string, unknown>
   const now = new Date()
   const { validUsageCalendar, allowedUsageDays } = resolveUsageCalendar(
@@ -378,7 +378,8 @@ export async function handleActivityFrame(
   if (boundActivityBinding) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const online = activeBinding.isActive
-    const runtimeState: OwnedBotRuntimeState = !online ? "offline" : state === "idle" ? "idle" : "working"
+    const mainActivityState = mainState ?? state
+    const runtimeState: OwnedBotRuntimeState = !online ? "offline" : mainActivityState === "idle" ? "idle" : "working"
     const effectiveClones = !online ? [] : validClones
     const runtimeInput = {
       online,

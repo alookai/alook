@@ -90,7 +90,11 @@ export interface DaemonTelemetryController {
     accountId?: string | null;
   }) => void;
   applyAccountSwitchedQuota: (backend: BuiltinBackendId, observation: ProviderQuotaObservation | null) => void;
-  reportAgentActivity: (info: { agentId: string; state: HostAgentActivity["state"] }) => void;
+  reportAgentActivity: (info: {
+    agentId: string;
+    state: HostAgentActivity["state"];
+    mainState?: HostAgentActivity["state"];
+  }) => void;
   reportClonesSnapshot: (agentId: string) => void;
   syncDailyUsage: (agentId: string) => void;
   startActivityReassert: (agentId: string) => void;
@@ -203,6 +207,8 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     }
   };
 
+  const mainActivity = (agentId: string): HostAgentActivity["state"] =>
+    deps.getManager()?.agentActivity(agentId) ?? "idle";
   const effectiveActivity = (agentId: string): HostAgentActivity["state"] | null => {
     if (deps.getLocalClones?.()?.hasWorkingClones(agentId)) return "running";
     return deps.getManager()?.agentActivity(agentId) ?? null;
@@ -341,19 +347,22 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     return undefined;
   };
   const syncActivityPayload = (
-    info: { agentId: string; state: HostAgentActivity["state"] },
+    info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
     options?: { forceClones?: boolean },
   ): HostAgentActivity => {
     const modelObservation = deps.getManager()?.modelReportFor(info.agentId);
     const clones = resolveClonesField(info.agentId, options?.forceClones === true);
+    const mainState = info.mainState ?? mainActivity(info.agentId);
     return {
-      ...info,
+      agentId: info.agentId,
+      state: info.state,
+      mainState,
       ...(modelObservation ? { modelObservation } : {}),
       ...(clones !== undefined ? { clones } : {}),
     };
   };
   const activityPayload = async (
-    info: { agentId: string; state: HostAgentActivity["state"] },
+    info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
     options?: { includeUsage?: boolean; forceClones?: boolean },
   ): Promise<HostAgentActivity> => {
     const syncOptions = options?.forceClones ? { forceClones: true } : undefined;
@@ -456,7 +465,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           ? "idle"
           : (effectiveActivity(agentId) ?? "idle");
         const payload = await activityPayload(
-          { agentId, state: requestedState },
+          {
+            agentId,
+            state: requestedState,
+            mainState: mode.kind === "idle" ? "idle" : mainActivity(agentId),
+          },
           { includeUsage: true },
         );
         if (deps.isStopping()) return;
@@ -471,7 +484,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         if (!hasUsageOrQuota) return;
         const liveState = effectiveActivity(agentId) ?? "idle";
         await channel.reportAgentActivity(
-          { ...payload, state: liveState },
+          { ...payload, state: liveState, mainState: mainActivity(agentId) },
           { syncWakeCoordinator: false },
         );
       })
@@ -487,7 +500,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     });
   };
 
-  const reportAgentActivity = (info: { agentId: string; state: HostAgentActivity["state"] }): void => {
+  const reportAgentActivity = (info: {
+    agentId: string;
+    state: HostAgentActivity["state"];
+    mainState?: HostAgentActivity["state"];
+  }): void => {
     const channel = deps.getChannel();
     if (!channel || deps.isStopping()) return;
     const gen = (activityReportGenerations.get(info.agentId) ?? 0) + 1;
@@ -714,7 +731,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         // Do not let an activity snapshot captured at connect overwrite a newer
         // live state transition that was sent while that work was in flight.
         return deps.isStopping() ? [] : activities.filter(
-          (activity) => (effectiveActivity(activity.agentId) ?? "idle") === activity.state,
+          (activity) =>
+            (effectiveActivity(activity.agentId) ?? "idle") === activity.state
+            && (activity.mainState === undefined || mainActivity(activity.agentId) === activity.mainState),
         );
       })());
     },

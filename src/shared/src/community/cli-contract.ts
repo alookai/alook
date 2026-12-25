@@ -993,15 +993,15 @@ export interface HostReady {
 }
 
 /**
- * Derived activity state for a bot, reported daemon → server. NOT a raw
- * passthrough of `AgentProcessManager`'s internal FSM status — see
- * `deriveActivity` in `src/daemon/src/manager/managerRuntime.ts`.
+ * Derived activity state for a bot, reported daemon → server (see
+ * `deriveActivity` in `src/daemon/src/manager/managerRuntime.ts`).
  */
 export type AgentActivityState = "idle" | "starting" | "running" | "stopping";
 
 export interface HostAgentActivity {
   agentId: AgentId;
   state: AgentActivityState;
+  mainState?: AgentActivityState;
   usageTimeZone?: string;
   usageDay?: string;
   dailyUsage?: DailyUsageSnapshot[];

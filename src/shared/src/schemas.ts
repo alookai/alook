@@ -262,6 +262,7 @@ export const AgentActivityMessageSchema = z.object({
   type: z.literal("agent_activity"),
   agentId: z.string(),
   state: z.enum(["idle", "starting", "running", "stopping"]),
+  mainState: z.enum(["idle", "starting", "running", "stopping"]).optional(),
   usageTimeZone: z.string().min(1).max(128).optional(),
   usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   dailyUsage: z.array(DailyUsageSnapshotSchema).max(DAILY_TOKEN_USAGE_WINDOW_DAYS).optional(),

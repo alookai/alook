@@ -11,9 +11,11 @@ import { registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
 function makeSyncHarness(options?: {
   hasWorkingClones?: boolean;
   hasLiveSession?: boolean;
+  parentActivity?: "idle" | "starting" | "running" | "stopping";
 }) {
   let hasWorkingClones = options?.hasWorkingClones ?? false;
   let hasLiveSession = options?.hasLiveSession ?? true;
+  let parentActivity: "idle" | "starting" | "running" | "stopping" = options?.parentActivity ?? "idle";
   const reportAgentActivity = vi.fn();
   const refreshMachineQuota = vi.fn();
   const startActivityReassert = vi.fn();
@@ -24,7 +26,7 @@ function makeSyncHarness(options?: {
   const livenessObserve = vi.fn();
   const livenessClear = vi.fn();
 
-  const sync = createEffectiveActivitySync({
+  const rawSync = createEffectiveActivitySync({
     isStopping: () => false,
     telemetry: {
       reportAgentActivity,
@@ -33,7 +35,7 @@ function makeSyncHarness(options?: {
       stopActivityReassert,
     } as never,
     getManager: () => ({
-      agentActivity: () => "idle",
+      agentActivity: () => parentActivity,
       agentBackendId: () => "codex-cli",
       agentCurrentModel: () => "gpt-5",
       hasLiveSession: () => hasLiveSession,
@@ -56,10 +58,26 @@ function makeSyncHarness(options?: {
     } as never),
   });
 
+  const sync = Object.assign(
+    (
+      agentId: string,
+      source: "parent" | "clone",
+      parentStateOverride?: "idle" | "starting" | "running" | "stopping",
+      backendIdOverride?: never,
+    ) => {
+      if (source === "parent" && parentStateOverride !== undefined) {
+        parentActivity = parentStateOverride;
+      }
+      return rawSync(agentId, source, parentStateOverride, backendIdOverride);
+    },
+    { clearAgent: rawSync.clearAgent },
+  );
+
   return {
     sync,
     setHasWorkingClones: (value: boolean) => { hasWorkingClones = value; },
     setHasLiveSession: (value: boolean) => { hasLiveSession = value; },
+    setParentActivity: (value: "idle" | "starting" | "running" | "stopping") => { parentActivity = value; },
     reportAgentActivity,
     refreshMachineQuota,
     startActivityReassert,
@@ -78,7 +96,11 @@ describe("createEffectiveActivitySync", () => {
 
     h.sync("bot-1", "parent", "stopping");
 
-    expect(h.reportAgentActivity).toHaveBeenCalledWith({ agentId: "bot-1", state: "stopping" });
+    expect(h.reportAgentActivity).toHaveBeenCalledWith({
+      agentId: "bot-1",
+      state: "stopping",
+      mainState: "stopping",
+    });
     expect(h.stopActivityReassert).toHaveBeenCalledExactlyOnceWith("bot-1");
     expect(h.startActivityReassert).not.toHaveBeenCalled();
     expect(h.markLocallyStarted).not.toHaveBeenCalled();
@@ -109,7 +131,11 @@ describe("createEffectiveActivitySync", () => {
 
     h.sync("bot-1", "parent", "stopping");
 
-    expect(h.reportAgentActivity).toHaveBeenCalledWith({ agentId: "bot-1", state: "running" });
+    expect(h.reportAgentActivity).toHaveBeenCalledWith({
+      agentId: "bot-1",
+      state: "running",
+      mainState: "stopping",
+    });
     expect(h.markLocallyStarted).toHaveBeenCalledExactlyOnceWith("bot-1");
     expect(h.startActivityReassert).toHaveBeenCalledExactlyOnceWith("bot-1");
     expect(h.stopActivityReassert).not.toHaveBeenCalled();
@@ -126,16 +152,36 @@ describe("createEffectiveActivitySync", () => {
     expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", true);
     expect(h.livenessObserve).toHaveBeenCalledTimes(2);
 
-    // Clone starts, parent becomes idle -> effective state remains running (idempotent liveness sync, no extra WS emit).
+    // Clone starts while parent is running (no redundant emit), then parent becomes idle -> emits mainState:"idle".
     h.setHasWorkingClones(true);
-    h.sync("bot-1", "clone");
-    h.sync("bot-1", "parent", "idle");
-    expect(h.reportAgentActivity).toHaveBeenCalledTimes(2);
+    expect(h.sync("bot-1", "clone")).toBe(false);
+    expect(h.sync("bot-1", "parent", "idle")).toBe(true);
+    expect(h.reportAgentActivity).toHaveBeenCalledTimes(3);
+    expect(h.reportAgentActivity).toHaveBeenLastCalledWith({
+      agentId: "bot-1",
+      state: "running",
+      mainState: "idle",
+    });
     expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", true);
 
-    // Clone finishes while parent is idle -> effective state transitions to idle -> cancels liveness.
+    // Parent wakes again while clone is still working -> emits mainState:"running" without re-running start hooks.
+    expect(h.sync("bot-1", "parent", "running")).toBe(true);
+    expect(h.reportAgentActivity).toHaveBeenLastCalledWith({
+      agentId: "bot-1",
+      state: "running",
+      mainState: "running",
+    });
+    expect(h.markLocallyStarted).toHaveBeenCalledTimes(2);
+
+    // Parent returns to idle and clone finishes -> effective state transitions to idle -> cancels liveness.
+    h.sync("bot-1", "parent", "idle");
     h.setHasWorkingClones(false);
     h.sync("bot-1", "clone");
+    expect(h.reportAgentActivity).toHaveBeenLastCalledWith({
+      agentId: "bot-1",
+      state: "idle",
+      mainState: "idle",
+    });
     expect(h.livenessObserve).toHaveBeenLastCalledWith("bot-1", false);
   });
 

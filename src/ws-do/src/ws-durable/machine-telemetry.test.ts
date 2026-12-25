@@ -1754,6 +1754,28 @@ describe("WebSocketDurableObject", () => {
       expect(coldWakeClears).toHaveLength(1)
       expect(coldWakeClears[0]!.body).toMatchObject({ state: "idle", clones: [] })
     })
+
+    it("uses mainState for OwnedBotRuntimeEntry.state so clone-only work avoids double-counting main bot", async () => {
+      const { durable, ws } = setupCloneRouting(null)
+      const clone = makeCloneEntry({ purpose: "Clone job", status: "working" })
+
+      await sendActivity(durable, ws, { state: "running", mainState: "idle", clones: [clone] })
+      const first = (await readRuntimeMutations()).at(-1)?.body
+      expect(first).toMatchObject({ op: "upsert_bot", state: "idle" })
+      expect((first?.clones as Array<{ status: string }>)?.map((c) => c.status)).toEqual(["working"])
+      expect((await readBroadcasts()).some((b) => b.body.type === "community:status.update")).toBe(true)
+
+      // Main bot wakes while clone stays working -> updates runtime state to working without re-broadcasting profile pill
+      mockStubFetch.mockClear()
+      await sendActivity(durable, ws, { state: "running", mainState: "running", clones: [clone] })
+      expect((await readRuntimeMutations()).at(-1)?.body).toMatchObject({ op: "upsert_bot", state: "working" })
+      expect((await readBroadcasts()).some((b) => b.body.type === "community:status.update")).toBe(false)
+
+      // Legacy daemon omitting mainState falls back to aggregate state
+      mockStubFetch.mockClear()
+      await sendActivity(durable, ws, { state: "idle", clones: [] })
+      expect((await readRuntimeMutations()).at(-1)?.body).toMatchObject({ op: "upsert_bot", state: "idle", clones: [] })
+    })
   })
 
   describe("Legacy workThreadUsage rolling-deploy compatibility", () => {
