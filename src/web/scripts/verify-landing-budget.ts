@@ -68,7 +68,6 @@ export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
   ".ProseMirror",
   ".katex",
   "user-bar-running-bots-breathe",
-  "alook-work-",
   "community-shell-prepaint",
   "streamdown",
 ]

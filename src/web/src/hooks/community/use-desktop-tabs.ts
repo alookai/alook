@@ -87,7 +87,9 @@ function resolveHintsForRoute(
   if (!channel) return undefined
   const parent = channel.parentChannelId ? registry.collections.channels.get(channel.parentChannelId) : undefined
   return {
-    channelType: channel.type,
+    channelType: channel.type === "text" || channel.type === "forum" || channel.type === "thread"
+      || channel.type === "dm" || channel.type === "group_dm"
+      ? channel.type : undefined,
     parentChannelType: parent?.type === "text" || parent?.type === "forum" || parent?.type === "dm" || parent?.type === "group_dm"
       ? parent.type : undefined,
   }

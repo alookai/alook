@@ -49,9 +49,7 @@ export function renderMessageListView(
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
   const isEmpty = (props.messages.length === 0 && !(props.privateEvents?.length)) || controller.items.length === 0
   const activeQuote = !controller.selectMode ? selectionQuoteState?.selectionQuote ?? null : null
-  const hasSelectedWorkTurn = controller.selectMode
-    && props.messages.some((message) => controller.selectedIds.has(message.id) && Boolean(message.workTurn))
-  const canForward = Boolean(props.channelId && !props.disableForward && !hasSelectedWorkTurn)
+  const canForward = Boolean(props.channelId && !props.disableForward)
   const trailingContent = props.trailingContent ? (
     <MessageListSelectModeContext value={controller.selectMode}>
       {selectionQuoteState?.iframeSelectionHost ? (

@@ -297,7 +297,7 @@ describe("useMessageListController", () => {
     view.unmount()
   })
 
-  it("tracks the viewer's latest sent message while ignoring deleted, system, failed, bot-error, and work-turn rows", () => {
+  it("tracks the viewer's latest sent message while ignoring deleted, system, failed, and bot-error rows", () => {
     const messages = [
       mine(1),
       peer(2),
@@ -317,15 +317,7 @@ describe("useMessageListController", () => {
           occurredAt: "2026-01-01T00:07:00.000Z",
         },
       }),
-      mine(8, {
-        workTurn: {
-          turnId: "t1",
-          status: "completed",
-          runtime: "claude",
-          blocks: [],
-        },
-      }),
-      peer(9),
+      peer(8),
     ]
     mocks.trackedMessageVisibility = "above"
     const view = rtlRender(React.createElement(Probe, { value: props({ messages, viewerUserId: "viewer" }) }))

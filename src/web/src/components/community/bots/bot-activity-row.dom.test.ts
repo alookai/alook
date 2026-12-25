@@ -339,7 +339,6 @@ describe("BotActivityRow — wake_trigger", () => {
     ["side thread", "mention", "/Alook#5620/gus-board/#3060", 3, "@gus#1813", "Mentioned by @gus#1813 in Alook / #gus-board / #3060 #3"],
     ["DM", "unread", "/.dm/Alli#6011", 14, "@Alli#6011", "Woken by @Alli#6011 in DM / @Alli #14"],
     ["group chat", "unread", "/.group/grp_123", 7, "@gus#1813", "Woken by @gus#1813 in Group chat #7"],
-    ["Workbench", "unread", "/.work/wt_123", 5, "@gus#1813", "Woken by @gus#1813 in Workbench #5"],
     ["Background tasks", "unread", "/.local/clones", 9, "@Alli#6011", "Woken by @Alli#6011 in Background tasks #9"],
     ["Background tasks thread", "unread", "/.local/clones/#4", 9, "@Alli#6011", "Woken by @Alli#6011 in Background tasks / #4 #9"],
   ] as const)("renders %s wake with #seq preserved and no internal prefix leak", (_label, reason, channel, seq, senderHandle, expected) => {

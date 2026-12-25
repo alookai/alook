@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useRef, useState } from "react"
-import { Bot, SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
+import { SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
 import { Button } from "@/components/ui/button"
@@ -28,8 +28,6 @@ import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
 import { MessageTaskPill } from "../tasks/message-task-pill"
 import type { BotTask } from "@/lib/community/models/bot-task"
-import { ProviderLogo } from "@/components/brand/provider-logo"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { threadWarmProps } from "@/lib/community/navigation/navigation-metadata"
@@ -66,7 +64,7 @@ import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { isWorkAgentApprovalCardMessage, type FileAttachment, type ImagePreview, type RenderMsg } from "@/lib/community/models/message"
+import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
@@ -298,7 +296,6 @@ type MessageProps = {
   disableSwipeReply?: boolean
   insetToolbar?: boolean
   showQuickCopy?: boolean
-  workAgentRuntime?: string | null
   defaultExpandMemoryUpdate?: boolean
   botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
@@ -319,18 +316,12 @@ function useMessageRowView({
     onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
-    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workAgentRuntime,
+    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false,
     botTask, onOpenTask,
   } = props
 
   const preview = useCommunityPreviewNavigation()
   const registry = useOptionalCommunityDbRegistry()
-  const isWorkAgentApprovalCard = isWorkAgentApprovalCardMessage(m)
-  const isWorkAgentRow = isWorkAgentApprovalCard
-  const resolvedWorkAgentRuntime = isWorkAgentApprovalCard ? (workAgentRuntime ?? null) : null
-  const workAgentDisplayName = resolvedWorkAgentRuntime
-    ? compactRuntimeLabel(resolvedWorkAgentRuntime)
-    : "Work Agent"
 
   const authorProfile = useCanonicalCommunityIdentity(m.authorId)
   const replyAuthorProfile = useCanonicalCommunityIdentity(m.replyTo?.authorId)
@@ -511,17 +502,6 @@ function useMessageRowView({
           avatar: <>
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
-            ) : isWorkAgentRow ? (
-              <div
-                data-slot="work-turn-avatar"
-                className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground transition-transform ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
-              >
-                {resolvedWorkAgentRuntime ? (
-                  <ProviderLogo provider={resolvedWorkAgentRuntime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
-                ) : (
-                  <Bot className={avatarSize <= 32 ? "size-4" : "size-5"} />
-                )}
-              </div>
             ) : readOnly ? (
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
             ) : (
@@ -552,13 +532,12 @@ function useMessageRowView({
           header: <>
             {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (
               <div
-                data-slot={isWorkAgentRow ? "work-turn-header" : undefined}
-                className={`relative flex min-w-0 ${isWorkAgentRow ? "h-6 items-center" : "items-baseline"} gap-2${selectable ? " pr-6" : ""}`}
+                className={`relative flex min-w-0 items-baseline gap-2${selectable ? " pr-6" : ""}`}
               >
                 <MessageAuthorLine
-                  authorName={isWorkAgentRow ? workAgentDisplayName : authorName}
+                  authorName={authorName}
                   hideAuthor={hideAuthorName}
-                  onAuthorClick={readOnly || isWorkAgentRow ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
+                  onAuthorClick={readOnly ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
                   color={m.color ?? "var(--foreground)"}
                   variant={avatarSize < 40 ? "compact" : "message"}
                   timestamp={formatMessageTime(m.createdAt)}

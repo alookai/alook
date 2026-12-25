@@ -40,7 +40,15 @@ const sampleTabs: DesktopTabViewItem[] = [
   { id: "slot_1", routeKey: "/c/channels/s1/c1", kind: "channel", title: "design-crit", subtitle: "Alook Studio", pinned: true, active: false, badge: { unread: false, mentionCount: 0 } },
   { id: "slot_2", routeKey: "/c/channels/s1/c2", kind: "channel", title: "release-prep", subtitle: "Alook Studio", pinned: false, active: true, badge: { unread: false, mentionCount: 0 } },
   { id: "slot_3", routeKey: "/c/me/dm1", kind: "dm", dmKind: "dm", title: "Maya Chen", pinned: false, active: false, badge: { unread: true, mentionCount: 2 }, avatarName: "Maya Chen", avatarSeed: "maya" },
-  { id: "slot_4", routeKey: "/c/me/threads/w1", kind: "work", title: "Audit side-panel perf", pinned: false, active: false, badge: { unread: false, mentionCount: 0, workStatus: "running" }, workRuntime: "codex" },
+  {
+    id: "slot_4",
+    routeKey: "/c/me/bots",
+    kind: "home",
+    title: "Bots",
+    pinned: false,
+    active: false,
+    badge: { unread: false, mentionCount: 0 },
+  },
 ]
 
 const SAMPLES: DesktopPaneContent[] = [

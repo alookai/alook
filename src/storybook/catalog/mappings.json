@@ -4051,7 +4051,7 @@
     "examples": [
       {
         "story": "web-business-railactivesessionscounter--desktop-light-popover",
-        "region": "Lazy-loaded read-only Agents and Workbench popover body reusing BotWorkingBadgeView, DmSidebarBotTasksFolder, and WorkRunningBars"
+        "region": "Lazy-loaded read-only Active Agents popover body reusing BotWorkingBadgeView and DmSidebarBotTasksFolder"
       }
     ],
     "reason": "Mounted lazily inside ActiveSessionsRailCounterView when the ServerRail bottom-left active sessions popover opens."

@@ -636,7 +636,6 @@ describe("community foreground message reconciliation", () => {
     let dmFetches = 0
     let serversFetches = 0
     let activeServerFetches = 0
-    let workThreadsFetches = 0
     const subscribeActive = (queryKey: readonly unknown[], onFetch: () => void) => {
       const queryFn = async () => {
         onFetch()
@@ -652,14 +651,12 @@ describe("community foreground message reconciliation", () => {
     subscribeActive(communityKeys.dms(), () => { dmFetches += 1 })
     subscribeActive(communityKeys.servers(), () => { serversFetches += 1 })
     subscribeActive(communityKeys.server("srv_active"), () => { activeServerFetches += 1 })
-    subscribeActive(communityKeys.workThreads(), () => { workThreadsFetches += 1 })
     capturedQueryClient.setQueryData(communityKeys.server("srv_inactive"), { id: "srv_inactive" })
 
     await vi.waitFor(() => {
       expect(dmFetches).toBe(1)
       expect(serversFetches).toBe(1)
       expect(activeServerFetches).toBe(1)
-      expect(workThreadsFetches).toBe(1)
     })
 
     await mountHook({ viewerUserId: "u_me" })
@@ -697,7 +694,6 @@ describe("community foreground message reconciliation", () => {
     expect(dmFetches).toBe(2)
     expect(serversFetches).toBe(2)
     expect(activeServerFetches).toBe(2)
-    expect(workThreadsFetches).toBe(1)
     expect(
       getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
     ).toHaveLength(1)
@@ -705,12 +701,11 @@ describe("community foreground message reconciliation", () => {
     await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
 
     // Reconnect within the dedup window still deduplicates server-rail and active-server,
-    // never invalidates work-threads, never skips authoritative post-reconnect reads for
+    // never skips authoritative post-reconnect reads for
     // focused-messages and active inbox-dms, and marks inactive cached servers stale locally.
     expect(dmFetches).toBe(3)
     expect(serversFetches).toBe(2)
     expect(activeServerFetches).toBe(2)
-    expect(workThreadsFetches).toBe(1)
     expect(
       getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
     ).toHaveLength(2)
@@ -722,7 +717,6 @@ describe("community foreground message reconciliation", () => {
     expect(dmFetches).toBe(4)
     expect(serversFetches).toBeGreaterThanOrEqual(3)
     expect(activeServerFetches).toBe(3)
-    expect(workThreadsFetches).toBe(1)
     expect(
       getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
     ).toHaveLength(3)
@@ -730,11 +724,9 @@ describe("community foreground message reconciliation", () => {
     // Dedup also expires naturally once the window elapses.
     await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
     expect(dmFetches).toBe(5)
-    expect(workThreadsFetches).toBe(1)
     vi.advanceTimersByTime(FOREGROUND_RECONCILE_DEDUP_WINDOW_MS + 1)
     await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
     expect(dmFetches).toBe(6)
-    expect(workThreadsFetches).toBe(1)
     vi.useRealTimers()
   })
 })

@@ -8,8 +8,6 @@ type CommunityModuleRoute =
   | "me-bots"
   | "me-privacy"
   | "me-schedule"
-  | "me-threads"
-  | "me-thread-detail"
   | "legacy-work-redirect"
   | "dm-detail"
   | "message-resolution"
@@ -26,8 +24,6 @@ type CommunityModuleMain =
   | { kind: "bots" }
   | { kind: "privacy" }
   | { kind: "schedule" }
-  | { kind: "work-threads" }
-  | { kind: "work-thread"; channelId: string }
   | { kind: "legacy-work-redirect" }
   | { kind: "dm"; dmId: string }
   | { kind: "server-landing"; serverId: string }
@@ -76,15 +72,30 @@ export type CommunityCheckpointPlan = {
   targetHref: string
   rail:
     | { kind: "keep" }
-    | { kind: "target"; view: "dm" | "threads" | "server"; activeServerId?: string }
+    | { kind: "target"; view: "dm" | "server"; activeServerId?: string }
   sidebar:
     | { kind: "keep" }
     | { kind: "server-skeleton"; serverId: string }
     | { kind: "me-skeleton" }
-  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "work-threads" | "work-thread" | "legacy-work-redirect" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
-    kind: "target-skeleton"
-    href: string
-  }
+  main:
+    | { kind: "keep" }
+    | { kind: "server-route"; href: string }
+    | {
+      kind: "module-route"
+      href: string
+      module:
+        | "friends"
+        | "bots"
+        | "privacy"
+        | "schedule"
+        | "machines"
+        | "me-root"
+        | "legacy-work-redirect"
+        | "server-landing"
+        | "route-resolution"
+    }
+    | { kind: "dm-route"; href: string; dmId: string }
+    | { kind: "target-skeleton"; href: string }
 }
 
 export function communityServerId(href: string): string | null {
@@ -326,20 +337,19 @@ export function advanceCommunityCommittedFrame(
 
 function railTargetFromPlan(
   plan: CommunityModulePlan,
-): { view: "dm" | "threads" | "server"; activeServerId?: string } | null {
+): { view: "dm" | "server"; activeServerId?: string } | null {
   if (plan.sidebar.kind === "server") {
     return { view: "server", activeServerId: plan.sidebar.serverId }
   }
   if (plan.sidebar.kind === "me") {
-    const isThreads = plan.route === "me-threads" || plan.route === "me-thread-detail"
-    return { view: isThreads ? "threads" : "dm" }
+    return { view: "dm" }
   }
   return null
 }
 
 function sameRailTarget(
-  left: { view: "dm" | "threads" | "server"; activeServerId?: string } | null,
-  right: { view: "dm" | "threads" | "server"; activeServerId?: string } | null,
+  left: { view: "dm" | "server"; activeServerId?: string } | null,
+  right: { view: "dm" | "server"; activeServerId?: string } | null,
 ): boolean {
   if (!left || !right) return left === right
   return left.view === right.view && left.activeServerId === right.activeServerId
@@ -403,9 +413,6 @@ function committedPlan(
 
 export function resolveCommunityRoute(pathname: string): CommunityRoute {
   const plan = resolveCommunityModulePlan(pathname)
-  if (plan.route === "me-thread-detail") {
-    return { surface: "detail", parentPath: workThreadsHref() }
-  }
   if (plan.route === "dm-detail" || plan.route.startsWith("me-")) {
     return plan.surface === "detail"
       ? { surface: "detail", parentPath: "/c/me" }
@@ -425,14 +432,6 @@ export function serverRootHref(serverId: string): string {
 
 export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
-}
-
-function workThreadsHref(): string {
-  return "/c/me/threads"
-}
-
-export function workThreadHref(channelId: string): string {
-  return `/c/me/threads/${encodeURIComponent(channelId)}`
 }
 
 export function privacyHref(botId?: string | null, filterId?: string | null): string {

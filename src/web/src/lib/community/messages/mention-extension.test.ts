@@ -173,16 +173,6 @@ describe("rankMentionItems", () => {
     expect(items[2].id).toBe("m_mal")
   })
 
-  it("omits @everyone in work context while keeping bot member suggestions with name#discriminator", () => {
-    const botRoster: Member[] = [
-      { id: "bot_evan", userId: "bot_evan", name: "Evan You", discriminator: "6524", avatar: "E", avatarVersion: 0, status: "online", sub: "", role: "member", kind: "bot" },
-      { id: "bot_alli", userId: "bot_alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 0, status: "offline", sub: "", role: "member", kind: "bot" },
-    ]
-    const items = rankMentionItems(botRoster, "work", "")
-    expect(items.some((i) => i.kind !== "member")).toBe(false)
-    expect(items.map((i) => i.label)).toEqual(["Evan You#6524", "Alli#6011"])
-  })
-
   it("omits @everyone in dm-contacts context while preserving recency-ordered contacts", () => {
     const contactRoster: Member[] = [
       { id: "u_evan", userId: "u_evan", name: "Evan You", discriminator: "6524", avatar: "E", avatarVersion: 0, status: "online", sub: "", role: "member", kind: "bot" },

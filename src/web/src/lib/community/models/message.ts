@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { BotErrorEmbed, BotMemoryUpdateEmbed, BotTriggerRequestPayload, BuiltinMemeSlug, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, EmailSendApprovalEmbed, ForwardedMessageEmbed, WorkTurnEmbed } from "@alook/shared"
+import type { BotErrorEmbed, BotMemoryUpdateEmbed, BotTriggerRequestPayload, BuiltinMemeSlug, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, EmailSendApprovalEmbed, ForwardedMessageEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { FlightRect } from "@/lib/motion/lightbox-flight"
@@ -81,7 +81,6 @@ export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<C
   botError?: BotErrorEmbed
   botMemoryUpdate?: BotMemoryUpdateEmbed
   forwarded?: ForwardedMessageEmbed
-  workTurn?: WorkTurnEmbed
   authorAvatar?: string
   thread?: CommunityMessageResource["thread"]
 }
@@ -103,16 +102,6 @@ export function isApprovalCardMessage(
   message: Pick<Msg, "botCreation" | "serverSetup" | "botTrigger" | "emailSendApproval">,
 ): boolean {
   return Boolean(message.botCreation || message.serverSetup || message.botTrigger || message.emailSendApproval)
-}
-
-export function isWorkAgentApprovalCardMessage(
-  message: Pick<Msg, "botCreation" | "serverSetup" | "botTrigger">,
-): boolean {
-  return Boolean(
-    (message.botCreation && message.botCreation.requesterId === message.botCreation.ownerUserId)
-    || (message.serverSetup && message.serverSetup.requesterId === message.serverSetup.ownerUserId)
-    || (message.botTrigger && message.botTrigger.requesterId === message.botTrigger.ownerUserId),
-  )
 }
 
 export function messageProfileIds(message: Partial<Pick<CommunityMessageResource, "authorId" | "replyTo" | "thread" | "approval" | "botCreation" | "serverSetup" | "botTrigger">>): string[] {

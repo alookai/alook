@@ -5,14 +5,13 @@ type BuiltInTabKind =
   | "forum"
   | "post"
   | "thread"
-  | "work"
   | "dm"
   | "home"
 
 export type TabKind = BuiltInTabKind | (string & {})
 
 export type TabRouteHints = {
-  channelType?: "text" | "forum" | "thread" | "dm" | "group_dm" | "work_thread"
+  channelType?: "text" | "forum" | "thread" | "dm" | "group_dm"
   parentChannelType?: "text" | "forum" | "dm" | "group_dm"
 }
 
@@ -20,8 +19,6 @@ type TabRouteEntity =
   | { type: "server-channel"; serverId: string; channelId: string }
   | { type: "server-root"; serverId: string }
   | { type: "dm"; dmId: string }
-  | { type: "work-thread"; channelId: string }
-  | { type: "work-home" }
   | { type: "home"; section: "root" | "friends" | "machines" | "bots" | "privacy" | "schedule" }
   | { type: "custom"; id: string }
 
@@ -49,9 +46,6 @@ export interface TabKindRegistry {
   resolveKind(routeKey: string, hints?: TabRouteHints): TabKind
   getDescriptor(kind: TabKind): TabKindDescriptor | undefined
 }
-
-const WORK_DRAFT_TAB_CHANNEL_ID = "new"
-export const WORK_DRAFT_TAB_ROUTE_KEY = `/c/me/threads/${WORK_DRAFT_TAB_CHANNEL_ID}`
 
 function splitPathnameAndSearch(inputPathname: string, inputSearch?: string): { pathname: string; search: string } {
   const hashIdx = inputPathname.indexOf("#")
@@ -153,34 +147,6 @@ function matchBuiltInCommunityRoute(
     }
   }
 
-  if (plan.main.kind === "work-thread") {
-    const { channelId } = plan.main
-    const ephemeral = channelId === WORK_DRAFT_TAB_CHANNEL_ID
-    const routeKey = `/c/me/threads/${encodeURIComponent(channelId)}`
-    return {
-      routeKey,
-      href: routeKey,
-      kind: "work",
-      ephemeral,
-      supportsAnchorSeq: false,
-      defaultTitle: ephemeral ? "New Work Thread" : "Work Thread",
-      entity: { type: "work-thread", channelId },
-    }
-  }
-
-  if (plan.main.kind === "work-threads") {
-    const routeKey = "/c/me/threads"
-    return {
-      routeKey,
-      href: routeKey,
-      kind: "work",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Work Threads",
-      entity: { type: "work-home" },
-    }
-  }
-
   const homeRoute = HOME_ROUTE_SPECS[plan.route]
   if (homeRoute) {
     return {
@@ -240,7 +206,6 @@ const BUILT_IN_DESCRIPTORS: readonly TabKindDescriptor[] = [
   createBuiltInDescriptor("forum", "Forum", false),
   createBuiltInDescriptor("post", "Post", true),
   createBuiltInDescriptor("thread", "Thread", true),
-  createBuiltInDescriptor("work", "Work Thread", false),
   createBuiltInDescriptor("dm", "Direct Message", true),
   createBuiltInDescriptor("home", "Home", false),
 ]

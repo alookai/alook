@@ -10,7 +10,6 @@ import {
   reduceDesktopTabsState,
 } from "./desktop-tabs-store"
 import { resetNavigationMemoryCache } from "./navigation-memory"
-import { WORK_DRAFT_TAB_ROUTE_KEY } from "./tab-route-key"
 
 function withChannelTab(now: number) {
   const initial = createInitialDesktopTabsState("acc_1", "/c/me", now)
@@ -269,11 +268,15 @@ describe("desktop-tabs-store", () => {
       id: "tab_dm_1", routeKey: "/c/me/dm_1", lastHref: "/c/me/dm_1", kind: "dm", pinned: false,
       anchorSeq: 12, cachedTitle: "Peer", cachedServerId: null, lastActivatedAt: 3,
     }
+    const staleKindTab = {
+      id: "tab_stale_kind", routeKey: "/c/channels/s1/c1", lastHref: "/c/channels/s1/c1", kind: "work", pinned: false,
+      anchorSeq: null, cachedTitle: "General", cachedServerId: "s1", lastActivatedAt: 4,
+    }
     backing.set(desktopTabsStorageKey("acc_1"), JSON.stringify({
       version: 1,
       accountId: "acc_1",
       home: { lastHref: "/c/me/threads", anchorSeq: null },
-      tabs: [legacyWorkTab, legacyWork2, dmTab],
+      tabs: [legacyWorkTab, legacyWork2, dmTab, staleKindTab],
       activeTabId: legacyWorkTab.id,
       closedStack: [{ ...legacyWorkTab, closedAt: 4, previousIndex: 0 }],
     }))
@@ -281,7 +284,10 @@ describe("desktop-tabs-store", () => {
     const restored = loadPersistedDesktopTabsState("acc_1", "/c/me/threads/wt_1", 10)
     expect(restored.home.routeKey).toBe("/c/me/bots")
     expect(restored.activeTabId).toBe(DESKTOP_HOME_ID)
-    expect(restored.tabs.map((tab) => tab.routeKey)).toEqual(["/c/me/dm_1"])
+    expect(restored.tabs.map((tab) => ({ routeKey: tab.routeKey, kind: tab.kind }))).toEqual([
+      { routeKey: "/c/me/dm_1", kind: "dm" },
+      { routeKey: "/c/channels/s1/c1", kind: "channel" },
+    ])
     expect(restored.closedStack).toEqual([])
   })
 

@@ -61,14 +61,12 @@ import type {
   InboxReplyJumpTarget,
   InboxTodo,
   InboxUnreadMessagesInput,
-  InboxWorkThreadRespondPayload,
   Marked,
   Mention,
   UnreadChannel,
   UnreadChild,
   UnreadDm,
   UnreadServer,
-  UnreadWorkThread,
 } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
@@ -122,13 +120,10 @@ type InboxUnreadPassthroughProps = {
   onOpenChannel?: (server: UnreadServer, channel: UnreadChannel, directUnreadVisible: boolean) => void
   onOpenThread?: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
   onOpenDm?: (dm: UnreadDm) => void
-  onOpenWorkThread?: (workThread: UnreadWorkThread) => void
   onOpenTodo?: (todo: InboxTodo) => void
   onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onDismissTodo?: (todo: InboxTodo) => void
-  onSendWorkTurn?: (channelId: string, content: string, nonce: string) => Promise<unknown>
-  onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
   onOpenProfile?: OpenProfile
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   liveUnreadMessages?: boolean
@@ -422,14 +417,11 @@ function UnreadsTab({
   onOpenChannel,
   onOpenThread = NOOP,
   onOpenDm,
-  onOpenWorkThread: _onOpenWorkThread,
   onOpenTodo,
   onOpenReplyTarget,
   onSubmitTodo,
   onReplyTodo,
   onDismissTodo,
-  onSendWorkTurn: _onSendWorkTurn,
-  onRespondWorkInput: _onRespondWorkInput,
   onOpenProfile,
   renderUnreadMessages,
   liveUnreadMessages,
@@ -785,7 +777,7 @@ function UnreadsTab({
         href: todoHref, channelId: todo.channelId, serverId: todo.serverId, parentChannelId: todo.parentChannelId,
         channelType: channel?.type, ...(todo.m.seq != null ? { anchorSeq: todo.m.seq } : {}),
       })
-      const channelKind = channel?.type === "dm" || channel?.type === "group_dm" || channel?.type === "work_thread" ? undefined : channel?.type
+      const channelKind = channel?.type === "text" || channel?.type === "forum" || channel?.type === "thread" ? channel.type : undefined
       return (
         <article
           data-testid={tid.inboxTodoCard(todo.messageId)}
@@ -1044,7 +1036,6 @@ export const InboxPopover = memo(function InboxPopover({
   friendRequests = [],
   unreads,
   unreadDms,
-  unreadWorkThreads: _unreadWorkThreads,
   mentions,
   todos = [],
   todosTruncated = false,
@@ -1090,7 +1081,6 @@ export const InboxPopover = memo(function InboxPopover({
   friendRequests?: Array<ActionableFriendRequest<InboxFriendRequest>>
   unreads: UnreadServer[]
   unreadDms: UnreadDm[]
-  unreadWorkThreads?: UnreadWorkThread[]
   todos?: InboxTodo[]
   todosTruncated?: boolean
   pinnedDms?: InboxPinnedDm[]

@@ -7,7 +7,6 @@ import type {
   UnreadChild,
   UnreadDm,
   UnreadServer,
-  UnreadWorkThread,
 } from "@/lib/community/models/inbox"
 
 export type UnreadRowEntry =
@@ -89,7 +88,6 @@ export function buildInboxUnreadEntries({
   servers,
   todosByChannel,
 }: {
-  workThreads?: readonly UnreadWorkThread[]
   todos: readonly InboxTodo[]
   dms: readonly UnreadDm[]
   servers: readonly UnreadServer[]

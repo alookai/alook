@@ -34,21 +34,21 @@ const SAMPLE_TABS: readonly DesktopTabViewItem[] = [
   },
   {
     id: "t2",
-    routeKey: "/c/me/threads/wt1",
-    kind: "work",
+    routeKey: "/c/channels/s1/p1",
+    kind: "post",
     title: "Desktop Chrome Polish",
     pinned: false,
     active: true,
-    badge: { unread: false, mentionCount: 0, workStatus: "running" },
+    badge: { unread: false, mentionCount: 0 },
   },
   {
     id: "t3",
-    routeKey: "/c/me/threads/wt2",
-    kind: "work",
+    routeKey: "/c/channels/s1/th1",
+    kind: "thread",
     title: "Needs approval",
     pinned: false,
     active: false,
-    badge: { unread: true, mentionCount: 0, workStatus: "waiting_input" },
+    badge: { unread: true, mentionCount: 0 },
   },
   {
     id: "t4",
@@ -110,7 +110,7 @@ describe("DesktopTabBar", () => {
   it.each([
     { routeKey: "/c/me/friends", ephemeral: false, pinned: false, label: "Pin tab" },
     { routeKey: "/c/me/friends", ephemeral: false, pinned: true, label: "Unpin tab" },
-    { routeKey: "/c/me/threads/new", ephemeral: true, pinned: false, label: "Pin tab" },
+    { routeKey: "/c/me/bots", ephemeral: true, pinned: false, label: "Pin tab" },
   ])("renders local pin menu for $routeKey ephemeral=$ephemeral pinned=$pinned", ({ routeKey, ephemeral, pinned, label }) => {
     const adapter = createTabBarAdapter("native-frame-strip")
     host.chrome.mockReturnValue({ chrome: adapter.getSnapshot(), adapter })
@@ -275,8 +275,6 @@ describe("DesktopTabBar", () => {
     expect(view.getByTestId("desktop-tab-pin-t1")).toBeInTheDocument() // pinned tab shows compact Pin indicator
     expect(view.getByText("general")).toBeInTheDocument() // pinned tab keeps short title visible
     expect(view.getByTestId("desktop-tab-close-t2")).toBeInTheDocument()
-    expect(view.getByText("Running")).toBeInTheDocument()
-    expect(view.getByText("Needs input")).toBeInTheDocument()
     expect(view.getByText("3")).toBeInTheDocument()
 
     // 1:1 DM renders the canonical 16x16 mini avatar; group DM renders Users icon instead.

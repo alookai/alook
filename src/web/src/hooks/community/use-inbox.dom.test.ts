@@ -1218,8 +1218,6 @@ describe("useInboxAttention", () => {
       act(() => ingestAttentionSnapshot(harness.registry, snapshot))
       // Distinct conversations: "dm" (unread + mention deduped to 1), "channel" (server unread + todo deduped to 1) = 2 + 1 friend request = 3.
       await waitFor(() => expect(harness.latest.exactAttentionCount).toBe(3))
-      expect(harness.latest.workThreads).toEqual([])
-      expect(harness.latest.needsInputWorkThreadCount).toBe(0)
       expect(harness.latest.dms).toHaveLength(1)
       expect(harness.latest.mentions).toHaveLength(1)
       expect(harness.latest.servers).toHaveLength(1)

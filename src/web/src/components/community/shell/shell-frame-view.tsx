@@ -545,7 +545,7 @@ function DesktopDestination({ routeKey, slotId, active, enablePane, children }: 
   const allowed = useCommunityWsStore(state => communityScopeAllowsAccess(state, {
     serverId: target?.type === "server-channel" ? target.serverId : null,
     channelId: target?.type === "dm" ? target.dmId
-      : target?.type === "server-channel" || target?.type === "work-thread" ? target.channelId : undefined,
+      : target?.type === "server-channel" ? target.channelId : undefined,
   }))
   if (!allowed) return children
   return <DesktopChatPane slotId={slotId} active={active} enablePane={enablePane}>{children}</DesktopChatPane>

@@ -469,21 +469,10 @@ describe("renderMessageListView", () => {
     expect(content).not.toHaveClass("flex", "flex-col")
   })
 
-  it("hides Forward in selection footer when disableForward is true or a selected message is a workTurn", () => {
+  it("hides Forward in selection footer when disableForward is true", () => {
     const footerSlot = document.createElement("div")
     document.body.appendChild(footerSlot)
     try {
-      const workMessage = {
-        ...props().messages[0]!,
-        id: "m-work",
-        workTurn: {
-          kind: "work_turn" as const,
-          turnId: "t1",
-          runtime: "codex",
-          status: "completed" as const,
-          blocks: [{ kind: "text" as const, text: "Done" }],
-        },
-      }
       const view = render(renderMessageListView(
         props({ channelId: "ch-1" }),
         controller({
@@ -495,19 +484,6 @@ describe("renderMessageListView", () => {
         footerSlot,
       ))
       expect(footerSlot.querySelector('[aria-label="Forward 1 selected messages"]')).not.toBeNull()
-      expect(footerSlot.querySelector('[aria-label="Share 1 selected messages as image"]')).not.toBeNull()
-
-      view.rerender(renderMessageListView(
-        props({ channelId: "ch-1", messages: [workMessage] }),
-        controller({
-          selectMode: true,
-          selectedIds: new Set(["m-work"]),
-          selectedMessages: [workMessage],
-        }),
-        () => React.createElement("virtual-rows"),
-        footerSlot,
-      ))
-      expect(footerSlot.querySelector('[aria-label="Forward 1 selected messages"]')).toBeNull()
       expect(footerSlot.querySelector('[aria-label="Share 1 selected messages as image"]')).not.toBeNull()
 
       view.rerender(renderMessageListView(

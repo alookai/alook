@@ -7,7 +7,7 @@ import type { Member } from "@/lib/community/models/people"
 import type { Msg } from "@/lib/community/models/message"
 import { createSuggestionBridge, type SuggestionBridgePopupState } from "@/lib/community/messages/suggestion-bridge"
 
-export type MentionContext = "channel" | "thread" | "dm" | "dm-contacts" | "work"
+export type MentionContext = "channel" | "thread" | "dm" | "dm-contacts"
 
 type MemberMentionItem = {
   kind: "member"
@@ -111,7 +111,7 @@ export function rankMentionItems(
   if (context === "dm") return []
 
   const q = query.toLowerCase()
-  const virtual = context === "work" || context === "dm-contacts"
+  const virtual = context === "dm-contacts"
     ? []
     : VIRTUAL_ITEMS.filter((v) => !q || v.label.startsWith(q))
 

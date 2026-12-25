@@ -9,7 +9,6 @@ vi.mock("./community-me-routes-bundle", () => ({
   FriendsRoute: () => null,
   BotsRoute: () => null,
   MachinesRoute: () => null,
-  WorkThreadsRoute: () => null,
   MessageRoute: () => null,
   PrivacyRoute: () => null,
   ScheduleRoute: () => null,

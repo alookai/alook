@@ -116,7 +116,13 @@ function MarkedDeckCard({
         <div className="min-w-0 flex-1">
           <InboxIdentityBadge href={markedHref} onOpen={open} onIntent={warmMarked} isActive={meta.isActive}>
             {mk.serverId
-              ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" || channel?.type === "work_thread" ? undefined : channel?.type}
+              ? <InboxServerCardIdentity
+                  name={name}
+                  kind={
+                    channel?.type === "text" || channel?.type === "forum" || channel?.type === "thread"
+                      ? channel.type
+                      : undefined
+                  }
                   location={resolveInboxChannelLocation(directory, mk.channelId, mk.parentChannelId)}
                   server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
                   showJumpCue={Boolean(open)} />

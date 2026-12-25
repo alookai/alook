@@ -108,6 +108,6 @@ export async function syncSignupAttribution(input: {
   if (res && (res.ok || (res.status >= 400 && res.status < 500))) clearFirstTouchAttribution()
 }
 
-export async function syncFirstHumanMessage(conversationType: "dm" | "channel" | "thread" | "workbench"): Promise<void> {
+export async function syncFirstHumanMessage(conversationType: "dm" | "channel" | "thread"): Promise<void> {
   await postFunnelJson("/api/community/analytics/first-human-message", { conversationType })
 }

@@ -11,7 +11,7 @@ export type ConversationNavigationTarget = {
   channelId: string
   serverId?: string
   scopeKind: "channel" | "dm"
-  expectedSurfaceKind?: "channel" | "forum" | "thread" | "dm" | "work_thread"
+  expectedSurfaceKind?: "channel" | "forum" | "thread" | "dm"
   anchorMessageId?: string
   anchorSeq?: number
 }

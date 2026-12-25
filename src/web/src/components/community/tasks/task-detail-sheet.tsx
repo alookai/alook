@@ -37,7 +37,7 @@ import type {
   TaskDetailMsg,
 } from "@/lib/community/models/bot-task"
 import type { Member } from "@/lib/community/models/people"
-import { dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
 import { communityKeys } from "@/lib/query-keys"
 import { useCurrentChannelId, useUiHandlers } from "@/stores/community"
@@ -152,10 +152,6 @@ export function TaskDetailSheet({
       const seq = jumpChannelId === target.channelId ? target.messageSeq : undefined
       if (jumpChannelId === currentChannelId && seq) {
         uiHandlers.jumpToSeq?.(seq)
-      } else if (target.channelType === "work_thread") {
-        uiHandlers.navigatePath?.(
-          seq ? `${workThreadHref(jumpChannelId)}?seq=${seq}` : workThreadHref(jumpChannelId),
-        )
       } else if (target.serverId) {
         if (openFocused && !seq) openFocused(target.serverId, jumpChannelId)
         else uiHandlers.navigate?.(target.serverId, jumpChannelId, seq ? { seq } : undefined)

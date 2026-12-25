@@ -3,7 +3,6 @@ import { clearAnalyticsAccountState } from "@/lib/analytics-foundation"
 import { clearPendingComposerDrafts } from "./messages/composer-draft"
 import { lastCommunityRouteKey } from "./navigation/last-community-route"
 import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
-import { runWorkPrefsInvalidateHooks } from "./work/work-lifecycle-hooks"
 
 export const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 
@@ -167,7 +166,6 @@ export function clearAccountLocalStorage(accountId?: string | null): void {
   }
   clearAnalyticsAccountState()
   resetNavigationMemoryCache()
-  runWorkPrefsInvalidateHooks()
   notifyAccountStorageReset()
 }
 
@@ -175,18 +173,13 @@ export function bindAccountLocalStorageOwner(accountId: string | null): void {
   if (!accountId) return
   const storage = readLocalStorage()
   if (!storage) return
-  let ownerChanged = false
   try {
     const previousOwner = storage.getItem(LOCAL_STORAGE_OWNER_KEY)
-    ownerChanged = previousOwner !== accountId
     if (previousOwner && previousOwner !== accountId) {
       clearAccountLocalStorage(previousOwner)
     }
     storage.setItem(LOCAL_STORAGE_OWNER_KEY, accountId)
   } catch {
     // Ignore storage failures in restricted contexts.
-  }
-  if (ownerChanged) {
-    runWorkPrefsInvalidateHooks()
   }
 }

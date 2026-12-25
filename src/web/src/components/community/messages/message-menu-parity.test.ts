@@ -30,7 +30,7 @@ describe("messageCanShare — the derivation that gives every surface Share", ()
     expect(messageCanShare(msg(), undefined)).toBe(true)
   })
 
-  it("offers Share for image-only, file-only, Page-only, and workTurn media messages", () => {
+  it("offers Share for image-only, file-only, and Page-only media messages", () => {
     expect(messageCanShare(msg({
       content: "",
       attachments: [{
@@ -49,24 +49,10 @@ describe("messageCanShare — the derivation that gives every surface Share", ()
       content: "",
       pages: [{ kind: "alook_page", id: "pg_1", type: "docs", title: "Spec" }],
     }), false)).toBe(true)
-    expect(messageCanShare(msg({
-      content: "",
-      workTurn: { kind: "work_turn", turnId: "t1", runtime: "claude", status: "completed", blocks: [] },
-      attachments: [{ kind: "file", name: "patch.diff", url: "/patch.diff", size: "2 KB" }],
-    }), false)).toBe(true)
-    expect(messageCanShare(msg({
-      content: "",
-      workTurn: { kind: "work_turn", turnId: "t2", runtime: "claude", status: "completed", blocks: [] },
-      pages: [{ kind: "alook_page", id: "pg_2", type: "slides", title: "Deck" }],
-    }), false)).toBe(true)
   })
 
   it("withholds Share when there's nothing to put on the card", () => {
     expect(messageCanShare(msg({ content: "" }), false)).toBe(false)
-    expect(messageCanShare(msg({
-      content: "",
-      workTurn: { kind: "work_turn", turnId: "t3", runtime: "claude", status: "completed", blocks: [] },
-    }), false)).toBe(false)
     expect(messageCanShare(msg({ approval: {} as RenderMsg["approval"] }), false)).toBe(false)
     expect(messageCanShare(msg({ botCreation: {} as RenderMsg["botCreation"] }), false)).toBe(false)
     expect(messageCanShare(msg({ botError: {} as RenderMsg["botError"] }), false)).toBe(false)

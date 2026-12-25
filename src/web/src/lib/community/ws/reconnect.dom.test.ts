@@ -743,7 +743,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
     for (const gate of gates.values()) gate.resolve()
     await work
-    expect(started).not.toContain(JSON.stringify(communityKeys.workThreads()))
   })
 
   it("refetches an active focused addable-members picker after a socket gap", async () => {

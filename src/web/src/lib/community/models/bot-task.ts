@@ -225,13 +225,6 @@ export function taskChannelPillMeta(
   task: Pick<BotTask, "channelName" | "channelType" | "participants">,
   serverName?: string | null,
 ): { showIcon: boolean; icon?: "channel" | "group"; serverPrefix?: string; label: string } {
-  if (task.channelType === "work_thread") {
-    return {
-      showIcon: false,
-      serverPrefix: "Workbench",
-      label: task.channelName || "Work thread",
-    }
-  }
   if (task.channelType === "group_dm") {
     return {
       showIcon: true,

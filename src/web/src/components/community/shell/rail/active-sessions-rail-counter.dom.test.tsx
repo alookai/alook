@@ -881,11 +881,10 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
-    // Atomic snapshot arrives: +1 main + 1 clone = 2 with 0 /api/work/threads fetches (work threads ignored)
+    // Atomic snapshot arrives: +1 main + 1 clone = 2 with 0 extra fetches
     await act(async () => {
       mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot(
         [{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [makeTask({ id: "c-live", purpose: "Live clone update", status: "working" })] }],
-        [{ channelId: "wt-1", title: "Running thread", projectId: "p1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: "2026-12-18T01:00:00.000Z" }],
       )
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
@@ -898,7 +897,9 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
     await act(async () => {
-      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] }], [])
+      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+        { botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] },
+      ])
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
   })
@@ -973,7 +974,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
       { botId: "bot-cached", machineId: "m1", online: true, state: "working", clones: [] },
       { botId: "bot-new", machineId: "m1", online: true, state: "working", clones: [] },
-    ], [])
+    ])
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-created-2" } })
 
     const { getByTestId } = render(
@@ -1390,7 +1391,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         makeTask({ id: "ch-sidechat-42", purpose: "Navigable sidechat", status: "working" }),
         makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle" }),
       ],
-    }], [])
+    }])
     const { getByTestId, queryByTestId } = render(<QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>)
     fireEvent.click(getByTestId(tid.serverRailActiveSessions))
     const navRow = await screen.findByTestId(tid.serverRailActiveSessionsBotTasksRow("ch-sidechat-42"))

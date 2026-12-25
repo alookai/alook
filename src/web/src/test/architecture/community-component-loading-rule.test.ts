@@ -96,7 +96,7 @@ import("./numbers").then(m => m.calculate())
 const tools = { lazy: () => null }
 tools.lazy()
 type Module = typeof import("./view")`)).toEqual([])
-    expect(await problems(`import("./work-events").then(mod => {
+    expect(await problems(`import("./live-events").then(mod => {
   active = mod
   dispatch(mod, event)
 })`, "src/lib/community/ws/registry.ts")).toEqual([])

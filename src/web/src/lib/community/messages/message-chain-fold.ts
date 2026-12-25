@@ -126,7 +126,7 @@ function isOtherSpeakerMessageItem(item: { kind: string }, viewerUserId: string)
   const m = (item as MessageFlatItem).m
   return m.type === "chat"
     && Boolean(m.authorId && m.authorId !== viewerUserId)
-    && !m.deletedAt && !m.failed && !m.botMemoryUpdate && !m.botError && !m.workTurn && !isApprovalCardMessage(m)
+    && !m.deletedAt && !m.failed && !m.botMemoryUpdate && !m.botError && !isApprovalCardMessage(m)
 }
 
 function isFoldableStep(
@@ -137,7 +137,7 @@ function isFoldableStep(
   if (m.type !== "chat" || m.deletedAt || m.failed || m.seq === undefined) return false
   if (m.id === newDividerBefore || m.mentionType === "everyone" || unfoldableIds?.has(m.id)) return false
   if (m.thread) return false
-  if (m.decisionCard || m.approval || isApprovalCardMessage(m) || m.botError || m.botMemoryUpdate || m.workTurn || m.forwarded) return false
+  if (m.decisionCard || m.approval || isApprovalCardMessage(m) || m.botError || m.botMemoryUpdate || m.forwarded) return false
   return !(m.attachments?.length || m.pages?.length)
 }
 

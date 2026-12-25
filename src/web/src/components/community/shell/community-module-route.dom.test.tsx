@@ -185,7 +185,6 @@ describe("shared module delivery and committed route memory", () => {
           FriendsRoute: () => <main data-testid="recovered-friends">Friends recovered</main>,
           BotsRoute: () => <main data-testid="recovered-bots">Bots recovered #{attempt}</main>,
           MachinesRoute: () => <main data-testid="recovered-machines">Machines recovered</main>,
-          WorkThreadsRoute: () => <main>Threads</main>,
           MessageRoute: () => <main>Message</main>,
           PrivacyRoute: () => <main>Privacy</main>,
           ScheduleRoute: () => <main>Schedule</main>,

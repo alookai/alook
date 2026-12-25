@@ -61,7 +61,6 @@ const VALID_CHANNEL_TYPES = new Set<CommunityChannelResource["type"]>([
   "group_dm",
   "thread",
   "forum",
-  "work_thread",
 ])
 
 type TaskSelectedReply = ReplyTarget & { channelId?: string }
