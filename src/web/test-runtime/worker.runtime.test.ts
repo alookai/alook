@@ -2,7 +2,7 @@
 
 import { env, exports } from "cloudflare:workers"
 import { signMediaEdgeUrl } from "@alook/shared/media-edge-token"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 const runtimeEnv = env as unknown as CloudflareEnv
 const worker = (exports as unknown as {
@@ -127,7 +127,12 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes)
     const etag = full.headers.get("ETag")!
 
-    // Delete R2 object after waitUntil fills caches.default so subsequent 206/HEAD/304/If-Range prove real PoP cache HIT!
+    // Wait for waitUntil cache fill, then delete R2 object so subsequent 206/HEAD/304/If-Range prove real PoP cache HIT!
+    await vi.waitFor(async () => {
+      const cached = await caches.default.match(new Request(`https://media-edge.internal/v1/${r2Key}`))
+      expect(cached).toBeDefined()
+      await cached?.body?.cancel()
+    })
     await runtimeEnv.COMMUNITY_MEDIA!.delete(r2Key)
 
     const partial = await worker.fetch(

@@ -76,7 +76,7 @@ async function handleHumanGet(
       serverId: messageServerId,
       channelType: messageChannelType,
       profileScope,
-      ...(mediaEdge ? { mediaEdge } : {}),
+      mediaEdge,
     },
   )
   const prefetchedById = new Map((prefetchedProfiles ?? []).map((p) => [p.id, p]))

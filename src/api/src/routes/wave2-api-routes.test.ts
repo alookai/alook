@@ -528,6 +528,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       target: dmTarget.value,
       window: parsedWindow,
       preferTail: false,
+      mediaEdge: { secret: "test-media-signing-secret-32-bytes-01", tier: "dm" },
     })
     expect(dmEntry.ok).toBe(true)
     if (dmEntry.ok) {
@@ -586,6 +587,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       target: thTarget.value,
       window: parsedWindow,
       preferTail: false,
+      mediaEdge: { secret: "test-media-signing-secret-32-bytes-01", tier: "public" },
     })
     expect(thEntry.ok).toBe(true)
     if (thEntry.ok) {
@@ -600,6 +602,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       target: archTarget.value,
       window: parsedWindow,
       preferTail: false,
+      mediaEdge: { secret: "test-media-signing-secret-32-bytes-01", tier: "public" },
     })
     expect(archEntry.ok).toBe(true)
     if (archEntry.ok) {

@@ -148,7 +148,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
         preferTail: params.get("window") === "tail",
         newAfterSeq,
         includeRefs,
-        ...(mediaEdge ? { mediaEdge } : {}),
+        mediaEdge,
       })
       if (!result.ok) {
         return Response.json(
@@ -166,7 +166,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       tag,
       contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
       includeRefs,
-      ...(mediaEdge ? { mediaEdge } : {}),
+      mediaEdge,
     })
     if (!result.ok) {
       return Response.json({ error: result.error, details: result.details }, { status: result.status })

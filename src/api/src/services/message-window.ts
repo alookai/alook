@@ -329,7 +329,7 @@ async function enrichMessages(
       () => Promise.resolve(batched.replyRows),
       {
         skipEmpty: true,
-        ...(scope.mediaEdge ? { mediaEdge: scope.mediaEdge } : {}),
+        mediaEdge: scope.mediaEdge,
         prefetchedContext: {
           attachments: batched.attachments,
           reactionsByMessage: batched.reactionsByMessage,
@@ -355,7 +355,7 @@ async function enrichMessages(
                 { route: "community/messages:reply-enrichment" },
               )
             : Promise.resolve([]),
-        { skipEmpty: true, ...(scope.mediaEdge ? { mediaEdge: scope.mediaEdge } : {}) },
+        { skipEmpty: true, mediaEdge: scope.mediaEdge },
       ),
       !isDm
         ? scope.isForum
@@ -551,7 +551,7 @@ export async function readCommunityMessageWindow(
     isForum: target.target.kind === "forum",
     contract,
     ...(target.prefetchedSeq !== undefined ? { prefetchedLatestSeq: target.prefetchedSeq } : {}),
-    ...(input.mediaEdge ? { mediaEdge: input.mediaEdge } : {}),
+    mediaEdge: input.mediaEdge,
   }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 

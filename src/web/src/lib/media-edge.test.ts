@@ -137,5 +137,18 @@ describe("handleMediaEdgeRequest", () => {
     const gifRes = await handleMediaEdgeRequest(new Request(`https://alook.ai${gifThumb}`), env, undefined, thumbDeps)
     expect(webpRes.headers.get("Content-Type")).toBe("image/webp")
     expect(gifRes.headers.get("Content-Type")).toBe("image/jpeg")
+
+    // Missing binding/secret, missing R2 object, and size-less Range (via R2.head()) return 404 / 206 cleanly
+    expect((await handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`), {}, undefined, noCache)).status).toBe(404)
+    const missingSigned = signMediaEdgeUrl({
+      channelId: "ch-1", attachmentId: "att-x", kind: "file",
+      r2Key: `attachments/sha256/${"e".repeat(64)}`, contentType: "video/mp4", tier: "public",
+    }, SECRET, 10_800)!
+    expect((await handleMediaEdgeRequest(new Request(`https://alook.ai${missingSigned}`), env, undefined, thumbDeps)).status).toBe(404)
+    const sizelessThumbRange = await handleMediaEdgeRequest(
+      new Request(`https://alook.ai${webpThumb}`, { headers: { Range: "bytes=0-3" } }), env, undefined, thumbDeps,
+    )
+    expect(sizelessThumbRange.status).toBe(206)
+    expect(sizelessThumbRange.headers.get("Content-Range")).toBe("bytes 0-3/20")
   })
 })

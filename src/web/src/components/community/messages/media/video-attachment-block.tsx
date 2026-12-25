@@ -313,12 +313,12 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       if (controller.signal.aborted || activatedRef.current) return
     }
     if (lease.current() && currentVideo.current === media) {
-      await saveVideoPreview(owner, attachment.url, { width, height, poster: image })
+      await saveVideoPreview(owner, sessionUrl, { width, height, poster: image })
       if (image && !activatedRef.current && !expandedRef.current && lease.current() && currentVideo.current === media) {
         try {
           if (metrics.current.capturedUrl) URL.revokeObjectURL(metrics.current.capturedUrl)
           metrics.current.capturedUrl = URL.createObjectURL(image)
-          setPreviewState({ url: attachment.url, registry, poster: metrics.current.capturedUrl, settled: true })
+          setPreviewState({ url: sessionUrl, registry, poster: metrics.current.capturedUrl, settled: true })
           detachVideoElement(media)
         } catch {}
       }
@@ -351,7 +351,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     if (!fallbackVideoUrl || media.getAttribute("src") === fallbackVideoUrl) return false
     if (fallbackAttemptedRef.current) return true
     fallbackAttemptedRef.current = true
-    metrics.current.ttffDone = false
+    if (metrics.current.plays === 0) metrics.current.ttffDone = false
     metrics.current.errDone = false
     setUseFallback(true)
     setError(null)

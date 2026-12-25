@@ -29,7 +29,7 @@ export function useVideoAutoPlay(
   const triggered = useRef(false)
   const replayedVideo = useRef<HTMLVideoElement | null>(null)
   const latest = useRef(onAutoPlay)
-  useEffect(() => { latest.current = onAutoPlay }, [onAutoPlay])
+  useLayoutEffect(() => { latest.current = onAutoPlay }, [onAutoPlay])
   useLayoutEffect(() => {
     if (!video) return
     if (autoPlay && !triggered.current) {
