@@ -257,6 +257,16 @@ describe("community bots webhook and IM trigger routes", () => {
     expect(startRes.status).toBe(200)
     await expect(startRes.json()).resolves.toMatchObject({ sessionId: "qr-sess-1", status: "pending" })
 
+    // Disabled WeChat trigger must be rejected with 409 without dispatching im:qr_start to the machine
+    wsFetch.mockClear()
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({ ...wechatRow, enabled: false })
+    const disabledStartRes = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh-wx/im-qr", { env })
+    expect(disabledStartRes.status).toBe(409)
+    await expect(disabledStartRes.json()).resolves.toMatchObject({
+      error: { message: "Enable this WeChat trigger before connecting." },
+    })
+    expect(wsFetch).not.toHaveBeenCalled()
+
     const pollRes = await req.bot("GET", "/api/community/bots/me/webhooks/wh-wx/im-qr", { bearer: "crk_runner", env })
     expect(pollRes.status).toBe(200)
     await expect(pollRes.json()).resolves.toMatchObject({
@@ -523,6 +533,27 @@ describe("community bots webhook and IM trigger routes", () => {
       body: { accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop" },
     })
     expect(nonEmailRes.status).toBe(400)
+
+    // Disabled Gmail trigger rejected with 409 trigger_paused without dispatching to machine
+    wsFetch.mockClear()
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        id: "wh_gm_1",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        enabled: false,
+      }),
+    )
+    const disabledGmailRes = await onlineReq.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_1/email/connect", {
+      body: { accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop" },
+    })
+    expect(disabledGmailRes.status).toBe(409)
+    expect(disabledGmailRes.headers.get("cache-control")).toContain("no-store")
+    expect(await disabledGmailRes.json()).toMatchObject({
+      error: { message: "Enable this Gmail trigger before connecting." },
+    })
+    expect(wsFetch).not.toHaveBeenCalled()
 
     // Machine dispatch failure codes (timeout -> 504, unsupported -> 409, unavailable -> 503) and frame error codes (401, 502)
     for (const [resp, expectedStatus] of [

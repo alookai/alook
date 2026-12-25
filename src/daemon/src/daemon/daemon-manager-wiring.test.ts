@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ImConnectorManager } from "../im/im-connector-manager.js";
 import { createEffectiveActivitySync } from "./daemon-manager-wiring.js";
 import { deliverToRegisteredAgent } from "./daemon-recovery.js";
 import { createDaemonCredentialProxyOptions, createDaemonLocalServices } from "./daemon-unread-wiring.js";
@@ -341,4 +345,340 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(warnMeta.error).not.toContain("superSecretToken123");
     expect(warnMeta.error).not.toContain("cmk_machineSecret99");
   });
+
+  it(
+    "resyncs authoritative allowlist on im:qr_start race, retries transient /im-triggers errors, and cancels on close",
+    async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "alook-ws-im-sync-"));
+    const commandHandlers: Array<(cmd: unknown) => unknown> = [];
+    const openHooks: Array<() => void> = [];
+    const closeHooks: Array<() => void> = [];
+    const delivered: Array<{ botId: string; line: string }> = [];
+    const reports: Array<{ status: string; senderId?: string | null }> = [];
+    const statuses: Array<{ status: string }> = [];
+
+    let pollCalls = 0;
+    const wechatFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ilink/bot/get_bot_qrcode")) {
+        return Response.json({ qrcode: "qr_race_1", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/r1" });
+      }
+      if (url.includes("/ilink/bot/get_qrcode_status")) {
+        return Response.json({
+          status: "confirmed",
+          bot_token: "wx_race_tok",
+          ilink_bot_id: "race@im.bot",
+          baseurl: "https://ilinkai.weixin.qq.com",
+        });
+      }
+      if (url.includes("/ilink/bot/getupdates")) {
+        pollCalls += 1;
+        if (pollCalls === 1) {
+          return Response.json({
+            ret: 0,
+            get_updates_buf: "cur_race",
+            msgs: [
+              {
+                message_id: "m_evil",
+                from_user_id: "stranger_race",
+                message_type: 1,
+                context_token: "ctx_evil",
+                create_time_ms: 1764334000000,
+                item_list: [{ type: 1, text_item: { text: "sneak in" } }],
+              },
+              {
+                message_id: "m_good",
+                from_user_id: "owner_race",
+                message_type: 1,
+                context_token: "ctx_good",
+                create_time_ms: 1764334001000,
+                item_list: [{ type: 1, text_item: { text: "hello" } }],
+              },
+            ],
+          });
+        }
+        await new Promise((r) => setTimeout(r, 80));
+        return Response.json({ ret: 0, get_updates_buf: "cur_race", msgs: [] });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const imConnectorManager = new ImConnectorManager({
+      stateRootDir: rootDir,
+      onStatus: (frame) => statuses.push({ status: frame.status }),
+      onDeliverImEvent: async (botId, line) => { delivered.push({ botId, line }); },
+      onReportDelivery: async (report) => { reports.push({ status: report.status, senderId: report.senderId }); },
+      fetchImpl: wechatFetch,
+      qrPollIntervalMs: 5,
+    });
+
+    let resolveFirstImSync!: (res: Response) => void;
+    let imSyncCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/community/daemon/im-triggers")) {
+        imSyncCalls += 1;
+        if (imSyncCalls === 1) {
+          return await new Promise<Response>((resolve) => {
+            resolveFirstImSync = resolve;
+          });
+        }
+        if (imSyncCalls === 2) {
+          return new Response("service unavailable", { status: 503 });
+        }
+        if (imSyncCalls === 3) {
+          return Response.json({
+            triggers: [
+              {
+                triggerId: "bwh_wx_race",
+                botId: "bot_race",
+                provider: "wechat",
+                name: "WeChat Race",
+                enabled: true,
+                accessPolicy: "allowlist",
+                allowedSenders: ["owner_race"],
+                instruction: "",
+              },
+            ],
+          });
+        }
+        return new Response("still failing", { status: 503 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const onBotRemoved = vi.fn();
+    try {
+      registerDaemonWsHandlers({
+        opts: { serverUrl: "https://alook.test", machineKey: "cmk_test" },
+        channel: {
+          onCommand: (fn: (cmd: unknown) => unknown) => { commandHandlers.push(fn); },
+          onWakeDesiredAdvance: vi.fn(),
+          onOpen: (fn: () => void) => { openHooks.push(fn); },
+          onClose: (fn: () => void) => { closeHooks.push(fn); },
+        } as never,
+        imConnectorManager,
+        localPiiStore: {} as never,
+        inboxAckBeacons: { clearAgent: vi.fn() } as never,
+        selfSleepScheduler: null,
+        botSync: { handleBotFrame: vi.fn() } as never,
+        recovery: {
+          restoreLocalWork: async () => {},
+          resyncPendingDiagnostics: async () => {},
+          bumpServerWakeEpoch: vi.fn(),
+          bumpLocalMessageEpoch: vi.fn(),
+          clearInterruptedTurnBestEffort: vi.fn(),
+        } as never,
+        stopSignal: new AbortController().signal,
+        log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+        isStopping: () => false,
+        getFollowWatchdog: () => null,
+        onBotRemoved,
+        invalidateAgentUnreadBoundary: vi.fn(),
+        refreshMachineQuotas: vi.fn(),
+        imTriggerSyncRetryDelaysMs: [15, 25],
+      });
+
+      // 1) WS opens -> first /im-triggers is in flight.
+      for (const hook of openHooks) hook();
+      await vi.waitFor(() => expect(imSyncCalls).toBe(1));
+
+      // 2) im:qr_start arrives while first /im-triggers is in flight (generation race!).
+      for (const handler of commandHandlers) {
+        if (handler({
+          type: "im:qr_start",
+          requestId: "req_race_1",
+          botId: "bot_race",
+          triggerId: "bwh_wx_race",
+          provider: "wechat",
+        })) break;
+      }
+
+      // Wait for QR confirmation; fallback connector MUST stay fail-closed while sync is unresolved.
+      await vi.waitFor(() => expect(statuses.some((s) => s.status === "confirmed")).toBe(true), { timeout: 2000 });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(pollCalls).toBe(0);
+      expect(delivered).toHaveLength(0);
+
+      // 3) First /im-triggers resolves stale -> generation mismatch triggers immediate re-sync (#2 -> 503),
+      //    which schedules bounded retry (#3 -> authoritative allowlist).
+      resolveFirstImSync(Response.json({ triggers: [] }));
+
+      await vi.waitFor(() => {
+        expect(imSyncCalls).toBe(3);
+        expect(delivered).toHaveLength(1);
+        expect(reports.some((r) => r.status === "blocked" && r.senderId === "stranger_race")).toBe(true);
+      }, { timeout: 3000 });
+      expect(JSON.parse(delivered[0]!.line).sender.id).toBe("owner_race");
+
+      // 4) WS close cancels pending retry timers cleanly.
+      for (const hook of openHooks) hook();
+      await vi.waitFor(() => expect(imSyncCalls).toBe(4));
+      for (const hook of closeHooks) hook();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(imSyncCalls).toBe(4);
+
+      // 5) bot:removed with reason="deleted" forwards reason to onBotRemoved.
+      for (const fn of commandHandlers) fn({ type: "bot:removed", botId: "bot_race", reason: "deleted" });
+      expect(onBotRemoved).toHaveBeenCalledWith("bot_race", "deleted");
+    } finally {
+      imConnectorManager.stopAll();
+      globalThis.fetch = origFetch;
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    "preserves pendingAuthoritativeImSync across concurrent commands during fallback sync and resyncs triggers on bot:added",
+    async () => {
+      const rootDir = mkdtempSync(join(tmpdir(), "alook-ws-im-p2-"));
+      const commandHandlers: Array<(cmd: unknown) => unknown> = [];
+      const imConnectorManager = new ImConnectorManager({
+        stateRootDir: rootDir,
+        onStatus: () => {},
+        onDeliverImEvent: async () => {},
+        onReportDelivery: async () => {},
+        fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes("/ilink/bot/get_bot_qrcode")) {
+            return Response.json({ qrcode: "qr_p2", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/p2" });
+          }
+          return Response.json({ status: "wait" });
+        }) as typeof fetch,
+        disableEmailBackgroundLoop: true,
+        qrPollIntervalMs: 50,
+      });
+
+      let resolveFallbackFetch!: (res: Response) => void;
+      let syncCalls = 0;
+      const syncTriggersSpy = vi.spyOn(imConnectorManager, "syncTriggers");
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/api/community/daemon/im-triggers")) {
+          syncCalls += 1;
+          if (syncCalls === 1) {
+            return await new Promise<Response>((resolve) => {
+              resolveFallbackFetch = resolve;
+            });
+          }
+          if (syncCalls === 2) {
+            return Response.json({
+              triggers: [
+                {
+                  triggerId: "bwh_wx_p2",
+                  botId: "bot_p2",
+                  provider: "wechat",
+                  name: "WeChat P2",
+                  enabled: true,
+                  accessPolicy: "allowlist",
+                  allowedSenders: ["owner_p2"],
+                  instruction: "",
+                },
+              ],
+            });
+          }
+          return Response.json({
+            triggers: [
+              {
+                triggerId: "bwh_gm_readded",
+                botId: "bot_readded",
+                provider: "gmail",
+                name: "Readded Gmail",
+                enabled: true,
+                accessPolicy: "allowlist",
+                allowedSenders: ["boss@example.test"],
+                instruction: "",
+              },
+            ],
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      try {
+        registerDaemonWsHandlers({
+          opts: { serverUrl: "https://alook.test", machineKey: "cmk_p2" },
+          channel: {
+            onCommand: (fn: (cmd: unknown) => unknown) => { commandHandlers.push(fn); },
+            onWakeDesiredAdvance: vi.fn(),
+            onOpen: vi.fn(),
+            onClose: vi.fn(),
+          } as never,
+          imConnectorManager,
+          localPiiStore: {} as never,
+          inboxAckBeacons: { clearAgent: vi.fn() } as never,
+          selfSleepScheduler: null,
+          botSync: { handleBotFrame: vi.fn() } as never,
+          recovery: {
+            restoreLocalWork: async () => {},
+            resyncPendingDiagnostics: async () => {},
+            bumpServerWakeEpoch: vi.fn(),
+            bumpLocalMessageEpoch: vi.fn(),
+            clearInterruptedTurnBestEffort: vi.fn(),
+          } as never,
+          stopSignal: new AbortController().signal,
+          log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+          isStopping: () => false,
+          getFollowWatchdog: () => null,
+          onBotRemoved: (botId, reason) => {
+            imConnectorManager.stopAndPurgeBot(botId, reason === "deleted");
+          },
+          invalidateAgentUnreadBoundary: vi.fn(),
+          refreshMachineQuotas: vi.fn(),
+          imTriggerSyncRetryDelaysMs: [10, 20],
+        });
+
+        const dispatch = (cmd: unknown) => {
+          for (const handler of commandHandlers) {
+            if (handler(cmd)) break;
+          }
+        };
+
+        // P2-1: im:qr_start when no sync is in flight starts fallback sync (#1).
+        dispatch({
+          type: "im:qr_start",
+          requestId: "req_p2_1",
+          botId: "bot_p2",
+          triggerId: "bwh_wx_p2",
+          provider: "wechat",
+        });
+        await vi.waitFor(() => expect(syncCalls).toBe(1));
+
+        // Concurrent command bumps imCommandGeneration while sync #1 is in flight.
+        dispatch({
+          type: "im:config_sync",
+          botId: "bot_other",
+          triggerId: "bwh_other",
+          provider: "gmail",
+          action: "delete",
+        });
+
+        // Sync #1 finishes stale -> pendingAuthoritativeImSync is still true -> sync #2 runs and applies policy!
+        resolveFallbackFetch(Response.json({ triggers: [] }));
+        await vi.waitFor(() => {
+          expect(syncCalls).toBe(2);
+          expect(syncTriggersSpy).toHaveBeenCalledWith(
+            expect.arrayContaining([
+              expect.objectContaining({ triggerId: "bwh_wx_p2", enabled: true, accessPolicy: "allowlist" }),
+            ]),
+          );
+        }, { timeout: 2000 });
+
+        // P2-2: bot:removed stops connectors; subsequent bot:added triggers syncImTriggers (#3) to restore triggers.
+        dispatch({ type: "bot:removed", botId: "bot_readded" });
+        expect(imConnectorManager.listEmailAccounts("bot_readded")).toEqual([]);
+        dispatch({ type: "bot:added", botId: "bot_readded", name: "ReaddedBot", discriminator: "1234" });
+
+        await vi.waitFor(() => {
+          expect(syncCalls).toBe(3);
+          expect(imConnectorManager.listEmailAccounts("bot_readded")).toHaveLength(1);
+        }, { timeout: 2000 });
+      } finally {
+        imConnectorManager.stopAll();
+        globalThis.fetch = origFetch;
+        rmSync(rootDir, { recursive: true, force: true });
+      }
+    },
+  );
 });

@@ -245,6 +245,12 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     if (trigger.transport !== "daemon_poll" || trigger.provider !== "wechat") {
       return c.json({ error: "QR login is only supported for WeChat chat connections." }, 400)
     }
+    if (!trigger.enabled) {
+      return c.json(
+        { error: "Enable this WeChat trigger before connecting.", code: "trigger_paused" },
+        409,
+      )
+    }
     if (!bot.machineId) {
       return c.json({ error: "This bot isn't assigned to a machine.", code: "machine_offline" }, 409)
     }
@@ -386,6 +392,12 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     if (!trigger) return c.json({ error: "trigger not found" }, 404)
     if (trigger.category !== "email" || trigger.provider !== "gmail") {
       return c.json({ ok: false, code: "invalid_request", error: "App Password connect is only supported for Gmail triggers." }, 400)
+    }
+    if (!trigger.enabled) {
+      return c.json(
+        { ok: false, code: "trigger_paused", error: "Enable this Gmail trigger before connecting." },
+        409,
+      )
     }
     const machineId = await requireOnlineBotMachineId(db, userId, bot.machineId)
     if (!machineId) {

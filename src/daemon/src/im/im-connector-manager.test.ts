@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -544,5 +544,187 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(sentPayloads[0].msg.context_token).toBe("ctx_stale_1");
     expect(sentPayloads[1].msg.context_token).toBeUndefined();
     expect(sentPayloads[2].msg.item_list[0].text_item.text).toBe("b".repeat(1500));
+  });
+
+  it("fails closed on unsynced im:qr_start fallback connector until authoritative syncTriggers delivers policy", async () => {
+    let pollCalls = 0;
+    const delivered: Array<{ botId: string; line: string }> = [];
+    const reports: DaemonImDeliveryReport[] = [];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ilink/bot/get_bot_qrcode")) {
+        return jsonRes({ qrcode: "qr_fc_1", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/fc" });
+      }
+      if (url.includes("/ilink/bot/get_qrcode_status")) {
+        return jsonRes({
+          status: "confirmed",
+          bot_token: "wx_fc_tok",
+          ilink_bot_id: "fc@im.bot",
+          baseurl: "https://ilinkai.weixin.qq.com",
+        });
+      }
+      if (url.includes("/ilink/bot/getupdates")) {
+        pollCalls += 1;
+        if (pollCalls === 1) {
+          return jsonRes({
+            ret: 0,
+            get_updates_buf: "cur_fc_1",
+            msgs: [
+              {
+                message_id: "m_stranger",
+                from_user_id: "stranger_wx",
+                message_type: 1,
+                context_token: "ctx_s",
+                create_time_ms: 1764333000000,
+                item_list: [{ type: 1, text_item: { text: "pwn attempt" } }],
+              },
+              {
+                message_id: "m_allowed",
+                from_user_id: "gus_wx",
+                message_type: 1,
+                context_token: "ctx_g",
+                create_time_ms: 1764333001000,
+                item_list: [{ type: 1, text_item: { text: "legit msg" } }],
+              },
+            ],
+          });
+        }
+        await new Promise((r) => setTimeout(r, 80));
+        return jsonRes({ ret: 0, get_updates_buf: "cur_fc_1", msgs: [] });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const statuses: ImStatusFrame[] = [];
+    const manager = new ImConnectorManager({
+      stateRootDir: rootDir,
+      onStatus: (f) => statuses.push(f),
+      onDeliverImEvent: async (botId, line) => { delivered.push({ botId, line }); },
+      onReportDelivery: async (report) => { reports.push(report); },
+      fetchImpl,
+      qrPollIntervalMs: 5,
+    });
+    activeManagers.push(manager);
+
+    // im:qr_start arrives BEFORE syncTriggers / im:config_sync.
+    await manager.handleCommand({
+      type: "im:qr_start",
+      requestId: "req_fc_1",
+      botId: "bot_1",
+      triggerId: "bwh_wx_fc",
+      provider: "wechat",
+    });
+
+    await vi.waitFor(() => {
+      expect(statuses.some((s) => s.status === "confirmed")).toBe(true);
+    }, { timeout: 2000 });
+
+    // Wait briefly: unsynced fallback connector must remain fail-closed (no getupdates polling, no stranger delivery).
+    await new Promise((r) => setTimeout(r, 60));
+    expect(pollCalls).toBe(0);
+    expect(delivered).toHaveLength(0);
+
+    // Authoritative syncTriggers delivers enabled=true with allowlist=["gus_wx"].
+    manager.syncTriggers([
+      {
+        triggerId: "bwh_wx_fc",
+        botId: "bot_1",
+        provider: "wechat",
+        name: "My WeChat",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: ["gus_wx"],
+        instruction: "",
+      },
+    ]);
+
+    await vi.waitFor(() => {
+      expect(delivered).toHaveLength(1);
+      expect(reports.some((r) => r.status === "blocked" && r.senderId === "stranger_wx")).toBe(true);
+    }, { timeout: 2000 });
+    expect(JSON.parse(delivered[0]!.line).sender.id).toBe("gus_wx");
+  });
+
+  it("stops connectors and purges plaintext email/im credential dirs safely on stopAndPurgeBot", async () => {
+    const manager = new ImConnectorManager({
+      stateRootDir: rootDir,
+      onStatus: () => {},
+      onDeliverImEvent: async () => {},
+      onReportDelivery: async () => {},
+      disableEmailBackgroundLoop: true,
+    });
+    activeManagers.push(manager);
+
+    manager.syncTriggers([
+      {
+        triggerId: "bwh_wx_a",
+        botId: "bot_del",
+        provider: "wechat",
+        name: "WeChat A",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: [],
+        instruction: "",
+      },
+      {
+        triggerId: "bwh_gm_a",
+        botId: "bot_del",
+        provider: "gmail",
+        name: "Gmail A",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: [],
+        instruction: "",
+      },
+      {
+        triggerId: "bwh_gm_keep",
+        botId: "bot_keep",
+        provider: "gmail",
+        name: "Gmail Keep",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: [],
+        instruction: "",
+      },
+    ]);
+
+    // Seed plaintext credentials for bot_del and bot_keep on disk.
+    const wxDir = join(rootDir, "bot_del", "im");
+    const gmDir = join(rootDir, "email", "bot_del", "bwh_gm_a");
+    const keepGmDir = join(rootDir, "email", "bot_keep", "bwh_gm_keep");
+    mkdirSync(wxDir, { recursive: true });
+    mkdirSync(gmDir, { recursive: true });
+    mkdirSync(keepGmDir, { recursive: true });
+    writeFileSync(join(wxDir, "wechat-bwh_wx_a.json"), JSON.stringify({ token: "wx_secret" }));
+    writeFileSync(join(gmDir, "credentials.json"), JSON.stringify({ appPassword: "abcd efgh ijkl mnop" }));
+    writeFileSync(join(keepGmDir, "credentials.json"), JSON.stringify({ appPassword: "keep pass" }));
+
+    // deleteState=false stops connectors for bot_del but keeps disk state intact.
+    manager.stopAndPurgeBot("bot_del", false);
+    expect(manager.listEmailAccounts("bot_del")).toEqual([]);
+    expect(manager.listEmailAccounts("bot_keep")).toHaveLength(1);
+    expect(existsSync(join(wxDir, "wechat-bwh_wx_a.json"))).toBe(true);
+    expect(existsSync(join(gmDir, "credentials.json"))).toBe(true);
+
+    // deleteState=true purges <root>/email/<botId> and <root>/<botId>/im even with no active in-memory connectors.
+    manager.stopAndPurgeBot("bot_del", true);
+    expect(existsSync(join(rootDir, "email", "bot_del"))).toBe(false);
+    expect(existsSync(join(rootDir, "bot_del", "im"))).toBe(false);
+    expect(existsSync(join(keepGmDir, "credentials.json"))).toBe(true);
+
+    // Path traversal & symlink escapes must be refused.
+    const outsideDir = mkdtempSync(join(tmpdir(), "alook-im-outside-"));
+    try {
+      const outsideMarker = join(outsideDir, "keep.txt");
+      writeFileSync(outsideMarker, "do-not-delete");
+      const symBotEmail = join(rootDir, "email", "bot_sym");
+      symlinkSync(outsideDir, symBotEmail);
+      manager.stopAndPurgeBot("bot_sym", true);
+      manager.stopAndPurgeBot("../outside", true);
+      expect(existsSync(outsideMarker)).toBe(true);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

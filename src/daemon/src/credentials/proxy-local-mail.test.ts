@@ -436,7 +436,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             type: "email:connect", requestId: "c_new", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
           });
           expect(connectFrames.at(-1)).toMatchObject({ requestId: "c_new", ok: true, accountEmail: "owner@example.test" });
-          expect((await mgr2.listEmailMessages("bot_2", {})).messages).toEqual([]);
+          await expect(mgr2.listEmailMessages("bot_2", {})).rejects.toMatchObject({ code: "trigger_paused" });
           await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", action: "upsert", enabled: true, readScope: "folder", folderOrLabel: "INBOX" });
           expect((await mgr2.listEmailMessages("bot_2", {})).messages.length).toBeGreaterThan(0);
           // Unsupported provider on email:connect & syncTriggers eviction

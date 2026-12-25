@@ -9,6 +9,7 @@ import * as webhookSchema from "../../community-bot-webhook-schema"
 import type { Database } from "../.."
 import { createMigratedSqlite } from "../../__tests__/test-harness"
 import {
+  MAX_PENDING_ROWS_PER_BOT,
   enqueuePrivateInboxEvent,
   listPendingPrivateInboxEventsForBot,
   updatePrivateInboxEventStatus,
@@ -213,10 +214,23 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(latestPlan.some((row) => row.detail.includes("TEMP B-TREE"))).toBe(false)
 
     const prunePlan = sqlite.prepare(
-      `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox WHERE source_kind = (CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ?) THEN 'webhook' ELSE NULL END) AND source_id = ? AND id NOT IN (SELECT id FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT 50)`,
+      `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox
+       WHERE source_kind = (
+         CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ?) THEN 'webhook' ELSE NULL END
+       )
+       AND source_id = ?
+       AND status NOT IN ('pending', 'blocked', 'ignored')
+       AND id NOT IN (
+         SELECT id FROM community_bot_private_inbox
+         WHERE source_kind = 'webhook'
+           AND source_id = ?
+           AND status NOT IN ('pending', 'blocked', 'ignored')
+         ORDER BY created_at_ms DESC, id DESC
+         LIMIT 50
+       )`,
     ).all("inb_probe", created.webhook.id, created.webhook.id) as Array<{ detail: string }>
     expect(prunePlan.every((row) => !row.detail.includes("TEMP B-TREE"))).toBe(true)
-    expect(prunePlan.some((row) => row.detail.includes("COVERING INDEX idx_community_bot_private_inbox_source_created"))).toBe(true)
+    expect(prunePlan.some((row) => row.detail.includes("idx_community_bot_private_inbox_source_created"))).toBe(true)
 
     // P1-5: dedupe conflict with retentionLimit must return inserted=false and never prune existing rows
     const dedupeFirst = await makeDelivery(created.webhook.id, {
@@ -594,5 +608,160 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(batchSpy.mock.calls[0]?.[0]).toHaveLength(withDelivery.webhooks.length)
     expect(batched.lastDeliveryByWebhookId[wh1.webhook.id]?.summary).toBe("latest-a")
     expect(batched.lastDeliveryByWebhookId[wh2.webhook.id]?.summary).toBe("latest-b")
+  })
+
+  it("never prunes pending deliveries and isolates blocked/ignored traffic from dispatched dedupe keys", async () => {
+    const baseMs = Date.parse("2026-12-26T00:00:00.000Z")
+    const created = await makeWebhook({
+      name: "Signed IM Hook",
+      provider: "telegram",
+      tokenHash: "hash_sec_prune",
+      nowMs: baseMs,
+    })
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+
+    const offlinePending = await makeDelivery(created.webhook.id, {
+      externalDeliveryId: "pending-offline-1",
+      eventType: "im.message",
+      summary: "queued while bot offline",
+      promptText: "offline prompt",
+      status: "pending",
+      nowMs: baseMs + 100,
+    })
+    expect(offlinePending.inserted).toBe(true)
+
+    const dispatchedSigned = await makeDelivery(created.webhook.id, {
+      externalDeliveryId: "signed-replay-key-1",
+      eventType: "im.message",
+      summary: "already dispatched",
+      promptText: "dispatched prompt",
+      status: "dispatched",
+      nowMs: baseMs + 200,
+    })
+    expect(dispatchedSigned.inserted).toBe(true)
+
+    // Flood with >50 blocked and ignored rows from unallowlisted strangers.
+    for (let i = 0; i < BOT_WEBHOOK_DELIVERY_RETENTION + 10; i++) {
+      await makeDelivery(created.webhook.id, {
+        externalDeliveryId: `stranger-noise-${i}`,
+        eventType: "im.message",
+        summary: `noise ${i}`,
+        promptText: "",
+        status: i % 2 === 0 ? "blocked" : "ignored",
+        lastError: i % 2 === 0 ? "sender_not_allowed" : "mention_required",
+        nowMs: baseMs + 10_000 + i,
+      })
+    }
+
+    // Pending offline delivery must NEVER be evicted.
+    const pendingRows = await listPendingPrivateInboxEventsForBot(db, "bot_1", 20)
+    expect(pendingRows.map((r) => r.id)).toContain(offlinePending.delivery.id)
+
+    // Dispatched dedupe key must NEVER be evicted by blocked/ignored flood (replay stays blocked).
+    const replay = await makeDelivery(created.webhook.id, {
+      externalDeliveryId: "signed-replay-key-1",
+      eventType: "im.message",
+      summary: "replayed message",
+      promptText: "replayed prompt",
+      status: "pending",
+      nowMs: baseMs + 90_000,
+    })
+    expect(replay.inserted).toBe(false)
+    expect(replay.delivery.id).toBe(dispatchedSigned.delivery.id)
+
+    // Even a burst of >50 dispatched rows must NEVER evict an older pending delivery.
+    for (let i = 0; i < BOT_WEBHOOK_DELIVERY_RETENTION + 5; i++) {
+      await makeDelivery(created.webhook.id, {
+        externalDeliveryId: `valid-disp-${i}`,
+        eventType: "im.message",
+        summary: `valid ${i}`,
+        promptText: `body ${i}`,
+        status: "dispatched",
+        nowMs: baseMs + 100_000 + i,
+      })
+    }
+    const pendingAfterDispatchedFlood = await listPendingPrivateInboxEventsForBot(db, "bot_1", 20)
+    expect(pendingAfterDispatchedFlood.map((r) => r.id)).toContain(offlinePending.delivery.id)
+
+    // Blocked/ignored bucket itself stays capped at BOT_WEBHOOK_DELIVERY_RETENTION.
+    const noiseCount = (
+      sqlite
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM community_bot_private_inbox
+           WHERE source_kind = 'webhook' AND source_id = ? AND status IN ('blocked', 'ignored')`,
+        )
+        .get(created.webhook.id) as { cnt: number }
+    ).cnt
+    expect(noiseCount).toBe(BOT_WEBHOOK_DELIVERY_RETENTION)
+
+    // Pending rows per bot are capped at MAX_PENDING_ROWS_PER_BOT (keeping newest 500),
+    // isolated from blocked/ignored and dispatched caps.
+    const seedPending = sqlite.prepare(
+      `INSERT INTO community_bot_private_inbox
+       (id, owner_user_id, bot_user_id, source_kind, source_id, event_type, summary, prompt_text, status, created_at_ms)
+       VALUES (?, 'owner_1', 'bot_1', 'webhook', ?, 'im.message', ?, '', 'pending', ?)`,
+    )
+    const seedMany = sqlite.transaction(() => {
+      for (let i = 0; i < MAX_PENDING_ROWS_PER_BOT - 1; i++) {
+        seedPending.run(`bpi_seed_${i}`, created.webhook.id, `seed ${i}`, baseMs + 200_000 + i)
+      }
+    })
+    seedMany()
+
+    const newest1 = await makeDelivery(created.webhook.id, {
+      externalDeliveryId: "pending-newest-1",
+      eventType: "im.message",
+      summary: "newest pending 1",
+      promptText: "p1",
+      status: "pending",
+      nowMs: baseMs + 300_000,
+    })
+    const newest2 = await makeDelivery(created.webhook.id, {
+      externalDeliveryId: "pending-newest-2",
+      eventType: "im.message",
+      summary: "newest pending 2",
+      promptText: "p2",
+      status: "pending",
+      nowMs: baseMs + 300_001,
+    })
+    expect(newest1.inserted && newest2.inserted).toBe(true)
+
+    const pendingTotal = (
+      sqlite
+        .prepare(`SELECT COUNT(*) AS cnt FROM community_bot_private_inbox WHERE bot_user_id = 'bot_1' AND status = 'pending'`)
+        .get() as { cnt: number }
+    ).cnt
+    expect(pendingTotal).toBe(MAX_PENDING_ROWS_PER_BOT)
+
+    // Oldest offlinePending and bpi_seed_0 were evicted; newest pending rows remain.
+    const remainingIds = (
+      sqlite
+        .prepare(`SELECT id FROM community_bot_private_inbox WHERE bot_user_id = 'bot_1' AND status = 'pending'`)
+        .all() as Array<{ id: string }>
+    ).map((r) => r.id)
+    expect(remainingIds).not.toContain(offlinePending.delivery.id)
+    expect(remainingIds).not.toContain("bpi_seed_0")
+    expect(remainingIds).toContain(newest1.delivery.id)
+    expect(remainingIds).toContain(newest2.delivery.id)
+
+    // Pending prune uses idx_community_bot_private_inbox_bot_pending without TEMP B-TREE.
+    const pendingPrunePlan = sqlite.prepare(
+      `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox
+       WHERE bot_user_id = (
+         CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ?) THEN 'bot_1' ELSE NULL END
+       )
+       AND status = 'pending'
+       AND id NOT IN (
+         SELECT id FROM community_bot_private_inbox
+         WHERE bot_user_id = 'bot_1' AND status = 'pending'
+         ORDER BY created_at_ms DESC
+         LIMIT 500
+       )`,
+    ).all("bpi_probe") as Array<{ detail: string }>
+    expect(pendingPrunePlan.every((row) => !row.detail.includes("TEMP B-TREE"))).toBe(true)
+    expect(
+      pendingPrunePlan.some((row) => row.detail.includes("idx_community_bot_private_inbox_bot_pending")),
+    ).toBe(true)
   })
 })

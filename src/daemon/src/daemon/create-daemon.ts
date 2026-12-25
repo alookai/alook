@@ -771,7 +771,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       memoryTurnTracker.fenceReminder(agentId);
       memorySizeReminder.cancelPending(agentId);
     },
-    onBotRemoved: (agentId) => {
+    onBotRemoved: (agentId, reason) => {
+      imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
       prepareUnreadDelivery.clearAgent(agentId);
       memoryTurnTracker.clearAgent(agentId);
       memorySizeReminder.clearAgent(agentId);

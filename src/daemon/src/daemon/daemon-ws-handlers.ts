@@ -136,10 +136,14 @@ export interface RegisterDaemonWsHandlersDeps {
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
   onBotStopped?: (agentId: string) => void;
-  onBotRemoved?: (agentId: string) => void;
+  onBotRemoved?: (agentId: string, reason?: "deleted") => void;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
+  imTriggerSyncRetryDelaysMs?: readonly number[];
 }
+
+const DEFAULT_IM_TRIGGER_SYNC_RETRY_DELAYS_MS = [1_000, 3_000, 10_000] as const;
+const IM_TRIGGER_SYNC_MAX_GEN_RETRIES = 2;
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
   const {
@@ -157,6 +161,95 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   } = deps;
 
   let imCommandGeneration = 0;
+  let imTriggerSyncEpoch = 0;
+  let imTriggerSyncInFlightCount = 0;
+  let pendingAuthoritativeImSync = false;
+  let imTriggerRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  const imTriggerSyncRetryDelaysMs = deps.imTriggerSyncRetryDelaysMs ?? DEFAULT_IM_TRIGGER_SYNC_RETRY_DELAYS_MS;
+
+  const clearImTriggerRetry = (preservePendingSync = false): void => {
+    imTriggerSyncEpoch += 1;
+    if (!preservePendingSync) {
+      pendingAuthoritativeImSync = false;
+    }
+    if (imTriggerRetryTimer !== null) {
+      clearTimeout(imTriggerRetryTimer);
+      imTriggerRetryTimer = null;
+    }
+  };
+
+  const requestAuthoritativeImSync = (): void => {
+    pendingAuthoritativeImSync = true;
+    if (imTriggerSyncInFlightCount === 0) {
+      clearImTriggerRetry(true);
+      void syncImTriggers(imTriggerSyncEpoch);
+    }
+  };
+
+  const scheduleImTriggerRetry = (epoch: number, errorAttempt: number, genRetry: number): void => {
+    if (deps.isStopping() || imTriggerSyncEpoch !== epoch) return;
+    if (errorAttempt > imTriggerSyncRetryDelaysMs.length) return;
+    if (imTriggerRetryTimer !== null) clearTimeout(imTriggerRetryTimer);
+    const delayMs = imTriggerSyncRetryDelaysMs[errorAttempt - 1]!;
+    imTriggerRetryTimer = setTimeout(() => {
+      imTriggerRetryTimer = null;
+      if (deps.isStopping() || imTriggerSyncEpoch !== epoch) return;
+      void syncImTriggers(epoch, errorAttempt, genRetry);
+    }, delayMs);
+    imTriggerRetryTimer.unref?.();
+  };
+
+  const syncImTriggers = async (
+    epoch = imTriggerSyncEpoch,
+    errorAttempt = 0,
+    genRetry = 0,
+  ): Promise<void> => {
+    if (deps.isStopping() || imTriggerSyncEpoch !== epoch) return;
+    const startGeneration = imCommandGeneration;
+    imTriggerSyncInFlightCount += 1;
+    try {
+      const res = await fetch(`${opts.serverUrl}/api/community/daemon/im-triggers`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${opts.machineKey}` },
+        signal: deps.stopSignal,
+      });
+      if (!res.ok || deps.isStopping() || imTriggerSyncEpoch !== epoch) {
+        if (!deps.isStopping() && imTriggerSyncEpoch === epoch) {
+          log.warn("im trigger sync returned non-ok status", { status: res.status });
+          if (res.status >= 500 || res.status === 429) {
+            scheduleImTriggerRetry(epoch, errorAttempt + 1, genRetry);
+          }
+        }
+        return;
+      }
+      const data = (await res.json()) as { triggers?: DaemonImTriggerConfig[] };
+      if (!deps.isStopping() && imTriggerSyncEpoch === epoch && Array.isArray(data.triggers)) {
+        // Never let a stale in-flight GET /im-triggers wipe an adapter added by a
+        // newer im:config_sync / im:qr_start; re-sync (bounded) only when an unsynced
+        // fail-closed fallback connector or re-added bot needs authoritative policy.
+        if (imCommandGeneration !== startGeneration) {
+          if (pendingAuthoritativeImSync && genRetry < IM_TRIGGER_SYNC_MAX_GEN_RETRIES) {
+            void syncImTriggers(epoch, errorAttempt, genRetry + 1);
+          }
+          return;
+        }
+        imConnectorManager.syncTriggers(data.triggers);
+        pendingAuthoritativeImSync = false;
+      }
+    } catch (error) {
+      if (!deps.isStopping() && imTriggerSyncEpoch === epoch) {
+        log.warn("im trigger sync failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        scheduleImTriggerRetry(epoch, errorAttempt + 1, genRetry);
+      }
+    } finally {
+      imTriggerSyncInFlightCount -= 1;
+    }
+  };
+
+  deps.stopSignal.addEventListener("abort", () => clearImTriggerRetry(), { once: true });
+  channel.onClose?.(() => clearImTriggerRetry());
   const resolvePinStore = (): PeerKeyPinStore | undefined => deps.peerKeyPinStore;
   const resolveReplayGuard = (): TunnelReplayGuard | undefined => deps.replayGuard;
   const remoteComputerController = deps.computerController ?? createLazyComputerDriverController();
@@ -214,10 +307,16 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     ) {
       return;
     }
+    const needsAuthoritativeSync =
+      (command.type === "im:qr_start" || command.type === "email:connect")
+      && !imConnectorManager.hasTrigger?.(command.botId, command.triggerId);
     imCommandGeneration += 1;
     void imConnectorManager.handleCommand(command).catch(() => {
       log.warn("im command failed", { type: command.type });
     });
+    if (needsAuthoritativeSync) {
+      requestAuthoritativeImSync();
+    }
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
@@ -343,6 +442,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       recovery.bumpServerWakeEpoch(cmd.agentId);
       return;
     }
+    if (cmd.type === "bot:added") {
+      imCommandGeneration += 1;
+      requestAuthoritativeImSync();
+      return;
+    }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     if (cmd.type === "agent:stop") {
@@ -350,12 +454,17 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       deps.getLivenessReminder?.()?.clearAgent(agentId);
       deps.onBotStopped?.(agentId);
     } else {
+      imCommandGeneration += 1;
       try {
         resolvePinStore()?.clear(agentId);
       } catch (err) {
         log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
       }
-      deps.onBotRemoved?.(agentId);
+      if (cmd.reason !== undefined) {
+        deps.onBotRemoved?.(agentId, cmd.reason);
+      } else {
+        deps.onBotRemoved?.(agentId);
+      }
     }
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
@@ -366,42 +475,12 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     botSync.handleBotFrame(cmd);
   });
 
-  const syncImTriggers = async (): Promise<void> => {
-    if (deps.isStopping()) return;
-    const startGeneration = imCommandGeneration;
-    try {
-      const res = await fetch(`${opts.serverUrl}/api/community/daemon/im-triggers`, {
-        method: "GET",
-        headers: { authorization: `Bearer ${opts.machineKey}` },
-        signal: deps.stopSignal,
-      });
-      if (!res.ok || deps.isStopping()) {
-        if (!deps.isStopping()) {
-          log.warn("im trigger sync returned non-ok status", { status: res.status });
-        }
-        return;
-      }
-      const data = (await res.json()) as { triggers?: DaemonImTriggerConfig[] };
-      if (!deps.isStopping() && Array.isArray(data.triggers)) {
-        // Never let a stale in-flight GET /im-triggers wipe an adapter added by a
-        // newer im:config_sync / im:qr_start that arrived while the fetch was pending.
-        if (imCommandGeneration !== startGeneration) return;
-        imConnectorManager.syncTriggers(data.triggers);
-      }
-    } catch (error) {
-      if (!deps.isStopping()) {
-        log.warn("im trigger sync failed", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-  };
-
   channel.onOpen(() => {
     if (deps.isStopping()) return;
     void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
-    void syncImTriggers();
+    clearImTriggerRetry();
+    void syncImTriggers(imTriggerSyncEpoch);
     if (deps.accountsService?.shouldPushInitialSnapshot()) {
       channel.reportAccountsResult({
         type: "accounts_result",
