@@ -1,11 +1,28 @@
 import type { ThemePackCustomizability } from "./pack-contract"
+import {
+  DEFAULT_THEME_PACK_ID,
+  THEME_MODE_ATTR,
+  THEME_PACK_ATTR,
+  THEME_PACK_CHANGE_EVENT,
+  THEME_PACK_RUNTIME_META,
+  isAppThemeRoute,
+  packSupportsMode,
+  resolveEffectiveMode,
+  type ThemeMode,
+  type ThemePackId,
+} from "./registry-core"
 
-export const THEME_PACK_ATTR = "data-alook-theme"
-export const THEME_MODE_ATTR = "data-color-mode"
-export const THEME_PACK_CHANGE_EVENT = "alook:theme-pack-change"
-
-export type ThemeMode = "light" | "dark"
-export type ThemePreference = ThemeMode | "system"
+export {
+  DEFAULT_THEME_PACK_ID,
+  THEME_MODE_ATTR,
+  THEME_PACK_ATTR,
+  THEME_PACK_CHANGE_EVENT,
+  isAppThemeRoute,
+  packSupportsMode,
+  resolveEffectiveMode,
+  type ThemeMode,
+  type ThemePackId,
+}
 
 interface ThemePaletteToken {
   readonly label: string
@@ -45,10 +62,6 @@ export interface ThemePackDefinition {
   readonly customizability: ThemePackCustomizability
 }
 
-export type ThemePackId = "technostalgia" | "shipmas" | "ai-builders"
-
-export const DEFAULT_THEME_PACK_ID: ThemePackId = "technostalgia"
-
 const STANDARD_PALETTE_TOKENS: readonly ThemePaletteToken[] = [
   { label: "Canvas", variable: "--background" },
   { label: "Surface", variable: "--card" },
@@ -74,15 +87,9 @@ const tnInk = (alpha: number) => `rgba(42, 35, 28, ${alpha})`
 
 export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
-    id: "technostalgia",
+    ...THEME_PACK_RUNTIME_META.technostalgia,
     label: "Technostalgia",
     description: "Warm beige hardware, CD-player blue, paper grain and tactile keycaps.",
-    supportedModes: ["light", "dark"],
-    defaultMode: "light",
-    startupBackground: {
-      light: "#faf6ee",
-      dark: "#000000",
-    },
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
       bg: "#f6f1e6",
@@ -107,15 +114,9 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
     },
   },
   {
-    id: "shipmas",
+    ...THEME_PACK_RUNTIME_META.shipmas,
     label: "Shipmas",
     description: "Cozy holiday cabin with fairy lights and snow.",
-    supportedModes: ["dark"],
-    defaultMode: "dark",
-    startupBackground: {
-      light: "#0f0d09",
-      dark: "#0f0d09",
-    },
     lightFallbackAccent: "#c73518",
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
@@ -145,15 +146,9 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
     customizability: FULL_CUSTOMIZABILITY,
   },
   {
-    id: "ai-builders",
+    ...THEME_PACK_RUNTIME_META["ai-builders"],
     label: "AI Builders",
     description: "Obsidian dark canvas with geometric AI and Singapore Marina Bay backdrops.",
-    supportedModes: ["dark"],
-    defaultMode: "dark",
-    startupBackground: {
-      light: "#05070b",
-      dark: "#05070b",
-    },
     lightFallbackAccent: "#2563eb",
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
@@ -195,59 +190,3 @@ export function resolveThemePackId(value: string | null | undefined): ThemePackI
 export function getThemePack(id: string | null | undefined): ThemePackDefinition {
   return THEME_PACK_BY_ID.get(resolveThemePackId(id)) ?? THEME_PACKS[0]!
 }
-
-export function packSupportsMode(pack: ThemePackDefinition, mode: ThemeMode): boolean {
-  return pack.supportedModes.includes(mode)
-}
-
-export function resolveEffectiveMode(
-  pack: ThemePackDefinition,
-  preference: ThemePreference | string | undefined,
-  systemMode: ThemeMode,
-): ThemeMode {
-  if (pack.supportedModes.length === 1) {
-    return pack.supportedModes[0]!
-  }
-  const candidate: ThemeMode =
-    preference === "light" || preference === "dark" ? preference : systemMode
-  return packSupportsMode(pack, candidate) ? candidate : pack.defaultMode
-}
-
-export function isAppThemeRoute(pathname: string | null | undefined): boolean {
-  if (!pathname) return false
-  return (
-    pathname === "/c" ||
-    pathname.startsWith("/c/") ||
-    pathname === "/demo" ||
-    pathname.startsWith("/demo/") ||
-    pathname === "/brand-visual" ||
-    pathname.startsWith("/brand-visual/")
-  )
-}
-
-const INLINE_SCRIPT_ESCAPES: Record<string, string> = {
-  "<": "\\u003c",
-  ">": "\\u003e",
-  "/": "\\u002f",
-  "\u2028": "\\u2028",
-  "\u2029": "\\u2029",
-}
-
-export function serializeInlineScriptValue(value: unknown): string {
-  return JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (ch) => INLINE_SCRIPT_ESCAPES[ch] ?? ch)
-}
-
-function buildThemePackBootstrapScript(): string {
-  const packMeta = Object.fromEntries(
-    THEME_PACKS.map((pack) => [
-      pack.id,
-      {
-        modes: pack.supportedModes,
-        bg: pack.startupBackground,
-      },
-    ]),
-  )
-  return `(function(){try{var p=location.pathname||"";var isDemo=p==="/demo"||p.indexOf("/demo/")===0||p==="/c/demo"||p.indexOf("/c/demo/")===0;var isCommunity=!isDemo&&(p==="/c"||p.indexOf("/c/")===0);var isBrand=p==="/brand-visual"||p.indexOf("/brand-visual/")===0;var isLanding=p==="/"||p==="/pricing"||p==="/contact"||p==="/download"||p==="/agents"||p.indexOf("/agents/")===0||p.indexOf("/compare/")===0||p==="/compare";var packs=${serializeInlineScriptValue(packMeta)};var hasOwn=Object.prototype.hasOwnProperty;var def=${serializeInlineScriptValue(DEFAULT_THEME_PACK_ID)};var id=def;if(isDemo||isBrand){var q=new URLSearchParams(location.search).get("theme");if(q==="default"){id=def}else if(q&&hasOwn.call(packs,q)){id=q}}var root=document.documentElement;root.setAttribute(${serializeInlineScriptValue(THEME_PACK_ATTR)},id);if(isCommunity)root.setAttribute("data-community-shell-active","true");if(isDemo)root.setAttribute("data-preview-root","true");if(isLanding)root.setAttribute("data-landing-page","true");var spec=hasOwn.call(packs,id)?packs[id]:packs[def];var modeForced=!!(spec&&spec.modes.length===1&&spec.modes[0]==="dark");if(modeForced){root.classList.add("dark");root.classList.remove("light");root.setAttribute(${serializeInlineScriptValue(THEME_MODE_ATTR)},"dark");root.setAttribute("data-tn-mode","dark");root.style.colorScheme="dark"}var storedTheme=null;try{storedTheme=localStorage.getItem("theme")}catch(e){}var prefersDark=false;try{prefersDark=!!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){}var isDark=modeForced||root.classList.contains("dark")||storedTheme==="dark"||(storedTheme!=="light"&&prefersDark);root.style.colorScheme=isDark?"dark":"light";if(spec&&spec.bg){var startupBg=isDark?spec.bg.dark:spec.bg.light;root.style.setProperty("--app-startup-background",startupBg);root.style.backgroundColor=startupBg;var metas=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<metas.length;i++){metas[i].remove()}var meta=document.createElement("meta");meta.name="theme-color";meta.content=startupBg;(document.head||root).appendChild(meta)}}catch(e){}})();`
-}
-
-export const themePackBootstrapScript = buildThemePackBootstrapScript()

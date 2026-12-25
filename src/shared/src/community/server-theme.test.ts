@@ -337,17 +337,29 @@ describe("derivePaletteTokens OKLCH compiler", () => {
         }
 
         // Surface tint clamping & background/sidebar separation
+        // Keep canvas <= 0.018 and sidebar/rail/muted <= 0.036 (safely below CHROMATIC_MIN_CHROMA = 0.045)
         const bgOklch = hexToOklch(bg)
         const sidebarOklch = hexToOklch(sidebar)
         expect(bgOklch.c, `${testCase.label} ${mode} bg chroma`).toBeLessThanOrEqual(0.018)
-        expect(sidebarOklch.c, `${testCase.label} ${mode} sidebar chroma`).toBeLessThanOrEqual(0.018)
+        expect(sidebarOklch.c, `${testCase.label} ${mode} sidebar chroma`).toBeLessThanOrEqual(0.036)
+        if (testCase.label.startsWith("preset:") && testCase.label !== "preset:cobalt") {
+          expect(bgOklch.c, `${testCase.label} ${mode} visible preset bg chroma`).toBeGreaterThanOrEqual(0.01)
+          expect(sidebarOklch.c, `${testCase.label} ${mode} visible preset sidebar chroma`).toBeGreaterThanOrEqual(0.02)
+        }
         const minSeparation = mode === "light" ? 0.02 : 0.03
         expect(
           Math.abs(bgOklch.l - sidebarOklch.l),
           `${testCase.label} ${mode} bg/sidebar L separation`,
         ).toBeGreaterThanOrEqual(minSeparation)
 
-        // Technostalgia hardware keycap tokens & valid R G B neon triplet
+        // Technostalgia surface/frame/plastic & hardware keycap tokens + valid R G B neon triplet
+        expect(tokens["--tn-paper"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--tn-paper-raised"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--tn-body"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--tn-plastic"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--app-frame"]).toBe(tokens["--tn-body"])
+        expect(tokens["--border"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--tn-recessed-background"]).toMatch(/^linear-gradient\(/)
         expect(tokens["--tn-blue"]).toBe(primary)
         expect(tokens["--tn-blue-top"]).toMatch(/^#[0-9a-f]{6}$/)
         expect(tokens["--tn-blue-side"]).toMatch(/^#[0-9a-f]{6}$/)

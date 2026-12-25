@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { usePathname } from "next/navigation";
-import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry";
+import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry-core";
 
 const TRANSPARENT_COLORS = new Set(["transparent", "rgba(0, 0, 0, 0)"]);
 let edgeFadePropertyRegistered = false;
@@ -149,7 +149,15 @@ export function ThemeColorSync() {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-alook-theme", "data-color-mode", "data-tn-mode", "data-community-startup-active"],
+      attributeFilter: [
+        "class",
+        "data-alook-theme",
+        "data-alook-style",
+        "data-alook-preset",
+        "data-color-mode",
+        "data-tn-mode",
+        "data-community-startup-active",
+      ],
     });
     if (isCommunityRoute) {
       observer.observe(document.body, {

@@ -9,13 +9,12 @@ import {
   THEME_MODE_ATTR,
   THEME_PACK_ATTR,
   THEME_PACK_CHANGE_EVENT,
-  getThemePack,
+  getThemePackRuntimeMeta,
   isAppThemeRoute,
   resolveEffectiveMode,
   type ThemeMode,
-  type ThemePackDefinition,
   type ThemePackId,
-} from "./registry"
+} from "./registry-core"
 import {
   getLoadedThemePackBodyClass,
   getLoadedThemePackBodyClasses,
@@ -25,8 +24,6 @@ import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 interface ThemePackContextValue {
   packId: ThemePackId
   activePackId: ThemePackId
-  pack: ThemePackDefinition
-  activePack: ThemePackDefinition
   isAppRoute: boolean
   effectiveMode: ThemeMode
 }
@@ -34,8 +31,6 @@ interface ThemePackContextValue {
 const DEFAULT_CONTEXT: ThemePackContextValue = {
   packId: DEFAULT_THEME_PACK_ID,
   activePackId: DEFAULT_THEME_PACK_ID,
-  pack: getThemePack(DEFAULT_THEME_PACK_ID),
-  activePack: getThemePack(DEFAULT_THEME_PACK_ID),
   isAppRoute: false,
   effectiveMode: "light",
 }
@@ -98,8 +93,7 @@ export function ThemePackProvider({
   const packId = forcedPackId ?? DEFAULT_THEME_PACK_ID
   const isAppRoute = forcedPackId ? true : isAppThemeRoute(pathname)
   const activePackId: ThemePackId = isAppRoute ? packId : DEFAULT_THEME_PACK_ID
-  const pack = getThemePack(packId)
-  const activePack = getThemePack(activePackId)
+  const activePack = getThemePackRuntimeMeta(activePackId)
   const loadedActiveBundle = useEnsureThemePack(activePackId)
   const activePackBodyClass = loadedActiveBundle?.bodyClass ?? getLoadedThemePackBodyClass(activePackId)
   const systemMode: ThemeMode = systemTheme === "dark" || resolvedTheme === "dark" ? "dark" : "light"
@@ -109,10 +103,15 @@ export function ThemePackProvider({
     if (!hydrated && !forcedPackId) return
     const root = document.documentElement
     const body = document.body
-    const targetClass = scopedHostActive ? "" : activePackBodyClass
+    const style = root.getAttribute("data-alook-style")
+    const targetClass = scopedHostActive || (isAppRoute && style === "clean-warm") ? "" : activePackBodyClass
     const prevPackAttr = root.getAttribute(THEME_PACK_ATTR)
 
     root.setAttribute(THEME_PACK_ATTR, activePackId)
+    if (!isAppRoute && style) {
+      root.removeAttribute("data-alook-style")
+      root.removeAttribute("data-alook-preset")
+    }
 
     for (const cls of getLoadedThemePackBodyClasses()) {
       if (cls !== targetClass && body.classList.contains(cls)) {
@@ -135,24 +134,24 @@ export function ThemePackProvider({
     wasForcedRef.current = modeForced
 
     const prevStartupBg = root.style.getPropertyValue("--app-startup-background")
-    const nextStartupBg = activePack.startupBackground[effectiveMode]
+    const nextStartupBg = isAppRoute && style && prevStartupBg
+      ? prevStartupBg
+      : activePack.startupBackground[effectiveMode]
     root.style.setProperty("--app-startup-background", nextStartupBg)
 
     if (prevPackAttr !== activePackId || modeForced || prevStartupBg !== nextStartupBg) {
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, { detail: { packId: activePackId, mode: effectiveMode } }))
     }
-  }, [activePack, activePackBodyClass, activePackId, effectiveMode, forcedPackId, hydrated, scopedHostActive])
+  }, [activePack, activePackBodyClass, activePackId, effectiveMode, forcedPackId, hydrated, isAppRoute, scopedHostActive])
 
   const value = useMemo<ThemePackContextValue>(
     () => ({
       packId,
       activePackId,
-      pack,
-      activePack,
       isAppRoute,
       effectiveMode,
     }),
-    [activePack, activePackId, effectiveMode, isAppRoute, pack, packId],
+    [activePackId, effectiveMode, isAppRoute, packId],
   )
 
   return <ThemePackContext.Provider value={value}>{children}</ThemePackContext.Provider>

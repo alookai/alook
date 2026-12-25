@@ -10,10 +10,16 @@ import {
   packSupportsMode,
   resolveEffectiveMode,
   resolveThemePackId,
-  serializeInlineScriptValue,
-  themePackBootstrapScript,
   type ThemePackDefinition,
 } from "./registry"
+import {
+  buildCleanWarmBodyClassBootstrapScript,
+  buildThemePackBootstrapScript,
+  serializeInlineScriptValue,
+} from "./registry-core"
+
+const themePackBootstrapScript = buildThemePackBootstrapScript()
+const cleanWarmBodyClassBootstrapScript = buildCleanWarmBodyClassBootstrapScript()
 
 describe("theme registry", () => {
   it("resolves default and unknown pack ids safely to technostalgia", () => {
@@ -134,6 +140,10 @@ describe("theme registry", () => {
     expect(runQuery("/brand-visual", "?theme=toString")).toBe("technostalgia")
     expect(runQuery("/demo", "?theme=shipmas")).toBe("shipmas")
     expect(runQuery("/c/me", "?theme=shipmas")).toBe("technostalgia")
+    expect(Buffer.byteLength(themePackBootstrapScript, "utf8")).toBeLessThanOrEqual(2560)
+    expect(Buffer.byteLength(cleanWarmBodyClassBootstrapScript, "utf8")).toBeLessThanOrEqual(200)
+    expect(themePackBootstrapScript).not.toMatch(/\b(?:const|let)\b|=>|`/)
+    expect(cleanWarmBodyClassBootstrapScript).not.toMatch(/\b(?:const|let)\b|=>|`/)
   })
 
   it("keeps Shipmas active channel rows and category headers immune to technostalgia dark !important overrides", () => {

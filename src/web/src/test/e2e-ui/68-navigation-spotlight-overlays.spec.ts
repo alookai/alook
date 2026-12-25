@@ -522,11 +522,11 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await expect(settingsShell).toBeVisible({ timeout: 10_000 })
     await page.getByTestId(tid.settingsTab("appearance")).click()
 
-    const textSizeGroup = settingsShell.getByRole("group", { name: "Text size" })
+    const textSizeGroup = settingsShell.getByRole("tablist", { name: "Text size" })
     await expect(textSizeGroup).toBeVisible({ timeout: 10_000 })
-    const largeBtn = textSizeGroup.getByRole("button", { name: "Large", exact: true })
+    const largeBtn = textSizeGroup.getByRole("tab", { name: "Large", exact: true })
     await largeBtn.click()
-    await expect(largeBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(largeBtn).toHaveAttribute("aria-selected", "true")
     await expect(page.locator("html")).toHaveAttribute("data-alook-text-scale", "large")
 
     // Reload and verify bootstrap script preserves the selected scale before paint
@@ -537,9 +537,9 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await page.getByTestId(tid.userSettingsOpen).click()
     await expect(page.getByTestId(tid.settingsShell)).toBeVisible({ timeout: 10_000 })
     await page.getByTestId(tid.settingsTab("appearance")).click()
-    const defaultBtn = page.getByTestId(tid.settingsShell).getByRole("group", { name: "Text size" }).getByRole("button", { name: "Default", exact: true })
+    const defaultBtn = page.getByTestId(tid.settingsShell).getByRole("tablist", { name: "Text size" }).getByRole("tab", { name: "Default", exact: true })
     await defaultBtn.click()
-    await expect(defaultBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(defaultBtn).toHaveAttribute("aria-selected", "true")
     await expect(page.locator("html")).not.toHaveAttribute("data-alook-text-scale")
     await page.getByTestId(tid.settingsClose).click()
   })

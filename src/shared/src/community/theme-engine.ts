@@ -337,25 +337,57 @@ export function derivePaletteTokens(
   ) / 100
 
   let surfaceHue = mode === "light" ? DEFAULT_WARM_PAPER_HUE : hue
-  let surfaceChroma = 0.006
+  let canvasChroma = 0.008
+  let sidebarChroma = 0.014
   if (input.surfaceTint) {
     const rawTint = hexToOklch(input.surfaceTint)
-    surfaceHue = rawTint.c < 1e-4 ? DEFAULT_WARM_PAPER_HUE : rawTint.h
-    surfaceChroma = Math.min(0.017, strengthRatio * 0.017 * (rawTint.c < 1e-4 ? 0.35 : 1))
+    const isAchromaticTint = rawTint.c < 1e-4
+    surfaceHue = isAchromaticTint ? DEFAULT_WARM_PAPER_HUE : rawTint.h
+    const tintCurve = strengthRatio === 0 ? 0 : Math.pow(strengthRatio, 0.55)
+    const chromaFactor = isAchromaticTint ? 0.35 : 1
+    // Keep canvas <= 0.018 and sidebar/rail/muted <= 0.036 (< 0.045 chromatic collapse floor)
+    // while giving every curated preset an unmistakably distinct, calm page atmosphere.
+    canvasChroma = clamp(tintCurve * 0.025 * chromaFactor, 0, 0.0165)
+    sidebarChroma = clamp(tintCurve * 0.046 * chromaFactor, 0, 0.033)
   }
 
   const backgroundHex = mode === "light"
-    ? oklchToHex({ l: 0.985, c: Math.min(0.012, surfaceChroma * 0.75), h: surfaceHue })
-    : oklchToHex({ l: 0.155, c: Math.min(0.012, surfaceChroma * 0.75), h: surfaceHue })
+    ? oklchToHex({ l: 0.972, c: canvasChroma, h: surfaceHue })
+    : oklchToHex({ l: 0.132, c: Math.min(0.016, canvasChroma * 1.05), h: surfaceHue })
   const sidebarHex = mode === "light"
-    ? oklchToHex({ l: 0.955, c: Math.min(0.017, surfaceChroma), h: surfaceHue })
-    : oklchToHex({ l: 0.115, c: Math.min(0.016, surfaceChroma * 0.9), h: surfaceHue })
+    ? oklchToHex({ l: 0.936, c: sidebarChroma, h: surfaceHue })
+    : oklchToHex({ l: 0.172, c: Math.min(0.034, sidebarChroma * 0.96), h: surfaceHue })
   const cardHex = mode === "light"
-    ? oklchToHex({ l: 0.992, c: Math.min(0.008, surfaceChroma * 0.5), h: surfaceHue })
-    : oklchToHex({ l: 0.180, c: Math.min(0.014, surfaceChroma * 0.85), h: surfaceHue })
+    ? oklchToHex({ l: 0.988, c: Math.min(0.011, canvasChroma * 0.7), h: surfaceHue })
+    : oklchToHex({ l: 0.178, c: Math.min(0.030, sidebarChroma * 0.88), h: surfaceHue })
   const mutedHex = mode === "light"
-    ? oklchToHex({ l: 0.930, c: Math.min(0.017, surfaceChroma), h: surfaceHue })
-    : oklchToHex({ l: 0.215, c: Math.min(0.016, surfaceChroma * 0.9), h: surfaceHue })
+    ? oklchToHex({ l: 0.916, c: Math.min(0.035, sidebarChroma * 1.05), h: surfaceHue })
+    : oklchToHex({ l: 0.214, c: Math.min(0.034, sidebarChroma * 1.02), h: surfaceHue })
+
+  const tnBodyTopHex = mode === "light"
+    ? oklchToHex({ l: 0.918, c: Math.min(0.035, sidebarChroma * 1.1), h: surfaceHue })
+    : oklchToHex({ l: 0.146, c: Math.min(0.032, sidebarChroma * 0.95), h: surfaceHue })
+  const tnBodyHex = mode === "light"
+    ? oklchToHex({ l: 0.892, c: Math.min(0.035, sidebarChroma * 1.15), h: surfaceHue })
+    : oklchToHex({ l: 0.104, c: Math.min(0.028, sidebarChroma * 0.88), h: surfaceHue })
+  const tnPlasticTopHex = mode === "light"
+    ? oklchToHex({ l: 0.905, c: Math.min(0.034, sidebarChroma * 1.08), h: surfaceHue })
+    : oklchToHex({ l: 0.236, c: Math.min(0.034, sidebarChroma * 1.04), h: surfaceHue })
+  const tnPlasticHex = mode === "light"
+    ? oklchToHex({ l: 0.858, c: Math.min(0.035, sidebarChroma * 1.18), h: surfaceHue })
+    : oklchToHex({ l: 0.200, c: Math.min(0.032, sidebarChroma), h: surfaceHue })
+  const tnPlasticSideHex = mode === "light"
+    ? oklchToHex({ l: 0.775, c: Math.min(0.035, sidebarChroma * 1.18), h: surfaceHue })
+    : oklchToHex({ l: 0.114, c: Math.min(0.026, sidebarChroma * 0.82), h: surfaceHue })
+  const borderHex = mode === "light"
+    ? oklchToHex({ l: 0.845, c: Math.min(0.033, sidebarChroma * 1.02), h: surfaceHue })
+    : oklchToHex({ l: 0.275, c: Math.min(0.032, sidebarChroma * 1.02), h: surfaceHue })
+  const hairHex = mode === "light"
+    ? oklchToHex({ l: 0.868, c: Math.min(0.032, sidebarChroma), h: surfaceHue })
+    : oklchToHex({ l: 0.242, c: Math.min(0.028, sidebarChroma * 0.92), h: surfaceHue })
+  const recessedBg = mode === "light"
+    ? `linear-gradient(180deg, ${mutedHex}, ${sidebarHex})`
+    : `linear-gradient(180deg, ${tnBodyHex}, ${mutedHex})`
 
   const surfaces = [backgroundHex, sidebarHex] as const
   const foregroundHex = mode === "light" ? LIGHT_FOREGROUND_HEX : DARK_FOREGROUND_HEX
@@ -413,8 +445,23 @@ export function derivePaletteTokens(
     "--sidebar": sidebarHex,
     "--card": cardHex,
     "--muted": mutedHex,
+    "--border": borderHex,
+    "--input": borderHex,
+    "--app-frame": tnBodyHex,
+    "--settings-frame": sidebarHex,
     "--surface-base": sidebarHex,
     "--surface-raised": backgroundHex,
+    "--surface-recessed": recessedBg,
+    "--tn-paper": mode === "light" ? sidebarHex : backgroundHex,
+    "--tn-paper-raised": mode === "light" ? backgroundHex : sidebarHex,
+    "--tn-body-top": tnBodyTopHex,
+    "--tn-body": tnBodyHex,
+    "--tn-plastic-top": tnPlasticTopHex,
+    "--tn-plastic": tnPlasticHex,
+    "--tn-plastic-side": tnPlasticSideHex,
+    "--tn-recessed-background": recessedBg,
+    "--tn-line": borderHex,
+    "--tn-hair": hairHex,
     "--foreground": foregroundHex,
     "--muted-foreground": mutedForegroundHex,
   }

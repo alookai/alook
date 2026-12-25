@@ -5,6 +5,8 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
+import { PersonalAppearanceRootSync } from "@/lib/theme/theme-scope"
 import { UserSettings } from "@/components/community/settings/user-settings"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
 import { ServerSettings } from "@/components/community/settings/server-settings"
@@ -108,6 +110,7 @@ export function AppSettingsSpecimens({ accountId }: { mode: "light" | "dark"; ac
   const toggle = (k: Exclude<Open, null>) => setOpen((cur) => (cur === k ? null : k))
   return (
     <Fixtures accountId={accountId}>
+      <PersonalAppearanceRootSync />
       <div style={{ display: "grid", gap: 24 }}>
         <Specimen label="Open as dialogs" note="Real app modals, mounted only on press. Data calls fail without a backend; saves are no-ops.">
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: 16 }}>
@@ -116,6 +119,14 @@ export function AppSettingsSpecimens({ accountId }: { mode: "light" | "dark"; ac
             <Button variant="outline" size="sm" onClick={() => toggle("category")}>Open category settings</Button>
             <Button variant="outline" size="sm" onClick={() => toggle("newCategory")}>Open new category</Button>
             <Button variant="outline" size="sm" onClick={() => toggle("newServer")}>Open create server</Button>
+          </div>
+        </Specimen>
+        <Specimen
+          label="AppearanceSettings — Concept B Tactile Swatch Deck"
+          note="Live personal theme controls: Light/Dark/System, Style (Technostalgia / Clean Warm), 6 OKLCH specimen presets (AL-01..AL-06), and global Server-Theme Policy."
+        >
+          <div data-slot="m2a-appearance-specimen" style={{ maxWidth: 580, marginInline: "auto", padding: 28 }}>
+            <AppearanceSettings />
           </div>
         </Specimen>
         <div className={s.grid2}>

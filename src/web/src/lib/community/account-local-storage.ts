@@ -37,6 +37,11 @@ export const LOCAL_STORAGE_EXEMPTIONS = [
     reason: "Device accessibility font-scale preference (no account data).",
   },
   {
+    key: "alook-personal-appearance:v1",
+    kind: "device-global",
+    reason: "Personal theme preference (no account data).",
+  },
+  {
     key: "alook:mobile-push-pending-unregister:v1",
     kind: "device-global",
     reason: "Pending device push-token unregistration queue that must survive logout until drained.",

@@ -3,10 +3,45 @@
   height: 3.5rem;
   width: 100%;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: 6px;
   background-color: var(--swatch-bg);
   border: var(--swatch-border);
   box-shadow: var(--swatch-shadow);
+}
+
+.swatchSplit {
+  display: flex;
+  height: 100%;
+  width: 100%;
+}
+
+.swatchSplitHalf {
+  flex: 1 1 50%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--swatch-bg);
+}
+
+.swatchSplitHalf + .swatchSplitHalf {
+  border-left: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+
+.swatchSplitHalf .swatchBar {
+  padding: 0 5px;
+}
+
+.swatchSplitHalf .swatchBody {
+  gap: 5px;
+  padding: 0 5px;
+}
+
+.swatchSplitHalf .swatchRail {
+  width: 18px;
+}
+
+.swatchSplitHalf .cta {
+  width: 14px;
+  height: 9px;
 }
 
 .swatchBar {
