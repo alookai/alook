@@ -31,6 +31,21 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 10
 export const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024
 export const MAX_ATTACHMENT_THUMBNAIL_EDGE_PX = 720
 export const MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES = 256 * 1024
+export const GENERIC_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  "",
+  "application/octet-stream",
+  "binary/octet-stream",
+])
+export const MEDIA_EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+}
 export const MAX_MEME_SIZE_BYTES = 2 * 1024 * 1024
 export const MAX_USER_MEMES = 200
 export const ATTACHMENT_DISPLAY_MODE_STICKER = "sticker" as const
