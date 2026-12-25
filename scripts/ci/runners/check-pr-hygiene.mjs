@@ -3,6 +3,13 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
+import {
+  EMPTY_LEXICAL_STATE,
+  GENERATED_OR_NON_SOURCE_PATTERN,
+  findHorizontalCompressionIssue as detectHorizontalCompressionIssue,
+  isHorizontalCompressionCheckedFile,
+  scanLineLexical,
+} from "./pr-hygiene-compression.mjs"
 
 export const STEP_0_REUSE_NET_PROD_LOC_THRESHOLD = 500
 export const STEP_0_REUSE_NEW_PROD_FILE_LINES_THRESHOLD = 200
@@ -63,11 +70,6 @@ const JS_DISABLED_TEST_MODIFIER_PATTERN = /\.(?:skip|todo|only|fixme|skipIf)\b/
 const RUST_TEST_CASE_PATTERN = /^\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\s*\([^)]*\))?\]/
 const PROD_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
 const PROD_CODE_FILE_PATTERN = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|rs|swift|kt)$/
-const NON_SOURCE_FILE_PATTERN = /\.(?:d\.[cm]?ts|min\.[cm]?js)$/
-const GENERATED_PREFIX_PATTERN =
-  /^(?:src\/desktop\/src-tauri\/(?:gen|target)\/|src\/web\/public\/(?:community-shell\/|sw\.js$)|src\/benchmark\/)/
-const GENERATED_DIR_PATTERN =
-  /(?:^|\/)(?:node_modules|dist|bundled|\.cache|\.next|\.turbo|\.wrangler|\.render-deps|storybook-static|coverage|out)(?:\/|$)/
 const NON_PROD_TEST_FILE_PATTERN = /\.(?:test|spec|harness|stories)\.[cm]?[jt]sx?$/
 const NON_PROD_TEST_DIR_PATTERN =
   /(?:^|\/)(?:__tests__|test-fixtures|test-utils|fixtures)(?:\/|$)|^(?:tests\/|src\/(?:[^/]+|daemon\/agent-driver|web\/blog|web\/auth)\/(?:src\/)?tests?\/)/
@@ -90,148 +92,12 @@ const LOCKFILE_PATTERN = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lo
 
 const BINARY_EXTENSION_PATTERN =
   /\.(?:png|jpe?g|gif|webp|ico|icns|pdf|woff2?|ttf|otf|mp4|mov|webm|zip|gz|tgz|wasm|exe|dmg)$/i
-const JS_TS_CODE_EXTENSION_PATTERN = /\.(?:[cm]?[jt]s|[jt]sx)$/
-const FIXTURE_OR_SNAPSHOT_PATH_PATTERN =
-  /(?:^|\/)(?:__snapshots__|fixtures|test-fixtures)(?:\/|$)|\.snap$|(?:^|[/._-])fixtures?\.[cm]?[jt]sx?$/i
-const SINGLE_LINE_LOOP_PREFIX_PATTERN = /^\s*(?:for(?:\s+await)?|while)\s*\(/
-const SINGLE_LINE_TRY_PREFIX_PATTERN = /^\s*try\s*\{/
-const SINGLE_LINE_CATCH_PREFIX_PATTERN = /^\s*catch(?:\s*\([^)]*\))?\s*\{/
-const SINGLE_LINE_PACKED_TYPE_PATTERN = /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^}]*;[^}]*;[^}]*;[^}]*\}\s*$/
-const REGEX_PREV_PATTERN = /(?:^|[([,=!&|?:;{}\n]|(?:\b(?:return|throw|case|typeof|void|delete|in|of|new)))\s*$/
-const HTML_ENTITY_BEFORE_SEMI_PATTERN =
-  /&(?:apos|quot|amp|lt|gt|nbsp|mdash|ndash|hellip|middot|bull|copy|reg|trade|times|rarr|larr|uarr|darr|#\d+|#x[0-9a-fA-F]+)$/
-const TS_TYPE_MEMBER_PATTERN =
-  /^(?:readonly\s+)?(?:[A-Za-z_$][\w$]*|"[^"]*"|'[^']*'|\[[^\]]+\])\??\s*:(?!\s*=)|^(?:new\s+)?(?:<[^>]*>)?\([^)]*\)\s*:/
-const OBJECT_PROP_PATTERN = /^(?:[A-Za-z_$][\w$]*|"[^"]*"|'[^']*'|\[[^\]]+\])\s*:/
-const EXEMPT_LONG_LINE_PATTERN = new RegExp([
-  /^(?:import\b|export\s+(?:type\s+)?\{.*\}\s+from\b|export\s+\*\s+from\b|<[A-Za-z])/.source,
-  /\bclassName\s*=|https?:\/\/|\bd\s*=\s*["'][MmZzLlHhVvCcSsQqTtAa0-9.,\s-]+["']/.source,
-].join("|"))
-const NON_CODE_TOKEN_PATTERN = new RegExp([
-  /\/\/.*$|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/.source,
-  /`(?:\\.|[^`\\$]|\$(?!\{)|\$\{(?:[^}'"`]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")*\})*`/.source,
-  /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\/[a-z]*/.source,
-].join("|"), "g")
 
-function maskNonCode(text) {
-  let code = ""
-  let codeLen = 0
-  let cursor = 0
-  NON_CODE_TOKEN_PATTERN.lastIndex = 0
-  for (let match; (match = NON_CODE_TOKEN_PATTERN.exec(text)) !== null; ) {
-    const start = match.index
-    const tok = match[0]
-    if (tok.startsWith("/") && tok[1] !== "/" && tok[1] !== "*" && !REGEX_PREV_PATTERN.test(text.slice(0, start))) {
-      NON_CODE_TOKEN_PATTERN.lastIndex = start + 1
-      continue
-    }
-    code += text.slice(cursor, start)
-    codeLen += start - cursor
-    if (tok.startsWith("//")) return { code, codeLen, unmatchedTick: code.includes("`") }
-    code += tok.startsWith("/*") ? " ".repeat(tok.length) : `"${" ".repeat(Math.max(0, tok.length - 2))}"`
-    cursor = start + tok.length
-  }
-  const full = code + text.slice(cursor)
-  return { code: full, codeLen: codeLen + text.length - cursor, unmatchedTick: full.includes("`") }
-}
-
-function findMatchingDelimiter(code, openIndex, openChar, closeChar) {
-  let depth = 0
-  for (let i = openIndex; i < code.length; i += 1) {
-    if (code[i] === openChar) depth += 1
-    else if (code[i] === closeChar && (depth -= 1) === 0) return i
-  }
-  return -1
-}
-
-function bracedBlockAfter(code, fromIndex) {
-  const rest = code.slice(fromIndex)
-  if (!/^\s*\{/.test(rest)) return null
-  const open = fromIndex + rest.indexOf("{")
-  const close = findMatchingDelimiter(code, open, "{", "}")
-  return close === -1 ? null : { close, body: code.slice(open + 1, close) }
-}
-
-function splitTopLevelBy(code, sep, skipHtmlEntities = false) {
-  const parts = []
-  let start = 0
-  let depth = 0
-  for (let i = 0; i < code.length; i += 1) {
-    const ch = code[i]
-    if ("{([".includes(ch)) depth += 1
-    else if ("})]".includes(ch)) depth = Math.max(0, depth - 1)
-    else if (ch === sep && depth === 0) {
-      if (skipHtmlEntities && sep === ";" && HTML_ENTITY_BEFORE_SEMI_PATTERN.test(code.slice(start, i))) continue
-      const seg = code.slice(start, i).trim()
-      if (seg) parts.push(seg)
-      start = i + 1
-    }
-  }
-  const tail = code.slice(start).trim()
-  if (tail) parts.push(tail)
-  return parts
-}
-
-const isTypeMemberList = (segments) =>
-  segments.length > 0 && segments.every((s) => TS_TYPE_MEMBER_PATTERN.test(s) && !/(?<![=!<>])=(?![=>])/.test(s))
-
-function hasMultiPropObjectLiteral(code) {
-  const hasThreeProps = (s) => splitTopLevelBy(s, ",").filter((p) => OBJECT_PROP_PATTERN.test(p)).length >= 3
-  if (hasThreeProps(code)) return true
-  for (let i = code.indexOf("{"); i !== -1; i = code.indexOf("{", i + 1)) {
-    const block = bracedBlockAfter(code, i)
-    if (block && hasThreeProps(block.body)) return true
-  }
-  return false
-}
-
-export function findHorizontalCompressionIssue(filePath, lineContent) {
-  if (
-    typeof filePath !== "string" || !JS_TS_CODE_EXTENSION_PATTERN.test(filePath) || isSkippedDiffFile(filePath)
-    || NON_SOURCE_FILE_PATTERN.test(filePath) || GENERATED_PREFIX_PATTERN.test(filePath)
-    || GENERATED_DIR_PATTERN.test(filePath) || FIXTURE_OR_SNAPSHOT_PATH_PATTERN.test(filePath)
-  ) return null
-  const trimmed = lineContent.trim()
-  if (!trimmed || /^(?:\/\/|\/\*|\*)/.test(trimmed)) return null
-  const isJsx = /\.[jt]sx$/.test(filePath)
-  const { code, codeLen, unmatchedTick } = maskNonCode(lineContent)
-  const loopMatch = SINGLE_LINE_LOOP_PREFIX_PATTERN.exec(code)
-  if (loopMatch) {
-    const closeParen = findMatchingDelimiter(code, loopMatch[0].length - 1, "(", ")")
-    const block = closeParen === -1 ? null : bracedBlockAfter(code, closeParen + 1)
-    if (block && code.slice(block.close + 1).trim() === "" && splitTopLevelBy(block.body, ";").length >= 2) {
-      return "packs multiple semicolon-separated statements into a single-line loop block"
-    }
-  }
-  const tryMatch = lineContent.length > 90 ? SINGLE_LINE_TRY_PREFIX_PATTERN.exec(code) : null
-  if (tryMatch) {
-    const tryBlock = bracedBlockAfter(code, tryMatch[0].length - 1)
-    const catchMatch = tryBlock ? SINGLE_LINE_CATCH_PREFIX_PATTERN.exec(code.slice(tryBlock.close + 1)) : null
-    const catchBlock = catchMatch ? bracedBlockAfter(code, tryBlock.close + catchMatch[0].length) : null
-    if (catchBlock && code.slice(catchBlock.close + 1).trim() === ""
-      && splitTopLevelBy(tryBlock.body, ";").length > 0 && splitTopLevelBy(catchBlock.body, ";").length > 0) {
-      return "packs a non-empty try/catch block onto a single >90ch line"
-    }
-  }
-  if (lineContent.length > 140 && SINGLE_LINE_PACKED_TYPE_PATTERN.test(code)) {
-    return "packs a >=4-field type/interface declaration onto a single >140ch line"
-  }
-  if (unmatchedTick) return null
-  const topStatements = splitTopLevelBy(code.trim(), ";", isJsx)
-  if (topStatements.length >= 2 && !isTypeMemberList(topStatements)) {
-    return "packs multiple semicolon-separated statements onto a single line"
-  }
-  for (let i = code.indexOf("=>"); i !== -1; i = code.indexOf("=>", i + 2)) {
-    const block = bracedBlockAfter(code, i + 2)
-    const inner = block ? splitTopLevelBy(block.body, ";", isJsx) : []
-    if (inner.length >= 2 && !isTypeMemberList(inner)) {
-      return "packs multiple semicolon-separated statements into a single-line callback block"
-    }
-  }
-  if (lineContent.length > 140 && codeLen > 90 && !EXEMPT_LONG_LINE_PATTERN.test(trimmed) && hasMultiPropObjectLiteral(code)) {
-    return "compresses a multi-property object literal onto a single >140ch line"
-  }
-  return null
+export function findHorizontalCompressionIssue(filePath, lineContent, options = {}) {
+  return detectHorizontalCompressionIssue(filePath, lineContent, {
+    isSkipped: isSkippedDiffFile,
+    ...options,
+  })
 }
 
 function normalizeNewlines(text) {
@@ -251,9 +117,7 @@ export function isSkippedDiffFile(filePath) {
 export function isNonGeneratedProductionCodeFile(filePath) {
   if (typeof filePath !== "string" || filePath.length === 0 || isSkippedDiffFile(filePath)) return false
   return PROD_CODE_FILE_PATTERN.test(filePath)
-    && !NON_SOURCE_FILE_PATTERN.test(filePath)
-    && !GENERATED_PREFIX_PATTERN.test(filePath)
-    && !GENERATED_DIR_PATTERN.test(filePath)
+    && !GENERATED_OR_NON_SOURCE_PATTERN.test(filePath)
     && !NON_PROD_TEST_FILE_PATTERN.test(filePath)
     && !NON_PROD_TEST_DIR_PATTERN.test(filePath)
     && !RUST_STANDALONE_TEST_FILE_PATTERN.test(filePath)
@@ -560,6 +424,8 @@ export function analyzeDiff(diffText, options = {}) {
   let prevLineNumber = 0
   let prevLineText = ""
   let inDiffExemptionBlock = false
+  let lexicalState = EMPTY_LEXICAL_STATE
+  let lexicalLine = 0
 
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
@@ -572,6 +438,8 @@ export function analyzeDiff(diffText, options = {}) {
       prevLineNumber = 0
       prevLineText = ""
       inDiffExemptionBlock = false
+      lexicalState = EMPTY_LEXICAL_STATE
+      lexicalLine = 0
       continue
     }
 
@@ -588,6 +456,8 @@ export function analyzeDiff(diffText, options = {}) {
         currentFile = parseDiffPath(line.slice(4), "b/")
         isNewFile = oldFile === null && currentFile !== null
         inDiffExemptionBlock = false
+        lexicalState = EMPTY_LEXICAL_STATE
+        lexicalLine = 0
         if (currentFile === null && oldFile) {
           deletedFiles.add(oldFile)
           if (JS_TEST_FILE_PATTERN.test(oldFile) || RUST_STANDALONE_TEST_FILE_PATTERN.test(oldFile)) {
@@ -607,6 +477,13 @@ export function analyzeDiff(diffText, options = {}) {
       prevLineNumber = 0
       prevLineText = ""
       inDiffExemptionBlock = false
+      if (currentFile && typeof readFileLine === "function"
+        && isHorizontalCompressionCheckedFile(currentFile, isSkippedDiffFile)) {
+        while (lexicalLine < currentLine - 1) {
+          lexicalLine += 1
+          lexicalState = scanLineLexical(readFileLine(currentFile, lexicalLine), lexicalState).nextState
+        }
+      }
       continue
     }
 
@@ -652,7 +529,7 @@ export function analyzeDiff(diffText, options = {}) {
         })
       }
 
-      const compressionIssue = findHorizontalCompressionIssue(currentFile, content)
+      const compressionIssue = findHorizontalCompressionIssue(currentFile, content, { lexicalState })
       if (compressionIssue) {
         violations.push({
           rule: "diff-horizontal-compression",
@@ -712,6 +589,10 @@ export function analyzeDiff(diffText, options = {}) {
     }
 
     if ((isAdd || isContext) && currentFile) {
+      if (isHorizontalCompressionCheckedFile(currentFile, isSkippedDiffFile)) {
+        lexicalState = scanLineLexical(content, lexicalState).nextState
+        lexicalLine = currentLine
+      }
       if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {
         if (EXEMPTION_CONST_DECL_PATTERN.test(content) && !CODE_CLOSING_SUFFIX_PATTERN.test(content)) {
           inDiffExemptionBlock = true
@@ -960,12 +841,20 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   const options = parseCliArgs(argv)
   const eventPath = options.eventPath ?? env.GITHUB_EVENT_PATH
   const summaryPath = options.summary ?? env.GITHUB_STEP_SUMMARY
-  const eventPr = eventPath ? (JSON.parse(readFileSync(eventPath, "utf8")).pull_request ?? null) : null
+
+  let eventPr = null
+  if (eventPath) {
+    const parsed = JSON.parse(readFileSync(eventPath, "utf8"))
+    eventPr = parsed.pull_request ?? null
+  }
+
   const title = options.title ?? eventPr?.title ?? ""
-  const body = options.bodyFile !== undefined
-    ? readFileSync(options.bodyFile, "utf8")
-    : options.body ?? eventPr?.body ?? ""
+  const body =
+    options.bodyFile !== undefined
+      ? readFileSync(options.bodyFile, "utf8")
+      : options.body ?? eventPr?.body ?? ""
   const author = options.author ?? eventPr?.user?.login ?? ""
+
   let diff = ""
   if (!options.skipDiff) {
     if (options.diffFile !== undefined) {
@@ -973,9 +862,12 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
     } else {
       const base = options.base ?? eventPr?.base?.sha
       const head = options.head ?? eventPr?.head?.sha
-      if (base && head) diff = readGitDiff(base, head, options.cwd)
+      if (base && head) {
+        diff = readGitDiff(base, head, options.cwd)
+      }
     }
   }
+
   const violations = validatePrHygiene({
     title,
     body,
@@ -985,15 +877,21 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
     fileExists: (filePath) => existsSync(resolve(options.cwd, filePath)),
   })
   const report = formatHygieneReport(violations)
-  if (summaryPath) appendFileSync(summaryPath, `## PR Hygiene\n\n${report}\n`, "utf8")
+
+  if (summaryPath) {
+    appendFileSync(summaryPath, `## PR Hygiene\n\n${report}\n`, "utf8")
+  }
+
   if (violations.length > 0) {
     process.stderr.write(report)
     return 1
   }
+
   process.stdout.write(report)
   return 0
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+if (isMain) {
   process.exit(runCli())
 }

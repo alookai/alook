@@ -1024,13 +1024,17 @@ describe("step-0-reuse gate", () => {
     expect(rulesFor(ignored)).toEqual([])
   })
 
-  it("rejects horizontal code-golfing on added production JS/TS lines while allowing normal code and tests", () => {
+  it("rejects horizontal code-golfing across production and test JS/TS files while exempting safe patterns", () => {
     const loopPacked = "  for (const x of xs) { seen.add(x); count += 1 }"
     const loopCallHeader = "  for (const x of map.values()) { seen.add(x); count += 1 }"
     const loopForAwait = "  for await (const x of xs) { seen.add(x); count += 1 }"
     const loopNestedBrace = "  for (const x of xs) { out.push({ id: x }); count += 1 }"
     const tryPacked =
       "  try { const payload = { a: 1 }; applyNormalizedState(payload) } catch (err) { reportError({ err }) }"
+    const tryFinallyPacked =
+      "  try { const payload = { a: 1 }; applyNormalizedState(payload) } finally { cleanupNormalizedState() }"
+    const tryCatchFinallyPacked =
+      "  try { const payload = { a: 1 }; applyNormalizedState(payload) } catch { /* ok */ } finally { cleanup() }"
     const typePacked =
       "export type UpdateState = { phase: 'current' | 'updating' | 'failed'; expectedVersion: number; availableBuildId?: string; latestDaemonVersion?: string }"
 
@@ -1039,23 +1043,11 @@ describe("step-0-reuse gate", () => {
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", loopForAwait)).toContain("single-line loop")
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", loopNestedBrace)).toContain("single-line loop")
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", tryPacked)).toContain("try/catch")
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", tryFinallyPacked)).toContain("try/catch")
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", tryCatchFinallyPacked)).toContain("try/catch")
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", typePacked)).toContain("type/interface")
 
-    // Single-statement loop with trailing semicolon or string semicolon, comment-only catch,
-    // <=140ch compact type, and fixtures/snapshots stay allowed; test files are checked.
-    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  for (const x of xs) { seen.add(x); }")).toBeNull()
-    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", '  for (const x of xs) { parts.push("a;b") }')).toBeNull()
-    expect(
-      findHorizontalCompressionIssue(
-        "src/web/src/foo.ts",
-        "  try { fs.rmSync(veryLongTemporaryDirectoryPath, { recursive: true, force: true }); } catch { /* ignore */ }",
-      ),
-    ).toBeNull()
-    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  try { cleanup() } catch { }")).toBeNull()
-    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "export type Pt = { x: number; y: number }")).toBeNull()
-    expect(findHorizontalCompressionIssue("src/web/src/foo.test.ts", loopPacked)).toContain("single-line loop")
-
-    // PR #2726 R1 test-file compression regressions + safe exemptions.
+    // Single-line control-flow / function blocks, nested template backticks, division + semi, and URL in object literal.
     const testTs = "src/web/src/foo.test.ts"
     const prodTs = "src/web/src/foo.ts"
     const prodTsx = "src/web/src/foo.tsx"
@@ -1069,27 +1061,90 @@ describe("step-0-reuse gate", () => {
       '      id: "mach_1", userId: "owner_1", hostname: "macbook", displayName: "MacBook", ',
       'status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,',
     ].join("")
-    expect(findHorizontalCompressionIssue(testTs, r1Callback)).toContain("semicolon-separated")
-    expect(findHorizontalCompressionIssue(testTs, r1TopLevel)).toContain("semicolon-separated")
-    expect(findHorizontalCompressionIssue("src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj)).toContain(">140ch")
-    expect(findHorizontalCompressionIssue("src/shared/test/community/dispatch.test.ts", r1LongProps)).toContain(">140ch")
+    const longObjWithUrl = [
+      '  const config = { accountId: ownerId, displayName: name, endpointUrl: "https://example.com/a", ',
+      "status: currentStatus, role: activeRole, region: primaryRegion }",
+    ].join("")
+    const caughtLines: Array<[string, string, string]> = [
+      [testTs, loopPacked, "single-line loop"],
+      [prodTs, "  if (ok) { a(); b() }", "single-line block"],
+      [prodTs, "  else if (ok) { a(); b() }", "single-line block"],
+      [prodTs, "  else { a(); b() }", "single-line block"],
+      [prodTs, "  export async function run(x: number): Promise<void> { a(x); b() }", "single-line block"],
+      [testTs, r1Callback, "semicolon-separated"],
+      [testTs, r1TopLevel, "semicolon-separated"],
+      [prodTs, "  const x = a / b; const y = c / d", "semicolon-separated"],
+      [prodTs, "  const x = (a + b) / c; const y = d / e", "semicolon-separated"],
+      [prodTs, "  const x = 10 / 2; const y = 20 / 4", "semicolon-separated"],
+      [prodTs, '  const a: number = 1; const b: string = "x"', "semicolon-separated"],
+      [prodTsx, "  const a = <Foo />; const b = <Bar />", "semicolon-separated"],
+      [prodTsx, "  const a = <span>1</span>; const b = <span>2</span>", "semicolon-separated"],
+      [prodTs, "  const s = `outer ${`inner`}`; foo(); bar()", "semicolon-separated"],
+      [prodTs, '  const s = `outer ${fn({ a: 1 }) + `inner`}`; foo(); bar()', "semicolon-separated"],
+      [prodTs, '  const s = `outer ${"a;b"} ${/x;y/.source}`; foo(); bar()', "semicolon-separated"],
+      ["src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj, ">140ch"],
+      ["src/shared/test/community/dispatch.test.ts", r1LongProps, ">140ch"],
+      [prodTs, longObjWithUrl, ">140ch"],
+    ]
+    for (const [file, line, expected] of caughtLines) {
+      expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
+    }
 
+    const longNonObjectCall = [
+      "  const score = computeNormalizedAggregateTimelineScore(",
+      "workspaceIdentifier, channelIdentifier, messageSequenceNumber, previousAnchorValue, nextAnchorValue)",
+    ].join("")
+    const longDestructureRename = [
+      "  const { channelId: _channelId, messageId: _messageId, attachments: _attachments, ",
+      "embeds: _embeds, reactions: _reactions, ...rest } = message",
+    ].join("")
+    const jsxSpanSemi = [
+      '  Server default is <span className="font-medium">Only @mentions</span>; ',
+      '<span className="font-mono">/announcements</span> overrides it.',
+    ].join("")
     const safeLines: Array<[string, string]> = [
+      [prodTs, "  for (const x of xs) { seen.add(x); }"],
+      [prodTs, '  for (const x of xs) { parts.push("a;b") }'],
+      [prodTs, "  try { fs.rmSync(veryLongTemporaryDirectoryPath, { recursive: true, force: true }); } catch { /* ignore */ }"],
+      [prodTs, "  try { cleanup() } catch { }"],
+      [prodTs, "export type Pt = { x: number; y: number }"],
       [prodTs, "  for (let i = 0; i < items.length; i += 1) {"],
       [prodTs, "  // const a = 1; const b = 2"],
       [prodTs, "  /* reset(); flush() */"],
+      [prodTs, "  const x = 1; /* first; second"],
+      [prodTs, '  const broken = "unclosed; string'],
+      [prodTs, "  return /unterminated"],
       [testTs, "  expect(row.n).toBe(1); // Author cursor only!"],
       [testTs, '  const msg = "first; second";'],
       [testTs, '  const tpl = `a; ${fmt("x;y")}; b`;'],
       [testTs, "      VALUES ('bot_1', 'NoDm', 'bot@test.local');`)"],
       [testTs, "  const re = /foo;bar;[a/b]+/gi"],
+      [prodTs, "  const fn = (s: string) => /foo;bar/.test(s)"],
+      [prodTs, "  if (ok) /foo;bar/.test(s)"],
+      [prodTs, "  while (ok) /foo;bar/.test(s)"],
+      [prodTs, "  else /foo;bar/.test(s)"],
+      [prodTs, "  await /foo;bar/.test(s)"],
+      [prodTs, "  yield /foo;bar/"],
+      [prodTs, "  do /foo;bar/.test(s)"],
       [prodTs, "  const ratio = total / count / scale"],
+      [prodTs, "  const avg = (a + b) / (c + d) / 2"],
+      [prodTs, "  const q = fn(1) / fn(2) / 3"],
+      [prodTs, "  const r = arr[0] / arr[1] / 2"],
+      [prodTs, "  const inc = a++ / b / c"],
       [prodTsx, "    Experience {serverPack.label}&apos;s full dark theme"],
+      [prodTsx, "    Price: 10&euro; and 20&deg;C &#x2014; updated"],
+      [prodTsx, jsxSpanSemi],
+      [prodTsx, "    <p>First clause; second clause</p>"],
       [prodTsx, "    ;(navigation?.push ?? router.push)(parentDmPath)"],
       [testTs, "  onBatch: (s: { toSQL?: () => { sql: string; params: unknown[] } }) => void"],
       [prodTs, "  id: string; name: string"],
+      [prodTs, "  qodercliAuth(): unknown; accessToken(token: string): unknown; serviceAccount(key: string): unknown;"],
+      [prodTs, "  type Client = (opts: Opts) => { start(): Promise<void>; stop(): Promise<void> }"],
+      [prodTs, "  make<T = string>(): T; onEvent(cb: (x: number) => void): void; clear(): void"],
       [testTs, '  setParentActivity: (v: "idle" | "running") => { parentActivity = v; },'],
       [testTs, "  await assertSteerRejected(async () => { throw physicalFailure; }, physicalFailure, true);"],
+      [prodTs, longNonObjectCall],
+      [prodTs, longDestructureRename],
       [prodTs, `import type { ${Array.from({ length: 8 }, (_, i) => `LongTypeName${i}`).join(", ")} } from "@alook/shared"`],
       [testTs, `  const url = "https://example.com/api/v1/${"segment/".repeat(16)}items?a=1&b=2"`],
       [prodTs, `  const pat = /^(${Array.from({ length: 12 }, (_, i) => `token_${i}_val`).join("|")})$/i`],
@@ -1101,10 +1156,47 @@ describe("step-0-reuse gate", () => {
       ["src/web/src/lib/sample.fixture.ts", r1Callback],
       ["src/web/src/__snapshots__/card.snap", r1TopLevel],
       ["src/web/out/bundle.js", r1TopLevel],
+      ["pnpm-lock.yaml", r1TopLevel],
     ]
     for (const [file, line] of safeLines) {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toBeNull()
     }
+
+    // Multiline template literals & block comments via disk readFileLine (unified=0) and synthetic hunk context.
+    const promptLines = [
+      "export const PROMPT = `Review memory:",
+      "- Edit \\`memory.md\\` directly.",
+      "- Keep entries concise; prefer bullet lists.",
+      "DELETE FROM items WHERE expired = 1; INSERT INTO audit VALUES (1);",
+      "`",
+    ]
+    const promptHunk = fileDiff(
+      "src/daemon/src/manager/memory-review-prompt.ts",
+      [`+${promptLines[2]}`, `+${promptLines[3]}`],
+      { hunk: "@@ -3,0 +3,2 @@" },
+    )
+    expect(
+      validateDiff(promptHunk, { readFileLine: (_file, ln) => promptLines[ln - 1] ?? "" }),
+    ).toEqual([])
+
+    const syntheticMultilineDiff = [
+      fileDiff(
+        "src/api/src/db/migrate.ts",
+        [
+          " const sql = `",
+          "+DELETE FROM items WHERE expired = 1; INSERT INTO audit VALUES (1);",
+          " `",
+          " /*",
+          "+  foo(); bar()",
+          " */",
+          "+baz(); qux()",
+        ],
+        { hunk: "@@ -1,4 +1,7 @@" },
+      ),
+    ].join("\n")
+    expect(validateDiff(syntheticMultilineDiff).map((v) => [v.line, v.rule])).toEqual([
+      [7, "diff-horizontal-compression"],
+    ])
 
     const diff = [
       fileDiff("src/api/src/routes/foo.ts", [`+${loopPacked}`, `+${tryPacked}`, `+${typePacked}`]),
