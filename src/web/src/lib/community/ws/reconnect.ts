@@ -59,25 +59,79 @@ const VISIBLE_LIST_POLICIES = new Set<CommunityWsReconcilePolicy>([
 const BACKGROUND_RECONCILE_CONCURRENCY = 3
 const DEFAULT_RECONNECT_BACKGROUND_JITTER_MAX_MS = 1500
 
+type FocusedSubscription = {
+  channelId?: string | null
+  secondaryChannelId?: string | null
+  dmConversationId?: string | null
+}
+
 function hasActiveQuery(queryClient: QueryClient, queryKey: QueryKey, exact = false) {
   return queryClient.getQueryCache().findAll({ queryKey, exact, type: "active" }).length > 0
 }
 
-function focusedScopeKey(sub: {
-  channelId?: string | null
-  secondaryChannelId?: string | null
-  dmConversationId?: string | null
-}) {
+function canRunForegroundReconcile(queryClient: QueryClient) {
+  return !(typeof navigator !== "undefined" && navigator.onLine === false)
+    && getCommunityRuntime(queryClient).lifecycle.get().active
+}
+
+function assertAllSettled(
+  settled: readonly PromiseSettledResult<unknown>[],
+  errorMessage: string,
+) {
+  if (settled.some((result) => result.status === "rejected")) {
+    throw new Error(errorMessage)
+  }
+}
+
+async function settleOrThrow(tasks: readonly Promise<unknown>[], errorMessage: string) {
+  if (tasks.length === 0) return
+  assertAllSettled(await Promise.allSettled(tasks), errorMessage)
+}
+
+function invalidateQueryKey(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  refetchType: "active" | "none",
+  exact?: boolean,
+) {
+  return queryClient.invalidateQueries({
+    queryKey,
+    ...(exact !== undefined ? { exact } : {}),
+    refetchType,
+  })
+}
+
+function joinOrStartForegroundRun(
+  queryClient: QueryClient,
+  kind: Parameters<typeof findReusableForegroundRun>[1],
+  scopeKey: string,
+  run: () => Promise<void>,
+) {
+  const existing = findReusableForegroundRun(queryClient, kind, scopeKey)
+  return existing && existing.completedAt === null
+    ? existing.promise
+    : recordForegroundRun(queryClient, kind, scopeKey, run)
+}
+
+function getFocusedChannelIds(sub: FocusedSubscription) {
+  return [
+    ...new Set(
+      [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+        .filter((channelId): channelId is string => Boolean(channelId)),
+    ),
+  ]
+}
+
+function focusedScopeKey(sub: FocusedSubscription) {
   return `${sub.channelId ?? ""}|${sub.secondaryChannelId ?? ""}|${sub.dmConversationId ?? ""}`
 }
 
-async function invalidateInboxDms(queryClient: QueryClient) {
-  const settled = await Promise.allSettled([
-    queryClient.invalidateQueries({ queryKey: communityKeys.accountAttention(), refetchType: "active" }),
-    queryClient.invalidateQueries({ queryKey: communityKeys.inboxMarked(), exact: true, refetchType: "active" }),
-    queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true, refetchType: "active" }),
-  ])
-  if (settled.some((result) => result.status === "rejected")) throw new Error("inbox reconciliation failed")
+function invalidateInboxDms(queryClient: QueryClient) {
+  return settleOrThrow([
+    invalidateQueryKey(queryClient, communityKeys.accountAttention(), "active"),
+    invalidateQueryKey(queryClient, communityKeys.inboxMarked(), "active", true),
+    invalidateQueryKey(queryClient, communityKeys.dms(), "active", true),
+  ], "inbox reconciliation failed")
 }
 
 function hasActiveInboxDmsQuery(queryClient: QueryClient) {
@@ -151,6 +205,14 @@ function isChannelScopedQueryKey<S extends string>(
     && key[3] === segment
 }
 
+function isDerivedServerFamilyKey(key: ServerQueryKey) {
+  return key.length === 5
+    && typeof key[3] === "string"
+    && DERIVED_SERVER_QUERY_FAMILIES.has(key[3])
+    && typeof key[4] === "string"
+    && key[4].length > 0
+}
+
 function isRecognizedServerQueryKey(key: QueryKey): key is ServerQueryKey {
   if (isCommunityServerDetailQueryKey(key)) return true
   if (isSearchedServerMembersQueryKey(key)) return true
@@ -158,11 +220,7 @@ function isRecognizedServerQueryKey(key: QueryKey): key is ServerQueryKey {
   if (key.length === 4) {
     return typeof key[3] === "string" && EXACT_SERVER_QUERY_FAMILIES.has(key[3])
   }
-  return key.length === 5
-    && typeof key[3] === "string"
-    && DERIVED_SERVER_QUERY_FAMILIES.has(key[3])
-    && typeof key[4] === "string"
-    && key[4].length > 0
+  return isDerivedServerFamilyKey(key)
 }
 
 function metadataServerId(key: QueryKey) {
@@ -176,12 +234,7 @@ function metadataServerId(key: QueryKey) {
 
 function isDerivedServerAccessQueryKey(key: QueryKey, serverId: string) {
   if (metadataServerId(key) === serverId) return true
-  if (!isServerQueryPrefix(key, serverId)) return false
-  return key.length === 5
-    && typeof key[3] === "string"
-    && DERIVED_SERVER_QUERY_FAMILIES.has(key[3])
-    && typeof key[4] === "string"
-    && key[4].length > 0
+  return isServerQueryPrefix(key, serverId) && isDerivedServerFamilyKey(key)
 }
 
 function cachedServerIds(queryKeys: readonly QueryKey[]) {
@@ -212,76 +265,37 @@ function resolveActiveServerId(queryClient: QueryClient): string | null {
   return null
 }
 
-async function reconcileCachedServer(
+function reconcileCachedServer(
   queryClient: QueryClient,
   serverId: string,
   eager: boolean,
 ) {
   const refetchType = eager ? "active" : "none"
-  const derivedRevalidation = queryClient.invalidateQueries({
-    predicate: (query) => isDerivedServerAccessQueryKey(query.queryKey, serverId),
-    refetchType,
-  })
-
-  const settled = await Promise.allSettled([
-    derivedRevalidation,
+  const exactKeys: QueryKey[] = [
+    communityKeys.server(serverId),
+    communityKeys.presence(serverId),
+    communityKeys.invites(serverId),
+    communityKeys.bans(serverId),
+    communityKeys.invitableFriends(serverId),
+  ]
+  const tasks: Promise<unknown>[] = [
     queryClient.invalidateQueries({
-      queryKey: communityKeys.server(serverId),
-      exact: true,
+      predicate: (query) => isDerivedServerAccessQueryKey(query.queryKey, serverId),
       refetchType,
     }),
-    queryClient.invalidateQueries({
-      queryKey: communityKeys.members(serverId),
-      exact: false,
-      refetchType,
-    }),
-    queryClient.invalidateQueries({
-      queryKey: communityKeys.presence(serverId),
-      exact: true,
-      refetchType,
-    }),
+    invalidateQueryKey(queryClient, communityKeys.members(serverId), refetchType, false),
+    ...exactKeys.map((key) => invalidateQueryKey(queryClient, key, refetchType, true)),
     ...(eager
-      ? []
+      ? [reconcileForumSidebarNotifyMemberships(queryClient, serverId)]
       : [
-          queryClient.invalidateQueries({
-            queryKey: communityKeys.serverFollowingBots(serverId),
-            exact: true,
-            refetchType: "none",
-          }),
+          invalidateQueryKey(queryClient, communityKeys.serverFollowingBots(serverId), "none", true),
+          Promise.all([
+            invalidateQueryKey(queryClient, communityKeys.forumSidebarThreads(serverId), "none", true),
+            invalidateQueryKey(queryClient, communityKeys.forumPostCounts(serverId), "none", true),
+          ]),
         ]),
-    queryClient.invalidateQueries({
-      queryKey: communityKeys.invites(serverId),
-      exact: true,
-      refetchType,
-    }),
-    queryClient.invalidateQueries({
-      queryKey: communityKeys.bans(serverId),
-      exact: true,
-      refetchType,
-    }),
-    queryClient.invalidateQueries({
-      queryKey: communityKeys.invitableFriends(serverId),
-      exact: true,
-      refetchType,
-    }),
-    eager
-      ? reconcileForumSidebarNotifyMemberships(queryClient, serverId)
-      : Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: communityKeys.forumSidebarThreads(serverId),
-            exact: true,
-            refetchType: "none",
-          }),
-          queryClient.invalidateQueries({
-            queryKey: communityKeys.forumPostCounts(serverId),
-            exact: true,
-            refetchType: "none",
-          }),
-        ]),
-  ])
-  if (settled.some((result) => result.status === "rejected")) {
-    throw new Error("server reconciliation failed")
-  }
+  ]
+  return settleOrThrow(tasks, "server reconciliation failed")
 }
 
 export async function reconcileFocusedCommunityMessages(
@@ -326,55 +340,37 @@ export async function reconcileFocusedCommunityMessages(
   if (sub.dmConversationId) {
     operations.push(reconcileScope("dm", sub.dmConversationId))
   }
-  const settled = await Promise.allSettled(operations)
-  if (settled.some((result) => result.status === "rejected")) throw new Error("focused messages failed")
+  assertAllSettled(await Promise.allSettled(operations), "focused messages failed")
 }
 
 async function reconcileForegroundCoreLists(queryClient: QueryClient) {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return
-  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
+  if (!canRunForegroundReconcile(queryClient)) return
   const tasks: Promise<void>[] = []
   if (hasActiveInboxDmsQuery(queryClient)) {
-    const existing = findReusableForegroundRun(queryClient, "inbox-dms", "inbox-dms")
-    tasks.push(
-      existing && existing.completedAt === null
-        ? existing.promise
-        : recordForegroundRun(queryClient, "inbox-dms", "inbox-dms", () => invalidateInboxDms(queryClient)),
-    )
+    tasks.push(joinOrStartForegroundRun(queryClient, "inbox-dms", "inbox-dms", () => invalidateInboxDms(queryClient)))
   }
   if (hasActiveServerRailQuery(queryClient)) {
-    const existing = findReusableForegroundRun(queryClient, "server-rail", "server-rail")
-    tasks.push(
-      existing && existing.completedAt === null
-        ? existing.promise
-        : recordForegroundRun(queryClient, "server-rail", "server-rail", () => reconcileCommunityServerRail(queryClient)),
-    )
+    tasks.push(joinOrStartForegroundRun(
+      queryClient,
+      "server-rail",
+      "server-rail",
+      () => reconcileCommunityServerRail(queryClient),
+    ))
   }
   if (hasActiveBotsQuery(queryClient)) {
-    const existing = findReusableForegroundRun(queryClient, "bots", "bots")
-    tasks.push(
-      existing && existing.completedAt === null
-        ? existing.promise
-        : recordForegroundRun(queryClient, "bots", "bots", async () => {
-            await queryClient.invalidateQueries({
-              queryKey: communityKeys.bots(),
-              exact: true,
-              refetchType: "active",
-            })
-          }),
-    )
+    tasks.push(joinOrStartForegroundRun(
+      queryClient,
+      "bots",
+      "bots",
+      () => invalidateQueryKey(queryClient, communityKeys.bots(), "active", true),
+    ))
   }
   const activeServerId = resolveActiveServerId(queryClient)
   if (activeServerId && hasActiveServerQuery(queryClient, activeServerId)) {
-    const existing = findReusableForegroundRun(queryClient, "active-server", activeServerId)
-    tasks.push(
-      existing && existing.completedAt === null
-        ? existing.promise
-        : recordForegroundRun(queryClient, "active-server", activeServerId, async () => {
-            refreshForumPostCounts(queryClient, activeServerId)
-            await reconcileCachedServer(queryClient, activeServerId, true)
-          }),
-    )
+    tasks.push(joinOrStartForegroundRun(queryClient, "active-server", activeServerId, async () => {
+      refreshForumPostCounts(queryClient, activeServerId)
+      await reconcileCachedServer(queryClient, activeServerId, true)
+    }))
   }
   if (tasks.length === 0) return
   await Promise.allSettled(tasks)
@@ -394,11 +390,13 @@ async function reconcileFocusedFollowingBots(
 }
 
 export async function recoverErroredActiveCommunityQueries(queryClient: QueryClient) {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (!canRunForegroundReconcile(queryClient)) return
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
   const reusable = findReusableForegroundRun(queryClient, "errored-active-queries", "all")
-  if (reusable) { await reusable.promise; return }
+  if (reusable) {
+    await reusable.promise
+    return
+  }
   await recordForegroundRun(queryClient, "errored-active-queries", "all", async () => {
     const predicate = (query: Query) => Array.isArray(query.queryKey)
       && query.queryKey[0] === "community" && query.queryKey[1] !== "db"
@@ -415,32 +413,18 @@ export async function recoverErroredActiveCommunityQueries(queryClient: QueryCli
 
 async function reconcileForegroundForumFeeds(
   queryClient: QueryClient,
-  sub: {
-    channelId?: string | null
-    secondaryChannelId?: string | null
-    dmConversationId?: string | null
-  },
+  sub: FocusedSubscription,
 ) {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return
-  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
+  if (!canRunForegroundReconcile(queryClient)) return
   const { focusedParentIds } = resolveFocusedAndParentChannelIds(queryClient, sub)
   const activeForumIds = focusedParentIds.filter((channelId) =>
     hasActiveQuery(queryClient, communityKeys.forumFeeds(channelId), false),
   )
   if (activeForumIds.length === 0) return
-  const scopeKey = activeForumIds.join(",")
-  const existing = findReusableForegroundRun(queryClient, "focused-forum-feeds", scopeKey)
-  if (existing && existing.completedAt === null) {
-    await existing.promise
-    return
-  }
-  await recordForegroundRun(queryClient, "focused-forum-feeds", scopeKey, async () => {
+  await joinOrStartForegroundRun(queryClient, "focused-forum-feeds", activeForumIds.join(","), async () => {
     await Promise.allSettled(
       activeForumIds.map((channelId) =>
-        queryClient.invalidateQueries({
-          queryKey: communityKeys.forumFeeds(channelId),
-          refetchType: "active",
-        }),
+        invalidateQueryKey(queryClient, communityKeys.forumFeeds(channelId), "active"),
       ),
     )
   })
@@ -450,16 +434,10 @@ async function reconcileForegroundReadState(
   queryClient: QueryClient,
   coreListsPromise: Promise<void>,
 ) {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return
-  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
+  if (!canRunForegroundReconcile(queryClient)) return
   if (!getCommunityDbRegistry(queryClient)) return
   const attentionCoveredByCoreLists = hasActiveQuery(queryClient, communityKeys.accountAttention())
-  const existing = findReusableForegroundRun(queryClient, "cached-read-state", "cached-read-state")
-  if (existing && existing.completedAt === null) {
-    await existing.promise
-    return
-  }
-  await recordForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
+  await joinOrStartForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
     if (!attentionCoveredByCoreLists) {
       await reconcileAccountReadState(queryClient)
       return
@@ -553,18 +531,9 @@ function resolveFocusedParentChannelIds(
 
 function resolveFocusedAndParentChannelIds(
   queryClient: QueryClient,
-  sub: {
-    channelId?: string | null
-    secondaryChannelId?: string | null
-    dmConversationId?: string | null
-  },
+  sub: FocusedSubscription,
 ) {
-  const focusedChannelIds = [
-    ...new Set(
-      [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-        .filter((channelId): channelId is string => !!channelId),
-    ),
-  ]
+  const focusedChannelIds = getFocusedChannelIds(sub)
   const focusedParentIds = [
     ...new Set([
       ...focusedChannelIds,
@@ -587,17 +556,10 @@ function policyExecutors(
     "focused-opener": async () => {
       const parentMessageId = readCurrentCommunityChannelMeta(queryClient)?.parentMessageId
       if (!parentMessageId) return
-      await queryClient.invalidateQueries({
-        queryKey: communityKeys.message(parentMessageId),
-        exact: true,
-        refetchType: "active",
-      })
+      await invalidateQueryKey(queryClient, communityKeys.message(parentMessageId), "active", true)
     },
-    "focused-channel-roster": async () => {
-      const channelIds = [...new Set(
-        [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-          .filter((channelId): channelId is string => !!channelId),
-      )]
+    "focused-channel-roster": () => {
+      const channelIds = getFocusedChannelIds(sub)
       const focusedChannelIdSet = new Set(channelIds)
       const parentChannelIds = resolveFocusedParentChannelIds(queryClient, channelIds)
       const parentChannelIdSet = new Set(parentChannelIds)
@@ -615,52 +577,58 @@ function policyExecutors(
           }
         }
       }
-      const settled = await Promise.allSettled([
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId), refetchType: "active" })),
-        ...[...inactiveCachedMemberChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId), refetchType: "none" })),
-        ...[...inactiveParentNotifyMemberChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId, "notify"), refetchType: "none" })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelAddableMembers(channelId), refetchType: "active" })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPosters(channelId), exact: true, refetchType: "active" })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPermissions(channelId), exact: true, refetchType: "active" })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPresence(channelId), exact: true, refetchType: "active" })),
-        ...[...inactiveCachedPresenceChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPresence(channelId), exact: true, refetchType: "none" })),
-        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(parentChannelId, "access"), refetchType: "active" })),
-        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPosters(parentChannelId), exact: true, refetchType: "active" })),
-        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPermissions(parentChannelId), exact: true, refetchType: "active" })),
-      ])
-      if (settled.some((result) => result.status === "rejected")) throw new Error("focused roster failed")
+      return settleOrThrow([
+        ...channelIds.flatMap((id) => [
+          invalidateQueryKey(queryClient, communityKeys.channelMembers(id), "active"),
+          invalidateQueryKey(queryClient, communityKeys.channelAddableMembers(id), "active"),
+          invalidateQueryKey(queryClient, communityKeys.channelPosters(id), "active", true),
+          invalidateQueryKey(queryClient, communityKeys.channelPermissions(id), "active", true),
+          invalidateQueryKey(queryClient, communityKeys.channelPresence(id), "active", true),
+        ]),
+        ...[...inactiveCachedMemberChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.channelMembers(id), "none"),
+        ),
+        ...[...inactiveParentNotifyMemberChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.channelMembers(id, "notify"), "none"),
+        ),
+        ...[...inactiveCachedPresenceChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.channelPresence(id), "none", true),
+        ),
+        ...parentChannelIds.flatMap((id) => [
+          invalidateQueryKey(queryClient, communityKeys.channelMembers(id, "access"), "active"),
+          invalidateQueryKey(queryClient, communityKeys.channelPosters(id), "active", true),
+          invalidateQueryKey(queryClient, communityKeys.channelPermissions(id), "active", true),
+        ]),
+      ], "focused roster failed")
     },
-    "focused-pins": async () => {
-      const channelIds = [...new Set(
-        [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-          .filter((channelId): channelId is string => !!channelId),
-      )]
+    "focused-pins": () => {
+      const channelIds = getFocusedChannelIds(sub)
       const focusedChannelIdSet = new Set(channelIds)
       const inactiveCachedPinChannelIds = new Set<string>()
       for (const key of queryKeys) {
-        if ((isChannelScopedQueryKey(key, "pins") || isChannelScopedQueryKey(key, "pinned-ids-seed")) && !focusedChannelIdSet.has(key[2])) {
+        if (
+          (isChannelScopedQueryKey(key, "pins") || isChannelScopedQueryKey(key, "pinned-ids-seed"))
+          && !focusedChannelIdSet.has(key[2])
+        ) {
           inactiveCachedPinChannelIds.add(key[2])
         }
       }
-      const tasks = [
-        ...channelIds.flatMap((channelId) => [
-          queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), refetchType: "active" }),
-          queryClient.invalidateQueries({ queryKey: communityKeys.pinnedIdsSeed(channelId), exact: true, refetchType: "none" }),
+      return settleOrThrow([
+        ...channelIds.flatMap((id) => [
+          invalidateQueryKey(queryClient, communityKeys.pins(id), "active"),
+          invalidateQueryKey(queryClient, communityKeys.pinnedIdsSeed(id), "none", true),
         ]),
-        ...[...inactiveCachedPinChannelIds].flatMap((channelId) => [
-          queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), exact: true, refetchType: "none" }),
-          queryClient.invalidateQueries({ queryKey: communityKeys.pinnedIdsSeed(channelId), exact: true, refetchType: "none" }),
+        ...[...inactiveCachedPinChannelIds].flatMap((id) => [
+          invalidateQueryKey(queryClient, communityKeys.pins(id), "none", true),
+          invalidateQueryKey(queryClient, communityKeys.pinnedIdsSeed(id), "none", true),
         ]),
-      ]
-      if (tasks.length === 0) return
-      const settled = await Promise.allSettled(tasks)
-      if (settled.some((result) => result.status === "rejected")) throw new Error("focused pins failed")
+      ], "focused pins failed")
     },
     "focused-following-bots": () =>
       reuseOrRunForegroundTask(queryClient, "focused-following-bots", focusedScopeKey(sub), () =>
         reconcileFocusedFollowingBots(queryClient),
       ),
-    "focused-threads": async () => {
+    "focused-threads": () => {
       const { focusedChannelIds, focusedParentIds: resolvedParents } = resolveFocusedAndParentChannelIds(queryClient, sub)
       const focusedParentIds = new Set(resolvedParents)
       const inactiveCachedThreadChannelIds = new Set<string>()
@@ -672,47 +640,37 @@ function policyExecutors(
           inactiveCachedThreadChannelIds.add(key[2])
         }
       }
-      const tasks: Promise<unknown>[] = [
-        ...[...focusedParentIds].map((channelId) => (
-          queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "active" })
-        )),
-        ...[...inactiveCachedThreadChannelIds].map((channelId) => (
-          queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "none" })
-        )),
-        ...focusedChannelIds.map((channelId) => (
-          queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(channelId), refetchType: "active" })
-        )),
-        ...[...focusedParentIds].map((channelId) => (
-          queryClient.invalidateQueries({ queryKey: communityKeys.forumTags(channelId), exact: true, refetchType: "active" })
-        )),
-        ...[...inactiveCachedForumTagIds].map((channelId) => (
-          queryClient.invalidateQueries({ queryKey: communityKeys.forumTags(channelId), exact: true, refetchType: "none" })
-        )),
-      ]
-      if (tasks.length === 0) return
-      const settled = await Promise.allSettled(tasks)
-      if (settled.some((result) => result.status === "rejected")) throw new Error("focused threads failed")
+      return settleOrThrow([
+        ...resolvedParents.flatMap((id) => [
+          invalidateQueryKey(queryClient, communityKeys.threads(id), "active"),
+          invalidateQueryKey(queryClient, communityKeys.forumTags(id), "active", true),
+        ]),
+        ...[...inactiveCachedThreadChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.threads(id), "none"),
+        ),
+        ...focusedChannelIds.map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.threadParticipants(id), "active"),
+        ),
+        ...[...inactiveCachedForumTagIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.forumTags(id), "none", true),
+        ),
+      ], "focused threads failed")
     },
     "inbox-dms": () =>
       reuseOrRunForegroundTask(queryClient, "inbox-dms", "inbox-dms", () =>
         invalidateInboxDms(queryClient),
       ),
-    "cached-read-state": async () => {
-      const settled = await Promise.allSettled([
-        reuseOrRunForegroundTask(queryClient, "cached-read-state", "cached-read-state", async () => {
-          await reconcileAccountReadState(queryClient, { reconcileAttention: false })
-        }),
-        reconcileNotificationSettings(queryClient),
-      ])
-      if (settled.some((result) => result.status === "rejected")) {
-        throw new Error("cached read-state reconciliation failed")
-      }
-    },
+    "cached-read-state": () => settleOrThrow([
+      reuseOrRunForegroundTask(queryClient, "cached-read-state", "cached-read-state", async () => {
+        await reconcileAccountReadState(queryClient, { reconcileAttention: false })
+      }),
+      reconcileNotificationSettings(queryClient),
+    ], "cached read-state reconciliation failed"),
     "server-rail": () =>
       reuseOrRunForegroundTask(queryClient, "server-rail", "server-rail", () =>
         reconcileCommunityServerRail(queryClient),
       ),
-    "all-cached-servers": async () => {
+    "all-cached-servers": () => {
       const serverIds = cachedServerIds(queryKeys)
       const activeServerId = resolveActiveServerId(queryClient)
       const reusableRail = findReusableForegroundRun(queryClient, "server-rail", "server-rail")
@@ -725,29 +683,22 @@ function policyExecutors(
       const skipServersListInvalidation = Boolean(
         reusableRail && queryClient.getQueryCache().find({ queryKey: communityKeys.servers(), exact: true }),
       )
-      const settled = await Promise.allSettled([
+      return settleOrThrow([
         skipServersListInvalidation
           ? (reusableRail!.completedAt === null ? reusableRail!.promise : Promise.resolve())
-          : queryClient.invalidateQueries({
-              queryKey: communityKeys.servers(),
-              exact: true,
-              refetchType: "active",
-            }),
+          : invalidateQueryKey(queryClient, communityKeys.servers(), "active", true),
         ...serverIds.map((serverId) => {
           if (serverId === activeServerId && reusableActiveServer) {
             return reusableActiveServer.completedAt === null ? reusableActiveServer.promise : Promise.resolve()
           }
           return reconcileCachedServer(queryClient, serverId, serverId === activeServerId)
         }),
-      ])
-      if (settled.some((result) => result.status === "rejected")) throw new Error("cached server reconciliation failed")
+      ], "cached server reconciliation failed")
     },
-    "friends": async () => {
-      await queryClient.invalidateQueries({ queryKey: communityKeys.friends(), refetchType: "active" })
-    },
-    "status-overlay": async () => {
+    "friends": () => invalidateQueryKey(queryClient, communityKeys.friends(), "active"),
+    "status-overlay": () => {
       const focusedDmPeerId = resolveFocusedDmPeerId(queryClient, sub.dmConversationId)
-      const hasStatusSurface = queryClient.getQueryCache().getAll().some((query) => (
+      const isStatusSurfaceQuery = (query: Query) => (
         query.queryKey[0] === "community"
         && (
           query.queryKey[1] === "self-profile"
@@ -757,7 +708,7 @@ function policyExecutors(
             && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId)
           )
         )
-      ))
+      )
       const tasks: Promise<unknown>[] = []
       if (focusedDmPeerId && focusedDmPeerId !== viewerUserId) {
         tasks.push(
@@ -769,39 +720,25 @@ function policyExecutors(
           }),
         )
       }
-      if (hasStatusSurface) {
-        tasks.push(
-          queryClient.invalidateQueries({
-            predicate: (query) => (
-              query.queryKey[0] === "community"
-              && (
-                query.queryKey[1] === "self-profile"
-                || (
-                  query.queryKey[1] === "profile"
-                  && (!viewerUserId || query.queryKey[2] !== viewerUserId)
-                  && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId)
-                )
-              )
-            ),
-            refetchType: "active",
-          }),
-        )
+      if (queryClient.getQueryCache().getAll().some(isStatusSurfaceQuery)) {
+        tasks.push(queryClient.invalidateQueries({ predicate: isStatusSurfaceQuery, refetchType: "active" }))
       }
-      if (tasks.length === 0) return
-      const settled = await Promise.allSettled(tasks)
-      if (settled.some((result) => result.status === "rejected")) {
-        throw new Error("status reconciliation failed")
-      }
+      return settleOrThrow(tasks, "status reconciliation failed")
     },
-    "identity-surfaces": async () => {
+    "identity-surfaces": () => {
       const reusableBots = findReusableForegroundRun(queryClient, "bots", "bots")
       const hasIdentitySurface = queryClient.getQueryCache().getAll().some((query) => (
         query.queryKey[0] === "community"
         && ["bots", "invite-info"].includes(String(query.queryKey[1]))
       ))
-      const settled = await Promise.allSettled([
+      return settleOrThrow([
         ...(viewerUserId
-          ? [queryClient.query({ queryKey: communityKeys.profile(viewerUserId), queryFn: userProfileQueryFn(viewerUserId), staleTime: 0, select: undefined })]
+          ? [queryClient.query({
+              queryKey: communityKeys.profile(viewerUserId),
+              queryFn: userProfileQueryFn(viewerUserId),
+              staleTime: 0,
+              select: undefined,
+            })]
           : []),
         ...(reusableBots && reusableBots.completedAt === null ? [reusableBots.promise] : []),
         ...(hasIdentitySurface
@@ -814,34 +751,13 @@ function policyExecutors(
               refetchType: "active",
             })]
           : []),
-      ])
-      if (settled.some((result) => result.status === "rejected")) {
-        throw new Error("identity reconciliation failed")
-      }
+      ], "identity reconciliation failed")
     },
     "ephemeral-typing": () => clearAllTypingIndicators(queryClient),
-    "machines": async () => {
-      await queryClient.invalidateQueries({ queryKey: communityKeys.machines(), refetchType: "active" })
-    },
-    "bot-audits": async () => {
-      await queryClient.invalidateQueries({
-        queryKey: [...communityKeys.all, "bot"],
-        exact: false,
-        refetchType: "active",
-      })
-    },
-    "bot-tasks": async () => {
-      await queryClient.invalidateQueries({
-        queryKey: communityKeys.botTasks(),
-        refetchType: "active",
-      })
-    },
-    "schedule": async () => {
-      await queryClient.invalidateQueries({
-        queryKey: communityKeys.schedule(),
-        refetchType: "active",
-      })
-    },
+    "machines": () => invalidateQueryKey(queryClient, communityKeys.machines(), "active"),
+    "bot-audits": () => invalidateQueryKey(queryClient, [...communityKeys.all, "bot"], "active", false),
+    "bot-tasks": () => invalidateQueryKey(queryClient, communityKeys.botTasks(), "active"),
+    "schedule": () => invalidateQueryKey(queryClient, communityKeys.schedule(), "active"),
   }
 }
 
