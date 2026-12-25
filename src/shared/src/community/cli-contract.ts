@@ -1484,10 +1484,10 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
     }
     case "by-root-seq": {
       if (scope.rootSeq === undefined) return null;
-      if (scope.groupId !== undefined) return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq, ...seqPart });
-      if (scope.peerSegment !== undefined) return formatRef({ server: DM_SERVER, channel: scope.peerSegment, threadRootSeq: scope.rootSeq, ...seqPart });
-      if (scope.serverHandle === undefined || scope.parentName === undefined) return null;
-      return formatRef({ server: scope.serverHandle, channel: scope.parentName, threadRootSeq: scope.rootSeq, ...seqPart });
+      const server = scope.groupId !== undefined ? GROUP_SERVER : scope.peerSegment !== undefined ? DM_SERVER : scope.serverHandle;
+      const channel = scope.groupId !== undefined ? scope.groupId : scope.peerSegment !== undefined ? scope.peerSegment : scope.parentName;
+      if (server === undefined || channel === undefined) return null;
+      return formatRef({ server, channel, threadRootSeq: scope.rootSeq, ...seqPart });
     }
     case "by-peer-identity": {
       // DM: `/.dm/<peer#0042>` or `/.dm/<peer#0042>#<seq>`.

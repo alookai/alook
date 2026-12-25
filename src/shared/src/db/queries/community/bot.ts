@@ -460,18 +460,16 @@ function ownerScopedBotIds(
     .where(and(ownerBotWhere(botId, ownerId, { forcePkSeek: true }), eq(communityBotBinding.isActive, isActive)));
 }
 
-function activationCursorCatchupBuilder(
-  db: Database,
-  botId: string,
-  ownerId: string,
-) {
+function activationCursorCatchupBuilder(db: Database, botId: string, ownerId: string) {
   const message = aliasedTable(communityMessage, "activation_message");
   const latestMessage = aliasedTable(communityMessage, "activation_latest_message");
   const channel = aliasedTable(communityChannel, "activation_channel");
   const serverIds = db.select({ id: communityServerMember.serverId })
     .from(communityServerMember).where(eq(communityServerMember.userId, botId));
-  const accessChannelIds = db.select({ id: communityChannelMember.channelId })
-    .from(communityChannelMember).where(and(eq(communityChannelMember.userId, botId), eq(communityChannelMember.relation, "access")));
+  const accessChannelIds = db.select({ id: communityChannelMember.channelId }).from(communityChannelMember).where(and(
+    eq(communityChannelMember.userId, botId),
+    or(eq(communityChannelMember.relation, "access"), eq(communityChannelMember.relation, "notify")),
+  ));
   const notifyChannelIds = db.select({ id: communityChannelMember.channelId })
     .from(communityChannelMember).where(and(eq(communityChannelMember.userId, botId), eq(communityChannelMember.relation, "notify")));
   const participantTypes = Object.keys(CHANNEL_TRAITS).filter(reachIsParticipantSet);
@@ -489,6 +487,7 @@ function activationCursorCatchupBuilder(
     .limit(1);
 
   const parentCh = aliasedTable(communityChannel, "act_parent_ch");
+  const anchorId = sql<string>`COALESCE(${channel.parentChannelId}, ${channel.id})`;
   const participatingSql = sql<number>`CASE WHEN ${channel.type} IN ('dm', 'group_dm', 'thread', 'work_thread') THEN 1 ELSE 0 END`;
   const latestVisibleMessages = db.select({
     accountId: sql<string>`${botId}`.as("account_id"),
@@ -506,11 +505,7 @@ function activationCursorCatchupBuilder(
     .innerJoin(message, eq(message.id, sql<string>`COALESCE((${latestSequencedId}), (${latestLegacyId}))`))
     .where(and(
       exists(ownerScopedBotIds(db, botId, ownerId, false)),
-      or(
-        inArray(channel.serverId, serverIds),
-        inArray(channel.id, accessChannelIds),
-        inArray(channel.parentChannelId, accessChannelIds),
-      ),
+      or(inArray(channel.serverId, serverIds), inArray(channel.id, accessChannelIds)),
       or(notInArray(channel.type, participantTypes), inArray(channel.id, notifyChannelIds)),
       channelReadableSql(botId, {
         id: channel.id,
@@ -519,10 +514,7 @@ function activationCursorCatchupBuilder(
         parentChannelId: channel.parentChannelId,
         creatorId: channel.creatorId,
       }),
-      or(
-        sql`COALESCE(${parentCh.type}, ${channel.type}) != 'dm'`,
-        dmPeerReadableSql(db, botId, sql<string>`COALESCE(${channel.parentChannelId}, ${channel.id})`),
-      ),
+      or(sql`COALESCE(${parentCh.type}, ${channel.type}) != 'dm'`, dmPeerReadableSql(db, botId, anchorId)),
     ));
 
   return db

@@ -1376,10 +1376,15 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).toBeNull()
   })
 
-  it("navigates directly to /c/me/<id> when clicking a navigable live sidechat row and leaves offline c_<16hex> rows non-clickable", async () => {
+  it(
+    "navigates directly to /c/me/<id> on navigable live sidechat click and keeps offline c_<16hex> rows non-clickable",
+    async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [{ id: "bot-nav", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
+      bots: [{
+        id: "bot-nav", machineId: "m1", runtime: "claude", modelName: null,
+        reasoningEffort: null, runtimeConfigRevision: 0, isActive: true,
+      }],
     })
     mocks.profiles.set("bot-nav", { id: "bot-nav", name: "Alli", presence: "online" })
     mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([{

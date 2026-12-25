@@ -169,7 +169,7 @@ describe("DM sidechat pure-reuse API routes", () => {
     expect(inactiveBotDmItem.access).toMatchObject({ canSend: true, canCreateDiscussion: false })
     expect(humanDmItem.access.canCreateDiscussion).toBe(false)
 
-    // P2: conversation-entry aligns canCreateDiscussion (true for active owned bot, false for inactive owned bot) + 0 funnel rows from system openers.
+    // P2: conversation-entry aligns canCreateDiscussion (active vs inactive owned bot) + 0 funnel rows.
     const dmEntry = await getJson<{ access: { canCreateDiscussion: boolean } }>(
       "/api/community/channels/dm_bot?entry=1", humanHeaders("tok-owner"),
     )
@@ -236,7 +236,10 @@ describe("DM sidechat pure-reuse API routes", () => {
       {
         db: createDb(env.DB),
         env,
-        executionCtx: { waitUntil: (p: Promise<unknown>) => refBg.push(p), passThroughOnException: () => {} } as unknown as ExecutionContext,
+        executionCtx: {
+          waitUntil: (p: Promise<unknown>) => refBg.push(p),
+          passThroughOnException: () => {},
+        } as unknown as ExecutionContext,
       },
       "owner_u",
       { ref: "/.dm/Cecilia#7971/#2" },
@@ -312,7 +315,11 @@ describe("DM sidechat pure-reuse API routes", () => {
       body: JSON.stringify({
         channel: "/.dm/Alice#1001/#1",
         content: { text: "" },
-        question: { summary: "Explicit", mentions: ["@Alice#1001"], questions: [{ question: "Pick?", options: [{ label: "X" }, { label: "Y" }] }] },
+        question: {
+          summary: "Explicit",
+          mentions: ["@Alice#1001"],
+          questions: [{ question: "Pick?", options: [{ label: "X" }, { label: "Y" }] }],
+        },
       }),
     })
     expect(askMentionRes.status).toBe(200)

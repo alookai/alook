@@ -205,7 +205,11 @@ export async function listChildThreadsForCli(
   const resolved = await resolveMessageTarget(db, userId, { ref: parentRef }, callerKind, "read")
   if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error }
   const parent = resolved.value.access.channel
-  if (!parent || parent.parentChannelId || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm" && parent.type !== "dm")) {
+  if (
+    !parent
+    || parent.parentChannelId
+    || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm" && parent.type !== "dm")
+  ) {
     return { ok: false, status: 400, error: "channel does not support child threads" }
   }
 
@@ -238,7 +242,10 @@ export async function listChildThreadsForCli(
     retry(() => queries.communityChannelList.listMessageSeqsByIds(db, openerIds)),
     parent.serverId ? retry(() => queries.communityServer.getServer(db, parent.serverId!)) : Promise.resolve(null),
   ])
-  const visibility: "public" | "private" = parent.type === "group_dm" || parent.type === "dm" || Boolean(parentCategory && (parentCategory.private ?? 0) === 1) ? "private" : "public"
+  const visibility: "public" | "private" =
+    parent.type === "group_dm" || parent.type === "dm" || Boolean(parentCategory && (parentCategory.private ?? 0) === 1)
+      ? "private"
+      : "public"
   const serverHandle = serverRow ? formatHandle(serverRow.name, serverRow.discriminator) : undefined
   const dmPeerSegment = parent.type === "dm" && resolved.value.canonicalRef ? parseRef(resolved.value.canonicalRef).channel : undefined
 
@@ -295,7 +302,17 @@ export async function listGlobalRecentChannelsForCli(
   const extraThreads = missingMentionThreadIds.length > 0
     ? await retry(() => queries.communityChannelList.listActiveThreadsByIds(db, missingMentionThreadIds))
     : []
-  const dedupedThreads = [...new Map([...participatingThreads, ...extraThreads].filter((t) => visibleTopLevelById.has(t.parentChannelId) || groupDmById.has(t.parentChannelId) || discovery.dmPeerByChannelId.has(t.parentChannelId)).map((t) => [t.id, t])).values()]
+  const dedupedThreads = [
+    ...new Map(
+      [...participatingThreads, ...extraThreads]
+        .filter((t) =>
+          visibleTopLevelById.has(t.parentChannelId)
+          || groupDmById.has(t.parentChannelId)
+          || discovery.dmPeerByChannelId.has(t.parentChannelId),
+        )
+        .map((t) => [t.id, t]),
+    ).values(),
+  ]
   const activeThreads = await filterUnarchivedForumThreads(db, dedupedThreads, (t) => visibleTopLevelById.get(t.parentChannelId)?.type === "forum")
 
   const preCap = Math.min(Math.max(limit + 15, limit), MAX_LIMIT)
@@ -351,7 +368,10 @@ export async function listGlobalRecentChannelsForCli(
         : null
     if (ref) {
       push(th.id, th.lastMessageAt ?? th.createdAt, {
-        ref, name: th.name?.trim() || `#${rootSeq}`, type: "thread", visibility: groupParent || dmParent || serverParent?.isPrivate ? "private" : "public",
+        ref,
+        name: th.name?.trim() || `#${rootSeq}`,
+        type: "thread",
+        visibility: groupParent || dmParent || serverParent?.isPrivate ? "private" : "public",
       }, th.serverId)
     }
   }

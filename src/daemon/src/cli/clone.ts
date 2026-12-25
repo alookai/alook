@@ -7,7 +7,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
   const clone = program
     .command("clone")
     .description(
-      "manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, full local execution, scoped owner DM & cloud reads, max 32 active)",
+      "manage local clones in /.local/clones "
+      + "(list|create|delete|recover; 72h soft-delete, full local execution, scoped owner DM & cloud reads, max 32 active)",
     )
     .addHelpText(
       "after",

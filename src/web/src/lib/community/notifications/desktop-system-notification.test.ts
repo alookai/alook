@@ -689,7 +689,9 @@ describe("desktop system notification activation bridge", () => {
     { name: "Cold topic", cached: false, parentCached: true, expectedTitle: "Ada · Cold topic", fetches: 1 },
     { name: "Cold parent", cached: false, parentCached: false, expectedTitle: "Ada · Cold parent", fetches: 2 },
     { name: "Unresolved parent", cached: true, parentCached: false, parentMissing: true, expectedTitle: "Ada", fetches: 1 },
-  ])("resolves dm_thread notification ($name) cleanly without group misclassification", async ({ name, cached, parentCached, parentMissing, expectedTitle, fetches }) => {
+  ])(
+    "resolves dm_thread notification ($name) cleanly without group misclassification",
+    async ({ name, cached, parentCached, parentMissing, expectedTitle, fetches }) => {
     channelMetadataMocks.fetch.mockReset()
     const queryClient = await createClient()
     const registry = getCommunityDbRegistry(queryClient)!

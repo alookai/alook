@@ -101,7 +101,10 @@ describe("DM sidebar pure-reuse sidechats", () => {
         kind: "bot", ownerUserId: "viewer", presence: "online",
       })
       ingestDms(registry, {
-        conversations: [dmListRowFixture({ id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", status: "online", preview: "" })],
+        conversations: [dmListRowFixture({
+          id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011",
+          avatar: "A", status: "online", preview: "",
+        })],
       })
       await registry.collections.channels.utils.writeInsert([
         makeChannelRow("ch-ghost-1", "Deleted ghost"),
@@ -150,7 +153,10 @@ describe("DM sidebar pure-reuse sidechats", () => {
     // Historical row shows unread dot + font-medium, idle offline row uses font-normal (P1 #8)
     const histRow = screen.getByTestId(tid.dmBotTasksRow("ch-hist-1"))
     expect(histRow.querySelector('[data-slot="dm-bot-tasks-purpose"]')?.className).toContain("font-medium")
-    expect(screen.getByTestId(tid.dmBotTasksRow("c_0123456789abcdef")).querySelector('[data-slot="dm-bot-tasks-purpose"]')?.className).toContain("font-normal")
+    const offlinePurpose = screen
+      .getByTestId(tid.dmBotTasksRow("c_0123456789abcdef"))
+      .querySelector('[data-slot="dm-bot-tasks-purpose"]')
+    expect(offlinePurpose?.className).toContain("font-normal")
     expect(histRow.querySelector('[data-slot="dm-bot-sidechat-unread"]')).not.toBeNull()
     expect(histRow.querySelector('[data-slot="dm-bot-task-meta"]')).toBeNull()
     expect(screen.getByTestId(tid.dmRow("dm-alli")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()

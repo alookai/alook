@@ -2468,7 +2468,10 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("renders dm_thread unread, todo, and marked cards with Bot identity + topic instead of group chat fallback", () => {
-    mocks.profiles.set("bot-alli", { id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1, kind: "bot", presence: "online" })
+    mocks.profiles.set("bot-alli", {
+      id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A",
+      avatarVersion: 1, kind: "bot", presence: "online",
+    })
     mocks.dms.push({ id: "dm-bot-1", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", kind: "dm" } as never)
     const dmThreadUnread = makeUnreadDm({
       channelId: "th-dm-1", parentChannelId: "dm-bot-1", kind: "dm_thread",
@@ -2489,7 +2492,10 @@ describe("InboxPopover inline reply in Unreads", () => {
     const markedItem = {
       id: "mk-dm-1", channelId: "th-dm-1", parentChannelId: "dm-bot-1", serverId: null,
       channel: "OAuth fix", server: "Alli", note: "Keep", markedAt: "2026-12-25T02:00:00.000Z",
-      m: { id: "m-mk-1", seq: 2, type: "chat" as const, authorId: "bot-alli", authorName: "Alli", content: "Saved", createdAt: "2026-12-25T02:00:00.000Z" },
+      m: {
+        id: "m-mk-1", seq: 2, type: "chat" as const, authorId: "bot-alli",
+        authorName: "Alli", content: "Saved", createdAt: "2026-12-25T02:00:00.000Z",
+      },
     }
     const dmView = renderPopoverWithQuery({ unreadDms: [dmThreadUnread, dmThreadDefault], hasProjectedUnreads: true })
     try {
