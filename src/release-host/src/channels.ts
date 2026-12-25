@@ -15,6 +15,12 @@ import {
 } from "./upstream"
 
 const CANONICAL_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/
+
+export interface VerifiedDaemonManifestMeta {
+  readonly sha256: string
+  readonly sizeBytes: number
+}
 
 interface ReleaseHostChannelPointer {
   readonly schemaVersion: 1
@@ -44,6 +50,8 @@ export type ReleaseHostChannelSyncResult =
       readonly tag: string
       readonly manifestKey: string
       readonly sigKey: string
+      readonly tarballKey: string
+      readonly tarballSigKey: string
       readonly manifestBytes: Uint8Array
       readonly sigBytes: Uint8Array
       readonly manifestEtag: string | null
@@ -220,40 +228,158 @@ function validateSyncPayload(
   return { ok: true, channel: obj.channel, tag: obj.tag, semver }
 }
 
-function isValidMinisigEnvelope(text: string): boolean {
-  const lines = text.replace(/\r?\n$/, "").split(/\r?\n/)
-  if (lines.length !== 4) {
-    return false
-  }
-  return (
-    lines[0].startsWith("untrusted comment: ")
-    && lines[1].length > 0
-    && CANONICAL_BASE64_RE.test(lines[1])
-    && lines[2].startsWith("trusted comment: ")
-    && lines[3].length > 0
-    && CANONICAL_BASE64_RE.test(lines[3])
-  )
+export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>)
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
-function validateManifestJson(
+export function isValidMinisigBytes(
+  bytes: Uint8Array,
+  expected: { readonly file: string; readonly version: string },
+): boolean {
+  let text: string
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return false
+  }
+  const lines = text.replace(/\r?\n$/, "").split(/\r?\n/)
+  if (
+    lines.length !== 4
+    || !lines[0].startsWith("untrusted comment: ")
+    || lines[1].length === 0
+    || !CANONICAL_BASE64_RE.test(lines[1])
+    || !lines[2].startsWith("trusted comment: ")
+    || lines[3].length === 0
+    || !CANONICAL_BASE64_RE.test(lines[3])
+  ) {
+    return false
+  }
+  const fields = new Set(lines[2].slice("trusted comment: ".length).split("\t"))
+  return fields.has(`file:${expected.file}`) && fields.has(`version:${expected.version}`)
+}
+
+function parseValidatedManifestJson(
   raw: unknown,
   expectedChannel: ReleaseHostChannel,
   expectedTag: string,
-): boolean {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return false
-  }
+): VerifiedDaemonManifestMeta | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
-  if (obj.schemaVersion !== 1 || obj.channel !== expectedChannel) {
-    return false
-  }
   const daemon = obj.daemon
-  if (!daemon || typeof daemon !== "object" || Array.isArray(daemon)) {
-    return false
+  if (
+    obj.schemaVersion !== 1
+    || obj.channel !== expectedChannel
+    || !daemon
+    || typeof daemon !== "object"
+    || Array.isArray(daemon)
+  ) {
+    return null
   }
   const daemonObj = daemon as Record<string, unknown>
   const expectedVersion = expectedTag.slice("daemon-v".length)
-  return daemonObj.tag === expectedTag && daemonObj.version === expectedVersion
+  if (
+    daemonObj.tag !== expectedTag
+    || daemonObj.version !== expectedVersion
+    || typeof daemonObj.sha256 !== "string"
+    || !SHA256_HEX_RE.test(daemonObj.sha256)
+    || typeof daemonObj.sizeBytes !== "number"
+    || !Number.isSafeInteger(daemonObj.sizeBytes)
+    || daemonObj.sizeBytes <= 0
+    || daemonObj.sizeBytes > RELEASE_HOST_MAX_BYTES.daemonTarball
+  ) {
+    return null
+  }
+  return { sha256: daemonObj.sha256, sizeBytes: daemonObj.sizeBytes }
+}
+
+export async function readSyncedDaemonManifest(
+  bucket: R2Bucket,
+  channel: ReleaseHostChannel,
+  tag: string,
+): Promise<VerifiedDaemonManifestMeta | null> {
+  const files = CHANNEL_ASSET_FILENAMES[channel]
+  const object = await bucket.get(`daemon/releases/${tag}/${files.manifestFilename}`)
+  if (!object) {
+    return null
+  }
+  try {
+    const parsed: unknown = JSON.parse(await object.text())
+    return parseValidatedManifestJson(parsed, channel, tag)
+  } catch {
+    return null
+  }
+}
+
+export async function readVerifiedDaemonTarball(
+  response: Response,
+  contentLength: number | null,
+  expected: VerifiedDaemonManifestMeta,
+): Promise<{ readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly message: string }> {
+  if (contentLength !== null && contentLength !== expected.sizeBytes) {
+    cancelResponseBodySafely(response)
+    return { ok: false, message: "Upstream daemon tarball size mismatch" }
+  }
+  const read = await readBoundedResponseBytes(response, expected.sizeBytes, contentLength)
+  if (!read.ok || read.bytes.byteLength !== expected.sizeBytes) {
+    return { ok: false, message: "Upstream daemon tarball invalid" }
+  }
+  if ((await computeSha256Hex(read.bytes)) !== expected.sha256) {
+    return { ok: false, message: "Upstream daemon tarball integrity mismatch" }
+  }
+  return { ok: true, bytes: read.bytes }
+}
+
+async function fetchVerifiedAssetPair(options: {
+  readonly baseDownloadUrl: string
+  readonly assetFilename: string
+  readonly sigFilename: string
+  readonly assetMaxBytes: number
+  readonly version: string
+  readonly fetchFn: ReleaseHostFetchFn
+  readonly readAsset: (
+    response: Response,
+    contentLength: number | null,
+  ) => Promise<{ readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly message: string }>
+}): Promise<
+  | { readonly ok: true; readonly assetBytes: Uint8Array; readonly sigBytes: Uint8Array }
+  | { readonly ok: false; readonly status: 404 | 502; readonly message: string }
+> {
+  const [assetFetch, sigFetch] = await Promise.all([
+    fetchAllowlistedAsset({
+      url: `${options.baseDownloadUrl}/${options.assetFilename}`,
+      method: "GET",
+      upstreamKind: "github-release",
+      maxBytes: options.assetMaxBytes,
+      fetchFn: options.fetchFn,
+    }),
+    fetchAllowlistedAsset({
+      url: `${options.baseDownloadUrl}/${options.sigFilename}`,
+      method: "GET",
+      upstreamKind: "github-release",
+      maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
+      fetchFn: options.fetchFn,
+    }),
+  ])
+  if (!assetFetch.ok || !sigFetch.ok) {
+    if (assetFetch.ok) cancelResponseBodySafely(assetFetch.response)
+    if (sigFetch.ok) cancelResponseBodySafely(sigFetch.response)
+    const notFound = (!assetFetch.ok && assetFetch.status === 404) || (!sigFetch.ok && sigFetch.status === 404)
+    return notFound
+      ? { ok: false, status: 404, message: "Release assets not found" }
+      : { ok: false, status: 502, message: "Upstream release asset fetch failed" }
+  }
+  const [assetRead, sigRead] = await Promise.all([
+    options.readAsset(assetFetch.response, assetFetch.contentLength),
+    readBoundedResponseBytes(sigFetch.response, RELEASE_HOST_MAX_BYTES.minisig, sigFetch.contentLength),
+  ])
+  if (!assetRead.ok) {
+    return { ok: false, status: 502, message: assetRead.message }
+  }
+  if (!sigRead.ok || !isValidMinisigBytes(sigRead.bytes, { file: options.assetFilename, version: options.version })) {
+    return { ok: false, status: 502, message: "Upstream release signature envelope invalid" }
+  }
+  return { ok: true, assetBytes: assetRead.bytes, sigBytes: sigRead.bytes }
 }
 
 async function fetchManifestPairBytes(options: {
@@ -261,84 +387,67 @@ async function fetchManifestPairBytes(options: {
   readonly tag: string
   readonly fetchFn: ReleaseHostFetchFn
 }): Promise<
-  | { readonly ok: true; readonly manifestBytes: Uint8Array; readonly sigBytes: Uint8Array }
+  | {
+      readonly ok: true
+      readonly manifestBytes: Uint8Array
+      readonly sigBytes: Uint8Array
+      readonly tarballBytes: Uint8Array
+      readonly tarballSigBytes: Uint8Array
+      readonly tarballFilename: string
+    }
   | { readonly ok: false; readonly status: 404 | 502; readonly message: string }
 > {
   const files = CHANNEL_ASSET_FILENAMES[options.channel]
+  const version = options.tag.slice("daemon-v".length)
+  const tarballFilename = `alook-daemon-${version}.tar.gz`
   const baseDownloadUrl = `https://github.com/${GITHUB_REPO_SLUG}/releases/download/${options.tag}`
-  const [manifestFetch, sigFetch] = await Promise.all([
-    fetchAllowlistedAsset({
-      url: `${baseDownloadUrl}/${files.manifestFilename}`,
-      method: "GET",
-      upstreamKind: "github-release",
-      maxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
-      fetchFn: options.fetchFn,
-    }),
-    fetchAllowlistedAsset({
-      url: `${baseDownloadUrl}/${files.sigFilename}`,
-      method: "GET",
-      upstreamKind: "github-release",
-      maxBytes: RELEASE_HOST_MAX_BYTES.minisig,
-      fetchFn: options.fetchFn,
-    }),
-  ])
 
-  if (!manifestFetch.ok || !sigFetch.ok) {
-    if (manifestFetch.ok) {
-      cancelResponseBodySafely(manifestFetch.response)
-    }
-    if (sigFetch.ok) {
-      cancelResponseBodySafely(sigFetch.response)
-    }
-    const notFound =
-      (!manifestFetch.ok && manifestFetch.status === 404)
-      || (!sigFetch.ok && sigFetch.status === 404)
-    return notFound
-      ? { ok: false, status: 404, message: "Release manifest assets not found" }
-      : { ok: false, status: 502, message: "Upstream release asset fetch failed" }
-  }
+  const manifestPair = await fetchVerifiedAssetPair({
+    baseDownloadUrl,
+    assetFilename: files.manifestFilename,
+    sigFilename: files.sigFilename,
+    assetMaxBytes: RELEASE_HOST_MAX_BYTES.manifestJson,
+    version,
+    fetchFn: options.fetchFn,
+    readAsset: async (response, contentLength) => {
+      const read = await readBoundedResponseBytes(response, RELEASE_HOST_MAX_BYTES.manifestJson, contentLength)
+      return read.ok && read.bytes.byteLength > 0
+        ? { ok: true, bytes: read.bytes }
+        : { ok: false, message: "Upstream release manifest invalid" }
+    },
+  })
+  if (!manifestPair.ok) return manifestPair
 
-  const [manifestRead, sigRead] = await Promise.all([
-    readBoundedResponseBytes(
-      manifestFetch.response,
-      RELEASE_HOST_MAX_BYTES.manifestJson,
-      manifestFetch.contentLength,
-    ),
-    readBoundedResponseBytes(
-      sigFetch.response,
-      RELEASE_HOST_MAX_BYTES.minisig,
-      sigFetch.contentLength,
-    ),
-  ])
-
-  if (
-    !manifestRead.ok
-    || !sigRead.ok
-    || manifestRead.bytes.byteLength === 0
-    || sigRead.bytes.byteLength === 0
-  ) {
-    return { ok: false, status: 502, message: "Upstream release manifest or signature invalid" }
-  }
-
-  // Validate UTF-8 JSON and Minisign envelope read-only; preserve exact verbatim signed bytes.
+  // Validate UTF-8 JSON read-only; preserve exact verbatim signed bytes.
+  let manifestMeta: VerifiedDaemonManifestMeta | null = null
   try {
-    const manifestText = new TextDecoder("utf-8", { fatal: true }).decode(manifestRead.bytes)
-    const parsedManifest: unknown = JSON.parse(manifestText)
-    if (!validateManifestJson(parsedManifest, options.channel, options.tag)) {
-      return { ok: false, status: 502, message: "Upstream release manifest does not match tag or channel" }
-    }
-    const sigText = new TextDecoder("utf-8", { fatal: true }).decode(sigRead.bytes)
-    if (!isValidMinisigEnvelope(sigText)) {
-      return { ok: false, status: 502, message: "Upstream release signature envelope invalid" }
-    }
+    const manifestText = new TextDecoder("utf-8", { fatal: true }).decode(manifestPair.assetBytes)
+    manifestMeta = parseValidatedManifestJson(JSON.parse(manifestText) as unknown, options.channel, options.tag)
   } catch {
-    return { ok: false, status: 502, message: "Upstream release manifest or signature invalid" }
+    return { ok: false, status: 502, message: "Upstream release manifest invalid" }
   }
+  if (!manifestMeta) {
+    return { ok: false, status: 502, message: "Upstream release manifest does not match tag or channel" }
+  }
+
+  const daemonPair = await fetchVerifiedAssetPair({
+    baseDownloadUrl,
+    assetFilename: tarballFilename,
+    sigFilename: `${tarballFilename}.minisig`,
+    assetMaxBytes: manifestMeta.sizeBytes,
+    version,
+    fetchFn: options.fetchFn,
+    readAsset: (response, contentLength) => readVerifiedDaemonTarball(response, contentLength, manifestMeta),
+  })
+  if (!daemonPair.ok) return daemonPair
 
   return {
     ok: true,
-    manifestBytes: manifestRead.bytes,
-    sigBytes: sigRead.bytes,
+    manifestBytes: manifestPair.assetBytes,
+    sigBytes: manifestPair.sigBytes,
+    tarballBytes: daemonPair.assetBytes,
+    tarballSigBytes: daemonPair.sigBytes,
+    tarballFilename,
   }
 }
 
@@ -385,13 +494,21 @@ export async function syncChannelRelease(options: {
   const files = CHANNEL_ASSET_FILENAMES[validated.channel]
   const manifestKey = `daemon/releases/${validated.tag}/${files.manifestFilename}`
   const sigKey = `daemon/releases/${validated.tag}/${files.sigFilename}`
+  const tarballKey = `daemon/releases/${validated.tag}/${pair.tarballFilename}`
+  const tarballSigKey = `${tarballKey}.minisig`
 
-  // Persist both immutable signed artifacts before swapping the channel pointer.
+  // Persist all verified signed artifacts before swapping the channel pointer.
   const [manifestObj, sigObj] = await Promise.all([
     options.bucket.put(manifestKey, pair.manifestBytes, {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
     }),
     options.bucket.put(sigKey, pair.sigBytes, {
+      httpMetadata: { contentType: "text/plain; charset=utf-8" },
+    }),
+    options.bucket.put(tarballKey, pair.tarballBytes, {
+      httpMetadata: { contentType: "application/gzip" },
+    }),
+    options.bucket.put(tarballSigKey, pair.tarballSigBytes, {
       httpMetadata: { contentType: "text/plain; charset=utf-8" },
     }),
   ])
@@ -411,6 +528,8 @@ export async function syncChannelRelease(options: {
     tag: validated.tag,
     manifestKey,
     sigKey,
+    tarballKey,
+    tarballSigKey,
     manifestBytes: pair.manifestBytes,
     sigBytes: pair.sigBytes,
     manifestEtag: manifestObj?.httpEtag ?? null,

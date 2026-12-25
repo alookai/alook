@@ -1,6 +1,14 @@
 export type ReleaseHostChannel = "stable" | "prerelease"
 type ReleaseHostChannelPart = "manifest" | "signature"
 export type ReleaseHostUpstreamKind = "github-release" | "nodejs-dist"
+type ReleaseHostDaemonAssetKind = "tarball" | "tarball-sig" | "manifest" | "manifest-sig"
+
+interface ReleaseHostDaemonReleaseMeta {
+  readonly tag: string
+  readonly version: string
+  readonly channel: ReleaseHostChannel
+  readonly assetKind: ReleaseHostDaemonAssetKind
+}
 
 export const RELEASE_HOST_MAX_BYTES = {
   manifestJson: 256 * 1024,
@@ -65,6 +73,7 @@ export interface ReleaseHostImmutableRoute {
   readonly r2Key: string
   readonly contentType: string
   readonly maxBytes: number
+  readonly daemonRelease?: ReleaseHostDaemonReleaseMeta
 }
 
 interface ReleaseHostRejectedRoute {
@@ -128,23 +137,26 @@ const CHANNEL_ROUTES: Readonly<Record<string, ReleaseHostChannelRoute>> = {
   "/daemon/manifest-prerelease.json.minisig": buildChannelRoute("prerelease", "signature"),
 }
 
-const STATIC_DAEMON_ASSETS: Readonly<Record<string, AssetRule>> = {
-  "manifest.json": MANIFEST_JSON_RULE,
-  "manifest.json.minisig": MINISIG_RULE,
-  "manifest-prerelease.json": MANIFEST_JSON_RULE,
-  "manifest-prerelease.json.minisig": MINISIG_RULE,
+type DaemonAssetRule = AssetRule & { readonly assetKind: ReleaseHostDaemonAssetKind }
+
+const STATIC_DAEMON_ASSETS: Readonly<Record<string, DaemonAssetRule>> = {
+  "manifest.json": { ...MANIFEST_JSON_RULE, assetKind: "manifest" },
+  "manifest.json.minisig": { ...MINISIG_RULE, assetKind: "manifest-sig" },
+  "manifest-prerelease.json": { ...MANIFEST_JSON_RULE, assetKind: "manifest" },
+  "manifest-prerelease.json.minisig": { ...MINISIG_RULE, assetKind: "manifest-sig" },
 }
 
 function matchDaemonReleaseAsset(tag: string, asset: string): ReleaseHostRoute {
   const tagMatch = tag.length <= MAX_DAEMON_TAG_LENGTH ? DAEMON_TAG_RE.exec(tag) : null
   if (!tagMatch) return NOT_FOUND_ROUTE
   const version = tagMatch[1]
-  const matched =
+  const channel: ReleaseHostChannel = version.includes("-") ? "prerelease" : "stable"
+  const matched: DaemonAssetRule | undefined =
     STATIC_DAEMON_ASSETS[asset]
     ?? (asset === `alook-daemon-${version}.tar.gz`
-      ? { contentType: GZIP_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.daemonTarball }
+      ? { contentType: GZIP_CONTENT_TYPE, maxBytes: RELEASE_HOST_MAX_BYTES.daemonTarball, assetKind: "tarball" }
       : asset === `alook-daemon-${version}.tar.gz.minisig`
-        ? MINISIG_RULE
+        ? { ...MINISIG_RULE, assetKind: "tarball-sig" }
         : undefined)
   if (!matched) return NOT_FOUND_ROUTE
   return {
@@ -154,6 +166,7 @@ function matchDaemonReleaseAsset(tag: string, asset: string): ReleaseHostRoute {
     r2Key: `daemon/releases/${tag}/${asset}`,
     contentType: matched.contentType,
     maxBytes: matched.maxBytes,
+    daemonRelease: { tag, version, channel, assetKind: matched.assetKind },
   }
 }
 

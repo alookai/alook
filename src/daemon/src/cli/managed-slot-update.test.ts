@@ -727,4 +727,106 @@ describe("managed-slot-update", () => {
       expect(() => readManagedCurrentPointer(root)).toThrow(/unsafe current\.json/);
     }
   });
+
+  it("falls back to fallbackUrl/fallbackSigUrl on HTTP 200 verification failures while verifying fallback", async () => {
+    const kp = generateMinisignKeypair();
+    const wrongKp = generateMinisignKeypair();
+    const version = "0.1.123";
+    const tarball = buildValidSlotTarGz(version);
+    const sha256 = crypto.createHash("sha256").update(tarball).digest("hex");
+    const tamperedSameSize = Buffer.from(tarball);
+    tamperedSameSize[tamperedSameSize.length - 1] ^= 0xff;
+    const baseUrl = "http://127.0.0.1:45130";
+    const primaryTarUrl = `${baseUrl}/primary/alook-daemon-${version}.tar.gz`;
+    const primarySigUrl = `${baseUrl}/primary/alook-daemon-${version}.tar.gz.minisig`;
+    const fallbackTarUrl = `${baseUrl}/fallback/alook-daemon-${version}.tar.gz`;
+    const fallbackSigUrl = `${baseUrl}/fallback/alook-daemon-${version}.tar.gz.minisig`;
+    const makeSignedManifest = (fbUrl: string, fbSigUrl: string) => {
+      const buf = Buffer.from(JSON.stringify({
+        schemaVersion: 1,
+        channel: "stable",
+        publishedAt: "2026-12-26T00:00:00Z",
+        daemon: {
+          version, minSecurityVersion: "0.1.112", tag: `daemon-v${version}`,
+          url: primaryTarUrl, fallbackUrl: fbUrl, sigUrl: primarySigUrl, fallbackSigUrl: fbSigUrl,
+          sha256, sizeBytes: tarball.length,
+        },
+      }));
+      const sig = signMinisign(
+        buf,
+        kp,
+        `timestamp:1766000900\tfile:manifest.json\tversion:${version}\tmin_security_version:0.1.112\thashed`,
+      );
+      return { buf, sig };
+    };
+    const { buf: manifestBuf, sig: manifestSig } = makeSignedManifest(fallbackTarUrl, fallbackSigUrl);
+    const tarComment = `timestamp:1766000900\tfile:alook-daemon-${version}.tar.gz\tversion:${version}\thashed`;
+    const validTarSig = signMinisign(tarball, kp, tarComment);
+    const wrongKeyTarSig = signMinisign(tarball, wrongKp, tarComment);
+    const runPrep = (root: string, fetchFn: typeof fetch) => prepareManagedSlotUpdate({
+      managedRoot: root,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn,
+      publicKeys: [kp.publicKeyB64],
+      skipHealthCheck: true,
+    });
+
+    const cases = [
+      { name: "size mismatch", primaryTar: tarball.subarray(0, tarball.length - 4), primarySig: validTarSig },
+      { name: "sha256 mismatch", primaryTar: tamperedSameSize, primarySig: validTarSig },
+      { name: "minisign mismatch", primaryTar: tarball, primarySig: wrongKeyTarSig },
+    ];
+    for (const tc of cases) {
+      const root = makeTempDir(`fallback-${tc.name.replace(/\s+/g, "-")}`);
+      seedManagedCurrentJson(root, { currentSlot: "0.1.114" });
+      const seen: string[] = [];
+      const mockFetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        seen.push(url);
+        if (url.endsWith("/manifest.json")) return new Response(manifestBuf, { status: 200 });
+        if (url.endsWith("/manifest.json.minisig")) return new Response(manifestSig, { status: 200 });
+        if (url === primarySigUrl) return new Response(tc.primarySig, { status: 200 });
+        if (url === primaryTarUrl) return new Response(tc.primaryTar, { status: 200 });
+        if (url === fallbackSigUrl) return new Response(validTarSig, { status: 200 });
+        if (url === fallbackTarUrl) return new Response(tarball, { status: 200 });
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const prepared = await runPrep(root, mockFetch);
+      expect(prepared.status, tc.name).toBe("ready");
+      expect(prepared.nextVersion, tc.name).toBe(version);
+      expect(seen, tc.name).toContain(fallbackTarUrl);
+      expect(seen, tc.name).toContain(fallbackSigUrl);
+    }
+
+    // Fallback itself MUST fail closed when its signature/bytes fail verification.
+    const failRoot = makeTempDir("fallback-both-bad");
+    seedManagedCurrentJson(failRoot, { currentSlot: "0.1.114" });
+    const bothBadFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/manifest.json")) return new Response(manifestBuf, { status: 200 });
+      if (url.endsWith("/manifest.json.minisig")) return new Response(manifestSig, { status: 200 });
+      if (url === primarySigUrl || url === fallbackSigUrl) return new Response(wrongKeyTarSig, { status: 200 });
+      if (url === primaryTarUrl || url === fallbackTarUrl) return new Response(tarball, { status: 200 });
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+    await expect(runPrep(failRoot, bothBadFetch)).rejects.toThrow(/Minisign signature verification failed/);
+
+    // Identical fallbackUrl/fallbackSigUrl must NOT fetch primary a second time.
+    const sameRoot = makeTempDir("fallback-same-url");
+    seedManagedCurrentJson(sameRoot, { currentSlot: "0.1.114" });
+    const sameManifest = makeSignedManifest(primaryTarUrl, primarySigUrl);
+    let tarFetches = 0;
+    const sameFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/manifest.json")) return new Response(sameManifest.buf, { status: 200 });
+      if (url.endsWith("/manifest.json.minisig")) return new Response(sameManifest.sig, { status: 200 });
+      if (url === primarySigUrl) return new Response(validTarSig, { status: 200 });
+      if (url === primaryTarUrl) { tarFetches += 1; return new Response(tamperedSameSize, { status: 200 }); }
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+    await expect(runPrep(sameRoot, sameFetch)).rejects.toThrow(/tarball SHA-256 mismatch/);
+    expect(tarFetches).toBe(1);
+  });
 });

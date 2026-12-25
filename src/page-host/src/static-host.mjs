@@ -157,13 +157,14 @@ async function readBodyJson(request, limit = 4096, { allowEmpty = false } = {}) 
   }
 }
 
-function isAllowedDirectFrameRequest(request, origins, selfOrigin) {
+function isAllowedDirectFrameRequest(request, origins, selfOrigin, isPrivate) {
   const dest = request.headers.get("sec-fetch-dest");
+  const mode = request.headers.get("sec-fetch-mode");
   const site = request.headers.get("sec-fetch-site");
   if (dest === "document") return false;
   if (site === "same-origin") return true;
   const referer = request.headers.get("referer");
-  if (!referer) return dest === null && site === null;
+  if (!referer) return !isPrivate && dest === null && mode === null && site === null;
   try {
     const refOrigin = new URL(referer).origin;
     return refOrigin === selfOrigin || origins.includes(refOrigin);
@@ -695,59 +696,47 @@ async function handlePublicShareHost(request, url, env, ctx) {
 }
 
 async function handleContentHost(request, url, env, ctx, origins) {
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return new Response("Method Not Allowed\n", { status: 405, headers: { "cache-control": "no-store" } });
-  }
+  const plain = (body, status) => new Response(body, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
+  if (request.method !== "GET" && request.method !== "HEAD") return plain("Method Not Allowed\n", 405);
   const artifactId = artifactIdFromHostname(url.hostname);
-  if (!artifactId) return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
-
-  if (url.pathname === "/favicon.ico") {
-    return faviconResponse(request.method);
-  }
+  if (!artifactId) return plain("Not Found\n", 404);
+  if (url.pathname === "/favicon.ico") return faviconResponse(request.method);
   if (url.pathname === "/_alook/sdk.js") {
     return new Response(request.method === "HEAD" ? null : ALOOK_PAGE_SDK_JS, {
       status: 200,
-      headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" },
+      headers: {
+        "content-type": "text/javascript; charset=utf-8",
+        "cache-control": "public, max-age=300",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'",
+      },
     });
   }
 
-  if (!isAllowedDirectFrameRequest(request, origins, url.origin)) {
-    return new Response("Forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
-  }
-
-  let isPublic = false;
-  let ver = "";
-  let tokenHash = "";
-  let sig = "";
-  let rawRelPath = "";
-
   const pubMatch = /^\/_pub\/([a-f0-9]{8,32})\/([a-f0-9]{24})\/([^/]+)(?:\/(.*))?$/.exec(url.pathname);
   const privMatch = !pubMatch ? /^\/_p\/([a-f0-9]{8,32})\/([^/]+)(?:\/(.*))?$/.exec(url.pathname) : null;
-  if (pubMatch) {
-    isPublic = true;
-    [, ver, tokenHash, sig, rawRelPath = ""] = pubMatch;
-  } else if (privMatch) {
-    [, ver, sig, rawRelPath = ""] = privMatch;
-  } else {
-    return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
-  }
+  if (!pubMatch && !privMatch) return plain("Not Found\n", 404);
+  const isPublic = Boolean(pubMatch);
+  const ver = pubMatch ? pubMatch[1] : privMatch[1];
+  const tokenHash = pubMatch ? pubMatch[2] : "";
+  const sig = pubMatch ? pubMatch[3] : privMatch[2];
+  const rawRelPath = (pubMatch ? pubMatch[4] : privMatch[3]) ?? "";
 
-  if (!VERSION_RE.test(ver)) {
-    return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
-  }
-  const verified = verifyAccessToken(env.ALOOK_PAGE_SERVICE_KEY, sig, { artifactId, ver, isPublic, tokenHash });
-  if (!verified) {
-    return new Response("Forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  if (!isAllowedDirectFrameRequest(request, origins, url.origin, !isPublic)) return plain("Forbidden\n", 403);
+  if (!VERSION_RE.test(ver)) return plain("Not Found\n", 404);
+  if (!verifyAccessToken(env.ALOOK_PAGE_SERVICE_KEY, sig, { artifactId, ver, isPublic, tokenHash })) {
+    return plain("Forbidden\n", 403);
   }
 
   let decodedPath;
   try { decodedPath = decodeURIComponent(rawRelPath); } catch {
-    return new Response("Bad Request\n", { status: 400, headers: { "cache-control": "no-store" } });
+    return plain("Bad Request\n", 400);
   }
   const normalized = (!decodedPath || decodedPath.endsWith("/")) ? `${decodedPath}index.html` : decodedPath;
-  if (normalized === ".artifact.json" || !isAllowedStaticPagePath(normalized)) {
-    return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
-  }
+  if (normalized === ".artifact.json" || !isAllowedStaticPagePath(normalized)) return plain("Not Found\n", 404);
 
   const cache = isPublic ? getEdgeCache() : null;
   const cacheKeyUrl = cache ? `${url.origin}/_pub/${ver}/${tokenHash}/${normalized}` : null;
@@ -810,18 +799,18 @@ async function handleContentHost(request, url, env, ctx, origins) {
     "cache-control": isHtml ? "private, no-cache" : "private, max-age=31536000, immutable",
     "x-alook-cache": isPublic ? "MISS" : "BYPASS",
   });
-  if (isHtml) {
-    headers.set(
-      "content-security-policy",
-      `connect-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors ${origins.join(" ")}`,
-    );
-  } else if (isJs) {
-    headers.set("content-security-policy", "default-src 'none'; connect-src 'self'");
-  } else if (isSvg) {
-    headers.set("content-security-policy", `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${origins.join(" ")}`);
-  } else if (isXml) {
-    headers.set("content-security-policy", `sandbox; default-src 'none'; frame-ancestors ${origins.join(" ")}`);
-  }
+  const frameAncestors = origins.join(" ");
+  const csp = isHtml
+    ? `connect-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; `
+      + `frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors ${frameAncestors}`
+    : isJs
+      ? "default-src 'none'; connect-src 'self'"
+      : isSvg
+        ? `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${frameAncestors}`
+        : isXml
+          ? `sandbox; default-src 'none'; frame-ancestors ${frameAncestors}`
+          : `default-src 'none'; frame-ancestors ${frameAncestors}`;
+  headers.set("content-security-policy", csp);
 
   if (
     cache

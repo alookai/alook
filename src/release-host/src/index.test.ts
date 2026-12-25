@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { channelPointerKey } from "./channels"
+import { channelPointerKey, computeSha256Hex } from "./channels"
 import {
   clearReleaseHostGitHubOidcJwksCache,
   RELEASE_HOST_GITHUB_OIDC_AUDIENCE,
@@ -257,7 +257,11 @@ async function createSignedOidcFixture(nowMs: number, claimOverrides: Record<str
   }
 }
 
-function makeManifestRaw(channel: "stable" | "prerelease", version: string): string {
+function makeManifestRaw(
+  channel: "stable" | "prerelease",
+  version: string,
+  extra?: { sha256?: string; sizeBytes?: number },
+): string {
   return JSON.stringify(
     {
       schemaVersion: 1,
@@ -265,6 +269,8 @@ function makeManifestRaw(channel: "stable" | "prerelease", version: string): str
       daemon: {
         version,
         tag: `daemon-v${version}`,
+        ...(extra?.sha256 ? { sha256: extra.sha256 } : {}),
+        ...(extra?.sizeBytes !== undefined ? { sizeBytes: extra.sizeBytes } : {}),
       },
     },
     null,
@@ -274,6 +280,27 @@ function makeManifestRaw(channel: "stable" | "prerelease", version: string): str
 
 function makeMinisigRaw(file: string, version: string): string {
   return `untrusted comment: signature from minisign\nRWT8m33rlQbJ\ntrusted comment: timestamp:1\tfile:${file}\tversion:${version}\nR0xPQkFM\n`
+}
+
+async function makeDaemonReleaseFixture(
+  channel: "stable" | "prerelease",
+  version: string,
+  tarball: Uint8Array,
+) {
+  const tag = `daemon-v${version}`
+  const manifestFile = channel === "prerelease" ? "manifest-prerelease.json" : "manifest.json"
+  const tarballName = `alook-daemon-${version}.tar.gz`
+  return {
+    tag,
+    tarballName,
+    tarball,
+    manifest: makeManifestRaw(channel, version, {
+      sha256: await computeSha256Hex(tarball),
+      sizeBytes: tarball.byteLength,
+    }),
+    manifestSig: makeMinisigRaw(manifestFile, version),
+    tarballSig: makeMinisigRaw(tarballName, version),
+  }
 }
 
 describe("release-host routes & method enforcement", () => {
@@ -380,11 +407,18 @@ describe("release-host routes & method enforcement", () => {
 })
 
 describe("release-host SSRF, redirects, caps & immutable caching", () => {
-  it("follows allowlisted GitHub redirect to release-assets.githubusercontent.com and caches in R2", async () => {
+  it("follows allowlisted GitHub redirect to release-assets.githubusercontent.com and caches verified daemon tarball in R2", async () => {
     const { bucket, store } = createFakeR2Bucket()
     const env: ReleaseHostEnv = { RELEASES_BUCKET: bucket }
     const { ctx, flush } = createWaitUntilCollector()
     const tarballBytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 2, 3, 4])
+    const manifestRaw = makeManifestRaw("stable", "0.1.114", {
+      sha256: await computeSha256Hex(tarballBytes),
+      sizeBytes: tarballBytes.byteLength,
+    })
+    await bucket.put("daemon/releases/daemon-v0.1.114/manifest.json", manifestRaw, {
+      httpMetadata: { contentType: "application/json; charset=utf-8" },
+    })
 
     const fetchFn = vi.fn<ReleaseHostFetchFn>(async (input, init) => {
       expect(init?.redirect).toBe("manual")
@@ -595,41 +629,40 @@ describe("release-host OIDC POST /daemon/sync & R2-only channel reads", () => {
     const { ctx } = createWaitUntilCollector()
     const oidc = await createSignedOidcFixture(FIXED_NOW_MS)
 
-    const manifestV116 = makeManifestRaw("stable", "0.1.116")
-    const sigV116 = makeMinisigRaw("manifest.json", "0.1.116")
-    const manifestV117 = makeManifestRaw("stable", "0.1.117")
-    const sigV117 = makeMinisigRaw("manifest.json", "0.1.117")
-    const manifestPre = makeManifestRaw("prerelease", "0.1.117-rc.1")
-    const sigPre = makeMinisigRaw("manifest-prerelease.json", "0.1.117-rc.1")
+    const rel116 = await makeDaemonReleaseFixture("stable", "0.1.116", new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 1, 6]))
+    const rel117 = await makeDaemonReleaseFixture("stable", "0.1.117", new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 1, 7]))
+    const relPre = await makeDaemonReleaseFixture("prerelease", "0.1.117-rc.1", new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 1, 7, 1]))
+    const manifestV116 = rel116.manifest
+    const sigV116 = rel116.manifestSig
+    const manifestV117 = rel117.manifest
+    const manifestPre = relPre.manifest
 
     let failV117Sig = false
 
+    const assetsBySuffix: Record<string, string | Uint8Array> = {
+      [RELEASE_HOST_GITHUB_OIDC_JWKS_URL]: oidc.jwksJson,
+      "/daemon-v0.1.116/manifest.json": rel116.manifest,
+      "/daemon-v0.1.116/manifest.json.minisig": rel116.manifestSig,
+      [`/daemon-v0.1.116/${rel116.tarballName}`]: rel116.tarball,
+      [`/daemon-v0.1.116/${rel116.tarballName}.minisig`]: rel116.tarballSig,
+      "/daemon-v0.1.117/manifest.json": rel117.manifest,
+      [`/daemon-v0.1.117/${rel117.tarballName}`]: rel117.tarball,
+      [`/daemon-v0.1.117/${rel117.tarballName}.minisig`]: rel117.tarballSig,
+      "/daemon-v0.1.117-rc.1/manifest-prerelease.json": relPre.manifest,
+      "/daemon-v0.1.117-rc.1/manifest-prerelease.json.minisig": relPre.manifestSig,
+      [`/daemon-v0.1.117-rc.1/${relPre.tarballName}`]: relPre.tarball,
+      [`/daemon-v0.1.117-rc.1/${relPre.tarballName}.minisig`]: relPre.tarballSig,
+    }
     const fetchFn = vi.fn<ReleaseHostFetchFn>(async (input) => {
       const url = String(input)
-      if (url === RELEASE_HOST_GITHUB_OIDC_JWKS_URL) {
-        return new Response(oidc.jwksJson, { status: 200 })
+      if (url.endsWith("/daemon-v0.1.117/manifest.json.minisig")) {
+        return failV117Sig ? new Response("missing", { status: 404 }) : new Response(rel117.manifestSig, { status: 200 })
       }
-      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.116/manifest.json") {
-        return new Response(manifestV116, { status: 200 })
-      }
-      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.116/manifest.json.minisig") {
-        return new Response(sigV116, { status: 200 })
-      }
-      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.117/manifest.json") {
-        return new Response(manifestV117, { status: 200 })
-      }
-      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.117/manifest.json.minisig") {
-        return failV117Sig
-          ? new Response("missing", { status: 404 })
-          : new Response(sigV117, { status: 200 })
-      }
-      if (url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.117-rc.1/manifest-prerelease.json") {
-        return new Response(manifestPre, { status: 200 })
-      }
-      if (
-        url === "https://github.com/alookai/alook/releases/download/daemon-v0.1.117-rc.1/manifest-prerelease.json.minisig"
-      ) {
-        return new Response(sigPre, { status: 200 })
+      for (const [suffix, body] of Object.entries(assetsBySuffix)) {
+        if (url === suffix || url.endsWith(suffix)) {
+          const len = typeof body === "string" ? new TextEncoder().encode(body).byteLength : body.byteLength
+          return new Response(body, { status: 200, headers: { "Content-Length": String(len) } })
+        }
       }
       throw new Error(`unexpected fetch: ${url}`)
     })
@@ -842,10 +875,12 @@ function createFakeEdgeCache() {
 describe("release-host caches.default edge caching", () => {
   beforeEach(() => clearReleaseHostGitHubOidcJwksCache())
 
-  const makeManifest = (version: string, bom = "") =>
-    `${bom}${JSON.stringify({ schemaVersion: 1, channel: "stable", daemon: { version, tag: `daemon-v${version}` } })}\n`
-  const makeSig = (version: string, ts: number) =>
-    `untrusted comment: v${ts}\nRWT8m33rlQbJ\ntrusted comment: timestamp:${ts}\tfile:manifest.json\tversion:${version}\nR0xPQkFM\n`
+  const makeManifest = async (version: string, tar: Uint8Array, bom = "") => {
+    const sha256 = await computeSha256Hex(tar)
+    return `${bom}${makeManifestRaw("stable", version, { sha256, sizeBytes: tar.byteLength })}`
+  }
+  const makeSig = (version: string, ts: number, file = "manifest.json") =>
+    `untrusted comment: v${ts}\nRWT8m33rlQbJ\ntrusted comment: timestamp:${ts}\tfile:${file}\tversion:${version}\nR0xPQkFM\n`
 
   it("serves atomic channel pair (manifest + .minisig) from caches.default with 0 R2 calls, handles BOM, TTL expiry, Range, missing R2 object, and atomic OIDC sync swap", async () => {
     const { bucket, store } = createFakeR2Bucket()
@@ -858,21 +893,32 @@ describe("release-host caches.default edge caching", () => {
     const oidc = await createSignedOidcFixture(nowMs)
 
     // Include UTF-8 BOM on manifestV1 to verify signed bytes never drop leading BOM (P2-2).
-    const manifestV1 = makeManifest("0.1.114", "\uFEFF")
+    const tarV1 = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 1, 4])
+    const tarV2 = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 1, 5])
+    const manifestV1 = await makeManifest("0.1.114", tarV1, "\uFEFF")
     const sigV1 = makeSig("0.1.114", 1)
-    const manifestV2 = makeManifest("0.1.115")
+    const tarSigV1 = makeSig("0.1.114", 1, "alook-daemon-0.1.114.tar.gz")
+    const manifestV2 = await makeManifest("0.1.115", tarV2)
     const sigV2 = makeSig("0.1.115", 2)
-    const assets: Record<string, string> = {
+    const tarSigV2 = makeSig("0.1.115", 2, "alook-daemon-0.1.115.tar.gz")
+    const assets: Record<string, string | Uint8Array> = {
       [RELEASE_HOST_GITHUB_OIDC_JWKS_URL]: oidc.jwksJson,
       "/daemon-v0.1.114/manifest.json": manifestV1,
       "/daemon-v0.1.114/manifest.json.minisig": sigV1,
+      "/daemon-v0.1.114/alook-daemon-0.1.114.tar.gz": tarV1,
+      "/daemon-v0.1.114/alook-daemon-0.1.114.tar.gz.minisig": tarSigV1,
       "/daemon-v0.1.115/manifest.json": manifestV2,
       "/daemon-v0.1.115/manifest.json.minisig": sigV2,
+      "/daemon-v0.1.115/alook-daemon-0.1.115.tar.gz": tarV2,
+      "/daemon-v0.1.115/alook-daemon-0.1.115.tar.gz.minisig": tarSigV2,
     }
     const fetchFn = vi.fn<ReleaseHostFetchFn>(async (input) => {
       const url = String(input)
       for (const [suffix, body] of Object.entries(assets)) {
-        if (url === suffix || url.endsWith(suffix)) return new Response(body, { status: 200 })
+        if (url === suffix || url.endsWith(suffix)) {
+          const len = typeof body === "string" ? new TextEncoder().encode(body).byteLength : body.byteLength
+          return new Response(body, { status: 200, headers: { "Content-Length": String(len) } })
+        }
       }
       throw new Error(`unexpected fetch: ${url}`)
     })
@@ -1050,5 +1096,207 @@ describe("release-host caches.default edge caching", () => {
     const res = await req("/node/v22.15.0/SHASUMS256.txt", undefined, brokenCache, okFetch)
     expect(res.status).toBe(200); expect(await res.text()).toBe(shasums)
     await flush()
+  })
+})
+
+describe("release-host daemon tarball pinning & anti-poisoning", () => {
+  const FIXED_NOW_MS = Date.parse("2026-12-26T00:00:00Z")
+
+  beforeEach(() => clearReleaseHostGitHubOidcJwksCache())
+
+  function makeSyncFetch(
+    jwksJson: string,
+    tarballName: string,
+    handlers: {
+      manifest: () => Response
+      manifestSig: () => Response
+      tarball: () => Response
+      tarballSig: () => Response
+    },
+  ): ReleaseHostFetchFn {
+    return vi.fn<ReleaseHostFetchFn>(async (input) => {
+      const url = String(input)
+      if (url === RELEASE_HOST_GITHUB_OIDC_JWKS_URL) return new Response(jwksJson, { status: 200 })
+      if (url.endsWith("/manifest.json")) return handlers.manifest()
+      if (url.endsWith("/manifest.json.minisig")) return handlers.manifestSig()
+      if (url.endsWith(`/${tarballName}`)) return handlers.tarball()
+      if (url.endsWith(`/${tarballName}.minisig`)) return handlers.tarballSig()
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+  }
+
+  it("refuses to pin unsynced or mismatched daemon tarballs/sigs and populates verified bytes during POST /daemon/sync", async () => {
+    const { bucket, store } = createFakeR2Bucket()
+    const env: ReleaseHostEnv = { RELEASES_BUCKET: bucket }
+    const { ctx, flush } = createWaitUntilCollector()
+    const edge = createFakeEdgeCache()
+    const oidc = await createSignedOidcFixture(FIXED_NOW_MS)
+
+    const validTarball = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 11, 22, 33, 44, 55, 66])
+    const poisonedTarball = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 99, 99, 99, 99, 99, 99])
+    const rel = await makeDaemonReleaseFixture("stable", "0.1.125", validTarball)
+    let servePoisoned = true
+    const fetchFn = makeSyncFetch(oidc.jwksJson, rel.tarballName, {
+      manifest: () => new Response(rel.manifest, { status: 200 }),
+      manifestSig: () => new Response(rel.manifestSig, { status: 200 }),
+      tarball: () => {
+        const body = servePoisoned ? poisonedTarball : validTarball
+        return new Response(body, { status: 200, headers: { "Content-Length": String(body.byteLength) } })
+      },
+      tarballSig: () => new Response(rel.tarballSig, {
+        status: 200,
+        headers: { "Content-Length": String(rel.tarballSig.length) },
+      }),
+    })
+    const req = (path: string, init?: RequestInit) => handleReleaseHostRequest(
+      new Request(`https://releases.alook.ai${path}`, init),
+      env,
+      ctx,
+      { fetchFn, now: () => FIXED_NOW_MS, cache: edge.cache },
+    )
+    const postSync = () => req("/daemon/sync", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${oidc.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: "stable", tag: rel.tag }),
+    })
+    const tarKey = `daemon/releases/${rel.tag}/${rel.tarballName}`
+
+    // 1. Unauthenticated GET before POST /daemon/sync MUST NOT pin into R2 or return immutable.
+    const unsyncedTar = await req(`/${tarKey}`)
+    expect(unsyncedTar.status).toBe(200)
+    expect(unsyncedTar.headers.get("cache-control")).toBe("no-store")
+    await unsyncedTar.arrayBuffer()
+    await flush()
+    expect(store.has(tarKey)).toBe(false)
+    expect(edge.entries.size).toBe(0)
+
+    const unsyncedSig = await req(`/${tarKey}.minisig`)
+    expect(unsyncedSig.status).toBe(200)
+    expect(unsyncedSig.headers.get("cache-control")).toBe("no-store")
+    await flush()
+    expect(store.has(`${tarKey}.minisig`)).toBe(false)
+    expect(edge.entries.size).toBe(0)
+
+    // 2. POST /daemon/sync rejects mismatched upstream tarball with 502 and writes 0 keys to R2.
+    expect((await postSync()).status).toBe(502)
+    expect(store.size).toBe(0)
+
+    // 3. Valid POST /daemon/sync verifies & populates manifest, sig, tarball, and tarball.minisig in R2.
+    servePoisoned = false
+    expect((await postSync()).status).toBe(200)
+    expect(store.get(tarKey)?.bytes).toEqual(validTarball)
+    expect(new TextDecoder().decode(store.get(`${tarKey}.minisig`)?.bytes)).toBe(rel.tarballSig)
+
+    // 4. Missing R2 tarball under synced manifest rejects poisoned upstream 502 no-store without pinning.
+    store.delete(tarKey)
+    servePoisoned = true
+    const mismatchGet = await req(`/${tarKey}`)
+    expect(mismatchGet.status).toBe(502)
+    expect(mismatchGet.headers.get("cache-control")).toBe("no-store")
+    expect(store.has(tarKey)).toBe(false)
+
+    // 5. Cold Range request on synced tarball verifies full bytes, pins to R2, and returns 206.
+    servePoisoned = false
+    const coldRanged = await req(`/${tarKey}`, { headers: { Range: "bytes=0-3" } })
+    expect(coldRanged.status).toBe(206)
+    expect(coldRanged.headers.get("content-range")).toBe(`bytes 0-3/${validTarball.byteLength}`)
+    expect(store.get(tarKey)?.bytes).toEqual(validTarball)
+
+    // 6. Re-sync overwrites corrupted R2 tarball and purges stale immutable edge cache.
+    await bucket.put(tarKey, poisonedTarball)
+    const staleEdgeKey = `https://release-host.internal/immutable/${tarKey}.minisig`
+    await edge.cache.put(staleEdgeKey, new Response("stale-sig", { status: 200 }))
+    expect((await postSync()).status).toBe(200)
+    expect(store.get(tarKey)?.bytes).toEqual(validTarball)
+    expect(edge.entries.has(staleEdgeKey)).toBe(false)
+  })
+
+  it("handles daemon sync and uncached GET/HEAD error paths without writing unverified bytes to R2", async () => {
+    const { bucket, store } = createFakeR2Bucket()
+    const env: ReleaseHostEnv = { RELEASES_BUCKET: bucket }
+    const { ctx } = createWaitUntilCollector()
+    const oidc = await createSignedOidcFixture(FIXED_NOW_MS)
+
+    const validTarball = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 7, 8, 9, 10])
+    const rel = await makeDaemonReleaseFixture("stable", "0.1.126", validTarball)
+    const tarKey = `daemon/releases/${rel.tag}/${rel.tarballName}`
+    const call = (path: string, fetchFn: ReleaseHostFetchFn, init?: RequestInit) => handleReleaseHostRequest(
+      new Request(`https://releases.alook.ai${path}`, init),
+      env,
+      ctx,
+      { fetchFn, now: () => FIXED_NOW_MS },
+    )
+    const syncInit: RequestInit = {
+      method: "POST",
+      headers: { Authorization: `Bearer ${oidc.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: "stable", tag: rel.tag }),
+    }
+    const okResp = (body: BodyInit | null, cl?: number) => new Response(body, {
+      status: 200,
+      headers: cl !== undefined ? { "Content-Length": String(cl) } : undefined,
+    })
+    const okTarResp = () => okResp(validTarball, validTarball.byteLength)
+    const shortTar = validTarball.subarray(0, 4)
+    const wrongChanManifest = JSON.stringify({ schemaVersion: 1, channel: "prerelease", daemon: {} })
+
+    // Sync failure modes: missing tarball (404), wrong Content-Length / length / sig / invalid manifest (502).
+    const syncCases: Array<{
+      name: string
+      expected: number
+      manifest?: () => Response
+      tarball?: () => Response
+      tarballSig?: () => Response
+    }> = [
+      { name: "missing tarball 404", expected: 404, tarball: () => new Response("missing", { status: 404 }) },
+      { name: "mismatched tarball Content-Length", expected: 502, tarball: () => okResp(shortTar, 4) },
+      { name: "mismatched tarball body length without Content-Length", expected: 502, tarball: () => okResp(shortTar) },
+      { name: "wrong-file tarball minisig", expected: 502, tarballSig: () => okResp(makeMinisigRaw("other.tar.gz", "0.1.126")) },
+      { name: "non-utf8 tarball minisig", expected: 502, tarballSig: () => okResp(new Uint8Array([0xff, 0xfe, 0x00])) },
+      { name: "non-object manifest", expected: 502, manifest: () => okResp("[]") },
+      { name: "corrupt json manifest", expected: 502, manifest: () => okResp("{bad") },
+      { name: "wrong-channel manifest", expected: 502, manifest: () => okResp(wrongChanManifest) },
+      { name: "manifest missing sha256/sizeBytes", expected: 502, manifest: () => okResp(makeManifestRaw("stable", "0.1.126")) },
+    ]
+    for (const tc of syncCases) {
+      const fetchFn = makeSyncFetch(oidc.jwksJson, rel.tarballName, {
+        manifest: tc.manifest ?? (() => okResp(rel.manifest)),
+        manifestSig: () => okResp(rel.manifestSig),
+        tarball: tc.tarball ?? okTarResp,
+        tarballSig: tc.tarballSig ?? (() => okResp(rel.tarballSig)),
+      })
+      const res = await call("/daemon/sync", fetchFn, syncInit)
+      expect(res.status, tc.name).toBe(tc.expected)
+      expect(store.size, tc.name).toBe(0)
+    }
+
+    // Uncached daemon release HEAD / missing Content-Length / invalid or truncated sig / uncached manifest.
+    const unsyncedHead = await call(`/${tarKey}`, async () => okResp(null, 8), { method: "HEAD" })
+    expect(unsyncedHead.status).toBe(200)
+    expect(unsyncedHead.headers.get("cache-control")).toBe("no-store")
+    expect((await call(`/${tarKey}`, async () => okResp(validTarball))).status).toBe(502)
+
+    const badSigGet = await call(`/${tarKey}.minisig`, async () => okResp("not-a-minisig"))
+    expect(badSigGet.status).toBe(502)
+    expect(badSigGet.headers.get("cache-control")).toBe("no-store")
+    expect((await call(`/${tarKey}.minisig`, async () => okResp("abc", 100))).status).toBe(502)
+
+    const uncachedManifest = await call(`/daemon/releases/${rel.tag}/manifest.json`, async () => okResp(rel.manifest))
+    expect(uncachedManifest.status).toBe(200)
+    expect(uncachedManifest.headers.get("cache-control")).toBe("no-store")
+    expect(store.size).toBe(0)
+
+    // Synced manifest with mismatched HEAD / GET Content-Length or truncated body -> 502 no-store, no R2 write.
+    await bucket.put(`daemon/releases/${rel.tag}/manifest.json`, rel.manifest)
+    expect((await call(`/${tarKey}`, async () => okResp(null, 4), { method: "HEAD" })).status).toBe(502)
+    expect((await call(`/${tarKey}`, async () => okResp(shortTar, 4))).status).toBe(502)
+    expect((await call(`/${tarKey}`, async () => okResp(shortTar))).status).toBe(502)
+    expect(store.has(tarKey)).toBe(false)
+
+    // Corrupt R2 manifest JSON falls back safely to unsynced (no-store, no R2 pin).
+    await bucket.put(`daemon/releases/${rel.tag}/manifest.json`, "{corrupt-json")
+    const corruptManifestRes = await call(`/${tarKey}`, async () => okTarResp())
+    expect(corruptManifestRes.status).toBe(200)
+    expect(corruptManifestRes.headers.get("cache-control")).toBe("no-store")
+    expect(store.has(tarKey)).toBe(false)
   })
 })

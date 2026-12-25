@@ -501,14 +501,32 @@ export async function prepareManagedSlotUpdate(options: {
     if (!releaseVersionGte(daemon.minSecurityVersion, cur.minSecurityVersion)) throw new Error("minSecurityVersion downgrade rejected");
     if (!releaseVersionGte(daemon.version, cur.minSecurityVersion)) throw new Error("manifest violates minSecurityVersion floor");
     if (daemon.version === runningVersion || !releaseVersionGte(daemon.version, runningVersion) || !releaseVersionGte(daemon.version, cur.currentSlot)) return { status: "not_newer", managedRoot };
-    const fetchOrFallback = (primary: string, fallback: string | undefined, cap: number) =>
-      fetchBytes(primary, cap, fallback ? Math.max(1_000, Math.floor(remainingMs() / 2)) : remainingMs()).catch((e) =>
-        (!fallback || totalCtrl.signal.aborted || signal?.aborted) ? Promise.reject(e) : fetchBytes(fallback, cap, remainingMs()));
-    const tarballSigText = (await fetchOrFallback(daemon.sigUrl, daemon.fallbackSigUrl, 4096)).toString("utf8");
-    const tarballBytes = await fetchOrFallback(daemon.url, daemon.fallbackUrl, SLOT_MAX_BYTES);
-    if (tarballBytes.length !== daemon.sizeBytes) throw new Error("tarball size mismatch");
-    if (crypto.createHash("sha256").update(tarballBytes).digest("hex") !== daemon.sha256) throw new Error("tarball SHA-256 mismatch");
-    verifyMinisignBytes(tarballBytes, tarballSigText, publicKeys, { file: `alook-daemon-${daemon.version}.tar.gz`, version: daemon.version });
+    const fallbackUrl = daemon.fallbackUrl ?? daemon.url;
+    const fallbackSigUrl = daemon.fallbackSigUrl ?? daemon.sigUrl;
+    const hasFallback = fallbackUrl !== daemon.url || fallbackSigUrl !== daemon.sigUrl;
+    const fetchAndVerifyTarball = async (tarballUrl: string, sigUrl: string, budgetMs: number): Promise<Buffer> => {
+      const attemptDeadline = Date.now() + budgetMs;
+      const attemptBudget = () => Math.max(1, attemptDeadline - Date.now());
+      const tarballSigText = (await fetchBytes(sigUrl, 4096, attemptBudget())).toString("utf8");
+      const tarballBytes = await fetchBytes(tarballUrl, SLOT_MAX_BYTES, attemptBudget());
+      if (tarballBytes.length !== daemon.sizeBytes) throw new Error("tarball size mismatch");
+      if (crypto.createHash("sha256").update(tarballBytes).digest("hex") !== daemon.sha256) {
+        throw new Error("tarball SHA-256 mismatch");
+      }
+      verifyMinisignBytes(tarballBytes, tarballSigText, publicKeys, {
+        file: `alook-daemon-${daemon.version}.tar.gz`,
+        version: daemon.version,
+      });
+      return tarballBytes;
+    };
+    const primaryBudget = hasFallback ? Math.max(1_000, Math.floor(remainingMs() / 2)) : remainingMs();
+    let tarballBytes: Buffer;
+    try {
+      tarballBytes = await fetchAndVerifyTarball(daemon.url, daemon.sigUrl, primaryBudget);
+    } catch (primaryErr) {
+      if (!hasFallback || totalCtrl.signal.aborted || signal?.aborted) throw primaryErr;
+      tarballBytes = await fetchAndVerifyTarball(fallbackUrl, fallbackSigUrl, remainingMs());
+    }
     const staged = extractManagedSlotToStaging(tarballBytes, managedRoot, daemon.version);
     try {
       if (!skipHealthCheck) {
