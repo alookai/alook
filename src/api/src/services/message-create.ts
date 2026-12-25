@@ -488,7 +488,7 @@ export async function createCommunityMessage(
   }
 
   const qualifiesForFirstAgentReply =
-    authorKind === "bot" && (source === "cli" || source === "daemon-http")
+    authorKind === "bot" && type !== "system" && (source === "cli" || source === "daemon-http")
   const messageId =
     qualifiesForFirstAgentReply || extraStatementsForMessage ? generateApiId() : undefined
   const messageStatements = messageId ? (extraStatementsForMessage?.(messageId) ?? []) : []
@@ -708,7 +708,11 @@ export async function createCommunityMessage(
       ? { channelIsPrivate: resolvedChannelIsPrivate }
       : {}),
     ...(resolvedParentChannel !== undefined ? { parentChannel: resolvedParentChannel } : {}),
-    ...(target.kind !== "dm" && resolvedChannelRef ? { channelRef: resolvedChannelRef } : {}),
+    ...(target.kind !== "dm"
+      && !(target.kind === "thread" && target.dmOtherUserId)
+      && resolvedChannelRef
+      ? { channelRef: resolvedChannelRef }
+      : {}),
     attentionIds: committedAttentionIds,
     ...(!hasAttachments ? { attachments: [] } : {}),
     ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),

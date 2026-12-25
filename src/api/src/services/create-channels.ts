@@ -310,7 +310,10 @@ export async function createThreadForUser(
     }
   }
   const channel = auth.value.channel
-  if (!["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
+  if (channel.type === "dm") {
+    return { ok: false, status: 400, error: "can't start a thread on a DM message" }
+  }
+  if (!["text", "forum", "thread", "group_dm"].includes(channel.type ?? "")) {
     return { ok: false, status: 404, error: "message not found" }
   }
 
@@ -581,20 +584,23 @@ export async function createDmThreadForOwnerBot(
   if ((isBot && (!actor.isActive || (reqBotId && reqBotId !== actor.userId))) || badParent || (!isBot && !ownedBot?.isActive)) {
     return { ok: false as const, status: 403 as const, error: "forbidden: owner/owned active bot DM only" }
   }
+  const [blocked, peer] = await Promise.all([
+    queries.communityFriendship.isBlocked(deps.db, ownerId, botId),
+    isBot ? queries.user.getUserPublic(deps.db, ownerId) : Promise.resolve(ownedBot),
+  ])
+  if (blocked) return { ok: false as const, status: 403 as const, error: "blocked" }
+  if (!peer) return { ok: false as const, status: 403 as const, error: "forbidden: owner/owned active bot DM only" }
   const dmId = parentId || (await queries.communityDm.createOrGetDM(deps.db, { userId1: ownerId, userId2: botId })).id
-  const peer = isBot ? await queries.user.getUserPublic(deps.db, ownerId) : ownedBot
   const created = await createMessageWithThread(deps, {
     authorId: actor.userId, authorKind: isBot ? "bot" : "human", parentChannelId: dmId, serverId: null,
     body: { content: name }, threadName: name, skipAuthorWatermark: true,
     source: isBot ? "cli" : "web", dmOtherUserId: isBot ? ownerId : botId,
   })
   if (!created.ok) return { ok: false as const, status: created.status, error: created.error }
-  const ref = peer
-    ? (formatCanonicalRef({
-        type: "thread",
-        peerSegment: formatHandle(peer.name, peer.discriminator),
-        rootSeq: created.message.seq,
-      }) ?? undefined)
-    : undefined
+  const ref = formatCanonicalRef({
+    type: "thread",
+    peerSegment: formatHandle(peer.name, peer.discriminator),
+    rootSeq: created.message.seq,
+  }) ?? undefined
   return { ok: true as const, value: { channel: created.thread, ...(ref ? { ref } : {}) } }
 }

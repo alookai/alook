@@ -23,6 +23,7 @@ export type ChannelScopeDescriptor = {
   parentChannelId: string | null;
   creatorId: string | null;
   anchorId: string;
+  anchorType?: string | null;
   anchorCreatorId: string | null;
   anchorBotDefaultPermission: string;
   isPrivate: boolean;
@@ -81,6 +82,7 @@ export async function getChannelScopeDescriptors(
     parentChannelId: row.parentChannelId,
     creatorId: row.creatorId,
     anchorId: row.anchorId ?? row.parentChannelId ?? row.id,
+    anchorType: row.anchorType ?? row.type,
     anchorCreatorId: row.anchorCreatorId ?? null,
     anchorBotDefaultPermission: row.anchorBotDefaultPermission ?? "write",
     isPrivate: (row.anchorPrivate ?? 0) === 1,

@@ -29,7 +29,6 @@ import {
   gte,
   inArray,
   isNull,
-  ne,
   notInArray,
   or,
   sql,
@@ -489,6 +488,7 @@ function activationCursorCatchupBuilder(
     .orderBy(desc(latestMessage.createdAt), desc(latestMessage.id))
     .limit(1);
 
+  const parentCh = aliasedTable(communityChannel, "act_parent_ch");
   const participatingSql = sql<number>`CASE WHEN ${channel.type} IN ('dm', 'group_dm', 'thread', 'work_thread') THEN 1 ELSE 0 END`;
   const latestVisibleMessages = db.select({
     accountId: sql<string>`${botId}`.as("account_id"),
@@ -502,10 +502,15 @@ function activationCursorCatchupBuilder(
     updatedRev: sql<number>`0`.as("updated_rev"),
   })
     .from(channel)
+    .leftJoin(parentCh, eq(parentCh.id, channel.parentChannelId))
     .innerJoin(message, eq(message.id, sql<string>`COALESCE((${latestSequencedId}), (${latestLegacyId}))`))
     .where(and(
       exists(ownerScopedBotIds(db, botId, ownerId, false)),
-      or(inArray(channel.serverId, serverIds), inArray(channel.id, accessChannelIds)),
+      or(
+        inArray(channel.serverId, serverIds),
+        inArray(channel.id, accessChannelIds),
+        inArray(channel.parentChannelId, accessChannelIds),
+      ),
       or(notInArray(channel.type, participantTypes), inArray(channel.id, notifyChannelIds)),
       channelReadableSql(botId, {
         id: channel.id,
@@ -514,7 +519,10 @@ function activationCursorCatchupBuilder(
         parentChannelId: channel.parentChannelId,
         creatorId: channel.creatorId,
       }),
-      or(ne(channel.type, "dm"), dmPeerReadableSql(db, botId, channel.id)),
+      or(
+        sql`COALESCE(${parentCh.type}, ${channel.type}) != 'dm'`,
+        dmPeerReadableSql(db, botId, sql<string>`COALESCE(${channel.parentChannelId}, ${channel.id})`),
+      ),
     ));
 
   return db

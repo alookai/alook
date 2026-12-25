@@ -111,7 +111,7 @@ export async function resolveTargetForMember(
     }
   }
   if (res.code === "thread_not_found" && res.rootMessageId) {
-    if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
+    if (parsed.server === DM_SERVER || !opts?.createThreadIfMissing || !opts.fanoutDeps) {
       return { error: 404, message: "thread not found" }
     }
     const created = await createThreadForUser(opts.fanoutDeps, {
@@ -292,10 +292,12 @@ export async function resolveMessageTarget(
   if (!kernelRes.ok && descriptor.ref !== undefined && parsedRef !== undefined) {
     const canCreateThread =
       kernelRes.code === "thread_not_found"
+      && parsedRef.server !== DM_SERVER
       && Boolean(descriptor.createThreadIfMissing && descriptor.fanoutDeps)
     const canCreateDm =
       kernelRes.code === "not_found"
       && parsedRef.server === DM_SERVER
+      && parsedRef.threadRootSeq === undefined
       && Boolean(descriptor.createDmIfMissing)
     if (canCreateThread || canCreateDm) {
       const created = await resolveTargetForMember(db, userId, descriptor.ref, {

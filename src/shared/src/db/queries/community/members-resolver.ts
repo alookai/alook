@@ -70,6 +70,7 @@ export type PreloadedChannelScope = {
   botDefaultPermission?: string | null;
   isPrivate?: boolean;
   anchorScope?: {
+    type?: string | null;
     isPrivate: boolean;
     creatorId: string | null;
     botDefaultPermission: string | null;
@@ -119,13 +120,17 @@ export async function resolveChannelContentRecipientUserIds(
     serverId: string | null;
     parentChannelId: string | null;
     anchorId: string;
+    anchorType?: string | null;
     anchorCreatorId: string | null;
     anchorBotDefaultPermission: string | null | undefined;
     isPrivate: boolean;
   } | null = null;
 
   if (preloadedChannel && preloadedChannel.id === channelId) {
-    if (Boolean(preloadedChannel.serverId) && Boolean(preloadedChannel.parentChannelId) && !preloadedChannel.anchorScope) {
+    if (
+      Boolean(preloadedChannel.parentChannelId)
+      && (preloadedChannel.serverId ? !preloadedChannel.anchorScope : !preloadedChannel.anchorScope?.type)
+    ) {
       scope = await runQuery("scope-members", () => getChannelScopeDescriptor(db, channelId));
     } else {
       const anchor = preloadedChannel.parentChannelId ? preloadedChannel.anchorScope : undefined;
@@ -148,6 +153,7 @@ export async function resolveChannelContentRecipientUserIds(
         serverId: preloadedChannel.serverId,
         parentChannelId: preloadedChannel.parentChannelId,
         anchorId: preloadedChannel.parentChannelId ?? preloadedChannel.id,
+        anchorType: anchor?.type ?? preloadedChannel.type,
         anchorCreatorId: anchor ? anchor.creatorId : preloadedChannel.creatorId,
         anchorBotDefaultPermission: anchor ? (anchor.botDefaultPermission ?? "write") : preloadedChannel.botDefaultPermission,
         isPrivate,
@@ -165,9 +171,10 @@ export async function resolveChannelContentRecipientUserIds(
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
   }
   if (!scope.serverId) {
-    return scope.parentChannelId
-      ? runQuery("dm-members", () => listChannelMemberUserIds(db, scope.parentChannelId!))
-      : [];
+    if (!scope.parentChannelId) return [];
+    return scope.anchorType === "dm"
+      ? runQuery("dm-members", () => listReadableDmMemberUserIds(db, scope.parentChannelId!))
+      : runQuery("dm-members", () => listChannelMemberUserIds(db, scope.parentChannelId!));
   }
   if (!scope.isPrivate) {
     return runQuery("scope-members", () =>
@@ -217,7 +224,11 @@ export async function resolveChannelsContentRecipientUserIdsBatch(
       }
     } else if (!scope.serverId) {
       const pid = scope.parentChannelId;
-      if (pid && !waveTaskMap.has(`u:${pid}`)) {
+      if (pid && scope.anchorType === "dm") {
+        if (!waveTaskMap.has(`dm:${pid}`)) {
+          waveTaskMap.set(`dm:${pid}`, { kind: "dm", query: buildListReadableDmMemberPairsQuery(db, pid) });
+        }
+      } else if (pid && !waveTaskMap.has(`u:${pid}`)) {
         waveTaskMap.set(`u:${pid}`, { kind: "users", query: buildListChannelMemberUserIdsQuery(db, pid) });
       }
     } else if (!scope.isPrivate) {

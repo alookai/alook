@@ -86,7 +86,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       auth.value.surface === "dm" ? queries.communityBot?.getBotOwnedBy?.(db, auth.value.dm.otherUserId, userId) : null,
     ])
     const readable = !channel.archived || Boolean(archivedPost)
-    const communicable = readable && canCommunicateRaw
+    const communicable = readable && (canCommunicateRaw || Boolean(dmOwnedBot))
     return writeCommunityChannelRead(
       channelId,
       pinnedAt !== undefined ? { ...channel, pinnedAt } : channel,

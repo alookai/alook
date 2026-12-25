@@ -339,8 +339,10 @@ export async function listDmIdsWithSidechats(db: Database, dmChannelIds: readonl
 export async function resolveOwnerDmOrThreadTarget(
   db: Database, ownerId: string, botId: string, targetChannelId?: string,
 ): Promise<string | null> {
-  const dm = await createOrGetDM(db, { userId1: ownerId, userId2: botId });
-  if (!targetChannelId || targetChannelId === dm.id) return dm.id;
+  if (!targetChannelId) return (await createOrGetDM(db, { userId1: ownerId, userId2: botId })).id;
+  const dm = await getDMBetween(db, ownerId, botId);
+  if (!dm) return null;
+  if (targetChannelId === dm.id) return dm.id;
   const [child] = await db.select({ id: communityChannel.id }).from(communityChannel)
     .where(and(
       eq(communityChannel.id, targetChannelId),

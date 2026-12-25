@@ -384,12 +384,19 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       const ackPulled = parsed.data.ackPulled === true
       const shouldReturnAckResult = preAckCursors.length > 0 || ackPulled
 
+      const { channelId: onlyChId, excludeChannelIds, excludeDmChildThreads } = parsed.data
+      const excludedSet = excludeChannelIds?.length ? new Set(excludeChannelIds) : undefined
+      const ackScope =
+        onlyChId || excludedSet || excludeDmChildThreads
+          ? { onlyChannelId: onlyChId, excludeChannelIds: excludedSet, excludeDmChildThreads }
+          : undefined
       const prefetchedUsers = new Map<string, { id: string; name: string; discriminator: string }>()
       const [preAckResult, pulled] = await Promise.all([
         preAckCursors.length > 0
           ? applyBotAckCursors(db, botUserId, preAckCursors, {
               isolateTransientErrors: true,
               callerKind: "bot",
+              ...(ackScope ? { scope: ackScope } : {}),
             })
           : Promise.resolve(null),
         withD1Retry(
@@ -398,10 +405,18 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         ),
       ])
       const { markedCount, resolvedChannels, prefetchedScopeRefs } = pulled
-      const { channelId: onlyChId, excludeChannelIds } = parsed.data
-      if (onlyChId || excludeChannelIds?.length) {
-        const blocked = excludeChannelIds?.length ? new Set(excludeChannelIds) : null
-        const keep = (id: string) => (!onlyChId || id === onlyChId) && !blocked?.has(id)
+      if (ackScope) {
+        const keep = (id: string) => {
+          if (onlyChId && id !== onlyChId) return false
+          if (excludedSet?.has(id)) return false
+          if (excludeDmChildThreads) {
+            const ch = resolvedChannels.get(id)
+            if (ch?.parentChannelId && resolvedChannels.get(ch.parentChannelId)?.type === "dm") {
+              return false
+            }
+          }
+          return true
+        }
         pulled.allIds = pulled.allIds.filter(keep)
         pulled.mentionsIds = pulled.mentionsIds.filter(keep)
       }

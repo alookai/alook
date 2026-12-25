@@ -74,13 +74,19 @@ type ApiWakeCommandMessage = Omit<ApiCommittedMessageCore["message"], "friendshi
   authorRole?: ApiCommittedMessageCore["message"]["authorRole"] | null
 }
 
+const isPerRecipientNoticeChannel = (ch: {
+  type?: string | null
+  serverId?: string | null
+  parentChannelId?: string | null
+}) => ch.type === "dm" || (!ch.serverId && ch.type === "thread" && Boolean(ch.parentChannelId))
+
 async function buildWakeCommandsForCandidates(
   db: Database,
   core: Omit<Pick<ApiCommittedMessageCore, "message" | "channel" | "attentionIds" | "authorResourceProfile">, "message"> & {
     message: ApiWakeCommandMessage
   },
   candidates: readonly ApiWakeCandidateRow[],
-  prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
+  prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome | null> | null,
 ): Promise<{
   byMachine: Map<string, PreparedDirectWake[]>
   fallbackBotIds: string[]
@@ -92,12 +98,13 @@ async function buildWakeCommandsForCandidates(
     return { byMachine, fallbackBotIds, channelRefFailed: false }
   }
   const attentionSet = new Set(core.attentionIds)
+  const perRecipientRef = isPerRecipientNoticeChannel(core.channel)
 
   let sharedChannelRef: Awaited<
     ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>
   > = null
-  if (core.channel.type !== "dm") {
-    const outcome: SharedChannelRefOutcome = prefetchedChannelRefPromise
+  if (!perRecipientRef) {
+    const outcome: SharedChannelRefOutcome | null = prefetchedChannelRefPromise
       ? await prefetchedChannelRefPromise
       : await withD1Retry(
           () =>
@@ -111,7 +118,7 @@ async function buildWakeCommandsForCandidates(
           (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
           (err): SharedChannelRefOutcome => ({ ok: false, err }),
         )
-    if (!outcome.ok) {
+    if (outcome && !outcome.ok) {
       log.warn("committed_message_direct_wake_fallback", {
         messageId: core.message.id,
         reason: "channel_ref_lookup_failed",
@@ -124,14 +131,14 @@ async function buildWakeCommandsForCandidates(
         channelRefFailed: true,
       }
     }
-    sharedChannelRef = outcome.ref
+    sharedChannelRef = outcome?.ref ?? null
     if (!sharedChannelRef) return { byMachine, fallbackBotIds, channelRefFailed: false }
   }
 
   for (const candidate of candidates) {
     let channelRef = sharedChannelRef
-    if (core.channel.type === "dm") {
-      if (core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
+    if (perRecipientRef) {
+      if (core.channel.type === "dm" && core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
         channelRef = formatCanonicalRef({
           type: "dm",
           peerSegment: formatHandle(core.authorResourceProfile.name, core.authorResourceProfile.discriminator),
@@ -196,7 +203,7 @@ async function dispatchDirectBotWakes(
   deps: ApiDispatchDeps,
   core: ApiCommittedMessageCore,
   candidates: readonly ApiWakeCandidateRow[],
-  prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
+  prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome | null> | null,
 ): Promise<number> {
   if (candidates.length === 0) return 0
 
@@ -290,7 +297,7 @@ function createCommittedMessageDispatchHandle(
   const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
   const sharedChannelRefPromise = corePromise.then(
     (core): Promise<SharedChannelRefOutcome | null> | null => {
-      if (core.channel.type === "dm" || core.notificationUserIds.length === 0) return null
+      if (isPerRecipientNoticeChannel(core.channel) || core.notificationUserIds.length === 0) return null
       if (committed?.channelRef) {
         return Promise.resolve({ ok: true, ref: committed.channelRef })
       }
@@ -334,8 +341,8 @@ async function runCommittedMessageDispatch(
   const { messageId, corePromise, audiencePromise, sharedChannelRefPromise } = handle
   const core = await corePromise
   const browserHydrationPromise = hydrateBrowserMessage(deps.db, core, contract)
-  const resolvedSharedChannelRefPromise: Promise<SharedChannelRefOutcome> | null =
-    core.channel.type !== "dm" && core.notificationUserIds.length > 0
+  const resolvedSharedChannelRefPromise: Promise<SharedChannelRefOutcome | null> | null =
+    !isPerRecipientNoticeChannel(core.channel) && core.notificationUserIds.length > 0
       ? sharedChannelRefPromise.then((outcome) => outcome ?? { ok: true, ref: null })
       : null
 

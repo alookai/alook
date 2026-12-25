@@ -43,7 +43,11 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           botId?: unknown
         }
         try {
-          body = (await c.req.raw.json()) as typeof body
+          const parsed: unknown = await c.req.raw.json()
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("invalid body")
+          }
+          body = parsed as typeof body
         } catch {
           const isBot = actor.kind === "bot"
           return Response.json(

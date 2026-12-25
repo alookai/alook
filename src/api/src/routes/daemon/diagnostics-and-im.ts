@@ -394,10 +394,13 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
       if (botsWithUnread.length === 0) {
         unreadOutcomes = []
       } else {
-        const unreadInputs = botsWithUnread.map((bot) => ({
-          messageId: latestUnreadByBot.get(bot.id)!.messageId,
-          botUserId: bot.id,
-        }))
+        const unreadInputs = botsWithUnread.flatMap((bot) => {
+          const entry = latestUnreadByBot.get(bot.id)!
+          return [entry.messageId, ...(entry.extraMessageIds ?? [])].map((messageId) => ({
+            messageId,
+            botUserId: bot.id,
+          }))
+        })
         const batchContext = createUnreadWakeBatchContext(db, wakeEnv, unreadInputs, {
           coalesceByMachine: true,
           ...(executionCtx ? { waitUntil: (promise) => executionCtx.waitUntil(promise) } : {}),

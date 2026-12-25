@@ -108,6 +108,11 @@ export async function applyBotAckCursors(
   options: {
     isolateTransientErrors?: boolean
     callerKind?: "bot" | "human"
+    scope?: {
+      onlyChannelId?: string
+      excludeChannelIds?: ReadonlySet<string>
+      excludeDmChildThreads?: boolean
+    }
   } = {},
 ): Promise<CommunityCliAckResponse> {
   const isolateTransientErrors = options.isolateTransientErrors === true
@@ -165,6 +170,25 @@ export async function applyBotAckCursors(
     )
   })
 
+  const scope = options.scope
+  const dmChildIds = new Set<string>()
+  if (scope?.excludeDmChildThreads && canBatchDb) {
+    const okIds = [
+      ...new Set(
+        [...channelResolutionByKey.values()].flatMap((r) => (r.ok ? [r.channelId] : [])),
+      ),
+    ]
+    if (okIds.length > 0) {
+      const descriptors = await withD1Retry(
+        () => queries.communityChannel.getChannelScopeDescriptors(db, okIds),
+        { route: "community/users/me/inbox/ack:scope-descriptors" },
+      )
+      for (const d of descriptors) {
+        if (d.parentChannelId && d.anchorType === "dm") dmChildIds.add(d.id)
+      }
+    }
+  }
+
   const outcomes: Array<AckCursorOutcome | undefined> = new Array(cursors.length)
   const cursorsByChannelId = new Map<
     string,
@@ -177,6 +201,14 @@ export async function applyBotAckCursors(
     const resolution = channelResolutionByKey.get(resolutionKeyFor(cursor))!
     if (!resolution.ok) {
       outcomes[index] = failOutcome(cursor, resolution.code, resolution.error)
+      continue
+    }
+    if (
+      (scope?.onlyChannelId && resolution.channelId !== scope.onlyChannelId)
+      || scope?.excludeChannelIds?.has(resolution.channelId)
+      || dmChildIds.has(resolution.channelId)
+    ) {
+      outcomes[index] = failOutcome(cursor, "forbidden", "cursor is outside requested pull scope")
       continue
     }
     const group = cursorsByChannelId.get(resolution.channelId) ?? []
