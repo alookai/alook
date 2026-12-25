@@ -127,6 +127,7 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
             } catch (error) {
               if (!builtinMemeSlug && isVideoThumbnailRejectError(error, file, effectiveThumb)) {
                 effectiveThumb = undefined
+                attempt -= 1
                 checkEligible()
                 continue
               }

@@ -224,8 +224,11 @@ describe("video attachment", () => {
   it("restores detached src when opening expanded player from context menu after legacy capture", async () => {
     previewPlatform()
     const { owner, persister } = await previewOwner(cachedAttachment.url)
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => cb(new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })))
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    const jpeg = new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => cb(jpeg))
     const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
     const video = view.container.querySelector("video")!
     await waitFor(() => expect(video.preload).toBe("metadata"))
@@ -237,6 +240,58 @@ describe("video attachment", () => {
     await act(async () => fireEvent.click(await view.findByRole("menuitem", { name: "Open" })))
     expect(video.getAttribute("src")).toBe(cachedAttachment.url)
     persister.stopPersisting()
+  })
+
+  it("does not detach src when context-menu Open races in-flight legacy poster capture", async () => {
+    previewPlatform()
+    const { persister } = await previewOwner(cachedAttachment.url)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    let finishBlob: BlobCallback | undefined
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => { finishBlob = cb })
+    const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
+    const video = view.container.querySelector("video")!
+    await waitFor(() => expect(video.preload).toBe("metadata"))
+    metadata(video); fireEvent.seeked(video)
+    await waitFor(() => expect(finishBlob).toBeDefined())
+
+    fireEvent.contextMenu(view.getByTestId("community-media-block-clip.mp4"), { button: 2 })
+    await act(async () => fireEvent.click(await view.findByRole("menuitem", { name: "Open" })))
+    await act(async () => finishBlob!(new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })))
+    expect(video.getAttribute("src")).toBe(cachedAttachment.url)
+    persister.stopPersisting()
+  })
+
+  it("clears revoked captured poster URL on retry", async () => {
+    previewPlatform()
+    const { owner, persister } = await previewOwner(cachedAttachment.url)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    const jpeg = new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" })
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(cb => cb(jpeg))
+    const view = render(<VideoAttachmentBlock attachment={cachedAttachment} />); mounted.push(view)
+    const video = view.container.querySelector("video")!
+    await waitFor(() => expect(video.preload).toBe("metadata"))
+    metadata(video); fireEvent.seeked(video)
+    await waitFor(async () => expect((await readVideoPreview(owner, cachedAttachment.url))?.poster).toBeInstanceOf(Blob))
+    await waitFor(() => expect(video.getAttribute("poster")).toMatch(/^blob:/))
+
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip.mp4" })))
+    fireEvent.error(view.container.querySelector("video")!)
+    await act(async () => fireEvent.click(view.getByTestId("community-media-retry-clip.mp4")))
+    expect(view.container.querySelector("video")!.getAttribute("poster")).toBeNull()
+    persister.stopPersisting()
+  })
+
+  it("preserves playing video src across thumbnailUrl prop updates without detaching", async () => {
+    const view = render(<VideoAttachmentBlock attachment={attachment} />); mounted.push(view)
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video clip.mp4" })))
+    const video = view.container.querySelector("video")!
+    expect(video.getAttribute("src")).toBe(attachment.url)
+    view.rerender(<VideoAttachmentBlock attachment={{ ...attachment, thumbnailUrl: "/api/thumb-late" }} />)
+    expect(view.container.querySelector("video")!.getAttribute("src")).toBe(attachment.url)
   })
 
   it("does not capture a later playing frame or rewind an early user play for the cache", async () => {
@@ -632,7 +687,9 @@ describe("video attachment", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Play video clip.mp4" })))
     fireEvent.error(video)
 
-    const playbackErrors = trackSpy.mock.calls.filter(([e]) => e.kind === "operation" && e.name === "video.playback" && e.outcome === "error")
+    const playbackErrors = trackSpy.mock.calls.filter(
+      ([e]) => e.kind === "operation" && e.name === "video.playback" && e.outcome === "error",
+    )
     expect(playbackErrors).toHaveLength(1)
     expect(errSpy).toHaveBeenCalledTimes(1)
   })
@@ -690,7 +747,36 @@ describe("video attachment", () => {
     }
   })
 
-  it("mounts <video> seamlessly from AttachmentCard poster card on Play click with preserved poster, aspect ratio, and poster_card TTFF telemetry", async () => {
+  it("gates legacy probe via IntersectionObserver until visible", async () => {
+    let ioCallback: IntersectionObserverCallback | undefined
+    const disconnect = vi.fn()
+    class MockIO {
+      constructor(cb: IntersectionObserverCallback) { ioCallback = cb }
+      observe = vi.fn()
+      disconnect = disconnect
+      unobserve = vi.fn()
+    }
+    vi.stubGlobal("IntersectionObserver", MockIO)
+    try {
+      const view = render(<VideoAttachmentBlock attachment={attachment} />); mounted.push(view)
+      const video = view.container.querySelector("video")!
+      await act(async () => { await Promise.resolve() })
+      expect(video.preload).toBe("none")
+      act(() => {
+        ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+      })
+      expect(video.preload).toBe("none")
+      act(() => {
+        ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      })
+      expect(video.preload).toBe("metadata")
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("mounts <video> from AttachmentCard on Play click with poster, ratio, and TTFF telemetry", async () => {
     const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
     const posterVideo: FileAttachment = {
       kind: "file",
@@ -724,5 +810,25 @@ describe("video attachment", () => {
       target: "cold",
       outcome: "ok",
     }))
+  })
+
+  it("opens expanded dialog paused without autoplaying on AttachmentCard poster context-menu Open", async () => {
+    const posterVideo: FileAttachment = {
+      kind: "file",
+      name: "ctx-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v-ctx",
+      contentType: "video/mp4",
+      size: "2 KB",
+      sizeBytes: 2048,
+      thumbnailUrl: "/api/community/channels/c1/attachments/v-ctx/thumbnail",
+      width: 1280,
+      height: 720,
+    }
+    const view = render(<AttachmentCard attachment={posterVideo} />)
+    mounted.push(view)
+    fireEvent.contextMenu(view.getByTestId("community-media-block-ctx-poster.mp4"), { button: 2 })
+    await act(async () => fireEvent.click(await view.findByRole("menuitem", { name: "Open" })))
+    await waitFor(() => expect(document.querySelector("video")).not.toBeNull())
+    expect(play).not.toHaveBeenCalled()
   })
 })

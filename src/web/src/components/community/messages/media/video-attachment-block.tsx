@@ -25,7 +25,8 @@ import {
   type VideoPreviewOwner,
 } from "@/lib/community/media/video-preview-cache"
 import {
-  detachVideoElement, observeVideoFirstFrame, trackVideoOp, useVideoProbeGate, videoMediaErrorCode,
+  detachVideoElement, observeVideoFirstFrame, trackVideoOp,
+  useVideoAutoPlay, useVideoProbeGate, videoMediaErrorCode,
 } from "@/lib/community/media/video-telemetry"
 import { attachmentImageFrameStyle } from "./attachment-layout"
 import { AttachmentContextMenu } from "./attachment-context-menu"
@@ -206,7 +207,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const metrics = useRef({
     posterDone: Boolean(serverPoster), playStart: autoPlay ? (playStartMs ?? mountedAt) : (null as number | null),
     ttffDone: false, errDone: false, plays: 0, seekStart: null as number | null,
-    stopFrame: null as (() => void) | null, capturedUrl: null as string | null, autoPlayed: false,
+    stopFrame: null as (() => void) | null, capturedUrl: null as string | null,
   })
   const bindVideo = useCallback((node: HTMLVideoElement | null) => { currentVideo.current = node; setVideo(node) }, [])
 
@@ -303,7 +304,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     }
     if (lease.current() && currentVideo.current === media) {
       await saveVideoPreview(owner, attachment.url, { width, height, poster: image })
-      if (image && !activatedRef.current && lease.current() && currentVideo.current === media) {
+      if (image && !activatedRef.current && !expandedRef.current && lease.current() && currentVideo.current === media) {
         try {
           if (metrics.current.capturedUrl) URL.revokeObjectURL(metrics.current.capturedUrl)
           metrics.current.capturedUrl = URL.createObjectURL(image)
@@ -338,11 +339,14 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
 
   const startPlayback = useCallback((playing: HTMLVideoElement, startedAt: number) => {
     const m = metrics.current
-    activatedRef.current = true; m.errDone = false
-    setActivated(true); setError(null)
+    activatedRef.current = true
+    m.errDone = false
+    setActivated(true)
+    setError(null)
     if (!playing.getAttribute("src")) playing.setAttribute("src", attachment.url)
     if (!m.ttffDone) {
-      m.playStart = startedAt; m.stopFrame?.()
+      m.playStart = startedAt
+      m.stopFrame?.()
       m.stopFrame = observeVideoFirstFrame(playing, () => {
         if (currentVideo.current !== playing || m.ttffDone) return
         m.ttffDone = true
@@ -361,14 +365,17 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   useLayoutEffect(() => {
     if (!video) return
     const m = metrics.current
-    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) video.setAttribute("src", attachment.url)
-    if (autoPlay && !m.autoPlayed) { m.autoPlayed = true; startPlayback(video, playStartMs ?? analyticsNowMs()) }
+    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) {
+      video.setAttribute("src", attachment.url)
+    }
     return () => {
       m.stopFrame?.()
       m.stopFrame = null
       detachVideoElement(video)
     }
-  }, [attachment.url, autoPlay, playStartMs, startPlayback, video])
+  }, [attachment.url, video])
+
+  useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback)
 
   const play = () => { if (video) startPlayback(video, analyticsNowMs()) }
 
@@ -376,7 +383,11 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     const m = metrics.current
     frameController.current?.abort()
     m.stopFrame?.()
-    if (m.capturedUrl) URL.revokeObjectURL(m.capturedUrl)
+    const revoked = m.capturedUrl
+    if (revoked) {
+      URL.revokeObjectURL(revoked)
+      setPreviewState(previous => (previous.poster === revoked ? { ...previous, poster: undefined } : previous))
+    }
     Object.assign(m, { stopFrame: null, capturedUrl: null, ttffDone: false, errDone: false, playStart: null, seekStart: null })
     capturedFrame.current = false
     retryVersion.current += 1
@@ -476,6 +487,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       trigger={card}
       disabled={contextMenuDisabled}
       onOpen={() => {
+        expandedRef.current = true
         if (video && !video.getAttribute("src")) video.setAttribute("src", attachment.url)
         setExpanded(true)
       }}

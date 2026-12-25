@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { reportClientError } from "@/lib/client-errors"
 
@@ -19,6 +19,22 @@ export function detachVideoElement(media: HTMLVideoElement): void {
   media.load()
 }
 
+export function useVideoAutoPlay(
+  video: HTMLVideoElement | null,
+  autoPlay: boolean,
+  playStartMs: number | undefined,
+  onAutoPlay: (media: HTMLVideoElement, startedAt: number) => void,
+): void {
+  const triggered = useRef(false)
+  const latest = useRef(onAutoPlay)
+  useEffect(() => { latest.current = onAutoPlay }, [onAutoPlay])
+  useLayoutEffect(() => {
+    if (!video || !autoPlay || triggered.current) return
+    triggered.current = true
+    latest.current(video, playStartMs ?? analyticsNowMs())
+  }, [autoPlay, playStartMs, video])
+}
+
 export function resetVideoProbeQueueForTests(): void {
   activeProbes = 0
   probeWaiters.clear()
@@ -27,7 +43,7 @@ export function resetVideoProbeQueueForTests(): void {
 export function useVideoProbeGate(element: HTMLElement | null, needed: boolean, timeoutMs = LEGACY_PROBE_TIMEOUT_MS): boolean {
   const [granted, setGranted] = useState(false)
   useEffect(() => {
-    if (!needed || !element) return () => setGranted(false)
+    if (!needed || !element) return
     let active = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const release = () => {

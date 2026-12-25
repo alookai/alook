@@ -246,5 +246,48 @@ describe("AttachmentCard", () => {
     const img = renderer!.getByTestId("community-media-block-cached-poster.mp4").querySelector("img")!
     act(() => { fireEvent.load(img) })
     expect(perfSpy).toHaveBeenCalledWith(videoFile.thumbnailUrl, "resource")
+
+    // Fallback path when PerformanceResourceTiming returns no entries
+    perfSpy.mockReturnValueOnce([])
+    const fallbackFile = attachment({
+      name: "fallback-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v3",
+      contentType: "video/mp4",
+      thumbnailUrl: "https://cdn.example/poster-fallback.jpg",
+      width: 640,
+      height: 360,
+    })
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: fallbackFile }))
+    })
+    const img2 = renderer!.getByTestId("community-media-block-fallback-poster.mp4").querySelector("img")!
+    act(() => { fireEvent.load(img2) })
+    expect(perfSpy).toHaveBeenCalledWith(fallbackFile.thumbnailUrl, "resource")
+  })
+
+  it("resets poster failure when thumbnailUrl changes and omits broken img from lazy fallback", async () => {
+    const videoFile = attachment({
+      name: "ctx-open.mp4",
+      url: "/api/community/channels/c1/attachments/v4",
+      contentType: "video/mp4",
+      thumbnailUrl: "/api/community/channels/c1/attachments/v4/thumb-a",
+      width: 1280,
+      height: 720,
+    })
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: videoFile }))
+    })
+    const card = renderer!.getByTestId("community-media-block-ctx-open.mp4")
+    act(() => { fireEvent.error(card.querySelector("img")!) })
+    expect(card.querySelector("img")).toBeNull()
+
+    // Updating thumbnailUrl resets failure state so the new poster renders
+    act(() => {
+      renderer!.rerender(React.createElement(AttachmentCard, {
+        attachment: { ...videoFile, thumbnailUrl: "/api/community/channels/c1/attachments/v4/thumb-b" },
+      }))
+    })
+    expect(card.querySelector("img")?.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v4/thumb-b")
   })
 })

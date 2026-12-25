@@ -87,6 +87,32 @@ describe("message channel send helpers", () => {
     expect(clearReply).not.toHaveBeenCalled()
   })
 
+  it("synthesizes thumbnailObjectUrl from thumbnailBlob for video uploads without prebuilt poster URL", () => {
+    const video = new File(["mp4"], "clip.mp4", { type: "video/mp4" })
+    const thumbnailBlob = new Blob(["poster"], { type: "image/jpeg" })
+    let nextId = 0
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn(() => `blob:gen-${++nextId}`),
+      revokeObjectURL: vi.fn(),
+    })
+    mocks.accept.mockReturnValueOnce(true).mockReturnValueOnce(false)
+    expect(acceptChannelMessage({
+      runtime, markdown: "", attachments: [{ file: video, thumbnailBlob, width: 1280, height: 720 }],
+      messageScope: scope, viewer, replyTo: null, runAcceptedIntent: vi.fn(async () => {}),
+      channelId: "channel_1", clearReply: vi.fn(),
+    })).toBe(true)
+    expect(mocks.accept).toHaveBeenCalledWith(scope, expect.objectContaining({
+      localUploads: [expect.objectContaining({ previewObjectUrl: "blob:gen-1", thumbnailObjectUrl: "blob:gen-2" })],
+    }))
+    expect(acceptChannelMessage({
+      runtime, markdown: "", attachments: [{ file: video, thumbnailBlob }],
+      messageScope: scope, viewer, replyTo: null, runAcceptedIntent: vi.fn(async () => {}),
+      channelId: "channel_1", clearReply: vi.fn(),
+    })).toBe(false)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:gen-3")
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:gen-4")
+  })
+
   it("accepts synchronously with exact optimistic payload before fire-and-forget/reset/clear", () => {
     const order: string[] = []
     const file = new File(["abc"], "a.png", { type: "image/png" })

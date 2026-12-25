@@ -207,7 +207,7 @@ describe("derived video preview persistence", () => {
     persister.stopPersisting()
   })
 
-  it("enforces the 12 MiB total byte budget by evicting oldest entries even below MAX_ENTRIES and skips unchanged metadata writes", async () => {
+  it("enforces 12 MiB byte-budget LRU eviction below MAX_ENTRIES and skips unchanged writes", async () => {
     const { owner, persister } = await qualified()
     const bigPoster = () => new Blob([new Uint8Array(240 * 1024)], { type: "image/jpeg" })
     const now = vi.spyOn(Date, "now")

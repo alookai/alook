@@ -65,11 +65,12 @@ const VIDEO_FRAME_CLASS =
 function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: FileAttachment; contextMenuDisabled?: boolean }) {
   const [intent, setIntent] = useState<{ mode: "play" | "expand"; clickedAt: number } | null>(null)
   const [mountedAt] = useState(analyticsNowMs)
-  const [posterFailed, setPosterFailed] = useState(false)
+  const [failedPosterUrl, setFailedPosterUrl] = useState<string | null>(null)
   const reportedRef = useRef(false)
   const hoverCapable = useHoverCapable()
   const download = useFileDownload(attachment)
   const posterUrl = attachment.thumbnailUrl?.trim() || undefined
+  const posterFailed = Boolean(posterUrl && failedPosterUrl === posterUrl)
   const preload = () => { if (!isDataSaverEnabled()) void videoAttachmentLazy.preload().catch(() => undefined) }
   const renderFrame = (body: ReactNode, extra?: string, posterCard?: boolean) => (
     <article
@@ -100,7 +101,7 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
         {!posterFailed && (
           <img src={posterUrl} alt={attachment.name} loading="lazy" decoding="async" className="alook-video-element"
             onLoad={(event) => reportPoster(true, event.currentTarget.currentSrc)}
-            onError={() => { setPosterFailed(true); reportPoster(false) }} />
+            onError={() => { setFailedPosterUrl(posterUrl ?? null); reportPoster(false) }} />
         )}
         {hoverCapable
           ? <Tooltip><TooltipTrigger render={startButton} /><TooltipContent>Play video</TooltipContent></Tooltip>
@@ -127,9 +128,13 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   return (
     <LazyVideoAttachmentBlock
       key={attachment.url} attachment={attachment} contextMenuDisabled={contextMenuDisabled}
-      autoPlay={intent !== null} initialExpanded={intent?.mode === "expand"} playStartMs={intent?.clickedAt}
+      autoPlay={intent?.mode === "play"} initialExpanded={intent?.mode === "expand"}
+      playStartMs={intent?.mode === "play" ? intent.clickedAt : undefined}
       loadControl={{
-        fallback: renderFrame(posterUrl && <img src={posterUrl} alt={attachment.name} className="alook-video-element" />, fallbackClass),
+        fallback: renderFrame(
+          !posterFailed && posterUrl && <img src={posterUrl} alt={attachment.name} className="alook-video-element" />,
+          fallbackClass,
+        ),
         wrapStatus: status => renderFrame(<>
           <div className="flex flex-1 items-center justify-center">{status}</div>
           <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
