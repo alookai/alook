@@ -12,13 +12,16 @@ import {
 import { useTheme } from "next-themes"
 import {
   parseServerThemeConfig,
+  resolveServerThemePaletteInput,
   type ServerThemeConfig,
   type ServerThemeMode,
+  type ServerThemeSurfaceConfig,
 } from "@alook/shared/server-theme"
 import {
   THEME_MODE_ATTR,
   THEME_PACK_ATTR,
   getThemePack,
+  packSupportsMode,
   resolveEffectiveMode,
   resolveThemePackId,
   type ThemeMode,
@@ -32,7 +35,8 @@ import {
 import {
   THEME_PORTAL_HOST_ATTR,
   THEME_SCOPE_MODE_ATTR,
-  compileServerThemeTokenOverrides,
+  compilePaletteInlineStyle,
+  compileServerThemeConfig,
   createThemeScope,
   type ResolvedThemeScope,
 } from "./pack-contract"
@@ -206,6 +210,15 @@ export function setServerThemeModeOverride(serverId: string, mode: ServerThemeMo
   emitModeOverridesChange()
 }
 
+export function useServerThemeModeOverride(serverId: string | null | undefined): ServerThemeMode {
+  const modeOverrides = useSyncExternalStore(
+    subscribeServerModeOverrides,
+    readServerModeOverrides,
+    readServerModeOverridesSnapshot,
+  )
+  return (serverId && modeOverrides[serverId]) || "inherit"
+}
+
 function parseQueryServerTheme(search: string): ServerThemeConfig | null {
   try {
     const raw = new URLSearchParams(search).get("serverTheme")?.trim()
@@ -227,6 +240,7 @@ export function resolveServerThemeScope({
   serverThemeRaw,
   userModeOverride,
   userOptedOut = false,
+  allowPolarityFlip = false,
   shellPackId,
   shellMode,
 }: {
@@ -234,6 +248,7 @@ export function resolveServerThemeScope({
   serverThemeRaw: string | null | undefined
   userModeOverride?: ServerThemeMode | null
   userOptedOut?: boolean
+  allowPolarityFlip?: boolean
   shellPackId: ThemePackId
   shellMode: ThemeMode
 }): ResolvedThemeScope {
@@ -242,11 +257,46 @@ export function resolveServerThemeScope({
       scopeId: `server:${serverId}`,
       packId: shellPackId,
       mode: shellMode,
+      degradedToAccentOnly: false,
     })
   }
   const parsed = parseServerThemeConfig(serverThemeRaw)
   const packId = parsed ? resolveThemePackId(parsed.pack) : shellPackId
   const pack = getThemePack(packId)
+  if (
+    parsed
+    && !allowPolarityFlip
+    && shellMode === "light"
+    && !packSupportsMode(pack, "light")
+    && userModeOverride !== "dark"
+  ) {
+    const explicitPalette = resolveServerThemePaletteInput(parsed, "light")
+    const fallbackInput = explicitPalette ?? {
+      accent: pack.lightFallbackAccent ?? "#3d67a8",
+      ...(pack.lightFallbackSurfaceTint !== undefined
+        ? { surfaceTint: pack.lightFallbackSurfaceTint }
+        : {}),
+    }
+    const legacyLight = parsed.tokens?.light
+    const surface: ServerThemeSurfaceConfig | undefined = parsed.surface ?? (
+      legacyLight
+        ? {
+          ...(legacyLight.radiusScale ? { radiusScale: legacyLight.radiusScale } : {}),
+          ...(legacyLight.fontPreset ? { fontPreset: legacyLight.fontPreset } : {}),
+          ...(legacyLight.surfaceTexture ? { texture: legacyLight.surfaceTexture } : {}),
+        }
+        : undefined
+    )
+    const inlineStyle = compilePaletteInlineStyle(fallbackInput, "light", surface)
+    return createThemeScope({
+      scopeId: `server:${serverId}`,
+      packId: shellPackId,
+      mode: "light",
+      inlineStyle,
+      degradedToAccentOnly: true,
+      sourcePackId: pack.id,
+    })
+  }
   const requestedMode: ServerThemeMode =
     userModeOverride === "light" || userModeOverride === "dark"
       ? userModeOverride
@@ -256,13 +306,13 @@ export function resolveServerThemeScope({
     requestedMode === "inherit" ? shellMode : requestedMode,
     shellMode,
   )
-  const modeOverrides = effectiveMode === "dark" ? parsed?.tokens?.dark : parsed?.tokens?.light
-  const inlineStyle = compileServerThemeTokenOverrides(modeOverrides, effectiveMode)
+  const inlineStyle = compileServerThemeConfig(parsed, effectiveMode)
   return createThemeScope({
     scopeId: `server:${serverId}`,
     packId,
     mode: effectiveMode,
     inlineStyle,
+    degradedToAccentOnly: false,
   })
 }
 
@@ -287,6 +337,8 @@ export function useHydratedThemeScope(
       packId: scope.packId,
       mode: scope.mode,
       inlineStyle: baseStyle && Object.keys(baseStyle).length > 0 ? baseStyle : undefined,
+      degradedToAccentOnly: scope.degradedToAccentOnly,
+      sourcePackId: scope.sourcePackId,
     })
   }, [bundle, scope])
 }
@@ -321,7 +373,12 @@ export function useServerThemeScope(
       shellPackId: activePackId,
       shellMode: effectiveMode,
     })
-    if (scope.packId === activePackId && scope.mode === effectiveMode && !scope.inlineStyle) {
+    if (
+      scope.packId === activePackId
+      && scope.mode === effectiveMode
+      && !scope.inlineStyle
+      && !scope.degradedToAccentOnly
+    ) {
       return null
     }
     return scope
@@ -442,6 +499,8 @@ export interface ActiveThemeScope {
   readonly revisionKey: string
   readonly portalContainer: HTMLElement | null
   readonly isScoped: boolean
+  readonly degradedToAccentOnly: boolean
+  readonly sourcePackId?: ThemePackId
   readonly scope: ResolvedThemeScope | null
 }
 
@@ -460,6 +519,8 @@ export function useThemeScope(): ActiveThemeScope {
         revisionKey: ctx.scope.revisionKey,
         portalContainer: ctx.portalContainer,
         isScoped: true,
+        degradedToAccentOnly: Boolean(ctx.scope.degradedToAccentOnly),
+        ...(ctx.scope.sourcePackId ? { sourcePackId: ctx.scope.sourcePackId } : {}),
         scope: ctx.scope,
       }
     }
@@ -474,6 +535,7 @@ export function useThemeScope(): ActiveThemeScope {
       revisionKey: `root:${activePackId}:${mode}`,
       portalContainer: ctx.portalContainer,
       isScoped: false,
+      degradedToAccentOnly: false,
       scope: null,
     }
   }, [activePackId, ctx.portalContainer, ctx.scope, effectiveMode, resolvedTheme])

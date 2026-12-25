@@ -1,10 +1,30 @@
 import type { CSSProperties } from "react"
-import type { ServerThemeTokenOverrides } from "@alook/shared"
+import {
+  IMMUTABLE_THEME_TOKENS,
+  derivePaletteTokens,
+  resolveServerThemePaletteInput,
+  type DerivePaletteInput,
+  type ServerThemeConfig,
+  type ServerThemeSurfaceConfig,
+  type ServerThemeTokenOverrides,
+} from "@alook/shared/server-theme"
 import { getThemePack, type ThemeMode, type ThemePackId } from "./registry"
 import { getLoadedThemePackBodyClass, isThemePackLoaded } from "./pack-registry-runtime"
 
 export const THEME_SCOPE_MODE_ATTR = "data-theme-mode"
 export const THEME_PORTAL_HOST_ATTR = "data-theme-portal-host"
+
+const IMMUTABLE_THEME_TOKEN_SET: ReadonlySet<string> = new Set(IMMUTABLE_THEME_TOKENS)
+const SURFACE_ONLY_PALETTE_TOKENS: ReadonlySet<string> = new Set([
+  "--background",
+  "--sidebar",
+  "--card",
+  "--muted",
+  "--surface-base",
+  "--surface-raised",
+  "--foreground",
+  "--muted-foreground",
+])
 
 export interface ThemePackCustomizability {
   readonly accent: boolean
@@ -21,6 +41,8 @@ export interface ResolvedThemeScope {
   readonly className: string
   readonly inlineStyle?: Readonly<Record<string, string>>
   readonly revisionKey: string
+  readonly degradedToAccentOnly?: boolean
+  readonly sourcePackId?: ThemePackId
 }
 
 const RADIUS_SCALE_VALUES = {
@@ -35,22 +57,72 @@ const FONT_PRESET_VALUES = {
   mono: "var(--font-dm-mono), ui-monospace, monospace",
 } as const
 
+function applySurfaceOverrides(
+  vars: Record<string, string>,
+  surface: ServerThemeSurfaceConfig | undefined,
+): void {
+  if (!surface) return
+  if (surface.radiusScale) {
+    vars["--radius"] = RADIUS_SCALE_VALUES[surface.radiusScale]
+  }
+  if (surface.fontPreset) {
+    vars["--font-sans"] = FONT_PRESET_VALUES[surface.fontPreset]
+  }
+  if (surface.texture === "none") {
+    vars["--tn-grain"] = "none"
+    vars["--tn-paper-grid-image"] = "none"
+  } else if (surface.texture === "paper") {
+    vars["--tn-paper-grid-image"] = "var(--tn-grain)"
+  }
+}
+
+function stripImmutableTokens(vars: Record<string, string>): Record<string, string> | undefined {
+  for (const key of Object.keys(vars)) {
+    if (IMMUTABLE_THEME_TOKEN_SET.has(key)) {
+      delete vars[key]
+    }
+  }
+  return Object.keys(vars).length > 0 ? vars : undefined
+}
+
+export function compilePaletteInlineStyle(
+  input: DerivePaletteInput,
+  mode: ThemeMode,
+  surface?: ServerThemeSurfaceConfig,
+): Record<string, string> | undefined {
+  const derived = derivePaletteTokens(input, mode)
+  const includeSurfaceTokens = Boolean(input.surfaceTint)
+  const vars: Record<string, string> = {}
+  for (const [key, value] of Object.entries(derived)) {
+    if (IMMUTABLE_THEME_TOKEN_SET.has(key)) continue
+    if (!includeSurfaceTokens && SURFACE_ONLY_PALETTE_TOKENS.has(key)) continue
+    vars[key] = value
+  }
+  applySurfaceOverrides(vars, surface)
+  return stripImmutableTokens(vars)
+}
+
 export function compileServerThemeTokenOverrides(
   overrides: ServerThemeTokenOverrides | undefined,
   mode: ThemeMode,
 ): Record<string, string> | undefined {
   if (!overrides) return undefined
-  const vars: Record<string, string> = {}
-  if (overrides.accent) {
-    vars["--primary"] = overrides.accent
-    vars["--ring"] = overrides.accent
-    vars["--link"] = overrides.accent
-    vars["--accent"] = mode === "dark"
-      ? `color-mix(in oklab, ${overrides.accent} 20%, transparent)`
-      : `color-mix(in oklab, ${overrides.accent} 14%, transparent)`
-    vars["--sidebar-accent"] = vars["--accent"]
-    vars["--surface-selected"] = vars["--accent"]
+  const surface: ServerThemeSurfaceConfig = {
+    ...(overrides.radiusScale ? { radiusScale: overrides.radiusScale } : {}),
+    ...(overrides.fontPreset ? { fontPreset: overrides.fontPreset } : {}),
+    ...(overrides.surfaceTexture ? { texture: overrides.surfaceTexture } : {}),
   }
+  if (overrides.accent) {
+    return compilePaletteInlineStyle(
+      {
+        accent: overrides.accent,
+        ...(overrides.surfaceTint !== undefined ? { surfaceTint: overrides.surfaceTint } : {}),
+      },
+      mode,
+      surface,
+    )
+  }
+  const vars: Record<string, string> = {}
   if (overrides.surfaceTint) {
     const baseBg = mode === "dark" ? "#0f1114" : "#ffffff"
     const baseSidebar = mode === "dark" ? "#15181c" : "#f6f5f2"
@@ -59,13 +131,37 @@ export function compileServerThemeTokenOverrides(
     vars["--surface-base"] = vars["--sidebar"]
     vars["--surface-raised"] = vars["--background"]
   }
-  if (overrides.radiusScale) {
-    vars["--radius"] = RADIUS_SCALE_VALUES[overrides.radiusScale]
+  applySurfaceOverrides(vars, surface)
+  return stripImmutableTokens(vars)
+}
+
+export function compileServerThemeConfig(
+  config: ServerThemeConfig | null | undefined,
+  mode: ThemeMode,
+): Record<string, string> | undefined {
+  if (!config) return undefined
+  const legacyOverrides = mode === "dark" ? config.tokens?.dark : config.tokens?.light
+  const mergedSurface: ServerThemeSurfaceConfig = {
+    ...(legacyOverrides?.radiusScale ? { radiusScale: legacyOverrides.radiusScale } : {}),
+    ...(legacyOverrides?.fontPreset ? { fontPreset: legacyOverrides.fontPreset } : {}),
+    ...(legacyOverrides?.surfaceTexture ? { texture: legacyOverrides.surfaceTexture } : {}),
+    ...(config.surface?.radiusScale ? { radiusScale: config.surface.radiusScale } : {}),
+    ...(config.surface?.fontPreset ? { fontPreset: config.surface.fontPreset } : {}),
+    ...(config.surface?.texture ? { texture: config.surface.texture } : {}),
   }
-  if (overrides.fontPreset) {
-    vars["--font-sans"] = FONT_PRESET_VALUES[overrides.fontPreset]
+  const paletteInput = resolveServerThemePaletteInput(config, mode)
+  if (paletteInput) {
+    return compilePaletteInlineStyle(paletteInput, mode, mergedSurface)
   }
-  return Object.keys(vars).length > 0 ? vars : undefined
+  return compileServerThemeTokenOverrides(
+    {
+      ...legacyOverrides,
+      ...(mergedSurface.radiusScale ? { radiusScale: mergedSurface.radiusScale } : {}),
+      ...(mergedSurface.fontPreset ? { fontPreset: mergedSurface.fontPreset } : {}),
+      ...(mergedSurface.texture ? { surfaceTexture: mergedSurface.texture } : {}),
+    },
+    mode,
+  )
 }
 
 export function createThemeScope({
@@ -73,11 +169,15 @@ export function createThemeScope({
   packId,
   mode,
   inlineStyle,
+  degradedToAccentOnly,
+  sourcePackId,
 }: {
   scopeId: string
   packId: ThemePackId
   mode: ThemeMode
   inlineStyle?: Readonly<Record<string, string>>
+  degradedToAccentOnly?: boolean
+  sourcePackId?: ThemePackId
 }): ResolvedThemeScope {
   const loaded = isThemePackLoaded(packId)
   const className = getLoadedThemePackBodyClass(packId)
@@ -94,13 +194,16 @@ export function createThemeScope({
       .map(([k, v]) => `${k}=${v}`)
       .join(";")
     : ""
+  const degradedSuffix = degradedToAccentOnly ? `:degraded:${sourcePackId ?? ""}` : ""
   return {
     scopeId,
     packId,
     mode,
     className,
     inlineStyle: effectiveInlineStyle,
-    revisionKey: `${scopeId}:${packId}:${mode}:${loaded ? "ready" : "loading"}:${styleSignature}`,
+    revisionKey: `${scopeId}:${packId}:${mode}:${loaded ? "ready" : "loading"}${degradedSuffix}:${styleSignature}`,
+    ...(degradedToAccentOnly !== undefined ? { degradedToAccentOnly } : {}),
+    ...(sourcePackId !== undefined ? { sourcePackId } : {}),
   }
 }
 

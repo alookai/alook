@@ -53,7 +53,7 @@ body[data-tn-page-mode="dark"] {
   --forum-tag-bg-l: 0.95;
   --forum-tag-bg-c: 0.035;
   --tn-led-ok: #6f9a72;
-  --tn-tape: #2f4f86;
+  --tn-tape: color-mix(in oklab, var(--tn-blue-side) 88%, #000);
   --tn-tape-muted: #d6c9b0;
   --tn-tape-muted-ink: #4a4033;
   --tn-cut: 10px 14px 11px 13px / 12px 10px 13px 11px;
@@ -80,10 +80,10 @@ body[data-tn-page-mode="dark"] {
   --forum-tag-text-l: 0.84;
   --forum-tag-text-c: 0.11;
   --tn-led-ok: #5fe0a0;
-  --tn-tape: #121a3d;
+  --tn-tape: color-mix(in oklab, var(--tn-blue-side) 55%, #000);
   --tn-tape-muted: #18181b;
   --tn-tape-muted-ink: #a9adb8;
-  --tn-paper-lift: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px rgb(255 255 255 / 6%), 0 4px 10px -4px rgb(91 124 255 / 35%);
+  --tn-paper-lift: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px rgb(255 255 255 / 6%), 0 4px 10px -4px rgb(var(--tn-neon) / 35%);
 }
 
 /* Unread button keycap (Inbox), Switch, Select trigger, Line/Single tabs, Machine runtime badges */
@@ -304,8 +304,8 @@ body[data-tn-page-mode="dark"] {
 .alook-tn [data-slot="checkbox"][data-message-selection-checkbox][data-checked] {
   border-color: var(--tn-blue) !important;
   background: var(--tn-blue) !important;
-  color: #ffffff !important;
-  box-shadow: 0 1px 4px rgba(59, 130, 246, 0.38);
+  color: var(--primary-foreground) !important;
+  box-shadow: 0 1px 4px color-mix(in oklab, var(--tn-blue) 38%, transparent);
 }
 
 .alook-tn [data-slot="radio-group-item"] [data-slot="radio-group-indicator"] > span {
@@ -683,9 +683,9 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"])[data-highlighted],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"])[data-highlighted] {
-  background: radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 28%), transparent 65%), #151515 !important;
+  background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), #151515 !important;
   color: #f2f5ff !important;
-  box-shadow: inset 0 0 0 1px rgb(120 150 255 / 35%);
+  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 35%);
 }
 
 .alook-tn :is([data-slot$="menu-item"], [data-slot="select-item"])[data-variant="destructive"][data-highlighted] {
@@ -701,9 +701,9 @@ body[data-tn-page-mode="dark"] {
 
   .alook-tn[data-tn-mode="dark"] :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):hover,
   [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):hover {
-    background: radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 28%), transparent 65%), #151515 !important;
+    background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), #151515 !important;
     color: #f2f5ff !important;
-    box-shadow: inset 0 0 0 1px rgb(120 150 255 / 35%);
+    box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 35%);
   }
 
   .alook-tn :is([data-slot$="menu-item"], [data-slot="select-item"])[data-variant="destructive"]:hover {
@@ -899,7 +899,7 @@ body[data-tn-page-mode="dark"] {
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 10%),
     0 0 0 1px rgb(255 255 255 / 6%),
-    0 4px 10px -4px rgb(91 124 255 / 35%) !important;
+    0 4px 10px -4px rgb(var(--tn-neon) / 35%) !important;
 }
 
 .alook-tn :is([data-slot="community-sidebar-panel-content"], [data-slot="community-shell-root"], [data-slot="community-app-surface"]) header,
@@ -978,7 +978,7 @@ body[data-tn-page-mode="dark"] {
 .alook-tn[data-tn-mode="dark"] [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)) {
   background-color: rgb(255 255 255 / 3%) !important;
-  box-shadow: inset 0 1.5px 3px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(125 151 255 / 14%);
+  box-shadow: inset 0 1.5px 3px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(var(--tn-neon) / 14%);
 }
 
 .alook-tn [data-testid^="community-reaction-chip-"] {
@@ -1125,8 +1125,8 @@ body[data-tn-page-mode="dark"] {
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="server-rail-icon"], [data-slot="server-rail-home"], [data-slot="forward-rail-server"]):is(:active, [aria-current="page"], [aria-pressed="true"]) > div {
   box-shadow:
     0 1px 0 rgb(164 180 220 / 48%),
-    0 0 0 1px rgb(125 151 255 / 42%),
-    0 0 10px -2px rgb(91 124 255 / 32%);
+    0 0 0 1px rgb(var(--tn-neon) / 42%),
+    0 0 10px -2px rgb(var(--tn-neon) / 32%);
   filter: brightness(0.9);
 }
 
@@ -1151,7 +1151,7 @@ body[data-tn-page-mode="dark"] {
 
 [data-slot="community-server-rail-active-sessions"][data-combo-band="charged"] {
   --dot-spark-hot: #d97706;
-  --dot-spark-crown: #3d67a8;
+  --dot-spark-crown: var(--tn-blue);
 }
 [data-slot="community-server-rail-active-sessions"][data-combo-band="ignition"] {
   --dot-g0: #c2410c;
@@ -1593,18 +1593,18 @@ body[data-tn-page-mode="dark"] {
   [data-slot="work-live-avatar"]
 ) {
   background: linear-gradient(#1c1c1f, #111113) !important;
-  color: #c4cfff !important;
-  box-shadow: inset 0 0 10px rgb(110 135 255 / 22%), 0 var(--tn-key-depth) 0 rgb(110 135 255 / 35%);
+  color: color-mix(in oklab, var(--tn-blue-top) 62%, #fff) !important;
+  box-shadow: inset 0 0 10px rgb(var(--tn-neon) / 22%), 0 var(--tn-key-depth) 0 rgb(var(--tn-neon) / 35%);
 }
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:where(:not([data-tn-mode="light"]))) :where([data-slot="message-list-hero-icon"], [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"]) > * {
-  color: #c4cfff !important;
+  color: color-mix(in oklab, var(--tn-blue-top) 62%, #fff) !important;
 }
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:where(:not([data-tn-mode="light"]))) :where([data-channel-header-icon]:not([data-slot="skeleton"])) {
   background: linear-gradient(#1c1c1f, #111113) !important;
-  color: #c4cfff !important;
-  box-shadow: inset 0 0 6px rgb(110 135 255 / 25%), 0 1.5px 0 rgb(110 135 255 / 35%);
+  color: color-mix(in oklab, var(--tn-blue-top) 62%, #fff) !important;
+  box-shadow: inset 0 0 6px rgb(var(--tn-neon) / 25%), 0 1.5px 0 rgb(var(--tn-neon) / 35%);
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
@@ -1674,7 +1674,7 @@ body[data-tn-page-mode="dark"] {
   [data-slot="work-live-avatar"],
   [data-channel-header-icon]
 ):where(:not(:disabled, [aria-disabled="true"], [data-disabled], [data-slot="skeleton"])):active {
-  box-shadow: inset 0 1.5px 4px rgb(0 0 0 / 70%), 0 0 0 rgb(110 135 255 / 35%) !important;
+  box-shadow: inset 0 1.5px 4px rgb(0 0 0 / 70%), 0 0 0 rgb(var(--tn-neon) / 35%) !important;
 }
 
 /* Work Threads live avatar pre-text loading motion (Technostalgia Light & Dark) */
@@ -1682,17 +1682,17 @@ body[data-tn-page-mode="dark"] {
   --work-avatar-ring-head: var(--tn-blue);
   --work-avatar-ring-tail: color-mix(in oklab, var(--tn-blue-top) 45%, transparent);
   --work-avatar-halo-shadow:
-    0 0 0 1px rgb(61 103 168 / 28%),
-    0 0 10px rgb(95 139 207 / 26%);
+    0 0 0 1px color-mix(in oklab, var(--tn-blue) 28%, transparent),
+    0 0 10px color-mix(in oklab, var(--tn-blue) 26%, transparent);
 }
 
 .alook-tn[data-tn-mode="dark"] [data-slot="work-live-avatar"][data-loading="true"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="work-live-avatar"][data-loading="true"] {
-  --work-avatar-ring-head: #9eb4ff;
-  --work-avatar-ring-tail: rgb(110 135 255 / 42%);
+  --work-avatar-ring-head: color-mix(in oklab, var(--tn-blue-top) 78%, #fff);
+  --work-avatar-ring-tail: rgb(var(--tn-neon) / 42%);
   --work-avatar-halo-shadow:
-    0 0 0 1px rgb(125 151 255 / 42%),
-    0 0 14px rgb(110 135 255 / 40%);
+    0 0 0 1px rgb(var(--tn-neon) / 42%),
+    0 0 14px rgb(var(--tn-neon) / 40%);
 }
 
 .alook-tn .alook-work-shimmer {
@@ -1744,13 +1744,13 @@ body[data-tn-page-mode="dark"] {
 .alook-tn[data-tn-mode="dark"] [data-shell],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-shell] {
   background:
-    radial-gradient(120% 90% at 50% 130%, rgb(91 124 255 / 16%), transparent 60%),
+    radial-gradient(120% 90% at 50% 130%, rgb(var(--tn-neon) / 16%), transparent 60%),
     linear-gradient(#151517, #0e0e10) !important;
   box-shadow:
     inset 0 0 0 1px rgb(140 160 220 / 14%),
     inset 0 1px 0 rgb(255 255 255 / 8%),
     0 1.5px 0 rgb(140 160 220 / 30%),
-    0 6px 14px -8px rgb(91 124 255 / 26%) !important;
+    0 6px 14px -8px rgb(var(--tn-neon) / 26%) !important;
 }
 
 .alook-tn [data-shell]:hover {
@@ -1779,7 +1779,7 @@ body[data-tn-page-mode="dark"] {
     inset 0 0 0 1px rgb(140 160 220 / 22%),
     inset 0 2px 6px rgb(0 0 0 / 50%),
     0 1px 0 rgb(140 160 220 / 32%),
-    0 0 14px -4px rgb(91 124 255 / 35%) !important;
+    0 0 14px -4px rgb(var(--tn-neon) / 35%) !important;
 }
 
 /* Settings vertical & horizontal tabs, Friends header tabs */
@@ -1876,7 +1876,7 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] [data-slot="step-number"][data-state="active"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="step-number"][data-state="active"] {
-  background: radial-gradient(110% 130% at 50% 110%, rgb(91 124 255 / 75%), transparent 70%), linear-gradient(#2a3a8a, #18215a) !important;
+  background: radial-gradient(110% 130% at 50% 110%, rgb(var(--tn-neon) / 75%), transparent 70%), linear-gradient(color-mix(in oklab, var(--tn-blue-side) 88%, #000), color-mix(in oklab, var(--tn-blue-side) 60%, #000)) !important;
   color: #f2f5ff !important;
 }
 
@@ -1930,14 +1930,14 @@ body[data-tn-page-mode="dark"] {
 .alook-tn[data-tn-mode="dark"] [data-slot="command-block"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="command-block"] {
   background: #050506 !important;
-  color: #c4cfff !important;
+  color: color-mix(in oklab, var(--tn-blue-top) 62%, #fff) !important;
   box-shadow:
     inset 0 2px 6px rgb(0 0 0 / 80%),
-    inset 0 0 0 1px rgb(125 151 255 / 18%),
+    inset 0 0 0 1px rgb(var(--tn-neon) / 18%),
     0 0 0 4px #141416,
     0 0 0 5px rgb(255 255 255 / 6%),
-    0 0 18px -6px rgb(91 124 255 / 35%);
-  text-shadow: 0 0 8px rgb(125 151 255 / 45%);
+    0 0 18px -6px rgb(var(--tn-neon) / 35%);
+  text-shadow: 0 0 8px rgb(var(--tn-neon) / 45%);
 }
 
 .alook-tn[data-tn-mode="dark"] [data-slot="command-block"]::before,
@@ -2212,14 +2212,14 @@ body[data-tn-page-mode="dark"] {
   padding: 0 12px !important;
   border: 0 !important;
   border-radius: 999px !important;
-  background: linear-gradient(rgb(255 255 255 / 16%), transparent 45%), linear-gradient(#5f88cc, #4a76bd 55%, #3d65a8) !important;
-  color: #fff !important;
+  background: linear-gradient(rgb(255 255 255 / 16%), transparent 45%), linear-gradient(color-mix(in oklab, var(--tn-blue-top) 45%, var(--tn-blue)), var(--tn-blue) 55%, var(--tn-blue-side)) !important;
+  color: var(--primary-foreground) !important;
   font-weight: 650 !important;
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 45%),
-    inset 0 -3px 0 rgb(20 40 80 / 22%),
+    inset 0 -3px 0 rgb(0 0 0 / 22%),
     0 var(--tn-key-depth) 0 var(--tn-blue-side) !important;
-  text-shadow: 0 1px 0 rgb(15 30 70 / 45%) !important;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 35%) !important;
   transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 140ms ease-out !important;
 }
 
@@ -2246,20 +2246,20 @@ body[data-tn-page-mode="dark"] {
   transform: translateY(var(--tn-key-depth)) !important;
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 30%),
-    inset 0 -1px 0 rgb(20 40 80 / 18%),
+    inset 0 -1px 0 rgb(0 0 0 / 18%),
     0 0 0 var(--tn-blue-side) !important;
 }
 
 .alook-tn[data-tn-mode="dark"] [data-sonner-toast][data-styled="true"] [data-button],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-sonner-toast][data-styled="true"] [data-button] {
-  --neon: 91 124 255;
+  --neon: var(--tn-neon);
   --tn-neon-inner: 18%;
   --tn-neon-edge: 70%;
   --tn-neon-spill: 42%;
-  --tn-key-reflection: rgb(131 160 255 / 10%);
+  --tn-key-reflection: rgb(var(--tn-neon) / 10%);
   background:
-    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 22%), transparent 80%),
-    linear-gradient(#263ba2, #324ac0 50%, #263994) !important;
+    radial-gradient(ellipse at 50% 50%, rgb(var(--tn-neon) / 22%), transparent 80%),
+    linear-gradient(color-mix(in oklab, var(--tn-blue-side) 86%, #000), color-mix(in oklab, var(--tn-blue-side) 92%, #000) 50%, color-mix(in oklab, var(--tn-blue-side) 82%, #000)) !important;
   color: #f2f5ff !important;
   box-shadow:
     inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 20%)),
@@ -2352,7 +2352,7 @@ body[data-tn-page-mode="dark"] {
 }
 
 .alook-tn button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]) {
-  color: #fff !important;
+  color: var(--primary-foreground) !important;
   transition:
     color 180ms cubic-bezier(0.22, 1, 0.36, 1),
     width 260ms cubic-bezier(0.22, 1.12, 0.36, 1) !important;
@@ -2365,10 +2365,10 @@ body[data-tn-page-mode="dark"] {
 .alook-tn button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"] {
   background:
     linear-gradient(rgb(255 255 255 / 16%), transparent 45%),
-    linear-gradient(#5f88cc, #4a76bd 55%, #3d65a8);
+    linear-gradient(color-mix(in oklab, var(--tn-blue-top) 45%, var(--tn-blue)), var(--tn-blue) 55%, var(--tn-blue-side));
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 42%),
-    inset 0 -2px 0 rgb(20 40 80 / 24%);
+    inset 0 -2px 0 rgb(0 0 0 / 24%);
 }
 
 .alook-tn button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before {
@@ -2393,7 +2393,7 @@ body[data-tn-page-mode="dark"] {
 .alook-tn button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active > [data-slot="composer-send-fill"] {
   transform: translateY(1.5px) scale(0.96);
   box-shadow:
-    inset 0 2px 3px rgb(20 40 80 / 32%),
+    inset 0 2px 3px rgb(0 0 0 / 32%),
     inset 0 -1px 0 rgb(255 255 255 / 16%);
 }
 
@@ -2412,15 +2412,15 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"] {
-  --neon: 91 124 255;
+  --neon: var(--tn-neon);
   --tn-neon-inner: 35%;
-  --tn-key-reflection: rgb(131 160 255 / 14%);
+  --tn-key-reflection: rgb(var(--tn-neon) / 14%);
   background:
-    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 28%), transparent 80%),
-    linear-gradient(#2b43b4, #3b55d2 50%, #2b40ac);
+    radial-gradient(ellipse at 50% 50%, rgb(var(--tn-neon) / 24%), transparent 80%),
+    linear-gradient(color-mix(in oklab, var(--tn-blue-side) 88%, #000), color-mix(in oklab, var(--tn-blue-side) 92%, #000) 50%, color-mix(in oklab, var(--tn-blue-side) 84%, #000));
   box-shadow:
     inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 35%)),
-    inset 0 1px 0 rgb(180 200 255 / 22%);
+    inset 0 1px 0 rgb(255 255 255 / 20%);
 }
 
 .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before,
@@ -2479,10 +2479,9 @@ html[data-community-shell-active] .alook-tn :is(button, a):is([class~="text-dest
 
 html[data-community-shell-active] .alook-tn[data-tn-mode="light"] :is(button, a)[data-variant="default"]:not([data-slot="badge"]),
 html[data-community-shell-active]:not(.dark) .alook-tn:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
-  --tn-blue-side: #1d365d;
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
-    linear-gradient(#284d80, #254776 55%, #203f6b);
+    linear-gradient(color-mix(in oklab, var(--tn-blue) 88%, #000), color-mix(in oklab, var(--tn-blue-side) 92%, #000) 55%, color-mix(in oklab, var(--tn-blue-side) 82%, #000));
 }
 
 html[data-community-shell-active] .alook-tn[data-tn-mode="light"] :is(button, a)[data-variant="default"]:not([data-slot="badge"])::before,
@@ -2511,17 +2510,17 @@ html[data-community-shell-active] .alook-tn [data-code-preview-line-numbers] {
 html.dark[data-community-shell-active] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"]),
 html[data-community-shell-active] .alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
   --tn-neon-inner: 18%;
-  --tn-key-reflection: rgb(131 160 255 / 6%);
+  --tn-key-reflection: rgb(var(--tn-neon) / 6%);
   background:
-    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 8%), transparent 80%),
-    linear-gradient(#263ba2, #324ac0 50%, #263994);
+    radial-gradient(ellipse at 50% 50%, rgb(var(--tn-neon) / 8%), transparent 80%),
+    linear-gradient(color-mix(in oklab, var(--tn-blue-side) 86%, #000), color-mix(in oklab, var(--tn-blue-side) 92%, #000) 50%, color-mix(in oklab, var(--tn-blue-side) 82%, #000));
 }
 
 html[data-community-shell-active] .alook-tn[data-tn-mode="light"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
 html[data-community-shell-active]:not(.dark) .alook-tn:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
-    linear-gradient(#284d80, #254776 55%, #203f6b);
+    linear-gradient(color-mix(in oklab, var(--tn-blue) 88%, #000), color-mix(in oklab, var(--tn-blue-side) 92%, #000) 55%, color-mix(in oklab, var(--tn-blue-side) 82%, #000));
 }
 
 html[data-community-shell-active] .alook-tn[data-tn-mode="light"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
@@ -2532,10 +2531,10 @@ html[data-community-shell-active]:not(.dark) .alook-tn:not([data-tn-mode="dark"]
 html.dark[data-community-shell-active] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
 html[data-community-shell-active] .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
   --tn-neon-inner: 18%;
-  --tn-key-reflection: rgb(131 160 255 / 6%);
+  --tn-key-reflection: rgb(var(--tn-neon) / 6%);
   background:
-    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 8%), transparent 80%),
-    linear-gradient(#263ba2, #324ac0 50%, #263994);
+    radial-gradient(ellipse at 50% 50%, rgb(var(--tn-neon) / 8%), transparent 80%),
+    linear-gradient(color-mix(in oklab, var(--tn-blue-side) 86%, #000), color-mix(in oklab, var(--tn-blue-side) 92%, #000) 50%, color-mix(in oklab, var(--tn-blue-side) 82%, #000));
 }
 
 html.dark[data-community-shell-active] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
@@ -2657,5 +2656,5 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="timeline-preview-card"] {
   border-color: rgb(255 255 255 / 12%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 0 0 1px rgb(91 124 255 / 16%), 0 16px 34px -10px rgb(0 0 0 / 82%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 0 0 1px rgb(var(--tn-neon) / 16%), 0 16px 34px -10px rgb(0 0 0 / 82%);
 }

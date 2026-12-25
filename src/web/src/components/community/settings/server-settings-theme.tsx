@@ -9,13 +9,18 @@ import {
   DEFAULT_THEME_PACK_ID,
   THEME_PACKS,
   getThemePack,
+  packSupportsMode,
   type ThemePackSwatchSpec,
 } from "@/lib/theme/registry"
 import {
   resolveServerThemePackId,
+  setServerThemeModeOverride,
   setServerThemeOptOut,
+  useServerThemeModeOverride,
   useServerThemeOptOut,
+  useShellThemeScope,
 } from "@/lib/theme/theme-scope"
+import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
 import styles from "./server-settings-theme.module.css"
@@ -173,10 +178,15 @@ export function ServerSettingsPersonalAppearance({
   serverName: string
   serverTheme?: string | null
 }) {
+  const shellScope = useShellThemeScope()
   const optedOut = useServerThemeOptOut(serverId)
+  const modeOverride = useServerThemeModeOverride(serverId)
   const serverPackId = resolveServerThemePackId(serverTheme)
   const serverPack = getThemePack(serverPackId)
   const hasCustomServerTheme = serverPackId !== DEFAULT_THEME_PACK_ID
+  const isDarkOnlyServerPack = hasCustomServerTheme && !packSupportsMode(serverPack, "light")
+  const showDarkOptIn = isDarkOnlyServerPack && shellScope.mode === "light" && !optedOut
+  const darkOptedIn = modeOverride === "dark"
 
   return (
     <div className="space-y-4">
@@ -199,6 +209,32 @@ export function ServerSettingsPersonalAppearance({
         </CardContent>
       </Card>
 
+      {showDarkOptIn && (
+        <Card size="sm">
+          <CardContent className="flex items-start justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <div className="text-sm font-medium text-foreground">
+                Experience {serverPack.label}&apos;s full dark theme
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {darkOptedIn
+                  ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your light rail and account bar.`
+                  : `Light-safe accent active — keeps your light canvas with ${serverPack.label} accents.`}
+              </p>
+            </div>
+            <Switch
+              data-testid={tid.serverThemeDarkOptIn}
+              aria-label={`Experience ${serverPack.label}'s full dark theme`}
+              checked={darkOptedIn}
+              onCheckedChange={(checked) =>
+                setServerThemeModeOverride(serverId, checked ? "dark" : "inherit")
+              }
+              className="mt-0.5"
+            />
+          </CardContent>
+        </Card>
+      )}
+
       <Card size="sm" className="bg-muted/35">
         <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
           <Eye className="mt-0.5 size-3.5 shrink-0" />
@@ -206,7 +242,9 @@ export function ServerSettingsPersonalAppearance({
             {hasCustomServerTheme
               ? optedOut
                 ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
-                : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
+                : showDarkOptIn && !darkOptedIn
+                  ? `${serverName} uses the dark-only ${serverPack.label} theme. Light-safe accent mode keeps your light canvas until you opt in to full dark above.`
+                  : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
               : `${serverName} currently uses the default Alook theme. If an admin enables a custom theme later, this switch controls whether you see it.`}
           </span>
         </CardContent>

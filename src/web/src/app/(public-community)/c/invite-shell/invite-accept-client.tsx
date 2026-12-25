@@ -100,6 +100,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     ? resolveServerThemeScope({
       serverId: info?.serverId ?? `invite:${token}`,
       serverThemeRaw: rawServerTheme,
+      allowPolarityFlip: true,
       shellPackId: shellScope.packId,
       shellMode: shellScope.mode,
     })

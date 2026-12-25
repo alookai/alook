@@ -38,6 +38,8 @@ export interface ThemePackDefinition {
   readonly supportedModes: readonly ThemeMode[]
   readonly defaultMode: ThemeMode
   readonly startupBackground: Readonly<Record<ThemeMode, string>>
+  readonly lightFallbackAccent?: string
+  readonly lightFallbackSurfaceTint?: string
   readonly paletteTokens: readonly ThemePaletteToken[]
   readonly swatch: ThemePackSwatchSpec
   readonly customizability: ThemePackCustomizability
@@ -60,6 +62,16 @@ const STANDARD_PALETTE_TOKENS: readonly ThemePaletteToken[] = [
   { label: "Destructive", variable: "--destructive" },
 ] as const
 
+const FULL_CUSTOMIZABILITY: ThemePackCustomizability = {
+  accent: true,
+  surfaceTint: true,
+  radiusScale: true,
+  fontPreset: true,
+  surfaceTexture: true,
+} as const
+
+const tnInk = (alpha: number) => `rgba(42, 35, 28, ${alpha})`
+
 export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
     id: "technostalgia",
@@ -74,19 +86,16 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
       bg: "#f6f1e6",
-      border: "1px solid rgba(42, 35, 28, 0.16)",
+      border: `1px solid ${tnInk(0.16)}`,
       barBg: "#efe8d8",
-      barBorder: "1px solid rgba(42, 35, 28, 0.1)",
+      barBorder: `1px solid ${tnInk(0.1)}`,
       barJustify: "start",
-      dots: [
-        { color: "rgba(42, 35, 28, 0.24)" },
-        { color: "rgba(42, 35, 28, 0.24)" },
-      ],
-      active: "rgba(42, 35, 28, 0.16)",
-      muted: "rgba(42, 35, 28, 0.1)",
-      linePrimary: "rgba(42, 35, 28, 0.45)",
-      lineSecondary: "rgba(42, 35, 28, 0.22)",
-      cta: "rgba(42, 35, 28, 0.8)",
+      dots: [{ color: tnInk(0.24) }, { color: tnInk(0.24) }],
+      active: tnInk(0.16),
+      muted: tnInk(0.1),
+      linePrimary: tnInk(0.45),
+      lineSecondary: tnInk(0.22),
+      cta: tnInk(0.8),
       ctaRadius: "3px",
     },
     customizability: {
@@ -107,6 +116,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       light: "#0f0d09",
       dark: "#0f0d09",
     },
+    lightFallbackAccent: "#c73518",
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
       bg: "#0f0d09",
@@ -132,13 +142,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       ctaShadow: "1.5px 1.5px 0 #ff5433",
       ctaRadius: "2px",
     },
-    customizability: {
-      accent: true,
-      surfaceTint: true,
-      radiusScale: true,
-      fontPreset: true,
-      surfaceTexture: true,
-    },
+    customizability: FULL_CUSTOMIZABILITY,
   },
   {
     id: "ai-builders",
@@ -150,6 +154,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       light: "#05070b",
       dark: "#05070b",
     },
+    lightFallbackAccent: "#2563eb",
     paletteTokens: STANDARD_PALETTE_TOKENS,
     swatch: {
       bg: "#07090e",
@@ -170,13 +175,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       cta: "#ffffff",
       ctaRadius: "4px",
     },
-    customizability: {
-      accent: true,
-      surfaceTint: true,
-      radiusScale: true,
-      fontPreset: true,
-      surfaceTexture: true,
-    },
+    customizability: FULL_CUSTOMIZABILITY,
   },
 ] as const
 
