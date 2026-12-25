@@ -284,7 +284,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
       : "- **Local preview & cloud reads (read-only)**: `channel list|history|member` | "
         + "`message attachment download` | `message property list` | `message mark list` | "
         + `\`page preview|read|list\` (cloud writes belong to @${parentHandle})`,
-    "- **Roster & workspace**: `server list|member` | `platform machine|bot` | "
+    `- **Roster & workspace**: \`server list|member\` | \`platform machine|bot${input.ownerDmRef ? "|server" : ""}\` | `
       + `\`schedule list${input.ownerDmRef ? "|create" : ""}\` | \`clone list\``,
     "",
     "## Privacy & Safety",

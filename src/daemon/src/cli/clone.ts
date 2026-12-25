@@ -6,7 +6,9 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, full local execution, cloud read-only, max 32 active)")
+    .description(
+      "manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, full local execution, scoped owner DM & cloud reads, max 32 active)",
+    )
     .addHelpText(
       "after",
       [
@@ -86,7 +88,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const create = clone
     .command("create")
-    .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
+    .description("spawn a local clone in /.local/clones (full local execution, scoped owner DM & cloud reads)")
     .exitOverride()
     .requiredOption("--purpose <text>", "short description of why this clone is created")
     .option("--backend <id>", "override agent backend ID ONLY when your owner explicitly asks (omit by default to inherit host bot's backend; other backends may use separate paid quotas)")
