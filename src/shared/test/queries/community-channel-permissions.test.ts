@@ -552,6 +552,24 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(clearedToNone.removedFollows.map((f) => f.channelId).sort()).toEqual([ch.id, thread.id].sort());
       expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toBeNull();
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_clear", channelId: ch.id })).toBe(false);
+
+      // 7. Broadcast recipient resolution fails closed for orphaned bots (missing ownerMember -> ownerHideMyBots NULL)
+      //    while preserving active hidden bots (ownerHideMyBots = true) under botDefaultPermission = 'none'.
+      await db.insert(user).values([
+        { id: "u_hidden_owner", name: "HiddenOwner", email: "ho@example.test", isBot: false },
+        { id: "b_hidden", name: "HiddenBot", email: "hb@example.test", isBot: true, ownerUserId: "u_hidden_owner" },
+        { id: "u_evicted", name: "Evicted", email: "ev@example.test", isBot: false },
+        { id: "b_orphan", name: "OrphanBot", email: "ob@example.test", isBot: true, ownerUserId: "u_evicted" },
+      ]).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_ho", serverId: "srv", userId: "u_hidden_owner", role: "member", hideMyBots: true },
+        { id: "sm_hb", serverId: "srv", userId: "b_hidden", role: "member" },
+        { id: "sm_ob", serverId: "srv", userId: "b_orphan", role: "member" },
+      ]).run();
+      const readableRecipients = await channelQueries.listReadableServerChannelMemberUserIds(db, "srv", ch.id, "none");
+      expect(readableRecipients).toContain("b_hidden");
+      expect(readableRecipients).not.toContain("b_orphan");
+      expect(readableRecipients).not.toContain("b_member");
     } finally {
       sqlite.close();
     }

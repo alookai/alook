@@ -247,7 +247,8 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
     fx.users([
       ["srv_owner", "SrvOwner", "0001"], ["alice", "Alice", "0002"], ["alice_bot", "AliceBot", "9002", "alice"],
       ["orphan_owner", "OrphanOwner", "0003"], ["orphan_bot", "OrphanBot", "9003", "orphan_owner"],
-      ["legacy_bot", "LegacyBot", "9004", "srv_owner"],
+      ["legacy_bot", "LegacyBot", "9004", "srv_owner"], ["bob", "Bob", "0005"], ["bob_bot", "BobBot", "9005", "bob"],
+      ["carol", "Carol", "0006"], ["carol_bot", "CarolBot", "9006", "carol"],
     ])
     fx.session("srv_owner", "tok_so")
     const aliceBotKey = await fx.botKey("alice", "alice_bot", "mach_alice")
@@ -259,6 +260,8 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       ["sm_so", "srv_sec", "srv_owner", "owner", 1], ["sm_al", "srv_sec", "alice", "member", 0],
       ["sm_ab", "srv_sec", "alice_bot", "member", 1], ["sm_ob", "srv_sec", "orphan_bot", "member", 1],
       ["sm_lab", "srv_sec", "legacy_bot", "admin", 1], ["sm_al_o", "srv_other", "alice", "owner", 0],
+      ["sm_bob", "srv_sec", "bob", "member", 0], ["sm_bb", "srv_sec", "bob_bot", "member", 1],
+      ["sm_carol", "srv_sec", "carol", "member", 1], ["sm_cb", "srv_sec", "carol_bot", "member", 1],
     ])
     fx.invites([
       ["inv_al_sec", "srv_sec", "alice", "tok_al_sec"],
@@ -276,7 +279,10 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       { id: "th_o", srvId: "srv_sec", name: "Owner", type: "thread", creatorId: "srv_owner", parentCh: "ch_forum", parentMsg: "m_other" },
       { id: "th_b", srvId: "srv_sec", name: "Bot", type: "thread", creatorId: "legacy_bot", parentCh: "ch_forum", parentMsg: "m_bot" },
     ])
-    fx.channelMembers([["cm_lab_pn", "ch_read", "legacy_bot", "perm_none"]])
+    fx.channelMembers([
+      ["cm_lab_pn", "ch_read", "legacy_bot", "perm_none"],
+      ["cm_ob_post", "ch_none", "orphan_bot", "poster"],
+    ])
 
     const ownerAuth = humanHeaders("tok_so")
     expect((await callApi("DELETE", "/servers/srv_sec/members/sm_al", ownerAuth)).status).toBe(204)
@@ -294,6 +300,11 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
     ).toEqual({ cnt: 0 })
     expect(store.sqlite.prepare("SELECT uses FROM community_server_invite WHERE id='inv_stale'").get()).toEqual({ uses: 0 })
 
+    // Clearing a channel override on an orphaned bot in a bot_default_permission='none' channel fails closed to "none".
+    const clearOrphan = await callApi("DELETE", "/channels/ch_none/permissions/orphan_bot", ownerAuth)
+    expect(clearOrphan.status).toBe(200)
+    await expect(clearOrphan.json()).resolves.toMatchObject({ resultingPermission: "none" })
+
     const readMsg = (ch: string) => `/channels/resolve/messages?ref=${encodeURIComponent(`/SecGuild#3001/${ch}`)}`
     const sendBody = (ch: string) => ({ channel: `/SecGuild#3001/${ch}`, content: { text: "x" } })
     const tagBody = (seq: number) => ({ channel: "/SecGuild#3001/issues", seq, property: { type: "tag", value: ["archived"] } })
@@ -309,9 +320,19 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       expect((await callApi(method, path, botHeaders(key), body)).status, `${method} ${path}`).toBe(status)
     }
 
-    const promoteBot = await callApi("PATCH", "/servers/srv_sec/members/sm_ob", ownerAuth, { role: "admin" })
-    expect(promoteBot.status).toBe(400)
-    await expect(promoteBot.json()).resolves.toMatchObject({ error: { message: "cannot promote a bot to admin" } })
+    // Hidden bots (active hide_my_bots=1 or orphaned) mask bot identity; visible bot returns explicit bot error.
+    for (const memberId of ["sm_cb", "sm_ob"]) {
+      const promoteHiddenBot = await callApi("PATCH", `/servers/srv_sec/members/${memberId}`, ownerAuth, { role: "admin" })
+      expect(promoteHiddenBot.status).toBe(400)
+      await expect(promoteHiddenBot.json()).resolves.toMatchObject({
+        error: { message: "cannot promote this member to admin" },
+      })
+    }
+    const promoteVisibleBot = await callApi("PATCH", "/servers/srv_sec/members/sm_bb", ownerAuth, { role: "admin" })
+    expect(promoteVisibleBot.status).toBe(400)
+    await expect(promoteVisibleBot.json()).resolves.toMatchObject({
+      error: { message: "cannot promote a bot to admin" },
+    })
     expect((await callApi("PATCH", "/servers/srv_sec/members/sm_lab", ownerAuth, { role: "member" })).status).toBe(200)
   })
 })

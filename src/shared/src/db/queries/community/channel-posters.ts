@@ -244,7 +244,7 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
               isNull(permNoneRow.id),
               or(
                 sql`COALESCE(${user.isBot}, 0) = 0`,
-                sql`COALESCE(${ownerMember.hideMyBots}, 1) = 1`,
+                sql`COALESCE(${ownerMember.hideMyBots}, 0) = 1`,
                 isNotNull(posterRow.id),
                 isNotNull(permReadRow.id),
               ),

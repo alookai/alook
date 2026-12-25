@@ -111,8 +111,8 @@ async function resolveMemberDefaultPermissionAfterClear(
 ) {
   const [targetMember] = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
   const targetIsBot = Boolean(targetMember?.userIsBot)
-  const hideImplicitDefault = Boolean(targetMember && isHiddenServerBotRow(targetMember))
-  const effectiveIsBot = targetIsBot && !hideImplicitDefault
+  const hideImplicitDefault = targetIsBot && targetMember?.ownerHideMyBots === true
+  const effectiveIsBot = targetIsBot && targetMember?.ownerHideMyBots !== true
   const resultingPermission = targetMember
     ? resolveChannelPermission(
         { postingPolicy: channel.postingPolicy, botDefaultPermission: channel.botDefaultPermission },
