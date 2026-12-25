@@ -63,7 +63,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   )
 
   const chip = (label: string, dim = false) => (
-    <div className={cardBase} data-testid="bot-approval-card" data-approval-status={status}>
+    <div className={cardBase} data-testid="bot-approval-card" data-approval-status={status} data-message-interactive-surface="">
       {header}
       <div className={`text-xs font-medium ${dim ? "text-muted-foreground italic" : "text-muted-foreground"}`}>
         {label}
@@ -84,7 +84,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   if (readOnly) return chip("Awaiting your decision")
 
   return (
-    <div className={cardBase} data-testid="bot-approval-card" data-approval-status={status}>
+    <div className={cardBase} data-testid="bot-approval-card" data-approval-status={status} data-message-interactive-surface="">
       {header}
       <div className="flex gap-2">
         <Button

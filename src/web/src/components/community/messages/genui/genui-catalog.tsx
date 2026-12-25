@@ -226,7 +226,7 @@ export function renderGenUiNode(
     case "Details":
       return (
         <details key={key} open={Boolean(props.defaultOpen)} className="group/details rounded-xl border border-border bg-card px-3.5 py-2.5">
-          <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-semibold text-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-11 sm:min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-semibold text-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 ease-out group-open/details:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
             <span>{asString(props.title, "Details")}</span>
           </summary>
@@ -303,7 +303,7 @@ export function renderGenUiNode(
     case "Checkbox": {
       const label = asString(props.label), onChange = typeof props.onChange === "function" ? (props.onChange as (v: boolean) => void) : undefined
       return (
-        <label key={key} className="inline-flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground select-none">
+        <label key={key} className="inline-flex min-h-11 sm:min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground select-none">
           {tag === "Switch"
             ? <Switch checked={Boolean(props.checked)} disabled={Boolean(props.disabled)} onCheckedChange={(next) => onChange?.(Boolean(next))} />
             : <Checkbox checked={Boolean(props.checked)} disabled={Boolean(props.disabled)} onCheckedChange={(next) => onChange?.(Boolean(next))} />}
@@ -322,7 +322,7 @@ export function renderGenUiNode(
       const isControlled = isSeg || (props.value !== undefined && props.value !== null)
       return (
         <Tabs key={key} value={isControlled ? asString(props.value, firstVal) : undefined} defaultValue={isControlled ? undefined : asString(props.defaultValue, firstVal)} onValueChange={strHandler(props.onChange)} className="max-w-full min-w-0">
-          <TabsList className="max-w-full flex-nowrap overflow-x-auto scrollbar-none">
+          <TabsList className="max-w-full flex-nowrap overflow-x-auto scrollbar-none max-sm:group-data-horizontal/tabs:h-10">
             {items.map((opt) => <TabsTrigger key={opt.value} value={opt.value}>{opt.label}</TabsTrigger>)}
           </TabsList>
           {!isSeg && items.map((tab) => <TabsContent key={tab.value} value={tab.value} className="flex min-w-0 flex-col gap-3 pt-1">{(tab.children ?? []).map((c, j) => <Fragment key={j}>{renderGenUiNode(c, svgPrefix, j, budget)}</Fragment>)}</TabsContent>)}
@@ -334,7 +334,7 @@ export function renderGenUiNode(
       return (
         <FieldShell key={key} label={label}>
           <Select value={value} disabled={Boolean(props.disabled)} onValueChange={strHandler(props.onChange)}>
-            <SelectTrigger className="w-full sm:w-auto sm:min-w-36" aria-label={label || placeholder}><SelectValue placeholder={placeholder}>{options.find((o) => o.value === value)?.label ?? placeholder}</SelectValue></SelectTrigger>
+            <SelectTrigger className="w-full max-sm:data-[size=default]:h-10 sm:w-auto sm:min-w-36" aria-label={label || placeholder}><SelectValue placeholder={placeholder}>{options.find((o) => o.value === value)?.label ?? placeholder}</SelectValue></SelectTrigger>
             <SelectContent>{options.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}</SelectContent>
           </Select>
         </FieldShell>
@@ -346,7 +346,7 @@ export function renderGenUiNode(
       const onChange = typeof props.onChange === "function" ? (props.onChange as (v: string) => void) : undefined
       return (
         <FieldShell key={key} label={label}>
-          <Input type={type} value={asString(props.value)} placeholder={placeholder} disabled={Boolean(props.disabled)} aria-label={label || placeholder || "Input"} onChange={(e) => onChange?.(e.target.value)} className="min-w-0" />
+          <Input type={type} value={asString(props.value)} placeholder={placeholder} disabled={Boolean(props.disabled)} aria-label={label || placeholder || "Input"} onChange={(e) => onChange?.(e.target.value)} className="min-w-0 max-sm:h-10" />
         </FieldShell>
       )
     }

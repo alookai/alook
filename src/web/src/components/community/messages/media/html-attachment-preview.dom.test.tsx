@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
 import { attachmentUrl } from "@/lib/community/storage"
@@ -15,6 +15,7 @@ import {
 } from "@/lib/community/media/html-preview-policy"
 import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
+import { MessageOverlayHostProvider } from "../message-overlay-host"
 import { ThreadOpener } from "../thread-opener"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 import { MessageBlockActionsContext } from "../markdown/message-block-action-bar"
@@ -948,5 +949,42 @@ describe("HTML preview full message compositions", () => {
     // Account-cache reset hook invalidates known-loaded preview URLs immediately
     clearKnownLoadedHtmlPreviewUrls()
     expect(isKnownLoadedHtmlPreviewUrl(view.owner.queryClient, retriedUrl)).toBe(false)
+  })
+
+  it("isolates mobile touch taps and horizontal swipes inside HtmlAttachmentPreview while keeping outside text tappable", async () => {
+    const view = setup(
+      <MessageOverlayHostProvider>
+        <Message
+          m={{
+            id: "m-html-touch",
+            seq: 5,
+            type: "chat",
+            grouped: false,
+            authorId: "u1",
+            authorName: "Alice",
+            authorAvatar: "A",
+            createdAt: "2026-12-26T00:00:00.000Z",
+            content: "Outside HTML text\n\n[alook-html-preview](a1)",
+            attachments: [file],
+          }}
+          hoverCapable={false}
+          onReply={vi.fn()}
+          onReact={vi.fn()}
+          onCopy={vi.fn()}
+        />
+      </MessageOverlayHostProvider>,
+    )
+    const preview = view.getByTestId(tid.htmlPreview("a1"))
+    expect(preview).toHaveAttribute("data-base-ui-swipe-ignore", "x")
+    fireEvent.pointerDown(preview, { pointerType: "touch", pointerId: 1, clientX: 50, clientY: 50, button: 0 })
+    fireEvent.pointerUp(preview, { pointerType: "touch", pointerId: 1, clientX: 50, clientY: 50, button: 0 })
+    fireEvent.click(preview, { clientX: 50, clientY: 50 })
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    const outside = view.getByText("Outside HTML text")
+    fireEvent.pointerDown(outside, { pointerType: "touch", pointerId: 2, clientX: 50, clientY: 20, button: 0 })
+    fireEvent.pointerUp(outside, { pointerType: "touch", pointerId: 2, clientX: 50, clientY: 20, button: 0 })
+    fireEvent.click(outside, { clientX: 50, clientY: 20 })
+    expect(await screen.findByRole("menu")).toBeVisible()
   })
 })

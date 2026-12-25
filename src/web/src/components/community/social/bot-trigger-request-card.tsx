@@ -830,6 +830,7 @@ export function BotTriggerRequestCard({
       className="flex w-full max-w-100 min-w-0 flex-col gap-2"
       aria-label="Bot trigger request"
       data-testid={tid.botTriggerRequestCard}
+      data-message-interactive-surface=""
       data-request-status={effectiveRequest.status}
       data-request-action={effectiveRequest.action}
     >

@@ -22,7 +22,7 @@ const GENUI_SOURCE_GC_TIME_MS = 30 * 60_000
 
 function GenUiLoadingFallback({ filename }: { filename?: string }) {
   return (
-    <div role="status" aria-label="Loading interactive card" className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
+    <div role="status" aria-label="Loading interactive card" data-genui-preview="" data-base-ui-swipe-ignore="x" className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
       {filename ? <div className="truncate text-xs text-muted-foreground">{filename}</div> : <Skeleton className="h-4 w-40" />}
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-8 w-28" />
@@ -112,7 +112,7 @@ export function GenUiAttachmentPreview({
   if (inlineSource === undefined && query.isPending) return <GenUiLoadingFallback filename={attachment.name} />
   if (inlineSource === undefined && query.isError) {
     return (
-      <div role="alert" data-genui-error="" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
+      <div role="alert" data-genui-error="" data-base-ui-swipe-ignore="x" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
         <span>Couldn&apos;t load {attachment.name} ({query.error instanceof Error ? query.error.message : "network error"}).</span>
         <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button>
       </div>
@@ -123,7 +123,7 @@ export function GenUiAttachmentPreview({
   if (!source) return null
 
   return (
-    <div data-genui-preview="" data-genui-attachment-id={attachment.id} className="my-1 block w-full min-w-0 max-w-full">
+    <div data-genui-preview="" data-base-ui-swipe-ignore="x" data-genui-attachment-id={attachment.id} className="my-1 block w-full min-w-0 max-w-full">
       <LazyGenUiSurfaceRenderer
         surfaceKey={`${messageId ?? "msg"}:${attachment.id}`}
         source={source}

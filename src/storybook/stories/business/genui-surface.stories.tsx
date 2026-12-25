@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { http, HttpResponse } from "msw"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { Message } from "@/components/community/messages/message"
+import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 
 const ESTIMATOR_JSX = `
@@ -246,38 +247,44 @@ function GenUiMessageDemo({ narrow = false }: { narrow?: boolean }) {
   }
 
   return (
-    <div
-      data-genui-story-shell=""
-      className={narrow ? "mx-auto w-97.5 max-w-full bg-background px-4 py-3" : "mx-auto max-w-185 bg-background px-5 py-4"}
-    >
-      <div className="flex flex-col gap-3">
-        <Message
-          m={message}
-          viewerUserId="demo-gus"
-          onSubmitDecisionCard={async (messageId, content) => {
-            setReplies((prev) => [...prev, { id: `reply-${prev.length + 1}`, text: content }])
-            return { replyToId: messageId }
-          }}
-        />
-        {replies.map((reply) => (
+    <MessageOverlayHostProvider>
+      <div
+        data-genui-story-shell=""
+        className={narrow ? "mx-auto w-97.5 max-w-full bg-background px-4 py-3" : "mx-auto max-w-185 bg-background px-5 py-4"}
+      >
+        <div className="flex flex-col gap-3">
           <Message
-            key={reply.id}
-            m={{
-              id: reply.id,
-              type: "chat",
-              authorId: "demo-gus",
-              authorName: "Gus",
-              authorAvatar: "G",
-              createdAt: "2026-12-23T10:16:00.000Z",
-              content: reply.text,
-              replyTo: { id: message.id, authorName: "Alli", text: "Interactive card" },
-              grouped: false,
-            }}
+            m={message}
             viewerUserId="demo-gus"
+            hoverCapable={!narrow}
+            onReply={() => {}}
+            onReact={() => {}}
+            onCopy={() => {}}
+            onSubmitDecisionCard={async (messageId, content) => {
+              setReplies((prev) => [...prev, { id: `reply-${prev.length + 1}`, text: content }])
+              return { replyToId: messageId }
+            }}
           />
-        ))}
+          {replies.map((reply) => (
+            <Message
+              key={reply.id}
+              m={{
+                id: reply.id,
+                type: "chat",
+                authorId: "demo-gus",
+                authorName: "Gus",
+                authorAvatar: "G",
+                createdAt: "2026-12-23T10:16:00.000Z",
+                content: reply.text,
+                replyTo: { id: message.id, authorName: "Alli", text: "Interactive card" },
+                grouped: false,
+              }}
+              viewerUserId="demo-gus"
+            />
+          ))}
+        </div>
       </div>
-    </div>
+    </MessageOverlayHostProvider>
   )
 }
 
