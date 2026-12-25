@@ -335,7 +335,7 @@ function projectConfirmedAttention(registry: CommunityDbRegistry, changedReads: 
         replaceRows(registry, "attentionScopes", projected.scopes, () => true)
       })
     }
-    writeAttentionProjection(registry, scopes, items, projected)
+    writeAttentionProjection(registry, hasInvalidWarmScope ? projected.scopes : scopes, items, projected)
   })
 }
 

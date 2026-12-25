@@ -128,7 +128,7 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
       }),
       (row) => row.channelId === channelId,
       [scope.scopeId],
-      ["ordinaryUnread", "passiveUnread", "lastUnreadSeq", "unreadCount"],
+      ["ordinaryUnread", "passiveUnread", "unreadCount"],
     )
   }
 }
