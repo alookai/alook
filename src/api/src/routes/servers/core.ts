@@ -266,7 +266,10 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     }
     if (body.theme !== undefined) {
       if (!isValidServerTheme(body.theme)) {
-        return c.json({ error: "theme must be null or a lowercase theme identifier" }, 400)
+        return c.json(
+          { error: "theme must be null, a valid theme identifier, or a valid theme config JSON" },
+          400,
+        )
       }
       changes.theme = body.theme
     }

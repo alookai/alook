@@ -5,6 +5,10 @@ import {
   isServerOwner,
   type CommunityRole,
 } from "./community-roles"
+import {
+  MAX_SERVER_THEME_JSON_BYTES,
+  parseServerThemeConfig,
+} from "../community/server-theme"
 
 export const SERVER_POLICY_SCOPES = ["everyone", "admins_only"] as const
 export type ServerPolicyScope = (typeof SERVER_POLICY_SCOPES)[number]
@@ -82,11 +86,13 @@ export function isServerDefaultNotificationLevel(value: unknown): value is Serve
 }
 
 export const MAX_SERVER_THEME_LENGTH = 64
-const SERVER_THEME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+export { MAX_SERVER_THEME_JSON_BYTES }
 
 export function isValidServerTheme(value: unknown): value is string | null {
   if (value === null) return true
-  return typeof value === "string" && value.length <= MAX_SERVER_THEME_LENGTH && SERVER_THEME_PATTERN.test(value)
+  if (typeof value !== "string") return false
+  if (value.length === 0 || value !== value.trim()) return false
+  return parseServerThemeConfig(value) !== null
 }
 
 export function isChannelPostingPolicy(value: unknown): value is ChannelPostingPolicy {
