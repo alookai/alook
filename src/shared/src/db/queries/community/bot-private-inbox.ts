@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
-import { runBatch, runBatchDynamic } from "../../batch"
+import { runBatchDynamic } from "../../batch"
 import { chunk, maxRowsPerInsert } from "../chunk"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import type {
@@ -111,6 +111,30 @@ export function buildPrivateInboxInsertRow(input: {
   }
 }
 
+export const MAX_PENDING_ROWS_PER_BOT = 500
+
+export async function getPrivateInboxEventByDedupeKey(
+  db: Database,
+  sourceKind: BotPrivateInboxSourceKind,
+  sourceId: string,
+  dedupeKey: string,
+): Promise<StoredBotPrivateInboxEvent | null> {
+  const normalizedKey = dedupeKey.trim()
+  if (!normalizedKey) return null
+  const existing = await db
+    .select()
+    .from(communityBotPrivateInbox)
+    .where(
+      and(
+        eq(communityBotPrivateInbox.sourceKind, sourceKind),
+        eq(communityBotPrivateInbox.sourceId, sourceId),
+        eq(communityBotPrivateInbox.dedupeKey, normalizedKey),
+      ),
+    )
+    .limit(1)
+  return existing[0] ? mapInboxRow(existing[0]) : null
+}
+
 export async function enqueuePrivateInboxEvent(
   db: Database,
   input: Parameters<typeof buildPrivateInboxInsertRow>[0] & { retentionLimit?: number },
@@ -124,26 +148,73 @@ export async function enqueuePrivateInboxEvent(
 
   const retentionLimit =
     input.retentionLimit && input.retentionLimit > 0 ? Math.floor(input.retentionLimit) : 0
-  let insertedRows: Array<typeof communityBotPrivateInbox.$inferSelect>
+  const pruneStatements: BatchItem<"sqlite">[] = []
+  if (input.status === "pending") {
+    // Bound offline pending rows per bot via idx_community_bot_private_inbox_bot_pending
+    // while keeping pending deliveries isolated from the 50-row noise/terminal caps.
+    pruneStatements.push(
+      db.delete(communityBotPrivateInbox).where(
+        and(
+          eq(
+            communityBotPrivateInbox.botUserId,
+            sql<string>`CASE WHEN EXISTS (
+              SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
+            ) THEN ${input.botUserId} ELSE NULL END`,
+          ),
+          sql`${communityBotPrivateInbox.status} = 'pending'`,
+          sql`${communityBotPrivateInbox.id} NOT IN (
+            SELECT id FROM community_bot_private_inbox
+            WHERE bot_user_id = ${input.botUserId}
+              AND status = 'pending'
+            ORDER BY created_at_ms DESC
+            LIMIT ${MAX_PENDING_ROWS_PER_BOT}
+          )`,
+        ),
+      ),
+    )
+  }
   if (retentionLimit > 0) {
-    const pruneStmt = db
-      .delete(communityBotPrivateInbox)
-      .where(
+    const isNoiseAuditStatus = input.status === "blocked" || input.status === "ignored"
+    // Never prune pending rows here, and isolate blocked/ignored audit rows
+    // from dispatched/failed dedupe rows so external noise cannot evict replay keys.
+    pruneStatements.push(
+      db.delete(communityBotPrivateInbox).where(
         and(
           eq(
             communityBotPrivateInbox.sourceKind,
             sql<BotPrivateInboxSourceKind>`CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}) THEN ${input.sourceKind} ELSE NULL END`,
           ),
           eq(communityBotPrivateInbox.sourceId, input.sourceId),
-          sql`${communityBotPrivateInbox.id} NOT IN (
-            SELECT id FROM community_bot_private_inbox
-            WHERE source_kind = ${input.sourceKind} AND source_id = ${input.sourceId}
-            ORDER BY created_at_ms DESC, id DESC
-            LIMIT ${retentionLimit}
-          )`,
+          ne(communityBotPrivateInbox.status, "pending"),
+          isNoiseAuditStatus
+            ? sql`${communityBotPrivateInbox.status} IN ('blocked', 'ignored')`
+            : sql`${communityBotPrivateInbox.status} NOT IN ('pending', 'blocked', 'ignored')`,
+          isNoiseAuditStatus
+            ? sql`${communityBotPrivateInbox.id} NOT IN (
+                SELECT id FROM community_bot_private_inbox
+                WHERE source_kind = ${input.sourceKind}
+                  AND source_id = ${input.sourceId}
+                  AND status IN ('blocked', 'ignored')
+                ORDER BY created_at_ms DESC, id DESC
+                LIMIT ${retentionLimit}
+              )`
+            : sql`${communityBotPrivateInbox.id} NOT IN (
+                SELECT id FROM community_bot_private_inbox
+                WHERE source_kind = ${input.sourceKind}
+                  AND source_id = ${input.sourceId}
+                  AND status NOT IN ('pending', 'blocked', 'ignored')
+                ORDER BY created_at_ms DESC, id DESC
+                LIMIT ${retentionLimit}
+              )`,
         ),
-      )
-    ;[insertedRows] = await runBatch(db, [insertStmt, pruneStmt])
+      ),
+    )
+  }
+
+  let insertedRows: Array<typeof communityBotPrivateInbox.$inferSelect>
+  if (pruneStatements.length > 0) {
+    const [firstResult] = await runBatchDynamic(db, [insertStmt, ...pruneStatements])
+    insertedRows = firstResult as Array<typeof communityBotPrivateInbox.$inferSelect>
   } else {
     insertedRows = await insertStmt
   }
@@ -153,19 +224,14 @@ export async function enqueuePrivateInboxEvent(
   }
 
   if (rowValues.dedupeKey !== null) {
-    const existing = await db
-      .select()
-      .from(communityBotPrivateInbox)
-      .where(
-        and(
-          eq(communityBotPrivateInbox.sourceKind, input.sourceKind),
-          eq(communityBotPrivateInbox.sourceId, input.sourceId),
-          eq(communityBotPrivateInbox.dedupeKey, rowValues.dedupeKey),
-        ),
-      )
-      .limit(1)
-    if (existing[0]) {
-      return { inserted: false, event: mapInboxRow(existing[0]) }
+    const existing = await getPrivateInboxEventByDedupeKey(
+      db,
+      input.sourceKind,
+      input.sourceId,
+      rowValues.dedupeKey,
+    )
+    if (existing) {
+      return { inserted: false, event: existing }
     }
   }
 

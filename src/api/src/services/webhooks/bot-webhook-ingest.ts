@@ -391,6 +391,21 @@ async function handleCloudImInbound(
     return jsonResponse({ ok: true, blocked: "sender_not_allowed" })
   }
 
+  if (msg.externalDeliveryId && msg.media.length > 0) {
+    const existing = await queries.communityBotPrivateInbox.getPrivateInboxEventByDedupeKey(
+      db,
+      "webhook",
+      webhook.id,
+      msg.externalDeliveryId,
+    )
+    if (existing) {
+      if (existing.status !== "pending") {
+        return jsonResponse({ ok: true, duplicate: true, deliveryId: existing.id })
+      }
+      return respondWithWebhookDispatch(db, env, executionContext, existing, false)
+    }
+  }
+
   const attachments = await ingestCloudImAttachments(db, env, webhook, msg)
   const ref = newImReplyRef(msg.platform)
   const promptText = buildBotImEventLine({

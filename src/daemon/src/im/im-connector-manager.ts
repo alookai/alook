@@ -1,3 +1,5 @@
+import { lstatSync, rmSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import {
   EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE,
   EMAIL_CONNECT_RESULT_FRAME_TYPE,
@@ -26,6 +28,38 @@ import { WeChatIlinkAdapter, type WeChatInboundEvent, type WeChatOutboundAttachm
 
 const IM_TEXT_MAX_LENGTH = 4_096;
 const IM_SUMMARY_MAX_LENGTH = 240;
+const SAFE_BOT_STATE_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function removeContainedDir(
+  rootDir: string,
+  segments: readonly string[],
+  logger?: Pick<Logger, "warn">,
+): void {
+  if (segments.length === 0) return;
+  for (const seg of segments) {
+    if (!SAFE_BOT_STATE_SEGMENT_RE.test(seg) || /^\.+$/.test(seg)) return;
+  }
+  const resolvedRoot = resolve(rootDir);
+  const rootPrefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
+  let cur = resolvedRoot;
+  for (const seg of segments) {
+    cur = resolve(cur, seg);
+    if (!cur.startsWith(rootPrefix)) return;
+    try {
+      const stat = lstatSync(cur);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+    } catch {
+      return;
+    }
+  }
+  try {
+    rmSync(cur, { recursive: true, force: true });
+  } catch (err) {
+    logger?.warn("failed to remove bot IM state directory", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 type DaemonTriggerConnector = WeChatIlinkAdapter | GmailConnector;
 
@@ -83,6 +117,10 @@ export class ImConnectorManager {
 
   setEmailApproveSendExecutor(executor: EmailApproveSendExecutor): void {
     this.emailApproveSendExecutor = executor;
+  }
+
+  hasTrigger(botId: string, triggerId: string): boolean {
+    return this.connectors.has(this.key(botId, triggerId));
   }
 
   private key(botId: string, triggerId: string): string { return `${botId}:${triggerId}`; }
@@ -220,9 +258,17 @@ export class ImConnectorManager {
       const k = this.key(command.botId, command.triggerId);
       let adapter = this.connectors.get(k);
       if (!(adapter instanceof WeChatIlinkAdapter)) {
+        adapter?.stop(true);
+        // Fail closed until authoritative syncTriggers / im:config_sync delivers real policy.
         adapter = this.createConnector({
-          triggerId: command.triggerId, botId: command.botId, provider: command.provider,
-          name: "WeChat", enabled: true, accessPolicy: defaultBotImAccessPolicy(command.provider), allowedSenders: [], instruction: "",
+          triggerId: command.triggerId,
+          botId: command.botId,
+          provider: command.provider,
+          name: "WeChat",
+          enabled: false,
+          accessPolicy: "allowlist",
+          allowedSenders: [],
+          instruction: "",
         })!;
         this.connectors.set(k, adapter);
       }
@@ -231,17 +277,37 @@ export class ImConnectorManager {
     }
 
     if (command.type === "email:connect") {
-      const base = { type: EMAIL_CONNECT_RESULT_FRAME_TYPE, requestId: command.requestId, botId: command.botId, triggerId: command.triggerId, provider: command.provider };
+      const base = {
+        type: EMAIL_CONNECT_RESULT_FRAME_TYPE,
+        requestId: command.requestId,
+        botId: command.botId,
+        triggerId: command.triggerId,
+        provider: command.provider,
+      };
       if (command.provider !== "gmail") {
-        this.opts.onEmailConnectResult?.({ ...base, ok: false, code: "unsupported", error: "Only Gmail App Password connect is supported." });
+        this.opts.onEmailConnectResult?.({
+          ...base,
+          ok: false,
+          code: "unsupported",
+          error: "Only Gmail App Password connect is supported.",
+        });
         return;
       }
       const k = this.key(command.botId, command.triggerId);
       let connector = this.connectors.get(k);
       if (!(connector instanceof GmailConnector)) {
+        connector?.stop(true);
+        // Fail closed until authoritative syncTriggers / im:config_sync delivers real policy.
         connector = this.createConnector({
-          triggerId: command.triggerId, botId: command.botId, provider: "gmail", name: "Gmail", enabled: true,
-          accessPolicy: defaultBotImAccessPolicy("gmail"), allowedSenders: [], instruction: "", accountEmail: command.accountEmail,
+          triggerId: command.triggerId,
+          botId: command.botId,
+          provider: "gmail",
+          name: "Gmail",
+          enabled: false,
+          accessPolicy: "allowlist",
+          allowedSenders: [],
+          instruction: "",
+          accountEmail: command.accountEmail,
         })!;
         this.connectors.set(k, connector);
       }
@@ -332,6 +398,18 @@ export class ImConnectorManager {
         ...(attachments.length ? { attachmentCount: attachments.length } : {}),
       },
     };
+  }
+
+  stopAndPurgeBot(botId: string, deleteState: boolean): void {
+    for (const [k, c] of [...this.connectors.entries()]) {
+      if (c.triggerConfig.botId !== botId) continue;
+      c.stop(deleteState);
+      this.connectors.delete(k);
+    }
+    if (deleteState) {
+      removeContainedDir(this.opts.stateRootDir, ["email", botId], this.opts.logger);
+      removeContainedDir(this.opts.stateRootDir, [botId, "im"], this.opts.logger);
+    }
   }
 
   stopAll(): void {

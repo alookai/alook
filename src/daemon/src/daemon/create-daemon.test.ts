@@ -4018,6 +4018,108 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
       await daemon.stop();
     }
   });
+
+  it("stops Gmail/WeChat connectors and purges plaintext credential dirs on bot:removed with reason deleted", async () => {
+    const workingDirectoryBase = makeTempWorkdir("daemon-im-purge-work-", "bot_purge");
+    const fsmTraceDir = makeTempWorkdir("daemon-im-purge-state-");
+    const sockets: FakeSocket[] = [];
+    let pollCalls = 0;
+
+    stubDaemonFetch({
+      passthroughProxyUrl: "",
+      bots: [{ id: "bot_purge", name: "PurgeBot", discriminator: "1111", runtime: "mock" }],
+      runnerKey: "rk_purge",
+      imTriggers: [
+        {
+          triggerId: "bwh_wx_purge",
+          botId: "bot_purge",
+          provider: "wechat",
+          name: "WeChat",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["gus_wx"],
+          instruction: "",
+        },
+        {
+          triggerId: "bwh_gm_purge",
+          botId: "bot_purge",
+          provider: "gmail",
+          name: "Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: [],
+          instruction: "",
+        },
+      ],
+      routes: [
+        ["/ilink/bot/getupdates", async () => {
+          pollCalls += 1;
+          await new Promise((r) => setTimeout(r, 40));
+          return { ret: 0, get_updates_buf: "buf_p", msgs: [] };
+        }],
+      ],
+    });
+
+    // Pre-seed plaintext WeChat token and Gmail App Password credentials in daemon state dir.
+    const wxDir = join(fsmTraceDir, "bot_purge", "im");
+    const gmDir = join(fsmTraceDir, "email", "bot_purge", "bwh_gm_purge");
+    mkdirSync(wxDir, { recursive: true });
+    mkdirSync(gmDir, { recursive: true });
+    writeFileSync(
+      join(wxDir, "wechat-bwh_wx_purge.json"),
+      JSON.stringify({
+        version: 1,
+        accountId: "wx_bot@im.bot",
+        ownerUserId: "gus_wx",
+        token: "wx_secret_token",
+        baseUrl: "https://ilinkai.weixin.qq.com",
+        cursor: "",
+        replyRefs: {},
+      }),
+    );
+    writeFileSync(
+      join(gmDir, "credentials.json"),
+      JSON.stringify({
+        accountEmail: "owner@example.test",
+        appPassword: "abcd efgh ijkl mnop",
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_im_purge",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "mock" }],
+      driverFor: () => fullFakeDriver("mock"),
+      sessionFactory: daemonSessionFactory(),
+      providerQuotaReader: async () => null,
+      workingDirectoryBase,
+      fsmTraceDir,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      await vi.waitFor(() => expect(pollCalls).toBeGreaterThanOrEqual(1), { timeout: 3000 });
+
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "bot:removed",
+        botId: "bot_purge",
+        reason: "deleted",
+      }));
+
+      await vi.waitFor(() => {
+        expect(existsSync(join(fsmTraceDir, "email", "bot_purge"))).toBe(false);
+        expect(existsSync(join(fsmTraceDir, "bot_purge", "im"))).toBe(false);
+      }, { timeout: 2000 });
+
+      // Confirm WeChat poll loop stopped after bot:removed.
+      const callsAtRemoval = pollCalls;
+      await new Promise((r) => setTimeout(r, 120));
+      expect(pollCalls).toBeLessThanOrEqual(callsAtRemoval + 1);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });
 
 function extractAckBeacon(prompt: string | undefined): string {

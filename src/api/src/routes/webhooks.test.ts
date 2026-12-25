@@ -6,6 +6,7 @@ import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 
 const mockCheckRateLimit = vi.fn()
 const mockGetBotWebhookByTokenHash = vi.fn()
+const mockGetPrivateInboxEventByDedupeKey = vi.fn()
 const mockCreateBotWebhookDelivery = vi.fn()
 const mockUpdateBotWebhook = vi.fn()
 const mockUpsertBotImReplyRef = vi.fn()
@@ -27,6 +28,9 @@ vi.mock("@alook/shared/db", () =>
   mockSharedDbQueries({
     communityAttachment: {
       createAttachment: (...args: unknown[]) => mockCreateAttachment(...args),
+    },
+    communityBotPrivateInbox: {
+      getPrivateInboxEventByDedupeKey: (...args: unknown[]) => mockGetPrivateInboxEventByDedupeKey(...args),
     },
     communityBotWebhook: {
       getBotWebhookByTokenHash: (...args: unknown[]) => mockGetBotWebhookByTokenHash(...args),
@@ -82,6 +86,7 @@ describe("POST /api/webhooks/bot/:token", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
+    mockGetPrivateInboxEventByDedupeKey.mockResolvedValue(null)
     mockCreateBotWebhookDelivery.mockImplementation(async (_db, input) => ({
       inserted: true,
       delivery: {
@@ -1166,5 +1171,118 @@ describe("POST /api/webhooks/bot/:token", () => {
     )
     expect(sentryReplay.status).toBe(200)
     await expect(sentryReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
+  })
+
+  it("skips cloud IM media ingestion before fetching or writing R2/D1 when dedupeKey already exists", async () => {
+    const slackSecret = "slack-replay-media-secret"
+    const r2Put = vi.fn()
+    const mediaEnv = {
+      ...env,
+      ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
+      COMMUNITY_MEDIA: { put: r2Put } as unknown as R2Bucket,
+    } as ApiEnv
+    mockGetBotWebhookByTokenHash.mockResolvedValue(
+      makeWebhookRow({
+        id: "wh_sl_replay",
+        name: "Slack IM",
+        provider: "slack",
+        category: "im",
+        eventFilter: null,
+        signingSecretEnc: await encryptBotWebhookSecret(mediaEnv, slackSecret),
+        outboundCredsEnc: await encryptOutboundImCreds(mediaEnv, { platform: "slack", botToken: "xoxb-replay-test" }),
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["U_ALLOWED"] },
+      }),
+    )
+
+    const fetchSpy = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }))
+    const origFetch = globalThis.fetch
+    globalThis.fetch = fetchSpy as unknown as typeof fetch
+    try {
+      const slackBody = JSON.stringify({
+        type: "event_callback",
+        event_id: "EvReplayMedia1",
+        event: {
+          type: "message",
+          channel: "D123",
+          channel_type: "im",
+          user: "U_ALLOWED",
+          ts: "1700000000.000200",
+          text: "photo",
+          files: [
+            {
+              id: "F_REPLAY",
+              name: "big.png",
+              mimetype: "image/png",
+              size: 1024,
+              url_private_download: "https://files.slack.com/files-pri/T1/big.png",
+            },
+          ],
+        },
+      })
+      const ts = String(Math.floor(Date.now() / 1000))
+      const sig = `v0=${createHmac("sha256", slackSecret).update(`v0:${ts}:${slackBody}`, "utf8").digest("hex")}`
+
+      // 1) Existing dispatched delivery -> return duplicate=true with 0 external fetches, 0 R2 puts, 0 D1 writes.
+      mockGetPrivateInboxEventByDedupeKey.mockResolvedValueOnce({
+        id: "whd_existing_disp",
+        sourceKind: "webhook",
+        sourceId: "wh_sl_replay",
+        status: "dispatched",
+        createdAtMs: Date.now() - 5_000,
+      })
+      const dupRes = await ingestBotWebhook(
+        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-slack-request-timestamp": ts,
+            "x-slack-signature": sig,
+          },
+          body: slackBody,
+        }),
+        mediaEnv,
+        validToken,
+      )
+      expect(dupRes.status).toBe(200)
+      await expect(dupRes.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_existing_disp" })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(r2Put).not.toHaveBeenCalled()
+      expect(mockCreateAttachment).not.toHaveBeenCalled()
+      expect(mockCreateBotWebhookDelivery).not.toHaveBeenCalled()
+
+      // 2) Existing pending delivery -> re-dispatch existing row with 0 duplicate media downloads/uploads.
+      mockGetPrivateInboxEventByDedupeKey.mockResolvedValueOnce({
+        id: "whd_existing_pend",
+        sourceKind: "webhook",
+        sourceId: "wh_sl_replay",
+        status: "pending",
+        createdAtMs: Date.now() - 60_000,
+      })
+      mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({
+        outcome: "dispatched",
+        event: { id: "whd_existing_pend", status: "dispatched", lastError: null },
+      })
+      const retryRes = await ingestBotWebhook(
+        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-slack-request-timestamp": ts,
+            "x-slack-signature": sig,
+          },
+          body: slackBody,
+        }),
+        mediaEnv,
+        validToken,
+      )
+      expect(retryRes.status).toBe(200)
+      await expect(retryRes.json()).resolves.toMatchObject({ ok: true, delivered: true, deliveryId: "whd_existing_pend" })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(r2Put).not.toHaveBeenCalled()
+      expect(mockCreateAttachment).not.toHaveBeenCalled()
+      expect(mockCreateBotWebhookDelivery).not.toHaveBeenCalled()
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

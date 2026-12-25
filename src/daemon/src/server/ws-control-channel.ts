@@ -173,6 +173,7 @@ export class WsControlChannel implements HostControlChannel {
   private commandCbs: CommandListener[] = [];
   private wakeDesiredCbs: WakeDesiredListener[] = [];
   private resyncHooks: Array<() => void> = [];
+  private closeHooks: Array<() => void> = [];
   private ws: WebSocketLike | null = null;
   private attempt = 0;
   private disconnectedAtMs: number | null = null;
@@ -228,6 +229,7 @@ export class WsControlChannel implements HostControlChannel {
     this.ws = null;
     this.statusValue = "closed";
     previous?.close();
+    this.fireCloseHooks();
   }
 
   /**
@@ -361,6 +363,20 @@ export class WsControlChannel implements HostControlChannel {
    */
   onOpen(hook: () => void): void {
     this.resyncHooks.push(hook);
+  }
+
+  onClose(hook: () => void): void {
+    this.closeHooks.push(hook);
+  }
+
+  private fireCloseHooks(): void {
+    for (const hook of this.closeHooks) {
+      try {
+        hook();
+      } catch {
+        // Close hooks are fire-and-forget cleanup callbacks.
+      }
+    }
   }
 
   async reportReady(ready: HostReady): Promise<void> {
@@ -853,6 +869,7 @@ export class WsControlChannel implements HostControlChannel {
     this.clearHeartbeat();
     this.clearAuditRetry();
     this.ws = null;
+    this.fireCloseHooks();
     if (!sawAuth401) {
       this.consecutiveAuth401s = 0;
       this.identityVerifyEpoch += 1;
