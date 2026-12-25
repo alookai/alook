@@ -13,10 +13,13 @@ import {
   type ThemePackDefinition,
 } from "./registry"
 import {
-  cleanWarmBodyClassBootstrapScript,
+  buildCleanWarmBodyClassBootstrapScript,
+  buildThemePackBootstrapScript,
   serializeInlineScriptValue,
-  themePackBootstrapScript,
-} from "./bootstrap-script"
+} from "./registry-core"
+
+const themePackBootstrapScript = buildThemePackBootstrapScript()
+const cleanWarmBodyClassBootstrapScript = buildCleanWarmBodyClassBootstrapScript()
 
 describe("theme registry", () => {
   it("resolves default and unknown pack ids safely to technostalgia", () => {

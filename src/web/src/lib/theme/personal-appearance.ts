@@ -13,7 +13,7 @@ import {
   type GlobalServerThemePolicy,
   type PersonalPalettePresetId,
   type PersonalStylePack,
-} from "./personal-appearance-constants"
+} from "./registry-core"
 
 export {
   CLEAN_WARM_STARTUP_BACKGROUND,

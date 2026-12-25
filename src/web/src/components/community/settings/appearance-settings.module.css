@@ -3,7 +3,7 @@
 .paletteGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (min-width: 640px) { .paletteGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
-.tileCard { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in oklab, var(--card) 60%, transparent); color: var(--foreground); text-align: center; cursor: pointer; transition: background-color 140ms var(--ease-standard, ease), border-color 140ms var(--ease-standard, ease), box-shadow 140ms var(--ease-standard, ease); }
+.tileCard { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in oklab, var(--card) 60%, transparent); color: var(--foreground); text-align: center; cursor: pointer; transition: background-color 140ms var(--ease-standard, ease), border-color 140ms var(--ease-standard, ease); }
 .tileCard[aria-pressed="true"], .tileCard[aria-checked="true"] { background: color-mix(in oklab, var(--accent) 30%, var(--card)); border-color: color-mix(in oklab, var(--ring) 70%, var(--border)); box-shadow: inset 0 0 0 2px var(--ring); }
 
 .modeLabel { display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 12px; font-weight: 500; line-height: 1.2; color: var(--foreground); }

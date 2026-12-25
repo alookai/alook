@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { IMMUTABLE_THEME_TOKENS, THEME_PALETTE_PRESET_IDS } from "@alook/shared/server-theme"
 import {
-  cleanWarmBodyClassBootstrapScript,
-  themePackBootstrapScript,
-} from "./bootstrap-script"
+  buildCleanWarmBodyClassBootstrapScript,
+  buildThemePackBootstrapScript,
+} from "./registry-core"
+
+const themePackBootstrapScript = buildThemePackBootstrapScript()
+const cleanWarmBodyClassBootstrapScript = buildCleanWarmBodyClassBootstrapScript()
 import {
   PERSONAL_APPEARANCE_STORAGE_KEY,
   PERSONAL_PRESET_ATTR,

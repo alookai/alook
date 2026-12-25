@@ -21,7 +21,7 @@ import {
   PERSONAL_STYLE_ATTR,
   type PersonalPalettePresetId,
   type PersonalStylePack,
-} from "./personal-appearance-constants"
+} from "./registry-core"
 import { getLoadedThemePackBodyClass, isThemePackLoaded } from "./pack-registry-runtime"
 
 export const THEME_SCOPE_MODE_ATTR = "data-theme-mode"
