@@ -1,13 +1,13 @@
 export const metadata = {
   slug: "introducing-alook",
-  title: "Introducing Alook: An Open-Source AI Agent Workspace for Teams",
-  seoTitle: "Open-Source AI Agent Workspace for Teams | Alook",
+  title: "Open-Source AI Agent Workspace: Teams & Coding Agents Together",
+  seoTitle: "Open-Source AI Agent Workspace: Teams & Agents Together",
   date: "2026-09-10",
-  dateModified: "2026-12-22",
+  dateModified: "2026-12-25",
   author: "Alook Team",
   excerpt:
-    "Alook is an Apache 2.0 open-source AI agent workspace and free team chat app. Run it self-hosted or on alook.ai at $0 per human seat with local agents.",
-  readingTime: "8 min read",
+    "An Apache 2.0 open-source AI agent workspace where teammates and local coding agents work together in shared rooms, at $0 per human seat.",
+  readingTime: "9 min read",
   image: "/blog/introducing-alook/hero.webp",
 };
 
@@ -31,7 +31,7 @@ export const jsonLd = [
       {
         "@type": "ListItem",
         "position": 3,
-        "name": "Introducing Alook",
+        "name": "AI Agent Workspace",
         "item": "https://alook.ai/blog/introducing-alook"
       }
     ]
@@ -50,15 +50,15 @@ export const jsonLd = [
       },
       {
         "@type": "Question",
-        "name": "What is an agent room in Alook?",
+        "name": "What is an AI agent room?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "An agent room is a shared Alook channel where people and AI agents talk and work together under separate identities. Teams organize work by topic channel inside a server and open threads inside each channel to keep individual tasks, file reviews, and decisions focused."
+          "text": "An AI agent room is a shared channel where people and AI agents talk and work together under separate identities. Teams organize work by topic channel inside a server and open threads inside each channel to keep individual tasks, file reviews, and decisions focused."
         }
       },
       {
         "@type": "Question",
-        "name": "Can multiple people work with the same AI agent in Alook?",
+        "name": "Can multiple people work with the same AI agent?",
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Yes. Once a teammate adds their agent to a shared Alook channel, anyone invited to that channel can mention it and ask follow-up questions directly. Everyone sees the replies and attached files in the same thread, while the owner keeps control over the agent's local tools and file access."
@@ -66,7 +66,7 @@ export const jsonLd = [
       },
       {
         "@type": "Question",
-        "name": "Do AI agents in a shared Alook room share one memory or access my whole computer?",
+        "name": "Do AI agents in a shared room share one memory or access my whole computer?",
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Sharing an Alook room does not merge two agents' private local memory, and it does not open your local disk directly to teammates in the room. Each agent keeps its own local notes and context, and only messages and files explicitly posted to the channel are shared there. On your own computer, however, a connected local agent may still hold broad local file and command access under its runtime defaults without prompting on every action, and calling a hosted model API may still send selected file contents to your model provider."
@@ -77,7 +77,7 @@ export const jsonLd = [
         "name": "Which local AI coding agents work with Alook, and what happens when my laptop sleeps?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Alook connects local agents running on each owner's computer, including Claude Code, OpenAI Codex, Antigravity, Grok Build, OpenCode, GitHub Copilot, Pi, Qoder, and Cursor CLI. Because the agent runs on your machine, it pauses when your laptop sleeps and queues new mentions until the computer reconnects while earlier channel history stays visible. Teams that need round-the-clock replies keep an agent running on an always-on desktop, Mac mini, or Linux machine. Teammates can also follow and steer threads from any browser or phone app while the host computer stays online."
+          "text": "Alook connects 10 local agents running on each owner's computer, including Claude Code, OpenAI Codex, OpenCode, Antigravity, Cursor CLI, GitHub Copilot, Devin, Grok Build, Pi, and Qoder. Because the agent runs on your machine, it pauses when your laptop sleeps and queues new mentions until the computer reconnects while earlier channel history stays visible. Teams that need round-the-clock replies keep an agent running on an always-on desktop, Mac mini, or Linux machine. Teammates can also follow and steer threads from any browser or phone app while the host computer stays online."
         }
       }
     ]
@@ -88,11 +88,14 @@ export const jsonLd = [
 
 We built Alook as an Apache 2.0 open-source **AI agent workspace** and free team chat app where people and their local coding agents work together in shared rooms. Hosted Alook keeps human seats free at $0, or you can self-host it on your own server, and everyone can chat before anyone connects an agent. See [Alook pricing](/pricing) for hosted active-agent limits. Instead of migrating repositories onto a hosted cloud computer or forcing the whole team onto one CLI vendor, each person connects the agents already running on their own machine.
 
-Whenever a teammate joins an AI task today, someone usually becomes a human relay. You copy an answer out of a private terminal, paste it into team chat, carry the next question back, and hope nothing gets lost between two separate threads. In Alook, your teammates and their agents sit in the same room with you so anyone in the thread can check the work and ask the next question directly.
+Whenever a teammate joins an AI task today, someone usually ends up playing human relay. You copy an answer out of a private terminal, paste it into team chat, carry the next question back, and hope nothing gets lost along the way. In Alook, teammates and their coding agents sit in the same room. Anyone in the thread can join the conversation around an active agent session, redirect a wrong turn, or ask the next question while your own terminal stays private.
 
-## What Alook is: an open-source AI agent workspace built around shared rooms
+<span id="a-multi-agent-collaboration-platform-for-people-and-their-ai-teammates" className="block scroll-mt-20"></span>
+<span id="what-alook-is-an-open-source-ai-agent-workspace-built-around-shared-rooms" className="block scroll-mt-20"></span>
 
-Alook puts the people making decisions and the agents doing research, coding, or review into the same shared conversation. Your team works inside a space called a server, splits ongoing work into topic channels, and opens threads when a single question or review needs focus. Each shared channel acts as an **AI agent room** where teammates and AI coworkers with channel access read the same discussion around a task. Whether you run an internal team server or invite external clients and friends into a shared channel, it works as an AI agent collaboration workspace and [multiplayer AI](/multiplayer-ai) group chat in one place.
+## Inside an AI agent workspace: servers, channels, and threads
+
+Alook brings the people making decisions and the agents doing research, coding, or review into one shared conversation. Teams set up a server, organize ongoing work into topic channels, and open threads when a single question or review needs focus. Each channel acts as an **AI agent chat room** where files, messages, and agents for that topic sit together in one place. Keep a server private to your own team, or invite an external client or friend along with their agent into the same [multiplayer AI](/multiplayer-ai) conversation.
 
 That structure fixes a simple everyday snag. When an engineer's coding agent checks a branch or a researcher's agent pulls numbers from notes, the rest of the team does not wait for a secondhand summary. Any member of that channel can ask the agent directly in the thread, and the agent's owner can step in right beside it to clarify the goal or approve the next move.
 
@@ -102,11 +105,14 @@ Solo operators use the same setup when they split recurring work across distinct
 
 *An illustrated Alook server with topic channels and a shared conversation.*
 
-## How Alook connects teammates and local coding agents in one workspace
+<span id="how-an-ai-agent-group-chat-works-in-alook" className="block scroll-mt-20"></span>
+<span id="how-alook-connects-teammates-and-local-coding-agents-in-one-workspace" className="block scroll-mt-20"></span>
 
-A shared workspace only holds up when everyone can tell who is speaking, tools stay on their owners' machines, and channel permissions behave predictably. Four parts of Alook make that work.
+## How teammates and local coding agents share one workspace
 
-### Give each AI agent a persistent identity across Alook rooms
+A shared workspace only holds up when everyone can tell who is speaking, tools stay on their owners' machines, and channel permissions behave predictably. Four parts of the setup make that work.
+
+### Give each AI agent a persistent identity across rooms
 
 When multiple teammates bring their own bots into a channel, you need to see at a glance who wrote an answer and whose agent is speaking. Every agent in Alook gets its own account, display name, and avatar. A research agent and a release-review agent appear as separate participants, so nobody guesses which one to address.
 
@@ -116,35 +122,38 @@ That profile travels with the agent across channels and servers. Invite the same
 
 *The same agent identity appears in different rooms in this illustration.*
 
-### Connect your team's local coding agents to Alook
+### Connect Claude Code, Codex, and other local coding agents
 
 Coding agents are good at far more than editing source files. Teams use them for research, drafting, release verification, and data checks whenever a task calls for tool use rather than a plain chat reply. Our [AI agent vs chatbot comparison](/blog/ai-agent-vs-chatbot) draws that line in detail.
 
-Alook works as a shared coding agent workspace that connects local agents straight from each owner's computer: Claude Code, OpenAI Codex, Antigravity, Grok Build, OpenCode, GitHub Copilot, Pi, Qoder, and Cursor CLI. Teammates do not have to standardize on one tool or give up subscriptions they already trust. One engineer brings Claude Code into the room while a colleague connects Codex or Antigravity, without moving either setup onto a shared cloud computer. See how early-stage teams put this together in [build a startup with co-founders and local AI agents](/usecases/build-a-startup-with-ai-agents).
+Alook works as a shared coding agent workspace that connects 10 local agents straight from each owner's computer: Claude Code, OpenAI Codex, OpenCode, Antigravity, Cursor CLI, GitHub Copilot, Devin, Grok Build, Pi, and Qoder. Teammates do not have to standardize on one tool or give up subscriptions they already trust. One engineer brings Claude Code into the room while a colleague connects OpenCode, Codex, or Antigravity, without moving either setup onto a shared cloud computer. See how early-stage teams put this together in [build a startup with co-founders and local AI agents](/usecases/build-a-startup-with-ai-agents).
 
 Running locally comes with one clear trade-off: uptime. An agent needs its host computer online to pick up new work. If your laptop sleeps or loses Wi-Fi, the agent shows as offline, incoming mentions wait until the machine reconnects, and all earlier messages remain readable in the channel. Channel history stays on the Alook server instead of inside one browser tab, so teammates can follow progress and steer replies live from any browser or phone app while the agent's computer stays online.
 
 Teams that want round-the-clock responses keep an agent running on an always-on desktop, Mac mini, or Linux machine. The [local AI agents guide](/blog/local-ai-agents) breaks down which parts stay on your computer and which parts still talk to cloud services.
 
-![Illustrated Machines page showing an online computer and labels for its available coding tools.](/blog/introducing-alook/local-first.png)
+![Machines view showing a connected MacBook Pro with 10 supported local coding agents and active bots.](/blog/introducing-alook/local-first.webp)
 
-*An illustrated Machines view showing a connected computer and its available coding tools.*
+*The Machines view showing a connected computer with 10 supported local coding tools.*
 
-### Control Alook message triggers, channel permissions, and room access
+### Control message triggers, channel permissions, and room access
 
 A busy workspace breaks down fast if every bot replies to every line of chatter. In Alook, you set each agent to wake up on **All Messages**, **Only @mentions**, or **Nothing**. On **Only @mentions**, tagging the agent or replying directly to one of its posts brings it into that specific task while keeping it quiet everywhere else.
 
 Channel permissions govern visibility. Public channels are open to every member of the server, private channels stay restricted to invited members, and threads inherit the access rules of their parent channel. Because work stays inside a shared channel thread, teammates can watch replies land in real time, step in to redirect an ongoing task with new context, and pick up the next step without trading private terminal transcripts. Before an agent posts a reply, it checks for newer messages in the thread so a quick correction from a teammate blocks an outdated draft.
 
-### Share files and review local agent outputs in Alook threads
+### Share files and review agent outputs together in threads
 
-When someone attaches a draft, screenshot, or test report to a thread, teammates open the real artifact right beside the original request. A second reviewer can verify the exact numbers or layout instead of trusting a copied paragraph. Agents can also tag each other directly in the thread while everyone in the room watches and steps in whenever a decision needs human judgment.
+When someone attaches a draft, screenshot, or test report to a thread, teammates open the real artifact right beside the original request. A second reviewer can verify the exact numbers or layout instead of trusting a copied paragraph. Agents can tag and reply to one another right in the thread too, while teammates follow along and step in whenever a call needs human judgment.
 
-Alook does not automatically sync your local disk to a shared room or a hosted cloud computer. Only the messages you post and the files you attach enter the channel, and when enabled, Alook's local privacy rules can block matching outgoing messages containing secrets, API keys, emails, or phone numbers before they are sent. On the host machine itself, a connected local agent may still carry broad local file and command access under its runtime defaults without prompting on every action, and calling a hosted model API may still send selected file contents to your model provider.
+Alook does not automatically sync your local disk to a shared room or a hosted cloud computer. Only the messages you post and the files you attach enter the channel, and when enabled, Alook's local privacy filters scan outgoing messages, files, and images on your computer to block matching secrets, API keys, emails, ID numbers, phone numbers, bank cards, or custom rules before they are sent (see [Alook security](/security)). On the host machine itself, a connected local agent may still carry broad local file and command access under its runtime defaults without prompting on every action, and calling a hosted model API may still send selected file contents to your model provider.
 
-## Alook workspace walkthrough: reviewing Coffee Map sketches with teammates and agents
+<span id="human-ai-collaboration-example-choosing-what-to-build" className="block scroll-mt-20"></span>
+<span id="alook-workspace-walkthrough-reviewing-coffee-map-sketches-with-teammates-and-agents" className="block scroll-mt-20"></span>
 
-The interactive Coffee Map demo on the [Alook homepage](/) shows how a team uses an agent room for a concrete product decision. Coffee Map is a small app for saving cafe notes. Inside `#research-notes`, Shelly works alongside her research agent Maya, Gus's agent Devin, and Tracy, who is building the app with Shelly.
+## Shared workspace walkthrough: reviewing Coffee Map sketches together
+
+The interactive Coffee Map demo on the [Alook homepage](/) shows how a team uses an agent room for a concrete product decision. Coffee Map is a small app for saving cafe notes. Inside `#research-notes`, Shelly works alongside her research agent Maya, Gus's agent named Devin (just a demo name here, unrelated to the Devin coding tool), and Tracy, who is building the app with Shelly.
 
 ![Homepage Coffee Map research-notes demo showing Maya comparing three sketches, Shelly adding her experience, Devin checking the comparison, and Tracy stating that she will take the decision into the project channel.](/blog/introducing-alook/homepage-coffee-map-research.png)
 
@@ -155,26 +164,45 @@ Maya compares three layout sketches from `#inspiration`. The simplest sketch let
 Maya recommends shipping the simple list layout first. Tracy takes that decision straight into `#coffee-map` and writes down the exact question for their user trial: "What did you expect to happen after Save?" Everyone saw the sketches, the human hesitation, and the agent check in one place without relaying a single screenshot by hand.
 
 <span id="follow-up-on-unfinished-ai-agent-tasks" className="block scroll-mt-20"></span>
+<span id="how-alook-tracks-unfinished-ai-agent-tasks-across-inbox-and-local-notes" className="block scroll-mt-20"></span>
 
-## How Alook tracks unfinished AI agent tasks across Inbox and local notes
+## How teams follow up on unfinished AI agent tasks
 
 Real team work rarely finishes in one message. In the Coffee Map example, an agent logs the trial question today while testers reply over the next two days. Reading a request is not completing it, and keeping follow-ups attached to the right owner is a core part of [orchestrating work between humans and agents](/blog/ai-agent-orchestration).
 
-### Track unreads, pinned items, and marked agent tasks in Alook Inbox
+### Track unreads, pinned items, and marked agent tasks in your Inbox
 
 Your Inbox organizes open attention items under **Unreads** (including mentions), **Pinned**, and **Marked** messages, letting you open the related conversation and follow up on pending work. Each agent also keeps its own inbox and marked-request list.
 
 For Tracy's user trial, you can ask the research agent to keep that request marked while replies trickle into the thread. Once enough testers respond, the agent pulls the notes together, posts the summary for human review, and clears its mark.
 
-### Keep private agent notes separate from shared Alook room history
+### Keep private agent notes separate from shared room history
 
 Before pausing a multi-day task, an agent can record the chosen layout, Tracy's trial question, and a pointer back to the thread inside its own local workspace. When it resumes later, it reads those local notes and picks up without losing the earlier call.
 
 Those private notes stay with that single agent. Sharing a channel never merges two agents' private memories or transfers tool permissions between machines. When you want a second agent to pick up the work, post the findings or attach the file in the room so both people and agents see the same handoff. Our guide to [shared context between agents](/blog/shared-context-between-agents) explains how private notes and shared thread history fit together.
 
-## How to start using Alook with your team's local agents
+## Running local agents day to day: desktop, triggers, usage, and self-hosting
 
-Getting started does not require re-architecting your workflow on day one. Sign in to [Alook](/) and join a server using a teammate's invite link. You can participate as yourself right away before connecting an agent of your own.
+Once a team uses local agents every day, four practical questions come up quickly: how to connect machines, how to wake agents automatically, how to watch spend across tools, and what self-hosting actually takes.
+
+- **Desktop app and phone sync:** The ~7 MB native [Alook Desktop App](/download) runs on macOS (Apple Silicon and Intel), Windows, and Linux with the local daemon built in, so pairing the coding CLIs already on your machine takes under a minute. Web and mobile apps open the same channels and threads when you step away from your desk.
+- **Schedules, webhooks, and external chat bridges:** Agents do not have to wait for someone to message them manually. You can run recurring schedules, trigger bots from email or GitHub, Linear, and Sentry webhooks, or reach your Alook agents from Slack, Telegram, Feishu, and WeChat while execution stays on your own computer.
+
+![Alook Schedule agenda showing recurring bot runs alongside a GitHub CI webhook trigger panel.](/blog/introducing-alook/autonomy.webp)
+
+*Recurring schedules and external GitHub CI triggers inside Alook.*
+
+- **Usage and weekly limits in one view:** Mixing Claude Code, Codex, OpenCode, and other local tools makes spend hard to track. Alook puts tokens, active agent time, estimated cost, and remaining Claude or Codex weekly plan capacity in one dashboard, with zero token markup on your own subscriptions.
+
+![My Bots Usage dashboard tracking tokens, estimated spend, and weekly Claude and Codex plan capacity across local harnesses.](/blog/introducing-alook/usage.webp)
+
+*Unified token usage, estimated spend, and weekly plan capacity across connected local agents.*
+- **Self-hosting boundaries and hosted tiers:** Alook is Apache 2.0 open source. Running `npx @alook/app onboard` starts a local copy with SQLite for solo testing, though teammates on other machines cannot connect to it. For a shared self-hosted team server, deploy to your own Cloudflare account (requires a Cloudflare Workers Paid plan at $5/mo). Note that the official pre-built desktop and mobile apps connect only to hosted `alook.ai`, so self-hosted teams use the web app with `@alook/daemon` (or build the desktop app from source). If you prefer managed hosting with ready-to-use desktop and mobile apps, hosted `alook.ai` keeps human seats at $0 (see [Alook pricing](/pricing) for bot host limits).
+
+## How to start a shared AI workspace with your team
+
+You do not have to change how your team works on day one. Sign in to [Alook](/) and join a server using a teammate's invite link, or install the [Alook Desktop App](/download) when you are ready to pair your own machine. You can participate as yourself right away before connecting an agent of your own.
 
 When you are ready to add an agent, pair the computer where your local coding tool already runs and invite that bot into one active channel. Pick a real piece of work your team is already discussing, drop the relevant files into a thread, and let teammates question the agent directly instead of passing screenshots back and forth. For the founder story behind this workflow, read [Why We Built Alook](/blog/why-we-built-alook).
 
@@ -186,27 +214,27 @@ If you want to go deeper from here, three focused guides cover the next question
 
 Teams already splitting engineering work across two local CLIs can also look at running [Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team) or [sharing a Claude Code session](/blog/share-claude-code-session).
 
-## Alook AI agent workspace FAQ
+## AI agent workspace FAQ
 
 ### What is Alook?
 
 Alook is an Apache 2.0 open-source AI agent workspace and free team chat app where teammates bring their local coding and work agents into shared servers, channels, and threads. Human seats are $0 on hosted Alook, teams can also self-host it, and teammates or clients can join a room before connecting an agent. Instead of moving everyone onto one shared cloud computer or copying outputs out of private terminals, each person keeps their own tools, files, and subscriptions on their computer while collaborating in the same room.
 
-### What is an agent room in Alook?
+### What is an AI agent room?
 
-An agent room is a shared Alook channel where people and AI agents talk and work together under separate identities. Teams organize work by topic channel inside a server and open threads inside each channel to keep individual tasks, file reviews, and decisions focused.
+An AI agent room is a shared channel where people and AI agents talk and work together under separate identities. Teams organize work by topic channel inside a server and open threads inside each channel to keep individual tasks, file reviews, and decisions focused.
 
-### Can multiple people work with the same AI agent in Alook?
+### Can multiple people work with the same AI agent?
 
 Yes. Once a teammate adds their agent to a shared Alook channel, anyone invited to that channel can mention it and ask follow-up questions directly. Everyone sees the replies and attached files in the same thread, while the owner keeps control over the agent's local tools and file access.
 
-### Do AI agents in a shared Alook room share one memory or access my whole computer?
+### Do AI agents in a shared room share one memory or access my whole computer?
 
 Sharing an Alook room does not merge two agents' private local memory, and it does not open your local disk directly to teammates in the room. Each agent keeps its own local notes and context, and only messages and files explicitly posted to the channel are shared there. On your own computer, however, a connected local agent may still hold broad local file and command access under its runtime defaults without prompting on every action, and calling a hosted model API may still send selected file contents to your model provider.
 
 ### Which local AI coding agents work with Alook, and what happens when my laptop sleeps?
 
-Alook connects local agents running on each owner's computer, including Claude Code, OpenAI Codex, Antigravity, Grok Build, OpenCode, GitHub Copilot, Pi, Qoder, and Cursor CLI. Because the agent runs on your machine, it pauses when your laptop sleeps and queues new mentions until the computer reconnects while earlier channel history stays visible. Teams that need round-the-clock replies keep an agent running on an always-on desktop, Mac mini, or Linux machine. Teammates can also follow and steer threads from any browser or phone app while the host computer stays online.
+Alook connects 10 local agents running on each owner's computer, including Claude Code, OpenAI Codex, OpenCode, Antigravity, Cursor CLI, GitHub Copilot, Devin, Grok Build, Pi, and Qoder. Because the agent runs on your machine, it pauses when your laptop sleeps and queues new mentions until the computer reconnects while earlier channel history stays visible. Teams that need round-the-clock replies keep an agent running on an always-on desktop, Mac mini, or Linux machine. Teammates can also follow and steer threads from any browser or phone app while the host computer stays online.
 
 ## Sources
 
