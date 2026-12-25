@@ -258,25 +258,15 @@ test.describe("mobile layout", () => {
     }, { id: serverId, headers: CURRENT_COMMUNITY_FIXTURE_HEADERS })
     expect(patchRes).toBe(200)
 
-    // Reload at 390x844 mobile list view: default Light user stays in Light-safe accent mode
-    // without a silent dark flip or forced dark cabin decorations.
+    // Reload at 390x844 mobile list view: default Light user immediately gets native Light Shipmas
+    // with visible fairy-light sidebar decorations and no dark opt-in required.
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(`/c/channels/${serverId}`)
     const channelRow = page.getByTestId(tid.channelRow(channelId))
     await expect(channelRow).toBeVisible({ timeout: 20_000 })
     const appSurface = page.locator('[data-slot="community-app-surface"]')
-    await expect(appSurface).toHaveAttribute("data-theme-mode", "light")
-    await expect(appSurface).toHaveAttribute("data-alook-theme", "technostalgia")
-    await expect(page.locator('[data-theme-decoration="shipmas-sidebar"]')).toHaveCount(0)
-
-    // Explicitly opt into Shipmas's full dark theme for this server and verify full dark pack mounts.
-    await page.evaluate((id) => {
-      window.localStorage.setItem("alook-server-theme-mode-overrides", JSON.stringify({ [id]: "dark" }))
-    }, serverId)
-    await page.reload()
-    await expect(channelRow).toBeVisible({ timeout: 20_000 })
     await expect(appSurface).toHaveAttribute("data-alook-theme", "shipmas")
-    await expect(appSurface).toHaveAttribute("data-theme-mode", "dark")
+    await expect(appSurface).toHaveAttribute("data-theme-mode", "light")
     await expect(page.locator('[data-theme-decoration="shipmas-sidebar"]')).toBeVisible({ timeout: 20_000 })
 
     // Tap into the channel (message panel) on mobile.
@@ -386,10 +376,22 @@ test.describe("mobile layout", () => {
     expect(desktopTyping!.bottomClearance).toBeGreaterThanOrEqual(8)
     expect(desktopTyping!.rightClearance).toBeGreaterThanOrEqual(8)
 
-    // Light shell opted into dark Shipmas must never bleed dark --sidebar into --shell-active-sidebar-bg.
-    const seamBg = await page.evaluate(() =>
+    // Same-polarity Light shell + native Light Shipmas syncs the active sidebar seam cleanly,
+    // while explicit cross-polarity dark opt-in must never bleed dark --sidebar into --shell-active-sidebar-bg.
+    const lightSeamBg = await page.evaluate(() =>
       document.querySelector<HTMLElement>('[data-slot="community-shell-root"]')?.style.getPropertyValue("--shell-active-sidebar-bg") ?? "",
     )
-    expect(seamBg).toBe("")
+    expect(lightSeamBg).not.toBe("")
+
+    await page.evaluate((id) => {
+      window.localStorage.setItem("alook-server-theme-mode-overrides", JSON.stringify({ [id]: "dark" }))
+    }, serverId)
+    await page.reload()
+    await expect(appSurface).toHaveAttribute("data-alook-theme", "shipmas")
+    await expect(appSurface).toHaveAttribute("data-theme-mode", "dark")
+    const darkSeamBg = await page.evaluate(() =>
+      document.querySelector<HTMLElement>('[data-slot="community-shell-root"]')?.style.getPropertyValue("--shell-active-sidebar-bg") ?? "",
+    )
+    expect(darkSeamBg).toBe("")
   })
 })

@@ -49,20 +49,20 @@ export const THEME_PACK_RUNTIME_META: Readonly<Record<ThemePackId, ThemePackRunt
   },
   shipmas: {
     id: "shipmas",
-    supportedModes: ["dark"],
-    defaultMode: "dark",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
     startupBackground: {
-      light: "#0f0d09",
+      light: "#fbf4e6",
       dark: "#0f0d09",
     },
   },
   "ai-builders": {
     id: "ai-builders",
-    supportedModes: ["dark"],
-    defaultMode: "dark",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
     startupBackground: {
-      light: "#05070b",
-      dark: "#05070b",
+      light: "#f7faff",
+      dark: "#07090e",
     },
   },
 }

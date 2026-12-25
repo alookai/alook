@@ -83,8 +83,8 @@ function AiBuildersFullShellExample({
     [outerMode],
   )
   const serverScope = useMemo(
-    () => createThemeScope({ scopeId: `server:${AI_BUILDERS_SERVER_ID}`, packId: "ai-builders", mode: "dark" }),
-    [],
+    () => createThemeScope({ scopeId: `server:${AI_BUILDERS_SERVER_ID}`, packId: "ai-builders", mode: outerMode }),
+    [outerMode],
   )
 
   return (
@@ -270,8 +270,10 @@ export const DesktopLightShell: Story = {
       await expect(rail?.getAttribute("data-alook-theme")).toBe("technostalgia")
       await expect(rail?.getAttribute("data-tn-mode")).toBe("light")
       await expect(surface?.getAttribute("data-alook-theme")).toBe("ai-builders")
-      await expect(surface?.getAttribute("data-theme-mode")).toBe("dark")
-      await expect(getComputedStyle(surface!).backgroundColor).toBe("rgb(7, 9, 14)")
+      await expect(surface?.getAttribute("data-theme-mode")).toBe("light")
+      await expect(getComputedStyle(surface!).backgroundColor).toBe("rgb(247, 250, 255)")
+      await expect(canvasElement.querySelector('[data-theme-decoration="ai-builders-sidebar"]')).not.toBeNull()
+      await expect(canvasElement.querySelector('[data-theme-decoration="ai-builders-conversation"]')).not.toBeNull()
     })
   },
 }
@@ -301,7 +303,7 @@ export const InviteLanding: Story = {
     await waitFor(async () => {
       const landing = canvasElement.querySelector<HTMLElement>('[data-alook="invite-landing"]')
       await expect(landing?.getAttribute("data-alook-theme")).toBe("ai-builders")
-      await expect(landing?.getAttribute("data-theme-mode")).toBe("dark")
+      await expect(landing?.getAttribute("data-theme-mode")).toBe("light")
       await expect(canvasElement.querySelector('[data-theme-decoration="ai-builders-invite"]')).not.toBeNull()
     })
   },

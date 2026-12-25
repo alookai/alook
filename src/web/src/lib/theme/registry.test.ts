@@ -34,7 +34,10 @@ describe("theme registry", () => {
     expect(resolveThemePackId("unknown-pack")).toBe("technostalgia")
     expect(getThemePack("technostalgia").id).toBe("technostalgia")
     expect(getThemePack("shipmas").id).toBe("shipmas")
-    expect(getThemePack("shipmas").supportedModes).toEqual(["dark"])
+    expect(getThemePack("shipmas").supportedModes).toEqual(["light", "dark"])
+    expect(getThemePack("shipmas").defaultMode).toBe("light")
+    expect(getThemePack("shipmas").swatch.bg).toBe("#fbf4e6")
+    expect(getThemePack("shipmas").darkSwatch.bg).toBe("#0f0d09")
   })
 
   it("scopes app theme packs strictly to /c, /demo, and /brand-visual", () => {
@@ -188,18 +191,21 @@ describe("theme registry", () => {
     expect(css).not.toContain('[data-testid^="community-channel-row-"]')
   })
 
-  it("registers ai-builders as a single-mode dark pack with data-driven swatch and zero !important hacks", () => {
+  it("registers ai-builders as a dual-mode pack with Light+Dark swatches and zero !important hacks", () => {
     expect(isThemePackId("ai-builders")).toBe(true)
     expect(resolveThemePackId("ai-builders")).toBe("ai-builders")
 
     const aiBuilders = getThemePack("ai-builders")
     expect(aiBuilders.label).toBe("AI Builders")
-    expect(aiBuilders.supportedModes).toEqual(["dark"])
-    expect(aiBuilders.defaultMode).toBe("dark")
-    expect(resolveEffectiveMode(aiBuilders, "light", "light")).toBe("dark")
-    expect(aiBuilders.swatch.bg).toBe("#07090e")
-    expect(aiBuilders.swatch.cta).toBe("#ffffff")
-    expect(THEME_PACKS.every((pack) => pack.swatch.dots.length > 0)).toBe(true)
+    expect(aiBuilders.supportedModes).toEqual(["light", "dark"])
+    expect(aiBuilders.defaultMode).toBe("light")
+    expect(resolveEffectiveMode(aiBuilders, "light", "light")).toBe("light")
+    expect(resolveEffectiveMode(aiBuilders, "dark", "light")).toBe("dark")
+    expect(aiBuilders.swatch.bg).toBe("#f7faff")
+    expect(aiBuilders.swatch.cta).toBe("#132238")
+    expect(aiBuilders.darkSwatch.bg).toBe("#07090e")
+    expect(aiBuilders.darkSwatch.cta).toBe("#ffffff")
+    expect(THEME_PACKS.every((pack) => pack.swatch.dots.length > 0 && pack.darkSwatch.dots.length > 0)).toBe(true)
 
     const css = readFileSync(
       resolve(__dirname, "../../components/brand/ai-builders.module.css"),
@@ -207,6 +213,7 @@ describe("theme registry", () => {
     )
     expect(css).not.toContain("!important")
     expect(css).not.toContain("data-server-theme")
+    expect(css).toContain("--ring: #2563eb;")
     expect(css).toContain("--ring: #4a9eff;")
   })
 

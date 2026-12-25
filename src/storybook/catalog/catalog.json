@@ -6398,6 +6398,8 @@
       "candidates": [
         "ServerSettingsAdminTheme",
         "ServerSettingsPersonalAppearance",
+        "ServerThemeSplitPreview",
+        "SplitPreviewPaneContent",
         "ThemePackSwatch"
       ],
       "kind": "composition",

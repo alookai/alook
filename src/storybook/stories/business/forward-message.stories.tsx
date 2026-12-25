@@ -474,6 +474,7 @@ function ShipmasSidebarShowcase() {
     <AccountFixtures>
       <div
         data-alook-theme="shipmas"
+        data-theme-mode="dark"
         className={`${shipmas.theme} flex h-155 w-full max-w-xs flex-col overflow-hidden rounded-xl border border-border bg-sidebar text-sidebar-foreground shadow-md`}
       >
         <div className="relative flex min-h-0 flex-1 flex-col">

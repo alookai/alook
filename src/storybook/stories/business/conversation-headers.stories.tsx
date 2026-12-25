@@ -409,7 +409,11 @@ export const ShipmasBadges: Story = {
   parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => (
-    <div className={`${shipmas.theme} w-full max-w-2xl bg-background text-foreground`} data-alook-theme="shipmas">
+    <div
+      className={`${shipmas.theme} w-full max-w-2xl bg-background text-foreground`}
+      data-alook-theme="shipmas"
+      data-theme-mode="dark"
+    >
       <ChannelHeader channel="release-team" kind="text" isPrivate rightPanel={null} onToggle={fn()} notifLevel="Only @mentions" onSetNotifLevel={fn()} />
       <ChannelHeader channel="announcements" kind="forum" isReadOnly rightPanel={null} onToggle={fn()} notifLevel="Nothing" onSetNotifLevel={fn()} />
     </div>
@@ -446,6 +450,7 @@ export const ShipmasSurfaceContract: Story = {
       <div
         className={`${shipmas.theme} flex w-full max-w-3xl flex-col gap-4 rounded-xl bg-background p-4 text-foreground`}
         data-alook-theme="shipmas"
+        data-theme-mode="dark"
       >
         <div className="flex flex-col gap-2">
           <div className="overflow-hidden rounded-lg border border-border bg-background">

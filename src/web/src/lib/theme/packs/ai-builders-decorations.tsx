@@ -333,8 +333,8 @@ export const AiBuildersSidebarBackdrop = memo(function AiBuildersSidebarBackdrop
             <stop offset="100%" stopColor="var(--ab-blue)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id={gridMaskGradId} x1="0" y1="470" x2="0" y2="760" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0" />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.65" />
+            <stop offset="0%" stopColor="var(--ab-mask-white)" stopOpacity="0" />
+            <stop offset="100%" stopColor="var(--ab-mask-white)" stopOpacity="0.65" />
           </linearGradient>
           <mask id={gridMaskId}>
             <rect x="0" y="470" width="280" height="290" fill={`url(#${gridMaskGradId})`} />
@@ -419,9 +419,9 @@ export const AiBuildersConversationBackdrop = memo(function AiBuildersConversati
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
           <radialGradient id={gridMaskGradId} cx="76%" cy="46%" r="48%">
-            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.72" />
-            <stop offset="68%" stopColor="var(--primary)" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--ab-mask-white)" stopOpacity="0.72" />
+            <stop offset="68%" stopColor="var(--ab-mask-white)" stopOpacity="0.2" />
+            <stop offset="100%" stopColor="var(--ab-mask-white)" stopOpacity="0" />
           </radialGradient>
           <mask id={gridMaskId}>
             <rect x="0" y="0" width="1200" height="760" fill={`url(#${gridMaskGradId})`} />
@@ -534,9 +534,9 @@ export function AiBuildersInviteBackdrop() {
             <stop offset="100%" stopColor="var(--ab-ink)" stopOpacity="0" />
           </radialGradient>
           <radialGradient id={gridMaskGradId} cx="50%" cy="46%" r="54%">
-            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.85" />
-            <stop offset="70%" stopColor="var(--primary)" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--ab-mask-white)" stopOpacity="0.85" />
+            <stop offset="70%" stopColor="var(--ab-mask-white)" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="var(--ab-mask-white)" stopOpacity="0" />
           </radialGradient>
           <mask id={gridMaskId}>
             <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridMaskGradId})`} />

@@ -122,3 +122,189 @@ it("toggles local Hide intermediate replies preference with a single switch", ()
   expect(getMessageChainFoldEnabled()).toBe(true)
   expect(window.localStorage.getItem(messageChainFoldStorageKey())).toBeNull()
 })
+
+it("runs circular ripple View Transition on pointer click and button-center fallback on keyboard activation", async () => {
+  const originalStartViewTransition = document.startViewTransition
+  const originalAnimate = document.documentElement.animate
+  const originalMatchMedia = window.matchMedia
+  const animateMock = vi.fn()
+  const startViewTransitionMock = vi.fn((cb: () => void) => {
+    cb()
+    return {
+      ready: Promise.resolve(),
+      finished: Promise.resolve(),
+      updateCallbackDone: Promise.resolve(),
+      skipTransition: vi.fn(),
+    } as unknown as ViewTransition
+  })
+
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: startViewTransitionMock,
+  })
+  Object.defineProperty(document.documentElement, "animate", {
+    configurable: true,
+    value: animateMock,
+  })
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  })
+
+  try {
+    state.theme = "light"
+    render(<AppearanceSettings />)
+
+    const darkBtn = screen.getByRole("button", { name: "Dark" })
+    fireEvent.click(darkBtn, { clientX: 200, clientY: 150 })
+
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(state.setTheme).toHaveBeenCalledExactlyOnceWith("dark")
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    await Promise.resolve()
+    const expectedPointerR = Math.hypot(
+      Math.max(200, window.innerWidth - 200),
+      Math.max(150, window.innerHeight - 150),
+    )
+    expect(animateMock).toHaveBeenCalledWith(
+      {
+        clipPath: [
+          "circle(0px at 200px 150px)",
+          `circle(${expectedPointerR}px at 200px 150px)`,
+        ],
+      },
+      {
+        duration: 420,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        pseudoElement: "::view-transition-new(root)",
+      },
+    )
+
+    // Keyboard activation (clientX=0, clientY=0) centers ripple on the clicked button
+    animateMock.mockClear()
+    startViewTransitionMock.mockClear()
+    state.setTheme.mockClear()
+    const systemBtn = screen.getByRole("button", { name: "System" })
+    vi.spyOn(systemBtn, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 80,
+      width: 120,
+      height: 60,
+      right: 220,
+      bottom: 140,
+      x: 100,
+      y: 80,
+      toJSON: () => ({}),
+    })
+    fireEvent.click(systemBtn, { clientX: 0, clientY: 0 })
+
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(state.setTheme).toHaveBeenCalledExactlyOnceWith("system")
+    await Promise.resolve()
+    const cx = 160
+    const cy = 110
+    const expectedCenterR = Math.hypot(
+      Math.max(cx, window.innerWidth - cx),
+      Math.max(cy, window.innerHeight - cy),
+    )
+    expect(animateMock).toHaveBeenCalledWith(
+      {
+        clipPath: [
+          `circle(0px at ${cx}px ${cy}px)`,
+          `circle(${expectedCenterR}px at ${cx}px ${cy}px)`,
+        ],
+      },
+      {
+        duration: 420,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        pseudoElement: "::view-transition-new(root)",
+      },
+    )
+
+    // Clicking the already-active theme is a no-op
+    startViewTransitionMock.mockClear()
+    state.setTheme.mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "Light" }))
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+    expect(state.setTheme).not.toHaveBeenCalled()
+  } finally {
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: originalStartViewTransition,
+    })
+    Object.defineProperty(document.documentElement, "animate", {
+      configurable: true,
+      value: originalAnimate,
+    })
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: originalMatchMedia,
+    })
+  }
+})
+
+it("falls back directly to setTheme when prefers-reduced-motion is active or startViewTransition is unavailable", () => {
+  const originalStartViewTransition = document.startViewTransition
+  const originalAnimate = document.documentElement.animate
+  const originalMatchMedia = window.matchMedia
+  const animateMock = vi.fn()
+  const startViewTransitionMock = vi.fn()
+
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: startViewTransitionMock,
+  })
+  Object.defineProperty(document.documentElement, "animate", {
+    configurable: true,
+    value: animateMock,
+  })
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  })
+
+  try {
+    state.theme = "light"
+    const view = render(<AppearanceSettings />)
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }), { clientX: 50, clientY: 50 })
+    expect(state.setTheme).toHaveBeenCalledExactlyOnceWith("dark")
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+    expect(animateMock).not.toHaveBeenCalled()
+
+    // Unsupported API path (startViewTransition missing, reduced-motion false)
+    state.setTheme.mockClear()
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: undefined,
+    })
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: false }),
+    })
+    fireEvent.click(screen.getByRole("button", { name: "System" }), { clientX: 50, clientY: 50 })
+    expect(state.setTheme).toHaveBeenCalledExactlyOnceWith("system")
+    expect(animateMock).not.toHaveBeenCalled()
+    view.unmount()
+  } finally {
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: originalStartViewTransition,
+    })
+    Object.defineProperty(document.documentElement, "animate", {
+      configurable: true,
+      value: originalAnimate,
+    })
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: originalMatchMedia,
+    })
+  }
+})
