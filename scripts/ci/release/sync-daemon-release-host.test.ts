@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   DEFAULT_OIDC_AUDIENCE,
   DEFAULT_SYNC_ENDPOINT,
+  DEFAULT_SYNC_RETRY_DELAYS_MS,
   parseCliArgs,
   requestOidcToken,
   syncDaemonReleaseHost,
@@ -9,6 +10,10 @@ import {
 } from "./sync-daemon-release-host.mjs"
 
 describe("sync-daemon-release-host", () => {
+  it("uses the unified 3-4 minute default sync retry schedule", () => {
+    expect(DEFAULT_SYNC_RETRY_DELAYS_MS).toEqual([3_000, 8_000, 15_000, 30_000, 45_000, 60_000])
+  })
+
   it("validates channel and daemon-v* tag pairs", () => {
     expect(validateSyncTarget({ channel: "stable", tag: "daemon-v0.1.116" })).toEqual({
       channel: "stable",

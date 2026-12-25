@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { DEFAULT_RELEASE_RETRY_DELAYS_MS } from "./release-retry.mjs"
 
 export const DEFAULT_REPOSITORY = "alookai/alook"
 export const DEFAULT_SYNC_ENDPOINT = "https://alook.ai/api/releases/sync"
@@ -9,7 +10,7 @@ export const RELEASE_NOTES_MAX_CHARS = 64 * 1024
 const RELEASES_PER_PAGE = 100
 const FETCH_TIMEOUT_MS = 20_000
 const SYNC_TIMEOUT_MS = 30_000
-const DEFAULT_RETRY_DELAYS_MS = [1000, 3000, 7000]
+export const DEFAULT_RETRY_DELAYS_MS = DEFAULT_RELEASE_RETRY_DELAYS_MS
 
 export const DOWNLOAD_TARGETS = [
   { id: "mac-arm", platform: "macos", suffix: "_aarch64.dmg" },
@@ -112,6 +113,7 @@ async function fetchWithRetry(
       if (response.ok || !isRetryableStatus(response.status) || attempt === retryDelaysMs.length) {
         return response
       }
+      await response.body?.cancel().catch(() => undefined)
       lastError = new Error(`HTTP ${response.status} from ${url}`)
     } catch (error) {
       lastError = error
