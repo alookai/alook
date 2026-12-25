@@ -2469,50 +2469,46 @@ describe("InboxPopover inline reply in Unreads", () => {
 
   it("renders dm_thread unread, todo, and marked cards with Bot identity + topic instead of group chat fallback", () => {
     mocks.profiles.set("bot-alli", {
-      id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A",
-      avatarVersion: 1, kind: "bot", presence: "online",
+      id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1, kind: "bot", presence: "online",
     })
     mocks.dms.push({ id: "dm-bot-1", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", kind: "dm" } as never)
-    const dmThreadUnread = makeUnreadDm({
-      channelId: "th-dm-1", parentChannelId: "dm-bot-1", kind: "dm_thread",
-      otherUserId: "bot-alli", otherUserName: "Alli", otherUserAvatar: "A",
-      threadName: "OAuth fix", lastUnreadSeq: 2, unreadCount: 1,
-    })
-    const dmThreadDefault = makeUnreadDm({
-      channelId: "th-dm-2", parentChannelId: "dm-bot-1", kind: "dm_thread",
-      otherUserId: "bot-alli", otherUserName: "Alli", otherUserAvatar: "A",
-      threadName: "Sidechat", lastUnreadSeq: 2, unreadCount: 1,
+    const mkUnread = (channelId: string, threadName: string) => makeUnreadDm({
+      channelId, parentChannelId: "dm-bot-1", kind: "dm_thread", otherUserId: "bot-alli",
+      otherUserName: "Alli", otherUserAvatar: "A", threadName, lastUnreadSeq: 2, unreadCount: 1,
     })
     const todoItem = makeInboxTodo({
       messageId: "m-todo-1", channelId: "th-dm-1", parentChannelId: "dm-bot-1", serverId: null,
-      channel: "OAuth fix", server: "Alli", summary: "Ship?",
+      channel: "OAuth fix", server: "Alli", summary: "Ship?", m: { seq: 2, authorId: "bot-alli", authorName: "Alli" },
       decisionCard: makeDecisionCard("Ship?", "Ship?", [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }], undefined, { id: "ship" }),
-      m: { seq: 2, authorId: "bot-alli", authorName: "Alli" },
     })
+    const t0 = "2026-12-25T02:00:00.000Z"
     const markedItem = {
       id: "mk-dm-1", channelId: "th-dm-1", parentChannelId: "dm-bot-1", serverId: null,
-      channel: "OAuth fix", server: "Alli", note: "Keep", markedAt: "2026-12-25T02:00:00.000Z",
-      m: {
-        id: "m-mk-1", seq: 2, type: "chat" as const, authorId: "bot-alli",
-        authorName: "Alli", content: "Saved", createdAt: "2026-12-25T02:00:00.000Z",
-      },
+      channel: "OAuth fix", server: "Alli", note: "Keep", markedAt: t0,
+      m: { id: "m-mk-1", seq: 2, type: "chat" as const, authorId: "bot-alli", authorName: "Alli", content: "Saved", createdAt: t0 },
     }
-    const dmView = renderPopoverWithQuery({ unreadDms: [dmThreadUnread, dmThreadDefault], hasProjectedUnreads: true })
+    const dmView = renderPopoverWithQuery({
+      unreadDms: [mkUnread("th-dm-1", "OAuth fix"), mkUnread("th-dm-2", "Sidechat")], hasProjectedUnreads: true,
+    })
     try {
-      expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-1"))).toHaveTextContent("Alli · OAuth fix")
-      expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-1")).textContent).not.toContain("#6011")
-      expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-2")).textContent).not.toContain("Sidechat")
-      expect(dmView.getByTestId(tid.inboxUnreadDm("th-dm-2"))).toHaveTextContent("#6011")
+      const r1 = dmView.getByTestId(tid.inboxUnreadDm("th-dm-1"))
+      const r2 = dmView.getByTestId(tid.inboxUnreadDm("th-dm-2"))
+      expect(r1).toHaveTextContent("Alli · OAuth fix")
+      expect(r1.textContent).not.toContain("#6011")
+      expect(r2.textContent).not.toContain("Sidechat")
+      expect(r2).toHaveTextContent("#6011")
     } finally { dmView.unmount() }
 
     const cardView = renderPopoverWithQuery({ todos: [todoItem], marked: [markedItem], hasProjectedUnreads: true })
     try {
-      expect(cardView.getByTestId(tid.inboxTodoCard("m-todo-1"))).toHaveTextContent("Alli · OAuth fix")
-      expect(cardView.getByTestId(tid.inboxTodoCard("m-todo-1"))).toHaveTextContent("Direct Messages")
-      expect(cardView.getByTestId(tid.inboxTodoCard("m-todo-1")).querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
-      expect(cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1"))).toHaveTextContent("Alli · OAuth fix")
-      expect(cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1")).textContent).not.toContain("#6011")
-      expect(cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1")).querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
+      const todo = cardView.getByTestId(tid.inboxTodoCard("m-todo-1"))
+      const mk = cardView.getByTestId(tid.inboxMarkedCard("mk-dm-1"))
+      expect(todo).toHaveTextContent("Alli · OAuth fix")
+      expect(todo).toHaveTextContent("Direct Messages")
+      expect(todo.querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
+      expect(mk).toHaveTextContent("Alli · OAuth fix")
+      expect(mk.textContent).not.toContain("#6011")
+      expect(mk.querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
     } finally { cardView.unmount() }
   })
 })

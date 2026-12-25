@@ -424,25 +424,43 @@ export const channelItemRoutes = new Hono<AppEnv>()
 
     return c.json(updated)
   })
-  .delete("/:id", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveChannelAccessPrimary(c)
+  .delete("/:id", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const [ctx, err] = await resolveChannelAccessPrimary(c, actor.userId)
     if (err) return err
     const { channelId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
     const channel = access.channel
-    if (isThread(channel.type) && channel.parentChannelId) {
-      const parentType = await queries.communityChannel.getChannelType(db, channel.parentChannelId)
-      if (isForum(parentType)) {
+    const isChildThread = isThread(channel.type) && Boolean(channel.parentChannelId)
+    const parentType = isChildThread
+      ? await queries.communityChannel.getChannelType(db, channel.parentChannelId!)
+      : null
+    let dmParticipants: string[] | null = null
+    if (isChildThread && parentType === "dm") {
+      const dmPeer = await queries.communityDm.getDMPeer(db, channel.parentChannelId!, actor.userId)
+      const isBot = actor.kind === "bot"
+      const ownerId = isBot ? actor.ownerUserId : actor.userId
+      const botId = isBot ? actor.userId : (dmPeer?.otherUserId ?? "")
+      const ownedBot = !isBot && dmPeer ? await queries.communityBot.getBotOwnedBy(db, botId, ownerId) : null
+      if (!dmPeer || (isBot ? (!actor.isActive || dmPeer.otherUserId !== ownerId) : !ownedBot?.isActive)) {
+        return c.json({ error: "forbidden: owner/owned active bot DM only" }, 403)
+      }
+      if (await queries.communityFriendship.isBlocked(db, ownerId, botId)) {
+        return c.json({ error: "blocked" }, 403)
+      }
+      dmParticipants = [ownerId, botId]
+    } else {
+      if (actor.kind === "bot") return c.json({ error: "forbidden: bots cannot delete channels" }, 403)
+      if (isChildThread && isForum(parentType)) {
         return c.json({ error: "delete the forum opener message instead" }, 409)
       }
-      if (parentType === "dm") return c.json({ error: "DM threads cannot be deleted" }, 403)
+      if (!access.canManage) return c.json({ error: "forbidden" }, 403)
     }
-    if (!access.canManage) return c.json({ error: "forbidden" }, 403)
 
-    const isPrivate = access.isPrivate
-    const audience = isPrivate
-      ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-      : null
+    const audience = dmParticipants
+      ?? (access.isPrivate
+        ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+        : null)
 
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
       channelId,

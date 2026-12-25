@@ -2434,7 +2434,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const r2 = createTestCloneRuntime(baseOpts);
     expect(r2.runtime.listCloneSnapshots("bot-1")).toEqual([]);
     expect(r2.runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([c1.handle]);
-    expect(r2.runtime.recoverClone("bot-1", c1.handle)).toMatchObject({ recovered: c1.handle, purpose: "Long analysis", status: "idle" });
+    expect(await r2.runtime.recoverClone("bot-1", c1.handle)).toMatchObject({
+      recovered: c1.handle, purpose: "Long analysis", status: "idle",
+    });
     expect(r2.runtime.listCloneSnapshots("bot-1").map((s) => s.handle)).toEqual([c1.handle]);
 
     r2.sendMain(`@${c1.handle} continue after recover`);
@@ -2473,7 +2475,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       await vi.advanceTimersByTimeAsync(200);
       expect(fs.existsSync(cExpDir)).toBe(false);
       expect(r3.runtime.listDeletedClones("bot-1")).toEqual([]);
-      expect(() => r3.runtime.recoverClone("bot-1", cExp.handle)).toThrow(/not found or expired/);
+      await expect(r3.runtime.recoverClone("bot-1", cExp.handle)).rejects.toThrow(/not found or expired/);
       expect(r3.usedHandles().has(cExp.handle.toLowerCase())).toBe(false);
       await r3.runtime.closeAll();
     });
@@ -2552,7 +2554,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const marker = path.join(pendingDir, ".alook", "kept.txt");
     writeFileEnsuringDir(marker, "survive");
     const delP = rRace.runtime.deleteClone("bot-1", pendingHandle);
-    expect(rRace.runtime.recoverClone("bot-1", pendingHandle)).toMatchObject({ recovered: pendingHandle, status: "idle" });
+    expect(await rRace.runtime.recoverClone("bot-1", pendingHandle)).toMatchObject({ recovered: pendingHandle, status: "idle" });
     openGate.release();
     await expect(createP).rejects.toThrow("open_failed_after_recover");
     await expect(delP).resolves.toMatchObject(softDeletedMatch(pendingHandle));
@@ -2576,7 +2578,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const delTimerP = rTimer.runtime.deleteClone("bot-1", cT.handle);
       await vi.waitFor(() => expect(closeStarted).toBe(true));
       // Recover while session.close() is still in inFlightHibernations
-      expect(rTimer.runtime.recoverClone("bot-1", cT.handle)).toMatchObject({ recovered: cT.handle, status: "idle" });
+      expect(await rTimer.runtime.recoverClone("bot-1", cT.handle)).toMatchObject({ recovered: cT.handle, status: "idle" });
       closeGate.release();
       await delTimerP;
       expect(rTimer.runtime.store.getClone("bot-1", cT.handle)?.handle).toBe(cT.handle);
@@ -2757,14 +2759,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     // Soft-delete cross-backend clone, mark codex-cli unhealthy -> recoverClone fails closed BEFORE mutating store
     await r.runtime.deleteClone("bot-1", cross.handle);
     runtimes.set("codex-cli", { id: "codex-cli", status: "unhealthy", lastError: "EACCES" });
-    expect(() => r.runtime.recoverClone("bot-1", cross.handle)).toThrow(/unhealthy/);
+    await expect(r.runtime.recoverClone("bot-1", cross.handle)).rejects.toThrow(/unhealthy/);
     // Store was NOT mutated: clone remains in deletedClones
     expect(r.runtime.store.getClone("bot-1", cross.handle)).toBeNull();
     expect(r.runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([cross.handle]);
 
     // Mark codex-cli healthy again -> recoverClone succeeds with preserved backend & model
     runtimes.set("codex-cli", { id: "codex-cli", status: "healthy" });
-    expect(r.runtime.recoverClone("bot-1", cross.handle)).toMatchObject({
+    expect(await r.runtime.recoverClone("bot-1", cross.handle)).toMatchObject({
       recovered: cross.handle, backend: "codex-cli", model: "gpt-5.4",
     });
 

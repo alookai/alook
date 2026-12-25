@@ -132,22 +132,21 @@ describe("DesktopTabBar", () => {
   it("displays Bot name + topic on Desktop tab for DM sidechats and keeps group DM thread titles separate", () => {
     const adapter = createTabBarAdapter("native-frame-strip")
     host.chrome.mockReturnValue({ chrome: adapter.getSnapshot(), adapter })
-    host.channels = new Map([
+    const th = (id: string, parentChannelId: string, name: string): Record<string, unknown> => (
+      { id, type: "thread", serverId: null, parentChannelId, name }
+    )
+    host.channels = new Map<string, Record<string, unknown>>([
       ["dm-bot", { id: "dm-bot", type: "dm", serverId: null, name: null }],
       ["dm-cold", { id: "dm-cold", type: "dm", serverId: null, name: null }],
-      ["th-dm", { id: "th-dm", type: "thread", serverId: null, parentChannelId: "dm-bot", name: "OAuth fix" }],
-      ["th-cold", { id: "th-cold", type: "thread", serverId: null, parentChannelId: "dm-cold", name: "Cold topic" }],
-      ["th-gdm", { id: "th-gdm", type: "thread", serverId: null, parentChannelId: "gdm-1", name: "Group topic" }],
+      ["th-dm", th("th-dm", "dm-bot", "OAuth fix")],
+      ["th-cold", th("th-cold", "dm-cold", "Cold topic")],
+      ["th-gdm", th("th-gdm", "gdm-1", "Group topic")],
     ])
     host.dms = [{ id: "dm-bot", userId: "bot-alli", kind: "dm", name: "Alli", avatar: "A", avatarVersion: 1 }]
-    host.tabs.mockReturnValue({
-      state: { activeTabId: "t-dm", closedStack: [], tabs: [
-        { id: "t-dm", kind: "dm", routeKey: "/c/me/th-dm", pinned: false, ephemeral: false },
-        { id: "t-cold", kind: "dm", routeKey: "/c/me/th-cold", pinned: false, ephemeral: false },
-        { id: "t-gdm", kind: "dm", routeKey: "/c/me/th-gdm", pinned: false, ephemeral: false },
-      ] },
-      canOpenNewTab: true, togglePin: vi.fn(),
-    })
+    const tabs = [["t-dm", "th-dm"], ["t-cold", "th-cold"], ["t-gdm", "th-gdm"]].map(([id, c]) => (
+      { id, kind: "dm", routeKey: `/c/me/${c}`, pinned: false, ephemeral: false }
+    ))
+    host.tabs.mockReturnValue({ state: { activeTabId: "t-dm", closedStack: [], tabs }, canOpenNewTab: true, togglePin: vi.fn() })
     const scope = createThemeScope({ scopeId: "shell", packId: "technostalgia", mode: "dark" })
     render(<TooltipProvider><ThemeScopeProvider scope={scope} mountPortalHost>
       <DesktopTabsHost accountId="viewer" frameHref="/c/me/th-dm" frameTabId="t-dm" onNavigate={vi.fn()} onBridgeChange={vi.fn()} />

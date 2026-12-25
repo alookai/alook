@@ -18,7 +18,13 @@ afterEach(async () => {
   }
 });
 
-async function startHarness(options?: { cloudInboxStatus?: number }) {
+async function startHarness(options?: {
+  cloudInboxStatus?: number;
+  ackBeacons?: InboxAckBeaconStore;
+  piiSecret?: string;
+  onError?: (agentId: string, handle: string, err: unknown) => void;
+  upstreamHandler?: (req: http.IncomingMessage, res: http.ServerResponse, body: string) => boolean;
+}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-proxy-"));
   const voucherDir = path.join(tmpDir, "vouchers");
   const mainWorkdir = path.join(tmpDir, "main-wd");
@@ -33,6 +39,7 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
       upstreamRequests.push({ method: req.method ?? "GET", url: req.url ?? "/", body });
+      if (options?.upstreamHandler?.(req, res, body)) return;
       if (req.url === "/api/community/users/me/inbox/pull") {
         if (cloudInboxStatus === 599) {
           res.writeHead(500, { "content-type": "application/json", "content-length": "999" });
@@ -70,6 +77,7 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
 
   const mainVch = broker.mint("bot-1", "main-launch", ["read", "send", "attach", "server", "friend", "profile"], "rk_main");
   const mainWakes: string[] = [];
+  const vouchersByHandle = new Map<string, string>();
   let capturedCloneVoucherFile = "";
   let capturedCloneVoucher = "";
 
@@ -78,6 +86,7 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
     broker,
     idleTimeoutMs: 0,
     stuckTurnTimeoutMs: 0,
+    onError: options?.onError,
     resolveMainAgent: () => ({
       handle: "Elwira#8700",
       name: "Elwira",
@@ -86,9 +95,10 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
       online: true,
       workingDirectory: mainWorkdir,
     }),
-    openSession: async ({ voucher }) => {
+    openSession: async ({ clone, voucher }) => {
       capturedCloneVoucherFile = voucher.voucherFile;
       capturedCloneVoucher = voucher.voucher;
+      vouchersByHandle.set(clone.handle, voucher.voucher);
       const session: CloneManagedSession = {
         onEvent: () => () => {},
         send: async () => {},
@@ -99,13 +109,17 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
     deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
   });
 
+  const piiHit = (t: string) => (options?.piiSecret && t.includes(options.piiSecret) ? [{ id: "f1", name: "Sec" }] : []);
   const settledEvents: Array<{ hasMore: boolean; emptyPull: boolean; drained: boolean }> = [];
   const proxy: RunningProxy = await startCredentialProxy(broker, {
     localServices: {
       machine: {} as never,
+      ...(options?.ackBeacons ? { ackBeacons: options.ackBeacons } : {}),
       pii: {
-        filterWithResult: (_b, t) => ({ text: t, triggeredFilters: [] }),
-        filterBatchWithResult: (_b, ts) => ({ texts: [...ts], triggeredFilters: [] }),
+        filterWithResult: (_b, t) => ({ text: t, triggeredFilters: piiHit(t) }),
+        filterBatchWithResult: (_b, ts) => ({
+          texts: [...ts], triggeredFilters: ts.some((t) => piiHit(t).length > 0) ? [{ id: "f1", name: "Sec" }] : [],
+        }),
         local: () => ({ status: 200, body: { filters: [] } }),
       },
       im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
@@ -134,6 +148,7 @@ async function startHarness(options?: { cloudInboxStatus?: number }) {
     mainWakes,
     upstreamRequests,
     settledEvents,
+    vouchersByHandle,
     setCloudInboxStatus: (s: number) => { cloudInboxStatus = s; },
     getCloneVoucher: () => ({ voucher: capturedCloneVoucher, voucherFile: capturedCloneVoucherFile }),
   };
@@ -709,83 +724,50 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(upstreamHits).toEqual([]);
   });
 
-  it("auto-binds Owner DM thread on clone create and enforces channel isolation, approvals, inbox, and PII", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-bound-clone-"));
-    const mainWorkdir = path.join(tmpDir, "main");
-    fs.mkdirSync(mainWorkdir, { recursive: true });
+  it("auto-binds Owner DM thread on clone create and enforces channel isolation, approvals, inbox, delete/recover, and PII", async () => {
     let createChannelStatus = 201;
+    let deleteChannelStatus = 204;
+    let nextThreadSeq = 42;
+    const errors: unknown[] = [];
     const seen: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
-    const jsonRes = (res: http.ServerResponse, status: number, obj: unknown) => {
-      res.writeHead(status, { "content-type": "application/json" });
-      res.end(JSON.stringify(obj));
+    const jsonRes = (res: http.ServerResponse, status: number, obj?: unknown) => {
+      res.writeHead(status, obj === undefined ? {} : { "content-type": "application/json" });
+      res.end(obj === undefined ? "" : JSON.stringify(obj));
     };
-    const upstream = http.createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => chunks.push(c));
-      req.on("end", () => {
-        const raw = Buffer.concat(chunks).toString("utf8");
+    const ackBeacons = new InboxAckBeaconStore();
+    const h = await startHarness({
+      ackBeacons,
+      piiSecret: "SECRET_PII",
+      onError: (_a, _h, err) => errors.push(err),
+      upstreamHandler: (req, res, raw) => {
         let body: Record<string, unknown> = {};
         try { body = raw ? JSON.parse(raw) : {}; } catch {}
         seen.push({ method: req.method ?? "GET", url: req.url ?? "/", body });
         if (req.method === "POST" && req.url === "/api/community/channels") {
-          return createChannelStatus !== 201
-            ? jsonRes(res, createChannelStatus, { error: "offline" })
-            : jsonRes(res, 201, { id: "ch_dm_42", ref: "/.dm/gus#1813/#42" });
+          const seq = createChannelStatus === 201 ? nextThreadSeq++ : 0;
+          if (createChannelStatus !== 201) jsonRes(res, createChannelStatus, { error: "offline" });
+          else jsonRes(res, 201, { id: `ch_dm_${seq}`, ref: `/.dm/gus#1813/#${seq}` });
+          return true;
+        }
+        if (req.method === "DELETE" && req.url?.startsWith("/api/community/channels/")) {
+          jsonRes(res, deleteChannelStatus, deleteChannelStatus === 204 ? undefined : { error: "offline" });
+          return true;
         }
         if (req.url === "/api/community/users/me/inbox/pull") {
           const msg = {
             seq: "#3", channel: "/.dm/gus#1813/#42", sender: "@gus#1813",
             content: { text: "dm msg" }, time: "2026-12-25T00:00:00Z",
           };
-          return jsonRes(res, 200, { messages: [msg], hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [] });
+          jsonRes(res, 200, { messages: [msg], hasMore: false, markedCount: 0, ackApplied: [], ackFailed: [] });
+          return true;
         }
         jsonRes(res, 200, { state: "sent", ok: true });
-      });
-    });
-    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
-    const port = (upstream.address() as { port: number }).port;
-    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}`, voucherDir: path.join(tmpDir, "v") });
-    const mainVch = broker.mint("bot-1", "main", ["read", "send", "attach", "server"], "rk_1");
-    const ackBeacons = new InboxAckBeaconStore();
-    const vouchers = new Map<string, string>();
-    const clones = new LocalCloneRuntime({
-      stateDir: path.join(tmpDir, "clones"), broker, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Maia#6751", name: "Maia", runnerKey: "rk_1",
-        capabilities: ["read", "send", "attach", "server"], online: true, workingDirectory: mainWorkdir,
-      }),
-      openSession: async ({ clone, voucher }) => {
-        vouchers.set(clone.handle, voucher.voucher);
-        return { onEvent: () => () => {}, send: async () => {}, close: async () => {} };
-      },
-      deliverToMain: () => true,
-    });
-    const hasPii = (t: string) => (t.includes("SECRET_PII") ? [{ id: "f1", name: "Sec" }] : []);
-    const proxy = await startCredentialProxy(broker, {
-      localServices: {
-        machine: {} as never, clones, ackBeacons,
-        pii: {
-          filterWithResult: (_b, t) => ({ text: t, triggeredFilters: hasPii(t) }),
-          filterBatchWithResult: (_b, ts) => ({
-            texts: [...ts], triggeredFilters: ts.some((t) => hasPii(t).length > 0) ? hasPii("SECRET_PII") : [],
-          }),
-          local: () => ({ status: 200, body: { filters: [] } }),
-        },
-        im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
-        follow: { applyMutation: () => {} },
-        memory: { commit: () => ({ no: 1, reset: false }) },
-        selfUploads: { get: () => null, put: () => {}, clear: () => {} } as never,
-        wakeIngress: async () => "rejected",
+        return true;
       },
     });
+    const { broker, clones, mainVch, proxy, vouchersByHandle: vouchers } = h;
     const noClonesProxy = await startCredentialProxy(broker, {});
-    cleanups.push(async () => {
-      await clones.closeAll();
-      await proxy.close();
-      await noClonesProxy.close();
-      await new Promise<void>((r) => upstream.close(() => r()));
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    });
+    cleanups.push(() => noClonesProxy.close());
 
     // 1. clone create calls POST /api/community/channels and persists ownerDmChannelId/ownerDmRef + snapshot channelId
     const created = await clones.createClone("bot-1", "Refactor daemon");
@@ -803,20 +785,18 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(fallback.ownerDmRef).toBeUndefined();
     const unboundVch = vouchers.get(fallback.handle)!;
 
-    const callOn = (base: string, vch: string, method: string, url: string, body?: unknown, rawBody?: string) =>
-      fetch(`${base}${url}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${vch}`,
-          ...(body !== undefined || rawBody !== undefined ? { "content-type": "application/json" } : {}),
-        },
-        ...(rawBody !== undefined ? { body: rawBody } : body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-    const call = (vch: string, method: string, url: string, body?: unknown, rawBody?: string) =>
-      callOn(proxy.url, vch, method, url, body, rawBody);
+  const call = (vch: string, method: string, url: string, body?: unknown, rawBody?: string, base = proxy.url) =>
+    fetch(`${base}${url}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${vch}`,
+        ...(body !== undefined || rawBody !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(rawBody !== undefined ? { body: rawBody } : body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
 
-    // Unbound clone inbox/pull without clonesService returns 503 cleanly (never hangs)
-    expect((await callOn(noClonesProxy.url, unboundVch, "POST", "/api/community/users/me/inbox/pull", {})).status).toBe(503);
+  // Unbound clone inbox/pull without clonesService returns 503 cleanly (never hangs)
+  expect((await call(unboundVch, "POST", "/api/community/users/me/inbox/pull", {}, undefined, noClonesProxy.url)).status).toBe(503);
 
     // 3. Bound clone single-channel isolation + Pages (incl. target-free upload) + scoped schedule + lastSpokeAt touch
     const dmRef = "/.dm/gus#1813/#42";
@@ -891,12 +871,14 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     }
     // P1 #2: read-only clone voucher (no "send") cannot ack cloud cursors via /inbox/ack or /inbox/pull
     const roBound = broker.mintClone("bot-1", created.handle, "rk_1", ["read"], { channelId: "ch_dm_42", ref: dmRef });
-    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/ack", {
-      cursors: [{ channel: dmRef, channelId: "ch_dm_42", seq: 1 }],
-    })).status).toBe(403);
-    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/pull", { ackPulled: true })).status).toBe(403);
-    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/pull", { ack: "ab12" })).status).toBe(403);
-    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/pull", {})).status).toBe(200);
+    for (const [u, b, st] of [
+      ["/api/community/users/me/inbox/ack", { cursors: [{ channel: dmRef, channelId: "ch_dm_42", seq: 1 }] }, 403],
+      ["/api/community/users/me/inbox/pull", { ackPulled: true }, 403],
+      ["/api/community/users/me/inbox/pull", { ack: "ab12" }, 403],
+      ["/api/community/users/me/inbox/pull", {}, 200],
+    ] as const) {
+      expect((await call(roBound.voucher, "POST", u, b)).status, `ro ${u}`).toBe(st);
+    }
     // P1 #1: malformed cursor ref never matches null === null on clone beacon expansion
     const badRefClone = broker.mintClone("bot-1", "BadRef#0001#9999", "rk_1", ["read", "send"], {
       channelId: "ch_x", ref: "not-a-valid-ref",
@@ -907,48 +889,54 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(seen.at(-1)?.body.ackCursors).toBeUndefined();
     seen.length = 0;
     expect((await call(boundVch, "POST", "/api/community/channels", { type: "thread", name: "x" })).status).toBe(404);
+    expect((await call(boundVch, "DELETE", "/api/community/channels/ch_dm_42")).status).toBe(404);
     expect(seen).toHaveLength(0);
 
     // 4. Approval cards inject authoritative targetChannelId (with & without PII) + preserve PII filtering
     seen.length = 0;
-    expect((await call(boundVch, "POST", "/api/community/bots/creation-requests", {
-      requestId: "r1", targetChannelId: "ch_spoof", bots: [],
-    })).status).toBe(200);
+    const bcUrl = "/api/community/bots/creation-requests";
+    expect((await call(boundVch, "POST", bcUrl, { requestId: "r1", targetChannelId: "ch_spoof", bots: [] })).status).toBe(200);
     expect(seen.at(-1)?.body.targetChannelId).toBe("ch_dm_42");
-    const noPiiRes = await callOn(noClonesProxy.url, boundVch, "POST", "/api/community/bots/creation-requests", { requestId: "r_np" });
-    expect(noPiiRes.status).toBe(200);
+    expect((await call(boundVch, "POST", bcUrl, { requestId: "r_np" }, undefined, noClonesProxy.url)).status).toBe(200);
     expect(seen.at(-1)?.body.targetChannelId).toBe("ch_dm_42");
-    expect((await callOn(noClonesProxy.url, boundVch, "POST", "/api/community/bots/creation-requests", undefined, "[]")).status).toBe(400);
-    const piiSetup = await call(boundVch, "POST", "/api/community/servers/setup-requests", { requestId: "r2", name: "SECRET_PII" });
-    expect(piiSetup.status).toBe(422);
+    expect((await call(boundVch, "POST", bcUrl, undefined, "[]", noClonesProxy.url)).status).toBe(400);
+    expect((await call(boundVch, "POST", "/api/community/servers/setup-requests", {
+      requestId: "r2", name: "SECRET_PII",
+    })).status).toBe(422);
     expect((await call(boundVch, "POST", "/api/community/channels/resolve/messages", {
       channel: dmRef, content: { text: "SECRET_PII" },
     })).status).toBe(422);
 
-    // 5. inbox/pull isolation + recoverClone returns ownerDmRef
-    const cloneActorKey = `bot-1::clone:${created.handle.toLowerCase()}`;
-    ackBeacons.commitAccepted(cloneActorKey, "ab12", [
+    // 5. inbox/pull isolation + R8 clone delete deletes Owner DM thread & clears ownerDmChannelId; clone recover creates fresh thread
+    ackBeacons.commitAccepted(`bot-1::clone:${created.handle.toLowerCase()}`, "ab12", [
       { channel: dmRef, channelId: "ch_dm_42", seq: 3 },
       { channel: "/demo#1234/general", channelId: "ch_other", seq: 9 },
     ]);
     clones.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${created.handle} local ping` });
     seen.length = 0;
-    const boundPull = await call(boundVch, "POST", "/api/community/users/me/inbox/pull", { ack: "ab12", excludeChannelIds: ["ch_x"] });
+    const pullUrl = "/api/community/users/me/inbox/pull";
+    const boundPull = await call(boundVch, "POST", pullUrl, { ack: "ab12", excludeChannelIds: ["ch_x"] });
     expect(boundPull.status).toBe(200);
-    const boundPullBody = (await boundPull.json()) as { messages: Array<{ channel: string }> };
-    expect(boundPullBody.messages.map((m) => m.channel)).toEqual([dmRef, "/.local/clones"]);
+    expect(((await boundPull.json()) as { messages: Array<{ channel: string }> }).messages.map((m) => m.channel))
+      .toEqual([dmRef, "/.local/clones"]);
     expect(seen.at(-1)?.body).toMatchObject({ channelId: "ch_dm_42", ackCursors: [{ channel: dmRef, channelId: "ch_dm_42", seq: 3 }] });
     expect(seen.at(-1)?.body.excludeChannelIds).toBeUndefined();
-
     seen.length = 0;
-    const mainPull = await call(mainVch.voucher, "POST", "/api/community/users/me/inbox/pull", { excludeChannelIds: ["ch_prev"] });
-    expect(mainPull.status).toBe(200);
+    expect((await call(mainVch.voucher, "POST", pullUrl, { excludeChannelIds: ["ch_prev"] })).status).toBe(200);
     expect(seen.at(-1)?.body).toMatchObject({ excludeDmChildThreads: true, excludeChannelIds: ["ch_prev", "ch_dm_42"] });
     expect(clones.store.findByOwnerDmChannelId("bot-1", "ch_missing")).toBeNull();
-
-    // P0 #5: soft-deleted bound clone remains excluded from main-bot inbox/pull until recovered/purged
+    seen.length = 0;
     await clones.deleteClone("bot-1", created.handle);
-    expect(clones.listActiveOwnerDmChannelIds("bot-1")).toContain("ch_dm_42");
-    expect(clones.recoverClone("bot-1", created.handle).ownerDmRef).toBe(dmRef);
+    expect(seen).toContainEqual(expect.objectContaining({ method: "DELETE", url: "/api/community/channels/ch_dm_42" }));
+    expect(clones.listActiveOwnerDmChannelIds("bot-1")).not.toContain("ch_dm_42");
+    expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmChannelId).toBeUndefined();
+    createChannelStatus = 201;
+    expect((await clones.recoverClone("bot-1", created.handle)).ownerDmRef).toBe("/.dm/gus#1813/#43");
+    expect(clones.store.getClone("bot-1", created.handle)?.ownerDmChannelId).toBe("ch_dm_43");
+    deleteChannelStatus = 503;
+    errors.length = 0;
+    await clones.deleteClone("bot-1", created.handle);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmChannelId).toBeUndefined();
   });
 });

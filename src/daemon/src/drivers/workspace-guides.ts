@@ -294,7 +294,11 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "",
   "## Boundaries",
   "",
-  "- **Handle & lifecycle**: unique handle `<your-handle>#XXXX` (up to 32 active). Before `clone create`, check for a clone with similar context to reuse; if that clone was deleted within 72h, check `clone list --deleted` and run `clone recover <handle>` to resume it. `clone delete` soft-deletes a clone (stops it and removes it from `/.local/clones`, keeping its handle and session context for 72h before automatic hard-delete).",
+  "- **Handle & lifecycle**: unique handle `<your-handle>#XXXX` (up to 32 active). Before `clone create`, "
+    + "check for a clone with similar context to reuse; if that clone was deleted within 72h, check `clone "
+    + "list --deleted` and run `clone recover <handle>` to resume it with a fresh Owner DM thread. `clone "
+    + "delete` soft-deletes a clone and deletes its Owner DM thread (keeps its handle and session context "
+    + "for 72h before automatic hard-delete).",
   "- **Inherit your own backend & model by default**: omit `--backend` and `--model` on `clone create` so clones run on your own runtime and model. Only pass `--backend` or `--model` when your owner explicitly asks for a different backend/model (other backends may draw from separate subscriptions or paid API quotas).",
   "- **Text-only local group chat**: `/.local/clones` uses `409` alignment (with `[ack:lxxx]` beacons when unacked) and has no 1 KiB body cap (only cloud channels are capped at 1 KiB). On root (`/.local/clones`), messages wake only `@handle`-mentioned clones (or `@everyone`) plus you; side threads (`/.local/clones/#N`) notify participants and newly mentioned clones. Tell clones to skip pure \"Ack / starting\" replies and write long reports/logs to local files returning concise summaries with paths.",
   "- **Full local execution; scoped Owner DM & cloud reads**: clones have full local read/write/command "
@@ -326,7 +330,8 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "$ALOOK_CLI clone list",
   '$ALOOK_CLI channel history --channel "/.local/clones" --limit 20',
   "",
-  "# 4. Soft-delete once done (keeps handle + session context for 72h), or recover within 72h (leading @ and spaced handles accepted)",
+  "# 4. Soft-delete once done (deletes its Owner DM thread; keeps handle + session context for 72h), "
+    + "or recover with a fresh Owner DM thread within 72h",
   "$ALOOK_CLI clone delete Nova#1234#4829",
   "$ALOOK_CLI clone list --deleted",
   "$ALOOK_CLI clone recover Nova#1234#4829",

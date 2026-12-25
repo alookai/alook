@@ -1907,34 +1907,26 @@ describe("createDaemon — merge local clones working status and token usage int
   });
 
   it("routes bound owner DM thread wakes to the clone after owner handle rename even while botSync caches old handle", async () => {
-    const env = await setupManualCloneDaemon();
-    const { currentWs, sessions } = env;
+    const { currentWs, sessions } = await setupManualCloneDaemon();
+    const pushWake = (launchId: string, channel: string, latestSeq: number) => currentWs().pushFrame({
+      type: "agent:wake", agentId: "bot-parent", launchId, config: makeRuntimeConfig({ runtime: "codex-cli" }),
+      unreadNotice: { kind: "unread_notice", channel, channelId: "ch_dm_7", latestSeq },
+    });
+    const mainPromptCount = () => sessions.filter((s) => !s.isClone).reduce((n, s) => n + s.sentPrompts.length, 0);
 
     // 1. Initial owner DM thread wake creates bound clone and posts 1 local notice to main bot
-    currentWs().pushFrame({
-      type: "agent:wake",
-      agentId: "bot-parent",
-      launchId: "l-dm-1",
-      config: makeRuntimeConfig({ runtime: "codex-cli" }),
-      unreadNotice: { kind: "unread_notice", channel: "/.dm/owner#0001/#7", channelId: "ch_dm_7", latestSeq: 1 },
-    });
+    pushWake("l-dm-1", "/.dm/owner#0001/#7", 1);
     await vi.waitFor(() => expect(sessions.some((s) => s.isClone && s.sentPrompts[0]?.includes("/.dm/owner#0001/#7"))).toBe(true));
     const bound = sessions.find((s) => s.isClone && s.sentPrompts[0]?.includes("/.dm/owner#0001/#7"))!;
     bound.finishTurn();
     await vi.waitFor(() =>
       expect(sessions.some((s) => !s.isClone && s.sentPrompts.some((p) => p.includes("Started handling /.dm/owner#0001/#7")))).toBe(true),
     );
-    const mainPromptsAfterCreate = sessions.filter((s) => !s.isClone).reduce((n, s) => n + s.sentPrompts.length, 0);
+    const mainPromptsAfterCreate = mainPromptCount();
 
     // 2. Owner renames (owner#0001 -> renamed#0001) before botSync refreshes: wake STILL routes to bound clone and heals ref
-    currentWs().pushFrame({
-      type: "agent:wake",
-      agentId: "bot-parent",
-      launchId: "l-dm-2",
-      config: makeRuntimeConfig({ runtime: "codex-cli" }),
-      unreadNotice: { kind: "unread_notice", channel: "/.dm/renamed#0001/#7", channelId: "ch_dm_7", latestSeq: 2 },
-    });
+    pushWake("l-dm-2", "/.dm/renamed#0001/#7", 2);
     await vi.waitFor(() => expect(bound.sentPrompts.some((p) => p.includes("/.dm/renamed#0001/#7"))).toBe(true));
-    expect(sessions.filter((s) => !s.isClone).reduce((n, s) => n + s.sentPrompts.length, 0)).toBe(mainPromptsAfterCreate);
+    expect(mainPromptCount()).toBe(mainPromptsAfterCreate);
   });
 });

@@ -356,9 +356,11 @@ export async function handleClonesManageRoute(params: {
         if (!res.destroyed && !res.writableEnded) writeJson(res, 200, created as unknown as Record<string, unknown>);
         return;
       }
-      case "local.clones.recover":
-        writeJson(res, 200, clonesService.recoverClone(reg.agentId, matched.params.handle ?? "") as unknown as Record<string, unknown>);
+      case "local.clones.recover": {
+        const recovered = await clonesService.recoverClone(reg.agentId, matched.params.handle ?? "");
+        if (!res.destroyed && !res.writableEnded) writeJson(res, 200, recovered as unknown as Record<string, unknown>);
         return;
+      }
       case "local.clones.delete": {
         const deleted = await clonesService.deleteClone(reg.agentId, matched.params.handle ?? "");
         if (!res.destroyed && !res.writableEnded) writeJson(res, 200, deleted as unknown as Record<string, unknown>);

@@ -231,32 +231,36 @@ export function DmRoute({
     parentGroupDmId && (parentChannel?.type === "dm" || knownParentDmRow?.kind === "dm"),
   )
   const isGroupDmThread = Boolean(parentGroupDmId)
-  const wasGroupScopedRef = useRef<{ id: string; dmSidechat: boolean } | null>(null)
+  const wasGroupScopedRef = useRef<{ id: string; dmSidechat: boolean; parentId: string | null } | null>(null)
   const blocked = verification.denialCode === "blocked"
   const exitedTarget = useRef<string | null>(null)
 
   useEffect(() => {
-    if (isGroupDm || isGroupDmThread) wasGroupScopedRef.current = { id: dmId, dmSidechat: isDmSidechat }
+    if (isGroupDm || isGroupDmThread) {
+      wasGroupScopedRef.current = { id: dmId, dmSidechat: isDmSidechat, parentId: parentGroupDmId }
+    }
     if (!routeCommitted || blocked || verification.status !== "denied" || verification.identityKnown || knownDm) return
     const target = JSON.stringify([currentUser.id, dmId])
     if (exitedTarget.current === target) return
     exitedTarget.current = target
-    if (wasGroupScopedRef.current?.id === dmId && !consumeVoluntaryGroupDmExit(dmId)) {
-      toast(wasGroupScopedRef.current.dmSidechat
+    const wasThis = wasGroupScopedRef.current?.id === dmId ? wasGroupScopedRef.current : null
+    if (wasThis && !consumeVoluntaryGroupDmExit(dmId)) {
+      toast(wasThis.dmSidechat
         ? "You no longer have access to this conversation."
         : "You no longer have access to this group chat.")
     }
     if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     const href = dmHref(dmId)
+    const fallback = wasThis?.dmSidechat && wasThis.parentId ? dmHref(wasThis.parentId) : ME_ROOT
     const destination = consumeCommunityColdEntryFailure(currentUser.id, href)
       ? COMMUNITY_COLD_ENTRY_FALLBACK
-      : ME_ROOT
+      : fallback
     if (getLastMeLeaf() === dmId) clearLastMeLocation()
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     router.replace(destination)
   }, [
     closeActiveTab, currentUser.id, dmId, focusedDesktop, isDmSidechat, isGroupDm, isGroupDmThread,
-    routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked,
+    parentGroupDmId, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked,
   ])
 
   const enterThread = useCallback((threadId: string) => {

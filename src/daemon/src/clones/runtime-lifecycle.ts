@@ -58,8 +58,8 @@ export interface CloneLifecycleHost {
   wakeMainBot: (agentId: string, mainHandle: string) => void;
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
-  recoverClone: (agentId: string, handle: string) => { handle: string };
-  deleteClone: (agentId: string, handleRaw: string) => Promise<unknown>;
+  recoverClone: (agentId: string, handle: string) => Promise<{ handle: string }>;
+  deleteClone: (agentId: string, handleRaw: string, options?: { preserveOwnerDm?: boolean }) => Promise<unknown>;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
 }
 
@@ -97,6 +97,32 @@ export async function createOwnerDmThread(
   }
 }
 
+export async function deleteOwnerDmThread(
+  baseUrl: string, agentId: string, runnerKey: string, channelId: string,
+): Promise<boolean> {
+  if (!baseUrl || !runnerKey || !channelId) return false;
+  try {
+    const res = await fetch(`${baseUrl}/api/community/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${runnerKey}`, "x-agent-id": agentId, "x-client": "daemon" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+export async function recoverCloneOwnerDm(
+  host: CloneLifecycleHost, agentId: string, runnerKey: string, record: LocalCloneRecord,
+): Promise<void> {
+  if (record.ownerDmChannelId || !runnerKey) return;
+  const freshDm = await createOwnerDmThread(host.broker.upstreamBaseUrl, agentId, runnerKey, record.purpose);
+  if (!freshDm || host.isClosing()) return;
+  const bound = host.store.setCloneOwnerDm(agentId, record.handle, freshDm);
+  if (bound) { record.ownerDmChannelId = bound.ownerDmChannelId; record.ownerDmRef = bound.ownerDmRef; }
+}
+
 export async function wakeOrCreateSidechatCloneInHost(
   host: CloneLifecycleHost,
   p: { agentId: string; channelId: string; channelRef: string; latestSeq: number; title?: string },
@@ -109,7 +135,7 @@ export async function wakeOrCreateSidechatCloneInHost(
   const found = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
   if (found) {
     const handle = found.deleted
-      ? host.recoverClone(p.agentId, found.record.handle).handle
+      ? (await host.recoverClone(p.agentId, found.record.handle)).handle
       : found.record.handle;
     const refChanged = Boolean(nextRef && found.record.ownerDmRef !== nextRef);
     if (refChanged) host.broker.updateCloneOwnerDmRef(p.agentId, handle, nextRef);
@@ -488,7 +514,9 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
       armCloneGcTimer(host, agentId, latest.handle);
       return;
     }
-    const expire = latest.ownerDmChannelId ? host.deleteClone : host.hardDeleteClone;
+    const expire = latest.ownerDmChannelId
+      ? (id: string, h: string) => host.deleteClone(id, h, { preserveOwnerDm: true })
+      : host.hardDeleteClone;
     void expire(agentId, latest.handle).catch(() => {});
   }, safeDelayMs);
   timer.unref?.();
@@ -509,7 +537,7 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     if (expiryAt === null || now < expiryAt) continue;
     host.clearGcTimer(key);
     if (clone.ownerDmChannelId) {
-      void host.deleteClone(agentId, clone.handle).catch(() => {});
+      void host.deleteClone(agentId, clone.handle, { preserveOwnerDm: true }).catch(() => {});
     } else if (entry) {
       void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     } else {

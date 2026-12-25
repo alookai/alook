@@ -307,5 +307,6 @@ it("renders DM sidechat with bot peer (warm + cold roster), hides Leave, enables
     mocks.verification.status = "denied"
     view.rerender(React.createElement(DmRoute, { dmId: "th-sidechat" }))
     await waitFor(() => expect(threadSurfaceProps.toast).toHaveBeenCalledWith("You no longer have access to this conversation."))
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/dm-bot")
   } finally { view.unmount() }
 })

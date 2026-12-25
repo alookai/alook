@@ -1376,14 +1376,11 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(ceciliaGroup.querySelector('[data-slot="dm-bot-tasks-list"]')).toBeNull()
   })
 
-  it(
-    "navigates directly to /c/me/<id> on navigable live sidechat click and keeps offline c_<16hex> rows non-clickable",
-    async () => {
+  it("navigates directly to /c/me/<id> on navigable live sidechat click and keeps offline c_<16hex> rows non-clickable", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
       bots: [{
-        id: "bot-nav", machineId: "m1", runtime: "claude", modelName: null,
-        reasoningEffort: null, runtimeConfigRevision: 0, isActive: true,
+        id: "bot-nav", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true,
       }],
     })
     mocks.profiles.set("bot-nav", { id: "bot-nav", name: "Alli", presence: "online" })
@@ -1394,9 +1391,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle" }),
       ],
     }], [])
-    const { getByTestId, queryByTestId } = render(
-      <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
-    )
+    const { getByTestId, queryByTestId } = render(<QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>)
     fireEvent.click(getByTestId(tid.serverRailActiveSessions))
     const navRow = await screen.findByTestId(tid.serverRailActiveSessionsBotTasksRow("ch-sidechat-42"))
     expect(navRow.tagName).toBe("BUTTON")

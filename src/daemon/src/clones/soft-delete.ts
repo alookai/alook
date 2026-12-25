@@ -209,12 +209,17 @@ export function softDeleteCloneInState(
   now: number,
   maxDeletedClonesPerAgent: number,
   canReleaseHandle: (lower: string) => boolean,
+  clearOwnerDm = false,
 ): { record: LocalCloneRecord; evictedHandles: string[] } | null {
   const existing = state.clones.get(lower);
   if (!existing) return null;
   state.clones.delete(lower);
   const sideThreads = clearActiveCloneRuntimeState(state, lower);
   const softDeleted: LocalCloneRecord = { ...copyCloneRecord(existing), status: "idle", deletedAt: now };
+  if (clearOwnerDm) {
+    delete softDeleted.ownerDmChannelId;
+    delete softDeleted.ownerDmRef;
+  }
   state.deletedClones.set(lower, softDeleted);
   if (sideThreads.length > 0) state.deletedCloneThreads.set(lower, sideThreads);
   else state.deletedCloneThreads.delete(lower);
