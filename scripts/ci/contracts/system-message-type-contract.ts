@@ -9,7 +9,7 @@ export const SYSTEM_MESSAGE_SQL_SSOT_FILE = "src/shared/src/db/queries/community
 
 const SCANNED_ROOTS = ["src/shared/src", "src/api/src"] as const
 const SCANNED_EXT_RE = /\.(?:ts|tsx|mts|cts)$/
-const MESSAGE_OWNER_SUFFIX_RE = /(?:message|msg)$/i
+const MESSAGE_OWNER_SUFFIX_RE = /(?:message|msg)(?:row|record|item|dto|entry|data)?$/i
 const NON_MESSAGE_OWNER_RE = new RegExp(
   "(?:sender|theme|appearance|colorScheme|palette|channel|surface|event"
     + "|notification|provider|runtime|backend|machine)",

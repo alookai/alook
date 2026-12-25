@@ -48,6 +48,7 @@ describe("system message type SSOT contract", () => {
           export function badTs(
             message: { type: string },
             channelMessage: { type: string },
+            channelMessageRow: { type: string },
             channel: { lastMessage: { type: string } },
             msgType: string,
             table: any,
@@ -67,12 +68,13 @@ describe("system message type SSOT contract", () => {
                 j = true
                 break
             }
-            return [a, b, c, d, e, f, g, h, i, j]
+            const k = channelMessageRow.type === "system"
+            return [a, b, c, d, e, f, g, h, i, j, k]
           }
         `,
       },
     ])
-    expect(violations.map((v) => v.rule)).toEqual(Array(10).fill("ts-system-type"))
+    expect(violations.map((v) => v.rule)).toEqual(Array(11).fill("ts-system-type"))
   })
 
   it("allows SSOT definitions, wire creation literals, type unions, and genuine non-message owners", () => {
