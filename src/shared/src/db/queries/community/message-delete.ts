@@ -23,6 +23,7 @@ import { jsonTextSet } from "../json-set";
 import type { AccountReadStateRevisionByUser } from "./read-state";
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
 import { findReferencedAttachmentMediaKeys } from "./reliability";
+import { isNotSystemMessageSql } from "./system-message-sql";
 
 export type SoftDeleteMessageInput = {
   messageId: string;
@@ -333,7 +334,7 @@ async function softDeleteMessageAttempt(
     WHERE surviving.channel_id = ${input.channelId}
       AND surviving.id != ${input.messageId}
       AND surviving.deleted_at IS NULL
-      AND COALESCE(surviving.type, 'default') NOT IN ('system', 'thread_created')
+      AND ${isNotSystemMessageSql(sql.raw("surviving.type"))}
     ORDER BY surviving.${sql.raw(col)} DESC
     LIMIT 1
   )`;
@@ -424,7 +425,7 @@ async function softDeleteMessageAttempt(
           WHERE m.channel_id = ${accountChannelCursor.channelId}
             AND m.id != ${input.messageId}
             AND m.deleted_at IS NULL
-            AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
+            AND ${isNotSystemMessageSql(sql.raw("m.type"))}
             AND m.author_id != ${accountChannelCursor.accountId}
         ), 0)
       `,
@@ -474,7 +475,7 @@ async function softDeleteMessageAttempt(
                   AND other_reply.author_id = ${deletedReplyTarget.authorId}
                   AND other_reply.id != ${input.messageId}
                   AND other_reply.deleted_at IS NULL
-                  AND COALESCE(other_reply.type, 'default') != 'system'
+                  AND ${isNotSystemMessageSql(sql.raw("other_reply.type"))}
               )`,
             )),
         ]

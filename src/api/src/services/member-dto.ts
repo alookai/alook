@@ -1,3 +1,4 @@
+import { isSystemMessageType } from "@alook/shared"
 import {
   groupAttachmentsWithUrls,
   type CommunityMessageAttachment,
@@ -104,7 +105,7 @@ export interface ApiMessageWireType {
 
 export function projectMessageWireType(type: string | null | undefined): ApiMessageWireType {
   if (type === "thread_created") return { type: "system", systemKind: "thread" }
-  if (type === "system") return { type: "system" }
+  if (isSystemMessageType(type)) return { type: "system" }
   if (type === "question") return { type: "question" }
   return { type: "chat" }
 }

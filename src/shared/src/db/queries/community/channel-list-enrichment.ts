@@ -23,6 +23,7 @@ import { jsonTextSet } from "../json-set";
 import { formatCanonicalMessageRef, type ChannelListLastMessage } from "../../../community/cli-contract";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
 import { formatAgentSender } from "./agent-notice-ref";
+import { isNotSystemMessageSql } from "./system-message-sql";
 
 export const CHANNEL_LIST_SNIPPET_MAX_CHARS = 160;
 const UNREAD_SCAN_WINDOW = 200;
@@ -119,7 +120,7 @@ export async function enrichChannelListMetadata(
       latestSeq: sql<number | null>`(
         SELECT lm.seq FROM community_message AS lm
         WHERE lm.channel_id = ${latestIds.value} AND lm.deleted_at IS NULL
-          AND COALESCE(lm.type, 'default') NOT IN ('system', 'thread_created')
+          AND ${isNotSystemMessageSql(sql.raw("lm.type"))}
         ORDER BY lm.seq DESC LIMIT 1
       )`.as("latest_seq"),
     })
@@ -149,7 +150,7 @@ export async function enrichChannelListMetadata(
         INNER JOIN community_message AS mm ON mm.id = cm.message_id
         WHERE cm.user_id = ${userId} AND cm.channel_id = ${mentionIds.value} AND cm.kind = 'mention'
           AND cm.message_seq IS NOT NULL AND mm.deleted_at IS NULL
-          AND COALESCE(mm.type, 'default') NOT IN ('system', 'thread_created') AND mm.author_id != ${userId}
+          AND ${isNotSystemMessageSql(sql.raw("mm.type"))} AND mm.author_id != ${userId}
         ORDER BY cm.message_seq DESC LIMIT 1
       )`.as("latest_mention_seq"),
     })
@@ -226,7 +227,7 @@ export async function enrichChannelListMetadata(
   let mentionReplyIdx = -1;
   const liveMsgCond = and(
     isNull(communityMessage.deletedAt),
-    sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+    isNotSystemMessageSql(communityMessage.type),
   );
   const unreadSenderCond = ne(communityMessage.authorId, userId);
 
@@ -275,7 +276,7 @@ export async function enrichChannelListMetadata(
             AND rm.seq > ${replySpecSet.mentionSeq}
             AND rm.seq <= ${replySpecSet.maxSeq}
             AND rm.deleted_at IS NULL
-            AND COALESCE(rm.type, 'default') NOT IN ('system', 'thread_created')
+            AND ${isNotSystemMessageSql(sql.raw("rm.type"))}
             AND rm.author_id = ${userId}
           ORDER BY rm.seq DESC LIMIT 1
         )`.as("reply_seq"),

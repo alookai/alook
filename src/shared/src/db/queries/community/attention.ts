@@ -9,6 +9,7 @@ import {
   DECISION_CARD_MESSAGE_TYPE,
   isAssignedDecisionCardForUser,
 } from "../../../community/decision-card";
+import { isSystemMessageType } from "../../../community/message-types";
 import type { Database } from "../..";
 import { createBatchPlan } from "../../batch";
 import { communityChannel } from "../../community-schema";
@@ -777,7 +778,7 @@ export async function getAccountAttentionProjectionWithChannels(
       id: r.message.id,
       channelId: r.message.channelId!,
       type:
-        r.message.type === "system"
+        isSystemMessageType(r.message.type)
           ? "system"
           : r.message.type === DECISION_CARD_MESSAGE_TYPE
             ? "question"

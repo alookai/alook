@@ -28,6 +28,7 @@ import {
 import type { Database } from "../..";
 import type { NotificationLevelValue } from "../../../constants/community";
 import { CHANNEL_COLUMNS } from "./channel";
+import { isNotSystemMessageSql } from "./system-message-sql";
 import type { NotificationSettingLookup } from "./notification-eligibility";
 
 export type UnreadQueryMode = "all" | "mentions" | "passive";
@@ -99,7 +100,7 @@ export function serverMentionUnreadConditions(
     eq(communityMessage.id, communityMention.messageId),
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
-    sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+    isNotSystemMessageSql(communityMessage.type),
     isNull(archivedForumOpenerTag.messageId),
     ...(opts?.excludeSelf === false ? [] : [ne(communityMessage.authorId, userId)]),
     or(
@@ -123,7 +124,7 @@ export function agentMentionUnreadConditions(
     eq(communityMessage.id, communityMention.messageId),
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
-    sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+    isNotSystemMessageSql(communityMessage.type),
     ne(communityMessage.authorId, botUserId),
     sql`${communityMessage.createdAt} > COALESCE(${communityChannelMember.addedAt}, ${communityServerMember.joinedAt}, '')`,
   ];
@@ -203,7 +204,7 @@ function unreadStatsSql(
         ${opts.unreadOnly ? sql`AND mn.read = 0` : sql``}
         AND mn.message_seq > ${seqFloor}
         AND m.deleted_at IS NULL
-        AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
+        AND ${isNotSystemMessageSql(sql.raw("m.type"))}
         ${archWhere}
         AND m.author_id != ${userId}
         ${joinGuard}
@@ -221,7 +222,7 @@ function unreadStatsSql(
     WHERE ${m}.channel_id = ${communityChannel.id}
       AND ${rangeCond}
       AND ${m}.deleted_at IS NULL
-      AND COALESCE(${m}.type, 'default') NOT IN ('system', 'thread_created')
+      AND ${isNotSystemMessageSql(sql`${m}.type`)}
       ${archWhere}
       AND ${m}.author_id != ${userId}
     ${passive ? sql`ORDER BY ${orderCol} DESC LIMIT 1` : sql``}

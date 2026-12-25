@@ -3,6 +3,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
+import { isSystemMessageType } from "../message-types";
 import { isStoredChannelType, type StoredChannelType } from "../../lib/community-roles";
 import type { Database } from "../../db";
 import { runAtomicBatch } from "../../db/batch";
@@ -196,7 +197,7 @@ async function commitAppendBatch(
   const now = cmd.now ?? new Date().toISOString();
   const messageId = cmd.id ?? nanoid();
   const msgType = cmd.type ?? "default";
-  const isSystem = msgType === "system" || msgType === "thread_created";
+  const isSystem = isSystemMessageType(msgType);
   const authorRole: MessageAuthorRole = cmd.authorRole ?? "member";
   const mentionIdsJson = serializeMentionIds(cmd.mentions);
   const caps = getChannelCaps(channelType, cmd.channelIsPrivate === true);
@@ -504,7 +505,7 @@ async function commitAppendBatch(
         }),
     );
   }
-  if (cmd.replyToId && msgType !== "system") {
+  if (cmd.replyToId && !isSystem) {
     statements.push(
       db
         .update(communityQuestionTodo)

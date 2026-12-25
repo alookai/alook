@@ -9,6 +9,7 @@ import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
+import { isSystemMessageType } from "./message-types"
 
 const id = z.string().min(1)
 const nullableId = id.nullable()
@@ -367,7 +368,7 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
       || target.authorId === entry.viewerId
       || target.seq <= entry.newBoundary.afterSeq
       || target.seq > entry.page.latestSeq
-      || (message && (message.seq !== target.seq || message.authorId !== target.authorId || message.type === "system"))
+      || (message && (message.seq !== target.seq || message.authorId !== target.authorId || isSystemMessageType(message.type)))
     ) {
       ctx.addIssue({ code: "custom", path: ["newBoundary", "target"], message: "Conversation New target mismatch" })
     }

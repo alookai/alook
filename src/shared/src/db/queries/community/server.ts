@@ -20,6 +20,7 @@ import { MENTION_KIND } from "../../../constants/community";
 import { withUniqueDiscriminator } from "../user";
 import { parseNameAndTag } from "../../../lib/discriminator";
 import { notificationEligibleSql } from "./notification-eligibility";
+import { isNotSystemMessageSql } from "./system-message-sql";
 import { channelReadableSql } from "./channel";
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community/server-rail";
@@ -343,7 +344,7 @@ function unreadRailMentionWhere(userId: string) {
     UNREAD_MENTION_SQL,
     eq(communityMention.kind, MENTION_KIND.MENTION),
     isNull(communityMessage.deletedAt),
-    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    isNotSystemMessageSql(communityMessage.type),
     sql`${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
     channelReadableSql(userId, {
       id: communityChannel.id,

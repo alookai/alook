@@ -17,10 +17,11 @@ import {
   type NotificationSettingLookup,
 } from "./notification-eligibility";
 import { archivedForumOpenerJoinCondition, archivedForumOpenerTag } from "./inbox-unread-helpers";
+import { isNotSystemMessageSql } from "./system-message-sql";
 
 const liveNonSystemMentionMessageConds = [
   isNull(communityMessage.deletedAt),
-  sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+  isNotSystemMessageSql(communityMessage.type),
 ];
 
 export async function listMessageAttentionTargets(

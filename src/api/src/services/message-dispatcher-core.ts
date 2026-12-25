@@ -1,4 +1,15 @@
-import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
+import {
+  communityMessageProfileIds,
+  deriveCommunityDeliveryOperationId,
+  isSystemMessageType,
+  reachIsParticipantSet,
+  validateCommunityWsEvent,
+  WS_EVENTS,
+  type CommunityContract,
+  type CommunityDeliveryOperationId,
+  type CommunityResourceProfile,
+  type MessageDeliveryBatch,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
 import { groupAttachments } from "./member-dto"
@@ -340,7 +351,7 @@ export async function resolveAudienceAndWake(
     typeof db.batch === "function"
     && typeof (db as unknown as { select?: unknown }).select === "function"
     && typeof queries.communityBatchReads?.batchResolveAudienceAndPush === "function"
-  const isSystemMessage = core.message.type === "system" || core.message.type === "thread_created"
+  const isSystemMessage = isSystemMessageType(core.message.type)
   const shouldPrefetchPush = canBatch && !isSystemMessage && core.notificationUserIds.length <= 50
   let eligibility: Awaited<ReturnType<typeof queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers>>
   let wakeCandidates: ApiWakeCandidateRow[]
