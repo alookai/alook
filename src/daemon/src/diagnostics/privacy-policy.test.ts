@@ -262,18 +262,49 @@ const EXPECTED_POLICY: ReadonlyArray<DaemonLogPolicyEntry> = [
   },
   { header: "@alook/daemon", message: "control plane OPEN", scope: "machine", fields: {} },
   { header: "@alook/daemon", message: "shutting down…", scope: "machine", fields: {} },
-  ...["daemon teardown failed", "daemon ownership release failed", "uncaught exception", "unhandled rejection", "daemon runner initialization failed"].map(
+  ...[
+    "daemon teardown failed",
+    "daemon ownership release failed",
+    "uncaught exception",
+    "unhandled rejection",
+    "daemon runner initialization failed",
+  ].map(
     (message): DaemonLogPolicyEntry => ({ header: "@alook/daemon", message, scope: "machine", fields: ERR_CLASS_FIELDS }),
   ),
   { header: "@alook/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: INT_1M } },
   { header: "@alook/daemon:ws", message: "resync sent", scope: "machine", fields: { ready: INT_1M, sessions: INT_1M, activities: INT_1M } },
   { header: "@alook/daemon:ws", message: "control channel closed", scope: "machine", fields: { code: { type: "number", integer: true, min: 0, max: 65_535 } } },
-  { header: "@alook/daemon:ws", message: "reconnecting", scope: "machine", fields: { attempt: INT_1M, delayMs: { type: "number", integer: true, min: 0, max: 3_600_000 } } },
+  {
+    header: "@alook/daemon:ws",
+    message: "reconnecting",
+    scope: "machine",
+    fields: { attempt: INT_1M, delayMs: { type: "number", integer: true, min: 0, max: 3_600_000 } },
+  },
   { header: "@alook/daemon:ws", message: "heartbeat pong timeout — forcing reconnect", scope: "machine", fields: {} },
-  { header: "@alook/daemon:manager", message: "spawning agent", scope: "target", fields: { agentId: STR_128, runtime: STR_64, model: SCRUB_256 } },
-  { header: "@alook/daemon:manager", message: "spawn failed", scope: "target", fields: { agentId: STR_128, runtime: STR_64, reason: { type: "string", maxChars: 64, scrub: true } } },
-  { header: "@alook/daemon:manager", message: "runtime stderr", scope: "target", fields: { agentId: STR_128, runtime: STR_64, text: { type: "string", maxChars: 65_536, scrub: true } } },
-  { header: "@alook/daemon:manager", message: "agent session established", scope: "target", fields: { agentId: STR_128, runtime: STR_64, sessionId: SCRUB_256 } },
+  {
+    header: "@alook/daemon:manager",
+    message: "spawning agent",
+    scope: "target",
+    fields: { agentId: STR_128, runtime: STR_64, model: SCRUB_256 },
+  },
+  {
+    header: "@alook/daemon:manager",
+    message: "spawn failed",
+    scope: "target",
+    fields: { agentId: STR_128, runtime: STR_64, reason: { type: "string", maxChars: 64, scrub: true } },
+  },
+  {
+    header: "@alook/daemon:manager",
+    message: "runtime stderr",
+    scope: "target",
+    fields: { agentId: STR_128, runtime: STR_64, text: { type: "string", maxChars: 65_536, scrub: true } },
+  },
+  {
+    header: "@alook/daemon:manager",
+    message: "agent session established",
+    scope: "target",
+    fields: { agentId: STR_128, runtime: STR_64, sessionId: SCRUB_256 },
+  },
   {
     header: "@alook/daemon:manager",
     message: "agent session ended",
@@ -761,7 +792,10 @@ describe("B2c privacy policy", () => {
         recentEvents: ["RECENT_EXTRA_LEAK"],
         arbitrary: "ARBITRARY_EXTRA_LEAK",
       });
-      const projected = api.projectDaemonLogRow(daemonLogRow({ header: entry.header, level: "info", message: entry.message, fields }), "target-agent");
+      const projected = api.projectDaemonLogRow(
+        daemonLogRow({ header: entry.header, level: "info", message: entry.message, fields }),
+        "target-agent",
+      );
       expect(projected, `${entry.header} ${entry.message}`).not.toBeNull();
       const encoded = JSON.stringify(projected);
       expect(encoded).not.toMatch(/PROMPT_EXTRA|AUTH_EXTRA|RECENT_EXTRA|ARBITRARY_EXTRA/);
@@ -793,7 +827,12 @@ describe("B2c privacy policy", () => {
       const validFields = Object.fromEntries(Object.entries(entry.fields).map(([key, rule]) => [key, validFieldValue(key, rule)]));
       for (const [key, rule] of Object.entries(entry.fields)) {
         for (const invalid of invalidValues(rule)) {
-          const row = daemonLogRow({ header: entry.header, level: "info", message: entry.message, fields: { ...validFields, [key]: invalid } });
+          const row = daemonLogRow({
+            header: entry.header,
+            level: "info",
+            message: entry.message,
+            fields: { ...validFields, [key]: invalid },
+          });
           expect(
             api.projectDaemonLogRow(row, "target-agent"),
             `${entry.header} ${entry.message} ${key}=${JSON.stringify(invalid)}`,

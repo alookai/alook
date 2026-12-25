@@ -560,7 +560,13 @@ describe("createProxyServerApi — callUpload via parseJsonResponse", () => {
   });
 
   it("forwards displayMode=sticker in the multipart body when requested", async () => {
-    const { seen, api } = captureJsonApi({ id: "att_sticker", filename: "wave.webp", contentType: "image/webp", size: 30, displayMode: "sticker" });
+    const { seen, api } = captureJsonApi({
+      id: "att_sticker",
+      filename: "wave.webp",
+      contentType: "image/webp",
+      size: 30,
+      displayMode: "sticker",
+    });
     const out = await api.attachmentUpload({
       agentId: "a1",
       file: { data: new Uint8Array(30), filename: "wave.webp", contentType: "image/webp" },
@@ -574,8 +580,12 @@ describe("createProxyServerApi — callUpload via parseJsonResponse", () => {
 
 describe("createProxyServerApi — callDownload", () => {
   let tmp: string;
-  beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pxdl-")); });
-  afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pxdl-"));
+  });
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
 
   it("routes empty-500 error branch through parseJsonResponse", async () => {
     const api = apiWith(vi.fn(async () => jsonBody("", { status: 500 })));

@@ -114,7 +114,11 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     ]).run();
 
     await db.insert(communityMachine).values({
-      id: "m_1", userId: "u_owner", displayName: "dev-mac", hostname: "dev-mac.local", createdAt: t0,
+      id: "m_1",
+      userId: "u_owner",
+      displayName: "dev-mac",
+      hostname: "dev-mac.local",
+      createdAt: t0,
     }).run();
 
     await db.insert(communityBotBinding).values([
@@ -123,7 +127,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     ]).run();
 
     await db.insert(communityServer).values({
-      id: "srv_main", name: "KernelSrv", discriminator: "4570", ownerId: "u_owner", defaultNotificationLevel: "all", createdAt: t0,
+      id: "srv_main",
+      name: "KernelSrv",
+      discriminator: "4570",
+      ownerId: "u_owner",
+      defaultNotificationLevel: "all",
+      createdAt: t0,
     }).run();
 
     await db.insert(communityServerMember).values([
@@ -134,17 +143,78 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     ]).run();
 
     await db.insert(communityCategory).values({
-      id: "cat_priv", serverId: "srv_main", name: "Secret", position: 1, private: 1, creatorId: "u_owner",
+      id: "cat_priv",
+      serverId: "srv_main",
+      name: "Secret",
+      position: 1,
+      private: 1,
+      creatorId: "u_owner",
     }).run();
 
     await db.insert(communityChannel).values([
-      { id: "ch_pub", serverId: "srv_main", name: "general", type: "text", creatorId: "u_owner", postingPolicy: "everyone", botDefaultPermission: "write", createdAt: t0 },
-      { id: "ch_ro_bot", serverId: "srv_main", name: "announcements", type: "text", creatorId: "u_owner", postingPolicy: "everyone", botDefaultPermission: "read", createdAt: t0 },
-      { id: "ch_none_bot", serverId: "srv_main", name: "humans-only", type: "text", creatorId: "u_owner", postingPolicy: "everyone", botDefaultPermission: "none", createdAt: t0 },
-      { id: "ch_priv", serverId: "srv_main", categoryId: "cat_priv", name: "vip", type: "text", creatorId: "u_owner", createdAt: t0 },
-      { id: "ch_dm", serverId: null, name: null, type: "dm", creatorId: "u_owner", createdAt: t0 },
-      { id: "ch_gdm", serverId: null, name: "Squad", type: "group_dm", creatorId: "u_owner", createdAt: t0 },
-      { id: "ch_wt", serverId: null, name: "Kernel task", type: "work_thread", creatorId: "u_owner", createdAt: t0 },
+      {
+        id: "ch_pub",
+        serverId: "srv_main",
+        name: "general",
+        type: "text",
+        creatorId: "u_owner",
+        postingPolicy: "everyone",
+        botDefaultPermission: "write",
+        createdAt: t0,
+      },
+      {
+        id: "ch_ro_bot",
+        serverId: "srv_main",
+        name: "announcements",
+        type: "text",
+        creatorId: "u_owner",
+        postingPolicy: "everyone",
+        botDefaultPermission: "read",
+        createdAt: t0,
+      },
+      {
+        id: "ch_none_bot",
+        serverId: "srv_main",
+        name: "humans-only",
+        type: "text",
+        creatorId: "u_owner",
+        postingPolicy: "everyone",
+        botDefaultPermission: "none",
+        createdAt: t0,
+      },
+      {
+        id: "ch_priv",
+        serverId: "srv_main",
+        categoryId: "cat_priv",
+        name: "vip",
+        type: "text",
+        creatorId: "u_owner",
+        createdAt: t0,
+      },
+      {
+        id: "ch_dm",
+        serverId: null,
+        name: null,
+        type: "dm",
+        creatorId: "u_owner",
+        createdAt: t0,
+      },
+      {
+        id: "ch_gdm",
+        serverId: null,
+        name: "Squad",
+        type: "group_dm",
+        creatorId: "u_owner",
+        createdAt: t0,
+      },
+      {
+        id: "ch_wt",
+        serverId: null,
+        name: "Kernel task",
+        type: "work_thread",
+        creatorId: "u_owner",
+        createdAt: t0,
+      },
     ]).run();
 
     await db.insert(communityChannelMember).values([
@@ -170,7 +240,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     }).run();
 
     await db.insert(communityFriendship).values({
-      id: "fr_op", requesterId: "u_owner", addresseeId: "u_peer", status: "accepted", createdAt: t0, updatedAt: t0,
+      id: "fr_op",
+      requesterId: "u_owner",
+      addresseeId: "u_peer",
+      status: "accepted",
+      createdAt: t0,
+      updatedAt: t0,
     }).run();
 
     return setup;
@@ -184,6 +259,16 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     content: string,
     overrides: Partial<Omit<AppendCmd, "channelId" | "content">> = {},
   ) => appendMessage(db, { channelId, authorId: "u_owner", authorKind: "human", content, ...overrides });
+
+  const cursorOf = (
+    raw: Sqlite.Database,
+    accountId: string,
+    channelId: string,
+    cols = "has_unread",
+  ) =>
+    raw
+      .prepare(`SELECT ${cols} FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?`)
+      .get(accountId, channelId);
 
   const makeRacingDb = (db: KernelDb, onFirstBatch: () => Promise<unknown>): KernelDb => {
     const origBatch = db.batch.bind(db);
@@ -264,35 +349,79 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
 
       const rootId = rootRes.kind === "committed" ? rootRes.message.id : "";
       await db.insert(communityChannel).values({
-        id: "th_pub_1", serverId: "srv_main", parentChannelId: "ch_pub", parentMessageId: rootId, name: "Side", type: "thread", creatorId: "u_owner",
+        id: "th_pub_1",
+        serverId: "srv_main",
+        parentChannelId: "ch_pub",
+        parentMessageId: rootId,
+        name: "Side",
+        type: "thread",
+        creatorId: "u_owner",
       }).run();
       // P0-2 fail-closed: private channel thread ref MUST reject unauthorized callers with 403 BEFORE leaking thread_not_found/rootMessageId!
       const privRoot = await post(db, "ch_priv", "Secret root");
       expect(privRoot.kind).toBe("committed");
-      const unauthPrivThreadRef = await resolveAndAuthorize(db, { kind: "ref", ref: "/KernelSrv#4570/vip/#1", accountId: "u_peer" });
+      const unauthPrivThreadRef = await resolveAndAuthorize(db, {
+        kind: "ref",
+        ref: "/KernelSrv#4570/vip/#1",
+        accountId: "u_peer",
+      });
       expect(unauthPrivThreadRef.ok).toBe(false);
       if (!unauthPrivThreadRef.ok) {
         expect(unauthPrivThreadRef.status).toBe(403);
         expect(unauthPrivThreadRef.code).toBe("forbidden");
         expect(unauthPrivThreadRef.rootMessageId).toBeUndefined();
       }
-      const unattBotPrivThreadRef = await resolveAndAuthorize(db, { kind: "ref", ref: "/KernelSrv#4570/vip/#1", accountId: "b_peer" });
-      expect(!unattBotPrivThreadRef.ok && unattBotPrivThreadRef.status === 403 && unattBotPrivThreadRef.code === "forbidden").toBe(true);
+      const unattBotPrivThreadRef = await resolveAndAuthorize(db, {
+        kind: "ref",
+        ref: "/KernelSrv#4570/vip/#1",
+        accountId: "b_peer",
+      });
+      expect(
+        !unattBotPrivThreadRef.ok
+        && unattBotPrivThreadRef.status === 403
+        && unattBotPrivThreadRef.code === "forbidden",
+      ).toBe(true);
       // bot_default_permission='none' also fails closed BEFORE thread_not_found
       await post(db, "ch_none_bot", "Humans only root");
-      const noneBotThreadRef = await resolveAndAuthorize(db, { kind: "ref", ref: "/KernelSrv#4570/humans-only/#1", accountId: "b_owner" });
-      expect(!noneBotThreadRef.ok && noneBotThreadRef.code === "not_found" && noneBotThreadRef.rootMessageId === undefined).toBe(true);
+      const noneBotThreadRef = await resolveAndAuthorize(db, {
+        kind: "ref",
+        ref: "/KernelSrv#4570/humans-only/#1",
+        accountId: "b_owner",
+      });
+      expect(
+        !noneBotThreadRef.ok
+        && noneBotThreadRef.code === "not_found"
+        && noneBotThreadRef.rootMessageId === undefined,
+      ).toBe(true);
 
-      const foundThread = await resolveAndAuthorize(db, { kind: "ref", ref: "/KernelSrv#4570/general/#1", accountId: "u_owner" });
-      expect(foundThread.ok && foundThread.resolved.channel.id === "th_pub_1" && foundThread.resolved.channel.isPrivate === false).toBe(true);
+      const foundThread = await resolveAndAuthorize(db, {
+        kind: "ref",
+        ref: "/KernelSrv#4570/general/#1",
+        accountId: "u_owner",
+      });
+      expect(
+        foundThread.ok
+        && foundThread.resolved.channel.id === "th_pub_1"
+        && foundThread.resolved.channel.isPrivate === false,
+      ).toBe(true);
 
       // Group DM thread ref
       const gRoot = await post(db, "ch_gdm", "Group root");
       const gRootId = gRoot.kind === "committed" ? gRoot.message.id : "";
-      const missingGThread = await resolveAndAuthorize(db, { kind: "ref", ref: "/.group/ch_gdm/#1", accountId: "u_peer" });
+      const missingGThread = await resolveAndAuthorize(db, {
+        kind: "ref",
+        ref: "/.group/ch_gdm/#1",
+        accountId: "u_peer",
+      });
       expect(!missingGThread.ok && missingGThread.code === "thread_not_found").toBe(true);
       await db.insert(communityChannel).values({
-        id: "th_gdm_1", serverId: null, parentChannelId: "ch_gdm", parentMessageId: gRootId, name: "Group side", type: "thread", creatorId: "u_owner",
+        id: "th_gdm_1",
+        serverId: null,
+        parentChannelId: "ch_gdm",
+        parentMessageId: gRootId,
+        name: "Group side",
+        type: "thread",
+        creatorId: "u_owner",
       }).run();
       const foundGThread = await resolveAndAuthorize(db, { kind: "ref", ref: "/.group/ch_gdm/#1", accountId: "u_peer" });
       expect(foundGThread.ok && foundGThread.resolved.channel.id === "th_gdm_1").toBe(true);
@@ -385,12 +514,15 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       if (wtTurn.kind === "committed") {
         expect(wtTurn.message.authorRole).toBe("work_agent");
       }
-      expect(raw.prepare("SELECT read_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_owner' AND channel_id = 'ch_wt'").get()).toEqual({ read_seq: 1, has_unread: 1 });
+      expect(cursorOf(raw, "u_owner", "ch_wt", "read_seq, has_unread")).toEqual({ read_seq: 1, has_unread: 1 });
 
       // 5. Public channel write is O(1): does NOT create or touch other members' cursors
       const pubM1 = await post(db, "ch_pub", "Broadcast to 50k");
       expect(pubM1.kind).toBe("committed");
-      expect(raw.prepare("SELECT COUNT(*) AS n FROM account_channel_cursor WHERE channel_id = 'ch_pub'").get()).toEqual({ n: 1 }); // Author cursor only!
+      const pubCursorCount = raw
+        .prepare("SELECT COUNT(*) AS n FROM account_channel_cursor WHERE channel_id = 'ch_pub'")
+        .get();
+      expect(pubCursorCount).toEqual({ n: 1 });
 
       // 7. preserveReadStateWhenOtherUnread: reply to m1 while m3 is unread preserves peer's watermark
       const m3 = await post(db, "ch_dm", "Second unread", { mentions: [{ userId: "u_peer", kind: "mention" }] });
@@ -402,16 +534,20 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         markReplyMentionRead: true,
       });
       expect(peerReply.kind).toBe("committed");
-      const peerAfterPreserve = raw
-        .prepare("SELECT read_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'ch_dm'")
-        .get() as { read_seq: number; has_unread: number };
+      const peerAfterPreserve = cursorOf(raw, "u_peer", "ch_dm", "read_seq, has_unread") as {
+        read_seq: number;
+        has_unread: number;
+      };
       expect(peerAfterPreserve.read_seq).toBe(0); // Preserved because m3 is still unread!
 
       // 8. softDeleteMessage recalculates last_visible_seq, last_message_at, message_count, and clears has_unread on tail delete
       const m4Id = peerReply.kind === "committed" ? peerReply.message.id : "";
       const delM4 = await softDeleteMessage(db, { messageId: m4Id, channelId: "ch_dm" });
       expect(delM4).not.toBeNull();
-      expect(raw.prepare("SELECT last_visible_seq FROM community_channel WHERE id = 'ch_dm'").get()).toEqual({ last_visible_seq: 3 }); // Fell back to m3!
+      const dmHeadAfterDel = raw
+        .prepare("SELECT last_visible_seq FROM community_channel WHERE id = 'ch_dm'")
+        .get();
+      expect(dmHeadAfterDel).toEqual({ last_visible_seq: 3 });
 
       // Cross-user readable attachment reuse (exercises verifyAttachmentsReadable foreign attachment branch)
       const peerReuse = await post(db, "ch_dm", "Reusing owner's attachment from DM", {
@@ -421,7 +557,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       expect(peerReuse.kind).toBe("committed");
 
       // 9. N <-> N+1 dual-write equivalence: legacy createMessage interleaved with kernel appendMessage
-      const legacyMsg = await createMessage(db, { channelId: "ch_pub", authorId: "u_peer", authorKind: "human", content: "Written by N worker" });
+      const legacyMsg = await createMessage(db, {
+        channelId: "ch_pub",
+        authorId: "u_peer",
+        authorKind: "human",
+        content: "Written by N worker",
+      });
       expect(legacyMsg.seq).toBe(2);
       const kernelNext = await post(db, "ch_pub", "Written by N+1 worker");
       expect(kernelNext.kind).toBe("committed");
@@ -437,7 +578,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
 
       // Seed a thread with 3 messages + bot & human mentions on seq 1 and seq 3
       await db.insert(communityChannel).values({
-        id: "th_ack", serverId: "srv_main", parentChannelId: "ch_pub", name: "Ack thread", type: "thread", creatorId: "u_owner",
+        id: "th_ack",
+        serverId: "srv_main",
+        parentChannelId: "ch_pub",
+        name: "Ack thread",
+        type: "thread",
+        creatorId: "u_owner",
       }).run();
 
       const m1 = await post(db, "th_ack", "msg 1 @peer @obot", {
@@ -465,8 +611,18 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       // Partial ack by human at seq 1 (last_visible_seq = 3): has_unread MUST stay true!
       // participating is derived directly from community_channel.type in SQL (P1-7)!
       const hPartial = await advanceCursor(db, "u_peer", "th_ack", 1, { actorKind: "human" });
-      expect(hPartial).toMatchObject({ found: true, advanced: true, changed: true, revision: 6, readSeq: 1, hasUnread: true });
-      expect(raw.prepare("SELECT revision, full_sync_revision FROM community_read_state_revision WHERE user_id = 'u_peer'").get()).toEqual({ revision: 6, full_sync_revision: 3 });
+      expect(hPartial).toMatchObject({
+        found: true,
+        advanced: true,
+        changed: true,
+        revision: 6,
+        readSeq: 1,
+        hasUnread: true,
+      });
+      const revRow = raw
+        .prepare("SELECT revision, full_sync_revision FROM community_read_state_revision WHERE user_id = 'u_peer'")
+        .get();
+      expect(revRow).toEqual({ revision: 6, full_sync_revision: 3 });
 
       // Mention at seq 1 is read=1, mention at seq 3 is still read=0
       const peerMentionsAfter1 = await db
@@ -480,8 +636,15 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
 
       // Full ack by human at seq 3 -> clears has_unread = false & clears seq 3 mention
       const hFull = await advanceCursor(db, "u_peer", "th_ack", 3, { actorKind: "human" });
-      expect(hFull).toMatchObject({ found: true, advanced: true, changed: true, revision: 7, readSeq: 3, hasUnread: false });
-      expect(raw.prepare("SELECT read_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_ack'").get()).toEqual({ read_seq: 3, has_unread: 0 });
+      expect(hFull).toMatchObject({
+        found: true,
+        advanced: true,
+        changed: true,
+        revision: 7,
+        readSeq: 3,
+        hasUnread: false,
+      });
+      expect(cursorOf(raw, "u_peer", "th_ack", "read_seq, has_unread")).toEqual({ read_seq: 3, has_unread: 0 });
 
       // Re-acking older seq 2 is monotonic no-op (never regresses!)
       const hRegress = await advanceCursor(db, "u_peer", "th_ack", 2, { actorKind: "human" });
@@ -750,7 +913,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       // [P2-1] Concurrent aligned retry loser (expectedSeq + clientNonce) returns idempotent_replay
       await db.insert(communityChannel).values({ id: "ch_aligned_race", serverId: "srv_main", name: "aligned-race", type: "text", creatorId: "u_owner" }).run();
       const racingAlignedDb = makeRacingDb(db, () =>
-        post(db, "ch_aligned_race", "Aligned winner", { authorId: "b_owner", authorKind: "bot", clientNonce: "aligned-race-1", expectedSeq: 0 }),
+        post(db, "ch_aligned_race", "Aligned winner", {
+          authorId: "b_owner",
+          authorKind: "bot",
+          clientNonce: "aligned-race-1",
+          expectedSeq: 0,
+        }),
       );
       const alignedLoser = await post(racingAlignedDb, "ch_aligned_race", "Aligned loser", {
         authorId: "b_owner", authorKind: "bot", clientNonce: "aligned-race-1", expectedSeq: 0,
@@ -778,9 +946,17 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       expect(f1.kind).toBe("committed");
       // Explicit join at seq=1 sets floor_seq=1, has_unread=0
       await addThreadParticipant(db, { threadChannelId: "th_floor_sym", userId: "u_outsider", source: "added" });
-      expect(raw.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_outsider' AND channel_id = 'th_floor_sym'").get()).toEqual({ participating: 1, floor_seq: 1, has_unread: 0 });
+      expect(cursorOf(raw, "u_outsider", "th_floor_sym", "participating, floor_seq, has_unread")).toEqual({
+        participating: 1,
+        floor_seq: 1,
+        has_unread: 0,
+      });
       await createChannelMember(db, { channelId: "th_floor_sym", userId: "b_peer", relation: "notify", source: "added" });
-      expect(raw.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'b_peer' AND channel_id = 'th_floor_sym'").get()).toEqual({ participating: 1, floor_seq: 1, has_unread: 0 });
+      expect(cursorOf(raw, "b_peer", "th_floor_sym", "participating, floor_seq, has_unread")).toEqual({
+        participating: 1,
+        floor_seq: 1,
+        has_unread: 0,
+      });
       // Leave + post 2 messages + re-mention rejoin advances floor_seq from 0 -> 3 (NOT stuck at 0!)
       await deleteChannelMemberAndChildParticipants(db, "th_floor_sym", "u_peer");
       await post(db, "th_floor_sym", "While away 1");
@@ -790,7 +966,11 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         participants: [{ userId: "u_peer", source: "mention", floorSeq: 3 }],
       });
       expect(f4.kind).toBe("committed");
-      expect(raw.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_floor_sym'").get()).toEqual({ participating: 1, floor_seq: 3, has_unread: 1 });
+      expect(cursorOf(raw, "u_peer", "th_floor_sym", "participating, floor_seq, has_unread")).toEqual({
+        participating: 1,
+        floor_seq: 3,
+        has_unread: 1,
+      });
       // All read queries suppress seq <= floor_seq (f1 at seq=1 must NOT appear as unread!)
       const peerMentions = await listUnreadMentions(db, "u_peer", { limit: 20, visibleChannelIds: ["th_floor_sym"] });
       expect(peerMentions.some((m) => m.message.id === (f1.kind === "committed" ? f1.message.id : ""))).toBe(false);
@@ -835,13 +1015,21 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       ]);
       expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'dm_bulk_tail'").get()).toEqual({ has_unread: 0 });
       await db.insert(communityChannel).values({ id: "wt_bulk_tail", serverId: null, name: "Bulk Tail", type: "work_thread", creatorId: "u_owner" }).run();
-      const wbt1 = await post(db, "wt_bulk_tail", "Agent reply", { authorKind: "bot", clientNonce: "srv:work-turn:bt-1", advanceAuthorRead: false });
-      await post(db, "wt_bulk_tail", "NO_REPLY", { authorKind: "bot", clientNonce: "srv:work-turn:bt-2", advanceAuthorRead: false });
+      const wbt1 = await post(db, "wt_bulk_tail", "Agent reply", {
+        authorKind: "bot",
+        clientNonce: "srv:work-turn:bt-1",
+        advanceAuthorRead: false,
+      });
+      await post(db, "wt_bulk_tail", "NO_REPLY", {
+        authorKind: "bot",
+        clientNonce: "srv:work-turn:bt-2",
+        advanceAuthorRead: false,
+      });
       expect(wbt1.kind).toBe("committed");
       await markManyKernelCursorsBuilder(db, "u_owner", [
         { id: wbt1.kind === "committed" ? wbt1.message.id : "", channelId: "wt_bulk_tail", createdAt: "2026-12-22T00:00:00.000Z", seq: 1 },
       ]);
-      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_owner' AND channel_id = 'wt_bulk_tail'").get()).toEqual({ has_unread: 0 });
+      expect(cursorOf(raw, "u_owner", "wt_bulk_tail")).toEqual({ has_unread: 0 });
 
       // [P1-6] Removed original creator of group_dm cannot read attachments or channelReadableSql
       await db.insert(communityChannel).values([
@@ -853,14 +1041,22 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         { channelId: "gdm_leak", userId: "u_peer", relation: "access", source: "added" },
       ]).run();
       await db.insert(communityAttachment).values({
-        id: "att_gdm_secret", uploaderId: "u_peer", r2Key: "k/gdm-secret", filename: "secret.png", uploadScope: "human",
+        id: "att_gdm_secret",
+        uploaderId: "u_peer",
+        r2Key: "k/gdm-secret",
+        filename: "secret.png",
+        uploadScope: "human",
       }).run();
       await post(db, "gdm_leak_th", "Secret file", { authorId: "u_peer", attachmentIds: ["att_gdm_secret"] });
       expect(await getReadableAttachmentById(db, "att_gdm_secret", "u_owner")).not.toBeNull();
       // Remove original creator u_owner from group_dm
       await deleteChannelMemberAndChildParticipants(db, "gdm_leak", "u_owner");
       expect(await getReadableAttachmentById(db, "att_gdm_secret", "u_owner")).toBeNull();
-      const readableLeak = await db.select({ id: communityChannel.id }).from(communityChannel).where(eq(communityChannel.id, "gdm_leak_th")).all();
+      const readableLeak = await db
+        .select({ id: communityChannel.id })
+        .from(communityChannel)
+        .where(eq(communityChannel.id, "gdm_leak_th"))
+        .all();
       expect(readableLeak).toHaveLength(1);
       const readableByRemovedCreator = await db
         .select({ id: communityChannel.id })
@@ -928,7 +1124,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       expect(directEval).toEqual(NOT_FOUND);
 
       await db.insert(communityChannel).values({
-        id: "ch_retired_db", serverId: null, name: "retired-db", type: "retired_surface", creatorId: "u_owner", createdAt: "2026-12-20T00:00:00.000Z",
+        id: "ch_retired_db",
+        serverId: null,
+        name: "retired-db",
+        type: "retired_surface",
+        creatorId: "u_owner",
+        createdAt: "2026-12-20T00:00:00.000Z",
       }).run();
       await db.insert(communityChannelMember).values([
         { channelId: "ch_retired_db", userId: "u_owner", relation: "access", source: "added" },
@@ -936,7 +1137,8 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       ]).run();
 
       for (const accountId of ["u_owner", "b_owner"]) {
-        expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: "ch_retired_db", accountId })).toEqual(NOT_FOUND);
+        const resolved = await resolveAndAuthorize(db, { kind: "channel_id", channelId: "ch_retired_db", accountId });
+        expect(resolved).toEqual(NOT_FOUND);
       }
     });
 
@@ -945,7 +1147,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
 
       const directEval = evaluateResolvedAuthRow(
         {
-          ch: makeRawChannelRow({ id: "th_retired_parent", parentChannelId: "ch_parent_retired", name: "child-thread", type: "thread" }),
+          ch: makeRawChannelRow({
+            id: "th_retired_parent",
+            parentChannelId: "ch_parent_retired",
+            name: "child-thread",
+            type: "thread",
+          }),
           parent: makeRawChannelRow({ id: "ch_parent_retired", type: "retired_surface" }),
           selfUserId: "u_owner",
           selfIsBot: false,
@@ -960,15 +1167,35 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       expect(directEval).toEqual(NOT_FOUND);
 
       await db.insert(communityChannel).values([
-        { id: "ch_parent_retired_db", serverId: null, name: "retired-parent", type: "retired_surface", creatorId: "u_owner", createdAt: "2026-12-20T00:00:00.000Z" },
-        { id: "th_retired_parent_db", serverId: null, parentChannelId: "ch_parent_retired_db", name: "child-thread", type: "thread", creatorId: "u_owner", createdAt: "2026-12-20T00:00:00.000Z" },
+        {
+          id: "ch_parent_retired_db",
+          serverId: null,
+          name: "retired-parent",
+          type: "retired_surface",
+          creatorId: "u_owner",
+          createdAt: "2026-12-20T00:00:00.000Z",
+        },
+        {
+          id: "th_retired_parent_db",
+          serverId: null,
+          parentChannelId: "ch_parent_retired_db",
+          name: "child-thread",
+          type: "thread",
+          creatorId: "u_owner",
+          createdAt: "2026-12-20T00:00:00.000Z",
+        },
       ]).run();
       await db.insert(communityChannelMember).values([
         { channelId: "ch_parent_retired_db", userId: "u_owner", relation: "access", source: "added" },
         { channelId: "th_retired_parent_db", userId: "u_owner", relation: "participant", source: "added" },
       ]).run();
 
-      expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: "th_retired_parent_db", accountId: "u_owner" })).toEqual(NOT_FOUND);
+      const resolved = await resolveAndAuthorize(db, {
+        kind: "channel_id",
+        channelId: "th_retired_parent_db",
+        accountId: "u_owner",
+      });
+      expect(resolved).toEqual(NOT_FOUND);
     });
 
     it("fails closed in appendMessage for unknown DB channel.type and explicit invalid cmd.channelType", async () => {
@@ -976,15 +1203,26 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       const raw = sqlite!;
 
       await db.insert(communityChannel).values({
-        id: "ch_append_retired", serverId: null, name: "retired-append", type: "retired_surface", creatorId: "u_owner", createdAt: "2026-12-20T00:00:00.000Z",
+        id: "ch_append_retired",
+        serverId: null,
+        name: "retired-append",
+        type: "retired_surface",
+        creatorId: "u_owner",
+        createdAt: "2026-12-20T00:00:00.000Z",
       }).run();
 
       await expect(post(db, "ch_append_retired", "should not persist")).rejects.toThrow("channel not found: ch_append_retired");
-      expect(raw.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id = 'ch_append_retired'").get()).toEqual({ count: 0 });
+      expect(
+        raw.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id = 'ch_append_retired'").get(),
+      ).toEqual({ count: 0 });
       expect(raw.prepare("SELECT last_seq FROM community_channel WHERE id = 'ch_append_retired'").get()).toEqual({ last_seq: 0 });
 
-      await expect(post(db, "ch_pub", "explicit invalid type", { channelType: "retired_surface" as never })).rejects.toThrow("channel not found: ch_pub");
-      expect(raw.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id = 'ch_pub'").get()).toEqual({ count: 0 });
+      await expect(
+        post(db, "ch_pub", "explicit invalid type", { channelType: "retired_surface" as never }),
+      ).rejects.toThrow("channel not found: ch_pub");
+      expect(
+        raw.prepare("SELECT count(*) AS count FROM community_message WHERE channel_id = 'ch_pub'").get(),
+      ).toEqual({ count: 0 });
       expect(raw.prepare("SELECT last_seq FROM community_channel WHERE id = 'ch_pub'").get()).toEqual({ last_seq: 0 });
     });
   });

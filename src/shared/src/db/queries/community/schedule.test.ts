@@ -43,8 +43,9 @@ describe("community schedule D1 queries", () => {
     ).run(id, name, email, ts, ts, opts.isBot ?? 0, opts.ownerUserId ?? null, opts.discriminator ?? "0000")
   }
 
+  type ScheduleInput = Parameters<typeof createScheduleEvent>[1]
   const makeSchedule = (
-    overrides: Partial<Parameters<typeof createScheduleEvent>[1]> & Pick<Parameters<typeof createScheduleEvent>[1], "title" | "startAtMs" | "sourceMessageId">,
+    overrides: Partial<ScheduleInput> & Pick<ScheduleInput, "title" | "startAtMs" | "sourceMessageId">,
     targetDb: Database = db,
   ) => createScheduleEvent(targetDb, {
     ownerUserId: "owner_1",
@@ -333,8 +334,11 @@ describe("community schedule D1 queries", () => {
     // Seed 3 runs for evA: one overlapping fromMs via duration (60m), one inside range, one after range
     const runTimes = [baseMs - 30 * 60_000, baseMs + 3_600_000, baseMs + 48 * 3_600_000]
     const insertRun = sqlite.prepare(
-      `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
-       VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, ?, 'ch_1', ?, '', 'completed', ?, ?)`,
+      `INSERT INTO community_schedule_run (
+         id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms,
+         source_message_id, source_channel_id, title_snapshot, description_snapshot,
+         status, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, 1, 'owner_1', 'bot_1', ?, ?, 'ch_1', ?, '', 'completed', ?, ?)`,
     )
     for (const [idx, ts] of runTimes.entries()) {
       insertRun.run(`run_a_${idx}`, evA.event.id, ts, "msg_a", "Event A", ts, ts)
@@ -383,8 +387,18 @@ describe("community schedule D1 queries", () => {
   it("claims multiple due events in 2 batched DB round-trips while skipping stale optimistic-lock versions", async () => {
     const { batchDb, getCalls, resetCalls } = makeBatchDb()
     const baseMs = Date.parse("2026-11-29T09:00:00.000Z")
-    const e1 = await makeSchedule({ title: "Batch 1", startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: "msg_b1" })
-    const e2 = await makeSchedule({ title: "Batch 2", startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: "msg_b2" })
+    const e1 = await makeSchedule({
+      title: "Batch 1",
+      startAtMs: baseMs,
+      recurrence: { freq: "daily", interval: 1 },
+      sourceMessageId: "msg_b1",
+    })
+    const e2 = await makeSchedule({
+      title: "Batch 2",
+      startAtMs: baseMs,
+      recurrence: { freq: "daily", interval: 1 },
+      sourceMessageId: "msg_b2",
+    })
     expect(e1.ok && e2.ok).toBe(true)
     if (!e1.ok || !e2.ok) return
 
@@ -406,7 +420,12 @@ describe("community schedule D1 queries", () => {
     const baseMs = Date.parse("2026-11-30T09:00:00.000Z")
     const created: Array<Extract<Awaited<ReturnType<typeof createScheduleEvent>>, { ok: true }>["event"]> = []
     for (let i = 0; i < 4; i++) {
-      const res = await makeSchedule({ title: `Retry Job ${i}`, startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: `msg_retry_${i}` })
+      const res = await makeSchedule({
+        title: `Retry Job ${i}`,
+        startAtMs: baseMs,
+        recurrence: { freq: "daily", interval: 1 },
+        sourceMessageId: `msg_retry_${i}`,
+      })
       expect(res.ok).toBe(true)
       if (res.ok) created.push(res.event)
     }
@@ -451,8 +470,11 @@ describe("community schedule D1 queries", () => {
 
     // Seed pre-existing srun_REAL with NO inbox row yet
     sqlite.prepare(
-      `INSERT INTO community_schedule_run (id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms, source_message_id, source_channel_id, title_snapshot, description_snapshot, status, created_at_ms, updated_at_ms)
-       VALUES ('srun_REAL', ?, 1, 'owner_1', 'bot_1', ?, 'msg_orphan_inbox', 'ch_1', 'Orphan Inbox Recovery', '', 'pending', ?, ?)`,
+      `INSERT INTO community_schedule_run (
+         id, event_id, event_version, owner_user_id, bot_user_id, scheduled_at_ms,
+         source_message_id, source_channel_id, title_snapshot, description_snapshot,
+         status, created_at_ms, updated_at_ms
+       ) VALUES ('srun_REAL', ?, 1, 'owner_1', 'bot_1', ?, 'msg_orphan_inbox', 'ch_1', 'Orphan Inbox Recovery', '', 'pending', ?, ?)`,
     ).run(created.event.id, baseMs, baseMs - 1000, baseMs - 1000)
 
     const { batchDb: batchDbPostCommit, getCalls } = makeBatchDb({
@@ -476,7 +498,12 @@ describe("community schedule D1 queries", () => {
   it("isolates Phase-2 FK failures when an event or bot is deleted between Phase 1 and Phase 2 so sibling occurrences are not dropped", async () => {
     const baseMs = Date.parse("2026-12-02T09:00:00.000Z")
     // Case A: 2-event batch (including one-shot e2) where e1 is deleted between Phase 1 and Phase 2
-    const e1 = await makeSchedule({ title: "Deleted Mid-Claim", startAtMs: baseMs, recurrence: { freq: "daily", interval: 1 }, sourceMessageId: "msg_fk_1" })
+    const e1 = await makeSchedule({
+      title: "Deleted Mid-Claim",
+      startAtMs: baseMs,
+      recurrence: { freq: "daily", interval: 1 },
+      sourceMessageId: "msg_fk_1",
+    })
     const e2 = await makeSchedule({ title: "Healthy One-Shot Sibling", startAtMs: baseMs, sourceMessageId: "msg_fk_2" })
     expect(e1.ok && e2.ok).toBe(true)
     if (!e1.ok || !e2.ok) return
@@ -497,8 +524,19 @@ describe("community schedule D1 queries", () => {
 
     // Case B: bot user deleted between Phase 1 and Phase 2 -> sibling on healthy bot still persists
     seedUser("bot_temp", "TempBot", "tempbot@example.com", { nowIso: "2026-12-02T08:00:00.000Z", isBot: 1 })
-    const e3 = await makeSchedule({ createdByUserId: "bot_temp", title: "Bot Deleted Mid-Claim", startAtMs: baseMs + 60_000, sourceMessageId: "msg_fk_3", nowMs: baseMs })
-    const e4 = await makeSchedule({ title: "Healthy Bot Sibling", startAtMs: baseMs + 60_000, sourceMessageId: "msg_fk_4", nowMs: baseMs })
+    const e3 = await makeSchedule({
+      createdByUserId: "bot_temp",
+      title: "Bot Deleted Mid-Claim",
+      startAtMs: baseMs + 60_000,
+      sourceMessageId: "msg_fk_3",
+      nowMs: baseMs,
+    })
+    const e4 = await makeSchedule({
+      title: "Healthy Bot Sibling",
+      startAtMs: baseMs + 60_000,
+      sourceMessageId: "msg_fk_4",
+      nowMs: baseMs,
+    })
     expect(e3.ok && e4.ok).toBe(true)
     if (!e3.ok || !e4.ok) return
 
@@ -512,7 +550,12 @@ describe("community schedule D1 queries", () => {
     expect(claimedB[0]!.inboxEvent?.sourceRefId).toBe(claimedB[0]!.run.id)
 
     // Case C: single-item batch deleted between Phase 1 and Phase 2 returns [] cleanly without throwing
-    const e5 = await makeSchedule({ title: "Solo Deleted Mid-Claim", startAtMs: baseMs + 120_000, sourceMessageId: "msg_fk_5", nowMs: baseMs })
+    const e5 = await makeSchedule({
+      title: "Solo Deleted Mid-Claim",
+      startAtMs: baseMs + 120_000,
+      sourceMessageId: "msg_fk_5",
+      nowMs: baseMs,
+    })
     expect(e5.ok).toBe(true)
     if (!e5.ok) return
 
@@ -526,7 +569,12 @@ describe("community schedule D1 queries", () => {
   })
 
   it("enforces atomic createdByUserId ownership guard on updateScheduleEvent and deleteScheduleEvent", async () => {
-    seedUser("bot_2", "OtherBot", "bot2@test.local", { nowIso: "2026-12-03T00:00:00.000Z", isBot: 1, ownerUserId: "owner_1", discriminator: "8701" })
+    seedUser("bot_2", "OtherBot", "bot2@test.local", {
+      nowIso: "2026-12-03T00:00:00.000Z",
+      isBot: 1,
+      ownerUserId: "owner_1",
+      discriminator: "8701",
+    })
 
     const baseMs = Date.parse("2026-12-04T09:00:00.000Z")
     const created = await makeSchedule({

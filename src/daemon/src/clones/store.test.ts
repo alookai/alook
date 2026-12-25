@@ -59,7 +59,13 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(reply.wakeTargets).toEqual(["Elwira#8700"]);
 
     // Even when a clone omits @Elwira#8700 in its thread reply, main bot is still woken.
-    const unmentionedReply = appendMsg(store1, "bot-1", "Elwira#8700", "Follow-up without explicit mention", { sender: c1.handle, threadSeq: 1 });
+    const unmentionedReply = appendMsg(
+      store1,
+      "bot-1",
+      "Elwira#8700",
+      "Follow-up without explicit mention",
+      { sender: c1.handle, threadSeq: 1 },
+    );
     expect(unmentionedReply.wakeTargets).toEqual(["Elwira#8700"]);
 
     // Deleting clone or closing store keeps persistent JSONL history intact.
@@ -102,10 +108,12 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     appendMsg(store, "bot-1", "Elwira#8700", "Thread B root");
 
     // Mention Clone A in #1, Clone B in #2 -> side threads stay strictly isolated
-    expect(appendMsg(store, "bot-1", "Elwira#8700", `@${cloneA.handle} secret work A`, { threadSeq: 1 }).wakeTargets).toEqual([cloneA.handle]);
+    const msgA = appendMsg(store, "bot-1", "Elwira#8700", `@${cloneA.handle} secret work A`, { threadSeq: 1 });
+    expect(msgA.wakeTargets).toEqual([cloneA.handle]);
     // Follow-up in #1 WITHOUT @mention still wakes participant Clone A, NOT Clone B
     expect(appendMsg(store, "bot-1", "Elwira#8700", "follow-up A without mention", { threadSeq: 1 }).wakeTargets).toEqual([cloneA.handle]);
-    expect(appendMsg(store, "bot-1", "Elwira#8700", `@${cloneB.handle} secret work B`, { threadSeq: 2 }).wakeTargets).toEqual([cloneB.handle]);
+    const msgB = appendMsg(store, "bot-1", "Elwira#8700", `@${cloneB.handle} secret work B`, { threadSeq: 2 });
+    expect(msgB.wakeTargets).toEqual([cloneB.handle]);
 
     const batchA = store.issueUnreadBatch("bot-1", cloneA.handle, { isMain: false });
     expect(batchA.messages.map((m) => m.content.text)).toEqual([
@@ -208,7 +216,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const c5 = store.createClone("bot-5", "Bot#12345", "Widened");
     appendMsg(store, "bot-5", "Bot#12345", "Thread for bot-5");
     expect(appendMsg(store, "bot-5", "Bot#12345", `foo@${c5.handle} is an email`, { threadSeq: 1 }).wakeTargets).toEqual([]);
-    expect(appendMsg(store, "bot-5", "Bot#12345", `foo@${c5.handle} vs @${c5.handle} ok`, { threadSeq: 1 }).wakeTargets).toEqual([c5.handle]);
+    const mentionOk = appendMsg(store, "bot-5", "Bot#12345", `foo@${c5.handle} vs @${c5.handle} ok`, { threadSeq: 1 });
+    expect(mentionOk.wakeTargets).toEqual([c5.handle]);
   });
 
   it("defaults maxClonesPerAgent to 32 and rejects the 33rd active clone", () => {
@@ -262,7 +271,13 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const opener = appendMsg(reloaded, "bot-cb", "Elwira#8700", "Thread root");
     const rootSeq = Number(opener.message.seq.slice(1));
     appendMsg(reloaded, "bot-cb", "Elwira#8700", `@${a.handle} self step 1`, { sender: a.handle, threadSeq: rootSeq });
-    const tripped = appendMsg(reloaded, "bot-cb", "Elwira#8700", `@${b.handle} ping b on tripped turn`, { sender: a.handle, threadSeq: rootSeq });
+    const tripped = appendMsg(
+      reloaded,
+      "bot-cb",
+      "Elwira#8700",
+      `@${b.handle} ping b on tripped turn`,
+      { sender: a.handle, threadSeq: rootSeq },
+    );
     expect(tripped.circuitBreakerNotice).toBeDefined();
     expect(tripped.wakeTargets).toEqual(["Elwira#8700"]);
     // Clone B was never joined to side thread rootSeq because breaker tripped (only root #1 is visible)
@@ -482,7 +497,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     fs.writeFileSync(clonesFile, JSON.stringify(rawPersisted), "utf8");
 
     const store3 = new LocalClonesStore(dir);
-    expect(appendMsg(store3, "bot-t", "Elwira#8700", "Legacy follow-up without mention", { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
+    const legacyFollowUp = appendMsg(store3, "bot-t", "Elwira#8700", "Legacy follow-up without mention", { threadSeq: 1 });
+    expect(legacyFollowUp.wakeTargets).toEqual([c1.handle]);
     store3.closeAll();
   });
 
@@ -538,7 +554,14 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(appendMsg(store1, "bot-evan", mainHandle, "Any updates?", { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
 
     // Spaced clone replies mentioning spaced main -> wakes main
-    expect(appendMsg(store1, "bot-evan", mainHandle, `@${mainHandle} review complete`, { sender: c1.handle, threadSeq: 1 }).wakeTargets).toEqual([mainHandle]);
+    const spacedReply = appendMsg(
+      store1,
+      "bot-evan",
+      mainHandle,
+      `@${mainHandle} review complete`,
+      { sender: c1.handle, threadSeq: 1 },
+    );
+    expect(spacedReply.wakeTargets).toEqual([mainHandle]);
 
     // Legacy JSONL record without senderRole: inferSenderRole classifies spaced clone as "clone" and spaced main as "main"
     expect(inferSenderRole({ seq: 10, threadSeq: 1, sender: c1.handle, text: "hi", time: new Date().toISOString() }, c1.handle)).toBe("clone");
@@ -564,7 +587,10 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 3 });
     store2.readHistory("bot-evan", { threadSeq: null });
-    const internals = agentInternals<{ index: Array<{ senderLower: string; senderRole: string }>; usedHandles: Set<string> }>(store2, "bot-evan");
+    const internals = agentInternals<{
+      index: Array<{ senderLower: string; senderRole: string }>;
+      usedHandles: Set<string>;
+    }>(store2, "bot-evan");
     expect(internals.index.some((e) => e.senderLower === c1.handle.toLowerCase() && e.senderRole === "clone")).toBe(true);
     expect(internals.index.some((e) => e.senderLower === mainHandle.toLowerCase() && e.senderRole === "main")).toBe(true);
     expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(true);

@@ -58,8 +58,11 @@ describe("community bot private inbox & webhook D1 queries", () => {
     ).run(id, name, email, ts, ts, opts.isBot ?? 0, opts.ownerUserId ?? null, opts.discriminator)
   }
 
+  type WebhookInput = Parameters<typeof createBotWebhook>[1]
+  type DeliveryInput = Parameters<typeof createBotWebhookDelivery>[1]
+
   const makeWebhook = (
-    overrides: Partial<Parameters<typeof createBotWebhook>[1]> & Pick<Parameters<typeof createBotWebhook>[1], "name" | "provider" | "tokenHash">,
+    overrides: Partial<WebhookInput> & Pick<WebhookInput, "name" | "provider" | "tokenHash">,
   ) => createBotWebhook(db, {
     ownerUserId: "owner_1",
     botUserId: "bot_1",
@@ -71,7 +74,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
   const makeDelivery = (
     webhookId: string,
-    overrides: Partial<Parameters<typeof createBotWebhookDelivery>[1]> & Pick<Parameters<typeof createBotWebhookDelivery>[1], "eventType" | "summary" | "promptText" | "status" | "nowMs">,
+    overrides: Partial<DeliveryInput> & Pick<DeliveryInput, "eventType" | "summary" | "promptText" | "status" | "nowMs">,
   ) => createBotWebhookDelivery(db, {
     webhookId,
     ownerUserId: "owner_1",
@@ -329,7 +332,13 @@ describe("community bot private inbox & webhook D1 queries", () => {
     seedUser("bot_105", "TailBot", "bot105@test.local", { nowIso, isBot: 1, ownerUserId: "owner_1", discriminator: "5212" })
 
     const t1 = await makeWebhook({ name: "WeChat 1", provider: "wechat", tokenHash: "wx_chunk_1", nowMs: baseMs })
-    const t2 = await makeWebhook({ botUserId: "bot_105", name: "WeChat 105", provider: "wechat", tokenHash: "wx_chunk_2", nowMs: baseMs + 1000 })
+    const t2 = await makeWebhook({
+      botUserId: "bot_105",
+      name: "WeChat 105",
+      provider: "wechat",
+      tokenHash: "wx_chunk_2",
+      nowMs: baseMs + 1000,
+    })
     expect(t1.ok && t2.ok).toBe(true)
     if (!t1.ok || !t2.ok) return
 
@@ -523,13 +532,46 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
   it("batches getLatestPrivateInboxEventsBySources via runBatchDynamic and supports includeLastDelivery: false", async () => {
     const baseMs = 1_760_000_000_000
-    const wh1 = await makeWebhook({ name: "Hook A", provider: "github", tokenHash: "h_batch_a", instruction: "handle a", nowMs: baseMs })
-    const wh2 = await makeWebhook({ name: "Hook B", provider: "github", tokenHash: "h_batch_b", instruction: "handle b", nowMs: baseMs + 1 })
+    const wh1 = await makeWebhook({
+      name: "Hook A",
+      provider: "github",
+      tokenHash: "h_batch_a",
+      instruction: "handle a",
+      nowMs: baseMs,
+    })
+    const wh2 = await makeWebhook({
+      name: "Hook B",
+      provider: "github",
+      tokenHash: "h_batch_b",
+      instruction: "handle b",
+      nowMs: baseMs + 1,
+    })
     expect(wh1.ok && wh2.ok).toBe(true)
     if (!wh1.ok || !wh2.ok) return
-    await makeDelivery(wh1.webhook.id, { externalDeliveryId: "d-a-1", eventType: "push", summary: "older", promptText: "p1", status: "dispatched", nowMs: baseMs + 1000 })
-    await makeDelivery(wh1.webhook.id, { externalDeliveryId: "d-a-2", eventType: "push", summary: "latest-a", promptText: "p2", status: "dispatched", nowMs: baseMs + 2000 })
-    await makeDelivery(wh2.webhook.id, { externalDeliveryId: "d-b-1", eventType: "issues", summary: "latest-b", promptText: "p3", status: "dispatched", nowMs: baseMs + 3000 })
+    await makeDelivery(wh1.webhook.id, {
+      externalDeliveryId: "d-a-1",
+      eventType: "push",
+      summary: "older",
+      promptText: "p1",
+      status: "dispatched",
+      nowMs: baseMs + 1000,
+    })
+    await makeDelivery(wh1.webhook.id, {
+      externalDeliveryId: "d-a-2",
+      eventType: "push",
+      summary: "latest-a",
+      promptText: "p2",
+      status: "dispatched",
+      nowMs: baseMs + 2000,
+    })
+    await makeDelivery(wh2.webhook.id, {
+      externalDeliveryId: "d-b-1",
+      eventType: "issues",
+      summary: "latest-b",
+      promptText: "p3",
+      status: "dispatched",
+      nowMs: baseMs + 3000,
+    })
 
     const withDelivery = await listBotWebhooks(db, "owner_1", "bot_1")
     expect(withDelivery.webhooks.map((w) => w.id)).toContain(wh1.webhook.id)

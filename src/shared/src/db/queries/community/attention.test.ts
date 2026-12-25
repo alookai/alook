@@ -285,8 +285,12 @@ describe("getAccountAttentionProjection", () => {
 
   it("skips channel rows that cannot become canonical owners", async () => {
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([{ channelId: "c1", serverId: "s1", parentChannelId: null, type: "text", lastUnreadSeq: 4 }])
-    mocks.getChannelsByIds.mockResolvedValue([{ id: "c1", serverId: "s1", name: null, type: "text", parentChannelId: null, parentMessageId: null }])
+    mocks.listEligibleUnreadChannels.mockResolvedValue([
+      { channelId: "c1", serverId: "s1", parentChannelId: null, type: "text", lastUnreadSeq: 4 },
+    ])
+    mocks.getChannelsByIds.mockResolvedValue([
+      { id: "c1", serverId: "s1", name: null, type: "text", parentChannelId: null, parentMessageId: null },
+    ])
     mocks.getServersByIds.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0001" }])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
@@ -297,7 +301,9 @@ describe("getAccountAttentionProjection", () => {
 
   it("drops a scope whose canonical channel belongs to another server", async () => {
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([{ channelId: "c1", serverId: "s1", parentChannelId: null, type: "text", lastUnreadSeq: 4 }])
+    mocks.listEligibleUnreadChannels.mockResolvedValue([
+      { channelId: "c1", serverId: "s1", parentChannelId: null, type: "text", lastUnreadSeq: 4 },
+    ])
     mocks.getChannelsByIds.mockResolvedValue([makeChannelRow("c1", { serverId: "s2", name: "General" })])
     mocks.getServersByIds.mockResolvedValue([{ id: "s2", name: "Other", discriminator: "0002" }])
 
@@ -309,7 +315,9 @@ describe("getAccountAttentionProjection", () => {
 
   it("drops a forum presentation whose child does not own the opener", async () => {
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([{ channelId: "forum", serverId: "s1", parentChannelId: null, type: "forum", lastUnreadSeq: 7 }])
+    mocks.listEligibleUnreadChannels.mockResolvedValue([
+      { channelId: "forum", serverId: "s1", parentChannelId: null, type: "forum", lastUnreadSeq: 7 },
+    ])
     mocks.listUnreadForumOpeners.mockResolvedValue([{
       forumChannelId: "forum",
       openerMessageId: "opener",
@@ -352,7 +360,14 @@ describe("getAccountAttentionProjection", () => {
       makeQuestionMessage("q_dm", "dm_1", 4, "Pick launch window", me, DEFAULT_TIME),
       makeQuestionMessage("q_chan_mine", "c1", 5, "Assigned in read channel", me, "2026-09-26T23:59:30.000Z"),
       makeQuestionMessage("q_chan_open", "c1", 3, "Unassigned channel poll", [], "2026-09-26T23:59:00.000Z"),
-      makeQuestionMessage("q_other", "c1", 2, "For someone else", [{ userId: "user_99", handle: "other#9999" }], "2026-09-26T23:58:00.000Z"),
+      makeQuestionMessage(
+        "q_other",
+        "c1",
+        2,
+        "For someone else",
+        [{ userId: "user_99", handle: "other#9999" }],
+        "2026-09-26T23:58:00.000Z",
+      ),
     ])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
@@ -373,7 +388,9 @@ describe("getAccountAttentionProjection", () => {
     })))
     mocks.listReadableDmChannelIds.mockResolvedValue([])
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.getChannelsByIds.mockImplementation(async (_db: unknown, ids: string[]) => ids.map((id) => makeChannelRow(id, { lastMessageAt: DEFAULT_TIME })))
+    mocks.getChannelsByIds.mockImplementation(
+      async (_db: unknown, ids: string[]) => ids.map((id) => makeChannelRow(id, { lastMessageAt: DEFAULT_TIME })),
+    )
     mocks.getServersByIds.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0001" }])
     const me = [{ userId: "user_1", handle: "gus#1813" }]
     mocks.listPendingQuestionMessages.mockResolvedValue([
@@ -435,7 +452,14 @@ describe("getAccountAttentionProjection", () => {
       },
     }])
     mocks.listPendingQuestionMessages.mockResolvedValue([
-      makeQuestionMessage("q_group_assigned", "grp12345", 5, "Assigned group decision", [{ userId: "user_1", handle: "gus#1813" }], "2026-09-27T00:00:30.000Z"),
+      makeQuestionMessage(
+        "q_group_assigned",
+        "grp12345",
+        5,
+        "Assigned group decision",
+        [{ userId: "user_1", handle: "gus#1813" }],
+        "2026-09-27T00:00:30.000Z",
+      ),
       makeQuestionMessage("q_group_unassigned", "grp12345", 4, "Unassigned group poll", [], "2026-09-27T00:00:10.000Z"),
     ])
     mocks.listGroupDmSummariesByChannelIds.mockResolvedValue([{

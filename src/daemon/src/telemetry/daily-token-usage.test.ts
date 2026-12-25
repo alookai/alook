@@ -270,7 +270,8 @@ describe("native generation recovery", () => {
     await recovered.record("bot", delta(10, 20, 30), sample(1));
     await recovered.record("bot", delta(100, 200, 300), sample(2));
     expect((await recovered.snapshots("bot"))[0].metrics).toEqual(delta(111, 222, 333));
-    expect(readUsageFile<{ sources: { bot: Record<string, { ranges: number[][] }> } }>(h.root).sources.bot["provider:session"].ranges).toEqual([[0, 2]]);
+    const usage = readUsageFile<{ sources: { bot: Record<string, { ranges: number[][] }> } }>(h.root);
+    expect(usage.sources.bot["provider:session"].ranges).toEqual([[0, 2]]);
   });
   it("does not assign old or undated native records to today", async () => {
     const h = setupRecovery();

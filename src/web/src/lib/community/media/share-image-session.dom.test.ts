@@ -104,7 +104,7 @@ function mountLiveImage(src: string, naturalWidth = 10, naturalHeight = 10) {
 
 function mockCanvasExport(options?: {
   context?: CanvasRenderingContext2D | null
-  toBlob?: Parameters<typeof HTMLCanvasElement.prototype.toBlob> extends never ? never : (callback: BlobCallback, type?: string, quality?: unknown) => void
+  toBlob?: (callback: BlobCallback, type?: string, quality?: unknown) => void
   bytes?: BlobPart
 }) {
   const drawImage = vi.fn()

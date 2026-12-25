@@ -193,7 +193,11 @@ function makeCandidate(overrides: Partial<NonNullable<typeof hookState.candidate
 
 function makeProviderWrapper() {
   return function ProviderWrapper({ children }: PropsWithChildren) {
-    return createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
+    return createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true },
+      children,
+    )
   }
 }
 
@@ -1103,13 +1107,19 @@ describe("useTimelineReadObserver", () => {
     const rendersAfterMount = hostRenders
     expect(observers).toHaveLength(0)
 
-    await act(async () => { scrollRootAtom.set(root); await Promise.resolve() })
+    await act(async () => {
+      scrollRootAtom.set(root)
+      await Promise.resolve()
+    })
     expect(hostRenders).toBe(rendersAfterMount)
     expect(observers).toHaveLength(1)
     expect(observers[0]!.observed.has(row)).toBe(true)
     expect(coordinator.resume).toHaveBeenCalled()
 
-    await act(async () => { scrollRootAtom.set(null); await Promise.resolve() })
+    await act(async () => {
+      scrollRootAtom.set(null)
+      await Promise.resolve()
+    })
     expect(hostRenders).toBe(rendersAfterMount)
     expect(observers[0]!.disconnected).toBe(true)
 

@@ -74,11 +74,35 @@ function makeIncludedChannel(
   }
 }
 
+function makeScope(
+  channelId: string,
+  overrides: Partial<AccountAttentionSnapshot["scopes"][number]> = {},
+): AccountAttentionSnapshot["scopes"][number] {
+  return {
+    scopeId: channelId,
+    channelId,
+    serverId: "server",
+    parentChannelId: null,
+    ordinaryUnread: true,
+    lastUnreadSeq: 1,
+    lastAttentionSeq: null,
+    attentionCount: 0,
+    ...overrides,
+  }
+}
+
 function makeDecisionEmbed(summary: string, question: string) {
   return buildDecisionCardEmbed(
     DecisionCardInputSchema.parse({
       summary,
-      questions: [{ id: "q1", question, options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }],
+      questions: [{
+        id: "q1",
+        question,
+        options: [
+          { id: "yes", label: "Yes" },
+          { id: "no", label: "No" },
+        ],
+      }],
     }),
     [{ userId: "viewer", handle: "viewer#0001" }],
   )
@@ -98,10 +122,7 @@ function makeQuestionItem(messageId: string, scopeId: string, createdAt: string)
 
 function forumSnapshot(): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
-    scopes: [{
-      scopeId: "forum", channelId: "forum", serverId: "server", parentChannelId: null,
-      ordinaryUnread: true, lastUnreadSeq: 20, unreadCount: 2, lastAttentionSeq: null, attentionCount: 0,
-    }],
+    scopes: [makeScope("forum", { lastUnreadSeq: 20, unreadCount: 2 })],
     items: [10, 20].map((seq) => ({
       id: `forum_post:child-${seq}`,
       kind: "forum_post" as const,
@@ -120,14 +141,32 @@ function forumSnapshot(): AccountAttentionSnapshot {
       servers: [{ id: "server", name: "Server", discriminator: "0001" }],
       channels: [
         makeIncludedChannel("forum", "Forum", { type: "forum" }),
-        makeIncludedChannel("child-10", "Derived A", { type: "thread", parentChannelId: "forum", parentMessageId: "opener-10", lastMessageAt: "2026-09-28T00:00:10.000Z", openerSeq: 10, openerUnread: true }),
-        makeIncludedChannel("child-20", "Derived B", { type: "thread", parentChannelId: "forum", parentMessageId: "opener-20", lastMessageAt: "2026-09-28T00:00:20.000Z", openerSeq: 20, openerUnread: true }),
+        makeIncludedChannel("child-10", "Derived A", {
+          type: "thread",
+          parentChannelId: "forum",
+          parentMessageId: "opener-10",
+          lastMessageAt: "2026-09-28T00:00:10.000Z",
+          openerSeq: 10,
+          openerUnread: true,
+        }),
+        makeIncludedChannel("child-20", "Derived B", {
+          type: "thread",
+          parentChannelId: "forum",
+          parentMessageId: "opener-20",
+          lastMessageAt: "2026-09-28T00:00:20.000Z",
+          openerSeq: 20,
+          openerUnread: true,
+        }),
       ],
       dms: [],
       profiles: [],
       messages: [10, 20].map((seq) => ({
-        id: `opener-${seq}`, channelId: "forum", type: "chat" as const, seq,
-        createdAt: `2026-09-28T00:00:${seq}.000Z`, content: `Post ${seq}`,
+        id: `opener-${seq}`,
+        channelId: "forum",
+        type: "chat" as const,
+        seq,
+        createdAt: `2026-09-28T00:00:${seq}.000Z`,
+        content: `Post ${seq}`,
       })),
     },
   })
@@ -135,10 +174,12 @@ function forumSnapshot(): AccountAttentionSnapshot {
 
 function truncatedAttentionOnlySnapshot(): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
-    scopes: [{
-      scopeId: "channel", channelId: "channel", serverId: "server", parentChannelId: null,
-      ordinaryUnread: false, lastUnreadSeq: 30, lastAttentionSeq: 30, attentionCount: 3,
-    }],
+    scopes: [makeScope("channel", {
+      ordinaryUnread: false,
+      lastUnreadSeq: 30,
+      lastAttentionSeq: 30,
+      attentionCount: 3,
+    })],
     items: [],
     limit: 1,
     truncated: true,
@@ -157,15 +198,32 @@ function truncatedAttentionWithBoundedItemSnapshot(): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
     ...snapshot,
     items: [{
-      id: "mention:mention", kind: "mention", sourceId: "mention", scopeId: "channel",
-      messageId: "message", actorUserId: "author", createdAt: "2026-09-28T00:00:30.000Z",
+      id: "mention:mention",
+      kind: "mention",
+      sourceId: "mention",
+      scopeId: "channel",
+      messageId: "message",
+      actorUserId: "author",
+      createdAt: "2026-09-28T00:00:30.000Z",
     }],
     included: {
       ...snapshot.included,
-      profiles: [{ userId: "author", name: "Author", discriminator: "0002", avatar: "", avatarVersion: 0 }],
+      profiles: [{
+        userId: "author",
+        name: "Author",
+        discriminator: "0002",
+        avatar: "",
+        avatarVersion: 0,
+      }],
       messages: [{
-        id: "message", channelId: "channel", type: "chat", authorId: "author", authorName: "Author",
-        seq: 30, createdAt: "2026-09-28T00:00:30.000Z", content: "hello",
+        id: "message",
+        channelId: "channel",
+        type: "chat",
+        authorId: "author",
+        authorName: "Author",
+        seq: 30,
+        createdAt: "2026-09-28T00:00:30.000Z",
+        content: "hello",
       }],
     },
   })
@@ -175,7 +233,12 @@ function emptyAttentionScopeSnapshot(): AccountAttentionSnapshot {
   const snapshot = truncatedAttentionOnlySnapshot()
   return attentionSnapshotScenarioFixture({
     ...snapshot,
-    scopes: [{ ...snapshot.scopes[0]!, lastUnreadSeq: 0, lastAttentionSeq: null, attentionCount: 0 }],
+    scopes: [{
+      ...snapshot.scopes[0]!,
+      lastUnreadSeq: 0,
+      lastAttentionSeq: null,
+      attentionCount: 0,
+    }],
     limit: 100,
     truncated: false,
   })
@@ -183,14 +246,22 @@ function emptyAttentionScopeSnapshot(): AccountAttentionSnapshot {
 
 function dmSnapshot({ mention = false }: { mention?: boolean } = {}): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
-    scopes: [{
-      scopeId: "dm", channelId: "dm", serverId: null, parentChannelId: null,
-      ordinaryUnread: !mention, lastUnreadSeq: 9, unreadCount: 3,
-      lastAttentionSeq: mention ? 9 : null, attentionCount: mention ? 1 : 0,
-    }],
+    scopes: [makeScope("dm", {
+      serverId: null,
+      ordinaryUnread: !mention,
+      lastUnreadSeq: 9,
+      unreadCount: 3,
+      lastAttentionSeq: mention ? 9 : null,
+      attentionCount: mention ? 1 : 0,
+    })],
     items: mention ? [{
-      id: "mention:dm-mention", kind: "mention", sourceId: "dm-mention", scopeId: "dm",
-      messageId: "dm-message", actorUserId: "peer", createdAt: "2026-09-28T00:00:09.000Z",
+      id: "mention:dm-mention",
+      kind: "mention",
+      sourceId: "dm-mention",
+      scopeId: "dm",
+      messageId: "dm-message",
+      actorUserId: "peer",
+      createdAt: "2026-09-28T00:00:09.000Z",
     }] : [],
     limit: 100,
     truncated: false,
@@ -198,13 +269,31 @@ function dmSnapshot({ mention = false }: { mention?: boolean } = {}): AccountAtt
       servers: [],
       channels: [],
       dms: [{
-        id: "dm", userId: "peer", name: "Peer", discriminator: "0002",
-        avatar: "P", avatarVersion: 2, lastMessageAt: "2026-09-28T00:00:09.000Z", lastUnreadSeq: 9,
+        id: "dm",
+        userId: "peer",
+        name: "Peer",
+        discriminator: "0002",
+        avatar: "P",
+        avatarVersion: 2,
+        lastMessageAt: "2026-09-28T00:00:09.000Z",
+        lastUnreadSeq: 9,
       }],
-      profiles: [{ userId: "peer", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 2 }],
+      profiles: [{
+        userId: "peer",
+        name: "Peer",
+        discriminator: "0002",
+        avatar: "P",
+        avatarVersion: 2,
+      }],
       messages: mention ? [{
-        id: "dm-message", channelId: "dm", type: "chat", authorId: "peer", authorName: "Peer",
-        seq: 9, createdAt: "2026-09-28T00:00:09.000Z", content: "hello",
+        id: "dm-message",
+        channelId: "dm",
+        type: "chat",
+        authorId: "peer",
+        authorName: "Peer",
+        seq: 9,
+        createdAt: "2026-09-28T00:00:09.000Z",
+        content: "hello",
       }] : [],
     },
   })
@@ -212,10 +301,7 @@ function dmSnapshot({ mention = false }: { mention?: boolean } = {}): AccountAtt
 
 function childThreadSnapshot(): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
-    scopes: [{
-      scopeId: "child", channelId: "child", serverId: "server", parentChannelId: "parent",
-      ordinaryUnread: true, lastUnreadSeq: 7, lastAttentionSeq: null, attentionCount: 0,
-    }],
+    scopes: [makeScope("child", { parentChannelId: "parent", lastUnreadSeq: 7 })],
     items: [],
     limit: 100,
     truncated: false,
@@ -223,11 +309,25 @@ function childThreadSnapshot(): AccountAttentionSnapshot {
       servers: [{ id: "server", name: "Server", discriminator: "0001" }],
       channels: [
         makeIncludedChannel("parent", "Parent", { lastMessageAt: "2026-09-28T00:00:06.000Z" }),
-        makeIncludedChannel("child", "Child", { type: "thread", parentChannelId: "parent", parentMessageId: "opener", lastMessageAt: "2026-09-28T00:00:07.000Z", openerSeq: 7, openerUnread: false }),
+        makeIncludedChannel("child", "Child", {
+          type: "thread",
+          parentChannelId: "parent",
+          parentMessageId: "opener",
+          lastMessageAt: "2026-09-28T00:00:07.000Z",
+          openerSeq: 7,
+          openerUnread: false,
+        }),
       ],
       dms: [],
       profiles: [],
-      messages: [{ id: "opener", channelId: "parent", type: "chat", seq: 7, createdAt: "2026-09-28T00:00:07.000Z", content: "Child" }],
+      messages: [{
+        id: "opener",
+        channelId: "parent",
+        type: "chat",
+        seq: 7,
+        createdAt: "2026-09-28T00:00:07.000Z",
+        content: "Child",
+      }],
     },
   })
 }
@@ -236,8 +336,13 @@ function friendRequestSnapshot(): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
     scopes: [],
     items: [{
-      id: "friend_request:request", kind: "friend_request", sourceId: "request",
-      scopeId: null, messageId: null, actorUserId: "requester", createdAt: "2026-09-28T00:00:05.000Z",
+      id: "friend_request:request",
+      kind: "friend_request",
+      sourceId: "request",
+      scopeId: null,
+      messageId: null,
+      actorUserId: "requester",
+      createdAt: "2026-09-28T00:00:05.000Z",
     }],
     limit: 100,
     truncated: false,
@@ -245,15 +350,24 @@ function friendRequestSnapshot(): AccountAttentionSnapshot {
       servers: [],
       channels: [],
       dms: [],
-      profiles: [{ userId: "requester", name: "Requester", discriminator: "0004", avatar: "R", avatarVersion: 4 }],
+      profiles: [{
+        userId: "requester",
+        name: "Requester",
+        discriminator: "0004",
+        avatar: "R",
+        avatarVersion: 4,
+      }],
       messages: [],
     },
   })
 }
 
+type Harness = Awaited<ReturnType<typeof createHarness>>
+type HarnessOpts = { owner?: boolean; previewProfiles?: ReadonlyMap<string, CommunityProfile> }
+
 async function withHarness(
-  optsOrFn: { owner?: boolean; previewProfiles?: ReadonlyMap<string, CommunityProfile> } | ((harness: Awaited<ReturnType<typeof createHarness>>) => Promise<void>),
-  maybeFn?: (harness: Awaited<ReturnType<typeof createHarness>>) => Promise<void>,
+  optsOrFn: HarnessOpts | ((harness: Harness) => Promise<void>),
+  maybeFn?: (harness: Harness) => Promise<void>,
 ) {
   const opts = typeof optsOrFn === "function" ? undefined : optsOrFn
   const fn = typeof optsOrFn === "function" ? optsOrFn : maybeFn!
@@ -362,7 +476,9 @@ describe("useInboxAttention", () => {
     await withHarness(async (harness) => {
       const snapshot = dmSnapshot()
       snapshot.included.dms[0].userId = "missing-full-peer"
-      const snapCollections = () => Object.fromEntries(Object.entries(harness.registry.collections).map(([name, col]) => [name, [...col.values()]]))
+      const snapCollections = () => Object.fromEntries(
+        Object.entries(harness.registry.collections).map(([name, col]) => [name, [...col.values()]]),
+      )
       const before = snapCollections()
       expect(() => ingestAttentionSnapshot(harness.registry, snapshot)).toThrow()
       expect(snapCollections()).toEqual(before)
@@ -396,20 +512,44 @@ describe("useInboxAttention", () => {
 
   it("keeps unread server identity aligned with its canonical owner", async () => {
     await withHarness(async (harness) => {
-      const server = { id: "server", name: "Server", discriminator: "0001", initial: "S", active: false, unread: true, mentions: 0, icon: "/first-server-icon.png" }
+      const server = {
+        id: "server",
+        name: "Server",
+        discriminator: "0001",
+        initial: "S",
+        active: false,
+        unread: true,
+        mentions: 0,
+        icon: "/first-server-icon.png",
+      }
       act(() => {
         ingestServers(harness.registry, serverRailResponseFixture({ servers: [server] }, harness.registry.accountId))
         ingestAttentionSnapshot(harness.registry, {
           ...forumSnapshot(),
           resources: {
             ...forumSnapshot().resources,
-            servers: [serverResourceFixture({ id: server.id, name: server.name, discriminator: server.discriminator, icon: server.icon, ownerId: "viewer" })],
+            servers: [serverResourceFixture({
+              id: server.id,
+              name: server.name,
+              discriminator: server.discriminator,
+              icon: server.icon,
+              ownerId: "viewer",
+            })],
           },
         })
       })
-      await waitFor(() => expect(harness.latest.servers[0]).toMatchObject({ serverName: "Server", serverIcon: "/first-server-icon.png" }))
-      act(() => ingestServers(harness.registry, serverRailResponseFixture({ servers: [{ ...server, name: "Renamed", icon: null }] }, harness.registry.accountId)))
-      await waitFor(() => expect(harness.latest.servers[0]).toMatchObject({ serverName: "Renamed", serverIcon: null }))
+      await waitFor(() => expect(harness.latest.servers[0]).toMatchObject({
+        serverName: "Server",
+        serverIcon: "/first-server-icon.png",
+      }))
+      act(() => ingestServers(
+        harness.registry,
+        serverRailResponseFixture({ servers: [{ ...server, name: "Renamed", icon: null }] }, harness.registry.accountId),
+      ))
+      await waitFor(() => expect(harness.latest.servers[0]).toMatchObject({
+        serverName: "Renamed",
+        serverIcon: null,
+      }))
     })
   })
 
@@ -833,8 +973,26 @@ describe("useInboxAttention", () => {
       included: {
         ...base.included,
         messages: [
-          { id: "srv-q1", channelId: "channel", type: "question" as const, authorId: "peer", authorName: "Peer", seq: 11, createdAt: "2026-09-27T00:05:00.000Z", content: "Approve migration" },
-          { id: "srv-q-empty", channelId: "channel", type: "question" as const, authorId: "peer", authorName: "Peer", seq: 12, createdAt: "2026-09-27T00:06:00.000Z", content: "Missing card payload" },
+          {
+            id: "srv-q1",
+            channelId: "channel",
+            type: "question" as const,
+            authorId: "peer",
+            authorName: "Peer",
+            seq: 11,
+            createdAt: "2026-09-27T00:05:00.000Z",
+            content: "Approve migration",
+          },
+          {
+            id: "srv-q-empty",
+            channelId: "channel",
+            type: "question" as const,
+            authorId: "peer",
+            authorName: "Peer",
+            seq: 12,
+            createdAt: "2026-09-27T00:06:00.000Z",
+            content: "Missing card payload",
+          },
         ],
       },
       resources: {
@@ -888,8 +1046,21 @@ describe("useInboxAttention", () => {
     const mMention2 = { id: "m-12", channelId: "ch-mentions", type: "chat" as const, authorId: "peer", authorName: "Peer", seq: 12, createdAt: "2026-10-08T00:01:00.000Z", content: "ping 2" }
     const snapshot = attentionSnapshotScenarioFixture({
       scopes: [
-        { scopeId: "ch-mentions", channelId: "ch-mentions", serverId: "srv-1", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 25, lastAttentionSeq: 12, attentionCount: 2 },
-        { scopeId: "ch-all", channelId: "ch-all", serverId: "srv-1", parentChannelId: null, ordinaryUnread: true, passiveUnread: true, lastUnreadSeq: 8, unreadCount: 5, lastAttentionSeq: null, attentionCount: 0 },
+        makeScope("ch-mentions", {
+          serverId: "srv-1",
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 25,
+          lastAttentionSeq: 12,
+          attentionCount: 2,
+        }),
+        makeScope("ch-all", {
+          serverId: "srv-1",
+          ordinaryUnread: true,
+          passiveUnread: true,
+          lastUnreadSeq: 8,
+          unreadCount: 5,
+        }),
       ],
       items: [
         { id: "mention:men-12", kind: "mention" as const, sourceId: "men-12", scopeId: "ch-mentions", messageId: "m-12", actorUserId: "peer", createdAt: mMention2.createdAt },
@@ -913,8 +1084,19 @@ describe("useInboxAttention", () => {
       await waitFor(() => expect(harness.latest.servers[0]?.channels).toHaveLength(2))
       const mentionsChannel = harness.latest.servers[0]!.channels.find((ch) => ch.channelId === "ch-mentions")
       const allChannel = harness.latest.servers[0]!.channels.find((ch) => ch.channelId === "ch-all")
-      expect(mentionsChannel).toMatchObject({ channelId: "ch-mentions", mentionsOnly: true, unreadCount: 2, mentionCount: 2, lastUnreadSeq: 25 })
-      expect(allChannel).toMatchObject({ channelId: "ch-all", unreadCount: 5, mentionCount: 0, lastUnreadSeq: 8 })
+      expect(mentionsChannel).toMatchObject({
+        channelId: "ch-mentions",
+        mentionsOnly: true,
+        unreadCount: 2,
+        mentionCount: 2,
+        lastUnreadSeq: 25,
+      })
+      expect(allChannel).toMatchObject({
+        channelId: "ch-all",
+        unreadCount: 5,
+        mentionCount: 0,
+        lastUnreadSeq: 8,
+      })
       expect(allChannel?.mentionsOnly).toBeUndefined()
     })
   })

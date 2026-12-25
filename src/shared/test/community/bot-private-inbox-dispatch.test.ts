@@ -28,7 +28,13 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   let sqlite: Sqlite.Database
   let db: Database
 
-  const seedUser = (id: string, name: string, discriminator: string, email: string, opts: { isBot?: boolean; ownerUserId?: string | null } = {}) => {
+  const seedUser = (
+    id: string,
+    name: string,
+    discriminator: string,
+    email: string,
+    opts: { isBot?: boolean; ownerUserId?: string | null } = {},
+  ) => {
     db.insert(coreSchema.user).values({
       id,
       name,
@@ -97,14 +103,15 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     }).run()
   }
 
+  type SpyBatchStmt = PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } }
   const withBatchSpy = async <T>(
-    onBatch: (stmts: readonly (PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } })[], origBatch: (stmts: unknown[]) => Promise<unknown[]>) => Promise<unknown[]>,
+    onBatch: (stmts: readonly SpyBatchStmt[], origBatch: (stmts: unknown[]) => Promise<unknown[]>) => Promise<unknown[]>,
     fn: () => Promise<T>,
   ): Promise<T> => {
     const dbAny = db as unknown as { batch: (stmts: unknown[]) => Promise<unknown[]> }
     const origBatch = dbAny.batch
     ;(sqlite as unknown as { batch?: unknown }).batch = () => {}
-    dbAny.batch = (stmts) => onBatch(stmts as readonly (PromiseLike<unknown> & { toSQL?: () => { sql: string; params: unknown[] } })[], origBatch)
+    dbAny.batch = (stmts) => onBatch(stmts as readonly SpyBatchStmt[], origBatch)
     try {
       return await fn()
     } finally {
@@ -136,19 +143,41 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     seedUser("owner_1", "gus", "1813", "gus@test.local")
     seedUser("bot_1", "Claudette", "5211", "bot1@test.local", { isBot: true, ownerUserId: "owner_1" })
     db.insert(machineSchema.communityMachine).values({
-      id: "mach_1", userId: "owner_1", hostname: "macbook", displayName: "MacBook", status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,
+      id: "mach_1",
+      userId: "owner_1",
+      hostname: "macbook",
+      displayName: "MacBook",
+      status: "online",
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
     }).run()
     db.insert(machineSchema.communityBotBinding).values({
-      userId: "bot_1", machineId: "mach_1", runtime: "codex", isActive: true, createdAt: NOW_ISO,
+      userId: "bot_1",
+      machineId: "mach_1",
+      runtime: "codex",
+      isActive: true,
+      createdAt: NOW_ISO,
     }).run()
     db.insert(communitySchema.communityServer).values({
-      id: "srv_1", name: "Alook", discriminator: "5620", ownerId: "owner_1", createdAt: NOW_ISO,
+      id: "srv_1",
+      name: "Alook",
+      discriminator: "5620",
+      ownerId: "owner_1",
+      createdAt: NOW_ISO,
     }).run()
     db.insert(communitySchema.communityServerMember).values([
       { serverId: "srv_1", userId: "owner_1", role: "owner", joinedAt: NOW_ISO },
       { serverId: "srv_1", userId: "bot_1", role: "member", joinedAt: NOW_ISO },
     ]).run()
-    seedChannelWithMessage({ id: "ch_1", serverId: "srv_1", name: "general", type: "text", msgId: "msg_1", seq: 42, content: "Check CI daily" })
+    seedChannelWithMessage({
+      id: "ch_1",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      msgId: "msg_1",
+      seq: 42,
+      content: "Check CI daily",
+    })
   })
 
   afterEach(() => {
@@ -241,7 +270,13 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     seedUser("bot_2", "Maia", "6751", "bot2@test.local", { isBot: true, ownerUserId: "owner_1" })
     if (machineId !== "mach_1") {
       db.insert(machineSchema.communityMachine).values({
-        id: machineId, userId: "owner_1", hostname: "mini", displayName: "Mac Mini", status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,
+        id: machineId,
+        userId: "owner_1",
+        hostname: "mini",
+        displayName: "Mac Mini",
+        status: "online",
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
       }).run()
     }
     db.insert(machineSchema.communityBotBinding).values({
@@ -271,9 +306,9 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       blockedPeer: opts?.blocked ? peerBotId : undefined,
     })
 
+  type EnqueueInput = Parameters<typeof communityBotPrivateInbox.enqueuePrivateInboxEvent>[1]
   const enqueueInbox = (
-    overrides: Partial<Parameters<typeof communityBotPrivateInbox.enqueuePrivateInboxEvent>[1]> &
-      Pick<Parameters<typeof communityBotPrivateInbox.enqueuePrivateInboxEvent>[1], "sourceKind" | "sourceId" | "eventType" | "summary" | "promptText">,
+    overrides: Partial<EnqueueInput> & Pick<EnqueueInput, "sourceKind" | "sourceId" | "eventType" | "summary" | "promptText">,
   ) =>
     communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
       ownerUserId: "owner_1",
@@ -1003,7 +1038,12 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     const bigPrompt = "A".repeat(300 * 1024)
     for (let i = 0; i < 2; i++) {
       const d = await createDelivery(wh2.id, {
-        botUserId: "bot_2", externalDeliveryId: `ext_big_${i}`, eventType: "blob", summary: `Big ${i}`, promptText: bigPrompt, nowMs: 1_700_000_800_000 + i,
+        botUserId: "bot_2",
+        externalDeliveryId: `ext_big_${i}`,
+        eventType: "blob",
+        summary: `Big ${i}`,
+        promptText: bigPrompt,
+        nowMs: 1_700_000_800_000 + i,
       })
       events.push(d.delivery)
     }
@@ -1042,9 +1082,29 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
 
     const wh1 = await createWebhook({ name: "M1", provider: "github", tokenHash: "tok_iso_1" })
     const wh2 = await createWebhook({ botUserId: "bot_2", name: "M2", provider: "github", tokenHash: "tok_iso_2" })
-    const d1 = await createDelivery(wh1.id, { externalDeliveryId: "ext_iso_1", eventType: "push", summary: "M1 ok", promptText: "m1-ok", nowMs: 1_700_000_900_000 })
-    const d2a = await createDelivery(wh2.id, { botUserId: "bot_2", externalDeliveryId: "ext_iso_2a", eventType: "push", summary: "M2 boom a", promptText: "m2-boom-a", nowMs: 1_700_000_901_000 })
-    const d2b = await createDelivery(wh2.id, { botUserId: "bot_2", externalDeliveryId: "ext_iso_2b", eventType: "push", summary: "M2 boom b", promptText: "m2-boom-b", nowMs: 1_700_000_902_000 })
+    const d1 = await createDelivery(wh1.id, {
+      externalDeliveryId: "ext_iso_1",
+      eventType: "push",
+      summary: "M1 ok",
+      promptText: "m1-ok",
+      nowMs: 1_700_000_900_000,
+    })
+    const d2a = await createDelivery(wh2.id, {
+      botUserId: "bot_2",
+      externalDeliveryId: "ext_iso_2a",
+      eventType: "push",
+      summary: "M2 boom a",
+      promptText: "m2-boom-a",
+      nowMs: 1_700_000_901_000,
+    })
+    const d2b = await createDelivery(wh2.id, {
+      botUserId: "bot_2",
+      externalDeliveryId: "ext_iso_2b",
+      eventType: "push",
+      summary: "M2 boom b",
+      promptText: "m2-boom-b",
+      nowMs: 1_700_000_902_000,
+    })
     const blockedSched = await createSchedule({
       title: "Blocked DM during throw",
       sourceMessageId: "msg_dm_err_iso",
@@ -1160,16 +1220,38 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     const sched1 = await createSchedule({ title: "Owner1 Standup", recurrence: { freq: "daily", interval: 1 }, startAtMs: baseMs })
     const sched1b = await createSchedule({ title: "Owner1 Extra", recurrence: { freq: "weekly", interval: 1 }, startAtMs: baseMs + 1_000 })
     const sched2 = await createSchedule({
-      ownerUserId: "owner_2", createdByUserId: "bot_2", title: "Owner2 Sync", recurrence: { freq: "weekly", interval: 1 }, startAtMs: baseMs,
+      ownerUserId: "owner_2",
+      createdByUserId: "bot_2",
+      title: "Owner2 Sync",
+      recurrence: { freq: "weekly", interval: 1 },
+      startAtMs: baseMs,
     })
     const claimed = await communitySchedule.claimDueEventOccurrences(db, [sched1, sched2], baseMs + 5_000)
 
     const wh1 = await createWebhook({ name: "LinearProd", provider: "linear", tokenHash: "tok_mo_1" })
     const wh1b = await createWebhook({ name: "SlackAux", provider: "generic", tokenHash: "tok_mo_1b" })
-    const wh2 = await createWebhook({ ownerUserId: "owner_2", botUserId: "bot_2", name: "GitHubProd", provider: "github", tokenHash: "tok_mo_2" })
-    const d1 = await createDelivery(wh1.id, { externalDeliveryId: "mo_1", eventType: "Issue.create", summary: "s1", promptText: "p1", nowMs: baseMs })
+    const wh2 = await createWebhook({
+      ownerUserId: "owner_2",
+      botUserId: "bot_2",
+      name: "GitHubProd",
+      provider: "github",
+      tokenHash: "tok_mo_2",
+    })
+    const d1 = await createDelivery(wh1.id, {
+      externalDeliveryId: "mo_1",
+      eventType: "Issue.create",
+      summary: "s1",
+      promptText: "p1",
+      nowMs: baseMs,
+    })
     const d2 = await createDelivery(wh2.id, {
-      ownerUserId: "owner_2", botUserId: "bot_2", externalDeliveryId: "mo_2", eventType: "push", summary: "s2", promptText: "p2", nowMs: baseMs,
+      ownerUserId: "owner_2",
+      botUserId: "bot_2",
+      externalDeliveryId: "mo_2",
+      eventType: "push",
+      summary: "s2",
+      promptText: "p2",
+      nowMs: baseMs,
     })
 
     const schedForOwnersSpy = vi.spyOn(communitySchedule, "getScheduleEventsForOwners")
@@ -1227,7 +1309,11 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
             db,
             new Map([["owner_1", [wh1.id, wh1b.id]], ["owner_2", [wh2.id]]]),
           )
-          expect([...multiWh.keys()].sort()).toEqual([`owner_1\0bot_1\0${wh1.id}`, `owner_1\0bot_1\0${wh1b.id}`, `owner_2\0bot_2\0${wh2.id}`].sort())
+          expect([...multiWh.keys()].sort()).toEqual([
+            `owner_1\0bot_1\0${wh1.id}`,
+            `owner_1\0bot_1\0${wh1b.id}`,
+            `owner_2\0bot_2\0${wh2.id}`,
+          ].sort())
           expect(multiWh.get(`owner_1\0bot_1\0${wh1.id}`)?.name).toBe("LinearProd")
           expect(multiWh.get(`owner_2\0bot_2\0${wh2.id}`)?.provider).toBe("github")
           expect(waveSizes).toEqual([2, 2])
@@ -1235,15 +1321,41 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       )
 
       // Cross-owner isolation: owner_1 requesting owner_2's IDs returns empty
-      const isolatedSched = await communitySchedule.getScheduleEventsForOwners(db, new Map([["owner_1", [sched2.id]], ["owner_2", [sched1.id]]]))
+      const isolatedSched = await communitySchedule.getScheduleEventsForOwners(
+        db,
+        new Map([["owner_1", [sched2.id]], ["owner_2", [sched1.id]]]),
+      )
       expect(isolatedSched.size).toBe(0)
-      const isolatedWh = await communityBotWebhook.getBotWebhooksForOwners(db, new Map([["owner_1", [wh2.id]], ["owner_2", [wh1.id]]]))
+      const isolatedWh = await communityBotWebhook.getBotWebhooksForOwners(
+        db,
+        new Map([["owner_1", [wh2.id]], ["owner_2", [wh1.id]]]),
+      )
       expect(isolatedWh.size).toBe(0)
 
       // Error-fallback resilience: throwing webhook lookup falls back gracefully for both 1-owner and multi-owner batches
-      const d1Err = await createDelivery(wh1.id, { externalDeliveryId: "mo_err_1", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000 })
-      const d2Err = await createDelivery(wh2.id, { ownerUserId: "owner_2", botUserId: "bot_2", externalDeliveryId: "mo_err_2", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 2_000 })
-      const dSingleErr = await createDelivery(wh1.id, { externalDeliveryId: "mo_err_s", eventType: "e", summary: "s", promptText: "p", nowMs: baseMs + 3_000 })
+      const d1Err = await createDelivery(wh1.id, {
+        externalDeliveryId: "mo_err_1",
+        eventType: "e",
+        summary: "s",
+        promptText: "p",
+        nowMs: baseMs + 2_000,
+      })
+      const d2Err = await createDelivery(wh2.id, {
+        ownerUserId: "owner_2",
+        botUserId: "bot_2",
+        externalDeliveryId: "mo_err_2",
+        eventType: "e",
+        summary: "s",
+        promptText: "p",
+        nowMs: baseMs + 2_000,
+      })
+      const dSingleErr = await createDelivery(wh1.id, {
+        externalDeliveryId: "mo_err_s",
+        eventType: "e",
+        summary: "s",
+        promptText: "p",
+        nowMs: baseMs + 3_000,
+      })
       whForOwnersSpy.mockRejectedValueOnce(new Error("transient multi-owner D1 error"))
       const multiFallback = await dispatchBotPrivateInboxEventsBatch(
         db,
@@ -1319,14 +1431,37 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       title: "DM check", sourceMessageId: "msg_dm_baseline", sourceChannelId: "ch_dm_baseline", startAtMs: baseMs + 1_000,
     })
     const sGroupDm = await createSchedule({
-      createdByUserId: "bot_2", title: "Group DM check", sourceMessageId: "msg_gdm_baseline", sourceChannelId: "ch_gdm_baseline", startAtMs: baseMs + 2_000,
+      createdByUserId: "bot_2",
+      title: "Group DM check",
+      sourceMessageId: "msg_gdm_baseline",
+      sourceChannelId: "ch_gdm_baseline",
+      startAtMs: baseMs + 2_000,
     })
     await communitySchedule.claimDueEventOccurrences(db, [sText, sDm, sGroupDm], baseMs + 5_000)
 
     const wh = await createWebhook({ name: "DeployHook", provider: "github", tokenHash: "tok_base_wh" })
-    const im = await createWebhook({ botUserId: "bot_2", name: "TelegramOps", provider: "telegram", category: "im", tokenHash: "tok_base_im" })
-    await createDelivery(wh.id, { externalDeliveryId: "base_wh_1", eventType: "push", summary: "Deploy ready", promptText: "webhook-deploy", nowMs: baseMs + 6_000 })
-    await createDelivery(im.id, { botUserId: "bot_2", externalDeliveryId: "base_im_1", eventType: "im.message", summary: "Inbound ping", promptText: "im-ping", nowMs: baseMs + 7_000 })
+    const im = await createWebhook({
+      botUserId: "bot_2",
+      name: "TelegramOps",
+      provider: "telegram",
+      category: "im",
+      tokenHash: "tok_base_im",
+    })
+    await createDelivery(wh.id, {
+      externalDeliveryId: "base_wh_1",
+      eventType: "push",
+      summary: "Deploy ready",
+      promptText: "webhook-deploy",
+      nowMs: baseMs + 6_000,
+    })
+    await createDelivery(im.id, {
+      botUserId: "bot_2",
+      externalDeliveryId: "base_im_1",
+      eventType: "im.message",
+      summary: "Inbound ping",
+      promptText: "im-ping",
+      nowMs: baseMs + 7_000,
+    })
 
     const surfaceBatchWaves: number[] = []
     const pushedByMachine: Array<{ machineId: string; count: number }> = []

@@ -980,7 +980,12 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       sessionId: "sess-uncommitted",
       msg: { id: "set-failure", text: "hello" },
       managerOpts: {
-        timeline: timelineStub({ setSession: () => false, recordSessionStall: () => true, clearSessionStall: () => true, forgetSession: () => true }),
+        timeline: timelineStub({
+          setSession: () => false,
+          recordSessionStall: () => true,
+          clearSessionStall: () => true,
+          forgetSession: () => true,
+        }),
         onAgentSession,
         onRuntimeSessionEstablished,
         onRuntimeSpawnFailed,
@@ -1052,7 +1057,12 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       managerOpts: {
         timeline: timelineStub({
           resumeSessionId: () => "sess-poison",
-          resolveResumeSession: () => ({ kind: "session", sessionId: "sess-poison", stalledSessionId: "sess-poison", fencedSessionId: null }),
+          resolveResumeSession: () => ({
+            kind: "session",
+            sessionId: "sess-poison",
+            stalledSessionId: "sess-poison",
+            fencedSessionId: null,
+          }),
           recordSessionStall: () => true,
           clearSessionStall: () => true,
           forgetSession,
@@ -1092,7 +1102,12 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       managerOpts: {
         timeline: timelineStub({
           resumeSessionId: () => "sess-poison",
-          resolveResumeSession: () => ({ kind: "session", sessionId: "sess-poison", stalledSessionId: "sess-poison", fencedSessionId: null }),
+          resolveResumeSession: () => ({
+            kind: "session",
+            sessionId: "sess-poison",
+            stalledSessionId: "sess-poison",
+            fencedSessionId: null,
+          }),
           recordSessionStall: () => true,
           clearSessionStall,
           forgetSession: () => true,
