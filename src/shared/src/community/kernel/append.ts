@@ -501,6 +501,7 @@ async function commitAppendBatch(
   }
 
   if (cmd.forumThread) {
+    const participants = [...new Set(cmd.forumThread.participantIds ?? [cmd.authorId])];
     statements.push(
       db.insert(communityChannel).values({
         id: cmd.forumThread.id,
@@ -510,27 +511,15 @@ async function commitAppendBatch(
         name: cmd.forumThread.name,
         type: "thread",
         topic: "",
-        creatorId: cmd.authorId,
+        creatorId: cmd.forumThread.creatorId ?? cmd.authorId,
         createdAt: now,
       }),
-      db
-        .insert(accountChannelCursor)
-        .values({
-          accountId: cmd.authorId,
-          channelId: cmd.forumThread.id,
-          participating: 1,
-          floorSeq: 0,
-          readSeq: 0,
-          hasUnread: 0,
-          updatedRev: 0,
-        })
-        .onConflictDoNothing(),
-      db.insert(communityChannelMember).values({
-        channelId: cmd.forumThread.id,
-        userId: cmd.authorId,
-        relation: "notify",
-        source: "spoke",
-      }),
+      db.insert(accountChannelCursor).values(participants.map((accountId) => ({
+        accountId, channelId: cmd.forumThread!.id, participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 0, updatedRev: 0,
+      }))).onConflictDoNothing(),
+      db.insert(communityChannelMember).values(participants.map((userId) => ({
+        channelId: cmd.forumThread!.id, userId, relation: "notify", source: userId === cmd.authorId ? "spoke" : "added",
+      }))).onConflictDoNothing(),
     );
   }
   if (cmd.extraStatements?.length) statements.push(...cmd.extraStatements);

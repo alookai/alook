@@ -320,6 +320,8 @@ export interface InboxPullRequest {
   ackCursors?: Cursor[];
   /** When true, server acknowledges the returned page's cursors in the same request. */
   ackPulled?: boolean;
+  channelId?: ChannelId;
+  excludeChannelIds?: ChannelId[];
 }
 export interface InboxPullResponse {
   /** Flat agent-facing messages drained this pull (JSONL on the wire). */
@@ -1481,11 +1483,9 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       return formatRef({ server: scope.serverHandle, channel: scope.name, ...seqPart });
     }
     case "by-root-seq": {
-      // Thread: `/server/<parent-channel>/#<rootSeq>` or `/.group/<groupId>/#<rootSeq>` (with optional `#<seq>`).
       if (scope.rootSeq === undefined) return null;
-      if (scope.groupId !== undefined) {
-        return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq, ...seqPart });
-      }
+      if (scope.groupId !== undefined) return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq, ...seqPart });
+      if (scope.peerSegment !== undefined) return formatRef({ server: DM_SERVER, channel: scope.peerSegment, threadRootSeq: scope.rootSeq, ...seqPart });
       if (scope.serverHandle === undefined || scope.parentName === undefined) return null;
       return formatRef({ server: scope.serverHandle, channel: scope.parentName, threadRootSeq: scope.rootSeq, ...seqPart });
     }

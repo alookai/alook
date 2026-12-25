@@ -1,4 +1,4 @@
-import { eq, and, asc, desc, exists, getTableColumns, gt, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { aliasedTable, eq, and, asc, desc, exists, getTableColumns, gt, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
@@ -263,10 +263,13 @@ export async function getDMPeer(
 }
 
 export function dmPeerReadableSql(db: Database, userId: string | SQLWrapper, channelId: SQLWrapper) {
+  const dmAnchor = aliasedTable(communityChannel, "message_dm_anchor");
   const peer = alias(communityChannelMember, "message_dm_peer");
-  const hasPeer = db.select({ id: peer.id }).from(peer)
-    .where(and(eq(peer.channelId, channelId), eq(peer.relation, "access"), ne(peer.userId, userId)));
+  const hasPeer = db.select({ id: dmAnchor.id }).from(dmAnchor)
+    .leftJoin(peer, and(eq(peer.channelId, dmAnchor.id), eq(peer.relation, "access"), ne(peer.userId, userId)))
+    .where(and(eq(dmAnchor.id, channelId), or(sql`${dmAnchor.type} <> 'dm'`, isNotNull(peer.userId))));
   const blocked = db.select({ id: communityFriendship.id }).from(peer)
+    .innerJoin(dmAnchor, and(eq(dmAnchor.id, peer.channelId), sql`${dmAnchor.type} = 'dm'`))
     .crossJoin(communityFriendship)
     .where(and(
       eq(peer.channelId, channelId),
@@ -322,4 +325,24 @@ export async function listReadableDmMemberUserIds(
   const [pair] = await buildListReadableDmMemberPairsQuery(db, channelId);
   if (!pair || pair.blockOutId !== null || pair.blockInId !== null) return [];
   return [pair.userA, pair.userB];
+}
+
+export async function listDmIdsWithSidechats(db: Database, dmChannelIds: readonly string[]): Promise<Set<string>> {
+  const uniqueIds = [...new Set(dmChannelIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return new Set();
+  const ids = jsonTextSet(db, uniqueIds).as("dm_sidechat_ids");
+  const child = db.select({ id: communityChannel.id }).from(communityChannel)
+    .where(and(eq(communityChannel.parentChannelId, ids.value), eq(communityChannel.type, "thread"), eq(communityChannel.archived, 0)));
+  return new Set((await db.select({ id: ids.value }).from(ids).where(exists(child))).map((r) => r.id));
+}
+
+export async function resolveOwnerDmOrThreadTarget(
+  db: Database, ownerId: string, botId: string, targetChannelId?: string,
+): Promise<string | null> {
+  const dm = await createOrGetDM(db, { userId1: ownerId, userId2: botId });
+  if (!targetChannelId || targetChannelId === dm.id) return dm.id;
+  const [child] = await db.select({ id: communityChannel.id }).from(communityChannel)
+    .where(and(eq(communityChannel.id, targetChannelId), eq(communityChannel.parentChannelId, dm.id), eq(communityChannel.type, "thread"), eq(communityChannel.archived, 0)))
+    .limit(1);
+  return child?.id ?? null;
 }

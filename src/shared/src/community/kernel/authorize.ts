@@ -1,4 +1,4 @@
-import { aliasedTable, and, eq, isNull, ne, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { aliasedTable, and, eq, isNull, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   DM_SERVER,
@@ -107,7 +107,7 @@ function dmFriendshipCols(
   accountId: string,
   peerIdCol: SQLWrapper,
   includeComm: boolean,
-  guardDmType: boolean,
+  dmGuardExpr?: SQL<unknown>,
 ) {
   const sub = (status: string, fwd: boolean) => {
     const q = fwd
@@ -121,8 +121,8 @@ function dmFriendshipCols(
           WHERE f.requester_id = ${peerIdCol} AND f.status = ${status} AND +f.addressee_id = ${accountId}
           LIMIT 1
         )`;
-    return guardDmType
-      ? sql<string | null>`CASE WHEN ${communityChannel.type} = 'dm' THEN ${q} ELSE NULL END`
+    return dmGuardExpr
+      ? sql<string | null>`CASE WHEN ${dmGuardExpr} THEN ${q} ELSE NULL END`
       : sql<string | null>`${q}`;
   };
   return {
@@ -188,10 +188,11 @@ function joinThreadAndCursor<T extends JoinQuery>(
 }
 
 function finalizeThreadRef(
-  row: (RawAuthChannelRow & { rootMessageId: string | null; th?: RawChRow | null }) | undefined,
+  row: (RawAuthChannelRow & { rootMessageId?: string | null; th?: RawChRow | null }) | undefined,
   accountId: string,
   seqNum: number,
   threadRef: ChannelRef | undefined,
+  includeComm = false,
 ): KernelResolveResult {
   const anchorAuth = evaluateResolvedAuthRow(row, accountId, { includeCommunicationChecks: false });
   if (!anchorAuth.ok) return anchorAuth;
@@ -226,7 +227,7 @@ function finalizeThreadRef(
     },
     accountId,
     {
-      includeCommunicationChecks: false,
+      includeCommunicationChecks: includeComm,
       canonicalRef: threadRef,
       parentChannel: anchorAuth.resolved.channel,
     },
@@ -243,6 +244,7 @@ export function buildChannelIdAuthQuery(
   const dmPeer = alias(communityChannelMember, "k_id_dm_peer");
   const peerU = alias(user, "k_id_peer_u");
   const anchorId = sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`;
+  const isDmAnchor = or(eq(communityChannel.type, "dm"), eq(a.parentCh.type, "dm"))!;
   const anchorCatId = sql<string | null>`
     CASE WHEN ${communityChannel.parentChannelId} IS NOT NULL THEN ${a.parentCh.categoryId} ELSE ${communityChannel.categoryId} END
   `;
@@ -259,7 +261,7 @@ export function buildChannelIdAuthQuery(
         dmPeerName: col<string | null>(peerU.name, "k_dm_peer_name"),
         dmPeerDisc: col<string | null>(peerU.discriminator, "k_dm_peer_disc"),
         viewerReadSeq: viewerWatermarkCol(a.cur),
-        ...dmFriendshipCols(accountId, dmPeer.userId, includeComm, true),
+        ...dmFriendshipCols(accountId, dmPeer.userId, includeComm, isDmAnchor),
       })
       .from(communityChannel)
       .leftJoin(a.parentCh, eq(a.parentCh.id, communityChannel.parentChannelId))
@@ -275,13 +277,13 @@ export function buildChannelIdAuthQuery(
     .leftJoin(
       dmPeer,
       and(
-        eq(communityChannel.type, "dm"),
-        eq(dmPeer.channelId, communityChannel.id),
+        isDmAnchor,
+        eq(dmPeer.channelId, anchorId),
         eq(dmPeer.relation, "access"),
         ne(dmPeer.userId, accountId),
       ),
     )
-    .leftJoin(peerU, and(eq(communityChannel.type, "dm"), eq(peerU.id, dmPeer.userId)))
+    .leftJoin(peerU, and(isDmAnchor, eq(peerU.id, dmPeer.userId)))
     .where(whereExpr)
     .limit(1);
 }
@@ -337,7 +339,7 @@ export async function resolveAndAuthorize(
       ) ?? undefined;
     return evaluateResolvedAuthRow(row, input.accountId, { includeCommunicationChecks: includeComm, canonicalRef });
   }
-  if (parsed.server === DM_SERVER) return resolveDmRef(db, input.accountId, parsed.channel, includeComm);
+  if (parsed.server === DM_SERVER) return resolveDmRef(db, input.accountId, parsed.channel, includeComm, parsed.threadRootSeq);
   if (parsed.server === GROUP_SERVER) {
     return resolveGroupThreadRef(db, input.accountId, parsed.channel, parsed.threadRootSeq ?? 0);
   }
@@ -351,13 +353,15 @@ async function resolveDmRef(
   accountId: string,
   peerSegment: string,
   includeComm: boolean,
+  threadRootSeq?: number,
 ): Promise<KernelResolveResult> {
   const peerHandle = parseNameAndTag(peerSegment);
   if (!peerHandle) return { ok: false, status: 400, code: "invalid_ref", error: "invalid dm peer handle" };
   const a = makeAuthAliases("k_dm");
   const peerU = alias(user, "k_dm_peer_u");
   const peerCm = alias(communityChannelMember, "k_dm_peer_cm");
-  const [dmRow] = await db
+  const lookupSeq = threadRootSeq !== undefined && threadRootSeq > 0 ? threadRootSeq : null;
+  const base = db
     .select({
       ch: projectChCols(communityChannel, "k_ch"),
       ...selfCols(a),
@@ -367,15 +371,18 @@ async function resolveDmRef(
       peerName: col<string>(peerU.name, "k_dm_peer_name"),
       peerDisc: col<string>(peerU.discriminator, "k_dm_peer_disc"),
       viewerReadSeq: viewerWatermarkCol(a.cur),
-      ...dmFriendshipCols(accountId, peerU.id, includeComm, false),
+      ...(lookupSeq !== null ? { viewerNotifyId: col<string | null>(a.notify.id, "k_viewer_notify_id"), rootMessageId: col<string | null>(a.rootMsg.id, "k_root_id"), th: projectChCols(a.th, "k_th") } : {}),
+      ...dmFriendshipCols(accountId, peerU.id, includeComm),
     })
     .from(peerU)
     .innerJoin(peerCm, and(eq(peerCm.userId, peerU.id), eq(peerCm.relation, "access")))
     .innerJoin(communityChannel, and(eq(communityChannel.id, peerCm.channelId), eq(communityChannel.type, "dm")))
     .innerJoin(a.acc, and(eq(a.acc.channelId, communityChannel.id), eq(a.acc.userId, accountId), eq(a.acc.relation, "access")))
     .leftJoin(a.u, eq(a.u.id, accountId))
-    .leftJoin(a.bot, eq(a.bot.userId, accountId))
-    .leftJoin(a.cur, and(eq(a.cur.accountId, accountId), eq(a.cur.channelId, communityChannel.id)))
+    .leftJoin(a.bot, eq(a.bot.userId, accountId));
+  const [dmRow] = await (lookupSeq !== null
+    ? joinThreadAndCursor(base, a, accountId, lookupSeq)
+    : base.leftJoin(a.cur, and(eq(a.cur.accountId, accountId), eq(a.cur.channelId, communityChannel.id))))
     .where(
       and(
         sql`${peerU.name} COLLATE NOCASE = ${peerHandle.name}`,
@@ -386,10 +393,15 @@ async function resolveDmRef(
     )
     .limit(1);
   if (!dmRow) return { ok: false, status: 404, code: "not_found", error: "dm not found" };
+  const peerSeg = formatHandle(dmRow.peerName, dmRow.peerDisc);
+  if (threadRootSeq !== undefined) {
+    const ref = formatCanonicalRef({ type: "thread", peerSegment: peerSeg, rootSeq: lookupSeq ?? 0 }) ?? undefined;
+    return finalizeThreadRef(dmRow, accountId, lookupSeq ?? 0, ref, includeComm);
+  }
   return evaluateResolvedAuthRow(dmRow, accountId, {
     includeCommunicationChecks: includeComm,
     canonicalRef:
-      formatCanonicalRef({ type: "dm", peerSegment: formatHandle(dmRow.peerName, dmRow.peerDisc) }) ?? undefined,
+      formatCanonicalRef({ type: "dm", peerSegment: peerSeg }) ?? undefined,
   });
 }
 

@@ -322,7 +322,7 @@ export async function getLatestUnreadMessagesForAgents(
     const visibleParentIds = [
       ...new Set([
         ...scope.topLevelServerChannels.map((c) => c.id),
-        ...scope.dmAndGroupChannels.filter((c) => c.type === "group_dm").map((c) => c.id),
+        ...scope.dmAndGroupChannels.filter((c) => c.type === "group_dm" || c.type === "dm").map((c) => c.id),
       ]),
     ];
 

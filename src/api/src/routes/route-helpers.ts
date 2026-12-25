@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
@@ -296,7 +296,7 @@ export async function resolveChannelRenameTarget(
       ),
     ]
   }
-  if (parsed.server === DM_SERVER || parsed.threadRootSeq === undefined) {
+  if (parsed.threadRootSeq === undefined) {
     return [null, Response.json({ error: "only side threads can be renamed" }, { status: 400 })]
   }
   const resolved = await resolveTargetForMember(db, actor.userId, ref, {

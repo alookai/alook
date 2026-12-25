@@ -8,7 +8,7 @@ import { user } from "../../schema"
 import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community/bot-creation"
 import { buildBotCreationStatements, getMachineForOwner, isBotEntitlementLimitError } from "./bot"
 import { getBotCapacitySummary } from "../product-plan"
-import { createOrGetDM } from "./dm"
+import { resolveOwnerDmOrThreadTarget } from "./dm"
 import { createMessage } from "./message"
 import { computeDiscriminator } from "../../../lib/discriminator"
 import { withUniqueDiscriminator } from "../user"
@@ -81,7 +81,8 @@ export async function submitCreationRequest(
   const bots: BotCreationItem[] = input.bots.map((bot, index) => ({ ...bot, itemId: nanoid(), description: bot.description ?? "", model: bot.model ?? null,
     reasoningEffort: configured[index]!.reasoningEffort, machineName: configured[index]!.machine.displayName,
     createdBot: null }))
-  const targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
+  const targetChannelId = await resolveOwnerDmOrThreadTarget(db, ownerId, requesterId, input.targetChannelId)
+  if (!targetChannelId) throw new BotCreationError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: targetChannelId, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
   try {

@@ -205,7 +205,7 @@ async function resolveScopeRefs(
   ];
   const [dmPeers, fetchedParents, servers, parentMsgs] = await Promise.all([
     chunkedQuery(
-      channels.filter((c) => c.type === "dm").map((c) => c.id),
+      uniq(channels.flatMap((c) => c.type === "dm" ? [c.id] : c.parentChannelId && !c.serverId ? [c.parentChannelId] : [])),
       (ids) =>
         db
           .select({
@@ -264,11 +264,12 @@ async function resolveScopeRefs(
 
   const out = new Map<string, PrefetchedScopeInfo>();
   for (const ch of channels) {
-    const peerSegment = ch.type === "dm" ? peerByDm.get(ch.id) : undefined;
+    const parent = ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined;
+    const peerSegment = ch.type === "dm" ? peerByDm.get(ch.id) : parent?.type === "dm" ? peerByDm.get(parent.id) : undefined;
     if (ch.type === "dm" && !peerSegment) throw new Error("DM peer identity unavailable");
     const info = buildScopeInfo(ch, {
       peerSegment,
-      parent: ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined,
+      parent,
       rootSeq: ch.parentMessageId ? parentSeqById.get(ch.parentMessageId) : undefined,
       serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
     });
@@ -425,9 +426,11 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
       const parent = discovery.channelById.get(ch.parentChannelId);
       const rootSeq = discovery.parentMessageSeqByThreadId.get(id);
       if (parent && rootSeq !== undefined) {
+        const peer = parent.type === "dm" ? discovery.dmPeerByChannelId.get(parent.id) : undefined;
         const info = buildScopeInfo(ch, {
           parent: { id: parent.id, name: parent.name, type: parent.type },
           rootSeq,
+          peerSegment: peer ? formatHandle(peer.otherUserName, peer.otherUserDiscriminator) : undefined,
           serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
         });
         if (info) prefetchedScopeRefs.set(id, info);
@@ -590,7 +593,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
   }
   const visibleParentIds = [
     ...anchorScope.topLevelServerChannels.map((c) => c.id),
-    ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm").map((c) => c.id),
+    ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm" || c.type === "dm").map((c) => c.id),
   ];
   const [candidateNonThreadIds, candidateThreads] = await batchUnreadCandidatesAndThreads(
     db,

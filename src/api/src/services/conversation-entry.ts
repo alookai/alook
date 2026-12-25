@@ -757,7 +757,8 @@ export async function readCommunityConversationEntry(
         canCreateDiscussion:
           canSend
           && !channel.parentChannelId
-          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"),
+          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"
+            || (channel.type === "dm" && peer?.kind === "bot" && peer.ownedByViewer === true)),
         ...(target.access.surface === "channel" && target.access.isPrivate !== undefined
           ? { isPrivate: target.access.isPrivate }
           : {}),

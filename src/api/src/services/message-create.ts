@@ -13,7 +13,7 @@ const log = createLogger({ service: "api-community-message-create" })
 
 export type ApiMessageTarget =
   | { kind: "channel"; channelId: string; serverId: string }
-  | { kind: "thread"; channelId: string; parentChannelId: string; serverId: string | null }
+  | { kind: "thread"; channelId: string; parentChannelId: string; serverId: string | null; dmOtherUserId?: string }
   | { kind: "dm"; channelId: string; otherUserId: string }
   | { kind: "group_dm"; channelId: string }
   | { kind: "forum"; channelId: string; serverId: string }
@@ -517,10 +517,10 @@ export async function createCommunityMessage(
   const questionAssigneeUserIds =
     type === DECISION_CARD_MESSAGE_TYPE
       ? isDmTarget(target)
-        ? target.otherUserId !== authorId
-          ? [target.otherUserId]
-          : []
-        : [...mentionTargets].filter((userId) => userId !== authorId)
+        ? target.otherUserId !== authorId ? [target.otherUserId] : []
+        : mentionTargets.size > 0
+          ? [...mentionTargets].filter((userId) => userId !== authorId)
+          : target.kind === "thread" && target.dmOtherUserId && target.dmOtherUserId !== authorId ? [target.dmOtherUserId] : []
       : undefined
 
   const baseMessageData: Omit<
@@ -731,7 +731,7 @@ export async function createCommunityMessage(
           topic: "",
           position: 0,
           parentChannelId: target.channelId,
-          creatorId: authorId,
+          creatorId: params.forumThread.creatorId ?? authorId,
           messageCount: 0,
           archived: false,
           postingPolicy: "everyone",

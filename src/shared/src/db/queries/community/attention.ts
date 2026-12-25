@@ -172,10 +172,10 @@ export async function getAccountAttentionProjectionWithChannels(
   }
 
   const mentionAnchorIds = [
-    ...new Set([...visibleTopLevelChannels.map((c) => c.id), ...discovery.groupDmChannelIds]),
+    ...new Set([...visibleTopLevelChannels.map((c) => c.id), ...discovery.groupDmChannelIds, ...discovery.dmChannelIds]),
   ];
   const mentionAnchorSet = new Set(mentionAnchorIds);
-  const questionAnchorSet = new Set([...mentionAnchorIds, ...discovery.dmChannelIds]);
+  const questionAnchorSet = mentionAnchorSet;
   const rawMentionBatch = r2.get(mentionSlot);
   const mentionsTruncatedRaw = rawMentionBatch.length > limit;
   const mappedMentions = rawMentionBatch
@@ -350,7 +350,7 @@ export async function getAccountAttentionProjectionWithChannels(
   }
 
   const allAssignedQuestions = rawPendingQuestionRows.filter((row) =>
-    isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.channelId)),
+    isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.parentChannelId ?? row.channelId)),
   );
   const hasMoreTodos = allAssignedQuestions.length > todoLimit;
   const assignedQuestions = allAssignedQuestions.slice(0, todoLimit);
@@ -433,11 +433,11 @@ export async function getAccountAttentionProjectionWithChannels(
   ].filter((id) => !preloadedOpenerSet.has(id));
   const unreadDmIdSet = new Set(dmRows.map((r) => r.channelId));
   const extraQuestionDmRows = [
-    ...new Set(
-      assignedQuestions.flatMap((r) =>
-        readableDmIdSet.has(r.channelId) && !unreadDmIdSet.has(r.channelId) ? [r.channelId] : [],
-      ),
-    ),
+    ...new Set([
+      ...assignedQuestions.map((r) => r.parentChannelId ?? r.channelId),
+      ...groupDmThreadRows.map((r) => r.parentChannelId),
+      ...mentionScopeRows.flatMap((r) => (r.parentChannelId ? [r.parentChannelId] : [])),
+    ].filter((id) => readableDmIdSet.has(id) && !unreadDmIdSet.has(id))),
   ].flatMap((id) => {
     const peer = discovery.dmPeerByChannelId.get(id);
     return peer ? [peer] : [];
@@ -452,7 +452,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const referencedGroupDmIds = [
     ...new Set([
       ...groupDmRows.map((r) => r.channelId),
-      ...groupDmThreadRows.map((r) => r.parentChannelId),
+      ...groupDmThreadRows.flatMap((r) => groupDmIdSet.has(r.parentChannelId) ? [r.parentChannelId] : []),
       ...[...mentionScopeRows, ...assignedQuestions].flatMap((r) => {
         if (groupDmIdSet.has(r.channelId)) return [r.channelId];
         if (r.parentChannelId && groupDmIdSet.has(r.parentChannelId)) return [r.parentChannelId];
@@ -636,7 +636,7 @@ export async function getAccountAttentionProjectionWithChannels(
             ch.serverId === null
             && ch.type === "thread"
             && ch.parentChannelId !== null
-            && groupDmOwnerById.has(ch.parentChannelId)
+            && (groupDmOwnerById.has(ch.parentChannelId) || dmOwnerById.has(ch.parentChannelId))
           )
         ),
     );

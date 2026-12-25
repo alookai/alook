@@ -70,7 +70,9 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = await queries.user.getUserPublic(db, actor.ownerUserId)
+      const targetRef = parsed.data.targetChannelId
+        ? await queries.communityAgentInbox?.resolveUnreadNoticeChannel?.(db, { channelId: result.row.channelId }, actor.userId) : null
+      const owner = targetRef ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
       const channelCount = result.row.spec.categories.reduce(
         (sum, category) => sum + category.channels.length,
         0,
@@ -84,7 +86,7 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
           channelCount,
           memberCount: result.row.spec.members.length,
           cardMessageId: result.row.messageId,
-          dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
+          dmRef: targetRef ?? (owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null),
           hint: "Your owner must approve this request in DM before the server is created.",
         },
         result.isNew ? 201 : 200,

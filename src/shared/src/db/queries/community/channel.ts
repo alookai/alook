@@ -104,7 +104,7 @@ export function messageChannelReadableSql(
   channel: Parameters<typeof channelReadableSql>[1],
 ) {
   return and(channelReadableSql(userId, channel),
-    or(ne(channel.type, "dm"), dmPeerReadableSql(db, userId, channel.id)))!;
+    or(and(ne(channel.type, "dm"), or(ne(channel.type, "thread"), isNotNull(channel.serverId))), dmPeerReadableSql(db, userId, sql<string>`COALESCE(${channel.parentChannelId}, ${channel.id})`)))!;
 }
 
 export async function listReadableMessageChannelsForUser(db: Database, userId: string, channelIds: readonly string[]) {

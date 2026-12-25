@@ -125,7 +125,7 @@ export interface KernelAppendMessageCommand {
   mentions?: ReadonlyArray<{ userId: string; kind: string }>;
   participants?: ReadonlyArray<{ userId: string; source: string; floorSeq?: number }>;
   questionAssigneeUserIds?: readonly string[];
-  forumThread?: { id: string; serverId: string; name: string };
+  forumThread?: { id: string; serverId: string | null; name: string; creatorId?: string; participantIds?: readonly string[] };
   extraStatements?: readonly BatchItem<"sqlite">[];
   includeAuthorProfile?: boolean;
   advanceAuthorRead?: boolean;

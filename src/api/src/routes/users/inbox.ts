@@ -398,6 +398,13 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         ),
       ])
       const { markedCount, resolvedChannels, prefetchedScopeRefs } = pulled
+      const { channelId: onlyChId, excludeChannelIds } = parsed.data
+      if (onlyChId || excludeChannelIds?.length) {
+        const blocked = excludeChannelIds?.length ? new Set(excludeChannelIds) : null
+        const keep = (id: string) => (!onlyChId || id === onlyChId) && !blocked?.has(id)
+        pulled.allIds = pulled.allIds.filter(keep)
+        pulled.mentionsIds = pulled.mentionsIds.filter(keep)
+      }
       const rows =
         pulled.allIds.length === 0 && pulled.mentionsIds.length === 0
           ? []

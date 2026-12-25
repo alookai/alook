@@ -155,11 +155,12 @@ function queryDmAccessMembers(db: Database, channelIds: readonly string[]) {
 function formatDmPeerRef(
   members: ReadonlyArray<{ userId?: string; name: string; discriminator: string }> | undefined,
   botUserId?: string,
+  rootSeq?: number,
 ): ChannelRef | null {
   if (!botUserId) return null;
   const peer = members?.find((m) => m.userId !== botUserId);
   return peer && peer.name && peer.discriminator
-    ? formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) })
+    ? formatCanonicalRef({ type: rootSeq !== undefined ? "thread" : "dm", peerSegment: formatHandle(peer.name, peer.discriminator), rootSeq })
     : null;
 }
 
@@ -191,6 +192,10 @@ async function resolveHintedNoticeChannel(
       .leftJoin(srv, eq(srv.id, communityChannel.serverId))
       .where(eq(communityChannel.id, ch.parentChannelId))
       .limit(1);
+    if (row?.parentType === "dm") {
+      if (!botUserId || row.rootSeq === null) return null;
+      return formatDmPeerRef(await queryDmAccessMembers(db, [ch.parentChannelId]), botUserId, row.rootSeq);
+    }
     return row ? formatNonDmJoinedNoticeChannel({ ...ch, ...row }) : null;
   }
   if (!ch.serverId) return null;
@@ -248,9 +253,12 @@ export async function resolveUnreadNoticeChannelsBatch(
 
   const nonDmRefByChannel = new Map<string, ChannelRef | null>();
   const dmChannelIdSet = new Set<string>();
+  const dmThreadByChannel = new Map<string, { dmId: string; rootSeq: number }>();
   for (const row of rows) {
     if ((row.type ?? "text") === "dm") {
       dmChannelIdSet.add(row.id);
+    } else if (row.parentChannelId && row.parentMessageId && row.parentType === "dm" && row.rootSeq !== null) {
+      dmThreadByChannel.set(row.id, { dmId: row.parentChannelId, rootSeq: row.rootSeq });
     } else {
       nonDmRefByChannel.set(row.id, formatNonDmJoinedNoticeChannel(row));
     }
@@ -259,8 +267,8 @@ export async function resolveUnreadNoticeChannelsBatch(
   const dmIdsToQuery = [
     ...new Set(
       [...uniqueRequests.values()]
-        .filter((req) => req.botUserId && dmChannelIdSet.has(req.channelId))
-        .map((req) => req.channelId),
+        .filter((req) => req.botUserId && (dmChannelIdSet.has(req.channelId) || dmThreadByChannel.has(req.channelId)))
+        .map((req) => dmThreadByChannel.get(req.channelId)?.dmId ?? req.channelId),
     ),
   ];
   const dmMembersByChannel = new Map<string, Array<{ userId: string; name: string; discriminator: string }>>();
@@ -273,10 +281,11 @@ export async function resolveUnreadNoticeChannelsBatch(
   }
 
   for (const [key, req] of uniqueRequests) {
+    const dmThread = dmThreadByChannel.get(req.channelId);
     result.set(
       key,
-      dmChannelIdSet.has(req.channelId)
-        ? formatDmPeerRef(dmMembersByChannel.get(req.channelId), req.botUserId)
+      dmChannelIdSet.has(req.channelId) || dmThread
+        ? formatDmPeerRef(dmMembersByChannel.get(dmThread?.dmId ?? req.channelId), req.botUserId, dmThread?.rootSeq)
         : (nonDmRefByChannel.get(req.channelId) ?? null),
     );
   }

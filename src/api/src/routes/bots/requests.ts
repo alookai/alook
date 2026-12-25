@@ -111,7 +111,9 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = await queries.user.getUserPublic(db, actor.ownerUserId)
+      const targetRef = parsed.data.targetChannelId
+        ? await queries.communityAgentInbox?.resolveUnreadNoticeChannel?.(db, { channelId: result.row.channelId }, actor.userId) : null
+      const owner = targetRef ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
       return c.json(
         {
           kind: "bot_creation_request",
@@ -119,7 +121,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           status: result.row.status,
           count: result.row.bots.length,
           cardMessageId: result.row.messageId,
-          dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
+          dmRef: targetRef ?? (owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null),
           hint: "Your owner must approve this request in DM before any bots are created.",
         },
         result.isNew ? 201 : 200,

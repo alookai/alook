@@ -428,6 +428,7 @@ export function foldAccountDiscovery(
   const visibleParentIdSet = new Set([
     ...visibleTopLevelChannels.map((c) => c.id),
     ...groupDmChannelIds,
+    ...dmChannelIds,
   ]);
   const candidateServerThreads: ParticipatingCandidateThread[] = [];
   const candidateGroupDmThreads: ParticipatingCandidateThread[] = [];

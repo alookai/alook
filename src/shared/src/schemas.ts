@@ -250,6 +250,7 @@ export const HostAgentCloneSnapshotSchema = z.object({
   workingSince: z.string().min(1).max(64).nullable().optional(),
   backend: z.string().min(1).max(64).nullable().optional(),
   model: z.string().min(1).max(128).nullable().optional(),
+  channelId: z.string().min(1).max(128).nullable().optional(),
 });
 export type HostAgentCloneSnapshot = z.infer<typeof HostAgentCloneSnapshotSchema>;
 
@@ -584,6 +585,8 @@ export const CommunityAgentInboxPullRequestSchema = z.object({
   maxBytes: z.number().int().min(1).max(1024 * 1024).optional(),
   ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
   ackPulled: z.boolean().optional(),
+  channelId: z.string().min(1).max(128).optional(),
+  excludeChannelIds: z.array(z.string().min(1).max(128)).max(200).optional(),
 });
 export type CommunityAgentInboxPullRequest = z.infer<typeof CommunityAgentInboxPullRequestSchema>;
 

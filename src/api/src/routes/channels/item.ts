@@ -73,7 +73,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
     const channel = auth.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
-    const [archivedPost, canCommunicateRaw, pinnedAt] = await Promise.all([
+    const [archivedPost, canCommunicateRaw, pinnedAt, dmOwnedBot] = await Promise.all([
       channel.archived ? readArchivedForumPost(db, userId, channel) : Promise.resolve(true),
       auth.value.surface === "dm"
         ? queries.communityFriendship.areFriends(db, userId, auth.value.dm.otherUserId)
@@ -83,6 +83,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       channel.type === "thread" && channel.serverId
         ? queries.communityThreadPin.getThreadPin(db, userId, channelId)
         : Promise.resolve(undefined),
+      auth.value.surface === "dm" ? queries.communityBot?.getBotOwnedBy?.(db, auth.value.dm.otherUserId, userId) : null,
     ])
     const readable = !channel.archived || Boolean(archivedPost)
     const communicable = readable && canCommunicateRaw
@@ -95,7 +96,8 @@ export const channelItemRoutes = new Hono<AppEnv>()
         canCreateDiscussion:
           communicable
           && !channel.parentChannelId
-          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"),
+          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"
+            || (channel.type === "dm" && Boolean(dmOwnedBot?.isActive))),
       },
     )
   })
@@ -127,7 +129,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       }
       if (
         !isSideThread
-        || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type))
+        || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type) && access.value.anchor.type !== "dm")
       ) {
         return c.json({ error: "only side threads can be renamed" }, 400)
       }
@@ -433,6 +435,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       if (isForum(parentType)) {
         return c.json({ error: "delete the forum opener message instead" }, 409)
       }
+      if (parentType === "dm") return c.json({ error: "DM threads cannot be deleted" }, 403)
     }
     if (!access.canManage) return c.json({ error: "forbidden" }, 403)
 
@@ -618,7 +621,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: access.error }, access.status)
     const channel = access.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
-    if (channel.type === "dm") {
+    const isOwnedBotDm = channel.type === "dm" && access.value.surface === "dm"
+      && Boolean(await queries.communityBot?.getBotOwnedBy?.(db, access.value.dm.otherUserId, userId))
+    if (channel.type === "dm" && !isOwnedBotDm) {
       return writeCommunityContractJson(
         await readCommunityThreadsResource(db, userId, channel, [], undefined, undefined, contract),
         contract,

@@ -3,22 +3,20 @@ import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {
   createDmForUser,
+  createDmThreadForOwnerBot,
   createServerChannelForUser,
   createThreadForUser,
 } from "../../services/create-channels"
 import { getPrimaryDb } from "../../services/db"
 import { withIdempotency } from "../../services/idempotency"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps } from "../route-helpers"
+import { makeDispatchDeps, makeFanoutDeps } from "../route-helpers"
 
 export const channelCreateRoutes = new Hono<AppEnv>().post(
   "/",
   requireCommunityActor(),
   async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "bot") {
-      return c.json({ error: "forbidden: creating channels is not available to bots" }, 403)
-    }
     const actorUserId = actor.userId
 
     return withIdempotency(
@@ -41,12 +39,17 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           memberIds?: unknown
           userId?: unknown
           messageId?: unknown
+          parentChannelId?: unknown
+          botId?: unknown
         }
         try {
           body = (await c.req.raw.json()) as typeof body
         } catch {
-          return Response.json({ error: "invalid request body" }, { status: 400 })
+          const isBot = actor.kind === "bot"
+          return Response.json({ error: isBot ? "forbidden: creating channels is not available to bots" : "invalid request body" }, { status: isBot ? 403 : 400 })
         }
+        const isDmThread = body.type === "thread" && body.messageId === undefined && (body.parentChannelId !== undefined || body.botId !== undefined)
+        if (actor.kind === "bot" && !isDmThread) return Response.json({ error: "forbidden: creating channels is not available to bots" }, { status: 403 })
 
         const db = getPrimaryDb(c.env.DB)
         const fanoutDeps = makeFanoutDeps(c, db)
@@ -83,6 +86,11 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
             return Response.json({ conversation: result.value }, { status: 201 })
           }
           case "thread": {
+            if (isDmThread) {
+              const res = await createDmThreadForOwnerBot(makeDispatchDeps(c, db), actor, body)
+              if (!res.ok) return Response.json({ error: res.error }, { status: res.status })
+              return Response.json({ ...communityChannelResourceFromStorage(res.value.channel), ...(res.value.ref ? { ref: res.value.ref } : {}) }, { status: 201 })
+            }
             if (typeof body.messageId !== "string" || !body.messageId) {
               return Response.json({ error: "messageId is required" }, { status: 400 })
             }

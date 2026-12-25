@@ -501,7 +501,7 @@ export function buildThreadOpenersByChildIdsQuery(
         isNull(parentChannel.parentChannelId),
         or(
           and(isNotNull(parentChannel.serverId), isNotNull(communityServerMember.id)),
-          and(isNull(parentChannel.serverId), sql`${parentChannel.type} = 'group_dm'`),
+          and(isNull(parentChannel.serverId), sql`${parentChannel.type} IN ('group_dm', 'dm')`),
         ),
       ),
     );
@@ -579,7 +579,9 @@ export async function listEligibleUnreadDms(
     includePassive?: boolean;
   },
 ): Promise<EligibleUnreadDmRow[]> {
-  const [dmChannelIds, settings] = await Promise.all([
+  const [dmChannelIds, settings] = opts?.dmChannelIds && opts?.settings
+    ? [opts.dmChannelIds, opts.settings]
+    : await Promise.all([
     opts?.dmChannelIds ? Promise.resolve(opts.dmChannelIds) : listReadableDmChannelIds(db, userId),
     opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
   ]);

@@ -735,6 +735,7 @@ export async function resolveChannelRefsBatch(
     } else if (ch.parentChannelId && ch.parentMessageId) {
       parentChannelIds.push(ch.parentChannelId);
       parentMessageIds.push(ch.parentMessageId);
+      if (!ch.serverId) dmChannelIds.push(ch.parentChannelId);
       if (ch.serverId) serverIds.add(ch.serverId);
     } else if (ch.serverId) {
       serverIds.add(ch.serverId);
@@ -759,7 +760,7 @@ export async function resolveChannelRefsBatch(
         .innerJoin(user, eq(user.id, communityChannelMember.userId))
         .where(
           and(
-            inArray(communityChannelMember.channelId, jsonTextSet(db, dmChannelIds)),
+            inArray(communityChannelMember.channelId, jsonTextSet(db, [...new Set(dmChannelIds)])),
             eq(communityChannelMember.relation, "access"),
             ne(communityChannelMember.userId, viewerId),
           ),
@@ -857,8 +858,10 @@ export async function resolveChannelRefsBatch(
       const parent = parentChannelById.get(ch.parentChannelId);
       const rootSeq = parentSeqById.get(ch.parentMessageId);
       if (!parent || rootSeq === undefined) continue;
-      if (parent.type === "group_dm") {
-        const ref = formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq });
+      if (parent.type === "group_dm" || parent.type === "dm") {
+        const ref = parent.type === "group_dm"
+          ? formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq })
+          : formatCanonicalRef({ type: "thread", peerSegment: dmPeerByChannel.get(parent.id), rootSeq });
         if (ref) out.set(ch.id, ref);
         continue;
       }
