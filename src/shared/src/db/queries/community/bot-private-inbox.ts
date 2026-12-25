@@ -149,7 +149,7 @@ export async function enqueuePrivateInboxEvent(
   const retentionLimit =
     input.retentionLimit && input.retentionLimit > 0 ? Math.floor(input.retentionLimit) : 0
   const pruneStatements: BatchItem<"sqlite">[] = []
-  if (input.status === "pending") {
+  if (input.status === "pending" && retentionLimit > 0) {
     // Bound offline pending rows per bot via idx_community_bot_private_inbox_bot_pending
     // while keeping pending deliveries isolated from the 50-row noise/terminal caps.
     pruneStatements.push(
