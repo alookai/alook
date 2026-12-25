@@ -5,6 +5,7 @@ import { hashKey, infiniteQueryOptions, type QueryClient, type QueryKey } from "
 import { COMMUNITY_CONTRACT_HEADER, type CommunityMessageSurfaceReceipt } from "@alook/shared"
 import { apiFetchCommunity } from "../account-cache-lifecycle"
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages } from "@/lib/community-db/sync"
+import { observeDesktopOnboardingSetupReplyMessages } from "@/lib/community/desktop-onboarding"
 import { communityKeys } from "@/lib/query-keys"
 import { messageWindowPage, type MessagesReadPage as WireMessagesPage, type MessagesWindowPage as MessagesPage, type MessagesPageParam } from "../models/message"
 import { conversationReadRetryPolicy, withConversationReadDeadline } from "../navigation/conversation-read"
@@ -90,6 +91,7 @@ export const channelMessagesQueryFn =
       refs: page.refs,
       proof: { token: publicationToken, signal },
     })
+    observeDesktopOnboardingSetupReplyMessages(channelId, page.messages)
     return messageWindowPage(page)
   }
 

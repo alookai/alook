@@ -16,6 +16,7 @@ import {
   extractHealthyDesktopAgents,
   initializeDesktopOnboardingButler,
   markDesktopOnboardingCompleted,
+  registerDesktopOnboardingSetupReply,
   resolveDesktopOnboardingConnectErrorCode,
   resolveDesktopOnboardingConnectProgress,
   resolveDesktopOnboardingConnectStage,
@@ -451,6 +452,13 @@ export function useDesktopOnboarding({
           target: agent.id,
           outcome: "ok",
           durationMs: Math.max(0, Date.now() - startedAtMs),
+        })
+        registerDesktopOnboardingSetupReply({
+          dmChannelId: result.dmChannelId,
+          botId: result.botId,
+          runtime: agent.id,
+          promptMessageId: result.promptMessageId,
+          promptMessageSeq: result.promptMessageSeq,
         })
 
         const href = dmHref(result.dmChannelId)

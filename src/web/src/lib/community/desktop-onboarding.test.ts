@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { buildBotErrorEmbed, buildBotMemoryUpdateEmbed } from "@alook/shared"
+import { isValidAnalyticsSlug } from "@alook/shared/analytics"
 import { machineResourceFixture } from "@/test/community-resource-fixtures"
 import {
   bindAccountLocalStorageOwner,
@@ -6,15 +8,21 @@ import {
 } from "./account-local-storage"
 import {
   DESKTOP_ONBOARDING_COMPLETED_PREFIX,
+  DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS,
+  DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS,
   DesktopOnboardingButlerError,
   MANUAL_BUTLER_BIO,
   MANUAL_BUTLER_WAKE_PROMPT,
+  clearDesktopOnboardingSetupReplies,
   desktopOnboardingCompletedKey,
   extractHealthyDesktopAgents,
   formatDesktopAgentLabel,
+  handleDesktopOnboardingBotAuditError,
   initializeDesktopOnboardingButler,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
+  observeDesktopOnboardingSetupReplyMessages,
+  registerDesktopOnboardingSetupReply,
   resolveDesktopOnboardingConnectErrorCode,
   resolveDesktopOnboardingConnectProgress,
   resolveDesktopOnboardingConnectStage,
@@ -224,7 +232,7 @@ describe("initializeDesktopOnboardingButler", () => {
     const checkpoints: Array<{ botId?: string; dmChannelId?: string }> = []
     const createBot = vi.fn().mockResolvedValue({ bot: { id: "bot_1" }, dmId: "dm_1" })
     const openDm = vi.fn()
-    const sendWake = vi.fn().mockResolvedValue({ message: { id: "msg_1" } })
+    const sendWake = vi.fn().mockResolvedValue({ message: { id: "msg_1", seq: 7 } })
 
     const res = await initializeDesktopOnboardingButler({
       machineId: "cm_1",
@@ -236,7 +244,7 @@ describe("initializeDesktopOnboardingButler", () => {
       sendWake,
     })
 
-    expect(res).toEqual({ botId: "bot_1", dmChannelId: "dm_1" })
+    expect(res).toEqual({ botId: "bot_1", dmChannelId: "dm_1", promptMessageId: "msg_1", promptMessageSeq: 7 })
     expect(createBot).toHaveBeenCalledWith(expect.objectContaining({
       description: MANUAL_BUTLER_BIO,
       machineId: "cm_1",
@@ -288,7 +296,7 @@ describe("initializeDesktopOnboardingButler", () => {
       openDm,
       sendWake,
     })
-    expect(retryRes).toEqual({ botId: "bot_2", dmChannelId: "dm_fallback" })
+    expect(retryRes).toEqual({ botId: "bot_2", dmChannelId: "dm_fallback", promptMessageId: "msg_2", promptMessageSeq: null })
     expect(createBot).toHaveBeenCalledTimes(1)
     expect(openDm).toHaveBeenCalledTimes(1)
     expect(sendWake).toHaveBeenCalledTimes(2)
@@ -328,6 +336,8 @@ describe("initializeDesktopOnboardingButler", () => {
 
 describe("desktop-onboarding WAE funnel signals", () => {
   afterEach(() => {
+    clearDesktopOnboardingSetupReplies()
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -365,5 +375,242 @@ describe("desktop-onboarding WAE funnel signals", () => {
       durationMs: 42,
       value: undefined,
     })
+  })
+
+  it("completes setup_reply ok on first post-prompt bot DM reply, skips pre-prompt/system/deleted/memory-update messages, and deduplicates", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"))
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+
+    registerDesktopOnboardingSetupReply({
+      dmChannelId: "dm-ok",
+      botId: "bot-1",
+      runtime: "claude",
+      promptMessageId: "msg-prompt",
+      promptMessageSeq: 5,
+    })
+
+    vi.advanceTimersByTime(1_250)
+
+    // Pre-prompt seq, prompt id, wrong author, system, deleted, and BotMemoryUpdate embed must all be ignored.
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-ok", [
+      { id: "msg-old", seq: 4, authorId: "bot-1", type: "default" },
+      { id: "msg-prompt", seq: 5, authorId: "bot-1", type: "default" },
+      { id: "msg-human", seq: 6, authorId: "user-1", type: "default" },
+      { id: "msg-sys", seq: 7, authorId: "bot-1", type: "system" },
+      { id: "msg-del", seq: 8, authorId: "bot-1", type: "default", deletedAt: "2026-12-25T10:00:01.000Z" },
+      {
+        id: "msg-mem",
+        seq: 9,
+        authorId: "bot-1",
+        type: "default",
+        embeds: [buildBotMemoryUpdateEmbed({
+          botId: "bot-1",
+          occurredAt: "2026-12-25T10:00:01.000Z",
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+        })],
+      },
+    ])).toBe(false)
+    expect(trackSpy).not.toHaveBeenCalled()
+
+    // Real bot reply settles ok once; subsequent replies & timeout must not emit again.
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-ok", [
+      { id: "msg-reply-1", seq: 10, authorId: "bot-1", type: "default" },
+    ])).toBe(true)
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    expect(trackSpy).toHaveBeenCalledWith({
+      kind: "lifecycle",
+      name: "desktop.onboarding",
+      surface: "setup_reply",
+      target: "claude",
+      outcome: "ok",
+      errorCode: undefined,
+      durationMs: 1_250,
+      value: undefined,
+    })
+
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-ok", [
+      { id: "msg-reply-2", seq: 11, authorId: "bot-1", type: "default" },
+    ])).toBe(false)
+    vi.advanceTimersByTime(DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS + 1_000)
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("classifies DM BotErrorEmbed messages as setup_reply error with 0-PII finite errorCode instead of ok", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"))
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+
+    registerDesktopOnboardingSetupReply({
+      dmChannelId: "dm-err-card",
+      botId: "bot-err",
+      runtime: "codex-app",
+      promptMessageSeq: 1,
+    })
+
+    vi.advanceTimersByTime(3_500)
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-err-card", [
+      {
+        id: "msg-err-1",
+        seq: 2,
+        authorId: "bot-err",
+        type: "default",
+        embeds: [buildBotErrorEmbed({
+          botId: "bot-err",
+          scope: "handshake_timeout",
+          code: "handshake_timeout",
+          message: "secret path /Users/alice/private timed out",
+          model: "gpt-5.4",
+          occurredAt: "2026-12-25T10:00:03.500Z",
+        })],
+      },
+    ])).toBe(true)
+
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    const call = trackSpy.mock.calls[0]![0]
+    expect(call).toEqual({
+      kind: "lifecycle",
+      name: "desktop.onboarding",
+      surface: "setup_reply",
+      target: "codex-app",
+      outcome: "error",
+      errorCode: "bot_handshake_timeout",
+      durationMs: 3_500,
+      value: undefined,
+    })
+    expect(isValidAnalyticsSlug(call.errorCode!)).toBe(true)
+  })
+
+  it("ignores transient and suppressed bot audit errors while failing immediately on actionable audit errors", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"))
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+
+    registerDesktopOnboardingSetupReply({
+      dmChannelId: "dm-audit-transient",
+      botId: "bot-trans",
+      runtime: "gemini",
+      promptMessageSeq: 1,
+    })
+
+    // Transient & suppressed audit errors must NOT settle setup_reply.
+    expect(handleDesktopOnboardingBotAuditError("bot-trans", {
+      scope: "runtime",
+      code: "codex.http_connection_failed",
+      message: "HTTP 503 temporary overload",
+      model: null,
+    })).toBe(false)
+    expect(handleDesktopOnboardingBotAuditError("bot-trans", {
+      scope: "exit",
+      code: "runtime_exit",
+      message: "normal shutdown",
+      model: null,
+    })).toBe(false)
+    expect(trackSpy).not.toHaveBeenCalled()
+
+    // Malformed wire payload fails closed without settling.
+    expect(handleDesktopOnboardingBotAuditError("bot-trans", { invalid: true })).toBe(false)
+    expect(trackSpy).not.toHaveBeenCalled()
+
+    // Succeeding reply after transient retry still settles ok.
+    vi.advanceTimersByTime(2_000)
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-audit-transient", [
+      { id: "msg-recovered", seq: 2, authorId: "bot-trans", type: "default" },
+    ])).toBe(true)
+    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      surface: "setup_reply",
+      target: "gemini",
+      outcome: "ok",
+      durationMs: 2_000,
+    }))
+
+    // Actionable audit error settles error immediately.
+    trackSpy.mockClear()
+    registerDesktopOnboardingSetupReply({
+      dmChannelId: "dm-audit-actionable",
+      botId: "bot-act",
+      runtime: "codex-cli",
+      promptMessageSeq: 1,
+    })
+    vi.advanceTimersByTime(900)
+    expect(handleDesktopOnboardingBotAuditError("bot-act", {
+      scope: "spawn",
+      code: "runtime_not_available",
+      message: "codex is not installed",
+      model: null,
+    })).toBe(true)
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    expect(trackSpy).toHaveBeenCalledWith({
+      kind: "lifecycle",
+      name: "desktop.onboarding",
+      surface: "setup_reply",
+      target: "codex-cli",
+      outcome: "error",
+      errorCode: "bot_spawn_error",
+      durationMs: 900,
+      value: undefined,
+    })
+  })
+
+  it("emits setup_reply timeout error after 180s and cancels pending entries + timers on account reset, bounded eviction, and TTL expiry", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"))
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+
+    // 1. 180s timeout fires error once.
+    registerDesktopOnboardingSetupReply({ dmChannelId: "dm-timeout", botId: "bot-t", runtime: "claude" })
+    vi.advanceTimersByTime(DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS - 1)
+    expect(trackSpy).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    expect(trackSpy).toHaveBeenCalledWith({
+      kind: "lifecycle",
+      name: "desktop.onboarding",
+      surface: "setup_reply",
+      target: "claude",
+      outcome: "error",
+      errorCode: "timeout",
+      durationMs: DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS,
+      value: undefined,
+    })
+
+    // 2. Account reset clears pending entry and cancels its timer.
+    trackSpy.mockClear()
+    registerDesktopOnboardingSetupReply({ dmChannelId: "dm-reset", botId: "bot-r", runtime: "claude" })
+    clearDesktopOnboardingSetupReplies()
+    vi.advanceTimersByTime(DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS + 5_000)
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-reset", [
+      { id: "msg-late", seq: 2, authorId: "bot-r", type: "default" },
+    ])).toBe(false)
+    expect(trackSpy).not.toHaveBeenCalled()
+
+    // 3. Bounded map (max 8) evicts oldest entry and cancels its timer.
+    for (let i = 0; i < 9; i += 1) {
+      registerDesktopOnboardingSetupReply({ dmChannelId: `dm-cap-${i}`, botId: `bot-${i}`, runtime: "claude" })
+    }
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-cap-0", [
+      { id: "msg-evicted", seq: 2, authorId: "bot-0", type: "default" },
+    ])).toBe(false)
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-cap-8", [
+      { id: "msg-kept", seq: 2, authorId: "bot-8", type: "default" },
+    ])).toBe(true)
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    clearDesktopOnboardingSetupReplies()
+
+    // 4. TTL expiry drops stale entry without emitting ok.
+    trackSpy.mockClear()
+    registerDesktopOnboardingSetupReply({
+      dmChannelId: "dm-ttl",
+      botId: "bot-ttl",
+      runtime: "claude",
+      timeoutMs: 0,
+    })
+    vi.advanceTimersByTime(DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS + 1_000)
+    expect(observeDesktopOnboardingSetupReplyMessages("dm-ttl", [
+      { id: "msg-stale", seq: 2, authorId: "bot-ttl", type: "default" },
+    ])).toBe(false)
+    expect(trackSpy).not.toHaveBeenCalled()
   })
 })

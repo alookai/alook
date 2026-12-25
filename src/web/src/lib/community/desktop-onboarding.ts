@@ -1,4 +1,12 @@
 import { useSyncExternalStore } from "react"
+import {
+  AuditLogErrorPayloadSchema,
+  classifyBotErrorAlert,
+  extractBotErrorFromEmbeds,
+  extractBotMemoryUpdateFromEmbeds,
+  type BotErrorEmbed,
+  type BotMemoryUpdateEmbed,
+} from "@alook/shared"
 import { isValidAnalyticsSlug, type AnalyticsEventOutcome } from "@alook/shared/analytics"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
@@ -79,7 +87,12 @@ export async function initializeDesktopOnboardingButler({
     payload: { content: string; nonce: string },
   ) => Promise<unknown>
   isAborted?: () => boolean
-}): Promise<{ botId: string; dmChannelId: string } | null> {
+}): Promise<{
+  botId: string
+  dmChannelId: string
+  promptMessageId?: string | null
+  promptMessageSeq?: number | null
+} | null> {
   if (isAborted?.()) return null
   let progress: DesktopOnboardingButlerCheckpoint = { ...checkpoint }
   const save = (next: DesktopOnboardingButlerCheckpoint) => {
@@ -139,8 +152,9 @@ export async function initializeDesktopOnboardingButler({
     throw new DesktopOnboardingButlerError("open_dm", new Error("Could not open chat with your butler"))
   }
 
+  let wakeResult: unknown
   try {
-    await sendWake(dmChannelId, {
+    wakeResult = await sendWake(dmChannelId, {
       content: MANUAL_BUTLER_WAKE_PROMPT,
       nonce: `onboard-butler-wake:${botId}`,
     })
@@ -150,7 +164,19 @@ export async function initializeDesktopOnboardingButler({
   }
   if (isAborted?.()) return null
 
-  return { botId, dmChannelId }
+  const wakeRecord = wakeResult && typeof wakeResult === "object"
+    ? ("message" in wakeResult && wakeResult.message && typeof wakeResult.message === "object"
+      ? wakeResult.message
+      : wakeResult) as { id?: unknown; seq?: unknown }
+    : null
+  const promptMessageId = typeof wakeRecord?.id === "string" && wakeRecord.id.trim().length > 0
+    ? wakeRecord.id.trim()
+    : null
+  const promptMessageSeq = typeof wakeRecord?.seq === "number" && Number.isSafeInteger(wakeRecord.seq) && wakeRecord.seq > 0
+    ? wakeRecord.seq
+    : null
+
+  return { botId, dmChannelId, promptMessageId, promptMessageSeq }
 }
 
 export type DesktopOnboardingAgent = {
@@ -263,13 +289,84 @@ export function useDesktopOnboardingCompleted(accountId: string): boolean {
   )
 }
 
-export type DesktopOnboardingStage = "connect" | "agents" | "setup_prompt"
+export type DesktopOnboardingStage = "connect" | "agents" | "setup_prompt" | "setup_reply"
 export type DesktopOnboardingConnectErrorCode =
   | "offline"
   | "connection_lost"
   | "runtime_unavailable"
   | "launch_failed"
   | "timeout"
+
+export const DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS = 10 * 60_000
+export const DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS = 180_000
+const MAX_PENDING_SETUP_REPLIES = 8
+
+type PendingSetupReply = {
+  botId: string
+  runtime: string
+  startedAtMs: number
+  promptMessageId: string | null
+  promptMessageSeq: number | null
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+const pendingSetupReplies = new Map<string, PendingSetupReply>()
+
+type BotErrorScope = "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset"
+
+const BOT_ERROR_SCOPE_ERROR_CODES: Record<BotErrorScope, string> = {
+  spawn: "bot_spawn_error",
+  runtime: "bot_runtime_error",
+  exit: "bot_exit_error",
+  handshake_timeout: "bot_handshake_timeout",
+  model_switch: "bot_model_switch_error",
+  reset: "bot_reset_error",
+}
+
+function mapBotErrorScopeToAnalyticsCode(scope?: string | null): string {
+  if (scope && Object.hasOwn(BOT_ERROR_SCOPE_ERROR_CODES, scope)) {
+    return BOT_ERROR_SCOPE_ERROR_CODES[scope as BotErrorScope]
+  }
+  return "bot_error"
+}
+
+function clearPendingSetupReplyEntry(dmChannelId: string, entry: PendingSetupReply): void {
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer)
+    entry.timer = null
+  }
+  if (pendingSetupReplies.get(dmChannelId) === entry) {
+    pendingSetupReplies.delete(dmChannelId)
+  }
+}
+
+function pruneExpiredSetupReplies(now: number): void {
+  for (const [channelId, entry] of pendingSetupReplies) {
+    if (now - entry.startedAtMs > DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS) {
+      clearPendingSetupReplyEntry(channelId, entry)
+    }
+  }
+}
+
+function settlePendingSetupReply(
+  dmChannelId: string,
+  entry: PendingSetupReply,
+  input: { outcome: AnalyticsEventOutcome; errorCode?: string; now?: number },
+): boolean {
+  const now = input.now ?? Date.now()
+  if (pendingSetupReplies.get(dmChannelId) !== entry) return false
+  clearPendingSetupReplyEntry(dmChannelId, entry)
+  const elapsedMs = now - entry.startedAtMs
+  if (elapsedMs > DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS) return false
+  trackDesktopOnboardingEvent({
+    stage: "setup_reply",
+    target: entry.runtime,
+    outcome: input.outcome,
+    errorCode: input.errorCode,
+    durationMs: Math.max(0, elapsedMs),
+  })
+  return true
+}
 
 const sanitizeRuntimeSlug = (runtime?: string | null): string | undefined => {
   if (!runtime) return undefined
@@ -314,4 +411,138 @@ export function trackDesktopOnboardingEvent(input: {
     durationMs: input.durationMs,
     value: input.value,
   })
+}
+
+export function registerDesktopOnboardingSetupReply(input: {
+  dmChannelId: string
+  botId: string
+  runtime: string
+  startedAtMs?: number
+  promptMessageId?: string | null
+  promptMessageSeq?: number | null
+  timeoutMs?: number
+}): void {
+  if (!input.dmChannelId || !input.botId) return
+  const now = Date.now()
+  pruneExpiredSetupReplies(now)
+  const existing = pendingSetupReplies.get(input.dmChannelId)
+  if (existing) clearPendingSetupReplyEntry(input.dmChannelId, existing)
+  while (pendingSetupReplies.size >= MAX_PENDING_SETUP_REPLIES) {
+    const oldest = pendingSetupReplies.entries().next().value as [string, PendingSetupReply] | undefined
+    if (!oldest) break
+    clearPendingSetupReplyEntry(oldest[0], oldest[1])
+  }
+
+  const startedAtMs = input.startedAtMs ?? now
+  const timeoutMs = input.timeoutMs ?? DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS
+  const entry: PendingSetupReply = {
+    botId: input.botId,
+    runtime: sanitizeRuntimeSlug(input.runtime) ?? "unknown",
+    startedAtMs,
+    promptMessageId: input.promptMessageId ?? null,
+    promptMessageSeq:
+      typeof input.promptMessageSeq === "number" && Number.isSafeInteger(input.promptMessageSeq) && input.promptMessageSeq > 0
+        ? input.promptMessageSeq
+        : null,
+    timer: null,
+  }
+  if (timeoutMs > 0) {
+    entry.timer = setTimeout(() => {
+      settlePendingSetupReply(input.dmChannelId, entry, {
+        outcome: "error",
+        errorCode: "timeout",
+      })
+    }, timeoutMs)
+  }
+  pendingSetupReplies.set(input.dmChannelId, entry)
+}
+
+export type SetupReplyMessageCandidate = {
+  id?: string | null
+  seq?: number | null
+  authorId?: string | null
+  type?: string | null
+  deletedAt?: string | null
+  embeds?: readonly unknown[]
+  botError?: BotErrorEmbed
+  botMemoryUpdate?: BotMemoryUpdateEmbed
+}
+
+export function observeDesktopOnboardingSetupReplyMessages(
+  channelId: string,
+  messages: readonly SetupReplyMessageCandidate[],
+): boolean {
+  if (!channelId || messages.length === 0 || pendingSetupReplies.size === 0) return false
+  const entry = pendingSetupReplies.get(channelId)
+  if (!entry) return false
+  const now = Date.now()
+  if (now - entry.startedAtMs > DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS) {
+    clearPendingSetupReplyEntry(channelId, entry)
+    return false
+  }
+
+  const ordered = messages.length > 1
+    ? [...messages].sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER))
+    : messages
+
+  for (const message of ordered) {
+    if (message.authorId !== entry.botId) continue
+    if (message.type === "system" || message.deletedAt) continue
+    if (entry.promptMessageId && message.id === entry.promptMessageId) continue
+    if (
+      entry.promptMessageSeq !== null
+      && typeof message.seq === "number"
+      && Number.isSafeInteger(message.seq)
+      && message.seq <= entry.promptMessageSeq
+    ) {
+      continue
+    }
+
+    const botErrorCard = message.botError ?? extractBotErrorFromEmbeds(message.embeds).card
+    if (botErrorCard) {
+      return settlePendingSetupReply(channelId, entry, {
+        outcome: "error",
+        errorCode: mapBotErrorScopeToAnalyticsCode(botErrorCard.scope),
+        now,
+      })
+    }
+
+    const botMemoryCard = message.botMemoryUpdate ?? extractBotMemoryUpdateFromEmbeds(message.embeds).card
+    if (botMemoryCard) continue
+
+    return settlePendingSetupReply(channelId, entry, { outcome: "ok", now })
+  }
+
+  return false
+}
+
+export function handleDesktopOnboardingBotAuditError(
+  botId: string,
+  payload: unknown,
+): boolean {
+  if (!botId || pendingSetupReplies.size === 0) return false
+  const parsed = AuditLogErrorPayloadSchema.safeParse(payload)
+  if (!parsed.success) return false
+  const classification = classifyBotErrorAlert(parsed.data)
+  if (classification.disposition !== "actionable") return false
+
+  const now = Date.now()
+  let settled = false
+  for (const [channelId, entry] of [...pendingSetupReplies.entries()]) {
+    if (entry.botId !== botId) continue
+    if (settlePendingSetupReply(channelId, entry, {
+      outcome: "error",
+      errorCode: mapBotErrorScopeToAnalyticsCode(parsed.data.scope),
+      now,
+    })) {
+      settled = true
+    }
+  }
+  return settled
+}
+
+export function clearDesktopOnboardingSetupReplies(): void {
+  for (const [channelId, entry] of [...pendingSetupReplies.entries()]) {
+    clearPendingSetupReplyEntry(channelId, entry)
+  }
 }
