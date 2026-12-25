@@ -172,15 +172,31 @@ describe("ServerSettings theme & personal appearance", () => {
 
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
     expect(toggle).toHaveAttribute("aria-checked", "true")
-    expect(screen.getByText(/uses the Shipmas theme/i)).toBeInTheDocument()
+    expect(screen.getByText(/Light-safe accent active — keeps your light canvas with Shipmas accents/i)).toBeInTheDocument()
+
+    const darkOptIn = screen.getByTestId(tid.serverThemeDarkOptIn)
+    expect(darkOptIn).toHaveAttribute("aria-checked", "false")
+
+    await user.click(darkOptIn)
+    expect(darkOptIn).toHaveAttribute("aria-checked", "true")
+    expect(window.localStorage.getItem("alook-server-theme-mode-overrides")).toBe(
+      JSON.stringify({ "srv-theme-1": "dark" }),
+    )
+    expect(screen.getByText(/Viewing Shipmas HQ in Shipmas's full dark theme/i)).toBeInTheDocument()
+
+    await user.click(darkOptIn)
+    expect(darkOptIn).toHaveAttribute("aria-checked", "false")
+    expect(window.localStorage.getItem("alook-server-theme-mode-overrides")).toBeNull()
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute("aria-checked", "false")
     expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-theme-1": true }))
     expect(screen.getByText(/Custom theme hidden for you/i)).toBeInTheDocument()
+    expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute("aria-checked", "true")
     expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
+    expect(screen.getByTestId(tid.serverThemeDarkOptIn)).toBeInTheDocument()
   })
 })

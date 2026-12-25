@@ -1,4 +1,10 @@
+import { useRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  IMMUTABLE_THEME_TOKENS,
+  THEME_PALETTE_PRESETS,
+  derivePaletteTokens,
+} from "@alook/shared/server-theme"
 import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -10,7 +16,11 @@ import {
   getLoadedThemePackDecorations,
   isThemePackLoaded,
 } from "./theme-styles"
-import { THEME_PORTAL_HOST_ATTR, THEME_SCOPE_MODE_ATTR } from "./pack-contract"
+import {
+  THEME_PORTAL_HOST_ATTR,
+  THEME_SCOPE_MODE_ATTR,
+  compileServerThemeTokenOverrides,
+} from "./pack-contract"
 import { ThemePackProvider, useScopedThemeHost } from "./theme-context"
 import {
   ThemeScopeProvider,
@@ -19,6 +29,7 @@ import {
   setServerThemeModeOverride,
   setServerThemeOptOut,
   useServerThemeScope,
+  useSyncShellActiveSidebarSeam,
   useThemeScope,
 } from "./theme-scope"
 
@@ -87,6 +98,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
         mode: "dark",
         tokens: { dark: { accent: "#f2b84b", radiusScale: "sharp" } },
       }),
+      userModeOverride: "dark",
       shellPackId: "technostalgia",
       shellMode: "light",
     })
@@ -125,7 +137,8 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(getLoadedThemePackDecorations("shipmas")?.mainBackdrop).toBeDefined()
     expect(getLoadedThemePackDecorations("shipmas")?.inviteBackdrop).toBeDefined()
     expect(host?.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
-    expect(host?.style.getPropertyValue("--primary")).toBe("#f2b84b")
+    const expectedDarkPrimary = derivePaletteTokens({ accent: "#f2b84b" }, "dark")["--primary"]
+    expect(host?.style.getPropertyValue("--primary")).toBe(expectedDarkPrimary)
     expect(host?.style.getPropertyValue("--radius")).toBe("0.375rem")
     expect(host?.style.getPropertyValue("--background")).toBe("")
 
@@ -231,7 +244,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(nestedDialog.closest("[data-base-ui-inert]")).toBeNull()
   })
 
-  it("prioritizes user per-server mode override on multi-mode packs and pins single-mode packs", () => {
+  it("degrades dark-only packs to light-safe accent mode for light users until explicit dark opt-in", () => {
     const base = resolveServerThemeScope({
       serverId: "srv-2",
       serverThemeRaw: JSON.stringify({ v: 1, pack: "technostalgia", mode: "dark" }),
@@ -239,6 +252,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
       shellMode: "light",
     })
     expect(base.mode).toBe("dark")
+    expect(base.degradedToAccentOnly).toBe(false)
 
     const overridden = resolveServerThemeScope({
       serverId: "srv-2",
@@ -249,30 +263,116 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     })
     expect(overridden.mode).toBe("light")
 
-    const singleModePinned = resolveServerThemeScope({
+    const shipmasLightSafe = resolveServerThemeScope({
       serverId: "srv-shipmas",
       serverThemeRaw: "shipmas",
-      userModeOverride: "light",
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    expect(singleModePinned.packId).toBe("shipmas")
-    expect(singleModePinned.mode).toBe("dark")
+    const expectedShipmasLight = derivePaletteTokens({ accent: "#c73518" }, "light")
+    expect(shipmasLightSafe.packId).toBe("technostalgia")
+    expect(shipmasLightSafe.mode).toBe("light")
+    expect(shipmasLightSafe.degradedToAccentOnly).toBe(true)
+    expect(shipmasLightSafe.sourcePackId).toBe("shipmas")
+    expect(shipmasLightSafe.inlineStyle?.["--primary"]).toBe(expectedShipmasLight["--primary"])
+    expect(shipmasLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedShipmasLight["--tn-blue"])
+    expect(shipmasLightSafe.inlineStyle?.["--background"]).toBeUndefined()
 
-    const aiBuildersPinned = resolveServerThemeScope({
+    const aiBuildersLightSafe = resolveServerThemeScope({
       serverId: "srv-ai-builders",
       serverThemeRaw: "ai-builders",
-      userModeOverride: "light",
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    expect(aiBuildersPinned.packId).toBe("ai-builders")
-    expect(aiBuildersPinned.mode).toBe("dark")
+    const expectedAiLight = derivePaletteTokens({ accent: "#2563eb" }, "light")
+    expect(aiBuildersLightSafe.packId).toBe("technostalgia")
+    expect(aiBuildersLightSafe.mode).toBe("light")
+    expect(aiBuildersLightSafe.degradedToAccentOnly).toBe(true)
+    expect(aiBuildersLightSafe.sourcePackId).toBe("ai-builders")
+    expect(aiBuildersLightSafe.inlineStyle?.["--primary"]).toBe(expectedAiLight["--primary"])
+    expect(aiBuildersLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedAiLight["--tn-blue"])
+
+    const shipmasDarkOptIn = resolveServerThemeScope({
+      serverId: "srv-shipmas",
+      serverThemeRaw: "shipmas",
+      userModeOverride: "dark",
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(shipmasDarkOptIn.packId).toBe("shipmas")
+    expect(shipmasDarkOptIn.mode).toBe("dark")
+    expect(shipmasDarkOptIn.degradedToAccentOnly).toBe(false)
+    expect(shipmasDarkOptIn.sourcePackId).toBeUndefined()
+
+    const shipmasForDarkUser = resolveServerThemeScope({
+      serverId: "srv-shipmas",
+      serverThemeRaw: "shipmas",
+      shellPackId: "technostalgia",
+      shellMode: "dark",
+    })
+    expect(shipmasForDarkUser.packId).toBe("shipmas")
+    expect(shipmasForDarkUser.mode).toBe("dark")
+    expect(shipmasForDarkUser.degradedToAccentOnly).toBe(false)
 
     setServerThemeModeOverride("srv-2", "light")
     expect(localStorage.getItem("alook-server-theme-mode-overrides")).toContain("\"srv-2\":\"light\"")
     setServerThemeModeOverride("srv-2", "inherit")
     expect(localStorage.getItem("alook-server-theme-mode-overrides")).toBeNull()
+  })
+
+  it("compiles structured presets and customPalette via derivePaletteTokens and never overrides immutable tokens", () => {
+    const presetScope = resolveServerThemeScope({
+      serverId: "srv-preset",
+      serverThemeRaw: JSON.stringify({
+        v: 1,
+        pack: "technostalgia",
+        mode: "inherit",
+        preset: "terracotta",
+        surface: { radiusScale: "round", fontPreset: "serif", texture: "none" },
+      }),
+      shellPackId: "technostalgia",
+      shellMode: "dark",
+    })
+    const expectedTerracotta = derivePaletteTokens(THEME_PALETTE_PRESETS.terracotta, "dark")
+    expect(presetScope.packId).toBe("technostalgia")
+    expect(presetScope.mode).toBe("dark")
+    expect(presetScope.inlineStyle?.["--primary"]).toBe(expectedTerracotta["--primary"])
+    expect(presetScope.inlineStyle?.["--tn-neon"]).toBe(expectedTerracotta["--tn-neon"])
+    expect(presetScope.inlineStyle?.["--background"]).toBe(expectedTerracotta["--background"])
+    expect(presetScope.inlineStyle?.["--radius"]).toBe("0.9375rem")
+    expect(presetScope.inlineStyle?.["--font-sans"]).toContain("var(--font-literata)")
+    expect(presetScope.inlineStyle?.["--tn-grain"]).toBe("none")
+
+    const customScope = resolveServerThemeScope({
+      serverId: "srv-custom",
+      serverThemeRaw: JSON.stringify({
+        v: 1,
+        pack: "technostalgia",
+        mode: "inherit",
+        customPalette: { accent: "#4c7a57", surfaceTint: "#f2f5ef", tintStrength: 45 },
+      }),
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    const expectedCustom = derivePaletteTokens(
+      { accent: "#4c7a57", surfaceTint: "#f2f5ef", tintStrength: 45 },
+      "light",
+    )
+    expect(customScope.inlineStyle?.["--primary"]).toBe(expectedCustom["--primary"])
+    expect(customScope.inlineStyle?.["--sidebar"]).toBe(expectedCustom["--sidebar"])
+
+    const legacyTokens = compileServerThemeTokenOverrides(
+      { accent: "#b85a3a", radiusScale: "sharp" },
+      "light",
+    )
+    expect(legacyTokens?.["--primary"]).toBe(derivePaletteTokens({ accent: "#b85a3a" }, "light")["--primary"])
+    expect(legacyTokens?.["--radius"]).toBe("0.375rem")
+
+    for (const immutableToken of IMMUTABLE_THEME_TOKENS) {
+      expect(presetScope.inlineStyle?.[immutableToken]).toBeUndefined()
+      expect(customScope.inlineStyle?.[immutableToken]).toBeUndefined()
+      expect(legacyTokens?.[immutableToken]).toBeUndefined()
+    }
   })
 
   it("falls back to the user's personal shell theme when opted out per server", () => {
@@ -293,12 +393,14 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
   })
 
-  it("returns null from useServerThemeScope when a server inherits the shell theme and keeps page SwipePortal dialogs scoped", () => {
+  it("reacts to light-safe degradation and 1-click dark opt-in via useServerThemeScope and keeps page SwipePortal dialogs scoped", () => {
     function ServerScopeProbe({ themeRaw }: { themeRaw: string | null }) {
       const serverScope = useServerThemeScope("srv-default", themeRaw)
       return (
         <span data-testid="resolved-server-scope">
-          {serverScope ? `${serverScope.packId}:${serverScope.mode}` : "none"}
+          {serverScope
+            ? `${serverScope.packId}:${serverScope.mode}:${serverScope.degradedToAccentOnly ? `degraded:${serverScope.sourcePackId}` : "full"}`
+            : "none"}
         </span>
       )
     }
@@ -316,7 +418,21 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
         <ServerScopeProbe themeRaw="shipmas" />
       </ThemePackProvider>,
     )
-    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("shipmas:dark")
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent(
+      "technostalgia:light:degraded:shipmas",
+    )
+
+    act(() => {
+      setServerThemeModeOverride("srv-default", "dark")
+    })
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("shipmas:dark:full")
+
+    act(() => {
+      setServerThemeModeOverride("srv-default", "inherit")
+    })
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent(
+      "technostalgia:light:degraded:shipmas",
+    )
 
     const pageScopedHost = createThemeScope({
       scopeId: "server:srv-page",
@@ -343,6 +459,52 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
       `[${THEME_PORTAL_HOST_ATTR}="server:srv-page"]`,
     )
     expect(host?.contains(screen.getByText("Dialog Inside Page Swipe"))).toBe(true)
+  })
+
+  it("syncs --shell-active-sidebar-bg only on same polarity and clears it when light shell opts into dark", () => {
+    function SeamHarness({
+      shellMode,
+      contentMode,
+      sidebarBg,
+    }: {
+      shellMode: "light" | "dark"
+      contentMode: "light" | "dark"
+      sidebarBg: string
+    }) {
+      const shellRootRef = useRef<HTMLDivElement>(null)
+      const surfaceRef = useRef<HTMLDivElement>(null)
+      useSyncShellActiveSidebarSeam({
+        shellRootRef,
+        surfaceRef,
+        active: shellMode === contentMode,
+        revisionKey: `${shellMode}:${contentMode}:${sidebarBg}`,
+      })
+      return (
+        <div ref={shellRootRef} data-testid="seam-shell-root">
+          <div
+            ref={surfaceRef}
+            data-testid="seam-surface"
+            style={{ ["--sidebar" as string]: sidebarBg }}
+          />
+        </div>
+      )
+    }
+
+    const view = render(
+      <SeamHarness shellMode="light" contentMode="light" sidebarBg="#faf6ee" />,
+    )
+    const root = screen.getByTestId("seam-shell-root")
+    expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#faf6ee")
+
+    view.rerender(
+      <SeamHarness shellMode="light" contentMode="dark" sidebarBg="#0b0907" />,
+    )
+    expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("")
+
+    view.rerender(
+      <SeamHarness shellMode="dark" contentMode="dark" sidebarBg="#0b0907" />,
+    )
+    expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#0b0907")
   })
 
   it("reuses the parent portal host when nested ThemeScopeProviders share the same scopeId", () => {

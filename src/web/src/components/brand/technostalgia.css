@@ -23,6 +23,7 @@
   --tn-blue-top: #78a0dc;
   --tn-blue-side: #34588f;
   --tn-blue-tint: #d6e3f3;
+  --tn-neon: 61 103 168;
   --tn-screen: #d8e7ea;
   --tn-orange: #e38b32;
   --tn-sage: #6f9a72;
@@ -123,7 +124,8 @@
   --tn-blue: #5b7cff;
   --tn-blue-top: #7d98ff;
   --tn-blue-side: #2b3fa8;
-  --tn-blue-tint: rgb(91 124 255 / 16%);
+  --tn-neon: 91 124 255;
+  --tn-blue-tint: rgb(var(--tn-neon) / 16%);
   --tn-screen: #1a1f24;
   --tn-orange: #ff8a73;
   --tn-sage: #6fe0a6;
@@ -256,19 +258,19 @@
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
-  background: linear-gradient(rgb(255 255 255 / 16%), transparent 45%), linear-gradient(#5f88cc, #4a76bd 55%, #3d65a8);
-  color: #fff;
+  background: linear-gradient(rgb(255 255 255 / 16%), transparent 45%), linear-gradient(var(--tn-blue-top), var(--tn-blue) 55%, var(--tn-blue-side));
+  color: var(--primary-foreground);
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 45%),
-    inset 0 -3px 0 rgb(20 40 80 / 22%),
+    inset 0 -3px 0 rgb(0 0 0 / 22%),
     0 var(--tn-key-depth) 0 var(--tn-blue-side);
-  text-shadow: 0 1px 0 rgb(15 30 70 / 45%);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 35%);
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 30%),
-    inset 0 -1px 0 rgb(20 40 80 / 18%),
+    inset 0 -1px 0 rgb(0 0 0 / 18%),
     0 0 0 var(--tn-blue-side);
 }
 
@@ -330,8 +332,7 @@
 }
 
 /* Dark keys: neon scatter with no visible border. */
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]) {
   --neon: 140 160 200;
   border-color: rgb(var(--neon) / 50%);
   background:
@@ -345,33 +346,30 @@
   text-shadow: 0 0 8px rgb(var(--neon) / 55%);
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
-  --neon: 91 124 255;
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
+  --neon: var(--tn-neon);
   --tn-neon-inner: 35%;
   --tn-neon-edge: 70%;
   --tn-neon-spill: 42%;
-  --tn-key-reflection: rgb(131 160 255 / 14%);
+  --tn-key-reflection: rgb(var(--tn-neon) / 14%);
   background:
-    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 28%), transparent 80%),
-    linear-gradient(#2b43b4, #3b55d2 50%, #2b40ac);
+    linear-gradient(rgb(0 0 0 / 20%), rgb(0 0 0 / 8%) 50%, rgb(0 0 0 / 24%)),
+    radial-gradient(ellipse at 50% 50%, rgb(var(--tn-neon) / 24%), transparent 80%),
+    var(--tn-blue-side);
   color: #f2f5ff;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   border-color: #d29a8b;
   --neon: 255 125 110;
   color: #ffd9d2;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   box-shadow: inset 0 2px 5px rgb(0 0 0 / 65%), inset 0 1px 0 rgb(var(--neon) / 20%) !important;
   text-shadow: none !important;
 }
@@ -394,10 +392,8 @@
   box-shadow: none !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
   border-color: transparent !important;
   background: #18181b !important;
   color: #7c8090 !important;
@@ -405,8 +401,7 @@
   text-shadow: none !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]) {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
@@ -421,25 +416,25 @@
   transition-property: color, background-color, border-color, box-shadow, opacity, translate, transform;
 }
 
-/* Fields: recessed well, focus lifts to paper with soft blue halo */
+/* Fields: recessed well, focus lifts to paper with soft accent halo */
 .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]) {
   border: 0 !important;
   border-radius: 12px !important;
-  background: #f3ecdf !important;
+  background: var(--muted) !important;
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%), inset 0 0 0 1px rgb(60 45 20 / 6%) !important;
   caret-color: var(--tn-blue);
   transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
 }
 
 .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):hover {
-  background: #f6f0e5 !important;
+  background: var(--tn-paper) !important;
 }
 
 .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus-visible,
 .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus {
   outline: none;
-  background: #fffdf8 !important;
-  box-shadow: inset 0 1px 1px rgb(60 45 20 / 8%), 0 0 0 3px rgb(95 139 207 / 22%), 0 0 0 1px rgb(95 139 207 / 55%) !important;
+  background: var(--background) !important;
+  box-shadow: inset 0 1px 1px rgb(60 45 20 / 8%), 0 0 0 3px rgb(var(--tn-neon) / 22%), 0 0 0 1px rgb(var(--tn-neon) / 55%) !important;
 }
 
 .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"])[aria-invalid="true"] {
@@ -452,7 +447,7 @@
   height: 52px;
   font-size: 20px;
   border: 0 !important;
-  background: #f3ecdf !important;
+  background: var(--muted) !important;
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%) !important;
   margin-inline: 2px;
   border-radius: 10px !important;
@@ -460,22 +455,18 @@
 }
 
 .alook-tn [data-slot="input-otp-slot"][data-active="true"] {
-  background: #fffdf8 !important;
-  box-shadow: 0 0 0 3px rgb(95 139 207 / 22%), 0 0 0 1px rgb(95 139 207 / 55%) !important;
+  background: var(--background) !important;
+  box-shadow: 0 0 0 3px rgb(var(--tn-neon) / 22%), 0 0 0 1px rgb(var(--tn-neon) / 55%) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]) {
   background: #070707 !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus,
-.alook-tn[data-tn-mode="dark"] [data-slot="input-otp-slot"][data-active="true"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="input-otp-slot"][data-active="true"] {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="input"]:not([class~="border-0"]):focus, [data-slot="textarea"]:not([class~="border-0"]):focus, [data-slot="input-otp-slot"][data-active="true"]) {
   background: #0b0b0f !important;
-  box-shadow: inset 0 0 0 1px rgb(120 150 255 / 55%), 0 0 16px rgb(91 124 255 / 30%) !important;
+  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 55%), 0 0 16px rgb(var(--tn-neon) / 30%) !important;
 }
 
 .alook-tn :is(input, textarea)[class~="border-0"] {
@@ -572,7 +563,7 @@
 }
 
 .alook-tn [data-slot="tabs-trigger"]:focus-visible {
-  box-shadow: 0 0 0 3px rgb(95 139 207 / 30%) !important;
+  box-shadow: 0 0 0 3px rgb(var(--tn-neon) / 30%) !important;
 }
 
 .alook-tn [data-slot="tabs-trigger"]:active {
@@ -593,8 +584,8 @@
 
 .alook-tn[data-tn-mode="dark"] [data-slot="tabs-indicator"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="tabs-indicator"] {
-  background: radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 35%), transparent 65%), #141414;
-  box-shadow: inset 0 0 0 1px rgb(120 150 255 / 45%), 0 0 14px rgb(91 124 255 / 30%);
+  background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 35%), transparent 65%), #141414;
+  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 45%), 0 0 14px rgb(var(--tn-neon) / 30%);
 }
 
 .alook-tn[data-tn-mode="dark"] [data-slot="tabs-trigger"][data-active],
@@ -602,7 +593,7 @@
   background: transparent !important;
   color: #f2f5ff;
   box-shadow: none !important;
-  text-shadow: 0 0 8px rgb(91 124 255 / 60%);
+  text-shadow: 0 0 8px rgb(var(--tn-neon) / 60%);
 }
 
 .alook-tn [data-slot="tabs"]:not([data-orientation="vertical"]) > [data-slot="tabs-list"],
@@ -665,33 +656,32 @@
 }
 
 .alook-tn [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"] {
-  background-color: #dbe6f6 !important;
-  color: #2f5591 !important;
+  background-color: var(--tn-blue-tint) !important;
+  color: var(--link) !important;
 }
 
 .alook-tn [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="outline"] {
-  background-color: #f3ecdf !important;
+  background-color: var(--muted) !important;
   color: var(--tn-text) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]) {
   background-image: none !important;
   background-color: #23252c !important;
   color: #eceef4 !important;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 10%),
     0 0 0 1px rgb(255 255 255 / 6%),
-    0 4px 10px -4px rgb(91 124 255 / 35%) !important;
+    0 4px 10px -4px rgb(var(--tn-neon) / 35%) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant] {
-  background-color: #1b2552 !important;
-  color: #d3dcff !important;
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant] {
+  background-color: #0d0d12 !important;
+  background-image: linear-gradient(rgb(var(--tn-neon) / 26%), rgb(var(--tn-neon) / 26%)) !important;
+  color: var(--link) !important;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 12%),
-    0 0 12px rgb(91 124 255 / 35%) !important;
+    0 0 12px rgb(var(--tn-neon) / 35%) !important;
 }
 
 .alook-tn [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]):hover {

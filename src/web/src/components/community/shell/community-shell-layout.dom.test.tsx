@@ -530,6 +530,33 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       expect(userBarOverlay.classList.contains(shipmasClass)).toBe(false)
       expect(appSurface.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
       expect(appSurface.classList.contains(shipmasClass)).toBe(true)
+      // Cross-polarity guard: Light shell never copies dark Shipmas --sidebar into the UserBar underlay.
+      expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("")
+      expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("")
+
+      // Same-polarity (Dark shell + Dark Shipmas) syncs the active sidebar seam cleanly.
+      const darkShellScope = createThemeScope({
+        scopeId: "shell",
+        packId: "technostalgia",
+        mode: "dark",
+      })
+      await act(async () => {
+        view.rerender(
+          createElement(
+            ThemePackProvider,
+            null,
+            createElement(
+              TooltipProvider,
+              null,
+              createElement(CommunityShellLayout, {
+                ...baseProps,
+                shellThemeScope: darkShellScope,
+                serverThemeScope: shipmasScope,
+              }),
+            ),
+          ),
+        )
+      })
       expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#0b0907")
       expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("rgba(246, 231, 200, 0.16)")
 

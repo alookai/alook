@@ -195,6 +195,7 @@ export const tid = {
   serverTrustTabOwnership: "community-server-trust-tab-ownership",
   serverBotPrivacySwitch: "community-server-bot-privacy-switch",
   serverHideMyBotsSwitch: "community-server-hide-my-bots-switch",
+  serverThemeDarkOptIn: "community-server-theme-dark-opt-in",
   channelReadOnlyBadge: "community-channel-read-only-badge",
   channelReadOnlyBanner: "community-channel-read-only-banner",
   channelReadOnlyWriterNotice: "community-channel-read-only-writer-notice",

@@ -161,7 +161,7 @@ export function CommunityShellLayout({
   useSyncShellActiveSidebarSeam({
     shellRootRef,
     surfaceRef: appSurfaceRef,
-    active: Boolean(hydratedServerScope),
+    active: Boolean(hydratedServerScope) && shellScope.mode === contentScope.mode,
     revisionKey: contentScope.revisionKey,
   })
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({

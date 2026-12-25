@@ -49,7 +49,12 @@ import { LandingBotLog } from "./landing-bot-log"
 import { LandingShellBotAnnotation } from "./landing-shell-bot-annotation"
 import { LandingWorkspaceSkeleton } from "./landing-workspace-skeleton"
 import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
-import { ThemeScopeProvider, resolveServerThemeScope, useShellThemeScope } from "@/lib/theme/theme-scope"
+import {
+  ThemeScopeProvider,
+  resolveServerThemeScope,
+  useServerThemeModeOverride,
+  useShellThemeScope,
+} from "@/lib/theme/theme-scope"
 import styles from "./landing-interactive-demo-frame.module.css"
 
 const WorkspaceHome = dynamic(() => import("./landing-workspace-home").then((module) => module.WorkspaceHome), {
@@ -265,8 +270,15 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
   const demoServerThemes = useMemo(() => (serverThemeMap ? Object.values(serverThemeMap) : undefined), [serverThemeMap])
   usePreloadServerThemePacks(demoServerThemes)
   const activeServerThemeRaw = !homePage ? serverThemeMap?.[serverId] : undefined
+  const serverModeOverride = useServerThemeModeOverride(serverId)
   const activeServerThemeScope = activeServerThemeRaw
-    ? resolveServerThemeScope({ serverId, serverThemeRaw: activeServerThemeRaw, shellPackId: effectiveShellScope.packId, shellMode: effectiveShellScope.mode })
+    ? resolveServerThemeScope({
+      serverId,
+      serverThemeRaw: activeServerThemeRaw,
+      userModeOverride: serverModeOverride,
+      shellPackId: effectiveShellScope.packId,
+      shellMode: effectiveShellScope.mode,
+    })
     : null
 
   const userBarClearancePx = breakpoint === "unknown"
