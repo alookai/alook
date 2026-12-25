@@ -503,7 +503,7 @@ export async function filterPiiJsonStringsRequest(
 ): Promise<{ body: Buffer; bodyObj: Record<string, unknown> }> {
   const rawObj = await readJson(request, maxBytes);
   const strings: string[] = [];
-  collectJsonStrings(rawObj, strings);
+  collectJsonStrings(rawObj, strings, 0, true, true);
   await checkTextsForPii(pii, botId, strings);
   return { body: Buffer.from(JSON.stringify(rawObj), "utf8"), bodyObj: rawObj };
 }

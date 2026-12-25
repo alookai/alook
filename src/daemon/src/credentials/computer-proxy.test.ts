@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import { COMPUTER_BATCH_MAX_STEPS, ComputerError } from "@alook/computer-driver";
+import { collectComputerPiiTexts } from "./computer-host-ops.js";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
 import { LOCAL_COMPUTER_PATH } from "./local-paths.js";
 
@@ -246,5 +247,13 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const proxy = await startCredentialProxy(broker, { computerDriverFactory: factory });
     await proxy.close();
     expect(factory).not.toHaveBeenCalled();
+  });
+
+  it("collects finite numeric values in collectComputerPiiTexts while excluding non-finite numbers and dataBase64", () => {
+    expect(collectComputerPiiTexts({
+      phone: 13812345678,
+      nested: [42, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "ok", ""],
+      dataBase64: "ignored",
+    })).toEqual(["13812345678", "42", "ok"]);
   });
 });

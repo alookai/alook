@@ -5,6 +5,10 @@ export const ARCHIVE_MAX_ENTRIES = 512;
 export const ARCHIVE_MAX_ENTRY_BYTES = 20 * 1024 * 1024;
 export const ARCHIVE_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const PDF_MAX_DICT_BYTES = 64 * 1024;
+const PDF_NON_STREAM_FLUSH_CHARS = 16 * 1024;
+const ZIP_LOCAL_HEADER_BYTES = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+const ZIP_EOCD_BYTES = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface PdfScanState {
   totalBytes: number;
@@ -34,7 +38,7 @@ export function hasPrefixAt(bytes: Uint8Array, offset: number, prefix: readonly 
   return true;
 }
 
-function isPdfVersionAt(bytes: Uint8Array, offset: number): boolean {
+export function isPdfVersionAt(bytes: Uint8Array, offset: number): boolean {
   return (
     hasPrefixAt(bytes, offset, [0x25, 0x50, 0x44, 0x46, 0x2d])
     && offset + 7 < bytes.byteLength
@@ -149,17 +153,16 @@ export function hasPreamblePdfMagic(bytes: Uint8Array): boolean {
   return hasStreamOrDirective && hasPdfObjHeader(tail);
 }
 
-const PDF_ESCAPE_MAP: Readonly<Record<number, string>> = {
-  0x6e: "\n", 0x72: "\r", 0x74: "\t", 0x62: "\b", 0x66: "\f",
+const PDF_ESCAPE_BYTE: Readonly<Record<number, number>> = {
+  0x6e: 0x0a, 0x72: 0x0d, 0x74: 0x09, 0x62: 0x08, 0x66: 0x0c,
 };
 const PDF_WS = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
 const PDF_DELIM_OR_WS = new Set([
   0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20, 0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25,
 ]);
 const PDF_FLATE_FILTERS = new Set(["/FlateDecode", "/Fl"]);
-const PDF_IMAGE_ONLY_FILTERS = new Set([
-  "/DCTDecode", "/DCT", "/JPXDecode", "/JBIG2Decode", "/CCITTFaxDecode", "/CCF",
-]);
+const PDF_IMAGE_ONLY_FILTERS = new Set(["/DCTDecode", "/DCT", "/JPXDecode"]);
+const PDF_UNSUPPORTED_IMAGE_FILTERS = new Set(["/CCITTFaxDecode", "/CCF", "/JBIG2Decode"]);
 
 function skipPdfComment(buf: Uint8Array, i: number, limit = buf.byteLength): number {
   while (i < limit && buf[i] !== 0x0a && buf[i] !== 0x0d) i += 1;
@@ -499,16 +502,65 @@ function parsePdfStreamDict(dictBuf: Buffer): {
   return { filters: filters ?? [], declaredLength, decodeParms };
 }
 
+function decodePdfStringBytes(raw: Uint8Array): string {
+  if (raw.byteLength === 0) return "";
+  if (raw.byteLength >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
+    let out = "";
+    for (let i = 2; i + 1 < raw.byteLength; i += 2) {
+      const code = (raw[i]! << 8) | raw[i + 1]!;
+      if (code !== 0) out += String.fromCharCode(code);
+    }
+    return out;
+  }
+  let text: string;
+  try {
+    text = UTF8_FATAL_DECODER.decode(raw);
+  } catch {
+    text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString("latin1");
+  }
+  return text.includes("\0") ? text.replaceAll("\0", "") : text;
+}
+
 function decodePdfHexString(content: Uint8Array, start: number, end: number): string {
   const hex = Buffer.from(content.subarray(start, end)).toString("latin1").replace(/[^0-9a-fA-F]/g, "");
   if (!hex) return "";
-  const raw = Buffer.from(hex.length % 2 === 1 ? `${hex}0` : hex, "hex");
-  if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
-    let out = "";
-    for (let i = 2; i + 1 < raw.length; i += 2) out += String.fromCharCode((raw[i]! << 8) | raw[i + 1]!);
-    return out;
+  return decodePdfStringBytes(Buffer.from(hex.length % 2 === 1 ? `${hex}0` : hex, "hex"));
+}
+
+function decodePdfLiteralBody(content: Uint8Array, start: number, end: number): string {
+  const len = end - start;
+  if (len <= 0) return "";
+  const out = Buffer.allocUnsafe(len);
+  let outLen = 0;
+  for (let i = start; i < end; ) {
+    const c = content[i]!;
+    if (c === 0x5c) {
+      i += 1;
+      if (i >= end) break;
+      const esc = content[i]!;
+      if (esc === 0x0d) {
+        if (i + 1 < end && content[i + 1] === 0x0a) i += 1;
+      } else if (esc >= 0x30 && esc <= 0x37) {
+        let oct = esc - 0x30;
+        for (let k = 0; k < 2 && i + 1 < end; k += 1) {
+          const next = content[i + 1]!;
+          if (next < 0x30 || next > 0x37) break;
+          oct = (oct << 3) | (next - 0x30);
+          i += 1;
+        }
+        out[outLen++] = oct & 0xff;
+      } else if (esc !== 0x0a) {
+        out[outLen++] = PDF_ESCAPE_BYTE[esc] ?? esc;
+      }
+    } else if (c === 0x0d) {
+      if (i + 1 < end && content[i + 1] === 0x0a) i += 1;
+      out[outLen++] = 0x0a;
+    } else {
+      out[outLen++] = c;
+    }
+    i += 1;
   }
-  return raw.toString("latin1");
+  return decodePdfStringBytes(out.subarray(0, outLen));
 }
 
 function extractPdfTextStrings(content: Uint8Array): string {
@@ -536,42 +588,20 @@ function extractPdfTextStrings(content: Uint8Array): string {
       }
     } else if (b === 0x28) {
       let depth = 1;
-      let cur = "";
+      const bodyStart = i + 1;
       i += 1;
       while (i < content.byteLength && depth > 0) {
         const c = content[i]!;
         if (c === 0x5c) {
-          i += 1;
-          if (i >= content.byteLength) break;
-          const esc = content[i]!;
-          if (esc === 0x0d) {
-            if (content[i + 1] === 0x0a) i += 1;
-          } else if (esc >= 0x30 && esc <= 0x37) {
-            let oct = esc - 0x30;
-            for (let k = 0; k < 2 && i + 1 < content.byteLength; k += 1) {
-              const next = content[i + 1]!;
-              if (next < 0x30 || next > 0x37) break;
-              oct = (oct << 3) | (next - 0x30);
-              i += 1;
-            }
-            cur += String.fromCharCode(oct & 0xff);
-          } else if (esc !== 0x0a) {
-            cur += PDF_ESCAPE_MAP[esc] ?? String.fromCharCode(esc);
-          }
-        } else if (c === 0x28) {
-          depth += 1;
-          cur += "(";
-        } else if (c === 0x29) {
-          depth -= 1;
-          if (depth > 0) cur += ")";
-        } else if (c >= 0x20 && c <= 0x7e) {
-          cur += String.fromCharCode(c);
-        } else if (c === 0x09 || c === 0x0a || c === 0x0d) {
-          cur += " ";
+          i += 2;
+          continue;
         }
+        if (c === 0x28) depth += 1;
+        else if (c === 0x29) depth -= 1;
         i += 1;
       }
-      if (cur) parts.push(cur);
+      const decoded = decodePdfLiteralBody(content, bodyStart, depth === 0 ? i - 1 : content.byteLength);
+      if (decoded) parts.push(decoded);
     } else {
       i += 1;
     }
@@ -600,6 +630,7 @@ function isPdfTokenAt(buf: Buffer, pos: number, kw: string): boolean {
 }
 
 function isSafePdfImageStream(filters: readonly string[], rawStream: Buffer): boolean {
+  if (filters.length !== 1) return false;
   const first = filters[0];
   if ((first === "/DCTDecode" || first === "/DCT") && !hasPrefixAt(rawStream, 0, [0xff, 0xd8])) return false;
   if (
@@ -609,6 +640,7 @@ function isSafePdfImageStream(filters: readonly string[], rawStream: Buffer): bo
   ) {
     return false;
   }
+  if (rawStream.includes(ZIP_LOCAL_HEADER_BYTES) || rawStream.includes(ZIP_EOCD_BYTES)) return false;
   if (rawStream.includes("endstream")) return false;
   if (
     rawStream.includes("<<")
@@ -691,6 +723,26 @@ export async function scanPdfDocument(
   let curDictStart = -1;
   let lastDict: { start: number; end: number } | null = null;
   const headerStart = findPdfHeaderOffset(buf, 1024);
+  const nonStreamParts: string[] = [];
+  let nonStreamChars = 0;
+  const flushNonStreamText = async () => {
+    if (nonStreamParts.length === 0) return;
+    callbacks.assertBudget();
+    const text = nonStreamParts.join("\n");
+    nonStreamParts.length = 0;
+    nonStreamChars = 0;
+    await callbacks.scanText(text);
+  };
+  const pushNonStreamText = async (decoded: string) => {
+    if (decoded.length === 0) return;
+    state.totalBytes += decoded.length;
+    if (state.totalBytes > ARCHIVE_MAX_TOTAL_BYTES) {
+      throw unscannableArchiveError("PDF total decoded text size limit exceeded");
+    }
+    nonStreamParts.push(decoded);
+    nonStreamChars += decoded.length;
+    if (nonStreamChars >= PDF_NON_STREAM_FLUSH_CHARS) await flushNonStreamText();
+  };
 
   for (let i = headerStart > 0 ? headerStart : 0; i < buf.length; ) {
     const b = buf[i]!;
@@ -715,6 +767,7 @@ export async function scanPdfDocument(
         ? litBody.includes("<<") || litBody.includes("stream")
         : litBody.includes("<<") && (litBody.includes("/") || litBody.includes("stream"));
       if (smuggled) throw unscannableArchiveError("suspicious PDF literal string");
+      await pushNonStreamText(decodePdfLiteralBody(buf, i + 1, end - 1));
       if (dictDepth === 0) lastDict = null;
       i = end;
       continue;
@@ -728,11 +781,13 @@ export async function scanPdfDocument(
       i += 2;
       continue;
     }
-    if (b === 0x3c && dictDepth > 0) {
+    if (b === 0x3c) {
       const hexEnd = buf.indexOf(0x3e, i + 1);
       if (hexEnd < 0 || hexEnd - i > PDF_MAX_DICT_BYTES || !isPdfHexBody(buf, i + 1, hexEnd)) {
         throw unscannableArchiveError("unterminated or invalid PDF hex string");
       }
+      await pushNonStreamText(decodePdfHexString(buf, i + 1, hexEnd));
+      if (dictDepth === 0) lastDict = null;
       i = hexEnd + 1;
       continue;
     }
@@ -787,6 +842,7 @@ export async function scanPdfDocument(
           if (filters.length === 0) {
             const extracted = extractPdfTextStrings(rawStream);
             if (extracted.length > 0) await callbacks.scanText(extracted);
+            await callbacks.scanBytes(rawStream, undefined, depth + 1, state);
           } else if (filters.length === 1 && PDF_FLATE_FILTERS.has(filters[0]!)) {
             let flateParms: PdfFlateDecodeParms | null = null;
             if (decodeParms !== null) {
@@ -809,6 +865,11 @@ export async function scanPdfDocument(
             const extracted = extractPdfTextStrings(decoded);
             if (extracted.length > 0) await callbacks.scanText(extracted);
           } else if (!filters.every((f) => PDF_IMAGE_ONLY_FILTERS.has(f)) || !isSafePdfImageStream(filters, rawStream)) {
+            if (filters.some((f) => PDF_UNSUPPORTED_IMAGE_FILTERS.has(f))) {
+              throw unscannableArchiveError(
+                `unsupported PDF image filter (${filters.join(", ")}); re-export the PDF without CCITT/JBIG2 streams`,
+              );
+            }
             throw unscannableArchiveError(`unsupported or invalid PDF stream filter (${filters.join(", ")})`);
           }
         }
@@ -823,4 +884,5 @@ export async function scanPdfDocument(
     i += 1;
   }
   if (dictDepth > 0) throw unscannableArchiveError("unterminated PDF dictionary");
+  await flushNonStreamText();
 }

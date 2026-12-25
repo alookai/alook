@@ -5,8 +5,10 @@ import {
   ARCHIVE_MAX_ENTRY_BYTES,
   ARCHIVE_MAX_TOTAL_BYTES,
   findPdfHeaderAtStart,
+  findPdfHeaderOffset,
   hasPreamblePdfMagic,
   hasPrefixAt,
+  isPdfVersionAt,
   scanPdfDocument,
   unscannableArchiveError,
   type PdfScanCallbacks,
@@ -58,12 +60,7 @@ const UNSUPPORTED_MAGIC: readonly (readonly [readonly number[], UnsupportedArchi
   [[0x04, 0x22, 0x4d, 0x18], "lz4"],
 ];
 
-export function detectArchiveKind(
-  bytes: Uint8Array,
-  filename?: string | null,
-  contentType?: string | null,
-  altFilename?: string | null,
-): ArchiveKind | null {
+function detectLeadingMagicKind(bytes: Uint8Array): ArchiveKind | null {
   if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
     const b2 = bytes[2];
     const b3 = bytes[3];
@@ -87,20 +84,48 @@ export function detectArchiveKind(
     if (hasPrefixAt(bytes, 0, magic)) return kind;
   }
   if (findPdfHeaderAtStart(bytes) >= 0) return "pdf";
-
-  const nameKind = archiveKindFromFilename(filename) ?? archiveKindFromFilename(altFilename);
-  if (nameKind !== null) return nameKind;
-  const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (ZIP_MIME_TYPES.has(mediaType)) return "zip";
-  if (GZIP_MIME_TYPES.has(mediaType)) return "gzip";
-  if (PDF_MIME_TYPES.has(mediaType)) return "pdf";
-  const unsupportedMime = UNSUPPORTED_MIME_KINDS[mediaType];
-  if (unsupportedMime) return unsupportedMime;
-  if (hasPreamblePdfMagic(bytes)) return "pdf";
-  if (findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0) {
-    return "zip";
-  }
   return null;
+}
+
+export function detectArchiveKinds(
+  bytes: Uint8Array,
+  filename?: string | null,
+  contentType?: string | null,
+  altFilename?: string | null,
+): ArchiveKind[] {
+  const kinds: ArchiveKind[] = [];
+  const add = (kind: ArchiveKind | null | undefined) => {
+    if (kind && !kinds.includes(kind)) kinds.push(kind);
+  };
+
+  const leadingKind = detectLeadingMagicKind(bytes);
+  add(leadingKind);
+  add(archiveKindFromFilename(filename));
+  add(archiveKindFromFilename(altFilename));
+
+  const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (ZIP_MIME_TYPES.has(mediaType)) add("zip");
+  else if (GZIP_MIME_TYPES.has(mediaType)) add("gzip");
+  else if (PDF_MIME_TYPES.has(mediaType)) add("pdf");
+  else add(UNSUPPORTED_MIME_KINDS[mediaType]);
+
+  // Skip preamble PDF detection when leading magic is already ZIP so stored PDF entries inside valid ZIPs are scanned by scanZipArchive.
+  if (leadingKind !== "zip" && !kinds.includes("pdf") && hasPreamblePdfMagic(bytes)) {
+    add("pdf");
+  }
+  if (!kinds.includes("zip") && findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0) {
+    add("zip");
+  }
+  return kinds;
+}
+
+export function detectArchiveKind(
+  bytes: Uint8Array,
+  filename?: string | null,
+  contentType?: string | null,
+  altFilename?: string | null,
+): ArchiveKind | null {
+  return detectArchiveKinds(bytes, filename, contentType, altFilename)[0] ?? null;
 }
 
 export type ArchiveScanState = PdfScanState;
@@ -183,9 +208,14 @@ async function scanZipArchive(
     throw unscannableArchiveError("corrupt ZIP central directory bounds");
   }
 
+  let sawMetadataPdf = false;
+  const scanZipMetaBytes = async (slice: Buffer): Promise<void> => {
+    await callbacks.scanBytes(slice, undefined, depth + 1, state);
+    if (findPdfHeaderOffset(slice, slice.byteLength) >= 0) sawMetadataPdf = true;
+  };
+
   if (archiveCommentLen > 0) {
-    const archiveComment = buf.subarray(eocdOffset + 22, eocdOffset + 22 + archiveCommentLen).toString("utf8");
-    if (archiveComment.length > 0) await callbacks.scanText(archiveComment);
+    await scanZipMetaBytes(buf.subarray(eocdOffset + 22, eocdOffset + 22 + archiveCommentLen));
   }
 
   let baseOffset = 0;
@@ -202,6 +232,7 @@ async function scanZipArchive(
   }
   let cursor = actualCdOffset;
   const localRanges: Array<readonly [number, number]> = [];
+  const storedPayloadRanges: Array<readonly [number, number]> = [];
   for (let i = 0; i < totalEntries; i += 1) {
     callbacks.assertBudget();
     if (cursor + 46 > cdEnd || buf.readUInt32LE(cursor) !== CENTRAL_DIR_HEADER_SIG) {
@@ -226,10 +257,10 @@ async function scanZipArchive(
     const entryEnd = cursor + 46 + nameLen + extraLen + commentLen;
     if (entryEnd > cdEnd) throw unscannableArchiveError("truncated ZIP central directory entry");
 
-    const entryName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
-    const entryComment = commentLen > 0
-      ? buf.subarray(cursor + 46 + nameLen + extraLen, entryEnd).toString("utf8")
-      : "";
+    const entryNameBytes = buf.subarray(cursor + 46, cursor + 46 + nameLen);
+    const entryName = entryNameBytes.toString("utf8");
+    const cdExtra = extraLen > 0 ? buf.subarray(cursor + 46 + nameLen, cursor + 46 + nameLen + extraLen) : undefined;
+    const entryComment = commentLen > 0 ? buf.subarray(cursor + 46 + nameLen + extraLen, entryEnd) : undefined;
     cursor = entryEnd;
 
     const actualLocalOffset = baseOffset + localOffset;
@@ -254,10 +285,21 @@ async function scanZipArchive(
       ? matchZipDataDescriptor(buf, dataEnd, actualCdOffset, expectedCrc, compressedSize, uncompressedSize)
       : 0;
     localRanges.push([actualLocalOffset, dataEnd + ddLen]);
-    const localName = buf.subarray(actualLocalOffset + 30, actualLocalOffset + 30 + localNameLen).toString("utf8");
+    if (method === 0 && dataEnd > dataStart) storedPayloadRanges.push([dataStart, dataEnd]);
+    const localNameBytes = buf.subarray(actualLocalOffset + 30, actualLocalOffset + 30 + localNameLen);
+    const localName = localNameBytes.toString("utf8");
+    const localExtra = localExtraLen > 0
+      ? buf.subarray(actualLocalOffset + 30 + localNameLen, dataStart)
+      : undefined;
 
-    const meta = [entryName, localName !== entryName ? localName : "", entryComment].filter(Boolean).join("\n");
+    const meta = localName !== entryName ? `${entryName}\n${localName}` : entryName;
     if (meta) await callbacks.scanText(meta);
+    for (const nameBuf of localName === entryName ? [entryNameBytes] : [entryNameBytes, localNameBytes]) {
+      if (findPdfHeaderOffset(nameBuf, nameBuf.byteLength) >= 0) await scanZipMetaBytes(nameBuf);
+    }
+    if (localExtra) await scanZipMetaBytes(localExtra);
+    if (cdExtra) await scanZipMetaBytes(cdExtra);
+    if (entryComment) await scanZipMetaBytes(entryComment);
 
     if (entryName.endsWith("/") && compressedSize === 0 && uncompressedSize === 0) continue;
 
@@ -292,13 +334,18 @@ async function scanZipArchive(
   if (rangeError) throw unscannableArchiveError(rangeError);
 
   const prefixEnd = totalEntries === 0 ? eocdOffset : Math.min(actualCdOffset, localRanges[0]![0]);
-  if (prefixEnd > 0) {
-    await callbacks.scanBytes(buf.subarray(0, prefixEnd), undefined, depth + 1, state);
-  }
+  if (prefixEnd > 0) await scanZipMetaBytes(buf.subarray(0, prefixEnd));
   const zipEnd = eocdOffset + 22 + archiveCommentLen;
-  if (zipEnd < buf.length) {
-    await callbacks.scanBytes(buf.subarray(zipEnd), undefined, depth + 1, state);
+  if (zipEnd < buf.length) await scanZipMetaBytes(buf.subarray(zipEnd));
+  const headerLimit = Math.min(buf.length - 8, 1024);
+  for (let off = 0; !sawMetadataPdf && off <= headerLimit; off += 1) {
+    if (buf[off] !== 0x25 || !isPdfVersionAt(buf, off)) continue;
+    const coveredByStoredPdf = storedPayloadRanges.some(
+      ([s, e]) => off >= s && off + 8 <= e && findPdfHeaderAtStart(buf.subarray(s, e)) === off - s,
+    );
+    if (!coveredByStoredPdf) sawMetadataPdf = true;
   }
+  if (sawMetadataPdf) throw unscannableArchiveError("embedded PDF header in ZIP metadata");
 }
 
 async function scanGzipArchive(
