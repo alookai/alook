@@ -41,20 +41,16 @@ interface CachedBotRuntimeFingerprint {
 function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): string {
   if (clones.length === 0) return "[]"
   return JSON.stringify(
-    clones.map((clone) => {
-      const rawChannelId = (clone as { channelId?: unknown }).channelId
-      const channelId = typeof rawChannelId === "string" && rawChannelId.trim() ? rawChannelId.trim() : null
-      return [
-        clone.handle.toLowerCase(),
-        clone.purpose,
-        clone.status,
-        clone.createdAt,
-        clone.workingSince ?? null,
-        clone.backend ?? null,
-        clone.model ?? null,
-        channelId,
-      ]
-    }),
+    clones.map((clone) => [
+      clone.handle.toLowerCase(),
+      clone.purpose,
+      clone.status,
+      clone.createdAt,
+      clone.workingSince ?? null,
+      clone.backend ?? null,
+      clone.model ?? null,
+      clone.channelId?.trim() || null,
+    ]),
   )
 }
 

@@ -939,11 +939,30 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     for (const [m, u, b] of [
       ["PATCH", "/api/community/schedule/events/ev_1", { title: "x" }],
       ["DELETE", "/api/community/schedule/events/ev_1", undefined],
+      ["POST", "/api/community/machines/m_1/discover-models", {}],
     ] as const) {
       const r = await call(boundVch, m, u, b);
       expect(r.status, `mainOnly ${m} ${u}`).toBe(403);
       expect(await r.json()).toMatchObject({ code: "main_only_denied" });
     }
+    // P1 #2: read-only clone voucher (no "send") cannot ack cloud cursors via /inbox/ack or /inbox/pull
+    const roBound = broker.mintClone("bot-1", created.handle, "rk_1", ["read"], { channelId: "ch_dm_42", ref: dmRef });
+    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: dmRef, channelId: "ch_dm_42", seq: 1 }],
+    })).status).toBe(403);
+    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/pull", { ackPulled: true })).status).toBe(403);
+    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/pull", { ack: "ab12" })).status).toBe(403);
+    expect((await call(roBound.voucher, "POST", "/api/community/users/me/inbox/pull", {})).status).toBe(200);
+    // P1 #1: malformed cursor ref never matches null === null on clone beacon expansion
+    const badRefClone = broker.mintClone("bot-1", "BadRef#0001#9999", "rk_1", ["read", "send"], {
+      channelId: "ch_x",
+      ref: "not-a-valid-ref",
+    });
+    ackBeacons.commitAccepted("bot-1::clone:badref#0001#9999", "zz99", [{ channel: "also-invalid", seq: 1 }]);
+    seen.length = 0;
+    await call(badRefClone.voucher, "POST", "/api/community/users/me/inbox/pull", { ack: "zz99" });
+    expect(seen.at(-1)?.body.ackCursors).toBeUndefined();
+    seen.length = 0;
     const createChanViaProxy = await call(boundVch, "POST", "/api/community/channels", { type: "thread", name: "x" });
     expect(createChanViaProxy.status).toBe(404);
     expect(seen).toHaveLength(0);
@@ -1007,10 +1026,15 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       excludeChannelIds: ["ch_prev"],
     });
     expect(mainPull.status).toBe(200);
-    expect(seen.at(-1)?.body.excludeChannelIds).toEqual(["ch_prev", "ch_dm_42"]);
+    expect(seen.at(-1)?.body).toMatchObject({
+      excludeDmChildThreads: true,
+      excludeChannelIds: ["ch_prev", "ch_dm_42"],
+    });
     expect(clones.store.findByOwnerDmChannelId("bot-1", "ch_missing")).toBeNull();
 
+    // P0 #5: soft-deleted bound clone remains excluded from main-bot inbox/pull until recovered/purged
     await clones.deleteClone("bot-1", created.handle);
+    expect(clones.listActiveOwnerDmChannelIds("bot-1")).toContain("ch_dm_42");
     const recovered = clones.recoverClone("bot-1", created.handle);
     expect(recovered.ownerDmRef).toBe(dmRef);
   });

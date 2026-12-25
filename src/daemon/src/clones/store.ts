@@ -404,7 +404,7 @@ export class LocalClonesStore {
     const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return [];
     const ids = new Set<string>();
-    for (const clone of state.clones.values()) {
+    for (const clone of [...state.clones.values(), ...state.deletedClones.values()]) {
       if (clone.ownerDmChannelId) ids.add(clone.ownerDmChannelId);
     }
     return [...ids];
@@ -417,7 +417,12 @@ export class LocalClonesStore {
   ): boolean {
     const state = this.getOrLoadAgent(agentId);
     const lower = normalizeHandle(cloneHandle).toLowerCase();
-    if (!state.clones.has(lower)) return false;
+    const clone = state.clones.get(lower);
+    if (!clone) return false;
+    if (clone.ownerDmChannelId === notice.channelId && notice.channel && clone.ownerDmRef !== notice.channel) {
+      clone.ownerDmRef = notice.channel;
+      this.persistClones(agentId, state);
+    }
     const prev = state.cloudUnread.get(lower);
     const now = new Date().toISOString();
     if (prev?.channelId === notice.channelId) {

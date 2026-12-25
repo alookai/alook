@@ -103,13 +103,17 @@ export async function prepareRequestBodyAndAckState(params: {
   let pullMaxInvalid = false;
   const sentAckChannelIdByRef = new Map<string, string | null>();
   const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
-    if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read")) return;
+    if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read") || !reg.capabilities.has("send")) return;
     const resolved = ackBeacons.resolveCumulativeCursors(localAlignmentActorKey(reg), rawAck);
     if (!resolved) return;
     const cid = reg.clone?.ownerDmChannelId;
     const ref = reg.clone?.ownerDmRef ? canonicalChannelRef(reg.clone.ownerDmRef) : null;
     const cursors = reg.clone
-      ? resolved.cursors.filter((c) => (cid && c.channelId ? c.channelId === cid : canonicalChannelRef(c.channel) === ref))
+      ? resolved.cursors.filter((c) => {
+          if (cid && c.channelId) return c.channelId === cid;
+          const cursorRef = canonicalChannelRef(c.channel);
+          return ref !== null && cursorRef !== null && cursorRef === ref;
+        })
       : resolved.cursors;
     const cappedCursors = capUpstreamAckCursors(cursors, isCommunitySend ? filteredSendChannel : undefined);
     if (cappedCursors.length > 0) {
@@ -227,6 +231,10 @@ export async function prepareRequestBodyAndAckState(params: {
         }
         if (isCommunityInboxPull) {
           if (typeof bodyObj.ack === "string" && bodyObj.ack.trim()) rawPullAck = bodyObj.ack.trim();
+          if ((requestAckPulled || rawPullAck) && !reg.capabilities.has("send")) {
+            writeJson(res, 403, { error: "capability 'send' not granted to this voucher", code: "capability_denied" });
+            return { handled: true };
+          }
           if (bodyObj.max !== undefined) {
             if (typeof bodyObj.max === "number" && Number.isSafeInteger(bodyObj.max) && bodyObj.max >= 1) {
               pullMax = bodyObj.max;
@@ -241,8 +249,7 @@ export async function prepareRequestBodyAndAckState(params: {
           }
           sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
         }
-        const needPullScope = isCommunityInboxPull
-          && (Boolean(reg.clone?.ownerDmChannelId) || Boolean(!reg.clone && excludeChannelIds?.length));
+        const needPullScope = isCommunityInboxPull && (Boolean(reg.clone?.ownerDmChannelId) || !reg.clone);
         if (
           "ack" in bodyObj || "ackCursors" in bodyObj
           || (isCommunitySend && ("piiSpans" in bodyObj || "skipAlignment" in bodyObj))
@@ -263,10 +270,14 @@ export async function prepareRequestBodyAndAckState(params: {
           } else if (isCommunityInboxPull && reg.clone?.ownerDmChannelId) {
             rewritten.channelId = reg.clone.ownerDmChannelId;
             delete rewritten.excludeChannelIds;
-          } else if (isCommunityInboxPull && !reg.clone && excludeChannelIds?.length) {
-            const prev = Array.isArray(rewritten.excludeChannelIds)
-              ? rewritten.excludeChannelIds.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
-            rewritten.excludeChannelIds = [...new Set([...prev, ...excludeChannelIds])];
+            delete rewritten.excludeDmChildThreads;
+          } else if (isCommunityInboxPull && !reg.clone) {
+            rewritten.excludeDmChildThreads = true;
+            if (excludeChannelIds?.length) {
+              const prev = Array.isArray(rewritten.excludeChannelIds)
+                ? rewritten.excludeChannelIds.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
+              rewritten.excludeChannelIds = [...new Set([...prev, ...excludeChannelIds])];
+            }
           }
           expandBeaconAck(rewritten, rawAck);
           filteredBody = Buffer.from(JSON.stringify(rewritten), "utf8");

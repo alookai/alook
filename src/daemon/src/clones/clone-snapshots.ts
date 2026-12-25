@@ -32,7 +32,7 @@ export function buildSortedCloneSnapshots(
       backend,
       model,
       ...(record.ownerDmChannelId ? { channelId: record.ownerDmChannelId } : {}),
-    } as HostAgentCloneSnapshot;
+    };
   });
   snapshots.sort((a, b) => {
     if (a.status !== b.status) return a.status === "working" ? -1 : 1;

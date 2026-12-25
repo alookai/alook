@@ -622,6 +622,17 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1));
       expect(sessions[0]!.sent[0]).toContain("/.dm/gus#1813/#9");
       expect(mainNotices.some((t) => t.includes("Started handling /.dm/gus#1813/#9"))).toBe(true);
+      // P2: owner handle rename updates persisted ownerDmRef + live broker voucher ref
+      const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
+      const renamedVch = broker.mintClone("bot-1", liveHandle, "rk_1", ["read", "send"], {
+        channelId: "ch_dm_9",
+        ref: "/.dm/gus#1813/#9",
+      });
+      await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus_renamed#1813/#9", 1);
+      expect(runtime.store.getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      const checkedRenamed = broker.check(`Bearer ${renamedVch.voucher}`);
+      expect(checkedRenamed.ok && checkedRenamed.reg.clone?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 1);
 
       // 2. turn_failed BEFORE turn_started keeps admittedSeq=0 -> retried automatically
       sessions[0]!.emit({ type: "turn_failed", reason: "transient" });
@@ -672,12 +683,14 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await runtime.closeAll();
     }
 
-    // 6. P1-3: invalid purpose & clone limit fail before network POST /channels; closeAll mid-fetch throws 503
+    // 6. P1-3: invalid purpose & clone limit fail before network POST /channels; >100-char name truncated; closeAll throws 503
     let fetchCalls = 0;
+    let lastThreadName = "";
     let releaseFetch!: () => void;
     const origFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async () => {
+    globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
       fetchCalls += 1;
+      lastThreadName = (JSON.parse(String(init?.body ?? "{}")) as { name?: string }).name ?? "";
       await new Promise<void>((r) => {
         releaseFetch = r;
       });
@@ -725,8 +738,9 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await expect(rt2.createClone("bot-1", "Over limit")).rejects.toMatchObject({ code: "clone_limit_reached" });
       expect(fetchCalls).toBe(0);
 
-      const pendingCreate = rt3.createClone("bot-1", "In-flight create");
+      const pendingCreate = rt3.createClone("bot-1", "a".repeat(140));
       await vi.waitFor(() => expect(fetchCalls).toBe(1));
+      expect(lastThreadName).toBe("a".repeat(100));
       const closingPromise = rt3.closeAll();
       releaseFetch();
       await expect(pendingCreate).rejects.toMatchObject({ status: 503, code: "daemon_stopping" });

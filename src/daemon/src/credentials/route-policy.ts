@@ -462,7 +462,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "users.inbox.ack",
     methods: ["POST"],
     pattern: /^\/api\/community\/users\/me\/inbox\/ack$/,
-    capability: "read",
+    capability: "send",
     auditOperation: null,
     channelScoped: "ack",
     responseObserver: "inboxAck",
@@ -851,7 +851,7 @@ const MAIN_ONLY_ROUTE_IDS = new Set([
   "local.memoryCommit", "local.pii", "local.clones.create", "local.clones.deleted",
   "local.clones.recover", "local.clones.delete", "messages.externalSend", "channels.participants.self",
   "users.inbox.snapshot", "users.profile", "users.avatar", "servers.leave", "invites.join",
-  "bots.triggerRequests", "platform.feedback", "pages.delete",
+  "bots.triggerRequests", "platform.feedback", "pages.delete", "machines.discoverModels",
 ]);
 
 export function isMainOnlyRoute(spec: ProxyRouteSpec, method: string): boolean {

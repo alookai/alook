@@ -4579,6 +4579,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(res.status).toBe(200);
       expect(seenPullBodies).toEqual([{
         ackPulled: true,
+        excludeDmChildThreads: true,
         ackCursors: [{ channel: "/demo#1234/ch-accepted", channelId: "ch_a", seq: 9 }],
       }]);
     });
@@ -4626,6 +4627,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(res.status).toBe(200);
       expect(seenPullBodies).toEqual([{
         ackPulled: true,
+        excludeDmChildThreads: true,
         ackCursors: [{ channel: "/demo#1234/ch-burst", channelId: "ch_burst", seq: 20 }],
       }]);
     });
@@ -4690,6 +4692,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
       expect(res.status).toBe(200);
       expect(seenPullBodies).toEqual([{
         ackPulled: true,
+        excludeDmChildThreads: true,
         ackCursors: [{ channel: "/demo#1234/ch-post-reset", channelId: "ch_new", seq: 2 }],
       }]);
     });

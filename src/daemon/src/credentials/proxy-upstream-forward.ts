@@ -144,7 +144,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
-        applyFollowMutation,
+        applyFollowMutation: reg.clone ? undefined : applyFollowMutation,
       }),
     );
   }

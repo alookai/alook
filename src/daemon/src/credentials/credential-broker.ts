@@ -233,6 +233,15 @@ export class CredentialBroker {
     return n;
   }
 
+  updateCloneOwnerDmRef(agentId: string, cloneHandle: string, ownerDmRef: string): void {
+    const lower = cloneHandle.toLowerCase();
+    for (const reg of this.registrations.values()) {
+      if (reg.agentId === agentId && reg.clone?.cloneHandle.toLowerCase() === lower && reg.clone.ownerDmChannelId) {
+        reg.clone = { ...reg.clone, ownerDmRef };
+      }
+    }
+  }
+
   get size(): number {
     return this.registrations.size;
   }

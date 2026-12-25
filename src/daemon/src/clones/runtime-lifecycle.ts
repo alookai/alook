@@ -78,20 +78,13 @@ export async function createOwnerDmThread(
         "x-agent-id": agentId,
         "x-client": "daemon",
       },
-      body: JSON.stringify({ type: "thread", botId: agentId, name }),
+      body: JSON.stringify({ type: "thread", botId: agentId, name: name.trim().slice(0, 100) }),
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) return undefined;
-    const raw = (await res.json()) as {
-      id?: unknown;
-      ref?: unknown;
-      channel?: { id?: unknown; ref?: unknown };
-      data?: { id?: unknown; ref?: unknown; channel?: { id?: unknown; ref?: unknown } };
-    };
-    const root = raw?.data && typeof raw.data === "object" ? raw.data : raw;
-    const ch = root?.channel && typeof root.channel === "object" ? root.channel : root;
-    if (typeof ch?.id === "string" && ch.id.trim() && typeof ch?.ref === "string" && ch.ref.trim()) {
-      return { channelId: ch.id.trim(), ref: ch.ref.trim() };
+    const raw = (await res.json()) as { id?: unknown; ref?: unknown };
+    if (typeof raw?.id === "string" && raw.id.trim() && typeof raw?.ref === "string" && raw.ref.trim()) {
+      return { channelId: raw.id.trim(), ref: raw.ref.trim() };
     }
     return undefined;
   } catch {
@@ -112,6 +105,9 @@ export async function wakeOrCreateSidechatCloneInHost(
     const handle = found.deleted
       ? host.recoverClone(p.agentId, found.record.handle).handle
       : found.record.handle;
+    if (p.channelRef && found.record.ownerDmRef !== p.channelRef) {
+      host.broker.updateCloneOwnerDmRef(p.agentId, handle, p.channelRef);
+    }
     if (host.store.recordCloudUnread(p.agentId, handle, notice)) {
       host.wakeClone(p.agentId, handle);
     }
