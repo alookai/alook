@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { isMainOnlyRoute, PROXY_ROUTE_TABLE } from "../credentials/route-policy.js";
 import { buildCliSystemPrompt } from "./system-prompt";
 import type { HostLaunchConfig as LaunchConfig } from "../manager/host-context.js";
 
@@ -249,5 +250,119 @@ describe("buildCliSystemPrompt", () => {
     );
     expect(mainRendered).toContain("resume any `msg_ref` handoffs alongside `message mark list`");
     expect(mainRendered).not.toContain("board-only");
+  });
+
+  it("allows ownerDmRef in both loyalty/privacy and communication sections and aligns with route-policy.ts", () => {
+    const ownerDmRef = "/.dm/alice#0001/#7";
+    const config = { ...baseConfig, agentName: "Nova", agentHandle: "@Nova#7392", ownerHandle: "@alice#0001" };
+    const mainRendered = buildCliSystemPrompt(config);
+    const boundClone = buildCliSystemPrompt(config, {
+      clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Chat", ownerDmRef },
+    });
+    const unboundClone = buildCliSystemPrompt(config, {
+      clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Background" },
+    });
+
+    const loyaltyLine = boundClone.split("\n").find((l) => l.startsWith("- **Loyalty**:"));
+    const ownerDmLine = boundClone.split("\n").find((l) => l.startsWith("- **Owner DM"));
+    const messagingLine = boundClone.split("\n").find((l) => l.startsWith("- **Messaging**:"));
+    expect(loyaltyLine).toContain(`${ownerDmRef} and /.local/clones`);
+    expect(ownerDmLine).toContain(ownerDmRef);
+    expect(messagingLine).toContain(ownerDmRef);
+    expect(messagingLine).toContain("--ask");
+    expect(unboundClone.split("\n").find((l) => l.startsWith("- **Loyalty**:"))).toContain(
+      "strictly within /.local/clones",
+    );
+
+    const cloneSelf403 = "main-bot self-resources return `403`";
+    const pageWriteTokens = "upload|write|state|asset";
+    const routeMatrix: ReadonlyArray<{
+      routeId: string;
+      method: string;
+      mainOnly: boolean;
+      channelScoped?: string;
+      mainToken: string;
+      cloneToken: string;
+    }> = [
+      { routeId: "pages.collection", method: "POST", mainOnly: false, mainToken: pageWriteTokens, cloneToken: pageWriteTokens },
+      { routeId: "pages.doc.write", method: "PUT", mainOnly: false, mainToken: pageWriteTokens, cloneToken: pageWriteTokens },
+      { routeId: "pages.state.write", method: "PUT", mainOnly: false, mainToken: pageWriteTokens, cloneToken: pageWriteTokens },
+      { routeId: "pages.assets.upload", method: "POST", mainOnly: false, mainToken: pageWriteTokens, cloneToken: pageWriteTokens },
+      {
+        routeId: "channels.messages.send",
+        method: "POST",
+        mainOnly: false,
+        channelScoped: "send",
+        mainToken: "reply to your owner",
+        cloneToken: "--ask",
+      },
+      {
+        routeId: "channels.rename",
+        method: "PATCH",
+        mainOnly: false,
+        channelScoped: "rename",
+        mainToken: "rename topics",
+        cloneToken: "channel rename",
+      },
+      {
+        routeId: "schedule.events.collection",
+        method: "POST",
+        mainOnly: false,
+        channelScoped: "schedule",
+        mainToken: "scoped schedules",
+        cloneToken: "schedule list|create",
+      },
+      { routeId: "local.computer", method: "POST", mainOnly: false, mainToken: "computer schema|exec", cloneToken: "computer schema|exec" },
+      { routeId: "pages.delete", method: "DELETE", mainOnly: true, mainToken: "`page delete`", cloneToken: "`page delete`" },
+      {
+        routeId: "local.memoryCommit",
+        method: "POST",
+        mainOnly: true,
+        mainToken: "memory/resets",
+        cloneToken: "never edit main memory or `commit`",
+      },
+      { routeId: "bots.triggerRequests", method: "POST", mainOnly: true, mainToken: "triggers", cloneToken: cloneSelf403 },
+      { routeId: "local.clones.create", method: "POST", mainOnly: true, mainToken: "clones", cloneToken: cloneSelf403 },
+      { routeId: "local.pii", method: "POST", mainOnly: true, mainToken: "PII", cloneToken: cloneSelf403 },
+      { routeId: "users.profile", method: "PATCH", mainOnly: true, mainToken: "profile", cloneToken: cloneSelf403 },
+      { routeId: "friends.request", method: "POST", mainOnly: true, mainToken: "friends/leave", cloneToken: cloneSelf403 },
+      { routeId: "messages.externalSend", method: "POST", mainOnly: true, mainToken: "IM/email", cloneToken: cloneSelf403 },
+      { routeId: "local.mail.send", method: "POST", mainOnly: true, mainToken: "IM/email", cloneToken: cloneSelf403 },
+    ];
+    for (const row of routeMatrix) {
+      const spec = PROXY_ROUTE_TABLE.find((entry) => entry.id === row.routeId);
+      expect(spec, `missing route-policy entry ${row.routeId}`).toBeDefined();
+      expect(isMainOnlyRoute(spec!, row.method), `${row.routeId} ${row.method}`).toBe(row.mainOnly);
+      if (row.channelScoped) expect(spec!.channelScoped, row.routeId).toBe(row.channelScoped);
+      expect(mainRendered).toContain(row.mainToken);
+      expect(boundClone).toContain(row.cloneToken);
+    }
+
+    // Reverse-direction parity: every main-only & channel-scoped route in route-policy.ts must map to an audited family.
+    const auditedMainOnlyFamilies = [
+      "local.memoryCommit", "local.pii", "local.clones.", "local.mail.", "messages.externalSend",
+      "channels.attachments.download", "channels.members", "channels.participants.self",
+      "users.inbox.snapshot", "users.profile", "users.avatar", "users.notifications.",
+      "servers.leave", "servers.list", "invites.join", "friends.",
+      "bots.me.webhooks.", "bots.triggerRequests", "platform.feedback",
+      "schedule.events.item", "pages.delete", "machines.discoverModels",
+    ];
+    for (const spec of PROXY_ROUTE_TABLE) {
+      if (spec.methods === "*") continue;
+      for (const method of spec.methods) {
+        if (!isMainOnlyRoute(spec, method)) continue;
+        const matched = auditedMainOnlyFamilies.some((p) => (p.endsWith(".") ? spec.id.startsWith(p) : spec.id === p));
+        expect(matched, `undocumented mainOnly route ${spec.id} ${method}`).toBe(true);
+      }
+    }
+    const scopedRouteIds = PROXY_ROUTE_TABLE.filter((spec) => spec.channelScoped).map((spec) => `${spec.id}:${spec.channelScoped}`);
+    expect(scopedRouteIds).toEqual([
+      "channels.messages.send:send",
+      "channels.attachments.upload:send",
+      "channels.rename:rename",
+      "messages.properties:property",
+      "users.inbox.ack:ack",
+      "schedule.events.collection:schedule",
+    ]);
   });
 });

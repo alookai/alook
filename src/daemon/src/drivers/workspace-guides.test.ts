@@ -1,8 +1,11 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
+import { registerCommunityCommands } from "../cli/cli-community-commands.js";
+import { isMainOnlyRoute, PROXY_ROUTE_TABLE } from "../credentials/route-policy.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
@@ -195,5 +198,42 @@ describe("syncWorkspaceGuides", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("aligns alook-local-clones.md allow/deny rules with route-policy.ts and documents /.dm/<peer>/#N in channel rename -h", () => {
+    const guideMatrix: ReadonlyArray<{ routeId: string; method: string; mainOnly: boolean; token: string }> = [
+      { routeId: "pages.collection", method: "POST", mainOnly: false, token: "upload|write|state|asset" },
+      { routeId: "pages.doc.write", method: "PUT", mainOnly: false, token: "upload|write|state|asset" },
+      { routeId: "pages.state.write", method: "PUT", mainOnly: false, token: "upload|write|state|asset" },
+      { routeId: "pages.assets.upload", method: "POST", mainOnly: false, token: "upload|write|state|asset" },
+      { routeId: "channels.rename", method: "PATCH", mainOnly: false, token: "channel rename" },
+      { routeId: "schedule.events.collection", method: "POST", mainOnly: false, token: "create scoped schedules" },
+      { routeId: "local.computer", method: "POST", mainOnly: false, token: "computer schema|exec" },
+      { routeId: "pages.delete", method: "DELETE", mainOnly: true, token: "`page delete`" },
+      { routeId: "local.memoryCommit", method: "POST", mainOnly: true, token: "`commit`" },
+      { routeId: "bots.triggerRequests", method: "POST", mainOnly: true, token: "triggers" },
+      { routeId: "local.clones.create", method: "POST", mainOnly: true, token: "clones" },
+      { routeId: "local.pii", method: "POST", mainOnly: true, token: "PII" },
+      { routeId: "users.profile", method: "PATCH", mainOnly: true, token: "profile" },
+      { routeId: "friends.request", method: "POST", mainOnly: true, token: "friends/leave" },
+      { routeId: "messages.externalSend", method: "POST", mainOnly: true, token: "external IM/email" },
+      { routeId: "local.mail.send", method: "POST", mainOnly: true, token: "external IM/email" },
+    ];
+    for (const row of guideMatrix) {
+      const spec = PROXY_ROUTE_TABLE.find((entry) => entry.id === row.routeId);
+      expect(spec, `missing route-policy entry ${row.routeId}`).toBeDefined();
+      expect(isMainOnlyRoute(spec!, row.method), `${row.routeId} ${row.method}`).toBe(row.mainOnly);
+      expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain(row.token);
+    }
+
+    const program = new Command();
+    registerCommunityCommands(program);
+    const channelCmd = program.commands.find((cmd) => cmd.name() === "channel");
+    const renameCmd = channelCmd?.commands.find((cmd) => cmd.name() === "rename");
+    expect(renameCmd).toBeDefined();
+    let helpOutput = "";
+    renameCmd!.configureOutput({ writeOut: (chunk) => { helpOutput += chunk; } });
+    renameCmd!.outputHelp();
+    expect(helpOutput).toContain("/.dm/<peer>/#N");
   });
 });

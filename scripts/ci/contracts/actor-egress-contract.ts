@@ -8,6 +8,8 @@ export type ActorEgressViolationKind =
   | "disallowed-owner-self-scope"
   | "raw-bot-identity-egress"
   | "unscoped-handle-lookup"
+  | "disallowed-delegated-human-route"
+  | "hidden-bot-error-oracle"
 
 export interface ActorEgressViolation {
   kind: ActorEgressViolationKind
@@ -72,6 +74,36 @@ const SCOPED_HANDLE_LOOKUP_ALLOWLIST_FILES = new Set([
   "src/api/src/routes/friends/mutations.ts",
   "src/api/src/routes/messages/mark-blocked-by.ts",
   "src/api/src/services/resolve-ref.ts",
+])
+
+/**
+ * Strict exact `file:METHOD /path` allowlist for `allowDelegatedHuman: true`.
+ * Adding a new delegated route requires security audit, explicit allowlist
+ * registration here, and delegated-actor branch tests.
+ */
+const ALLOW_DELEGATED_HUMAN_ROUTE_ALLOWLIST = new Set([
+  "src/api/src/routes/servers/core.ts:GET /channels",
+  "src/api/src/routes/servers/core.ts:POST /:id/leave",
+  "src/api/src/routes/channels/members.ts:DELETE /:id/members/:userId",
+])
+
+const HONO_ROUTE_METHODS = new Set(["get", "post", "put", "patch", "delete", "all", "on"])
+
+const BOT_ERROR_WORD_RE = /\bbots?\b/i
+
+const BOT_HIDDEN_GUARD_CALLEES = new Set([
+  "isBotHidden",
+  "isBotHiddenById",
+])
+
+/**
+ * Minimal exact `file:error` allowlist for verified caller-self or same-owner
+ * household bot errors in non-owner-only routes.
+ */
+const CROSS_USER_BOT_ERROR_ALLOWLIST = new Set([
+  "src/api/src/routes/runtimes.ts:forbidden: bots cannot access human runtime metadata",
+  "src/api/src/routes/friends/mutations.ts:bots must remove a friend by username",
+  "src/api/src/routes/friends/mutations.ts:cannot remove household bot friendship",
 ])
 
 /**
@@ -222,18 +254,264 @@ function calleeName(expr: ts.LeftHandSideExpression): string | null {
   return null
 }
 
+function isJsonResponseCall(node: ts.CallExpression): boolean {
+  if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "json") {
+    return false
+  }
+  const receiver = node.expression.expression
+  return ts.isIdentifier(receiver) && (receiver.text === "c" || receiver.text === "Response")
+}
+
 function isEgressSinkCall(node: ts.CallExpression): boolean {
   const name = calleeName(node.expression)
   if (!name) return false
-  if (name === "json") {
-    if (!ts.isPropertyAccessExpression(node.expression)) return false
-    const receiver = node.expression.expression
-    if (ts.isIdentifier(receiver)) {
-      return receiver.text === "c" || receiver.text === "Response"
-    }
-    return false
-  }
+  if (name === "json") return isJsonResponseCall(node)
   return EGRESS_SINK_CALLEE_PATTERNS.some((pattern) => pattern.test(name))
+}
+
+function resolveEnclosingHonoRouteKey(relPath: string, objNode: ts.ObjectLiteralExpression): string {
+  let argNode: ts.Node = objNode
+  while (
+    argNode.parent
+    && (ts.isParenthesizedExpression(argNode.parent)
+      || ts.isAsExpression(argNode.parent)
+      || ts.isSatisfiesExpression(argNode.parent))
+  ) {
+    argNode = argNode.parent
+  }
+  const actorCall = argNode.parent
+  if (
+    !actorCall
+    || !ts.isCallExpression(actorCall)
+    || calleeName(actorCall.expression) !== "requireCommunityActor"
+  ) {
+    return `${relPath}:<unscoped>`
+  }
+  const routeCall = actorCall.parent
+  if (!routeCall || !ts.isCallExpression(routeCall)) {
+    return `${relPath}:<unscoped>`
+  }
+  const methodName = calleeName(routeCall.expression)
+  if (!methodName || !HONO_ROUTE_METHODS.has(methodName)) {
+    return `${relPath}:<unscoped>`
+  }
+  if (methodName === "on") {
+    const methodArg = routeCall.arguments[0] ? stringLiteralValue(routeCall.arguments[0]) : null
+    const pathArg = routeCall.arguments[1] ? stringLiteralValue(routeCall.arguments[1]) : null
+    if (methodArg && pathArg) return `${relPath}:${methodArg.toUpperCase()} ${pathArg}`
+    return `${relPath}:<unscoped>`
+  }
+  const pathArg = routeCall.arguments[0] ? stringLiteralValue(routeCall.arguments[0]) : null
+  if (!pathArg) return `${relPath}:<unscoped>`
+  return `${relPath}:${methodName.toUpperCase()} ${pathArg}`
+}
+
+function isBotFlagReadNode(node: ts.Node): boolean {
+  if (
+    ts.isPropertyAccessExpression(node)
+    && (node.name.text === "isBot" || node.name.text === "userIsBot")
+  ) {
+    return true
+  }
+  if (
+    ts.isBindingElement(node)
+    && (() => {
+      const bound = node.propertyName
+        ? propertyNameText(node.propertyName)
+        : (ts.isIdentifier(node.name) ? node.name.text : null)
+      return bound === "isBot" || bound === "userIsBot"
+    })()
+  ) {
+    return true
+  }
+  if (ts.isIdentifier(node) && node.text === "targetIsBot") {
+    const parent = node.parent
+    if (
+      parent
+      && ((ts.isPropertyAccessExpression(parent) && parent.name === node)
+        || (ts.isPropertyAssignment(parent) && parent.name === node))
+    ) {
+      return false
+    }
+    return true
+  }
+  return false
+}
+
+function isCallerSelfBotCondition(expr: ts.Expression): boolean {
+  let hasCallerActorKind = false
+  let hasBotFlagRead = false
+  const walk = (n: ts.Node) => {
+    if (isBotFlagReadNode(n)) {
+      hasBotFlagRead = true
+      return
+    }
+    if (
+      ts.isBinaryExpression(n)
+      && (n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+        || n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    ) {
+      const checkPair = (lhs: ts.Expression, rhs: ts.Expression) => {
+        if (
+          ts.isPropertyAccessExpression(lhs)
+          && ts.isIdentifier(lhs.expression)
+          && lhs.expression.text === "actor"
+          && lhs.name.text === "kind"
+        ) {
+          const lit = stringLiteralValue(rhs)
+          if (
+            (n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken && lit === "bot")
+            || (n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken && lit === "human")
+          ) {
+            hasCallerActorKind = true
+          }
+        }
+      }
+      checkPair(unwrapAssertion(n.left), unwrapAssertion(n.right))
+      checkPair(unwrapAssertion(n.right), unwrapAssertion(n.left))
+    }
+    ts.forEachChild(n, walk)
+  }
+  walk(expr)
+  return hasCallerActorKind && !hasBotFlagRead
+}
+
+function isInsideCallerSelfBotBranch(callNode: ts.Node, fnNode: ts.Node): boolean {
+  let cur: ts.Node | undefined = callNode
+  while (cur && cur !== fnNode) {
+    const parent: ts.Node | undefined = cur.parent
+    if (parent && ts.isIfStatement(parent) && cur === parent.thenStatement) {
+      if (isCallerSelfBotCondition(parent.expression)) return true
+    }
+    cur = parent
+  }
+  return false
+}
+
+function containsDirectHiddenBotGuard(root: ts.Node): boolean {
+  let found = false
+  const walk = (n: ts.Node) => {
+    if (found) return
+    if (ts.isFunctionLike(n)) return
+    if (ts.isCallExpression(n)) {
+      const name = calleeName(n.expression)
+      if (name && BOT_HIDDEN_GUARD_CALLEES.has(name)) {
+        found = true
+        return
+      }
+    }
+    if (ts.isIfStatement(n)) {
+      walk(n.expression)
+      return
+    }
+    if (ts.isSwitchStatement(n)) {
+      walk(n.expression)
+      return
+    }
+    if (ts.isCatchClause(n)) return
+    ts.forEachChild(n, walk)
+  }
+  walk(root)
+  return found
+}
+
+function hasDominatingHiddenBotCheck(callNode: ts.Node, fnNode: ts.Node): boolean {
+  if (containsDirectHiddenBotGuard(callNode)) return true
+  let cur: ts.Node | undefined = callNode
+  while (cur && cur !== fnNode) {
+    const parent: ts.Node | undefined = cur.parent
+    if (!parent) break
+    if (ts.isBlock(parent) || ts.isCaseClause(parent) || ts.isDefaultClause(parent)) {
+      const idx = parent.statements.indexOf(cur as ts.Statement)
+      if (idx > 0) {
+        for (let i = 0; i < idx; i++) {
+          if (containsDirectHiddenBotGuard(parent.statements[i]!)) return true
+        }
+      }
+    } else if (ts.isIfStatement(parent) && (cur === parent.thenStatement || cur === parent.elseStatement)) {
+      if (containsDirectHiddenBotGuard(parent.expression)) return true
+    } else if (
+      ts.isConditionalExpression(parent)
+      && (cur === parent.whenTrue || cur === parent.whenFalse)
+    ) {
+      if (containsDirectHiddenBotGuard(parent.condition)) return true
+    }
+    cur = parent
+  }
+  return false
+}
+
+function collectErrorStrings(
+  expr: ts.Expression,
+  fnLocalVars: Map<string, ts.Expression[]>,
+  visitedVars = new Set<string>(),
+): string[] {
+  const unwrapped = unwrapAssertion(expr)
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return [unwrapped.text]
+  }
+  if (ts.isTemplateExpression(unwrapped)) {
+    const out = [unwrapped.head.text]
+    for (const span of unwrapped.templateSpans) {
+      out.push(...collectErrorStrings(span.expression, fnLocalVars, visitedVars))
+      out.push(span.literal.text)
+    }
+    return out
+  }
+  if (ts.isConditionalExpression(unwrapped)) {
+    return [
+      ...collectErrorStrings(unwrapped.whenTrue, fnLocalVars, visitedVars),
+      ...collectErrorStrings(unwrapped.whenFalse, fnLocalVars, visitedVars),
+    ]
+  }
+  if (ts.isBinaryExpression(unwrapped)) {
+    return [
+      ...collectErrorStrings(unwrapped.left, fnLocalVars, visitedVars),
+      ...collectErrorStrings(unwrapped.right, fnLocalVars, visitedVars),
+    ]
+  }
+  if (ts.isIdentifier(unwrapped) && !visitedVars.has(unwrapped.text)) {
+    const inits = fnLocalVars.get(unwrapped.text)
+    if (!inits) return []
+    const nextVisited = new Set(visitedVars)
+    nextVisited.add(unwrapped.text)
+    return inits.flatMap((init) => collectErrorStrings(init, fnLocalVars, nextVisited))
+  }
+  return []
+}
+
+function extractJsonErrorStrings(
+  callNode: ts.CallExpression,
+  fnLocalVars: Map<string, ts.Expression[]>,
+): string[] {
+  const firstArg = callNode.arguments[0]
+  if (!firstArg) return []
+  const objects: ts.ObjectLiteralExpression[] = []
+  const visitedVars = new Set<string>()
+  const resolveObj = (expr: ts.Expression) => {
+    const unwrapped = unwrapAssertion(expr)
+    if (ts.isObjectLiteralExpression(unwrapped)) {
+      objects.push(unwrapped)
+      return
+    }
+    if (ts.isIdentifier(unwrapped) && !visitedVars.has(unwrapped.text)) {
+      visitedVars.add(unwrapped.text)
+      for (const init of fnLocalVars.get(unwrapped.text) ?? []) resolveObj(init)
+    }
+  }
+  resolveObj(firstArg)
+
+  const strings: string[] = []
+  for (const obj of objects) {
+    for (const prop of obj.properties) {
+      if (ts.isPropertyAssignment(prop) && propertyNameText(prop.name) === "error") {
+        strings.push(...collectErrorStrings(prop.initializer, fnLocalVars))
+      } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "error") {
+        strings.push(...collectErrorStrings(prop.name, fnLocalVars))
+      }
+    }
+  }
+  return strings
 }
 
 function lineNumber(sourceFile: ts.SourceFile, node: ts.Node): number {
@@ -243,7 +521,13 @@ function lineNumber(sourceFile: ts.SourceFile, node: ts.Node): number {
 function scanSourceText(
   relPath: string,
   sourceText: string,
-  options: { checkLowLevelHelpers: boolean; checkOwnerSelf: boolean; checkRawEgress: boolean },
+  options: {
+    checkLowLevelHelpers: boolean
+    checkOwnerSelf: boolean
+    checkRawEgress: boolean
+    checkDelegatedHumanRoutes: boolean
+    checkBotErrorOracles: boolean
+  },
 ): ActorEgressViolation[] {
   const sourceFile = ts.createSourceFile(
     relPath,
@@ -486,6 +770,81 @@ function scanSourceText(
       })
     }
 
+    if (options.checkDelegatedHumanRoutes && ts.isObjectLiteralExpression(node)) {
+      for (const prop of node.properties) {
+        const isPropAssign =
+          ts.isPropertyAssignment(prop) && propertyNameText(prop.name) === "allowDelegatedHuman"
+        const isShorthand =
+          ts.isShorthandPropertyAssignment(prop) && prop.name.text === "allowDelegatedHuman"
+        if (!isPropAssign && !isShorthand) continue
+        if (isPropAssign && unwrapAssertion(prop.initializer).kind === ts.SyntaxKind.FalseKeyword) {
+          continue
+        }
+        const routeKey = resolveEnclosingHonoRouteKey(relPath, node)
+        if (!ALLOW_DELEGATED_HUMAN_ROUTE_ALLOWLIST.has(routeKey)) {
+          violations.push({
+            kind: "disallowed-delegated-human-route",
+            file: relPath,
+            line: lineNumber(sourceFile, prop),
+            symbol: routeKey,
+            detail:
+              `Unallowlisted "allowDelegatedHuman" opt-in at "${routeKey}"; `
+              + "audit delegated branches and register in ALLOW_DELEGATED_HUMAN_ROUTE_ALLOWLIST",
+          })
+        }
+      }
+    }
+
+    if (
+      options.checkBotErrorOracles
+      && !isOwnerOnlySurface(relPath)
+      && (ts.isArrowFunction(node)
+        || ts.isFunctionExpression(node)
+        || ts.isFunctionDeclaration(node)
+        || ts.isMethodDeclaration(node))
+      && node.body
+    ) {
+      let readsBotFlag = false
+      const jsonCalls: ts.CallExpression[] = []
+      const fnLocalVars = new Map<string, ts.Expression[]>()
+      const scanFnBody = (n: ts.Node) => {
+        if (n !== node.body && ts.isFunctionLike(n)) return
+        if (isBotFlagReadNode(n)) readsBotFlag = true
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+          const existing = fnLocalVars.get(n.name.text)
+          if (existing) existing.push(n.initializer)
+          else fnLocalVars.set(n.name.text, [n.initializer])
+        }
+        if (ts.isCallExpression(n) && isJsonResponseCall(n)) {
+          jsonCalls.push(n)
+        }
+        ts.forEachChild(n, scanFnBody)
+      }
+      scanFnBody(node.body)
+
+      if (readsBotFlag && jsonCalls.length > 0) {
+        for (const call of jsonCalls) {
+          if (isInsideCallerSelfBotBranch(call, node)) continue
+          const matchedErrors = extractJsonErrorStrings(call, fnLocalVars).filter(
+            (text) =>
+              BOT_ERROR_WORD_RE.test(text)
+              && !CROSS_USER_BOT_ERROR_ALLOWLIST.has(`${relPath}:${text}`),
+          )
+          if (matchedErrors.length > 0 && !hasDominatingHiddenBotCheck(call, node)) {
+            violations.push({
+              kind: "hidden-bot-error-oracle",
+              file: relPath,
+              line: lineNumber(sourceFile, call),
+              symbol: matchedErrors[0]!,
+              detail:
+                'Cross-user route reads ".isBot"/"targetIsBot" and returns '
+                + `"${matchedErrors[0]}" without a dominating isBotHidden() check`,
+            })
+          }
+        }
+      }
+    }
+
     if (options.checkRawEgress && !isOwnerOnlySurface(relPath)) {
       if (ts.isCallExpression(node) && isEgressSinkCall(node)) {
         for (const arg of node.arguments) {
@@ -514,6 +873,8 @@ export function scanActorEgressContracts(
         file.startsWith("src/api/src/routes/")
         || file.startsWith("src/api/src/services/")
         || file.startsWith("src/ws-do/src/"),
+      checkDelegatedHumanRoutes: file.startsWith("src/api/src/") || file.startsWith("src/ws-do/src/"),
+      checkBotErrorOracles: file.startsWith("src/api/src/routes/"),
     })
   }
 
@@ -532,6 +893,8 @@ export function scanActorEgressContracts(
           file.startsWith("src/api/src/routes/")
           || file.startsWith("src/api/src/services/")
           || file.startsWith("src/ws-do/src/"),
+        checkDelegatedHumanRoutes: true,
+        checkBotErrorOracles: file.startsWith("src/api/src/routes/"),
       }),
     )
   }
@@ -543,6 +906,8 @@ export function scanActorEgressContracts(
         checkLowLevelHelpers: false,
         checkOwnerSelf: true,
         checkRawEgress: false,
+        checkDelegatedHumanRoutes: false,
+        checkBotErrorOracles: false,
       }),
     )
   }
