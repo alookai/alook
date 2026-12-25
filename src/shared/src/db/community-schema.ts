@@ -157,6 +157,7 @@ export const communityChannelMember = sqliteTable(
     index("idx_community_channel_member_added_by_lookup").on(t.addedBy),
     unique("uq_channel_member").on(t.channelId, t.userId, t.relation),
     index("idx_channel_member_channel_relation_user").on(t.channelId, t.relation, t.userId),
+    index("idx_channel_member_channel_relation_added_user").on(t.channelId, t.relation, t.addedAt, t.userId),
     index("idx_channel_member_user").on(t.userId),
     index("idx_channel_member_user_relation_channel").on(t.userId, t.relation, t.channelId),
   ]

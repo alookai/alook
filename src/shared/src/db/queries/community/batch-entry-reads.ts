@@ -46,8 +46,8 @@ import {
 
 export type EntryCoreMode =
   | { kind: "tail"; limit: number; tag?: string }
-  | { kind: "anchor_id"; anchorId: string }
-  | { kind: "anchor_seq"; anchorSeq: number }
+  | { kind: "anchor_id"; anchorId: string; pageSize?: number; tag?: string }
+  | { kind: "anchor_seq"; anchorSeq: number; pageSize?: number; tag?: string }
   | { kind: "read_pointer"; pageSize?: number; tag?: string };
 
 export type EntryAnchorPointer = {
@@ -114,6 +114,7 @@ export async function batchReadEntryCore(
   readState: AccountReadState | null;
   readPointerAnchor?: EntryAnchorPointer | null;
   readPointerAround?: EntryPrefetchedAround;
+  anchorAround?: EntryPrefetchedAround;
   tailRows?: ListedMessageRow[];
   anchorRow?: EntryAnchorPointer | null;
   openerRow?: BatchedMessageRow | null;
@@ -157,36 +158,51 @@ export async function batchReadEntryCore(
       .limit(1),
   );
 
-  const rpPageSize =
-    input.mode.kind === "read_pointer" && typeof input.mode.pageSize === "number" && input.mode.pageSize > 0
+  const aroundPageSize =
+    input.mode.kind !== "tail" && typeof input.mode.pageSize === "number" && input.mode.pageSize > 0
       ? input.mode.pageSize
       : undefined;
-  const rpOlderHalf = rpPageSize !== undefined ? Math.ceil(rpPageSize / 2) : 0;
-  const rpNewerHalf = rpPageSize !== undefined ? Math.floor(rpPageSize / 2) : 0;
-  const rpTag = input.mode.kind === "read_pointer" ? input.mode.tag : undefined;
+  const aroundOlderHalf = aroundPageSize !== undefined ? Math.ceil(aroundPageSize / 2) : 0;
+  const aroundNewerHalf = aroundPageSize !== undefined ? Math.floor(aroundPageSize / 2) : 0;
+  const aroundTag = input.mode.kind !== "tail" ? input.mode.tag : undefined;
   const entryRpAnchor = db.$with("entry_rp_anchor").as(
-    db
-      .select({
-        anchorId: sql<string>`${communityMessage.id}`.as("anchor_id"),
-        anchorCreatedAt: sql<string>`${communityMessage.createdAt}`.as("anchor_created_at"),
-      })
-      .from(accountChannelCursor)
-      .innerJoin(
-        communityMessage,
-        and(
-          eq(communityMessage.id, accountChannelCursor.readMessageId),
-          eq(communityMessage.channelId, input.channelId),
-        ),
-      )
-      .innerJoin(user, eq(user.id, communityMessage.authorId))
-      .where(
-        and(
-          eq(accountChannelCursor.accountId, input.viewerId),
-          eq(accountChannelCursor.channelId, input.channelId),
-          isNotNull(accountChannelCursor.readMessageId),
-        ),
-      )
-      .limit(1),
+    isReadPointerMode
+      ? db
+          .select({
+            anchorId: sql<string>`${communityMessage.id}`.as("anchor_id"),
+            anchorCreatedAt: sql<string>`${communityMessage.createdAt}`.as("anchor_created_at"),
+          })
+          .from(accountChannelCursor)
+          .innerJoin(
+            communityMessage,
+            and(
+              eq(communityMessage.id, accountChannelCursor.readMessageId),
+              eq(communityMessage.channelId, input.channelId),
+            ),
+          )
+          .innerJoin(user, eq(user.id, communityMessage.authorId))
+          .where(
+            and(
+              eq(accountChannelCursor.accountId, input.viewerId),
+              eq(accountChannelCursor.channelId, input.channelId),
+              isNotNull(accountChannelCursor.readMessageId),
+            ),
+          )
+          .limit(1)
+      : db
+          .select({
+            anchorId: sql<string>`${communityMessage.id}`.as("anchor_id"),
+            anchorCreatedAt: sql<string>`${communityMessage.createdAt}`.as("anchor_created_at"),
+          })
+          .from(communityMessage)
+          .where(
+            input.mode.kind === "anchor_id"
+              ? and(eq(communityMessage.id, input.mode.anchorId), eq(communityMessage.channelId, input.channelId))
+              : input.mode.kind === "anchor_seq"
+                ? and(eq(communityMessage.channelId, input.channelId), eq(communityMessage.seq, input.mode.anchorSeq))
+                : sql`0 = 1`,
+          )
+          .limit(1),
   );
   const rpAnchorCreatedAt = sql<string>`(SELECT anchor_created_at FROM entry_rp_anchor)`;
   const rpAnchorId = sql<string>`(SELECT anchor_id FROM entry_rp_anchor)`;
@@ -206,17 +222,26 @@ export async function batchReadEntryCore(
       : base;
   };
   const rpCursor = { createdAt: rpAnchorCreatedAt, id: rpAnchorId };
-  const readPointerOlderSlot = plan.addIf(rpPageSize !== undefined, () =>
-    selectListedForEntry(rpTag, true)
+  const readPointerOlderSlot = plan.addIf(aroundPageSize !== undefined, () =>
+    selectListedForEntry(aroundTag, true)
       .where(and(eq(communityMessage.channelId, input.channelId), messageCursorCondition(rpCursor, "lt")))
       .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
-      .limit(rpOlderHalf + 1),
+      .limit(aroundOlderHalf + 1),
   );
-  const readPointerNewerSlot = plan.addIf(rpPageSize !== undefined, () =>
-    selectListedForEntry(rpTag, true)
+  const readPointerNewerSlot = plan.addIf(aroundPageSize !== undefined, () =>
+    selectListedForEntry(aroundTag, true)
       .where(and(eq(communityMessage.channelId, input.channelId), messageCursorCondition(rpCursor, "gte")))
       .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
-      .limit(rpNewerHalf + 2),
+      .limit(aroundNewerHalf + 2),
+  );
+  const readPointerTailFallbackSlot = plan.addIf(isReadPointerMode && aroundPageSize !== undefined, () =>
+    selectListedForEntry(aroundTag, true)
+      .where(and(
+        eq(communityMessage.channelId, input.channelId),
+        sql`NOT EXISTS (SELECT 1 FROM entry_rp_anchor)`,
+      ))
+      .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
+      .limit(aroundPageSize! + 1),
   );
 
   const tailSlot = plan.addIf(input.mode.kind === "tail", () => {
@@ -325,24 +350,35 @@ export async function batchReadEntryCore(
       : undefined;
   const rawRpOlder = res.get(readPointerOlderSlot);
   const rawRpNewer = res.get(readPointerNewerSlot);
-  const readPointerAround: EntryPrefetchedAround | undefined =
-    readPointerAnchor && rpPageSize !== undefined && rawRpOlder !== undefined && rawRpNewer !== undefined
+  const rawRpTailFallback = res.get(readPointerTailFallbackSlot);
+  const hasAroundAnchor = isReadPointerMode ? Boolean(readPointerAnchor) : Boolean(rawAnchor?.[0]);
+  const prefetchedAround: EntryPrefetchedAround | undefined =
+    hasAroundAnchor && aroundPageSize !== undefined && rawRpOlder !== undefined && rawRpNewer !== undefined
       ? (() => {
-          const hasMoreOlder = rawRpOlder.length > rpOlderHalf;
-          const older = (hasMoreOlder ? rawRpOlder.slice(0, rpOlderHalf) : rawRpOlder).map(parseEmbeds);
-          const newerBudget = rpNewerHalf + 1;
+          const hasMoreOlder = rawRpOlder.length > aroundOlderHalf;
+          const older = (hasMoreOlder ? rawRpOlder.slice(0, aroundOlderHalf) : rawRpOlder).map(parseEmbeds);
+          const newerBudget = aroundNewerHalf + 1;
           const hasMoreNewer = rawRpNewer.length > newerBudget;
           const newer = (hasMoreNewer ? rawRpNewer.slice(0, newerBudget) : rawRpNewer).map(parseEmbeds);
           return { older, newer, hasMoreOlder, hasMoreNewer };
         })()
       : undefined;
+  const readPointerAround = isReadPointerMode ? prefetchedAround : undefined;
+  const anchorAround = !isReadPointerMode ? prefetchedAround : undefined;
+  const resolvedTailRows =
+    rawTail !== undefined
+      ? rawTail.map(parseEmbeds)
+      : !readPointerAnchor && rawRpTailFallback !== undefined
+        ? rawRpTailFallback.map(parseEmbeds)
+        : undefined;
 
   return {
     revision: res.get(revSlot)[0]?.revision ?? 0,
     readState,
     ...(readPointerAnchor !== undefined ? { readPointerAnchor } : {}),
     ...(readPointerAround !== undefined ? { readPointerAround } : {}),
-    ...(rawTail !== undefined ? { tailRows: rawTail.map(parseEmbeds) } : {}),
+    ...(anchorAround !== undefined ? { anchorAround } : {}),
+    ...(resolvedTailRows !== undefined ? { tailRows: resolvedTailRows } : {}),
     ...(rawAnchor !== undefined ? { anchorRow: rawAnchor[0] ?? null } : {}),
     ...(rawOpener !== undefined ? { openerRow: mapParsedMessages(rawOpener)[0] ?? null } : {}),
     openerAttachments: sortBatchedAttachments(res.get(openerAttSlot)),

@@ -130,15 +130,10 @@ export function buildRankedThreadParticipantsQuery(
       channelId: communityChannelMember.channelId,
       userId: communityChannelMember.userId,
       addedAt: communityChannelMember.addedAt,
-      userName: user.name,
-      userImage: user.image,
-      userAvatarVersion: user.avatarVersion,
-      discriminator: user.discriminator,
       participantCount: sql<number>`count(*) over (partition by ${communityChannelMember.channelId})`.as("participant_count"),
       rank: sql<number>`row_number() over (partition by ${communityChannelMember.channelId} order by ${communityChannelMember.addedAt}, ${communityChannelMember.userId})`.as("participant_rank"),
     })
     .from(communityChannelMember)
-    .innerJoin(user, eq(user.id, communityChannelMember.userId))
     .where(and(
       inArray(communityChannelMember.channelId, channelIds),
       eq(communityChannelMember.relation, "notify"),
@@ -149,13 +144,14 @@ export function buildRankedThreadParticipantsQuery(
       channelId: ranked.channelId,
       userId: ranked.userId,
       addedAt: ranked.addedAt,
-      userName: ranked.userName,
-      userImage: ranked.userImage,
-      userAvatarVersion: ranked.userAvatarVersion,
-      discriminator: ranked.discriminator,
+      userName: user.name,
+      userImage: user.image,
+      userAvatarVersion: user.avatarVersion,
+      discriminator: user.discriminator,
       participantCount: ranked.participantCount,
     })
     .from(ranked)
+    .innerJoin(user, eq(user.id, ranked.userId))
     .where(lte(ranked.rank, limitPerChannel))
     .orderBy(asc(ranked.channelId), asc(ranked.addedAt), asc(ranked.userId));
 }

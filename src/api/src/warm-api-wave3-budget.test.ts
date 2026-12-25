@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
+import { buildDecisionCardEmbed, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DECISION_CARD_MESSAGE_TYPE, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { app } from "./app"
 import { hashBotWebhookToken } from "./services/bot-webhook-crypto"
@@ -2034,5 +2034,140 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     } finally {
       env.COMMUNITY_MEDIA = prevBucket
     }
+  })
+
+  it("2026-12-25 audit: schedule POST/PATCH defer alarm sync, properties batches post-mark wave, entry=1 prefetches anchors & null read_pointer, and replied Decision Card keeps viewerDismissed=false", async () => {
+    // 1) Schedule POST & PATCH defer syncOwnerScheduleAlarm via waitUntil (non-blocking even if DO stalls!)
+    slowDoGate = createDeferred()
+    try {
+      budgeted.reset()
+      const createRes = await botJson("/api/community/schedule/events", {
+        title: "Daily Audit Check",
+        startAt: new Date(nowMs + 3_600_000).toISOString(),
+        timeZone: "UTC",
+        sourceMessageRef: "/studio#0042/general#1",
+      })
+      const createWaves = budgeted.counters.d1Waves
+      expect(createRes.status).toBe(201)
+      const created = (await createRes.json()) as { event: { id: string; title: string } }
+      expect(created.event.title).toBe("Daily Audit Check")
+      expect(createWaves).toBeLessThanOrEqual(7)
+      expect(wsDoCalls.some((u) => u.includes("/owner-schedule/") && u.includes("/sync-alarm"))).toBe(true)
+
+      budgeted.reset()
+      const patchRes = await botJson(
+        `/api/community/schedule/events/${created.event.id}`,
+        { title: "Daily Audit Updated" },
+        undefined,
+        "PATCH",
+      )
+      const patchWaves = budgeted.counters.d1Waves
+      expect(patchRes.status).toBe(200)
+      expect(patchWaves).toBeLessThanOrEqual(5)
+
+      const delRes = await callApi(`/api/community/schedule/events/${created.event.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${botBearer}` },
+      })
+      expect(delRes.status).toBe(204)
+    } finally {
+      slowDoGate.resolve()
+      slowDoGate = null
+      await Promise.allSettled(waitUntilPromises.splice(0))
+    }
+
+    // 2) PUT /messages/resolve/properties batches post-mark reads/writes into 1 wave
+    budgeted.reset()
+    const markRes = await botJson(
+      "/api/community/messages/resolve/properties",
+      {
+        channel: "/studio#0042/general",
+        seq: 1,
+        property: { type: "mark", value: true, note: "batched-wave-check" },
+      },
+      undefined,
+      "PUT",
+    )
+    const markWaves = budgeted.counters.d1Waves
+    const markRpcs = budgeted.counters.d1Rpcs
+    expect(markRes.status).toBe(200)
+    expect(markWaves).toBeLessThanOrEqual(6)
+    expect(markRpcs).toBeLessThanOrEqual(6)
+    const unmarkRes = await botJson(
+      "/api/community/messages/resolve/properties",
+      {
+        channel: "/studio#0042/general",
+        seq: 1,
+        property: { type: "mark", value: true },
+      },
+      undefined,
+      "DELETE",
+    )
+    expect(unmarkRes.status).toBe(200)
+
+    // 3) GET /channels/:id/messages?entry=1 prefetches anchorSeq AND null read_pointer in Wave 3 (4 waves total)
+    sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'u-alice' AND channel_id = 'ch-gen'`).run()
+    budgeted.reset()
+    const nullRpEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1", {
+      headers: humanHeaders(),
+    })
+    const nullRpWaves = budgeted.counters.d1Waves
+    expect(nullRpEntry.status).toBe(200)
+    expect(nullRpWaves).toBeLessThanOrEqual(4)
+
+    budgeted.reset()
+    const anchorSeqEntry = await callApi("/api/community/channels/ch-gen/messages?entry=1&anchorSeq=1", {
+      headers: humanHeaders(),
+    })
+    const anchorSeqWaves = budgeted.counters.d1Waves
+    expect(anchorSeqEntry.status).toBe(200)
+    expect(anchorSeqWaves).toBeLessThanOrEqual(4)
+
+    // 4) Replied Decision Card sets dismissed_at in D1 while API message payload keeps viewerDismissed=false
+    const qEmbed = JSON.stringify([buildDecisionCardEmbed(
+      {
+        summary: "Ship PR?",
+        questions: [{
+          id: "q1",
+          question: "Approve?",
+          multiSelect: false,
+          allowOther: false,
+          options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+        }],
+      },
+      [{ userId: "u-alice", handle: "Alice#1001" }],
+    )])
+    const qCreated = await queries.communityMessage.createMessage(createDb(budgeted.d1), {
+      authorId: "u-bob",
+      authorKind: "human",
+      channelId: "ch-gen",
+      content: "Ship PR? @Alice#1001",
+      type: DECISION_CARD_MESSAGE_TYPE,
+      embeds: qEmbed,
+      questionAssigneeUserIds: ["u-alice"],
+    })
+    const replyRes = await humanJson("/api/community/channels/ch-gen/messages", {
+      content: "Approved!",
+      replyToId: qCreated.id,
+      nonce: "nonce-audit-20261225-q-reply",
+    })
+    expect(replyRes.status).toBe(201)
+    const todoAfter = sqlite
+      .prepare(`SELECT dismissed_at FROM community_question_todo WHERE user_id = 'u-alice' AND message_id = ?`)
+      .get(qCreated.id) as { dismissed_at: string | null }
+    expect(todoAfter.dismissed_at).not.toBeNull()
+
+    const msgListRes = await callApi(`/api/community/channels/ch-gen/messages?anchor=${encodeURIComponent(qCreated.id)}`, {
+      headers: humanHeaders(),
+    })
+    expect(msgListRes.status).toBe(200)
+    const msgListBody = (await msgListRes.json()) as {
+      messages: Array<{ id: string; embeds?: Array<{ kind?: string; viewerDismissed?: boolean; respondedUserIds?: string[] }> }>
+    }
+    const cardMsg = msgListBody.messages.find((m) => m.id === qCreated.id)
+    const card = cardMsg?.embeds?.find((e) => e.kind === "decision_card")
+    expect(card?.respondedUserIds).toContain("u-alice")
+    expect(card?.viewerDismissed).toBe(false)
+    await flushWaitUntil()
   })
 })

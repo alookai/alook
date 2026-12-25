@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, notInArray } from "drizzle-orm"
+import { and, asc, desc, eq, sql } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
-import { runBatchDynamic } from "../../batch"
+import { runBatch, runBatchDynamic } from "../../batch"
 import { chunk, maxRowsPerInsert } from "../chunk"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import type {
@@ -116,11 +116,34 @@ export async function enqueuePrivateInboxEvent(
   input: Parameters<typeof buildPrivateInboxInsertRow>[0] & { retentionLimit?: number },
 ): Promise<{ inserted: boolean; event: StoredBotPrivateInboxEvent }> {
   const rowValues = buildPrivateInboxInsertRow(input)
-  const insertedRows = await db
+  const insertStmt = db
     .insert(communityBotPrivateInbox)
     .values(rowValues)
     .onConflictDoNothing()
     .returning()
+
+  const retentionLimit =
+    input.retentionLimit && input.retentionLimit > 0 ? Math.floor(input.retentionLimit) : 0
+  let insertedRows: Array<typeof communityBotPrivateInbox.$inferSelect>
+  if (retentionLimit > 0) {
+    const pruneStmt = db
+      .delete(communityBotPrivateInbox)
+      .where(
+        and(
+          eq(communityBotPrivateInbox.sourceKind, input.sourceKind),
+          eq(communityBotPrivateInbox.sourceId, input.sourceId),
+          sql`${communityBotPrivateInbox.id} NOT IN (
+            SELECT id FROM community_bot_private_inbox
+            WHERE source_kind = ${input.sourceKind} AND source_id = ${input.sourceId}
+            ORDER BY created_at_ms DESC, id DESC
+            LIMIT ${retentionLimit}
+          )`,
+        ),
+      )
+    ;[insertedRows] = await runBatch(db, [insertStmt, pruneStmt])
+  } else {
+    insertedRows = await insertStmt
+  }
 
   if (insertedRows.length === 0 && rowValues.dedupeKey !== null) {
     const existing = await db
@@ -140,36 +163,6 @@ export async function enqueuePrivateInboxEvent(
   }
 
   const event = insertedRows[0] ? mapInboxRow(insertedRows[0]) : rowValues
-
-  if (input.retentionLimit && input.retentionLimit > 0) {
-    const keep = await db
-      .select({ id: communityBotPrivateInbox.id })
-      .from(communityBotPrivateInbox)
-      .where(
-        and(
-          eq(communityBotPrivateInbox.sourceKind, input.sourceKind),
-          eq(communityBotPrivateInbox.sourceId, input.sourceId),
-        ),
-      )
-      .orderBy(desc(communityBotPrivateInbox.createdAtMs), desc(communityBotPrivateInbox.id))
-      .limit(input.retentionLimit)
-
-    if (keep.length >= input.retentionLimit) {
-      await db
-        .delete(communityBotPrivateInbox)
-        .where(
-          and(
-            eq(communityBotPrivateInbox.sourceKind, input.sourceKind),
-            eq(communityBotPrivateInbox.sourceId, input.sourceId),
-            notInArray(
-              communityBotPrivateInbox.id,
-              keep.map((row) => row.id),
-            ),
-          ),
-        )
-    }
-  }
-
   return { inserted: true, event }
 }
 

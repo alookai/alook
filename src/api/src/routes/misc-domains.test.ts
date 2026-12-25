@@ -380,6 +380,11 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       updatedAtMs: storedEvent.startAtMs + 60_000,
     }
     m.getScheduleEventById.mockResolvedValue({ event: otherBotEvent, latestRun: otherBotRun })
+    m.updateScheduleEvent.mockResolvedValue({
+      ok: false,
+      code: "forbidden",
+      error: "only the creator bot can modify this schedule event",
+    })
     m.updateScheduleEvent.mockClear()
     m.deleteScheduleEvent.mockClear()
 
@@ -395,6 +400,19 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       })
       expect(patchCross.status).toBe(403)
     }
+    expect(m.updateScheduleEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      "u_owner",
+      "ev_b2",
+      expect.objectContaining({ createdByUserId: "b_1" }),
+    )
+    m.updateScheduleEvent.mockClear()
+    const patchCrossRef = await req.bot("PATCH", "/api/community/schedule/events/ev_b2", {
+      bearer: "crk_valid",
+      body: { sourceMessageRef: "/Studio#0042/general#1" },
+      env,
+    })
+    expect(patchCrossRef.status).toBe(403)
     expect(m.updateScheduleEvent).not.toHaveBeenCalled()
 
     const delCross = await req.bot("DELETE", "/api/community/schedule/events/ev_b2", { bearer: "crk_valid", env })

@@ -243,20 +243,21 @@ export interface FollowingMarkRow {
   blockedByIds?: string[];
 }
 
-export async function listFollowingMarksForUserInChannel(
+export function buildListFollowingMarksQueries(
   db: Database,
   data: { userId: string; channelId: string; forumOpenerMessageId?: string | null; limit?: number },
-): Promise<FollowingMarkRow[]> {
+) {
   const limit = Math.max(1, data.limit ?? MAX_FOLLOW_MARKS_PER_CHANNEL);
+  const cols = {
+    messageId: communityMessageMark.messageId,
+    channelId: communityMessageMark.channelId,
+    seq: communityMessage.seq,
+    createdAt: communityMessageMark.createdAt,
+    blocked: communityMessageMark.blocked,
+    blockedBy: communityMessageMark.blockedBy,
+  };
   const channelQuery = db
-    .select({
-      messageId: communityMessageMark.messageId,
-      channelId: communityMessageMark.channelId,
-      seq: communityMessage.seq,
-      createdAt: communityMessageMark.createdAt,
-      blocked: communityMessageMark.blocked,
-      blockedBy: communityMessageMark.blockedBy,
-    })
+    .select(cols)
     .from(communityMessageMark)
     .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
     .where(
@@ -268,30 +269,37 @@ export async function listFollowingMarksForUserInChannel(
     )
     .orderBy(desc(communityMessageMark.createdAt))
     .limit(limit);
-  const [channelRows, openerRows] = data.forumOpenerMessageId
-    ? await runBatch(db, [
-        channelQuery,
-        db
-          .select({
-            messageId: communityMessageMark.messageId,
-            channelId: communityMessageMark.channelId,
-            seq: communityMessage.seq,
-            createdAt: communityMessageMark.createdAt,
-            blocked: communityMessageMark.blocked,
-            blockedBy: communityMessageMark.blockedBy,
-          })
-          .from(communityMessageMark)
-          .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
-          .where(
-            and(
-              eq(communityMessageMark.userId, data.userId),
-              eq(communityMessageMark.messageId, data.forumOpenerMessageId),
-              eq(communityMessageMark.following, 1),
-            ),
-          )
-          .limit(1),
-      ])
-    : [await channelQuery, []];
+  const openerQuery = data.forumOpenerMessageId
+    ? db
+        .select(cols)
+        .from(communityMessageMark)
+        .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+        .where(
+          and(
+            eq(communityMessageMark.userId, data.userId),
+            eq(communityMessageMark.messageId, data.forumOpenerMessageId),
+            eq(communityMessageMark.following, 1),
+          ),
+        )
+        .limit(1)
+    : null;
+  return { channelQuery, openerQuery, limit };
+}
+
+type RawFollowingMarkRow = {
+  messageId: string;
+  channelId: string;
+  seq: number | null;
+  createdAt: string;
+  blocked: number;
+  blockedBy: string | null;
+};
+
+export function mergeFollowingMarkRows(
+  openerRows: readonly RawFollowingMarkRow[],
+  channelRows: readonly RawFollowingMarkRow[],
+  limit = MAX_FOLLOW_MARKS_PER_CHANNEL,
+): FollowingMarkRow[] {
   const byMessageId = new Map<string, FollowingMarkRow>();
   for (const row of [...openerRows, ...channelRows]) {
     const blocked = row.blocked !== 0;
@@ -307,6 +315,17 @@ export async function listFollowingMarksForUserInChannel(
     (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),
   );
   return merged.slice(-limit);
+}
+
+export async function listFollowingMarksForUserInChannel(
+  db: Database,
+  data: { userId: string; channelId: string; forumOpenerMessageId?: string | null; limit?: number },
+): Promise<FollowingMarkRow[]> {
+  const { channelQuery, openerQuery, limit } = buildListFollowingMarksQueries(db, data);
+  const [channelRows, openerRows] = openerQuery
+    ? await runBatch(db, [channelQuery, openerQuery])
+    : [await channelQuery, []];
+  return mergeFollowingMarkRows(openerRows, channelRows, limit);
 }
 
 export async function unfollowMarksForUserInChannels(
@@ -555,14 +574,25 @@ export async function countMarksForUser(
   return counts.reduce((total, count) => total + count, 0);
 }
 
-export async function listOtherBotMarks(
+export function listOtherBotMarks(
   db: Database,
   viewerId: string,
   messageIds: string[],
-): Promise<Map<string, OtherBotMark[]>> {
-  const result = new Map<string, OtherBotMark[]>();
+): Promise<Map<string, OtherBotMark[]>>;
+export function listOtherBotMarks(
+  db: Database,
+  viewerId: string,
+  messageIds: string[],
+  opts: { asBatchItem: true },
+): PromiseLike<RawOtherBotMarkRow[]>;
+export function listOtherBotMarks(
+  db: Database,
+  viewerId: string,
+  messageIds: string[],
+  opts?: { asBatchItem?: true },
+): Promise<Map<string, OtherBotMark[]>> | PromiseLike<RawOtherBotMarkRow[]> {
   const uniqueIds = [...new Set(messageIds)];
-  if (uniqueIds.length === 0) return result;
+  const chunks = opts?.asBatchItem ? [uniqueIds] : chunk(uniqueIds, maxInParams(20));
   const channel = {
     id: communityChannel.id,
     type: communityChannel.type,
@@ -574,19 +604,10 @@ export async function listOtherBotMarks(
   const viewerUser = alias(user, "mark_viewer_user");
   const friendFwd = alias(communityFriendship, "mark_friend_fwd");
   const friendRev = alias(communityFriendship, "mark_friend_rev");
-  const pendingEntries: Array<{
-    messageId: string;
-    handle: string;
-    note: string | null;
-    blocked: boolean;
-    blockedByIds: string[];
-    hold: boolean;
-    holdByIds: string[];
-    updatedAt: string | null;
-  }> = [];
-  const allActorIds = new Set<string>();
-  for (const ids of chunk(uniqueIds, maxInParams(20))) {
-    const rows = await db.select({
+  const selectQueries: Array<PromiseLike<RawOtherBotMarkRow[]>> = [];
+  for (const ids of chunks) {
+    if (ids.length === 0) continue;
+    const q = db.select({
       messageId: communityMessageMark.messageId,
       name: user.name,
       discriminator: user.discriminator,
@@ -640,32 +661,75 @@ export async function listOtherBotMarks(
         channelReadableSql(user.id, channel),
         or(ne(communityChannel.type, "dm"), dmPeerReadableSql(db, viewerId, communityChannel.id)),
       )).orderBy(asc(user.id));
-    for (const row of rows) {
-      const sameOwner = Boolean(row.viewerOwnerUserId && row.botOwnerUserId === row.viewerOwnerUserId);
-      if (row.serverId) {
-        if (!sameOwner && row.ownerHideMyBots !== false) continue;
-      } else {
-        const isBotOwnerViewer = row.botOwnerUserId === viewerId;
-        const isAcceptedFriend = row.friendFwdId !== null || row.friendRevId !== null;
-        if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) continue;
-      }
-      const blocked = row.blocked !== 0;
-      const hold = !blocked && row.hold !== 0;
-      const blockedByIds = blocked ? parseBlockedByIds(row.blockedBy) : [];
-      const holdByIds = hold ? parseBlockedByIds(row.holdBy) : [];
-      for (const id of blockedByIds) allActorIds.add(id);
-      for (const id of holdByIds) allActorIds.add(id);
-      pendingEntries.push({
-        messageId: row.messageId,
-        handle: `@${formatHandle(row.name, row.discriminator)}`,
-        note: row.note,
-        blocked,
-        blockedByIds,
-        hold,
-        holdByIds,
-        updatedAt: row.updatedAt,
-      });
+    if (opts?.asBatchItem) return q;
+    selectQueries.push(q);
+  }
+  return (async () => {
+    if (selectQueries.length === 0) return new Map();
+    return finalizeOtherBotMarks(db, viewerId, (await Promise.all(selectQueries)).flat());
+  })();
+}
+
+type RawOtherBotMarkRow = {
+  messageId: string;
+  name: string;
+  discriminator: string;
+  note: string | null;
+  blocked: number;
+  blockedBy: string | null;
+  hold: number;
+  holdBy: string | null;
+  updatedAt: string | null;
+  botOwnerUserId: string | null;
+  viewerOwnerUserId: string | null;
+  serverId: string | null;
+  ownerHideMyBots: boolean | null;
+  friendFwdId: string | null;
+  friendRevId: string | null;
+};
+
+export async function finalizeOtherBotMarks(
+  db: Database,
+  viewerId: string,
+  rows: readonly RawOtherBotMarkRow[],
+): Promise<Map<string, OtherBotMark[]>> {
+  const result = new Map<string, OtherBotMark[]>();
+  const pendingEntries: Array<{
+    messageId: string;
+    handle: string;
+    note: string | null;
+    blocked: boolean;
+    blockedByIds: string[];
+    hold: boolean;
+    holdByIds: string[];
+    updatedAt: string | null;
+  }> = [];
+  const allActorIds = new Set<string>();
+  for (const row of rows) {
+    const sameOwner = Boolean(row.viewerOwnerUserId && row.botOwnerUserId === row.viewerOwnerUserId);
+    if (row.serverId) {
+      if (!sameOwner && row.ownerHideMyBots !== false) continue;
+    } else {
+      const isBotOwnerViewer = row.botOwnerUserId === viewerId;
+      const isAcceptedFriend = row.friendFwdId !== null || row.friendRevId !== null;
+      if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) continue;
     }
+    const blocked = row.blocked !== 0;
+    const hold = !blocked && row.hold !== 0;
+    const blockedByIds = blocked ? parseBlockedByIds(row.blockedBy) : [];
+    const holdByIds = hold ? parseBlockedByIds(row.holdBy) : [];
+    for (const id of blockedByIds) allActorIds.add(id);
+    for (const id of holdByIds) allActorIds.add(id);
+    pendingEntries.push({
+      messageId: row.messageId,
+      handle: `@${formatHandle(row.name, row.discriminator)}`,
+      note: row.note,
+      blocked,
+      blockedByIds,
+      hold,
+      holdByIds,
+      updatedAt: row.updatedAt,
+    });
   }
   const actorHandleById = new Map<string, string>();
   if (allActorIds.size > 0) {

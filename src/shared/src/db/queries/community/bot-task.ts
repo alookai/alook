@@ -30,8 +30,19 @@ import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize";
 import { jsonTextSet } from "../json-set";
+import type { BatchItem } from "drizzle-orm/batch";
 import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
-import { serializeBlockedByIds } from "./mark";
+import {
+  buildHasBotChannelFollowQuery,
+  buildSetBotChannelFollowStatement,
+} from "./bot-follow";
+import {
+  buildListFollowingMarksQueries,
+  finalizeOtherBotMarks,
+  listOtherBotMarks,
+  mergeFollowingMarkRows,
+  serializeBlockedByIds,
+} from "./mark";
 
 export const BOT_TASK_EVENT_KINDS = ["marked", "progress", "blocked", "hold", "resumed", "done"] as const;
 export type BotTaskEventKind = (typeof BOT_TASK_EVENT_KINDS)[number];
@@ -65,7 +76,7 @@ function buildPruneBotTaskEventsStatement(db: Database, botId: string, messageId
   ));
 }
 
-export async function appendBotTaskEvent(
+export function buildAppendBotTaskEventStatements(
   db: Database,
   input: {
     ownerUserId: string;
@@ -91,12 +102,88 @@ export async function appendBotTaskEvent(
     blockedBy: serializeBlockedByIds(input.blockedBy),
     createdAt,
   });
+  const shouldPrune = input.kind === "done" || id.charCodeAt(0) % BOT_TASK_PRUNE_INTERVAL === 0;
+  const statements = shouldPrune
+    ? [insertStmt, buildPruneBotTaskEventsStatement(db, input.botId, input.messageId)]
+    : [insertStmt];
+  return { id, createdAt, statements };
+}
+
+export async function batchPostMarkFollowAndTask(
+  db: Database,
+  input: {
+    botId: string;
+    messageId: string;
+    channelId: string;
+    serverId: string | null;
+    forumOpenerMessageId: string | null;
+    includeOtherMarks: boolean;
+    persistFollow: boolean;
+    taskEvent: Parameters<typeof buildAppendBotTaskEventStatements>[1] | null;
+  },
+) {
+  const plan = createBatchPlan();
+  const otherMarksSlot = plan.addIf(
+    input.includeOtherMarks,
+    () =>
+      listOtherBotMarks(db, input.botId, [input.messageId], {
+        asBatchItem: true,
+      }) as unknown as BatchItem<"sqlite"> & ReturnType<typeof listOtherBotMarks>,
+    [] as never,
+  );
+  const followQueries = buildListFollowingMarksQueries(db, {
+    userId: input.botId,
+    channelId: input.channelId,
+    forumOpenerMessageId: input.forumOpenerMessageId,
+  });
+  const channelMarksSlot = plan.add(followQueries.channelQuery);
+  const openerMarksSlot = plan.addIf(Boolean(followQueries.openerQuery), () => followQueries.openerQuery!, []);
+  const hasFollowSlot = plan.add(
+    buildHasBotChannelFollowQuery(db, { botId: input.botId, channelId: input.channelId }),
+  );
+  const followNow = new Date().toISOString();
+  if (input.persistFollow) {
+    plan.add(
+      buildSetBotChannelFollowStatement(db, {
+        botId: input.botId,
+        channelId: input.channelId,
+        serverId: input.serverId,
+        now: followNow,
+      }),
+    );
+  }
+  if (input.taskEvent) {
+    for (const stmt of buildAppendBotTaskEventStatements(db, input.taskEvent).statements) {
+      plan.add(stmt);
+    }
+  }
+  const batchRes = await plan.execute(db);
+  const peers = input.includeOtherMarks
+    ? await finalizeOtherBotMarks(db, input.botId, batchRes.get(otherMarksSlot))
+    : null;
+  return {
+    peers,
+    activeMarks: mergeFollowingMarkRows(
+      batchRes.get(openerMarksSlot),
+      batchRes.get(channelMarksSlot),
+      followQueries.limit,
+    ),
+    wasFollowing: batchRes.get(hasFollowSlot).length > 0,
+    followNow,
+  };
+}
+
+export async function appendBotTaskEvent(
+  db: Database,
+  input: Parameters<typeof buildAppendBotTaskEventStatements>[1],
+) {
+  const { id, createdAt, statements } = buildAppendBotTaskEventStatements(db, input);
   // Stateless probabilistic 1-in-10 prune (plus guaranteed prune on terminal 'done')
   // packed into a single atomic db.batch() -> 1 D1 wave, zero RAM state.
-  if (input.kind === "done" || id.charCodeAt(0) % BOT_TASK_PRUNE_INTERVAL === 0) {
-    await runBatch(db, [insertStmt, buildPruneBotTaskEventsStatement(db, input.botId, input.messageId)]);
+  if (statements.length > 1) {
+    await runBatch(db, statements as [typeof statements[0], ...typeof statements]);
   } else {
-    await insertStmt;
+    await statements[0];
   }
   return { id, createdAt };
 }

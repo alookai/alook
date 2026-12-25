@@ -182,6 +182,13 @@ describe("community bot private inbox & webhook D1 queries", () => {
       `EXPLAIN QUERY PLAN SELECT id, source_id, event_type, summary, status, last_error, created_at_ms FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT 1`,
     ).all(created.webhook.id) as Array<{ detail: string }>
     expect(latestPlan.some((row) => row.detail.includes("idx_community_bot_private_inbox_source_created"))).toBe(true)
+    expect(latestPlan.some((row) => row.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    const prunePlan = sqlite.prepare(
+      `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? AND id NOT IN (SELECT id FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT 50)`,
+    ).all(created.webhook.id, created.webhook.id) as Array<{ detail: string }>
+    expect(prunePlan.every((row) => !row.detail.includes("TEMP B-TREE"))).toBe(true)
+    expect(prunePlan.some((row) => row.detail.includes("COVERING INDEX idx_community_bot_private_inbox_source_created"))).toBe(true)
 
     expect(await deleteBotWebhook(db, "owner_1", "bot_1", created.webhook.id)).toBe(true)
     expect(await listBotWebhookDeliveries(db, "owner_1", "bot_1", created.webhook.id, 10)).toEqual([])

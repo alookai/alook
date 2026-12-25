@@ -669,6 +669,7 @@ export function listPendingQuestionMessages(
           eq(replyMessage.channelId, communityQuestionTodo.channelId),
           eq(replyMessage.replyToId, communityQuestionTodo.messageId),
           eq(replyMessage.authorId, userId),
+          sql`COALESCE(${replyMessage.type}, 'default') != 'system'`,
         ),
       )
       .where(

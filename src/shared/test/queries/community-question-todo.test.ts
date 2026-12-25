@@ -17,9 +17,14 @@ import {
   getAccountAttentionProjection,
   MAX_ATTENTION_TODO_LIMIT,
 } from "../../src/db/queries/community/attention";
+import { appendMessage } from "../../src/community/kernel/append";
 
 const MIGRATION_0122 = readFileSync(
   new URL("../../../web/migrations/0122_community_question_todo.sql", import.meta.url),
+  "utf8",
+);
+const MIGRATION_0178 = readFileSync(
+  new URL("../../../web/migrations/0178_d1_audit_20261225_indexes_and_todo_backfill.sql", import.meta.url),
   "utf8",
 );
 
@@ -347,5 +352,83 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
         lastUnreadSeq: 0,
       }),
     ]);
+  });
+
+  it("0178 backfill & appendMessage reply clear answered todos without falsely dismissing system replies", async () => {
+    const { sqlite, db } = createSqliteAttentionDb(true);
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+          ('viewer', 'Gus', 'viewer@test.local', '1813', 0),
+          ('bot', 'Evan', 'bot@test.local', '6524', 1);
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+          VALUES ('s1', 'Alook', '5620', 'viewer', '2026-01-01T00:00:00.000Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+          VALUES ('m1', 's1', 'viewer', 'owner', '2026-01-01T00:00:00.000Z');
+        INSERT INTO community_channel (id, server_id, name, type, last_seq, last_visible_seq, created_at)
+          VALUES ('c1', 's1', 'general', 'text', 10, 10, '2026-01-01T00:00:00.000Z');
+      `);
+      const embeds = makeCardEmbeds([{ userId: "viewer", handle: "Gus#1813" }], "Pick one");
+      sqlite.prepare(`
+        INSERT INTO community_message (id, author_id, content, type, embeds, channel_id, seq, created_at)
+        VALUES ('q_hist', 'bot', 'Historical', 'question', ?, 'c1', 1, '2026-01-01T00:01:00.000Z'),
+               ('q_open', 'bot', 'Open', 'question', ?, 'c1', 2, '2026-01-01T00:02:00.000Z'),
+               ('q_live', 'bot', 'Live', 'question', ?, 'c1', 3, '2026-01-01T00:03:00.000Z')
+      `).run(embeds, embeds, embeds);
+      sqlite.prepare(`
+        INSERT INTO community_message (id, author_id, content, type, reply_to_id, channel_id, seq, created_at)
+        VALUES ('r_hist', 'viewer', 'Done', 'default', 'q_hist', 'c1', 4, '2026-01-01T00:05:00.000Z')
+      `).run();
+      sqlite.prepare(`
+        INSERT INTO community_question_todo (user_id, message_id, channel_id, created_at, dismissed_at)
+        VALUES ('viewer', 'q_hist', 'c1', '2026-01-01T00:01:00.000Z', NULL),
+               ('viewer', 'q_open', 'c1', '2026-01-01T00:02:00.000Z', NULL),
+               ('viewer', 'q_live', 'c1', '2026-01-01T00:03:00.000Z', NULL)
+      `).run();
+
+      // Re-running migration 0178 backfills q_hist and is idempotent on repeat.
+      sqlite.exec(MIGRATION_0178);
+      sqlite.exec(MIGRATION_0178);
+      const afterBackfill = sqlite
+        .prepare("SELECT message_id, dismissed_at FROM community_question_todo ORDER BY message_id")
+        .all() as Array<{ message_id: string; dismissed_at: string | null }>;
+      expect(afterBackfill).toEqual([
+        { message_id: "q_hist", dismissed_at: "2026-01-01T00:05:00.000Z" },
+        { message_id: "q_live", dismissed_at: null },
+        { message_id: "q_open", dismissed_at: null },
+      ]);
+
+      // System reply must NOT falsely dismiss an unanswered question todo.
+      await appendMessage(db, {
+        channelId: "c1",
+        authorId: "viewer",
+        authorKind: "human",
+        content: "system event",
+        type: "system",
+        replyToId: "q_open",
+      });
+      const openRow = sqlite
+        .prepare("SELECT dismissed_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_open'")
+        .get() as { dismissed_at: string | null };
+      expect(openRow.dismissed_at).toBeNull();
+
+      // Live human reply dismisses q_live atomically in the same append batch.
+      await appendMessage(db, {
+        channelId: "c1",
+        authorId: "viewer",
+        authorKind: "human",
+        content: "Yes, ship it",
+        replyToId: "q_live",
+      });
+      const liveRow = sqlite
+        .prepare("SELECT dismissed_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_live'")
+        .get() as { dismissed_at: string | null };
+      expect(liveRow.dismissed_at).not.toBeNull();
+
+      const pending = await listPendingQuestionMessages(db, "viewer", [], [], { limit: 10, unscoped: true });
+      expect(pending.map((row) => row.id)).toEqual(["q_open"]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

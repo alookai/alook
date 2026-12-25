@@ -25,11 +25,11 @@ import { channelReadableSql, filterChannelVisibleUserIds, listReadableChannelsFo
 import { dmPeerReadableSql } from "./dm";
 import { MAX_FOLLOW_MARKS_PER_CHANNEL, parseBlockedByIds, unfollowMarksForUserInChannels } from "./mark";
 
-export async function hasBotChannelFollow(
+export function buildHasBotChannelFollowQuery(
   db: Database,
   data: { botId: string; channelId: string },
-): Promise<boolean> {
-  const rows = await db
+) {
+  return db
     .select({ channelId: communityBotChannelFollow.channelId })
     .from(communityBotChannelFollow)
     .where(
@@ -39,6 +39,13 @@ export async function hasBotChannelFollow(
       ),
     )
     .limit(1);
+}
+
+export async function hasBotChannelFollow(
+  db: Database,
+  data: { botId: string; channelId: string },
+): Promise<boolean> {
+  const rows = await buildHasBotChannelFollowQuery(db, data);
   return rows.length > 0;
 }
 

@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
@@ -568,6 +568,20 @@ async function commitAppendBatch(
         .onConflictDoNothing({
           target: [communityQuestionTodo.userId, communityQuestionTodo.messageId],
         }),
+    );
+  }
+  if (cmd.replyToId && msgType !== "system") {
+    statements.push(
+      db
+        .update(communityQuestionTodo)
+        .set({ dismissedAt: now })
+        .where(
+          and(
+            eq(communityQuestionTodo.userId, cmd.authorId),
+            eq(communityQuestionTodo.messageId, cmd.replyToId),
+            isNull(communityQuestionTodo.dismissedAt),
+          ),
+        ),
     );
   }
 

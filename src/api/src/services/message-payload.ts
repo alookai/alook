@@ -173,7 +173,7 @@ async function loadReactionsByMessage(
 
 function mapMessageResource(
   row: ApiMessagePayloadRow,
-  ctx: Omit<ApiHydratedMessageContext, "viewerId">,
+  ctx: Omit<ApiHydratedMessageContext, "viewerId"> & { viewerId?: string },
   channelId: string | undefined,
   clientNonce: string | null,
 ) {
@@ -181,9 +181,13 @@ function mapMessageResource(
     row.type === DECISION_CARD_MESSAGE_TYPE && ctx.respondedUserIdsByMessageId?.has(row.id)
       ? (ctx.respondedUserIdsByMessageId.get(row.id) ?? []).filter((uid) => uid !== row.authorId)
       : undefined
+  const viewerResponded =
+    ctx.viewerId !== undefined
+    && checkedResponders !== undefined
+    && checkedResponders.includes(ctx.viewerId)
   const checkedDismissed =
     row.type === DECISION_CARD_MESSAGE_TYPE && ctx.dismissedQuestionMessageIds !== undefined
-      ? ctx.dismissedQuestionMessageIds.has(row.id)
+      ? ctx.dismissedQuestionMessageIds.has(row.id) && !viewerResponded
       : undefined
   let embeds: unknown[] | undefined = Array.isArray(row.embeds)
     ? stripPiiRedactionEmbeds(row.embeds)?.filter(

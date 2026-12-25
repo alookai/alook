@@ -85,20 +85,15 @@ export async function hydrateScheduleEvents(
   callerUserId: string,
   storedEvents: readonly StoredScheduleEvent[],
   latestRunByEvent: Readonly<Record<string, StoredScheduleRun | null>>,
-  knownCreators: readonly ScheduleActorSummary[],
+  knownCreators?: readonly ScheduleActorSummary[],
   opts?: { callerIsBot?: boolean },
 ): Promise<ScheduleEvent[]> {
   if (storedEvents.length === 0) return []
   const isBotCaller = opts?.callerIsBot ?? (callerUserId !== ownerUserId)
 
   const creatorMap = new Map<string, ScheduleActorSummary>(
-    knownCreators.map((creator) => [creator.id, creator]),
+    (knownCreators ?? []).map((creator) => [creator.id, creator]),
   )
-  const missingCreatorIds = [
-    ...new Set(
-      storedEvents.map((event) => event.createdByUserId).filter((id) => !creatorMap.has(id)),
-    ),
-  ]
   const distinctChannelIds = [...new Set(storedEvents.map((e) => e.sourceChannelId))]
   const distinctMessageIds = [...new Set(storedEvents.map((e) => e.sourceMessageId))]
 
@@ -111,59 +106,54 @@ export async function hydrateScheduleEvents(
     { id: string; channelId: string; seq: number; content: string }
   >()
 
+  const missingCreatorIds = (ids: readonly string[]) =>
+    [...new Set(ids.filter((id) => Boolean(id) && !creatorMap.has(id)))]
+  const addCreatorUsers = (users: ReadonlyArray<{ id: string; name: string; discriminator: string; avatarVersion: number }>) => {
+    for (const u of users) {
+      creatorMap.set(u.id, {
+        id: u.id, handle: `@${formatHandle(u.name, u.discriminator)}`,
+        name: u.name, avatarVersion: u.avatarVersion, isBot: u.id !== ownerUserId,
+      })
+    }
+  }
+  const eventCreatorIds = storedEvents.map((event) => event.createdByUserId)
   const isRealDb = typeof (db as { select?: unknown })?.select === "function"
   if (isRealDb) {
-    const [extraUsers, readableChannels] = await Promise.all([
-      missingCreatorIds.length > 0
-        ? withD1Retry(() => queries.user.getUsersByIds(db, missingCreatorIds), {
-            route: "schedule:extra-creators",
-          })
+    const preMissing = knownCreators !== undefined ? missingCreatorIds(eventCreatorIds) : []
+    const [fetchedCreators, extraUsers, readableChannels] = await Promise.all([
+      knownCreators === undefined ? listHouseholdCreators(db, ownerUserId) : Promise.resolve(null),
+      preMissing.length > 0
+        ? withD1Retry(() => queries.user.getUsersByIds(db, preMissing), { route: "schedule:extra-creators" })
         : Promise.resolve([]),
       withD1Retry(
-        () =>
-          queries.communityChannel.listReadableMessageChannelsForUser(
-            db,
-            callerUserId,
-            distinctChannelIds,
-          ),
+        () => queries.communityChannel.listReadableMessageChannelsForUser(db, callerUserId, distinctChannelIds),
         { route: "schedule:readable-channels" },
       ),
     ])
-    for (const u of extraUsers) {
-      creatorMap.set(u.id, {
-        id: u.id,
-        handle: `@${formatHandle(u.name, u.discriminator)}`,
-        name: u.name,
-        avatarVersion: u.avatarVersion,
-        isBot: u.id !== ownerUserId,
-      })
-    }
+    for (const creator of fetchedCreators ?? []) creatorMap.set(creator.id, creator)
+    addCreatorUsers(extraUsers)
+    const postMissing = knownCreators === undefined ? missingCreatorIds(eventCreatorIds) : []
 
     const readableById = new Map(readableChannels.map((ch) => [ch.id, ch]))
     const accessibleChannelIds = distinctChannelIds.filter((id) => readableById.has(id))
-    const [refByChannelId, msgRows] =
+    const [refByChannelId, msgRows, lateExtraUsers] = await Promise.all([
       accessibleChannelIds.length > 0
-        ? await Promise.all([
-            withD1Retry(
-              () =>
-                queries.communityBatchReads.resolveChannelRefsBatch(
-                  db,
-                  callerUserId,
-                  readableChannels,
-                ),
-              { route: "schedule:channel-refs" },
-            ),
-            withD1Retry(
-              () =>
-                queries.communityMessage.getMessagesByIdsInChannels(
-                  db,
-                  distinctMessageIds,
-                  accessibleChannelIds,
-                ),
-              { route: "schedule:source-messages" },
-            ),
-          ])
-        : [new Map<string, string>(), []]
+        ? withD1Retry(
+            () => queries.communityBatchReads.resolveChannelRefsBatch(db, callerUserId, readableChannels),
+            { route: "schedule:channel-refs" },
+          )
+        : Promise.resolve(new Map<string, string>()),
+      accessibleChannelIds.length > 0
+        ? withD1Retry(
+            () => queries.communityMessage.getMessagesByIdsInChannels(db, distinctMessageIds, accessibleChannelIds),
+            { route: "schedule:source-messages" },
+          )
+        : Promise.resolve([]),
+      postMissing.length > 0
+        ? withD1Retry(() => queries.user.getUsersByIds(db, postMissing), { route: "schedule:extra-creators" })
+        : Promise.resolve([]),
+    ])
+    addCreatorUsers(lateExtraUsers)
 
     for (const channelId of distinctChannelIds) {
       const ch = readableById.get(channelId)
@@ -181,6 +171,16 @@ export async function hydrateScheduleEvents(
       messageMap.set(row.id, row)
     }
   } else {
+    if (knownCreators === undefined) {
+      for (const creator of await listHouseholdCreators(db, ownerUserId)) {
+        creatorMap.set(creator.id, creator)
+      }
+    }
+    const missingCreatorIds = [
+      ...new Set(
+        storedEvents.map((event) => event.createdByUserId).filter((id) => !creatorMap.has(id)),
+      ),
+    ]
     if (missingCreatorIds.length > 0) {
       const extraUsers = await withD1Retry(
         () => queries.user.getUsersByIds(db, missingCreatorIds),

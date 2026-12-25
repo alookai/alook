@@ -257,20 +257,17 @@ export async function getScheduleEventById(
   ownerUserId: string,
   eventId: string,
 ): Promise<{ event: StoredScheduleEvent; latestRun: StoredScheduleRun | null } | null> {
-  const rows = await db
-    .select()
-    .from(communityScheduleEvent)
-    .where(
-      and(
-        eq(communityScheduleEvent.id, eventId),
-        eq(communityScheduleEvent.ownerUserId, ownerUserId),
-      ),
-    )
-    .limit(1)
+  const [rows, latestRunRows] = await runBatch(db, [
+    db.select().from(communityScheduleEvent)
+      .where(and(eq(communityScheduleEvent.id, eventId), eq(communityScheduleEvent.ownerUserId, ownerUserId)))
+      .limit(1),
+    db.select().from(communityScheduleRun)
+      .where(eq(communityScheduleRun.eventId, eventId))
+      .orderBy(desc(communityScheduleRun.scheduledAtMs))
+      .limit(1),
+  ])
   const row = rows[0]
-  if (!row) return null
-  const latestRun = await getLatestRunForEvent(db, row.id)
-  return { event: mapEventRow(row), latestRun }
+  return row ? { event: mapEventRow(row), latestRun: latestRunRows[0] ? mapRunRow(latestRunRows[0]) : null } : null
 }
 
 function buildScheduleEventsByIdsQuery(db: Database, ownerUserId: string, uniqueIds: readonly string[]) {
@@ -444,44 +441,53 @@ export async function updateScheduleEvent(
   let nextRunAtMs = existing.nextRunAtMs
   let occurrenceCount = existing.occurrenceCount
 
+  const buildEventUpdate = () =>
+    db.update(communityScheduleEvent)
+      .set({
+        title, description, startAtMs, durationMinutes, timeZone,
+        recurrenceJson: recurrence ? JSON.stringify(recurrence) : null,
+        occurrenceCount, nextRunAtMs, sourceMessageId, sourceChannelId,
+        version: nextVersion, updatedAtMs: nowMs,
+      })
+      .where(and(
+        eq(communityScheduleEvent.id, eventId),
+        eq(communityScheduleEvent.ownerUserId, ownerUserId),
+        ...(patch.createdByUserId !== undefined ? [eq(communityScheduleEvent.createdByUserId, patch.createdByUserId)] : []),
+      ))
+      .returning()
+
+  let updatedRows: Array<typeof communityScheduleEvent.$inferSelect> | null = null
+  const canBatchEventUpdate = patch.ack !== true && latestRun?.status !== "pending"
+
   if (scheduleChanged) {
-    const recomputed = computeInitialNextRun(
-      { startAtMs, timeZone, recurrence },
-      nowMs,
-    )
+    const recomputed = computeInitialNextRun({ startAtMs, timeZone, recurrence }, nowMs)
     nextRunAtMs = recomputed.nextRunAtMs
     occurrenceCount = recomputed.occurrenceCount
-    await db
-      .delete(communityScheduleRun)
-      .where(
-        and(
-          eq(communityScheduleRun.eventId, eventId),
-          eq(communityScheduleRun.status, "pending"),
-        ),
-      )
-    await deletePendingPrivateInboxEventsForSource(db, "schedule", eventId)
-    if (latestRun?.status === "pending") {
-      latestRun = await getLatestRunForEvent(db, eventId)
+    const deleteRuns = db.delete(communityScheduleRun)
+      .where(and(eq(communityScheduleRun.eventId, eventId), eq(communityScheduleRun.status, "pending")))
+    const deleteInbox = db.delete(communityBotPrivateInbox).where(and(
+      eq(communityBotPrivateInbox.sourceKind, "schedule"),
+      eq(communityBotPrivateInbox.sourceId, eventId),
+      eq(communityBotPrivateInbox.status, "pending"),
+    ))
+    if (canBatchEventUpdate) {
+      ;[, , updatedRows] = await runBatch(db, [deleteRuns, deleteInbox, buildEventUpdate()])
+    } else {
+      await runBatch(db, [deleteRuns, deleteInbox])
+      if (latestRun?.status === "pending") latestRun = await getLatestRunForEvent(db, eventId)
     }
   } else if (snapshotChanged) {
-    await db
-      .update(communityScheduleRun)
+    const updatePendingRun = db.update(communityScheduleRun)
       .set({
-        titleSnapshot: title,
-        descriptionSnapshot: description,
-        sourceMessageId,
-        sourceChannelId,
-        eventVersion: nextVersion,
-        updatedAtMs: nowMs,
+        titleSnapshot: title, descriptionSnapshot: description,
+        sourceMessageId, sourceChannelId, eventVersion: nextVersion, updatedAtMs: nowMs,
       })
-      .where(
-        and(
-          eq(communityScheduleRun.eventId, eventId),
-          eq(communityScheduleRun.status, "pending"),
-        ),
-      )
-    if (latestRun?.status === "pending") {
-      latestRun = await getLatestRunForEvent(db, eventId)
+      .where(and(eq(communityScheduleRun.eventId, eventId), eq(communityScheduleRun.status, "pending")))
+    if (canBatchEventUpdate) {
+      ;[, updatedRows] = await runBatch(db, [updatePendingRun, buildEventUpdate()])
+    } else {
+      await updatePendingRun
+      if (latestRun?.status === "pending") latestRun = await getLatestRunForEvent(db, eventId)
     }
   }
 
@@ -551,39 +557,13 @@ export async function updateScheduleEvent(
     }
   }
 
-  const updatedRows = await db
-    .update(communityScheduleEvent)
-    .set({
-      title,
-      description,
-      startAtMs,
-      durationMinutes,
-      timeZone,
-      recurrenceJson: recurrence ? JSON.stringify(recurrence) : null,
-      occurrenceCount,
-      nextRunAtMs,
-      sourceMessageId,
-      sourceChannelId,
-      version: nextVersion,
-      updatedAtMs: nowMs,
-    })
-    .where(
-      and(
-        eq(communityScheduleEvent.id, eventId),
-        eq(communityScheduleEvent.ownerUserId, ownerUserId),
-        ...(patch.createdByUserId !== undefined
-          ? [eq(communityScheduleEvent.createdByUserId, patch.createdByUserId)]
-          : []),
-      ),
-    )
-    .returning()
+  updatedRows ??= await buildEventUpdate()
 
   if (!updatedRows[0]) {
     return { ok: false, code: "not_found", error: "schedule event not found" }
   }
 
-  const finalLatest = latestRun ?? await getLatestRunForEvent(db, eventId)
-  return { ok: true, event: mapEventRow(updatedRows[0]), latestRun: finalLatest }
+  return { ok: true, event: mapEventRow(updatedRows[0]), latestRun }
 }
 
 export async function deleteScheduleEvent(
