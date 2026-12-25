@@ -5,11 +5,11 @@
   "maxLinesByFile": {
     "src/shared/src/community/cli-contract.ts": 1632,
     "src/shared/src/db/queries/community/bot.ts": 1203,
-    "src/shared/src/db/queries/community/channel.ts": 1551,
+    "src/shared/src/db/queries/community/channel.ts": 1550,
     "src/shared/src/db/queries/community/friendship.ts": 1108,
     "src/web/eslint.config.mjs": 1467,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1377,
-    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1297,
+    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1295,
     "src/web/src/components/home/landing-shell-motion.tsx": 1555,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1436,
     "src/web/src/hooks/use-user-ws.ts": 1075,

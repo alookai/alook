@@ -13,6 +13,7 @@ export const CommunityDmReadItemSchema = z.object({
   pinnedAt: z.string().nullable().optional(),
   unread: z.boolean(),
   lastUnreadSeq: CommunityMessageResourceSchema.shape.seq.optional(),
+  hasSidechats: z.boolean().optional(),
 }).superRefine((dm, ctx) => {
   const users = new Set(dm.memberships.map(row => row.userId))
   if (dm.channel.id !== dm.id || dm.channel.type !== "dm" || dm.channel.serverId !== null || dm.channel.categoryId !== null || dm.channel.parentChannelId !== null || dm.channel.parentMessageId !== null

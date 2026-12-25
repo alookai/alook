@@ -270,10 +270,11 @@ export async function markAllDmsRead(db: Database, userId: string): Promise<Read
     listDMs(db, userId),
     listGroupDmChannelIdsForUser(db, userId),
   ]);
+  const dmAndGroupIds = [...dms.map((d) => d.id), ...groupDmIds];
   const groupDmThreadIds =
-    groupDmIds.length > 0 ? await listParticipatingThreadIdsByParentIds(db, userId, groupDmIds) : [];
+    dmAndGroupIds.length > 0 ? await listParticipatingThreadIdsByParentIds(db, userId, dmAndGroupIds) : [];
   return markAllServerChannelsRead(db, userId, [
-    ...new Set([...dms.map((d) => d.id), ...groupDmIds, ...groupDmThreadIds]),
+    ...new Set([...dmAndGroupIds, ...groupDmThreadIds]),
   ]);
 }
 

@@ -2984,7 +2984,8 @@
         "ChannelOverflowMenu",
         "HeaderRenameDialog",
         "NotifBellGlyph",
-        "ServerCrumb"
+        "ServerCrumb",
+        "TopicTag"
       ],
       "kind": "composition",
       "examples": [
@@ -3281,8 +3282,8 @@
       "source": "src/web/src/components/community/channels/dm/dm-sidebar-bot-tasks.tsx",
       "application": "Web",
       "candidates": [
-        "BotTaskStatusIndicator",
-        "DmSidebarBotTasksFolder"
+        "DmSidebarBotTasksFolder",
+        "RowTag"
       ],
       "kind": "direct",
       "examples": [
@@ -3317,8 +3318,10 @@
       "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
       "application": "Web",
       "candidates": [
+        "DmBotSidechatThreadsLoader",
         "DmSidebar",
-        "DmSidebarRow"
+        "DmSidebarRow",
+        "NewBotChatMenuItem"
       ],
       "kind": "composition",
       "examples": [

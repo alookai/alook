@@ -441,6 +441,14 @@ export function useShellInboxController({
     ))
   }, [pushProjected, queryClient])
 
+  const directSurfaceKind = useCallback(
+    (channelId: string, parentChannelId?: string | null) =>
+      parentChannelId || getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)?.type === "thread"
+        ? ("thread" as const)
+        : ("dm" as const),
+    [queryClient],
+  )
+
   const openMarked = useCallback((marked: Marked) => {
     const seq = marked.m.seq
     const seqQuery = seq != null ? `?seq=${seq}` : ""
@@ -450,9 +458,9 @@ export function useShellInboxController({
       ...(marked.serverId ? { serverId: marked.serverId } : {}),
       scopeKind: marked.serverId ? "channel" : "dm",
       ...(seq != null ? { anchorSeq: seq } : {}),
-      ...(!marked.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+      ...(!marked.serverId ? { expectedSurfaceKind: directSurfaceKind(marked.channelId, marked.parentChannelId) } : {}),
     })
-  }, [pushDirectJump])
+  }, [directSurfaceKind, pushDirectJump])
 
   const openReplyTarget = useCallback((target: InboxReplyJumpTarget) => {
     cancelDeferredJump({ rollback: false })
@@ -473,7 +481,7 @@ export function useShellInboxController({
           ...(target.serverId ? { serverId: target.serverId } : {}),
           scopeKind: target.serverId ? "channel" : "dm",
           ...(seq != null ? { anchorSeq: seq } : {}),
-          ...(!target.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+          ...(!target.serverId ? { expectedSurfaceKind: directSurfaceKind(target.channelId) } : {}),
         })
       }
       return { href, warmup }
@@ -523,20 +531,23 @@ export function useShellInboxController({
           inbox.onOpenChange(previousOpen)
         }
       })
-  }, [cancelDeferredJump, cancelPendingNavigation, dispatchInboxJump, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+  }, [
+    cancelDeferredJump, cancelPendingNavigation, directSurfaceKind,
+    dispatchInboxJump, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId,
+  ])
 
   const openDm = useCallback((dm: UnreadDm) => {
     const dmId = dm.channelId
-    const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
+    const isDirectThread = dm.kind === "dm_thread" || dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
     pushProjected(
       inboxDmRowTarget(dm),
       `/c/me/${dmId}`,
       {
         channelId: dmId,
         scopeKind: "dm",
-        expectedSurfaceKind: isGroupDmThread ? "thread" : "dm",
+        expectedSurfaceKind: isDirectThread ? "thread" : "dm",
       },
-      isGroupDmThread
+      isDirectThread
         ? undefined
         : () => {
             const summary = dmSummaryFromInbox(dm)
@@ -554,9 +565,9 @@ export function useShellInboxController({
       ...(todo.serverId ? { serverId: todo.serverId } : {}),
       scopeKind: todo.serverId ? "channel" : "dm",
       ...(seq != null ? { anchorSeq: seq } : {}),
-      ...(!todo.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+      ...(!todo.serverId ? { expectedSurfaceKind: directSurfaceKind(todo.channelId, todo.parentChannelId) } : {}),
     })
-  }, [pushDirectJump])
+  }, [directSurfaceKind, pushDirectJump])
 
   const submitTodo = useCallback((todo: InboxTodo, content: string, nonce: string) => (
     submitInboxDecisionCard.mutateAsync({

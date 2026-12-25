@@ -54,7 +54,18 @@ export function fixtureSidebar(retainId: string | null) {
   return CommunityForumSidebarEnvelopeSchema.parse({ schemaVersion: BUSINESS_SCHEMA_VERSION, serverId: fixtureServerId, channels: [summary], canonicalChannels: [summary], retainedChannel: retained ? summary : null, retainedDisposition: retainId ? retained ? "eligible" : "genuine-negative" : null, resources, serverNow: fixtureTime })
 }
 export function fixtureForum(id: string) {
-  return CommunityThreadsReadSchema.parse({ contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION, channelId: id, channel: fixtureChannel(id), threads: [], included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] }, page: { nextCursor: null, hasMore: false } })
+  const channel = fixtureChannel(id)
+    ?? CommunityChannelResourceSchema.parse({
+      ...channelBase, id, type: "dm", name: null, serverId: null, categoryId: null, messageCount: 0,
+    })
+  return CommunityThreadsReadSchema.parse({
+    contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+    channelId: id,
+    channel,
+    threads: [],
+    included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+    page: { nextCursor: null, hasMore: false },
+  })
 }
 export function fixtureRead(id: string, requestUrl: string) {
   const channel = fixtureChannel(id)

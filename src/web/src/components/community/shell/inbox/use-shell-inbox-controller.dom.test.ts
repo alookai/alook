@@ -650,6 +650,15 @@ describe("useShellInboxController", () => {
     }))
 
     await act(async () => hook.current.popoverProps.onOpenTodo?.({
+      id: "question:q_dm_thread", messageId: "q_dm_thread", serverId: null, server: "Alli",
+      channelId: "th-dm-1", channel: "OAuth", parentChannelId: "dm1",
+      createdAt: "2026-09-27T00:00:00.000Z", m: { id: "q_dm_thread", seq: 4 },
+    } as never))
+    expect(mocks.warmup).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      href: "/c/me/th-dm-1?seq=4", channelId: "th-dm-1", scopeKind: "dm", expectedSurfaceKind: "thread",
+    }))
+
+    await act(async () => hook.current.popoverProps.onOpenTodo?.({
       id: "question:q_dm_noseq",
       messageId: "q_dm_noseq",
       serverId: null,

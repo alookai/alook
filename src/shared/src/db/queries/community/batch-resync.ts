@@ -23,6 +23,7 @@ import {
 } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import {
+  buildAgentLatestUnreadPerChannelQuery,
   buildAgentLatestUnreadPolicyQuery,
   type AccessVisibleAnchorScope,
 } from "./agent-inbox";
@@ -30,6 +31,7 @@ import { mergeChannelPermissionOverride } from "./batch-reads";
 import {
   buildFilterChannelIdsWithPotentialUnreadQuery,
   buildParticipatingUnreadCandidateThreadsQuery,
+  pickResyncWakeMessageIds,
 } from "./inbox-unread-helpers";
 import { buildCountMarksForUserAnchorScopedQuery } from "./mark";
 import {
@@ -300,8 +302,8 @@ export async function getLatestUnreadMessagesForAgents(
   botIds: readonly string[],
   scopeByBot: ReadonlyMap<string, AccessVisibleAnchorScope>,
   settingsByBot: ReadonlyMap<string, NotificationSettingLookup>,
-): Promise<Map<string, { messageId: string } | null>> {
-  const result = new Map<string, { messageId: string } | null>();
+): Promise<Map<string, { messageId: string; extraMessageIds?: string[] } | null>> {
+  const result = new Map<string, { messageId: string; extraMessageIds?: string[] } | null>();
   const wave1 = createBatchPlan();
   const botMeta = [];
 
@@ -312,7 +314,9 @@ export async function getLatestUnreadMessagesForAgents(
     if (!scope || !settings || scope.anchorChannelIds.length === 0) continue;
 
     const nonThreadLevelById = new Map<string, "all" | "mentions">();
+    const dmIdSet = new Set<string>();
     for (const ch of [...scope.topLevelServerChannels, ...scope.dmAndGroupChannels]) {
+      if (ch.type === "dm") dmIdSet.add(ch.id);
       if (reachIsParticipantSet(ch.type)) continue;
       const level = resolveEffectiveNotificationLevel(settings, ch);
       if (level === "all" || level === "mentions") {
@@ -322,7 +326,7 @@ export async function getLatestUnreadMessagesForAgents(
     const visibleParentIds = [
       ...new Set([
         ...scope.topLevelServerChannels.map((c) => c.id),
-        ...scope.dmAndGroupChannels.filter((c) => c.type === "group_dm").map((c) => c.id),
+        ...scope.dmAndGroupChannels.filter((c) => c.type === "group_dm" || c.type === "dm").map((c) => c.id),
       ]),
     ];
 
@@ -338,7 +342,7 @@ export async function getLatestUnreadMessagesForAgents(
       () => buildParticipatingUnreadCandidateThreadsQuery(db, botId, visibleParentIds),
       [],
     );
-    botMeta.push({ botId, settings, nonThreadLevelById, candSlot, threadSlot });
+    botMeta.push({ botId, settings, nonThreadLevelById, dmIdSet, candSlot, threadSlot });
   }
 
   if (wave1.size === 0) return result;
@@ -350,6 +354,8 @@ export async function getLatestUnreadMessagesForAgents(
   for (const meta of botMeta) {
     const allIds: string[] = [];
     const mentionsIds: string[] = [];
+    const dmThreadAllIds: string[] = [];
+    const dmThreadMentionsIds: string[] = [];
     for (const row of wave1Res.get(meta.candSlot)) {
       const level = meta.nonThreadLevelById.get(row.channelId);
       if (level === "all") allIds.push(row.channelId);
@@ -358,11 +364,19 @@ export async function getLatestUnreadMessagesForAgents(
     for (const ch of wave1Res.get(meta.threadSlot)) {
       if (!reachIsParticipantSet(ch.type)) continue;
       const level = resolveEffectiveNotificationLevel(meta.settings, ch);
-      if (level === "all") allIds.push(ch.id);
-      else if (level === "mentions") mentionsIds.push(ch.id);
+      const isDmChild = Boolean(ch.parentChannelId && meta.dmIdSet.has(ch.parentChannelId));
+      if (level === "all") (isDmChild ? dmThreadAllIds : allIds).push(ch.id);
+      else if (level === "mentions") (isDmChild ? dmThreadMentionsIds : mentionsIds).push(ch.id);
     }
 
-    if (allIds.length === 0 && mentionsIds.length === 0) continue;
+    if (
+      allIds.length === 0
+      && mentionsIds.length === 0
+      && dmThreadAllIds.length === 0
+      && dmThreadMentionsIds.length === 0
+    ) {
+      continue;
+    }
     const allSlot = wave2.addIf(
       allIds.length > 0,
       () => buildLatestUnreadPolicyQuery(db, meta.botId, allIds, false),
@@ -373,20 +387,28 @@ export async function getLatestUnreadMessagesForAgents(
       () => buildLatestUnreadPolicyQuery(db, meta.botId, mentionsIds, true),
       [],
     );
-    wave2Slots.push({ botId: meta.botId, allSlot, mentionsSlot });
+    const dmAllSlot = wave2.addIf(
+      dmThreadAllIds.length > 0,
+      () => buildAgentLatestUnreadPerChannelQuery(db, meta.botId, dmThreadAllIds, false),
+      [],
+    );
+    const dmMentionsSlot = wave2.addIf(
+      dmThreadMentionsIds.length > 0,
+      () => buildAgentLatestUnreadPerChannelQuery(db, meta.botId, dmThreadMentionsIds, true),
+      [],
+    );
+    wave2Slots.push({ botId: meta.botId, allSlot, mentionsSlot, dmAllSlot, dmMentionsSlot });
   }
 
   if (wave2.size === 0) return result;
   const wave2Res = await wave2.execute(db);
 
   for (const slot of wave2Slots) {
-    const winners = [...wave2Res.get(slot.allSlot), ...wave2Res.get(slot.mentionsSlot)];
-    if (winners.length === 0) continue;
-    let best = winners[0]!;
-    for (const w of winners) {
-      if (w.createdAt > best.createdAt) best = w;
-    }
-    result.set(slot.botId, { messageId: best.id });
+    const picked = pickResyncWakeMessageIds(
+      [...wave2Res.get(slot.allSlot), ...wave2Res.get(slot.mentionsSlot)],
+      [...wave2Res.get(slot.dmAllSlot), ...wave2Res.get(slot.dmMentionsSlot)],
+    );
+    if (picked) result.set(slot.botId, picked);
   }
   return result;
 }

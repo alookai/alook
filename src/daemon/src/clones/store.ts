@@ -36,6 +36,8 @@ export interface LocalCloneRecord {
   externalSessionId?: string;
   backendId?: string;
   override?: LocalCloneOverride;
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
 }
 
 export interface LocalClonesStoreOptions {
@@ -65,6 +67,7 @@ interface AgentLocalState {
   cursors: Map<string, number>;
   deliveredSeqs: Map<string, number>;
   beacons: Map<string, LocalBeaconEntry[]>;
+  cloudUnread: Map<string, { channelId: string; channel: string; latestSeq: number; admittedSeq: number; time: string }>;
 }
 
 const DEFAULT_MAX_MESSAGES_PER_AGENT = 5_000;
@@ -234,6 +237,7 @@ export class LocalClonesStore {
       cursors: loaded.cursors,
       deliveredSeqs: loaded.deliveredSeqs,
       beacons: new Map(),
+      cloudUnread: new Map(),
     };
     const reservePrefix = `${agentId}::`;
     for (const key of this.reservedHandleCounts.keys()) {
@@ -317,12 +321,7 @@ export class LocalClonesStore {
     return toWireMessage(record, this.channelBaseFor(agentId));
   }
 
-  createClone(
-    agentId: string,
-    mainHandleRaw: string,
-    purposeRaw: string,
-    override?: LocalCloneOverride,
-  ): LocalCloneRecord {
+  validateCreateClone(agentId: string, purposeRaw: string): string {
     const purpose = purposeRaw.trim();
     if (!purpose) {
       throw new LocalClonesError(400, "purpose_required", "clone create requires a non-empty --purpose");
@@ -339,6 +338,18 @@ export class LocalClonesStore {
         `maximum concurrent clones (${this.maxClonesPerAgent}) reached; delete a finished clone first`,
       );
     }
+    return purpose;
+  }
+
+  createClone(
+    agentId: string,
+    mainHandleRaw: string,
+    purposeRaw: string,
+    override?: LocalCloneOverride,
+    ownerDm?: { channelId: string; ref: string },
+  ): LocalCloneRecord {
+    const purpose = this.validateCreateClone(agentId, purposeRaw);
+    const state = this.getOrLoadAgent(agentId);
 
     const mainHandle = normalizeHandle(mainHandleRaw);
     const allocated = this.allocateCloneHandle(agentId, state, mainHandle);
@@ -354,6 +365,7 @@ export class LocalClonesStore {
       createdAt: new Date(nowMs).toISOString(),
       lastSpokeAt: nowMs,
       ...(override ? { override: { ...override } } : {}),
+      ...(ownerDm ? { ownerDmChannelId: ownerDm.channelId, ownerDmRef: ownerDm.ref } : {}),
     };
     state.clones.set(allocated.toLowerCase(), record);
     state.cloneThreads.set(allocated.toLowerCase(), new Set([null]));
@@ -371,6 +383,62 @@ export class LocalClonesStore {
   listClones(agentId: string): LocalCloneRecord[] {
     const state = this.getLoadedOrPersistedAgent(agentId);
     return state ? [...state.clones.values()].map(cloneRecordSnapshot) : [];
+  }
+
+  findByOwnerDmChannelId(agentId: string, channelId: string): { record: LocalCloneRecord; deleted: boolean } | null {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state || !channelId) return null;
+    this.purgeExpiredInLoadedAgent(agentId, state, Date.now());
+    for (const [map, deleted] of [[state.clones, false], [state.deletedClones, true]] as const) {
+      for (const c of map.values()) if (c.ownerDmChannelId === channelId) return { record: cloneRecordSnapshot(c), deleted };
+    }
+    return null;
+  }
+
+  listActiveOwnerDmChannelIds(agentId: string): string[] {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state) return [];
+    const ids = new Set<string>();
+    for (const c of [...state.clones.values(), ...state.deletedClones.values()]) {
+      if (c.ownerDmChannelId) ids.add(c.ownerDmChannelId);
+    }
+    return [...ids];
+  }
+
+  setCloneOwnerDm(agentId: string, handle: string, ownerDm: { channelId: string; ref: string }): LocalCloneRecord | null {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone) return null;
+    Object.assign(clone, { ownerDmChannelId: ownerDm.channelId, ownerDmRef: ownerDm.ref });
+    this.persistClones(agentId, state);
+    return cloneRecordSnapshot(clone);
+  }
+
+  recordCloudUnread(agentId: string, cloneHandle: string, notice: { channelId: string; channel: string; latestSeq: number }): boolean {
+    const state = this.getOrLoadAgent(agentId);
+    const lower = normalizeHandle(cloneHandle).toLowerCase();
+    const clone = state.clones.get(lower);
+    if (!clone) return false;
+    if (clone.ownerDmChannelId === notice.channelId && notice.channel && clone.ownerDmRef !== notice.channel) {
+      clone.ownerDmRef = notice.channel;
+      this.persistClones(agentId, state);
+    }
+    const prev = state.cloudUnread.get(lower);
+    const now = new Date().toISOString();
+    if (prev?.channelId === notice.channelId) {
+      if (notice.latestSeq >= prev.latestSeq) Object.assign(prev, { latestSeq: notice.latestSeq, channel: notice.channel, time: now });
+      return prev.latestSeq > prev.admittedSeq;
+    }
+    state.cloudUnread.set(lower, { ...notice, admittedSeq: 0, time: now });
+    return notice.latestSeq > 0;
+  }
+
+  touchCloneLastSpokeAt(agentId: string, handle: string, now = Date.now()): void {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!clone || now <= clone.lastSpokeAt) return;
+    clone.lastSpokeAt = now;
+    this.persistClones(agentId, state!);
   }
 
   loadedAgentIdsWithClones(): string[] {
@@ -429,11 +497,16 @@ export class LocalClonesStore {
     return removed;
   }
 
-  softDeleteClone(agentId: string, handle: string, now = Date.now(), onEvicted?: (evictedHandles: readonly string[]) => void): LocalCloneRecord | null {
+  softDeleteClone(
+    agentId: string, handle: string, now = Date.now(), onEvicted?: (h: readonly string[]) => void, clearOwnerDm = false,
+  ): LocalCloneRecord | null {
     const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return null;
     this.purgeExpiredInLoadedAgent(agentId, state, now);
-    const res = softDeleteCloneInState(state, normalizeHandle(handle).toLowerCase(), now, this.maxDeletedClonesPerAgent, (l) => this.canReleaseHandle(agentId, state, l));
+    const res = softDeleteCloneInState(
+      state, normalizeHandle(handle).toLowerCase(), now, this.maxDeletedClonesPerAgent,
+      (l) => this.canReleaseHandle(agentId, state, l), clearOwnerDm,
+    );
     if (!res) return null;
     this.persistClones(agentId, state);
     if (res.evictedHandles.length > 0) onEvicted?.(res.evictedHandles);
@@ -748,10 +821,9 @@ export class LocalClonesStore {
     return ackLocalBeaconInMap(state.beacons, state.cursors, state.deliveredSeqs, memberKey(memberHandle, isMain), beaconId, this.channelBaseFor(agentId));
   }
 
-  hasUnreadForMain(agentId: string, mainHandle: string): boolean {
+  hasUnreadForMember(agentId: string, memberHandle: string, isMain = true): boolean {
     const state = this.agents.get(agentId);
-    if (!state) return false;
-    return this.collectUnreadEntries(state, mainHandle, true, true).length > 0;
+    return state ? this.collectUnreadEntries(state, memberHandle, isMain, true).length > 0 : false;
   }
 
   checkAlignment(
@@ -794,16 +866,19 @@ export class LocalClonesStore {
     const state = this.getOrLoadAgent(agentId);
     const mKey = memberKey(memberHandle, options.isMain);
     const unread = this.collectUnreadEntries(state, memberHandle, options.isMain, false);
-    if (unread.length === 0) {
+    const cloud = !options.isMain ? state.cloudUnread.get(mKey) : undefined;
+    const cloudSeq = cloud && cloud.latestSeq > cloud.admittedSeq ? cloud.latestSeq : 0;
+    if (unread.length === 0 && !cloudSeq) {
       return { messages: [], hasMore: false, ackBeaconId: null, commitDelivery: () => {}, revertDelivery: () => {} };
     }
 
     const limit = Math.max(1, options.max ?? 20);
+    const localLimit = cloudSeq ? Math.max(0, limit - 1) : limit;
     const maxBytes = options.maxBytes ?? 32 * 1024;
     const batch: MsgIndexEntry[] = [];
     let batchBytes = 0;
     for (const entry of unread) {
-      if (batch.length >= limit || (batch.length > 0 && batchBytes + entry.length > maxBytes)) break;
+      if (batch.length >= localLimit || (batch.length > 0 && batchBytes + entry.length > maxBytes)) break;
       batch.push(entry);
       batchBytes += entry.length;
     }
@@ -814,12 +889,22 @@ export class LocalClonesStore {
 
     const autoAck = options.autoAck === true;
     const channelBase = this.channelBaseFor(agentId);
-    const ackBeaconId = autoAck ? null : allocateLocalBeacon(state.beacons, mKey, maxSeqByThread, "l", MAX_BEACONS_PER_MEMBER);
+    const ackBeaconId = autoAck || maxSeqByThread.size === 0
+      ? null
+      : allocateLocalBeacon(state.beacons, mKey, maxSeqByThread, "l", MAX_BEACONS_PER_MEMBER);
+    const messages = readEntriesFromFile(state.filePath, batch).map((row) => toWireMessage(row, channelBase));
+    if (cloud && cloudSeq) {
+      messages.push({
+        seq: `#${cloudSeq}`, channel: cloud.channel, sender: "@system", time: cloud.time,
+        content: { text: `New unread in ${cloud.channel} (up to #${cloudSeq}). Run \`alook inbox pull\` to read.` },
+      });
+    }
     const prevDelivered = new Map<string, number>();
     const prevCursors = new Map<string, number>();
+    let prevCloudAdmitted: number | null = null;
     let committed = false;
     return {
-      messages: readEntriesFromFile(state.filePath, batch).map((row) => toWireMessage(row, channelBase)),
+      messages,
       hasMore: batch.length < unread.length,
       ackBeaconId,
       commitDelivery: () => {
@@ -834,6 +919,10 @@ export class LocalClonesStore {
           }
         }
         if (autoAck) pruneSatisfiedBeaconsInMap(state.beacons, state.cursors, mKey);
+        if (cloud && cloudSeq && state.cloudUnread.get(mKey) === cloud) {
+          prevCloudAdmitted ??= cloud.admittedSeq;
+          cloud.admittedSeq = Math.max(cloud.admittedSeq, cloudSeq);
+        }
         committed = true;
       },
       revertDelivery: () => {
@@ -844,6 +933,10 @@ export class LocalClonesStore {
           const floor = Math.max(prevDelivered.get(cKey) ?? 0, state.cursors.get(cKey) ?? 0);
           setOrDeleteSeq(state.deliveredSeqs, cKey, floor);
         }
+        if (cloud && prevCloudAdmitted !== null && state.cloudUnread.get(mKey) === cloud && cloud.admittedSeq === cloudSeq) {
+          cloud.admittedSeq = prevCloudAdmitted;
+        }
+        prevCloudAdmitted = null;
         committed = false;
       },
     };

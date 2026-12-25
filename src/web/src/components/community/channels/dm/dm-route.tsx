@@ -17,6 +17,7 @@ import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/commu
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
+import { useDms } from "@/hooks/community/use-dms"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
@@ -25,7 +26,11 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
-import { useDmProjection, useRouteChannelProjection } from "@/lib/community-db/projections"
+import {
+  useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection, useRouteChannelProjection,
+} from "@/lib/community-db/projections"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import type { DM } from "@/lib/community/models/people"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useUiHandlers } from "@/stores/community"
@@ -43,6 +48,7 @@ import {
 function GroupDmThreadPane({
   threadId,
   parentGroupDmId,
+  sidechatParentDm,
   targetHref,
   routeCommitted,
   channelName,
@@ -53,6 +59,7 @@ function GroupDmThreadPane({
 }: {
   threadId: string
   parentGroupDmId: string
+  sidechatParentDm?: DM | null
   targetHref?: string
   routeCommitted: boolean
   channelName: string
@@ -61,11 +68,30 @@ function GroupDmThreadPane({
   onNavigateParent: () => void
   onOpenThread: (childId: string) => void
 }) {
+  const isDmSidechat = sidechatParentDm !== undefined
   const currentUser = useCurrentUser()
   const uiHandlers = useUiHandlers()
   const notifications = useNotificationSettings(false)
   const setNotification = useSetChannelNotif()
   const routeChannel = useRouteChannelProjection(threadId)
+  const needsColdPeer = isDmSidechat && !sidechatParentDm
+  const { dms: coldDms } = useDms(needsColdPeer, needsColdPeer)
+  const resolvedParentDm = sidechatParentDm ?? (needsColdPeer ? coldDms.find((dm) => dm.id === parentGroupDmId) : undefined)
+  const parentAccess = useChannelRosterRows(needsColdPeer && !resolvedParentDm ? parentGroupDmId : "", "access")
+  const threadAccess = useChannelRosterRows(needsColdPeer && !resolvedParentDm ? threadId : "", "access")
+  const rosterPeerId = !isDmSidechat ? null
+    : (resolvedParentDm?.userId ?? [...parentAccess, ...threadAccess].find((r) => r.userId !== currentUser.id)?.userId ?? null)
+  const peerProfile = useCanonicalCommunityProfile(rosterPeerId)
+  const sidechatPeer = useMemo(() => {
+    if (!isDmSidechat || !rosterPeerId) return null
+    const p = readCommunityProfile(peerProfile, rosterPeerId)
+    return {
+      userId: rosterPeerId,
+      name: peerProfile?.name ?? resolvedParentDm?.name ?? p.name,
+      avatar: peerProfile?.avatar ?? resolvedParentDm?.avatar ?? p.avatar,
+      presence: peerProfile?.presence ?? resolvedParentDm?.status ?? p.presence,
+    }
+  }, [isDmSidechat, peerProfile, resolvedParentDm, rosterPeerId])
   const { anchorSeq } = useGroupDmThreadRouteLifecycle({
     threadId,
     viewerId: currentUser.id,
@@ -129,11 +155,13 @@ function GroupDmThreadPane({
       parentChannelId={parentGroupDmId}
       parentMessageId={resolvedParentMessageId}
       parentIsForum={false}
-      canRenameThread={Boolean(resolvedCreatorId && resolvedCreatorId === currentUser.id)}
+      isDmSidechat={isDmSidechat}
+      sidechatPeer={sidechatPeer}
+      canRenameThread={isDmSidechat || Boolean(resolvedCreatorId && resolvedCreatorId === currentUser.id)}
       onNavigateParent={onNavigateParent}
       isPrivate={false}
-      canShowLeaveChannel={memberView.canShowLeaveChannel}
-      onLeaveChannel={memberView.onLeaveChannel}
+      canShowLeaveChannel={isDmSidechat ? false : memberView.canShowLeaveChannel}
+      onLeaveChannel={isDmSidechat ? undefined : memberView.onLeaveChannel}
       notificationLevel={notifLevel}
       inheritedNotificationLevel={parentNotifLevel}
       onSetNotificationLevel={handleSetNotifLevel}
@@ -189,36 +217,51 @@ export function DmRoute({
   }
   const verification = useChannelMetadata(null, dmId, anchorSeq != null ? { anchorSeq } : undefined)
   const routeChannel = useRouteChannelProjection(dmId)
-  const knownDmRow = useDmProjection()?.find(dm => dm.id === dmId)
+  const knownDms = useDmProjection()
+  const knownDmRow = knownDms?.find(dm => dm.id === dmId)
   const knownDm = Boolean(knownDmRow)
   const isGroupDm = routeChannel?.type === "group_dm"
     || verification.data?.type === "group_dm"
     || knownDmRow?.kind === "group_dm"
   const parentGroupDmId = (routeChannel?.type === "thread" && routeChannel.serverId === null ? routeChannel.parentChannelId : null)
     ?? (verification.data?.type === "thread" && verification.data.serverId === null ? verification.data.parentChannelId : null)
+  const parentChannel = useRouteChannelProjection(parentGroupDmId)
+  const knownParentDmRow = parentGroupDmId ? knownDms?.find((dm) => dm.id === parentGroupDmId) : undefined
+  const isDmSidechat = Boolean(
+    parentGroupDmId && (parentChannel?.type === "dm" || knownParentDmRow?.kind === "dm"),
+  )
   const isGroupDmThread = Boolean(parentGroupDmId)
-  const wasGroupScopedIdRef = useRef<string | null>(null)
+  const wasGroupScopedRef = useRef<{ id: string; dmSidechat: boolean; parentId: string | null } | null>(null)
   const blocked = verification.denialCode === "blocked"
   const exitedTarget = useRef<string | null>(null)
 
   useEffect(() => {
-    if (isGroupDm || isGroupDmThread) wasGroupScopedIdRef.current = dmId
+    if (isGroupDm || isGroupDmThread) {
+      wasGroupScopedRef.current = { id: dmId, dmSidechat: isDmSidechat, parentId: parentGroupDmId }
+    }
     if (!routeCommitted || blocked || verification.status !== "denied" || verification.identityKnown || knownDm) return
     const target = JSON.stringify([currentUser.id, dmId])
     if (exitedTarget.current === target) return
     exitedTarget.current = target
-    if (wasGroupScopedIdRef.current === dmId && !consumeVoluntaryGroupDmExit(dmId)) {
-      toast("You no longer have access to this group chat.")
+    const wasThis = wasGroupScopedRef.current?.id === dmId ? wasGroupScopedRef.current : null
+    if (wasThis && !consumeVoluntaryGroupDmExit(dmId)) {
+      toast(wasThis.dmSidechat
+        ? "You no longer have access to this conversation."
+        : "You no longer have access to this group chat.")
     }
     if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     const href = dmHref(dmId)
+    const fallback = wasThis?.dmSidechat && wasThis.parentId ? dmHref(wasThis.parentId) : ME_ROOT
     const destination = consumeCommunityColdEntryFailure(currentUser.id, href)
       ? COMMUNITY_COLD_ENTRY_FALLBACK
-      : ME_ROOT
+      : fallback
     if (getLastMeLeaf() === dmId) clearLastMeLocation()
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     router.replace(destination)
-  }, [closeActiveTab, currentUser.id, dmId, focusedDesktop, isGroupDm, isGroupDmThread, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked])
+  }, [
+    closeActiveTab, currentUser.id, dmId, focusedDesktop, isDmSidechat, isGroupDm, isGroupDmThread,
+    parentGroupDmId, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked,
+  ])
 
   const enterThread = useCallback((threadId: string) => {
     if (threadId !== dmId) startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: threadId })
@@ -252,7 +295,7 @@ export function DmRoute({
   const dmReady = blocked || verification.identityKnown || knownDm || verification.status === "readable"
 
   if (dmReady && isGroupDmThread && parentGroupDmId) {
-    const threadName = routeChannel?.name ?? verification.data?.name ?? "Thread"
+    const threadName = routeChannel?.name ?? verification.data?.name ?? (isDmSidechat ? "" : "Thread")
     const parentMessageId = routeChannel?.parentMessageId ?? verification.data?.parentMessageId ?? null
     const creatorId = routeChannel?.creatorId ?? verification.data?.creatorId ?? null
     const threadPane = (
@@ -260,6 +303,7 @@ export function DmRoute({
         key={JSON.stringify([currentUser.id, dmId])}
         threadId={dmId}
         parentGroupDmId={parentGroupDmId}
+        sidechatParentDm={isDmSidechat ? (knownParentDmRow ?? null) : undefined}
         targetHref={targetHref}
         routeCommitted={routeCommitted}
         channelName={threadName}

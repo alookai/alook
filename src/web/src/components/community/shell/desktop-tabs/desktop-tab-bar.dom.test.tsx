@@ -9,12 +9,16 @@ import { DesktopTabsHost } from "./desktop-tabs-host"
 import { DesktopTabBar } from "./desktop-tab-bar"
 import type { DesktopTabViewItem } from "./desktop-tab-item"
 
-const host = vi.hoisted(() => ({ chrome: vi.fn(), tabs: vi.fn() }))
+const host = vi.hoisted(() => ({
+  chrome: vi.fn(), tabs: vi.fn(),
+  channels: new Map<string, Record<string, unknown>>(),
+  dms: [] as Array<Record<string, unknown>>,
+}))
 vi.mock("@/hooks/use-desktop-window-chrome", () => ({ useDesktopWindowChrome: host.chrome }))
 vi.mock("@/hooks/community/use-desktop-tabs", () => ({ useDesktopTabs: host.tabs }))
 vi.mock("@/lib/community-db/projections", () => ({
-  useCanonicalChannelsById: () => new Map(), useCanonicalServersById: () => new Map(),
-  useDmProjection: () => [], useAttentionScopes: () => [],
+  useCanonicalChannelsById: () => host.channels, useCanonicalServersById: () => new Map(),
+  useDmProjection: () => host.dms, useAttentionScopes: () => [],
 }))
 
 const SAMPLE_TABS: readonly DesktopTabViewItem[] = [
@@ -123,6 +127,35 @@ describe("DesktopTabBar", () => {
     expect(screen.queryByText("Pin sync unavailable")).toBeNull()
     fireEvent.click(screen.getByText(label))
     expect(togglePin).toHaveBeenCalledTimes(ephemeral ? 0 : 1)
+  })
+
+  it("displays Bot name + topic on Desktop tab for DM sidechats and keeps group DM thread titles separate", () => {
+    const adapter = createTabBarAdapter("native-frame-strip")
+    host.chrome.mockReturnValue({ chrome: adapter.getSnapshot(), adapter })
+    const th = (id: string, parentChannelId: string, name: string): Record<string, unknown> => (
+      { id, type: "thread", serverId: null, parentChannelId, name }
+    )
+    host.channels = new Map<string, Record<string, unknown>>([
+      ["dm-bot", { id: "dm-bot", type: "dm", serverId: null, name: null }],
+      ["dm-cold", { id: "dm-cold", type: "dm", serverId: null, name: null }],
+      ["th-dm", th("th-dm", "dm-bot", "OAuth fix")],
+      ["th-cold", th("th-cold", "dm-cold", "Cold topic")],
+      ["th-gdm", th("th-gdm", "gdm-1", "Group topic")],
+    ])
+    host.dms = [{ id: "dm-bot", userId: "bot-alli", kind: "dm", name: "Alli", avatar: "A", avatarVersion: 1 }]
+    const tabs = [["t-dm", "th-dm"], ["t-cold", "th-cold"], ["t-gdm", "th-gdm"]].map(([id, c]) => (
+      { id, kind: "dm", routeKey: `/c/me/${c}`, pinned: false, ephemeral: false }
+    ))
+    host.tabs.mockReturnValue({ state: { activeTabId: "t-dm", closedStack: [], tabs }, canOpenNewTab: true, togglePin: vi.fn() })
+    const scope = createThemeScope({ scopeId: "shell", packId: "technostalgia", mode: "dark" })
+    render(<TooltipProvider><ThemeScopeProvider scope={scope} mountPortalHost>
+      <DesktopTabsHost accountId="viewer" frameHref="/c/me/th-dm" frameTabId="t-dm" onNavigate={vi.fn()} onBridgeChange={vi.fn()} />
+    </ThemeScopeProvider></TooltipProvider>)
+    expect(screen.getByTestId("desktop-tab-t-dm")).toHaveTextContent("Alli · OAuth fix")
+    expect(screen.getByTestId("desktop-tab-t-cold")).toHaveTextContent("Cold topic")
+    expect(screen.getByTestId("desktop-tab-t-cold").textContent).not.toContain("Cold topic · Cold topic")
+    expect(screen.getByTestId("desktop-tab-t-gdm")).toHaveTextContent("Group topic")
+    host.channels = new Map(); host.dms = []
   })
 
   it.each([

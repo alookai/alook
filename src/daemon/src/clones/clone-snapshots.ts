@@ -31,6 +31,7 @@ export function buildSortedCloneSnapshots(
       workingSince,
       backend,
       model,
+      ...(record.ownerDmChannelId ? { channelId: record.ownerDmChannelId } : {}),
     };
   });
   snapshots.sort((a, b) => {

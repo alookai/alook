@@ -178,10 +178,14 @@ export async function getAccountAttentionProjectionWithChannels(
   const questionAnchorSet = new Set([...mentionAnchorIds, ...discovery.dmChannelIds]);
   const rawMentionBatch = r2.get(mentionSlot);
   const mentionsTruncatedRaw = rawMentionBatch.length > limit;
+  const isMentionRowInScope = (row: { msgChannelId: string; channelParentChannelId: string | null }) =>
+    row.channelParentChannelId !== null
+      ? mentionAnchorSet.has(row.channelParentChannelId) || readableDmIdSet.has(row.channelParentChannelId)
+      : mentionAnchorSet.has(row.msgChannelId);
   const mappedMentions = rawMentionBatch
     .filter(
       (row) =>
-        mentionAnchorSet.has(row.channelParentChannelId ?? row.msgChannelId)
+        isMentionRowInScope(row)
         && notificationLevelAllowsMentions(
           resolveEffectiveNotificationLevel(notificationSettings, {
             id: row.msgChannelId,
@@ -251,9 +255,10 @@ export async function getAccountAttentionProjectionWithChannels(
     (ids, mode) => buildHomeUnreadQuery(db, userId, ids, mode, { unarchivedOnly: true }),
     mapHomeUnreadRows,
   );
+  const mentionAnchorAndDmIds = [...questionAnchorSet];
   const mentionScopeSlot = w3.addIf(
-    mentionsTruncatedRaw && mentionAnchorIds.length > 0,
-    () => buildUnreadMentionScopesAnchorScopedQuery(db, userId, mentionAnchorIds),
+    mentionsTruncatedRaw && mentionAnchorAndDmIds.length > 0,
+    () => buildUnreadMentionScopesAnchorScopedQuery(db, userId, mentionAnchorAndDmIds),
     [],
   );
   const rescopedQuestionSlot = w3.addIf(
@@ -272,7 +277,7 @@ export async function getAccountAttentionProjectionWithChannels(
     [],
   );
   const needsMentionRescope =
-    mentionsTruncatedRaw && mappedMentions.length <= limit && mentionAnchorIds.length > 0;
+    mentionsTruncatedRaw && mappedMentions.length <= limit && mentionAnchorAndDmIds.length > 0;
   const suppressMutedMentions =
     needsMentionRescope && hasSuppressedNotificationSetting(notificationSettings);
   const rescopedMentionsSlot = w3.addIf(
@@ -283,9 +288,11 @@ export async function getAccountAttentionProjectionWithChannels(
         userId,
         limit + 1,
         [
-          sql`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id}) IN (
+          sql`((${communityChannel.parentChannelId} IS NOT NULL AND ${communityChannel.parentChannelId} IN (
+            SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify(mentionAnchorAndDmIds)})
+          )) OR (${communityChannel.parentChannelId} IS NULL AND ${communityChannel.id} IN (
             SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify(mentionAnchorIds)})
-          )`,
+          )))`,
         ],
         suppressMutedMentions,
       ),
@@ -329,7 +336,9 @@ export async function getAccountAttentionProjectionWithChannels(
       : null;
   const allMentionRows = rescopedMentions ?? mappedMentions;
   const mentionScopeRows = mentionsTruncatedRaw
-    ? filterUnreadMentionScopes(r3 ? r3.get(mentionScopeSlot) : [], notificationSettings)
+    ? filterUnreadMentionScopes(r3 ? r3.get(mentionScopeSlot) : [], notificationSettings).filter(
+        (r) => r.parentChannelId !== null || !readableDmIdSet.has(r.channelId),
+      )
     : deriveMentionScopesFromRows(mappedMentions);
   const rawPendingQuestionRows = questionsNeedRescope
     ? r3
@@ -350,7 +359,7 @@ export async function getAccountAttentionProjectionWithChannels(
   }
 
   const allAssignedQuestions = rawPendingQuestionRows.filter((row) =>
-    isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.channelId)),
+    isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.parentChannelId ?? row.channelId)),
   );
   const hasMoreTodos = allAssignedQuestions.length > todoLimit;
   const assignedQuestions = allAssignedQuestions.slice(0, todoLimit);
@@ -433,11 +442,11 @@ export async function getAccountAttentionProjectionWithChannels(
   ].filter((id) => !preloadedOpenerSet.has(id));
   const unreadDmIdSet = new Set(dmRows.map((r) => r.channelId));
   const extraQuestionDmRows = [
-    ...new Set(
-      assignedQuestions.flatMap((r) =>
-        readableDmIdSet.has(r.channelId) && !unreadDmIdSet.has(r.channelId) ? [r.channelId] : [],
-      ),
-    ),
+    ...new Set([
+      ...assignedQuestions.map((r) => r.parentChannelId ?? r.channelId),
+      ...groupDmThreadRows.map((r) => r.parentChannelId),
+      ...mentionScopeRows.flatMap((r) => (r.parentChannelId ? [r.parentChannelId] : [])),
+    ].filter((id) => readableDmIdSet.has(id) && !unreadDmIdSet.has(id))),
   ].flatMap((id) => {
     const peer = discovery.dmPeerByChannelId.get(id);
     return peer ? [peer] : [];
@@ -452,7 +461,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const referencedGroupDmIds = [
     ...new Set([
       ...groupDmRows.map((r) => r.channelId),
-      ...groupDmThreadRows.map((r) => r.parentChannelId),
+      ...groupDmThreadRows.flatMap((r) => groupDmIdSet.has(r.parentChannelId) ? [r.parentChannelId] : []),
       ...[...mentionScopeRows, ...assignedQuestions].flatMap((r) => {
         if (groupDmIdSet.has(r.channelId)) return [r.channelId];
         if (r.parentChannelId && groupDmIdSet.has(r.parentChannelId)) return [r.parentChannelId];
@@ -636,7 +645,7 @@ export async function getAccountAttentionProjectionWithChannels(
             ch.serverId === null
             && ch.type === "thread"
             && ch.parentChannelId !== null
-            && groupDmOwnerById.has(ch.parentChannelId)
+            && (groupDmOwnerById.has(ch.parentChannelId) || dmOwnerById.has(ch.parentChannelId))
           )
         ),
     );

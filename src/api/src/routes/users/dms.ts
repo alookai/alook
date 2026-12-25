@@ -72,27 +72,20 @@ export const usersDmsRoutes = new Hono<AppEnv>()
       queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, auth.userId),
     ])
     const groupDmChannelIds = groupRows.map((g) => g.id)
-    const [unreadRows, unreadGroupRows] = await Promise.all([
-      readableDmIds.length > 0
+    const ownedBotDmIds = rows.filter((r) => r.otherUserIsBot && r.otherUserOwnerUserId === auth.userId).map((r) => r.id)
+    const [unreadRows, sidechatDmIds] = await Promise.all([
+      readableDmIds.length + groupDmChannelIds.length > 0
         ? queries.communityInbox.listEligibleUnreadDms(db, auth.userId, {
             settings,
-            dmChannelIds: readableDmIds,
+            dmChannelIds: [...readableDmIds, ...groupDmChannelIds],
             includePassive: true,
           })
-        : Promise.resolve([]),
-      groupDmChannelIds.length > 0
-        ? queries.communityInbox.listEligibleUnreadGroupDms(db, auth.userId, {
-            settings,
-            groupDmChannelIds,
-            includePassive: true,
-          })
-        : Promise.resolve([]),
+        : [],
+      ownedBotDmIds.length > 0 ? queries.communityDm?.listDmIdsWithSidechats?.(db, ownedBotDmIds) : undefined,
     ])
 
     const unreadByChannelId = new Map(unreadRows.map((row) => [row.channelId, row.lastUnreadSeq]))
-    const unreadGroupByChannelId = new Map(
-      unreadGroupRows.map((row) => [row.channelId, row.lastUnreadSeq]),
-    )
+    const unreadGroupByChannelId = unreadByChannelId
     const pinnedAtByChannelId = new Map(pinnedRows.map((row) => [row.channelId, row.pinnedAt]))
 
     const conversations = (
@@ -102,6 +95,7 @@ export const usersDmsRoutes = new Hono<AppEnv>()
         unreadByChannelId,
         unreadGroupByChannelId,
         pinnedAtByChannelId,
+        sidechatDmIds,
       })
     ).sort((a, b) => {
       const aPinned = Boolean(a.pinnedAt)

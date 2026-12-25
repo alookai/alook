@@ -118,7 +118,8 @@ export async function enrichChannelListMetadata(
       channelId: sql<string>`${latestIds.value}`.as("latest_channel_id"),
       latestSeq: sql<number | null>`(
         SELECT lm.seq FROM community_message AS lm
-        WHERE lm.channel_id = ${latestIds.value} AND lm.deleted_at IS NULL AND COALESCE(lm.type, 'default') != 'system'
+        WHERE lm.channel_id = ${latestIds.value} AND lm.deleted_at IS NULL
+          AND COALESCE(lm.type, 'default') NOT IN ('system', 'thread_created')
         ORDER BY lm.seq DESC LIMIT 1
       )`.as("latest_seq"),
     })
@@ -148,7 +149,7 @@ export async function enrichChannelListMetadata(
         INNER JOIN community_message AS mm ON mm.id = cm.message_id
         WHERE cm.user_id = ${userId} AND cm.channel_id = ${mentionIds.value} AND cm.kind = 'mention'
           AND cm.message_seq IS NOT NULL AND mm.deleted_at IS NULL
-          AND COALESCE(mm.type, 'default') != 'system' AND mm.author_id != ${userId}
+          AND COALESCE(mm.type, 'default') NOT IN ('system', 'thread_created') AND mm.author_id != ${userId}
         ORDER BY cm.message_seq DESC LIMIT 1
       )`.as("latest_mention_seq"),
     })
@@ -223,7 +224,10 @@ export async function enrichChannelListMetadata(
   const wave2: BatchItem<"sqlite">[] = [];
   let unreadIdx = -1;
   let mentionReplyIdx = -1;
-  const liveMsgCond = and(isNull(communityMessage.deletedAt), sql`COALESCE(${communityMessage.type}, 'default') != 'system'`);
+  const liveMsgCond = and(
+    isNull(communityMessage.deletedAt),
+    sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
+  );
   const unreadSenderCond = ne(communityMessage.authorId, userId);
 
   if (unreadSpecs.length > 0) {
@@ -271,7 +275,7 @@ export async function enrichChannelListMetadata(
             AND rm.seq > ${replySpecSet.mentionSeq}
             AND rm.seq <= ${replySpecSet.maxSeq}
             AND rm.deleted_at IS NULL
-            AND COALESCE(rm.type, 'default') != 'system'
+            AND COALESCE(rm.type, 'default') NOT IN ('system', 'thread_created')
             AND rm.author_id = ${userId}
           ORDER BY rm.seq DESC LIMIT 1
         )`.as("reply_seq"),

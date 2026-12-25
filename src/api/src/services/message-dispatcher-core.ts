@@ -340,7 +340,8 @@ export async function resolveAudienceAndWake(
     typeof db.batch === "function"
     && typeof (db as unknown as { select?: unknown }).select === "function"
     && typeof queries.communityBatchReads?.batchResolveAudienceAndPush === "function"
-  const shouldPrefetchPush = canBatch && core.message.type !== "system" && core.notificationUserIds.length <= 50
+  const isSystemMessage = core.message.type === "system" || core.message.type === "thread_created"
+  const shouldPrefetchPush = canBatch && !isSystemMessage && core.notificationUserIds.length <= 50
   let eligibility: Awaited<ReturnType<typeof queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers>>
   let wakeCandidates: ApiWakeCandidateRow[]
   let rawPrefetchedPush: Array<{ userId: string; installationId: string }> | undefined
@@ -394,7 +395,6 @@ export async function resolveAudienceAndWake(
         ),
     )
   }
-  const isSystemMessage = core.message.type === "system"
   const unreadMentionUserIds = isSystemMessage
     ? []
     : core.notificationUserIds.filter((id) => {
@@ -527,7 +527,7 @@ export async function hydrateBrowserMessage(
   messageEvent: MessageDeliveryBatch["messageEvent"]
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
-  const canHaveApprovalCards = channel.type === "dm"
+  const canHaveApprovalCards = channel.type === "dm" || (channel.type === "thread" && !channel.serverId)
   const creationRequestPromise =
     canHaveApprovalCards && message.type === "bot_creation_request"
       ? queries.communityBotCreation

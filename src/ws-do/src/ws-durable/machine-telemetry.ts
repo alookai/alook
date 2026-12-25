@@ -40,7 +40,7 @@ async function sanitizeCloneSnapshots(
 ): Promise<BotCloneSummary[]> {
   return Promise.all(
     clones.map(async (clone) => ({
-      id: await opaqueCloneId(agentId, clone.handle),
+      id: clone.channelId?.trim() || (await opaqueCloneId(agentId, clone.handle)),
       purpose: clone.purpose,
       status: clone.status,
       createdAt: clone.createdAt,
@@ -129,6 +129,10 @@ const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
   .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true, analyticsEvents: true })
   .loose()
 
+const HostAgentCloneSnapshotListSchema = HostAgentCloneSnapshotSchema
+  .array()
+  .max(MAX_AGENT_CLONE_SNAPSHOTS)
+
 export function notifyMachineQuotaUpdated(
   context: WsDurableContext,
   identity: CommunityMachineIdentity,
@@ -181,7 +185,7 @@ export async function handleActivityFrame(
     ? modelParse.data : undefined
   const clonesParse = raw.clones === undefined
     ? null
-    : HostAgentCloneSnapshotSchema.array().max(MAX_AGENT_CLONE_SNAPSHOTS).safeParse(raw.clones)
+    : HostAgentCloneSnapshotListSchema.safeParse(raw.clones)
   const validClones = clonesParse?.success ? clonesParse.data : undefined
   const db = createDb(context.env.DB)
   const frameNowMs = now.getTime()

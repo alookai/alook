@@ -234,6 +234,15 @@ export function handleChannelEvent(
       invalidateChannelMessages(projection, event.parentChannelId)
       invalidateThreads(projection, event.parentChannelId)
     }
+    if (!event.serverId && event.parentChannelId && !channels.some(
+      (row) => row.parentChannelId === event.parentChannelId && row.id !== event.channelId,
+    )) {
+      queryClient.setQueryData<{ ids: string[]; hasSidechatsIds?: string[] }>(communityKeys.dms(), (prev) => {
+        if (!prev?.hasSidechatsIds?.includes(event.parentChannelId!)) return prev
+        const next = prev.hasSidechatsIds.filter((id) => id !== event.parentChannelId)
+        return next.length > 0 ? { ...prev, hasSidechatsIds: next } : { ids: prev.ids }
+      })
+    }
   }
   if (event.serverId) {
     refreshForumPostCounts(queryClient, event.serverId)

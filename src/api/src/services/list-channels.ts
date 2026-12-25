@@ -1,4 +1,4 @@
-import { formatCanonicalRef, formatHandle, FORUM_ARCHIVE_TAG, isServerOwner, type ChannelListItem, type CommunityCliChannelGroup, type StoredChannelType } from "@alook/shared"
+import { formatCanonicalRef, formatHandle, FORUM_ARCHIVE_TAG, isServerOwner, parseRef, type ChannelListItem, type CommunityCliChannelGroup, type StoredChannelType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveMessageTarget } from "./resolve-ref"
 
@@ -205,7 +205,11 @@ export async function listChildThreadsForCli(
   const resolved = await resolveMessageTarget(db, userId, { ref: parentRef }, callerKind, "read")
   if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error }
   const parent = resolved.value.access.channel
-  if (!parent || parent.parentChannelId || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm")) {
+  if (
+    !parent
+    || parent.parentChannelId
+    || (parent.type !== "text" && parent.type !== "forum" && parent.type !== "group_dm" && parent.type !== "dm")
+  ) {
     return { ok: false, status: 400, error: "channel does not support child threads" }
   }
 
@@ -238,8 +242,12 @@ export async function listChildThreadsForCli(
     retry(() => queries.communityChannelList.listMessageSeqsByIds(db, openerIds)),
     parent.serverId ? retry(() => queries.communityServer.getServer(db, parent.serverId!)) : Promise.resolve(null),
   ])
-  const visibility: "public" | "private" = parent.type === "group_dm" || Boolean(parentCategory && (parentCategory.private ?? 0) === 1) ? "private" : "public"
+  const visibility: "public" | "private" =
+    parent.type === "group_dm" || parent.type === "dm" || Boolean(parentCategory && (parentCategory.private ?? 0) === 1)
+      ? "private"
+      : "public"
   const serverHandle = serverRow ? formatHandle(serverRow.name, serverRow.discriminator) : undefined
+  const dmPeerSegment = parent.type === "dm" && resolved.value.canonicalRef ? parseRef(resolved.value.canonicalRef).channel : undefined
 
   const entries: EnrichableItem[] = []
   for (const child of bounded) {
@@ -247,6 +255,8 @@ export async function listChildThreadsForCli(
     if (rootSeq === undefined) continue
     const ref = parent.type === "group_dm"
       ? formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq })
+      : parent.type === "dm"
+        ? formatCanonicalRef({ type: "thread", peerSegment: dmPeerSegment, rootSeq })
       : serverHandle && parent.name
         ? formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name, rootSeq })
         : null
@@ -292,7 +302,17 @@ export async function listGlobalRecentChannelsForCli(
   const extraThreads = missingMentionThreadIds.length > 0
     ? await retry(() => queries.communityChannelList.listActiveThreadsByIds(db, missingMentionThreadIds))
     : []
-  const dedupedThreads = [...new Map([...participatingThreads, ...extraThreads].filter((t) => visibleTopLevelById.has(t.parentChannelId) || groupDmById.has(t.parentChannelId)).map((t) => [t.id, t])).values()]
+  const dedupedThreads = [
+    ...new Map(
+      [...participatingThreads, ...extraThreads]
+        .filter((t) =>
+          visibleTopLevelById.has(t.parentChannelId)
+          || groupDmById.has(t.parentChannelId)
+          || discovery.dmPeerByChannelId.has(t.parentChannelId),
+        )
+        .map((t) => [t.id, t]),
+    ).values(),
+  ]
   const activeThreads = await filterUnarchivedForumThreads(db, dedupedThreads, (t) => visibleTopLevelById.get(t.parentChannelId)?.type === "forum")
 
   const preCap = Math.min(Math.max(limit + 15, limit), MAX_LIMIT)
@@ -332,16 +352,26 @@ export async function listGlobalRecentChannelsForCli(
     const rootSeq = th.parentMessageId ? openerSeqByMsgId.get(th.parentMessageId) : undefined
     if (rootSeq === undefined) continue
     const groupParent = groupDmById.get(th.parentChannelId)
+    const dmParent = discovery.dmPeerByChannelId.get(th.parentChannelId)
     const serverParent = visibleTopLevelById.get(th.parentChannelId)
     const srv = serverParent ? serverById.get(serverParent.serverId) : undefined
     const ref = groupParent
       ? formatCanonicalRef({ type: "thread", groupId: groupParent.id, rootSeq })
+      : dmParent
+        ? formatCanonicalRef({
+            type: "thread",
+            peerSegment: formatHandle(dmParent.otherUserName, dmParent.otherUserDiscriminator),
+            rootSeq,
+          })
       : serverParent && srv
         ? formatCanonicalRef({ type: "thread", serverHandle: formatHandle(srv.name, srv.discriminator), parentName: serverParent.name, rootSeq })
         : null
     if (ref) {
       push(th.id, th.lastMessageAt ?? th.createdAt, {
-        ref, name: th.name?.trim() || `#${rootSeq}`, type: "thread", visibility: groupParent || serverParent?.isPrivate ? "private" : "public",
+        ref,
+        name: th.name?.trim() || `#${rootSeq}`,
+        type: "thread",
+        visibility: groupParent || dmParent || serverParent?.isPrivate ? "private" : "public",
       }, th.serverId)
     }
   }

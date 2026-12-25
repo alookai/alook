@@ -73,7 +73,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
     const channel = auth.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
-    const [archivedPost, canCommunicateRaw, pinnedAt] = await Promise.all([
+    const [archivedPost, canCommunicateRaw, pinnedAt, dmOwnedBot] = await Promise.all([
       channel.archived ? readArchivedForumPost(db, userId, channel) : Promise.resolve(true),
       auth.value.surface === "dm"
         ? queries.communityFriendship.areFriends(db, userId, auth.value.dm.otherUserId)
@@ -83,9 +83,10 @@ export const channelItemRoutes = new Hono<AppEnv>()
       channel.type === "thread" && channel.serverId
         ? queries.communityThreadPin.getThreadPin(db, userId, channelId)
         : Promise.resolve(undefined),
+      auth.value.surface === "dm" ? queries.communityBot?.getBotOwnedBy?.(db, auth.value.dm.otherUserId, userId) : null,
     ])
     const readable = !channel.archived || Boolean(archivedPost)
-    const communicable = readable && canCommunicateRaw
+    const communicable = readable && (canCommunicateRaw || Boolean(dmOwnedBot))
     return writeCommunityChannelRead(
       channelId,
       pinnedAt !== undefined ? { ...channel, pinnedAt } : channel,
@@ -95,7 +96,8 @@ export const channelItemRoutes = new Hono<AppEnv>()
         canCreateDiscussion:
           communicable
           && !channel.parentChannelId
-          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"),
+          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"
+            || (channel.type === "dm" && Boolean(dmOwnedBot?.isActive))),
       },
     )
   })
@@ -127,7 +129,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       }
       if (
         !isSideThread
-        || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type))
+        || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type) && access.value.anchor.type !== "dm")
       ) {
         return c.json({ error: "only side threads can be renamed" }, 400)
       }
@@ -422,24 +424,43 @@ export const channelItemRoutes = new Hono<AppEnv>()
 
     return c.json(updated)
   })
-  .delete("/:id", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveChannelAccessPrimary(c)
+  .delete("/:id", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const [ctx, err] = await resolveChannelAccessPrimary(c, actor.userId)
     if (err) return err
     const { channelId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
     const channel = access.channel
-    if (isThread(channel.type) && channel.parentChannelId) {
-      const parentType = await queries.communityChannel.getChannelType(db, channel.parentChannelId)
-      if (isForum(parentType)) {
+    const isChildThread = isThread(channel.type) && Boolean(channel.parentChannelId)
+    const parentType = isChildThread
+      ? await queries.communityChannel.getChannelType(db, channel.parentChannelId!)
+      : null
+    let dmParticipants: string[] | null = null
+    if (isChildThread && parentType === "dm") {
+      const dmPeer = await queries.communityDm.getDMPeer(db, channel.parentChannelId!, actor.userId)
+      const isBot = actor.kind === "bot"
+      const ownerId = isBot ? actor.ownerUserId : actor.userId
+      const botId = isBot ? actor.userId : (dmPeer?.otherUserId ?? "")
+      const ownedBot = !isBot && dmPeer ? await queries.communityBot.getBotOwnedBy(db, botId, ownerId) : null
+      if (!dmPeer || (isBot ? (!actor.isActive || dmPeer.otherUserId !== ownerId) : !ownedBot?.isActive)) {
+        return c.json({ error: "forbidden: owner/owned active bot DM only" }, 403)
+      }
+      if (await queries.communityFriendship.isBlocked(db, ownerId, botId)) {
+        return c.json({ error: "blocked" }, 403)
+      }
+      dmParticipants = [ownerId, botId]
+    } else {
+      if (actor.kind === "bot") return c.json({ error: "forbidden: bots cannot delete channels" }, 403)
+      if (isChildThread && isForum(parentType)) {
         return c.json({ error: "delete the forum opener message instead" }, 409)
       }
+      if (!access.canManage) return c.json({ error: "forbidden" }, 403)
     }
-    if (!access.canManage) return c.json({ error: "forbidden" }, 403)
 
-    const isPrivate = access.isPrivate
-    const audience = isPrivate
-      ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-      : null
+    const audience = dmParticipants
+      ?? (access.isPrivate
+        ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+        : null)
 
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
       channelId,
@@ -618,7 +639,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: access.error }, access.status)
     const channel = access.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
-    if (channel.type === "dm") {
+    const isOwnedBotDm = channel.type === "dm" && access.value.surface === "dm"
+      && Boolean(await queries.communityBot?.getBotOwnedBy?.(db, access.value.dm.otherUserId, userId))
+    if (channel.type === "dm" && !isOwnedBotDm) {
       return writeCommunityContractJson(
         await readCommunityThreadsResource(db, userId, channel, [], undefined, undefined, contract),
         contract,

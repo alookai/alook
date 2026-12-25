@@ -1797,5 +1797,35 @@ describe("WebSocketDurableObject", () => {
       })
       expect(mockD1Batch).not.toHaveBeenCalled()
     })
+
+    it("uses clone channelId as BotCloneSummary.id, falls back to opaqueCloneId, and rejects non-string/overlong channelId", async () => {
+      const { durable, ws } = createConnectedMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true } as any)
+      mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+      mockGetFriendUserIds.mockResolvedValue([])
+      const sendAct = (state: string, clones: unknown[]) =>
+        sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-1", state, clones })
+      const readLast = async () =>
+        (await readStubFetchBodies<{ op?: string; clones?: Array<{ id: string; purpose: string }> }>("/owned-bot-runtime")).at(-1)
+
+      const t0 = "2026-12-25T00:00:00.000Z"
+      await sendAct("running", [
+        { handle: "Bot#0001#1111", purpose: "DM thread", status: "working", createdAt: t0, channelId: "  ch_dm_42  " },
+        { handle: "Bot#0001#2222", purpose: "Local only", status: "idle", createdAt: "2026-12-25T00:00:01.000Z" },
+      ])
+      const last = await readLast()
+      expect(last?.op).toBe("upsert_bot")
+      expect(last?.clones?.[0]).toMatchObject({ id: "ch_dm_42", purpose: "DM thread" })
+      expect(last?.clones?.[1]?.id).toMatch(/^c_[0-9a-f]{16}$/)
+
+      // P1-1: non-string, blank, or >128-char channelId is rejected cleanly without throwing
+      for (const channelId of [123, { id: "x" }, "   ", "x".repeat(129)]) {
+        mockStubFetch.mockClear()
+        await sendAct("idle", [{
+          handle: "Bot#0001#3333", purpose: "Bad cid", status: "idle", createdAt: "2026-12-25T00:00:02.000Z", channelId,
+        }])
+        expect((await readLast())?.clones).toBeUndefined()
+      }
+    })
   })
 })

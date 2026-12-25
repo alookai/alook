@@ -102,17 +102,19 @@ export async function prepareBotDecisionCard(
   let assignees: DecisionCardAssignee[] = []
   let explicitMentionedUserIds: string[] = []
 
-  if (target.kind === "dm") {
+  if (target.kind === "dm" || (target.kind === "thread" && target.dmOtherUserId && !question.mentions?.length)) {
+    const peerId = target.kind === "dm" ? target.otherUserId : target.dmOtherUserId!
     const profiles = await withD1Retry(
-      () => readCommunityResourceProfiles(db, [target.otherUserId], { kind: "dm", viewerId: "" }),
+      () => readCommunityResourceProfiles(db, [peerId], { kind: "dm", viewerId: "" }),
       { route: "decision-card:dm-peer" },
     )
     const peer = profiles[0]
     const handle =
       peer?.name && peer.discriminator
         ? formatHandle(peer.name, peer.discriminator)
-        : target.otherUserId
-    assignees = [{ userId: target.otherUserId, handle }]
+        : peerId
+    assignees = [{ userId: peerId, handle }]
+    if (target.kind === "thread") explicitMentionedUserIds = [peerId]
   } else if (question.mentions && question.mentions.length > 0) {
     const parsedMentions: Array<{ raw: string; name: string; discriminator: string; key: string }> =
       []

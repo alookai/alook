@@ -39,6 +39,7 @@ export interface AgentSoftDeleteState {
   cursors: Map<string, number>;
   deliveredSeqs: Map<string, number>;
   beacons: Map<string, unknown>;
+  cloudUnread: Map<string, unknown>;
 }
 
 const CLONES_FILE_SUFFIX = ".clones.json";
@@ -60,6 +61,8 @@ function toPersistedRecord(c: LocalCloneRecord, sideThreads: number[]): Persiste
     ...(c.backendId ? { backendId: c.backendId } : {}),
     ...(c.override ? { override: { ...c.override } } : {}),
     ...(sideThreads.length > 0 ? { threads: sideThreads } : {}),
+    ...(c.ownerDmChannelId ? { ownerDmChannelId: c.ownerDmChannelId } : {}),
+    ...(c.ownerDmRef ? { ownerDmRef: c.ownerDmRef } : {}),
   };
 }
 
@@ -109,6 +112,8 @@ export function hydratePersistedClones(
       ...(p.externalSessionId ? { externalSessionId: p.externalSessionId } : {}),
       ...(p.backendId ? { backendId: p.backendId } : {}),
       ...(p.override ? { override: { ...p.override } } : {}),
+      ...(p.ownerDmChannelId ? { ownerDmChannelId: p.ownerDmChannelId } : {}),
+      ...(p.ownerDmRef ? { ownerDmRef: p.ownerDmRef } : {}),
     };
     state.usedHandles.add(lower);
     if (p.deletedAt !== undefined) {
@@ -134,6 +139,7 @@ function clearActiveCloneRuntimeState(state: AgentSoftDeleteState, lower: string
   state.cloneThreads.delete(lower);
   state.cloneBornAtSeq.delete(lower);
   state.beacons.delete(lower);
+  state.cloudUnread.delete(lower);
   const prefix = `${lower}::`;
   for (const key of [...state.cursors.keys()]) if (key.startsWith(prefix)) state.cursors.delete(key);
   for (const key of [...state.deliveredSeqs.keys()]) if (key.startsWith(prefix)) state.deliveredSeqs.delete(key);
@@ -203,12 +209,17 @@ export function softDeleteCloneInState(
   now: number,
   maxDeletedClonesPerAgent: number,
   canReleaseHandle: (lower: string) => boolean,
+  clearOwnerDm = false,
 ): { record: LocalCloneRecord; evictedHandles: string[] } | null {
   const existing = state.clones.get(lower);
   if (!existing) return null;
   state.clones.delete(lower);
   const sideThreads = clearActiveCloneRuntimeState(state, lower);
   const softDeleted: LocalCloneRecord = { ...copyCloneRecord(existing), status: "idle", deletedAt: now };
+  if (clearOwnerDm) {
+    delete softDeleted.ownerDmChannelId;
+    delete softDeleted.ownerDmRef;
+  }
   state.deletedClones.set(lower, softDeleted);
   if (sideThreads.length > 0) state.deletedCloneThreads.set(lower, sideThreads);
   else state.deletedCloneThreads.delete(lower);
@@ -235,6 +246,8 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
     ...(deleted.externalSessionId ? { externalSessionId: deleted.externalSessionId } : {}),
     ...(deleted.backendId ? { backendId: deleted.backendId } : {}),
     ...(deleted.override ? { override: { ...deleted.override } } : {}),
+    ...(deleted.ownerDmChannelId ? { ownerDmChannelId: deleted.ownerDmChannelId } : {}),
+    ...(deleted.ownerDmRef ? { ownerDmRef: deleted.ownerDmRef } : {}),
   };
   state.clones.set(lower, restored);
   state.usedHandles.add(lower);

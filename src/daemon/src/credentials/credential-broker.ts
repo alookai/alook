@@ -32,6 +32,8 @@ export interface CredentialBrokerConfig {
 export interface CloneVoucherIdentity {
   parentAgentId: string;
   cloneHandle: string;
+  readonly ownerDmChannelId?: string;
+  readonly ownerDmRef?: string;
 }
 
 export interface VoucherRegistration {
@@ -138,6 +140,7 @@ export class CredentialBroker {
     cloneHandle: string,
     runnerKey: string,
     allowedCapabilities?: readonly Capability[],
+    ownerDm?: { channelId?: string; ref?: string },
   ): VoucherRegistration {
     if (!runnerKey) throw new Error("CredentialBroker.mintClone: runnerKey is required");
     const voucher = randomVoucher(this.voucherPrefix);
@@ -150,12 +153,18 @@ export class CredentialBroker {
     ensurePrivateDir(dir, VOUCHER_DIR_OPTS);
     const voucherFile = path.join(dir, "voucher.token");
     writeVoucherFileStrict(voucherFile, voucher);
-    const defaultCloneCaps: Capability[] = ["read", "attach", "server", "friend", "profile"];
+    const defaultCloneCaps: Capability[] = ["read", "send", "attach", "server"];
     const allowedSet = allowedCapabilities ? new Set(allowedCapabilities) : null;
     const capabilities: Capability[] = allowedSet
       ? defaultCloneCaps.filter((cap) => allowedSet.has(cap))
       : defaultCloneCaps;
-    const clone: CloneVoucherIdentity = { parentAgentId: agentId, cloneHandle };
+    const ownerDmChannelId = ownerDm?.channelId?.trim() || undefined;
+    const ownerDmRef = ownerDm?.ref?.trim() || undefined;
+    const clone: CloneVoucherIdentity = {
+      parentAgentId: agentId,
+      cloneHandle,
+      ...(ownerDmChannelId && ownerDmRef ? { ownerDmChannelId, ownerDmRef } : {}),
+    };
     this.registrations.set(voucher, {
       agentId,
       launchId,
@@ -222,6 +231,15 @@ export class CredentialBroker {
       }
     }
     return n;
+  }
+
+  updateCloneOwnerDmRef(agentId: string, cloneHandle: string, ownerDmRef: string): void {
+    const lower = cloneHandle.toLowerCase();
+    for (const reg of this.registrations.values()) {
+      if (reg.agentId === agentId && reg.clone?.cloneHandle.toLowerCase() === lower && reg.clone.ownerDmChannelId) {
+        reg.clone = { ...reg.clone, ownerDmRef };
+      }
+    }
   }
 
   get size(): number {

@@ -654,9 +654,11 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       anchorChannelIds: ["ch_1"],
     })
     q.communityAgentInbox.getLatestUnreadMessageForAgent
-      .mockResolvedValueOnce({ messageId: "msg_1" })
+      .mockResolvedValueOnce({ messageId: "msg_1", extraMessageIds: ["msg_1b"] })
       .mockResolvedValueOnce(null)
-    mockDispatchOneUnreadWake.mockResolvedValueOnce({ outcome: "attempted" })
+    mockDispatchOneUnreadWake
+      .mockResolvedValueOnce({ outcome: "attempted" })
+      .mockResolvedValueOnce({ outcome: "attempted" })
     q.communityMessageMark.countMarksForUser.mockResolvedValueOnce(2)
 
     const wakesRes = await app.request(
@@ -665,7 +667,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       env,
     )
     expect(wakesRes.status).toBe(200)
-    await expect(wakesRes.json()).resolves.toEqual({ attempted: 1, markedBotIds: ["bot_2"] })
+    await expect(wakesRes.json()).resolves.toEqual({ attempted: 2, markedBotIds: ["bot_2"] })
     expect(WS_EVENTS.BOT_AUDIT_EVENT).toBe("community:bot.audit_event")
   })
 

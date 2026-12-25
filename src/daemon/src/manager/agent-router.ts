@@ -60,7 +60,11 @@ export class UnknownRuntimeError extends Error {
 
 export interface AgentRouterOpts {
   manager: AgentProcessManager;
-  channel: HostControlChannel & { modelSeenGeneration?: (agentId: string) => number };
+  channel: HostControlChannel & {
+    modelSeenGeneration?: (agentId: string) => number;
+    releaseInFlight?: (agentId: string, launchId?: string, retryable?: boolean) => void;
+  };
+  routeWakeToClone?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => Promise<boolean>;
 
   runtimeReport: HostReadyRuntime[];
   machineService?: LocalMachineService;
@@ -418,6 +422,11 @@ export class AgentRouter {
           const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
           const beforeStatus = agentSnapshot?.status ?? "unregistered";
           await this.opts.onBeforeAgent?.(cmd.agentId);
+          if (this.opts.routeWakeToClone && (await this.opts.routeWakeToClone(cmd))) {
+            await this.opts.channel.reportWakeAck?.({ agentId: cmd.agentId, launchId: cmd.launchId, status: "ok" });
+            this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
+            return;
+          }
           if (wakeEpoch !== undefined && this.opts.channel.modelSeenGeneration?.(cmd.agentId) !== wakeEpoch) {
             await this.opts.channel.reportWakeAck?.({
               agentId: cmd.agentId,

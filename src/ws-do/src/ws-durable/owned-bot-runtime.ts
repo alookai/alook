@@ -249,7 +249,7 @@ async function applyMutation(
         : bot.state
       const clones = bot.clones !== undefined
         ? bot.clones
-        : bot.preserveExistingClones && sameOnlineMachine && bot.online && state === "working"
+        : bot.preserveExistingClones && sameOnlineMachine && bot.online
           ? existing.clones
           : []
       writeIfChanged(normalizeEntry({ botId: bot.botId, machineId: mutation.machineId, online: bot.online, state, clones }))

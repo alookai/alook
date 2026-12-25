@@ -6,18 +6,25 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, full local execution, cloud read-only, max 32 active)")
+    .description(
+      "manage local clones in /.local/clones "
+      + "(list|create|delete|recover; 72h soft-delete, full local execution, scoped owner DM & cloud reads, max 32 active)",
+    )
     .addHelpText(
       "after",
       [
         "",
         "Notes (see @alook-local-clones.md):",
-        "  - Run `clone create --purpose \"...\"` (omit --backend and --model by default to inherit your own runtime/model), then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
+        "  - Run `clone create --purpose \"...\"` (returns `ownerDmRef`/`ownerDmChannelId`; omit --backend and "
+        + "--model by default to inherit your own runtime/model), then send a lean `@handle` brief (msg_ref + "
+        + "goal/path) in /.local/clones or a /.local/clones/#N side thread.",
         "  - Only pass --backend <id> or --model <id> when your owner explicitly asks for a different backend/model (other backends may use separate paid quotas). Inspect available backends/models via `alook platform machine --backends` and `--models --backend <id>`.",
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover --handle <handle>` to resume it).",
-        "  - `clone delete --handle <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
-        "  - Inspect active clones (handle, status, purpose, backend, model) with `alook clone list`.",
+        "  - `clone delete --handle <handle>` soft-deletes the clone, deletes its Owner DM thread, and keeps "
+        + "its handle and session context for 72h before automatic hard-delete (`clone recover` creates a fresh "
+        + "Owner DM thread); run `clone list --deleted` to list recoverable clones.",
+        "  - Inspect active clones (handle, status, purpose, ownerDmRef, backend, model) with `alook clone list`.",
       ].join("\n"),
     )
     .exitOverride();
@@ -86,7 +93,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const create = clone
     .command("create")
-    .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
+    .description("spawn a local clone in /.local/clones (full local execution, scoped owner DM & cloud reads)")
     .exitOverride()
     .requiredOption("--purpose <text>", "short description of why this clone is created")
     .option("--backend <id>", "override agent backend ID ONLY when your owner explicitly asks (omit by default to inherit host bot's backend; other backends may use separate paid quotas)")
@@ -110,7 +117,10 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const del = clone
     .command("delete [handle...]")
-    .description("soft-delete a local clone (stops it and removes it from /.local/clones; keeps handle and session context for 72h before automatic hard-delete; pass --handle <handle> or positional handle)")
+    .description(
+      "soft-delete a local clone and delete its Owner DM thread (stops it, removes it from /.local/clones, "
+      + "keeps handle and session context for 72h; pass --handle <handle> or positional handle)",
+    )
     .option("--handle <handle>", "clone handle to soft-delete (e.g. Name#1234#5678)")
     .exitOverride();
 
@@ -122,7 +132,10 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const recover = clone
     .command("recover [handle...]")
-    .description("recover a soft-deleted local clone within 72h with its prior session context intact (pass --handle <handle> or positional handle)")
+    .description(
+      "recover a soft-deleted local clone within 72h with its prior session context intact and a fresh "
+      + "Owner DM thread (pass --handle <handle> or positional handle)",
+    )
     .option("--handle <handle>", "clone handle to recover (e.g. Name#1234#5678)")
     .exitOverride();
 

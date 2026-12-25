@@ -89,8 +89,8 @@ export function attachmentReadableSql(
     .leftJoin(
       dmPeer,
       and(
-        eq(communityChannel.type, "dm"),
-        eq(dmPeer.channelId, communityChannel.id),
+        eq(channelRead.anchorChannel.type, "dm"),
+        eq(dmPeer.channelId, channelRead.anchorChannel.id),
         eq(dmPeer.relation, "access"),
         ne(dmPeer.userId, userId),
       ),
@@ -98,7 +98,7 @@ export function attachmentReadableSql(
     .leftJoin(
       blockFwd,
       and(
-        eq(communityChannel.type, "dm"),
+        eq(channelRead.anchorChannel.type, "dm"),
         sql`+${blockFwd.requesterId} = ${userId}`,
         eq(blockFwd.status, "blocked"),
         eq(blockFwd.addresseeId, dmPeer.userId),
@@ -107,7 +107,7 @@ export function attachmentReadableSql(
     .leftJoin(
       blockRev,
       and(
-        eq(communityChannel.type, "dm"),
+        eq(channelRead.anchorChannel.type, "dm"),
         eq(blockRev.requesterId, dmPeer.userId),
         eq(blockRev.status, "blocked"),
         eq(blockRev.addresseeId, userId),
@@ -118,7 +118,7 @@ export function attachmentReadableSql(
       ...(channelId ? [sql`+${communityMessage.channelId} = ${channelId}`] : []),
       ...dmScopeFilter,
       channelRead.where,
-      sql`(${communityChannel.type} <> 'dm' OR (${dmPeer.id} IS NOT NULL AND ${blockFwd.id} IS NULL AND ${blockRev.id} IS NULL))`,
+      sql`(${channelRead.anchorChannel.type} <> 'dm' OR (${dmPeer.id} IS NOT NULL AND ${blockFwd.id} IS NULL AND ${blockRev.id} IS NULL))`,
     ));
   const activeActor = db.select({ id: user.id }).from(user)
     .where(and(

@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
@@ -57,7 +58,127 @@ export interface CloneLifecycleHost {
   wakeMainBot: (agentId: string, mainHandle: string) => void;
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
+  recoverClone: (agentId: string, handle: string) => Promise<{ handle: string }>;
+  deleteClone: (agentId: string, handleRaw: string, options?: { preserveOwnerDm?: boolean }) => Promise<unknown>;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
+}
+
+export async function createOwnerDmThread(
+  baseUrl: string,
+  agentId: string,
+  runnerKey: string,
+  name: string,
+): Promise<{ channelId: string; ref: string } | undefined> {
+  if (!baseUrl || !runnerKey) return undefined;
+  const trimmed = name.trim();
+  const safeName = trimmed.length > 100 && trimmed.charCodeAt(99) >= 0xd800 && trimmed.charCodeAt(99) <= 0xdbff
+    ? trimmed.slice(0, 99)
+    : trimmed.slice(0, 100);
+  try {
+    const res = await fetch(`${baseUrl}/api/community/channels`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runnerKey}`,
+        "content-type": "application/json",
+        "x-agent-id": agentId,
+        "x-client": "daemon",
+      },
+      body: JSON.stringify({ type: "thread", botId: agentId, name: safeName }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return undefined;
+    const raw = (await res.json()) as { id?: unknown; ref?: unknown };
+    if (typeof raw?.id === "string" && raw.id.trim() && typeof raw?.ref === "string" && raw.ref.trim()) {
+      return { channelId: raw.id.trim(), ref: raw.ref.trim() };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function deleteOwnerDmThread(
+  baseUrl: string, agentId: string, runnerKey: string, channelId: string,
+): Promise<boolean> {
+  if (!baseUrl || !runnerKey || !channelId) return false;
+  try {
+    const res = await fetch(`${baseUrl}/api/community/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${runnerKey}`, "x-agent-id": agentId, "x-client": "daemon" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+export async function recoverCloneOwnerDm(
+  host: CloneLifecycleHost, agentId: string, runnerKey: string, record: LocalCloneRecord,
+): Promise<void> {
+  if (record.ownerDmChannelId || !runnerKey) return;
+  const freshDm = await createOwnerDmThread(host.broker.upstreamBaseUrl, agentId, runnerKey, record.purpose);
+  if (!freshDm || host.isClosing()) return;
+  const bound = host.store.setCloneOwnerDm(agentId, record.handle, freshDm);
+  if (bound) { record.ownerDmChannelId = bound.ownerDmChannelId; record.ownerDmRef = bound.ownerDmRef; }
+}
+
+export async function wakeOrCreateSidechatCloneInHost(
+  host: CloneLifecycleHost,
+  p: { agentId: string; channelId: string; channelRef: string; latestSeq: number; title?: string },
+): Promise<boolean> {
+  const main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
+  if (!main) return false;
+  expireInactiveAgentClones(host, p.agentId);
+  const nextRef = p.channelRef.trim();
+  const notice = { channelId: p.channelId, channel: nextRef, latestSeq: p.latestSeq };
+  const found = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
+  if (found) {
+    const handle = found.deleted
+      ? (await host.recoverClone(p.agentId, found.record.handle)).handle
+      : found.record.handle;
+    const refChanged = Boolean(nextRef && found.record.ownerDmRef !== nextRef);
+    if (refChanged) host.broker.updateCloneOwnerDmRef(p.agentId, handle, nextRef);
+    const shouldWake = host.store.recordCloudUnread(p.agentId, handle, notice);
+    if (refChanged) {
+      const updated = host.store.getClone(p.agentId, handle);
+      const cloneDir = cloneWorkspaceDir(host.workspaceRootDir, p.agentId, handle);
+      if (updated && fs.existsSync(cloneDir)) {
+        const refreshed = buildCloneSystemPrompt({
+          cloneHandle: updated.handle, parentHandle: main.handle, purpose: updated.purpose,
+          ownerDmRef: nextRef, hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
+        });
+        const dest = path.join(cloneDir, "AGENTS.md");
+        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+        try {
+          fs.writeFileSync(tmp, refreshed, { encoding: "utf8", mode: 0o600 });
+          fs.renameSync(tmp, dest);
+        } catch {
+          try { fs.unlinkSync(tmp); } catch {}
+        }
+      }
+    }
+    if (shouldWake) host.wakeClone(p.agentId, handle);
+    return true;
+  }
+  const purpose = (p.title?.trim() || "New chat").slice(0, 500);
+  const record = host.store.createClone(
+    p.agentId,
+    main.handle,
+    purpose,
+    undefined,
+    { channelId: p.channelId, ref: nextRef },
+  );
+  host.store.recordCloudUnread(p.agentId, record.handle, notice);
+  await launchCloneSession(host, { agentId: p.agentId, record, isCreate: true, initialPendingWake: true });
+  host.onClonesChanged?.(p.agentId);
+  void host.postCloneNoticeAndWake(
+    p.agentId,
+    record.handle,
+    main.handle,
+    `Started handling ${nextRef} (${purpose}).`,
+  );
+  return true;
 }
 
 export async function launchCloneSession(
@@ -108,6 +229,7 @@ export async function launchCloneSession(
       cloneHandle: record.handle,
       parentHandle: main.handle,
       purpose: record.purpose,
+      ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
       hostConfig: {
         ...main.hostConfig,
         agentHandle: `@${record.handle}`,
@@ -130,6 +252,7 @@ export async function launchCloneSession(
         record.handle,
         main.runnerKey ?? "",
         main.capabilities,
+        record.ownerDmChannelId ? { channelId: record.ownerDmChannelId, ref: record.ownerDmRef } : undefined,
       );
       ephemeralWorkDir = prepareCloneWorkspace(
         host.workspaceRootDir,
@@ -391,7 +514,10 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
       armCloneGcTimer(host, agentId, latest.handle);
       return;
     }
-    void host.hardDeleteClone(agentId, latest.handle).catch(() => {});
+    const expire = latest.ownerDmChannelId
+      ? (id: string, h: string) => host.deleteClone(id, h, { preserveOwnerDm: true })
+      : host.hardDeleteClone;
+    void expire(agentId, latest.handle).catch(() => {});
   }, safeDelayMs);
   timer.unref?.();
   host.gcTimers.set(key, timer);
@@ -410,7 +536,9 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     const expiryAt = computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs);
     if (expiryAt === null || now < expiryAt) continue;
     host.clearGcTimer(key);
-    if (entry) {
+    if (clone.ownerDmChannelId) {
+      void host.deleteClone(agentId, clone.handle, { preserveOwnerDm: true }).catch(() => {});
+    } else if (entry) {
       void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     } else {
       host.store.deleteClone(agentId, clone.handle);

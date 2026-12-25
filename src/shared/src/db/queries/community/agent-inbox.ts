@@ -60,7 +60,7 @@ import { formatHandle } from "../../../lib/discriminator";
 import type { VisibleTopLevelChannel } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import { batchUnreadCandidatesAndThreads } from "./inbox";
-import { agentMentionUnreadConditions } from "./inbox-unread-helpers";
+import { agentMentionUnreadConditions, pickResyncWakeMessageIds } from "./inbox-unread-helpers";
 import { listParticipatingThreadIds } from "./thread";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
@@ -100,7 +100,7 @@ import { listMessagesBySeq, SEQ_MESSAGE_COLUMNS, type RawSeqMessage } from "./me
 export { listMessagesBySeq };
 export type RawAgentMessage = RawSeqMessage;
 
-const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
+const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`;
 const channelJoinBaselineGuard = sql`
   ${communityMessage.createdAt} > COALESCE(
     ${communityChannelMember.addedAt},
@@ -205,7 +205,7 @@ async function resolveScopeRefs(
   ];
   const [dmPeers, fetchedParents, servers, parentMsgs] = await Promise.all([
     chunkedQuery(
-      channels.filter((c) => c.type === "dm").map((c) => c.id),
+      uniq(channels.flatMap((c) => c.type === "dm" ? [c.id] : c.parentChannelId && !c.serverId ? [c.parentChannelId] : [])),
       (ids) =>
         db
           .select({
@@ -264,11 +264,12 @@ async function resolveScopeRefs(
 
   const out = new Map<string, PrefetchedScopeInfo>();
   for (const ch of channels) {
-    const peerSegment = ch.type === "dm" ? peerByDm.get(ch.id) : undefined;
+    const parent = ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined;
+    const peerSegment = ch.type === "dm" ? peerByDm.get(ch.id) : parent?.type === "dm" ? peerByDm.get(parent.id) : undefined;
     if (ch.type === "dm" && !peerSegment) throw new Error("DM peer identity unavailable");
     const info = buildScopeInfo(ch, {
       peerSegment,
-      parent: ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined,
+      parent,
       rootSeq: ch.parentMessageId ? parentSeqById.get(ch.parentMessageId) : undefined,
       serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
     });
@@ -425,9 +426,11 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
       const parent = discovery.channelById.get(ch.parentChannelId);
       const rootSeq = discovery.parentMessageSeqByThreadId.get(id);
       if (parent && rootSeq !== undefined) {
+        const peer = parent.type === "dm" ? discovery.dmPeerByChannelId.get(parent.id) : undefined;
         const info = buildScopeInfo(ch, {
           parent: { id: parent.id, name: parent.name, type: parent.type },
           rootSeq,
+          peerSegment: peer ? formatHandle(peer.otherUserName, peer.otherUserDiscriminator) : undefined,
           serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
         });
         if (info) prefetchedScopeRefs.set(id, info);
@@ -590,7 +593,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
   }
   const visibleParentIds = [
     ...anchorScope.topLevelServerChannels.map((c) => c.id),
-    ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm").map((c) => c.id),
+    ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm" || c.type === "dm").map((c) => c.id),
   ];
   const [candidateNonThreadIds, candidateThreads] = await batchUnreadCandidatesAndThreads(
     db,
@@ -952,26 +955,41 @@ export function buildAgentLatestUnreadPolicyQuery(
     .limit(1);
 }
 
+export function buildAgentLatestUnreadPerChannelQuery(
+  db: Database, botUserId: string, ids: readonly string[], mentionsOnly: boolean,
+) {
+  const pending = applyPolicyUnread(
+    db, botUserId, ids, mentionsOnly,
+    db.select({ channelId: communityMessage.channelId, latestSeq: sql<number>`MAX(${communityMessage.seq})`.as("latest_seq") })
+      .from(communityChannel),
+  ).groupBy(communityMessage.channelId).as("latest_per_ch");
+  return db
+    .select({ id: communityMessage.id, channelId: communityMessage.channelId, createdAt: communityMessage.createdAt })
+    .from(pending)
+    .innerJoin(communityMessage, and(eq(communityMessage.channelId, pending.channelId), eq(communityMessage.seq, pending.latestSeq)));
+}
+
 export async function getLatestUnreadMessageForAgent(
   db: Database,
   botUserId: string,
-  opts?: {
-    accessVisibleChannelIds?: string[];
-    anchorScope?: AccessVisibleAnchorScope;
-    settings?: NotificationSettingLookup;
-  },
-): Promise<{ messageId: string } | null> {
-  const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(db, botUserId, {
-    accessVisibleChannelIds: opts?.accessVisibleChannelIds,
-    anchorScope: opts?.anchorScope,
-    settings: opts?.settings,
-  });
+  opts?: { accessVisibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope; settings?: NotificationSettingLookup },
+): Promise<{ messageId: string; extraMessageIds?: string[] } | null> {
+  const resolvedChannels = new Map<string, PrefetchedScopeChannel>();
+  const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(db, botUserId, { ...opts, resolvedChannels });
   if (allIds.length === 0 && mentionsIds.length === 0) return null;
-  const winners = await runPolicyGroups(db, allIds, mentionsIds, (ids, mentionsOnly) =>
-    buildAgentLatestUnreadPolicyQuery(db, botUserId, ids, mentionsOnly),
-  );
-  if (winners.length === 0) return null;
-  let best = winners[0]!;
-  for (const w of winners) if (w.createdAt > best.createdAt) best = w;
-  return { messageId: best.id };
+  const isDmChild = (id: string) => {
+    const p = resolvedChannels.get(id)?.parentChannelId;
+    return Boolean(p && resolvedChannels.get(p)?.type === "dm");
+  };
+  const [mainRows, dmRows] = await Promise.all([
+    runPolicyGroups(
+      db, allIds.filter((id) => !isDmChild(id)), mentionsIds.filter((id) => !isDmChild(id)),
+      (ids, mentionsOnly) => buildAgentLatestUnreadPolicyQuery(db, botUserId, ids, mentionsOnly),
+    ),
+    runPolicyGroups(
+      db, allIds.filter(isDmChild), mentionsIds.filter(isDmChild),
+      (ids, mentionsOnly) => buildAgentLatestUnreadPerChannelQuery(db, botUserId, ids, mentionsOnly),
+    ),
+  ]);
+  return pickResyncWakeMessageIds(mainRows, dmRows);
 }

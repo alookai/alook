@@ -76,7 +76,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
 
     const orderedMessages = [...sourceMessages].sort((a, b) => a.seq - b.seq)
     for (const message of orderedMessages) {
-      if (message.type === "system") {
+      if (message.type === "system" || message.type === "thread_created") {
         return c.json({ error: "system messages cannot be forwarded" }, 400)
       }
       const rawEmbeds = Array.isArray(message.embeds) ? message.embeds : undefined

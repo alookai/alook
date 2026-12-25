@@ -66,6 +66,24 @@ describe("deterministic call-count regressions: bot inbox ack batching & memoize
     expect(advanceSingleSpy).toHaveBeenCalledTimes(0)
   })
 
+  it("fails closed per-cursor when getChannelScopeDescriptors throws under isolateTransientErrors", async () => {
+    const fakeDb = { batch: vi.fn(), select: vi.fn() } as unknown as Database
+    const cursors = [{ channel: "/S#1234/c1", channelId: "ch_1", seq: 1 }, { channel: "/S#1234/c2", channelId: "ch_2", seq: 2 }]
+    vi.spyOn(queries.communityChannel, "listReadableMessageChannelsForUser").mockResolvedValue(cursors.map((c) => ({
+      id: c.channelId, serverId: "srv_1", parentChannelId: null, type: "text", isPrivate: false, archived: false, name: c.channelId,
+    })) as never)
+    const scopeSpy = vi.spyOn(queries.communityChannel, "getChannelScopeDescriptors").mockRejectedValue(new Error("D1_TEMP"))
+    const res = await applyBotAckCursors(fakeDb, "u_bot", cursors, { isolateTransientErrors: true, scope: { excludeDmChildThreads: true } })
+    expect(scopeSpy).toHaveBeenCalledTimes(1)
+    expect(res).toMatchObject({
+      ok: false, applied: [],
+      failed: cursors.map(({ channel, seq }) => ({
+        channel, seq, code: "transient_error", error: "temporary server error while validating ack scope",
+      })),
+    })
+    await expect(applyBotAckCursors(fakeDb, "u_bot", cursors, { scope: { excludeDmChildThreads: true } })).rejects.toThrow("D1_TEMP")
+  })
+
   it("preserves exact single-cursor 404/403 existence-hiding and blocked-DM error parity when batch ack contains denied channels (P0-1)", async () => {
     const fakeDb = { batch: vi.fn(), select: vi.fn() } as unknown as Database
     const botId = "u_bot_oracle"

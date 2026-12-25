@@ -39,7 +39,7 @@ export function buildServerAnchorReadableWhereSql(refs: {
         OR (COALESCE(${refs.anchorCategoryPrivate}, 0) = 0 OR ${refs.viewerOwnerUserId} IS NULL)
         OR (
           COALESCE(${refs.botOwnerAllowInPrivate}, 0) = 1
-          OR (${refs.anchorType} <> 'group_dm' AND ${refs.anchorCreatorId} = ${refs.viewerOwnerUserId})
+          OR (${refs.anchorType} NOT IN ('group_dm', 'dm') AND ${refs.anchorCreatorId} = ${refs.viewerOwnerUserId})
         )
         OR ${refs.botOwnerAccessId} IS NOT NULL
       )`
@@ -49,7 +49,7 @@ export function buildServerAnchorReadableWhereSql(refs: {
     AND (${refs.channelServerId} IS NULL OR ${refs.selfMemberId} IS NOT NULL)
     AND (
       (${refs.anchorServerId} IS NOT NULL AND COALESCE(${refs.anchorCategoryPrivate}, 0) = 0)
-      OR (${refs.anchorType} <> 'group_dm' AND ${refs.anchorCreatorId} = ${refs.userId})
+      OR (${refs.anchorType} NOT IN ('group_dm', 'dm') AND ${refs.anchorCreatorId} = ${refs.userId})
       OR ${refs.selfAccessId} IS NOT NULL
     )
     ${unattendedGuard}
@@ -317,7 +317,7 @@ export function createFlatChannelReadablePlan(
     END
   )`;
 
-  return { apply, where, viewerUser: viewerU, anchorCategory: anchorCat };
+  return { apply, where, viewerUser: viewerU, anchorCategory: anchorCat, anchorChannel: anchorCh };
 }
 
 export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...args: any[]) => any }>(
@@ -336,9 +336,16 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
   where: SQL<boolean>;
   viewerUser: FlatViewerUserRef;
   anchorCategory: ReturnType<typeof alias<typeof communityCategory, string>>;
+  anchorChannel: ReturnType<typeof aliasedTable<typeof communityChannel>>;
 } {
   const plan = createFlatChannelReadablePlan(prefix, userId, opts);
-  return { query: plan.apply(query), where: plan.where, viewerUser: plan.viewerUser, anchorCategory: plan.anchorCategory };
+  return {
+    query: plan.apply(query),
+    where: plan.where,
+    viewerUser: plan.viewerUser,
+    anchorCategory: plan.anchorCategory,
+    anchorChannel: plan.anchorChannel,
+  };
 }
 
 /**

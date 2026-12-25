@@ -15,10 +15,10 @@
 .list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 2px;
   margin-left: calc(var(--dm-bot-task-indent) - var(--dm-bot-task-well-pad-x));
   margin-right: var(--dm-bot-task-px);
-  padding: 6px var(--dm-bot-task-well-pad-x);
+  padding: 4px;
   border-radius: 8px;
   background: color-mix(in oklab, var(--foreground) 3.4%, transparent);
 }
@@ -31,12 +31,21 @@
 
 .row {
   display: flex;
-  min-height: 20px;
+  min-height: 26px;
   align-items: flex-start;
   gap: var(--dm-bot-task-row-gap);
-  padding: 0;
+  padding: 4px;
   border-radius: 6px;
 }
+
+:is(:global(.dark), :global([data-theme-mode="dark"]), :global([data-tn-mode="dark"])) .rowActive {
+  --dm-bot-active-meta: color-mix(in oklab, var(--foreground) 86%, var(--muted-foreground));
+  --dm-bot-active-meta-idle: 0.96;
+  --dm-bot-active-meta-icon: var(--foreground);
+}
+.rowActive .meta { color: var(--dm-bot-active-meta, color-mix(in oklab, var(--foreground) 74%, var(--muted-foreground))); }
+.rowActive .metaIdle { opacity: var(--dm-bot-active-meta-idle, 0.9); }
+.rowActive .metaIcon { opacity: 0.92; color: var(--dm-bot-active-meta-icon, color-mix(in oklab, var(--foreground) 86%, transparent)); }
 
 .indicator {
   display: flex;
@@ -69,7 +78,6 @@
   white-space: nowrap;
   font-family: var(--font-sans);
   font-size: 0.75rem;
-  font-weight: 400;
   line-height: 1.35;
   letter-spacing: 0.005em;
 }
@@ -137,14 +145,19 @@
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: var(--muted-foreground);
-  transition: color 150ms ease-out;
-}
-
-.showMore:hover {
-  color: var(--foreground);
 }
 
 .showMore:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rowHover:hover:not(.rowActive) { background: color-mix(in oklab, var(--sidebar-accent) 62%, transparent); color: var(--foreground); }
+  .rowHover:hover:not(.rowActive) .purpose, .showMore:hover { color: var(--foreground); }
+}
+
+@media (max-width: 639px) {
+  .list { gap: 0; }
+  .rowHover { min-height: 44px; align-items: center; padding: 6px; }
 }

@@ -12,10 +12,13 @@ import { isAbortError } from "@/lib/errors"
 import { useRenameChannel, useToggleReactionApi } from "@/hooks/community/mutations"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { Avatar } from "@/components/community/community-avatar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
+import type { Presence } from "@/lib/community/models/people"
 import { formatQuoteSourceRef, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
   useClaimThreadOpenerReadHandoff,
   type ThreadOpenerReadHandoff,
@@ -37,6 +40,8 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
   parentChannelId: string | null
   parentMessageId: string | null
   parentIsForum: boolean
+  isDmSidechat?: boolean
+  sidechatPeer?: { userId: string; name: string; avatar: string; presence?: Presence } | null
   threadOpenerHandoff?: ThreadOpenerReadHandoff | null
   canRenameThread: boolean
   onNavigateParent: () => void
@@ -56,6 +61,8 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
     parentChannelId,
     parentMessageId,
     parentIsForum,
+    isDmSidechat = false,
+    sidechatPeer = null,
     threadOpenerHandoff,
     canRenameThread,
     onNavigateParent,
@@ -150,7 +157,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       }
     : undefined
 
-  const opener = parentMessageId && !parentIsForum ? (
+  const opener = parentMessageId && !parentIsForum && !isDmSidechat ? (
     <ThreadOpener
       parentMessageId={parentMessageId}
       parentChannelId={parentChannelId}
@@ -180,24 +187,42 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
     />
   ) : undefined
 
+  const sidechatBotName = sidechatPeer?.name?.trim() || "Bot"
+  const sidechatTopic = normalizeSidechatTopic(channelName)
+  const sidechatAvatar = (size: number) => sidechatPeer
+    && <Avatar label={sidechatPeer.avatar} seed={sidechatPeer.userId} size={size} presence={sidechatPeer.presence} />
+  const hero = isDmSidechat ? (
+    <>
+      {sidechatPeer && <div className="mt-4 mb-2">{sidechatAvatar(48)}</div>}
+      <h2 className="text-2xl font-semibold leading-tight">{sidechatBotName}</h2>
+      {sidechatTopic && <p data-slot="sidechat-hero-topic" className="mt-0.5 text-sm font-medium text-foreground/80">{sidechatTopic}</p>}
+      <p className="mt-1 text-sm text-muted-foreground">Start talking here to keep this topic separate from your main DM.</p>
+    </>
+  ) : opener
+
   const header = (
     <ChannelHeader
-      channel={channelName}
+      channel={isDmSidechat ? sidechatBotName : channelName}
       titleState={channelTitleState}
       onRetryTitle={onRetryTitle}
       retryingTitle={retryingTitle}
       kind="thread"
+      {...(isDmSidechat ? {
+        leadingIcon: sidechatAvatar(24), secondaryTopic: { value: sidechatTopic, placeholder: "Untitled" },
+        allowFreeformRename: true, renameValue: sidechatTopic, renameTitle: "Rename chat",
+      } : {})}
       rightPanel={rightPanel}
       onToggle={togglePanel}
       noServerDefaultNotif={serverId === null && parentChannelId === null}
-      defaultNotifLabel={serverId === null && parentChannelId !== null ? "Use group default" : undefined}
+      defaultNotifLabel={serverId === null && parentChannelId !== null
+        ? (isDmSidechat ? "Use DM default" : "Use group default") : undefined}
       notifLevel={notificationLevel}
       inheritedNotifLevel={inheritedNotificationLevel}
       defaultNotifHint={defaultNotificationHint}
       onSetNotifLevel={onSetNotificationLevel}
       mobileBack={focusedDesktop ? undefined : onNavigateParent}
       mobileBackDisplay="always"
-      tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
+      tools={{ threads: false, ...(serverId === null ? { pinned: false, ...(isDmSidechat ? { members: false } : {}) } : {}) }}
       onRename={parentChannelId ? rename : undefined}
       isPrivate={isPrivate}
       isReadOnly={isReadOnly}
@@ -218,7 +243,8 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       onOpenThread={ignoreNestedThread}
       onOpenPanelThread={onOpenChild}
       header={header}
-      hero={opener}
+      hero={hero}
+      composerPlaceholder={isDmSidechat ? `Message ${sidechatBotName}` : undefined}
       autoFocusComposer={breakpoint === "desktop"}
       deferEditorMount={breakpoint !== "unknown" || Boolean(props.embedded)}
       draftKey={`${serverId ?? "dm"}/${channelId}`}

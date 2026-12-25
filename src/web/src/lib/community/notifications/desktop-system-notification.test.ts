@@ -681,4 +681,42 @@ describe("desktop system notification activation bridge", () => {
     )).toBeNull()
   })
 
+  it.each([
+    { name: "Fix OAuth", cached: true, parentCached: true, expectedTitle: "Ada · Fix OAuth", fetches: 0 },
+    { name: "New chat", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
+    { name: "Sidechat", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
+    { name: "", cached: true, parentCached: true, expectedTitle: "Ada", fetches: 0 },
+    { name: "Warm child", cached: true, parentCached: false, expectedTitle: "Ada · Warm child", fetches: 1 },
+    { name: "Cold topic", cached: false, parentCached: true, expectedTitle: "Ada · Cold topic", fetches: 1 },
+    { name: "Cold parent", cached: false, parentCached: false, expectedTitle: "Ada · Cold parent", fetches: 2 },
+    { name: "Unresolved parent", cached: true, parentCached: false, parentMissing: true, expectedTitle: "Ada", fetches: 1 },
+  ])(
+    "resolves dm_thread notification ($name) cleanly without group misclassification",
+    async ({ name, cached, parentCached, parentMissing, expectedTitle, fetches }) => {
+    channelMetadataMocks.fetch.mockReset()
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    const base = {
+      serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+      creatorId: "viewer_1", messageCount: 1, archived: false, muted: false,
+      lastMessageAt: "2026-09-12T00:00:00.000Z", createdAt: "2026-09-12T00:00:00.000Z", tags: [], pending: false,
+    }
+    const dmParent = { ...base, id: "dm_bot_1", name: null, type: "dm" as const, parentChannelId: null }
+    const dmChild = { ...base, id: "th_dm_1", name, type: "thread" as const, parentChannelId: "dm_bot_1" }
+    const seed = [...(parentCached ? [dmParent] : []), ...(cached ? [dmChild] : [])]
+    if (seed.length) await registry.collections.channels.utils.writeInsert(seed)
+    if (!cached) channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel(dmChild, "viewer_1"))
+    if (!parentCached) {
+      if (parentMissing) channelMetadataMocks.fetch.mockRejectedValueOnce(new Error("not_found"))
+      else channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel(dmParent, "viewer_1"))
+    }
+    const candidate = await resolveDesktopSystemNotificationCandidate(
+      { type: "community:message.create", channelId: "th_dm_1", parentChannelId: "dm_bot_1", message: create.message },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "th_dm_1" },
+      "viewer_1",
+      queryClient,
+    )
+    expect(candidate).toMatchObject({ title: expectedTitle, body: "Hello there", target: { kind: "dm", channelId: "th_dm_1" } })
+    expect(channelMetadataMocks.fetch).toHaveBeenCalledTimes(fetches)
+  })
 })

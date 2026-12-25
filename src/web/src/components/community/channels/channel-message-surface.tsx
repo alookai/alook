@@ -163,6 +163,7 @@ export function ChannelMessageSurfaceShell({
   resolveUserName,
   header,
   hero,
+  composerPlaceholder,
   autoFocusComposer,
   deferEditorMount,
   draftKey,
@@ -187,6 +188,7 @@ export function ChannelMessageSurfaceShell({
   onOpenPanelThread: (threadId: string) => void
   header: ReactNode
   hero?: ReactNode
+  composerPlaceholder?: string
   autoFocusComposer: boolean
   deferEditorMount: boolean
   draftKey: string
@@ -292,6 +294,7 @@ export function ChannelMessageSurfaceShell({
                   enableMemes
                   onAcceptSend={controller.acceptMessage}
                   onTyping={controller.handleTyping}
+                  placeholder={composerPlaceholder}
                   replyingTo={controller.replyTo ?? undefined}
                   onCancelReply={isThread ? () => controller.setReplyTo(null) : controller.clearReply}
                   autoFocus={autoFocusComposer}

@@ -601,7 +601,9 @@ export async function handleBotSend(
       ...(resolvedChannelAccess?.parentChannel !== undefined
         ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
         : {}),
-      ...(target.kind !== "dm" && resolved.value.canonicalRef
+      ...(target.kind !== "dm"
+        && !(target.kind === "thread" && target.dmOtherUserId)
+        && resolved.value.canonicalRef
         ? { resolvedChannelRef: resolved.value.canonicalRef }
         : {}),
       ...(resolved.value.dmPeerIsBot !== undefined

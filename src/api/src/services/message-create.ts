@@ -13,7 +13,7 @@ const log = createLogger({ service: "api-community-message-create" })
 
 export type ApiMessageTarget =
   | { kind: "channel"; channelId: string; serverId: string }
-  | { kind: "thread"; channelId: string; parentChannelId: string; serverId: string | null }
+  | { kind: "thread"; channelId: string; parentChannelId: string; serverId: string | null; dmOtherUserId?: string }
   | { kind: "dm"; channelId: string; otherUserId: string }
   | { kind: "group_dm"; channelId: string }
   | { kind: "forum"; channelId: string; serverId: string }
@@ -230,7 +230,8 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  const skipMentions = isDmTarget(target) || type === "system"
+  const isSystemType = type === "system" || type === "thread_created"
+  const skipMentions = isDmTarget(target) || isSystemType
   const mentionType: MentionType | undefined =
     explicitMentionedUserIds === undefined
     && !skipMentions
@@ -303,7 +304,7 @@ export async function createCommunityMessage(
     if (!validated.ok) return finishEarlyError(validated.result)
     resolvedReplyMsg = validated.msg
     if (
-      type !== "system"
+      !isSystemType
       && replyToId
       && resolvedReplyMsg?.authorId
       && resolvedReplyMsg.authorId !== authorId
@@ -488,7 +489,7 @@ export async function createCommunityMessage(
   }
 
   const qualifiesForFirstAgentReply =
-    authorKind === "bot" && (source === "cli" || source === "daemon-http")
+    authorKind === "bot" && !isSystemType && (source === "cli" || source === "daemon-http")
   const messageId =
     qualifiesForFirstAgentReply || extraStatementsForMessage ? generateApiId() : undefined
   const messageStatements = messageId ? (extraStatementsForMessage?.(messageId) ?? []) : []
@@ -517,10 +518,10 @@ export async function createCommunityMessage(
   const questionAssigneeUserIds =
     type === DECISION_CARD_MESSAGE_TYPE
       ? isDmTarget(target)
-        ? target.otherUserId !== authorId
-          ? [target.otherUserId]
-          : []
-        : [...mentionTargets].filter((userId) => userId !== authorId)
+        ? target.otherUserId !== authorId ? [target.otherUserId] : []
+        : mentionTargets.size > 0
+          ? [...mentionTargets].filter((userId) => userId !== authorId)
+          : target.kind === "thread" && target.dmOtherUserId && target.dmOtherUserId !== authorId ? [target.dmOtherUserId] : []
       : undefined
 
   const baseMessageData: Omit<
@@ -708,7 +709,11 @@ export async function createCommunityMessage(
       ? { channelIsPrivate: resolvedChannelIsPrivate }
       : {}),
     ...(resolvedParentChannel !== undefined ? { parentChannel: resolvedParentChannel } : {}),
-    ...(target.kind !== "dm" && resolvedChannelRef ? { channelRef: resolvedChannelRef } : {}),
+    ...(target.kind !== "dm"
+      && !(target.kind === "thread" && target.dmOtherUserId)
+      && resolvedChannelRef
+      ? { channelRef: resolvedChannelRef }
+      : {}),
     attentionIds: committedAttentionIds,
     ...(!hasAttachments ? { attachments: [] } : {}),
     ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),
@@ -731,7 +736,7 @@ export async function createCommunityMessage(
           topic: "",
           position: 0,
           parentChannelId: target.channelId,
-          creatorId: authorId,
+          creatorId: params.forumThread.creatorId ?? authorId,
           messageCount: 0,
           archived: false,
           postingPolicy: "everyone",
@@ -858,7 +863,7 @@ export async function createCommunityMessage(
 
   const shouldMirrorBotDm =
     target.kind === "dm"
-    && type !== "system"
+    && !isSystemType
     && target.otherUserId !== authorId
     && (authorKind === "bot" || resolvedDmPeerIsBot !== false)
 

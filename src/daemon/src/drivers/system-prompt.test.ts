@@ -82,6 +82,30 @@ describe("buildCliSystemPrompt", () => {
     expect(minimal).toContain("Preview demo page");
     expect(minimal).not.toContain("@alice#0001");
     expect(minimal).not.toContain("Build helper.");
+
+    const bound = buildCliSystemPrompt(
+      { ...baseConfig, agentName: "Nova", ownerHandle: "@alice#0001" },
+      {
+        clone: {
+          cloneHandle: "Nova#7392#4829",
+          parentHandle: "Nova#7392",
+          purpose: "Chat",
+          ownerDmRef: "/.dm/alice#0001/#7",
+        },
+      },
+    );
+    expect(bound).toContain("/.dm/alice#0001/#7");
+    expect(bound).toContain("send durable updates");
+    expect(bound).toContain("channel list|history|member|rename");
+    expect(bound).toContain("page preview|read|list|upload|write|state|asset");
+    expect(bound).toContain("platform machine|bot|server");
+    expect(bound).toContain("schedule list|create");
+    expect(bound).not.toContain("clone_read_only");
+    expect(bound).not.toContain("friend list");
+    expect(bound).not.toContain("/work");
+    expect(minimal).not.toContain("platform machine|bot|server");
+    expect(minimal).not.toContain("clone_read_only");
+    expect(minimal).not.toContain("friend list");
   });
 
   it("keeps rendered main and clone AGENTS.md comfortably under size budgets with zero internal leaks", () => {

@@ -307,7 +307,7 @@ async function prepareUnreadWakeCommand(
     ),
   ]);
   if (!msg) return { state: "skip", reason: "message_missing" };
-  if (msg.type === "system") return { state: "skip", reason: "invalid_message_scope" };
+  if (msg.type === "system" || msg.type === "thread_created") return { state: "skip", reason: "invalid_message_scope" };
   if (msg.authorId === input.botUserId) return { state: "skip", reason: "self_authored" };
   if (botCtx.state !== "ready") return { state: "skip", reason: botCtx.state };
 
@@ -676,7 +676,7 @@ export function createUnreadWakeBatchContext(
       for (const [messageId, botIds] of messageEntries) {
         if (!prefetchedMessages && !resolvedMessages.has(messageId)) continue;
         const msg = resolvedMessages.get(messageId) ?? null;
-        if (!msg || msg.type === "system") {
+        if (!msg || msg.type === "system" || msg.type === "thread_created") {
           const reason: SkipReason = msg ? "invalid_message_scope" : "message_missing";
           for (const botUserId of botIds) setSkip(wakeBatchKey({ messageId, botUserId }), reason);
           continue;

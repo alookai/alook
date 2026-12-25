@@ -263,7 +263,7 @@ export function projectCommunityWsEventToDb(
     case "community:channel.child_create": {
       const full = CommunityChannelResourceSchema.parse(event.channel)
       const parent = collectionRows(registry, "channels").find(row => row.id === event.parentChannelId)
-      if (!parent || (parent.serverId === null && parent.type !== "group_dm")) return
+      if (!parent || (parent.serverId === null && parent.type !== "group_dm" && parent.type !== "dm")) return
       if (full.serverId !== parent.serverId || full.parentChannelId !== parent.id || full.parentMessageId !== event.parentMessageId) throw new Error("Child channel scope mismatch")
       const existing = collectionRows(registry, "channels").find(row => row.id === full.id)
       upsertRows(registry, "channels", [canonicalChannelRow(full, existing)])

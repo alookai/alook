@@ -226,6 +226,7 @@ export interface DaemonUnreadDeliveryDeps {
   getEnrolledKey: (agentId: string) => string | undefined;
   getChannel: () => WsControlChannel | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  listExcludeChannelIds?: (agentId: string) => string[];
 }
 
 interface AckCursorEntry { channel: string; channelId: string; seq: number }
@@ -312,6 +313,11 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
     const runnerKey = deps.getEnrolledKey(agentId);
     if (!runnerKey || deps.isStopping()) return null;
     try {
+      const excludeChannelIds = deps.listExcludeChannelIds?.(agentId) ?? [];
+      const scopeFields = {
+        excludeDmChildThreads: true,
+        ...(excludeChannelIds.length > 0 ? { excludeChannelIds } : {}),
+      };
       const init = {
         method: "POST",
         headers: {
@@ -321,7 +327,9 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
           "x-client": "daemon",
         },
         body: JSON.stringify(
-          autoAck ? { max: MAX_INLINE_UNREAD_MESSAGES, maxBytes: MAX_INLINE_UNREAD_BYTES, ackPulled: true } : { max: MAX_INLINE_UNREAD_MESSAGES + 1 },
+          autoAck
+            ? { max: MAX_INLINE_UNREAD_MESSAGES, maxBytes: MAX_INLINE_UNREAD_BYTES, ackPulled: true, ...scopeFields }
+            : { max: MAX_INLINE_UNREAD_MESSAGES + 1, ...scopeFields },
         ),
         signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
       };

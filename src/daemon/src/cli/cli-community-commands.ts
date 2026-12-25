@@ -267,7 +267,7 @@ async function cmdChannelRename(opts: Record<string, unknown>): Promise<unknown>
   } catch {
     throw new CliError("channel rename: malformed channel ref");
   }
-  if (parsed.server === DM_SERVER) {
+  if (parsed.server === DM_SERVER && parsed.threadRootSeq === undefined) {
     throw new CliError("channel rename: DMs cannot be renamed; use a /#N side thread ref");
   }
   if (parsed.seq !== undefined) {
@@ -492,20 +492,22 @@ export function registerCommunityCommands(program: Command): void {
   silentCommand(
     channel,
     "rename",
-    "rename an existing side thread in a text channel (/<server>/<channel>/#N) or temporary group chat (/.group/<id>/#N); forum posts keep their opening post title and cannot be renamed",
+    "rename an existing side thread in a text channel (/<server>/<channel>/#N), temporary group chat "
+    + "(/.group/<id>/#N), or owner DM (/.dm/<peer>/#N); forum posts keep their opening post title and cannot be renamed",
   )
-    .option("--channel <ref>", "side thread ref (e.g. /demo#1234/general/#10 or /.group/<id>/#5)")
+    .option("--channel <ref>", "side thread ref (e.g. /demo#1234/general/#10, /.group/<id>/#5, or /.dm/<peer>/#5)")
     .option("--name <name>", `short topic name (1-${MAX_CHANNEL_NAME_LENGTH} characters)`)
     .addHelpText(
       "after",
       [
         "",
         "Notes:",
-        "  - Only `/#N` side threads in text channels or temporary group chats can be renamed.",
+        "  - Only `/#N` side threads in text channels, temporary group chats, or owner DMs can be renamed.",
         "  - Forum posts already carry their title from the opening post and are rejected.",
         "",
         "Examples:",
         '  alook channel rename --channel "/demo#1234/general/#10" --name "Auth timeout investigation"',
+        '  alook channel rename --channel "/.dm/alice#0042/#5" --name "Release checklist"',
       ].join("\n"),
     )
     .action(jsonAction(cmdChannelRename));

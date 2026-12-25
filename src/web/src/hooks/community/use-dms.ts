@@ -54,14 +54,17 @@ export const dmsProjectedQueryFn = (
     snapshot: { kind: "dms", data },
     proof: { kind: "structural", token: publicationToken, signal: context.signal },
   })
-  return { ids: data.conversations.map((dm) => dm.id) }
+  const hasSidechatsIds = data.conversations.flatMap((dm) => (
+    !isGroupDmConversationItem(dm) && dm.hasSidechats ? [dm.id] : []
+  ))
+  return { ids: data.conversations.map((dm) => dm.id), ...(hasSidechatsIds.length > 0 ? { hasSidechatsIds } : {}) }
 }
 
 export function useDms(
   enabled = true,
   subscribed = enabled,
   options?: { includePresence?: boolean },
-): UseQueryResult<{ ids: string[] }> & { dms: DM[]; isDisplayReady: boolean; isInitialError: boolean } {
+): UseQueryResult<{ ids: string[]; hasSidechatsIds?: string[] }> & { dms: DM[]; isDisplayReady: boolean; isInitialError: boolean } {
   const dbDms = useDmProjection(
     options?.includePresence === undefined ? undefined : { includePresence: options.includePresence },
   )
@@ -79,7 +82,13 @@ export function useDms(
     // Reuse recent projected DMs across layout mounts; WS/reconnect invalidate explicitly.
     staleTime: 30_000,
   })
-  const dms = (dbDms && dbDms.length > 0 ? dbDms : EMPTY_DMS) as DM[]
+  const dms = useMemo(() => {
+    if (!dbDms || dbDms.length === 0) return EMPTY_DMS as DM[]
+    const ids = query.data?.hasSidechatsIds
+    if (!ids?.length) return dbDms
+    const set = new Set(ids)
+    return dbDms.map((dm) => (set.has(dm.id) && !dm.hasSidechats ? { ...dm, hasSidechats: true } : dm))
+  }, [dbDms, query.data?.hasSidechatsIds])
   const isDisplayReady = dbDms !== undefined && (dbDms.length > 0 || query.data?.ids?.length === 0)
   return {
     ...query,

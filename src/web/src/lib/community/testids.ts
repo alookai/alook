@@ -362,6 +362,7 @@ export const tid = {
   botWorkingHeaderBadge: (id: string) => `community-bot-working-header-badge-${id}`,
   botWorkingPopover: (id: string) => `community-bot-working-popover-${id}`,
   dmBotTasksToggle: (id: string) => `community-dm-bot-tasks-toggle-${id}`,
+  dmBotSidechatNew: (id: string) => `community-dm-bot-sidechat-new-${id}`,
   dmBotTasksFolder: (id: string) => `community-dm-bot-tasks-folder-${id}`,
   dmBotTasksRow: (id: string) => `community-dm-bot-tasks-row-${id}`,
   dmBotTasksShowMore: (id: string) => `community-dm-bot-tasks-show-more-${id}`,

@@ -14,7 +14,7 @@ function isGroupDmSideThreadRow(
 ) {
   if (channel.type !== "thread" || channel.serverId !== null || !channel.parentChannelId) return false
   const parent = registry.collections.channels.get(channel.parentChannelId)
-  return !parent || parent.type === "group_dm"
+  return !parent || parent.type === "group_dm" || parent.type === "dm"
 }
 
 function cachedNavigationTarget(queryClient: QueryClient, href: string) {

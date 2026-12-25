@@ -1881,6 +1881,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(pullRes.status).toBe(200);
     expect(upstreamBodies[2]?.body).toEqual({
       ackPulled: true,
+      excludeDmChildThreads: true,
       ackCursors: [
         { channel: "/Alook#5620/other", channelId: "ch_2", seq: 4 },
         { channel: "/Alook#5620/third", channelId: "ch_3", seq: 9 },
@@ -2083,7 +2084,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       ]),
     });
     expect(bomPullRes.status).toBe(200);
-    expect(upstreamBodies[1]).toEqual({ max: 10 });
+    expect(upstreamBodies[1]).toEqual({ max: 10, excludeDmChildThreads: true });
 
     // 2. Non-identity content-encoding MUST fail closed with 415 without forwarding upstream.
     const gzipRes = await proxyRequest(proxy.url, sendOnly.voucher, "/api/community/channels/resolve/messages", {

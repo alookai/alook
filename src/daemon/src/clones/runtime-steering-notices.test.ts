@@ -10,6 +10,7 @@ import {
   type CloneManagedSession,
   type CloneSessionEvent,
 } from "./runtime.js";
+import { LocalClonesStore } from "./store.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
 
 const tmpDirs: string[] = [];
@@ -578,6 +579,143 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       });
     } finally {
       await runtime.closeAll();
+    }
+  });
+
+  it("merges cloud unread, skips duplicate cold-wakes, recovers expired clones, and gates createClone", async () => {
+    const mainDir = makeTmpDir("alook-sidechat-main-");
+    const sessions: Array<FakeCloneSession & { workingDirectory?: string }> = [];
+    const mainNotices: string[] = [];
+    const makeRt = (
+      prefix: string,
+      opts?: Partial<ConstructorParameters<typeof LocalCloneRuntime>[0]>,
+      upstream = "http://127.0.0.1:9",
+    ) => new LocalCloneRuntime({
+      stateDir: makeTmpDir(prefix),
+      broker: new CredentialBroker({ upstreamBaseUrl: upstream, voucherDir: makeTmpDir(`${prefix}v-`) }),
+      resolveMainAgent: () => ({ handle: "Main#1234", name: "Main", runnerKey: "rk_1", online: true, workingDirectory: mainDir }),
+      openSession: async () => new FakeCloneSession(),
+      deliverToMain: () => {},
+      ...opts,
+    });
+    const stateDir = makeTmpDir("alook-sidechat-reuse-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-sidechat-") });
+    const runtime = makeRt("alook-sidechat-unused-", {
+      stateDir, broker, idleTimeoutMs: 0, inactivityDeleteMs: 5_000, maxLifetimeMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10,
+      openSession: async ({ workingDirectory }) => {
+        const s = Object.assign(new FakeCloneSession(), { workingDirectory });
+        s.midTurnDelivery = "steer";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: (_agentId, msg) => { mainNotices.push(msg.text); },
+    });
+    const dm9 = "/.dm/gus#1813/#9";
+    const wake = (seq: number, ref = dm9, ch = "ch_dm_9", title?: string) =>
+      runtime.wakeOrCreateSidechatClone("bot-1", ch, ref, seq, title);
+    const nowSpy = { restore: () => {} };
+    try {
+      // 1. First Owner DM wake creates bound clone, notifies main bot, and delivers cloud unread #1
+      expect(await wake(1, dm9, "ch_dm_9", "Fix bug")).toBe(true);
+      await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1));
+      expect(sessions[0]!.sent[0]).toContain(dm9);
+      expect(mainNotices.some((t) => t.includes(`Started handling ${dm9}`))).toBe(true);
+      // P2: owner handle rename persists trimmed ownerDmRef to disk, refreshes voucher & atomically rewrites AGENTS.md
+      const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
+      const renamedVch = broker.mintClone("bot-1", liveHandle, "rk_1", ["read", "send"], { channelId: "ch_dm_9", ref: dm9 });
+      await wake(1, "  /.dm/gus_renamed#1813/#9  ");
+      expect(runtime.store.getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      expect(new LocalClonesStore(stateDir).getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      const checkedRenamed = broker.check(`Bearer ${renamedVch.voucher}`);
+      expect(checkedRenamed.ok && checkedRenamed.reg.clone?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      const cloneWorkDir = sessions[0]!.workingDirectory!;
+      expect(fs.readFileSync(path.join(cloneWorkDir, "AGENTS.md"), "utf8")).toContain("/.dm/gus_renamed#1813/#9");
+      expect(fs.readdirSync(cloneWorkDir).filter((f) => f.startsWith("AGENTS.md.tmp."))).toEqual([]);
+      await wake(1);
+
+      // 2. turn_failed BEFORE turn_started keeps admittedSeq=0 -> retried automatically
+      sessions[0]!.emit({ type: "turn_failed", reason: "transient" });
+      await vi.waitFor(() => expect(sessions[0]!.sent.length).toBeGreaterThanOrEqual(2));
+      sessions[0]!.emit({ type: "turn_started" });
+
+      // 3. Mid-turn steer #2 accepted then steer_returned -> rolls back admittedSeq -> re-delivered after turn_completed
+      expect(await wake(2)).toBe(true);
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs.some((m) => m.steer && m.text.includes("#2"))).toBe(true));
+      sessions[0]!.emit({ type: "steer_returned" });
+      sessions[0]!.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1));
+      sessions[0]!.emit({ type: "turn_started" });
+      sessions[0]!.emit({ type: "turn_completed" });
+
+      // 4. Hibernated duplicate wake <= admittedSeq (#2) does NOT cold-spawn (P1-2)
+      await runtime.hibernateAgentClones("bot-1");
+      const sessionsBeforeDup = sessions.length;
+      expect(await wake(2)).toBe(true);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(sessions).toHaveLength(sessionsBeforeDup);
+
+      // Un-admitted #3 rolled back on hibernate DOES re-wake on retry wake #3 (P1-2)
+      expect(await wake(3)).toBe(true);
+      await vi.waitFor(() => expect(sessions[1]?.sent[0]).toContain("#3"));
+      await runtime.hibernateAgentClones("bot-1");
+      expect(await wake(3)).toBe(true);
+      await vi.waitFor(() => expect(sessions[2]?.sent[0]).toContain("#3"));
+      sessions[2]!.emit({ type: "turn_started" });
+      sessions[2]!.emit({ type: "turn_completed" });
+
+      // 5. Expired but NOT-yet-GC'd bound clone wakes cleanly: soft-deletes, recovers same handle, and delivers #4 (P0-4)
+      const handle = runtime.listActiveClones("bot-1")[0]!.handle;
+      await runtime.hibernateAgentClones("bot-1");
+      const spy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+      nowSpy.restore = () => spy.mockRestore();
+      expect(runtime.store.getClone("bot-1", handle)).not.toBeNull();
+      const wokeExpired = await wake(4);
+      spy.mockRestore();
+      expect(wokeExpired).toBe(true);
+      expect(runtime.listActiveClones("bot-1")[0]).toMatchObject({ handle, ownerDmRef: dm9 });
+      await vi.waitFor(() => expect(sessions[3]?.sent[0]).toContain("#4"));
+      // Bug #5 + P1-3: empty title defaults to "New chat" and whitespace-padded channelRef is trimmed
+      expect(await wake(1, "  /.dm/gus#1813/#10  ", "ch_dm_empty")).toBe(true);
+      expect(runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")?.record)
+        .toMatchObject({ purpose: "New chat", ownerDmRef: "/.dm/gus#1813/#10" });
+    } finally {
+      nowSpy.restore();
+      await runtime.closeAll();
+    }
+
+    // 6. P1-3: invalid purpose & clone limit fail before network POST /channels; >100-char name truncated; closeAll throws 503
+    let fetchCalls = 0;
+    let lastThreadName = "";
+    let releaseFetch!: () => void;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      fetchCalls += 1;
+      lastThreadName = (JSON.parse(String(init?.body ?? "{}")) as { name?: string }).name ?? "";
+      await new Promise<void>((r) => { releaseFetch = r; });
+      return new Response(JSON.stringify({ id: "ch_late", ref: "/.dm/gus#1813/#99" }), {
+        status: 201, headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const rt2 = makeRt("alook-p13-", { storeOptions: { maxClonesPerAgent: 1 } }, "http://127.0.0.1:9999");
+    const rt3 = makeRt("alook-p13-close-", undefined, "http://127.0.0.1:9999");
+    try {
+      rt2.store.createClone("bot-1", "Main#1234", "Existing");
+      await expect(rt2.createClone("bot-1", "   ")).rejects.toMatchObject({ code: "purpose_required" });
+      await expect(rt2.createClone("bot-1", "Over limit")).rejects.toMatchObject({ code: "clone_limit_reached" });
+      expect(fetchCalls).toBe(0);
+
+      const pendingCreate = rt3.createClone("bot-1", `${"a".repeat(99)}😀tail`);
+      await vi.waitFor(() => expect(fetchCalls).toBe(1));
+      expect(lastThreadName).toBe("a".repeat(99));
+      const closingPromise = rt3.closeAll();
+      releaseFetch();
+      await expect(pendingCreate).rejects.toMatchObject({ status: 503, code: "daemon_stopping" });
+      await closingPromise;
+      expect(rt3.store.listClones("bot-1")).toHaveLength(0);
+    } finally {
+      globalThis.fetch = origFetch;
+      await rt2.closeAll();
+      await rt3.closeAll();
     }
   });
 });

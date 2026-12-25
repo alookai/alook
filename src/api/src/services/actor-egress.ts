@@ -428,6 +428,7 @@ export function createActorEgress(db: Database, viewerId: string) {
       unreadByChannelId: ReadonlyMap<string, number>
       unreadGroupByChannelId: ReadonlyMap<string, number>
       pinnedAtByChannelId: ReadonlyMap<string, string>
+      sidechatDmIds?: ReadonlySet<string>
     }): Promise<CommunityDmConversationItem[]> {
       const hiddenBotIds = await resolveHidden({ kind: "group_dm", viewerId }, [
         ...input.dmRows.map((r) => ({ id: r.otherUserId, isBot: r.otherUserIsBot, ownerUserId: r.otherUserOwnerUserId })),
@@ -460,6 +461,7 @@ export function createActorEgress(db: Database, viewerId: string) {
         pinnedAt: input.pinnedAtByChannelId.get(r.id) ?? null,
         unread: input.unreadByChannelId.has(r.id),
         ...(input.unreadByChannelId.has(r.id) ? { lastUnreadSeq: input.unreadByChannelId.get(r.id) } : {}),
+        ...(input.sidechatDmIds?.has(r.id) ? { hasSidechats: true } : {}),
       }))
       return [
         ...dmConversations,

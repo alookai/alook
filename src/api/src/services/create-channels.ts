@@ -1,4 +1,4 @@
-import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
+import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, formatCanonicalRef, formatHandle, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
@@ -8,6 +8,7 @@ import {
   createCommunityMessage,
   type ApiIncomingMessageBody,
 } from "./message-create"
+import type { ApiCommunityActor } from "../types"
 import type { ApiDispatchDeps } from "./message-dispatcher"
 import {
   canCommunicateInServerChannel,
@@ -309,7 +310,10 @@ export async function createThreadForUser(
     }
   }
   const channel = auth.value.channel
-  if (!["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
+  if (channel.type === "dm") {
+    return { ok: false, status: 400, error: "can't start a thread on a DM message" }
+  }
+  if (!["text", "forum", "thread", "group_dm"].includes(channel.type ?? "")) {
     return { ok: false, status: 404, error: "message not found" }
   }
 
@@ -457,9 +461,10 @@ export async function createMessageWithThread(
     authorId: string
     authorKind: "human" | "bot"
     parentChannelId: string
-    serverId: string
+    serverId: string | null
     body: ApiIncomingMessageBody
     threadName?: string
+    dmOtherUserId?: string
     attachmentIds?: string[]
     clientNonce?: string
     skipNoncePrecheck?: boolean
@@ -494,7 +499,10 @@ export async function createMessageWithThread(
   const created = await createCommunityMessage(deps, {
     authorId,
     authorKind: params.authorKind,
-    target: { kind: "forum", channelId: parentChannelId, serverId },
+    target: params.dmOtherUserId
+      ? { kind: "dm", channelId: parentChannelId, otherUserId: params.dmOtherUserId }
+      : { kind: "forum", channelId: parentChannelId, serverId: serverId! },
+    ...(params.dmOtherUserId ? { type: "thread_created" } : {}),
     body: params.body,
     source: params.source,
     attachmentIds: params.attachmentIds,
@@ -514,6 +522,12 @@ export async function createMessageWithThread(
       id: threadId,
       serverId,
       name: threadName,
+      ...(params.dmOtherUserId
+        ? {
+            creatorId: params.authorKind === "bot" ? params.dmOtherUserId : authorId,
+            participantIds: [authorId, params.dmOtherUserId],
+          }
+        : {}),
     },
   })
   if (!created.ok) {
@@ -547,4 +561,46 @@ export async function createMessageWithThread(
     thread: childChannel,
     ...(created.deduped ? { deduped: true } : {}),
   }
+}
+
+export async function createDmThreadForOwnerBot(
+  deps: ApiDispatchDeps,
+  actor: ApiCommunityActor,
+  body: { parentChannelId?: unknown; botId?: unknown; name?: unknown },
+) {
+  const name = body.name === undefined ? "New chat" : typeof body.name === "string" ? body.name.trim() : ""
+  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
+    return { ok: false as const, status: 400 as const, error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters` }
+  }
+  const parentId = typeof body.parentChannelId === "string" ? body.parentChannelId.trim() : ""
+  const reqBotId = typeof body.botId === "string" ? body.botId.trim() : ""
+  if (!parentId && !reqBotId) return { ok: false as const, status: 400 as const, error: "parentChannelId or botId required" }
+  const isBot = actor.kind === "bot"
+  const ownerId = isBot ? actor.ownerUserId : actor.userId
+  const dmPeer = parentId ? await queries.communityDm.getDMPeer(deps.db, parentId, actor.userId) : null
+  const botId = isBot ? actor.userId : (dmPeer?.otherUserId ?? reqBotId)
+  const badParent = Boolean(parentId && (!dmPeer || (isBot ? dmPeer.otherUserId !== ownerId : reqBotId && dmPeer.otherUserId !== reqBotId)))
+  const ownedBot = !isBot && !badParent ? await queries.communityBot.getBotOwnedBy(deps.db, botId, ownerId) : null
+  if ((isBot && (!actor.isActive || (reqBotId && reqBotId !== actor.userId))) || badParent || (!isBot && !ownedBot?.isActive)) {
+    return { ok: false as const, status: 403 as const, error: "forbidden: owner/owned active bot DM only" }
+  }
+  const [blocked, peer] = await Promise.all([
+    queries.communityFriendship.isBlocked(deps.db, ownerId, botId),
+    isBot ? queries.user.getUserPublic(deps.db, ownerId) : Promise.resolve(ownedBot),
+  ])
+  if (blocked) return { ok: false as const, status: 403 as const, error: "blocked" }
+  if (!peer) return { ok: false as const, status: 403 as const, error: "forbidden: owner/owned active bot DM only" }
+  const dmId = parentId || (await queries.communityDm.createOrGetDM(deps.db, { userId1: ownerId, userId2: botId })).id
+  const created = await createMessageWithThread(deps, {
+    authorId: actor.userId, authorKind: isBot ? "bot" : "human", parentChannelId: dmId, serverId: null,
+    body: { content: name }, threadName: name, skipAuthorWatermark: true,
+    source: isBot ? "cli" : "web", dmOtherUserId: isBot ? ownerId : botId,
+  })
+  if (!created.ok) return { ok: false as const, status: created.status, error: created.error }
+  const ref = formatCanonicalRef({
+    type: "thread",
+    peerSegment: formatHandle(peer.name, peer.discriminator),
+    rootSeq: created.message.seq,
+  }) ?? undefined
+  return { ok: true as const, value: { channel: created.thread, ...(ref ? { ref } : {}) } }
 }

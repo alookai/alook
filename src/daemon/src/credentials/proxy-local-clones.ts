@@ -5,9 +5,11 @@ import type { LocalCloneRuntime } from "../clones/runtime.js";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES,
   LOCAL_CLONES_REF,
+  formatRef,
   isLocalBeaconSyntax,
   isLocalClonesRef,
   isLocalRef,
+  parseFullMessageRef,
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
@@ -26,6 +28,105 @@ export { isLocalBeaconSyntax };
 
 export function localAlignmentActorKey(reg: InternalRegistration): string {
   return reg.clone ? `${reg.agentId}::clone:${reg.clone.cloneHandle.toLowerCase()}` : reg.agentId;
+}
+
+export function canonicalChannelRef(raw: string): string | null {
+  try {
+    const parsed = parseRef(raw.trim());
+    if (parsed.seq !== undefined) return null;
+    return formatRef({
+      server: parsed.server,
+      channel: parsed.channel,
+      threadRootSeq: parsed.threadRootSeq,
+    }).toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isCloneApprovalCardRoute(id: string): boolean {
+  return id === "bots.creationRequests" || id === "servers.setupRequests";
+}
+
+export function writeCloneDenied(res: http.ServerResponse, code: string, error: string): void {
+  writeJson(res, 403, { error, code, hint: "Coordinate with the main bot via /.local/clones." });
+}
+
+function queryParamsMatchScope(url: URL, cid: string, allowedRef: string): boolean {
+  for (const key of ["ref", "target", "channel"] as const) {
+    for (const val of url.searchParams.getAll(key)) {
+      if (canonicalChannelRef(val) !== allowedRef) return false;
+    }
+  }
+  for (const val of url.searchParams.getAll("channelId")) {
+    if (val !== cid) return false;
+  }
+  return true;
+}
+
+function matchMessageRefChannel(raw: unknown, allowedRef: string): boolean {
+  if (typeof raw !== "string") return false;
+  const parsed = parseFullMessageRef(raw);
+  return Boolean(parsed && canonicalChannelRef(parsed.channelRef) === allowedRef);
+}
+
+export function enforceCloneChannelScope(
+  res: http.ServerResponse,
+  matched: MatchedProxyRoute,
+  reg: InternalRegistration,
+  info: { method: string; url: URL; body?: Buffer; sendChannel?: string },
+): boolean {
+  const scope = matched.spec.channelScoped;
+  if (!reg.clone || !scope) return false;
+  if ((scope === "property" || scope === "schedule") && info.method === "GET") return false;
+
+  const { ownerDmChannelId: cid, ownerDmRef } = reg.clone;
+  const allowedRef = ownerDmRef ? canonicalChannelRef(ownerDmRef) : null;
+  const matchRef = (raw: string | null | undefined) => Boolean(raw && canonicalChannelRef(raw) === allowedRef);
+
+  let allowed = false;
+  if (cid && allowedRef && queryParamsMatchScope(info.url, cid, allowedRef)) {
+    const pathId = matched.params.channelId;
+    if (matched.spec.id === "channels.attachments.upload") {
+      const targets = info.url.searchParams.getAll("target");
+      const pathOk = !pathId || pathId === "resolve" || pathId === cid;
+      allowed = pathOk && targets.length <= 1;
+    } else if (scope === "send") {
+      const pathOk = pathId === "resolve" || pathId === cid;
+      allowed = pathOk && matchRef(info.sendChannel);
+    } else if (scope === "rename") {
+      allowed = info.url.searchParams.getAll("ref").length === 1;
+    } else if (info.body?.byteLength) {
+      try {
+        const obj = JSON.parse(new TextDecoder("utf-8").decode(info.body)) as Record<string, unknown>;
+        if (scope === "property") {
+          allowed = matched.params.messageId === "resolve"
+            && typeof obj.channel === "string"
+            && matchRef(obj.channel);
+        } else if (scope === "schedule") {
+          const hasSource = obj.sourceMessageRef !== undefined;
+          const hasLegacy = obj.messageRef !== undefined;
+          allowed = (hasSource || hasLegacy)
+            && (!hasSource || matchMessageRefChannel(obj.sourceMessageRef, allowedRef))
+            && (!hasLegacy || matchMessageRefChannel(obj.messageRef, allowedRef));
+        } else {
+          allowed = Array.isArray(obj.cursors)
+            && obj.cursors.length > 0
+            && obj.cursors.every((c: { channel?: unknown; channelId?: unknown }) => (
+              typeof c?.channel === "string"
+              && matchRef(c.channel)
+              && (!c.channelId || c.channelId === cid)
+            ));
+        }
+      } catch {
+        allowed = false;
+      }
+    }
+  }
+  if (!allowed) {
+    writeCloneDenied(res, "clone_channel_denied", "clone write is restricted to its bound owner DM thread");
+  }
+  return !allowed;
 }
 
 function parsePosInt(raw: string | number | null | undefined): number | undefined | null {
@@ -255,9 +356,11 @@ export async function handleClonesManageRoute(params: {
         if (!res.destroyed && !res.writableEnded) writeJson(res, 200, created as unknown as Record<string, unknown>);
         return;
       }
-      case "local.clones.recover":
-        writeJson(res, 200, clonesService.recoverClone(reg.agentId, matched.params.handle ?? "") as unknown as Record<string, unknown>);
+      case "local.clones.recover": {
+        const recovered = await clonesService.recoverClone(reg.agentId, matched.params.handle ?? "");
+        if (!res.destroyed && !res.writableEnded) writeJson(res, 200, recovered as unknown as Record<string, unknown>);
         return;
+      }
       case "local.clones.delete": {
         const deleted = await clonesService.deleteClone(reg.agentId, matched.params.handle ?? "");
         if (!res.destroyed && !res.writableEnded) writeJson(res, 200, deleted as unknown as Record<string, unknown>);
@@ -438,7 +541,7 @@ export async function dispatchLocalInboxPull(params: {
   let threadSeq: number | undefined;
   let effectiveAck = ack;
 
-  if (!reg.clone) {
+  if (!reg.clone || reg.clone.ownerDmChannelId) {
     if (!ack) return false;
     const hasOwnLocalBeacon = Boolean(clonesService?.hasLocalBeacon(reg.agentId, sender, ack));
     if (!hasOwnLocalBeacon) {

@@ -30,13 +30,15 @@ describe("Alook doc guide ref examples — tokenizer contract", () => {
       ["/<server>", { type: "serverRef", value: "/Alook#1234" }],
       ["/.dm/<peer>", { type: "channelRef", value: "/.dm/alice#0042" }],
       ["/.dm/<peer>#N", { type: "channelRef", value: "/.dm/alice#0042#37" }],
+      ["/.dm/<peer>/#N", { type: "channelRef", value: "/.dm/alice#0042/#37" }],
+      ["/.dm/<peer>/#N#M", { type: "channelRef", value: "/.dm/alice#0042/#37#9" }],
       ["/.group/<id>", { type: "channelRef", value: "/.group/ab12cd34" }],
       ["/.group/<id>#N", { type: "channelRef", value: "/.group/ab12cd34#37" }],
       ["/.group/<id>/#N", { type: "channelRef", value: "/.group/ab12cd34/#37" }],
       ["/.group/<id>/#N#M", { type: "channelRef", value: "/.group/ab12cd34/#37#9" }],
     ])
 
-    expect(syntaxes).toHaveLength(11)
+    expect(syntaxes).toHaveLength(13)
     expect([...syntaxes].sort()).toEqual([...expected.keys()].sort())
     for (const syntax of syntaxes) {
       const example = syntax.replaceAll("<server>", "Alook#1234")

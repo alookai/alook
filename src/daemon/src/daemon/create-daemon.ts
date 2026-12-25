@@ -38,6 +38,8 @@ import {
   createDaemonManagerOptions,
   createDaemonRouter,
   createEffectiveActivitySync,
+  isDmThreadRef,
+  isVerifiedOwnerDmThreadRef,
   startDaemonStatusWriter,
 } from "./daemon-manager-wiring.js";
 import {
@@ -557,6 +559,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     emitBotAuditEvent,
   });
 
+  const resolveOwnerHandle = (agentId: string): string | undefined => {
+    const bot = botSync.getBot(agentId);
+    return bot?.ownerName && bot?.ownerDiscriminator ? formatHandle(bot.ownerName, bot.ownerDiscriminator) : undefined;
+  };
+  const isOwnerDmWake = (cmd: { agentId: string; unreadNotice: { channelId?: string; channel: string } }): boolean => {
+    const cid = cmd.unreadNotice.channelId;
+    if (!cid) return false;
+    if (isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, resolveOwnerHandle(cmd.agentId))) return true;
+    return Boolean(
+      isDmThreadRef(cmd.unreadNotice.channel)
+      && localClones.runtime.store.findByOwnerDmChannelId(cmd.agentId, cid),
+    );
+  };
+
   const proxy = await startCredentialProxy(
     broker,
     createDaemonCredentialProxyOptions({
@@ -567,12 +583,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       log,
       getManager: () => managerRef,
       getChannel: () => channelRef,
-      resolveOwnerHandle: (agentId) => {
-        const bot = botSync.getBot(agentId);
-        return bot?.ownerName && bot?.ownerDiscriminator
-          ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
-          : undefined;
-      },
+      resolveOwnerHandle,
       computerController,
       emitBotAuditEvent,
       onOutboundMessageSent: (agentId) => livenessReminder.observeOutboundMessage(agentId),
@@ -627,6 +638,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onTelemetry: telemetry.recordWsControlTelemetry,
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
+    shouldBypassWakeCoordinator: isOwnerDmWake,
     logger: log.child("ws"),
   });
   channelRef = channel;
@@ -643,6 +655,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getEnrolledKey: botSync.getEnrolledKey,
     getChannel: () => channelRef,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    listExcludeChannelIds: (agentId) => localClones.runtime.listActiveOwnerDmChannelIds(agentId),
   });
   prepareUnreadDeliveryRef = prepareUnreadDelivery;
 
@@ -712,6 +725,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     botSync,
     ensureAgentWorkdir: (agentId) => ensureAgentWorkdir(workingDirectoryBase, agentId),
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
+    routeWakeToClone: async (cmd) => {
+      if (!isOwnerDmWake(cmd)) return false;
+      const { channelId, channel, latestSeq } = cmd.unreadNotice;
+      return localClones.runtime.wakeOrCreateSidechatClone(cmd.agentId, channelId!, channel, latestSeq);
+    },
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     appendRecentContext,

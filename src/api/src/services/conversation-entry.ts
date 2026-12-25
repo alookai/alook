@@ -719,6 +719,12 @@ export async function readCommunityConversationEntry(
           ...("forumFeed" in read && read.forumFeed ? read.forumFeed.included.messages : []),
         ])
     : undefined
+  const dmOwnedBotActive =
+    channel.type === "dm" && peer?.kind === "bot" && peer.ownedByViewer === true
+      ? queries.communityBot?.getBotOwnedBy
+        ? Boolean((await queries.communityBot.getBotOwnedBy(db, peer.id, viewerId))?.isActive)
+        : true
+      : false
   return {
     ok: true,
     entry: CommunityConversationEntryReadSchema.parse({
@@ -758,7 +764,8 @@ export async function readCommunityConversationEntry(
         canCreateDiscussion:
           canSend
           && !channel.parentChannelId
-          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"),
+          && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm"
+            || dmOwnedBotActive),
         ...(target.access.surface === "channel" && target.access.isPrivate !== undefined
           ? { isPrivate: target.access.isPrivate }
           : {}),

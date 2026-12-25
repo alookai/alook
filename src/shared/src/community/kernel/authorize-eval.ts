@@ -196,7 +196,7 @@ export function evaluateResolvedAuthRow(
     resolvedParentHead = toHead(
       parent,
       parent.type,
-      Boolean(row.anchorCategoryPrivate) || parent.type === "group_dm",
+      Boolean(row.anchorCategoryPrivate) || parent.type === "group_dm" || parent.type === "dm",
       srvDef,
     );
   }
@@ -235,14 +235,15 @@ export function evaluateResolvedAuthRow(
     },
   });
 
-  if (type === "dm") {
-    if (!ctx.hasAnchorAccess || !ctx.dmOtherUserId) {
-      return { ok: false, status: 404, code: "not_found", error: "dm not found" };
+  const isDmChild = isGroupDmSideThread && parent?.type === "dm";
+  if (type === "dm" || isDmChild) {
+    if ((isDmChild && !ctx.parentExists) || !ctx.hasAnchorAccess || !ctx.dmOtherUserId) {
+      return { ok: false, status: 404, code: "not_found", error: type === "dm" ? "dm not found" : "not found" };
     }
     if (ctx.dmBlocked) return { ok: false, status: 403, code: "blocked", error: "blocked" };
     return okResolved({
       canWrite: opts.includeCommunicationChecks ? ctx.dmAreFriends : true,
-      canManage: false,
+      canManage: isDmChild && !isBotAccount,
       dmOtherUserId: ctx.dmOtherUserId,
       dmPeerIsBot: toBool(row.dmPeerIsBot),
       dmAreFriends: ctx.dmAreFriends,

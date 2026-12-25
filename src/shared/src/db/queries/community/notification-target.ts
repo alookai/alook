@@ -57,6 +57,7 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
       channelServerId: sql<string | null>`${communityChannel.serverId}`.as("channel_server_id"),
       channelName: sql<string | null>`${communityChannel.name}`.as("channel_name"),
       parentChannelId: communityChannel.parentChannelId,
+      parentChannelType: sql<string | null>`${parentChannel.type}`.as("parent_channel_type"),
       parentChannelName: sql<string | null>`${parentChannel.name}`.as("parent_channel_name"),
       serverName: sql<string | null>`${communityServer.name}`.as("server_name"),
     })
@@ -113,7 +114,7 @@ function mapPushNotificationTarget(
       : message.channelType === "group_dm"
         ? "group_dm"
         : message.parentChannelId
-          ? (message.channelServerId ? "thread" : "group_dm_thread")
+          ? (message.channelServerId ? "thread" : message.parentChannelType === "dm" ? "dm" : "group_dm_thread")
           : "channel",
     serverName: message.serverName,
     channelName: message.channelName,

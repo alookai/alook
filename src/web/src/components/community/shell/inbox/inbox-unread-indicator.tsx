@@ -14,6 +14,7 @@ import {
   useDmProjection,
 } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import type { UnreadServer } from "@/lib/community/models/inbox"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
@@ -146,6 +147,28 @@ export function InboxServerCardIdentity({ server, name, kind, location, showJump
       </span>
     </>
   )
+}
+
+export function resolveInboxDirectCardMeta({ channel, parentChannel, peer, parentChannelId, fallbackChannel, fallbackServer }: {
+  channel?: { type?: string; name?: string | null; parentChannelId?: string | null }
+  parentChannel?: { type?: string; name?: string | null }
+  peer?: { kind?: "dm" | "group_dm"; name?: string }
+  parentChannelId?: string | null; fallbackChannel?: string; fallbackServer?: string
+}) {
+  const isThread = Boolean(parentChannelId ?? channel?.parentChannelId ?? (channel?.type === "thread"))
+  const isDmThread = isThread && (peer?.kind === "dm" || parentChannel?.type === "dm")
+  const isGroupThread = isThread && !isDmThread
+  const isGroupDm = isGroupThread || (!isDmThread && (peer?.kind === "group_dm" || channel?.type === "group_dm"))
+  const parentName = peer?.name ?? (isGroupThread ? (parentChannel?.name ?? (fallbackServer || "Group chat"))
+    : isDmThread ? (fallbackServer || "Direct Messages") : (channel?.name ?? fallbackChannel ?? ""))
+  const rawTopic = channel?.name ?? fallbackChannel
+  return {
+    isGroupDm,
+    hasTopic: isDmThread && Boolean(normalizeSidechatTopic(rawTopic)),
+    name: isThread ? formatDirectThreadTitle(parentName, rawTopic, isDmThread) : parentName,
+    context: isGroupThread ? (peer?.name ?? parentChannel?.name ?? (fallbackServer || "Group chat"))
+      : isGroupDm ? "Group chat" : "Direct Messages",
+  }
 }
 
 export function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers, showJumpCue }: {

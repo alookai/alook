@@ -60,9 +60,6 @@ function parseAndValidateChannelRef(
       error: "channel ref must not pin a specific message (#N) — use a separate seq field",
     }
   }
-  if (parsed.server === DM_SERVER && parsed.threadRootSeq !== undefined) {
-    return { ok: false, status: 404, error: "DM threads are not supported" }
-  }
   if (parsed.server === GROUP_SERVER && !GROUP_DM_ID_RE.test(parsed.channel)) {
     return { ok: false, status: 400, error: "invalid group ref, expected /.group/<8-char-id>" }
   }
@@ -79,7 +76,7 @@ export async function resolveTargetForMember(
   if (!checked.ok) return { error: checked.status, message: checked.error }
   const { parsed } = checked
 
-  if (parsed.server === DM_SERVER) {
+  if (parsed.server === DM_SERVER && parsed.threadRootSeq === undefined) {
     const handle = parseNameAndTag(parsed.channel)
     if (!handle) return { error: 400, message: "invalid DM handle, expected name#0042" }
     const peer = await queries.user.getUserByNameAndDiscriminator(db, handle.name, handle.discriminator)
@@ -114,7 +111,7 @@ export async function resolveTargetForMember(
     }
   }
   if (res.code === "thread_not_found" && res.rootMessageId) {
-    if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
+    if (parsed.server === DM_SERVER || !opts?.createThreadIfMissing || !opts.fanoutDeps) {
       return { error: 404, message: "thread not found" }
     }
     const created = await createThreadForUser(opts.fanoutDeps, {
@@ -305,10 +302,12 @@ export async function resolveMessageTarget(
   if (!kernelRes.ok && descriptor.ref !== undefined && parsedRef !== undefined) {
     const canCreateThread =
       kernelRes.code === "thread_not_found"
+      && parsedRef.server !== DM_SERVER
       && Boolean(descriptor.createThreadIfMissing && descriptor.fanoutDeps)
     const canCreateDm =
       kernelRes.code === "not_found"
       && parsedRef.server === DM_SERVER
+      && parsedRef.threadRootSeq === undefined
       && Boolean(descriptor.createDmIfMissing)
     if (canCreateThread || canCreateDm) {
       const created = await resolveTargetForMember(db, userId, descriptor.ref, {
@@ -420,6 +419,9 @@ export async function resolveMessageTarget(
         channelId: ch.id,
         parentChannelId: ch.parentChannelId,
         serverId: ch.serverId,
+        ...(resolved.parentChannel?.type === "dm" && resolved.dmOtherUserId
+          ? { dmOtherUserId: resolved.dmOtherUserId }
+          : {}),
       }
     : ch.type === "forum"
       ? { kind: "forum", channelId: ch.id, serverId: ch.serverId! }

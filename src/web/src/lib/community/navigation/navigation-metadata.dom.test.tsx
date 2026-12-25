@@ -266,4 +266,21 @@ describe("native navigation warming and DM consumer mounting", () => {
     view.unmount()
   })
 
+  it("recognizes DM sidechat threads in cached navigation target lookup", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const at = "2026-10-01T00:00:00.000Z"
+    const base = {
+      serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+      creatorId: "viewer", messageCount: 1, archived: false, muted: false, lastMessageAt: at, createdAt: at, tags: [], pending: false,
+    }
+    await owner.registry.collections.channels.utils.writeInsert([
+      { ...base, id: "dm_1", name: null, type: "dm", parentChannelId: null },
+      { ...base, id: "th_dm_1", name: "Sidechat", type: "thread", parentChannelId: "dm_1" },
+    ])
+    await owner.registry.collections.channelMemberships.utils.writeInsert({
+      id: "th_dm_1:viewer:access", channelId: "th_dm_1", userId: "viewer", relation: "access", source: "explicit",
+    })
+    expect(cachedConversationNavigationHref(owner.client, "viewer", "th_dm_1")).toBe("/c/me/th_dm_1")
+  })
+
 })

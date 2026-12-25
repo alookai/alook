@@ -21,7 +21,7 @@ import {
   type ServerSetupStoredSpec,
   type ServerSetupSubmit,
 } from "../../../community/server-setup"
-import { createOrGetDM } from "./dm"
+import { resolveOwnerDmOrThreadTarget } from "./dm"
 import { createMessage } from "./message"
 import { formatHandle, parseNameAndTag } from "../../../lib/discriminator"
 import { slugify } from "../../../lib/slugify"
@@ -286,7 +286,10 @@ export async function submitServerSetupRequest(
   const { resolved } = await resolveOwnedBots(db, ownerId, [...allHandles])
   const spec = buildNormalizedSpec(input, owner, requester, resolved)
 
-  const targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
+  const targetChannelId = await resolveOwnerDmOrThreadTarget(db, ownerId, requesterId, input.targetChannelId)
+  if (!targetChannelId) {
+    throw new ServerSetupError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
+  }
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = {
     id: input.requestId,

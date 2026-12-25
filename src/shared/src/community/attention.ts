@@ -221,7 +221,11 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
   }
   for (const channel of snapshot.included.channels) {
     if (channel.serverId === null) {
-      if (channel.type !== "thread" || !channel.parentChannelId || !groupDmById.has(channel.parentChannelId)) {
+      if (
+        channel.type !== "thread"
+        || !channel.parentChannelId
+        || (!groupDmById.has(channel.parentChannelId) && !dmById.has(channel.parentChannelId))
+      ) {
         ctx.addIssue({ code: "custom", message: `included group DM side thread references missing parent: ${channel.id}` })
       }
     }
@@ -270,6 +274,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
     } else if (scope.parentChannelId) {
       const channel = channelById.get(scope.channelId)
       const parentGroup = groupDmById.get(scope.parentChannelId)
+      const parentDm = dmById.get(scope.parentChannelId)
       const opener = channel?.parentMessageId
         ? messageById.get(channel.parentMessageId)
         : undefined
@@ -278,10 +283,11 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
         || channel.serverId !== null
         || channel.type !== "thread"
         || channel.parentChannelId !== scope.parentChannelId
-        || !parentGroup
-        || parentGroup.memberPreviewIds.some((memberId) => !profileById.has(memberId))
+        || (parentGroup
+          ? parentGroup.memberPreviewIds.some((memberId) => !profileById.has(memberId))
+          : !(parentDm && profileById.has(parentDm.userId)))
         || !opener
-        || opener.channelId !== parentGroup.id
+        || opener.channelId !== scope.parentChannelId
         || channel.openerSeq !== opener.seq
         || channel.openerUnread === undefined
       ) {
@@ -331,7 +337,11 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
           && channel.parentChannelId !== null
           && (() => {
             const parentGroup = groupDmById.get(channel.parentChannelId)
-            return Boolean(parentGroup && parentGroup.memberPreviewIds.every((memberId) => profileById.has(memberId)))
+            const parentDm = dmById.get(channel.parentChannelId)
+            return Boolean(
+              (parentGroup && parentGroup.memberPreviewIds.every((memberId) => profileById.has(memberId)))
+              || (parentDm && profileById.has(parentDm.userId)),
+            )
           })()
         )
         || (dm && profileById.has(dm.userId))

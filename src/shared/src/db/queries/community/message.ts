@@ -386,7 +386,7 @@ export async function listMessagesBySeq(
   const scopeCond = and(
     eq(communityMessage.channelId, target.channelId),
     isNull(communityMessage.deletedAt),
-    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
   );
   const positiveSeq = gt(communityMessage.seq, 0);
   const q = (cond: ReturnType<typeof and>, order?: ReturnType<typeof asc>, n?: number) => {

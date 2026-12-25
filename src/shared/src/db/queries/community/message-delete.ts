@@ -333,7 +333,7 @@ async function softDeleteMessageAttempt(
     WHERE surviving.channel_id = ${input.channelId}
       AND surviving.id != ${input.messageId}
       AND surviving.deleted_at IS NULL
-      AND COALESCE(surviving.type, 'default') != 'system'
+      AND COALESCE(surviving.type, 'default') NOT IN ('system', 'thread_created')
     ORDER BY surviving.${sql.raw(col)} DESC
     LIMIT 1
   )`;
@@ -425,7 +425,7 @@ async function softDeleteMessageAttempt(
           WHERE m.channel_id = ${accountChannelCursor.channelId}
             AND m.id != ${input.messageId}
             AND m.deleted_at IS NULL
-            AND COALESCE(m.type, 'default') != 'system'
+            AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
             AND (
               m.author_id != ${accountChannelCursor.accountId}
               OR (c.type = 'work_thread' AND m.author_role = 'work_agent')

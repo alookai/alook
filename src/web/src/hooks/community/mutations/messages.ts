@@ -670,7 +670,7 @@ export type CreateThreadArgs = {
   assertActive?: ActiveViewGuard
   serverId: string | null
   channelId: string // parent channel — used to invalidate the threads list
-  messageId: string
+  messageId?: string
   name: string
 }
 
@@ -687,13 +687,21 @@ export function useCreateThread() {
       origin.assert(token); args.assertActive?.()
       await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload()])
       origin.assert(token); args.assertActive?.()
-      const data = await origin.request<CreateThreadResult>(token, "/api/community/channels", { method: "POST", signal: args.assertActive?.signal, assertActive: args.assertActive, body: JSON.stringify({ type: "thread", messageId: args.messageId, name: args.name }) })
+      const body = args.messageId
+        ? { type: "thread", messageId: args.messageId, name: args.name }
+        : { type: "thread", parentChannelId: args.channelId, name: args.name }
+      const data = await origin.request<CreateThreadResult>(token, "/api/community/channels", {
+        method: "POST", signal: args.assertActive?.signal, assertActive: args.assertActive, body: JSON.stringify(body),
+      })
       origin.assert(token); args.assertActive?.()
       const channel = CommunityChannelResourceSchema.parse(data)
-      if (channel.type !== "thread" || channel.serverId !== args.serverId || channel.parentChannelId !== args.channelId || channel.parentMessageId !== args.messageId) throw new Error("Created thread scope mismatch")
+      if (
+        channel.type !== "thread" || channel.serverId !== args.serverId || channel.parentChannelId !== args.channelId
+        || (args.messageId && channel.parentMessageId !== args.messageId)
+      ) throw new Error("Created thread scope mismatch")
       const proof = { token, signal: args.assertActive?.signal }
       await completeCommunityPublication(queryClient, () => publishCommunityCreatedChannel(queryClient, { ...channel, pending: false }, proof))
-      await seedCreatedThreadEntry(queryClient, channel, args.messageId, proof)
+      if (args.messageId) await seedCreatedThreadEntry(queryClient, channel, args.messageId, proof)
       if (args.resource && queryClient.getQueryCache().find({ queryKey: communityKeys.threads(args.channelId), exact: true }) === args.resource) void queryClient.invalidateQueries({ queryKey: communityKeys.threads(args.channelId), exact: true }, { cancelRefetch: false }).catch(() => undefined)
       return data
     },

@@ -75,7 +75,10 @@ export const readHandlers = [
     if (!message) return
     return communityJson({ contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION, channelId: message.channelId, message, profiles: fixtureProfiles })
   }),
-  http.get("*/api/community/channels/:channelId/threads", ({ params }) => fixtureChannel(String(params.channelId)) ? communityJson(fixtureForum(String(params.channelId))) : undefined),
+  http.get("*/api/community/channels/:channelId/threads", ({ params }) => {
+    const id = String(params.channelId)
+    return fixtureChannel(id) || id.startsWith("dm_") ? communityJson(fixtureForum(id)) : undefined
+  }),
   http.get("*/api/community/channels/:channelId/members", ({ params, request }) => {
     if (!fixtureChannel(String(params.channelId))) return
     const relation = new URL(request.url).searchParams.get("relation") === "notify" ? "notify" : "access"

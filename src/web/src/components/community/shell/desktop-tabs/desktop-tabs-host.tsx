@@ -13,6 +13,7 @@ import {
   useDmProjection,
 } from "@/lib/community-db/projections"
 import { normalizeTabRouteKey, type TabKind } from "@/lib/community/navigation/tab-route-key"
+import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { DesktopTabBar } from "./desktop-tab-bar"
 import type { DesktopTabViewItem } from "./desktop-tab-item"
 
@@ -131,17 +132,26 @@ export function DesktopTabsHost({
       } else if (parsed?.entity.type === "dm") {
         const channel = channelsById.get(parsed.entity.dmId)
         const dmMeta = dmMetaById.get(parsed.entity.dmId)
-        if (channel?.type === "thread") {
+        const parentMeta = channel?.type === "thread" && channel.parentChannelId ? dmMetaById.get(channel.parentChannelId) : undefined
+        const parentChannel = channel?.parentChannelId ? channelsById.get(channel.parentChannelId) : undefined
+        const isDmSidechat = channel?.type === "thread" && (parentMeta?.dmKind === "dm" || parentChannel?.type === "dm")
+        if (channel?.type === "thread" && !isDmSidechat) {
           kind = "thread"
           title = channel.name || title
         } else {
+          const meta = isDmSidechat ? parentMeta : dmMeta
           kind = "dm"
-          title = dmMeta?.name || channel?.name || title
-          dmKind = dmMeta?.dmKind ?? (channel?.type === "group_dm" ? "group_dm" : "dm")
+          const baseName = meta?.name || (!isDmSidechat ? channel?.name : undefined) || title
+          title = isDmSidechat
+            ? (meta?.name
+              ? formatDirectThreadTitle(meta.name, channel?.name, true)
+              : (normalizeSidechatTopic(channel?.name) || "Direct Message"))
+            : baseName
+          dmKind = isDmSidechat ? "dm" : (meta?.dmKind ?? (channel?.type === "group_dm" ? "group_dm" : "dm"))
           if (dmKind === "dm") {
-            avatarUrl = dmMeta?.avatarUrl ?? null
-            avatarName = dmMeta?.avatarName ?? title
-            avatarSeed = dmMeta?.avatarSeed
+            avatarUrl = meta?.avatarUrl ?? null
+            avatarName = meta?.avatarName ?? baseName
+            avatarSeed = meta?.avatarSeed
           }
         }
         const scope = attentionByScopeId.get(parsed.entity.dmId)

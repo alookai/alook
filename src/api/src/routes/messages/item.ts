@@ -232,7 +232,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
       return new Response(null, { status: 204 })
     }
 
-    if (message.type === "system") {
+    if (message.type === "system" || message.type === "thread_created") {
       return c.json({ error: "system messages cannot be deleted" }, 409)
     }
 

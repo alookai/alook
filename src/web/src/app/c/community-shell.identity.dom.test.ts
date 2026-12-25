@@ -638,3 +638,23 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
     view.unmount()
   }
 })
+
+it("exempts BusinessSchemaMismatch from bootstrapFailed error screen and retries", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const { BusinessSchemaMismatch } = await import("@/lib/business-schema-lifecycle")
+  fixtures.fetch.mockReset().mockImplementation((path: string) =>
+    path === "/api/community/users/me/profile"
+      ? Promise.reject(new BusinessSchemaMismatch(27, "upgrade"))
+      : Promise.resolve({ revision: 0, readStates: [] }))
+  const view = render(tree())
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_000) })
+    expect(registries.get("user-a")!.queryClient.getQueryState(communityKeys.selfProfile())?.status).toBe("error")
+    expect(selfProfileCalls()).toHaveLength(1)
+    expect(view.queryByText("Could not load your profile.")).toBeNull()
+    expect(view.queryByRole("button", { name: "Try again" })).toBeNull()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})

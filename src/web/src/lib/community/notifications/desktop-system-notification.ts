@@ -8,6 +8,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query"
 import type { TauriWindow } from "@/lib/native-window-lifecycle"
 import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
+import { formatDirectThreadTitle } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import type { ChannelRow } from "@/lib/community-db/schema"
@@ -31,7 +32,7 @@ export type DesktopSystemNotificationCandidate = {
 }
 
 type DesktopSystemNotificationConversation = {
-  conversationKind: "group_dm" | "group_dm_thread" | "channel" | "thread"
+  conversationKind: "dm" | "dm_thread" | "group_dm" | "group_dm_thread" | "channel" | "thread"
   serverName?: string | null
   channelName?: string | null
   parentChannelName?: string | null
@@ -55,11 +56,13 @@ function collectionConversation(
     if (channel?.type === "thread" || create.parentChannelId) {
       const parentId = channel?.parentChannelId ?? create.parentChannelId
       const parent = parentId ? registry.collections.channels.get(parentId) : undefined
-      return {
-        conversationKind: "group_dm_thread",
-        channelName: channel?.name,
-        parentChannelName: parent?.name,
+      if (parent?.type === "dm") {
+        return { conversationKind: "dm_thread", channelName: channel ? (channel.name ?? "") : undefined, parentChannelName: null }
       }
+      if (parent?.type === "group_dm") {
+        return { conversationKind: "group_dm_thread", channelName: channel?.name, parentChannelName: parent.name }
+      }
+      return null
     }
     return null
   }
@@ -99,10 +102,13 @@ export function buildDesktopSystemNotificationCandidate(
       messageId: create.message.id,
       seq: create.message.seq,
     }
+  const isDmThread = !create.serverId && conversation?.conversationKind === "dm_thread"
+  const directKind = conversation?.conversationKind === "group_dm" || conversation?.conversationKind === "group_dm_thread"
+    ? conversation.conversationKind : "dm"
   const copy = buildCommunityNotificationCopy({
     conversationKind: create.serverId
-      ? conversation?.conversationKind ?? "channel"
-      : conversation?.conversationKind ?? "dm",
+      ? (conversation?.conversationKind === "thread" ? "thread" : "channel")
+      : (isDmThread ? "dm" : directKind),
     authorName: create.message.authorName,
     content: create.message.content,
     attachments: create.message.attachments,
@@ -116,12 +122,8 @@ export function buildDesktopSystemNotificationCandidate(
     channelName: conversation?.channelName,
     parentChannelName: conversation?.parentChannelName,
   })
-
-  return {
-    viewerUserId,
-    ...copy,
-    target,
-  }
+  const title = isDmThread ? formatDirectThreadTitle(copy.title, conversation?.channelName, true) : copy.title
+  return { viewerUserId, ...copy, title, target }
 }
 
 export async function resolveDesktopSystemNotificationCandidate(
@@ -137,32 +139,35 @@ export async function resolveDesktopSystemNotificationCandidate(
   if (!fallback || !viewerUserId) return fallback
 
   if (!create.serverId) {
-    const isGroupThread = cached?.conversationKind === "group_dm_thread" || Boolean(create.parentChannelId)
-    if (!isGroupThread) return fallback
-    if (cached?.channelName && cached.parentChannelName) return fallback
+    const isDmThreadCached = cached?.conversationKind === "dm_thread"
+    const isGroupThreadCached = cached?.conversationKind === "group_dm_thread"
+    const channels = getCommunityDbRegistry(queryClient)?.collections.channels
+    const cachedChannel = channels?.get(create.channelId)
+    if (isDmThreadCached && cachedChannel) return fallback
+    if (isGroupThreadCached && cached.channelName && cached.parentChannelName) return fallback
+    if (!isDmThreadCached && !isGroupThreadCached && !create.parentChannelId && cachedChannel?.type !== "thread") return fallback
     const token = captureCommunityLiveSnapshotToken(queryClient)
     try {
-      await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
-      assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-      const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(create.channelId)
+      if (!cachedChannel) {
+        await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
+        assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
+      }
+      const channel = channels?.get(create.channelId)
       if (!channel) return fallback
       const parentId = channel.parentChannelId ?? create.parentChannelId ?? null
-      let parent: ChannelRow | undefined = parentId
-        ? getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
-        : undefined
-      if (parentId && !parent?.name) {
+      let parent: ChannelRow | undefined = parentId ? channels?.get(parentId) : undefined
+      if (!isDmThreadCached && parentId && parent?.type !== "dm" && (!parent || !parent.name)) {
         await queryClient.query({ ...channelMetadataOptions(queryClient, null, parentId), select: undefined })
         assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-        parent = getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
+        parent = channels?.get(parentId)
       }
+      const kind = isDmThreadCached || parent?.type === "dm" ? "dm_thread"
+        : parent?.type === "group_dm" ? "group_dm_thread" : null
+      if (!kind) return fallback
       return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
-        conversationKind: "group_dm_thread",
-        channelName: channel.name,
-        parentChannelName: parent?.name,
+        conversationKind: kind, channelName: channel.name, parentChannelName: kind === "dm_thread" ? null : parent?.name,
       })
-    } catch {
-      return fallback
-    }
+    } catch { return fallback }
   }
 
   if (

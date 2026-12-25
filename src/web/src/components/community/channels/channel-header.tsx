@@ -80,7 +80,7 @@ export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
-  leadingIcon, badge, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
+  leadingIcon, badge, secondaryTopic, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
   titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
 }: {
   channel: string
@@ -105,6 +105,7 @@ export function ChannelHeader({
   leaveDisabledReason?: string
   leadingIcon?: ReactNode
   badge?: ReactNode
+  secondaryTopic?: { value: string; placeholder?: string }
   allowFreeformRename?: boolean
   renameValue?: string
   renameTitle?: string
@@ -178,12 +179,43 @@ export function ChannelHeader({
       </Tooltip>
     ) : defaultIconBox
   )
+  const topicLabel = secondaryTopic ? (secondaryTopic.value || secondaryTopic.placeholder) : ""
+  const topicInteractive = Boolean(secondaryTopic && canRename && onRename)
+  const TopicTag = topicInteractive ? "button" : "span"
   const identity = (
     <>
       {server && <ServerCrumb id={server.id} name={server.name} icon={server.icon} className="ml-1" />}
       {resolvedLeadingIcon}
-      {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>{kind === "thread" ? <InlineMarkdown text={channel} /> : channel}</span>
-        : <MessageHeaderTitlePlaceholder state={titleState} />}
+      {titleState !== "ready" ? <MessageHeaderTitlePlaceholder state={titleState} /> : secondaryTopic ? (
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span data-slot="channel-header-title" className="shrink-0 py-0.5 -my-0.5 text-base font-semibold" title={channel}>
+            {channel}
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-sm text-muted-foreground">·</span>
+          <TopicTag
+            {...(topicInteractive ? {
+              type: "button" as const,
+              "aria-label": topicLabel ? `Edit topic: ${topicLabel}` : "Edit topic",
+              onClick: () => setRenameOpen(true),
+            } : {})}
+            data-slot="channel-header-topic"
+            title={topicLabel}
+            className={`min-w-0 max-w-full text-sm font-normal text-muted-foreground${topicInteractive
+              ? " relative rounded px-1 py-0.5 -my-0.5 transition-colors hover:bg-accent hover:text-foreground"
+                + " focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                + " max-sm:after:absolute max-sm:after:-inset-y-2.5 max-sm:after:inset-x-0"
+              : ""}`}
+          ><span className="block truncate">{topicLabel}</span></TopicTag>
+        </span>
+      ) : (
+        <span
+          data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined}
+          className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold"
+          title={channel}
+        >
+          {kind === "thread" ? <InlineMarkdown text={channel} /> : channel}
+        </span>
+      )}
       {badge}
       {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
         className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
@@ -194,7 +226,7 @@ export function ChannelHeader({
           <IconButton
             variant="ghost"
             size="icon-sm"
-            data-testid={allowFreeformRename ? tid.groupDmHeaderRename : undefined}
+            data-testid={allowFreeformRename && !secondaryTopic ? tid.groupDmHeaderRename : undefined}
             onClick={() => setRenameOpen(true)}
             className={`text-muted-foreground hover:text-foreground ${mobileBack ? "hidden sm:inline-flex" : ""}`}
             tooltip="Rename"
@@ -207,6 +239,7 @@ export function ChannelHeader({
             label={renameValue ?? channel}
             onRename={onRename}
             freeform={allowFreeformRename}
+            isTopic={Boolean(secondaryTopic)}
             dialogTitle={renameTitle}
           />
         </span>
@@ -526,6 +559,7 @@ function HeaderRenameDialog({
   label,
   onRename,
   freeform = false,
+  isTopic = false,
   dialogTitle,
 }: {
   open: boolean
@@ -533,6 +567,7 @@ function HeaderRenameDialog({
   label: string
   onRename: (name: string) => void | Promise<void>
   freeform?: boolean
+  isTopic?: boolean
   dialogTitle?: string
 }) {
   const [draft, setDraft] = useAtom(useCreateAtom(label))
@@ -546,7 +581,7 @@ function HeaderRenameDialog({
   }, [label, open, setDraft])
   const draftPreview = previewSlug(draft)
   const trimmedDraft = draft.trim()
-  const validDraft = freeform ? trimmedDraft.length <= 64 : Boolean(draftPreview.slug)
+  const validDraft = freeform ? (!isTopic || trimmedDraft.length > 0) && trimmedDraft.length <= 64 : Boolean(draftPreview.slug)
   const dirty = trimmedDraft !== label
   const save = async () => {
     if (savingRef.current) return
@@ -587,8 +622,8 @@ function HeaderRenameDialog({
             maxLength={freeform ? 64 : undefined}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
-            placeholder={freeform ? "Group name (optional)" : "thread-name"}
-            aria-label={freeform ? "Group name" : "Thread name"}
+            placeholder={isTopic ? "Topic name" : freeform ? "Group name (optional)" : "thread-name"}
+            aria-label={isTopic ? "Chat topic" : freeform ? "Group name" : "Thread name"}
             className="h-10"
             autoFocus
           />
