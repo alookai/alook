@@ -35,14 +35,80 @@ function baseProps(overrides: Partial<AcceptedComposerProps> = {}): AcceptedComp
   }
 }
 
+const ZERO_DOM_RECT: DOMRect = {
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  width: 0,
+  height: 0,
+  x: 0,
+  y: 0,
+  toJSON: () => ({}),
+}
+
+function createEmptyDOMRectList(): DOMRectList {
+  return {
+    length: 0,
+    item: () => null,
+    [Symbol.iterator]: function* () {},
+  } as DOMRectList
+}
+
 let unregisterProbe = () => {}
+let originalGetClientRectsDescriptor: PropertyDescriptor | undefined
+let originalGetBoundingClientRectDescriptor: PropertyDescriptor | undefined
+let installedGetClientRects = false
+let installedGetBoundingClientRect = false
 
 beforeEach(() => {
   unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+  if (typeof Range !== "undefined") {
+    originalGetClientRectsDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")
+    originalGetBoundingClientRectDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect")
+    if (typeof Range.prototype.getClientRects !== "function") {
+      Object.defineProperty(Range.prototype, "getClientRects", {
+        configurable: true,
+        writable: true,
+        value: createEmptyDOMRectList,
+      })
+      installedGetClientRects = true
+    } else {
+      installedGetClientRects = false
+    }
+    if (typeof Range.prototype.getBoundingClientRect !== "function") {
+      Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+        configurable: true,
+        writable: true,
+        value: () => ZERO_DOM_RECT,
+      })
+      installedGetBoundingClientRect = true
+    } else {
+      installedGetBoundingClientRect = false
+    }
+  }
 })
 
 afterEach(() => {
   unregisterProbe()
+  if (typeof Range !== "undefined") {
+    if (installedGetClientRects) {
+      if (originalGetClientRectsDescriptor) {
+        Object.defineProperty(Range.prototype, "getClientRects", originalGetClientRectsDescriptor)
+      } else {
+        Reflect.deleteProperty(Range.prototype, "getClientRects")
+      }
+      installedGetClientRects = false
+    }
+    if (installedGetBoundingClientRect) {
+      if (originalGetBoundingClientRectDescriptor) {
+        Object.defineProperty(Range.prototype, "getBoundingClientRect", originalGetBoundingClientRectDescriptor)
+      } else {
+        Reflect.deleteProperty(Range.prototype, "getBoundingClientRect")
+      }
+      installedGetBoundingClientRect = false
+    }
+  }
   vi.restoreAllMocks()
 })
 
@@ -118,6 +184,32 @@ describe("Composer auto-reload blocker", () => {
   })
 
   it("allows unfocused persisted channel drafts while blocking focused drafts and unfocused forum thread bodies", async () => {
+    const scheduledFrames = new Map<number, FrameRequestCallback>()
+    let nextFrameId = 1
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+      const id = nextFrameId++
+      scheduledFrames.set(id, cb)
+      return id
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id: number) => {
+      scheduledFrames.delete(id)
+    })
+    const flushAnimationFrames = () => {
+      while (scheduledFrames.size > 0) {
+        const batch = [...scheduledFrames.entries()]
+        scheduledFrames.clear()
+        for (const [, cb] of batch) {
+          cb(performance.now())
+        }
+      }
+    }
+    const flushPendingFocusTasks = async () => {
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 0)
+      })
+      flushAnimationFrames()
+    }
+
     const requestedDraftKey = "s1/c-persisted"
     const scopedDraftKey = `viewer:${requestedDraftKey}`
     writeComposerDraft(scopedDraftKey, buildPlainTextComposerDoc("overnight persisted draft"))
@@ -140,12 +232,14 @@ describe("Composer auto-reload blocker", () => {
         await act(async () => {
           channelRef.current?.focusEditor()
           fireEvent.focus(editorEl)
+          await flushPendingFocusTasks()
         })
         await waitFor(() => expect(isDocumentCleanForAutoUpdate()).toBe(false))
 
         observedAfterBlur.length = 0
         await act(async () => {
           fireEvent.blur(editorEl)
+          await flushPendingFocusTasks()
         })
         await waitFor(() => expect(isDocumentCleanForAutoUpdate()).toBe(true))
         expect(observedAfterBlur).toContain(true)
@@ -153,6 +247,10 @@ describe("Composer auto-reload blocker", () => {
         unsub()
       }
     } finally {
+      await act(async () => {
+        await flushPendingFocusTasks()
+      })
+      scheduledFrames.clear()
       channelView.unmount()
       clearComposerDraft(scopedDraftKey)
       clearPendingComposerDrafts()
@@ -176,9 +274,14 @@ describe("Composer auto-reload blocker", () => {
       await waitFor(() => expect(isDocumentCleanForAutoUpdate()).toBe(true))
       await act(async () => {
         forumRef.current?.restoreDraft("unpersisted forum body text")
+        await flushPendingFocusTasks()
       })
       expect(isDocumentCleanForAutoUpdate()).toBe(false)
     } finally {
+      await act(async () => {
+        await flushPendingFocusTasks()
+      })
+      scheduledFrames.clear()
       forumView.unmount()
       clearPendingComposerDrafts()
     }
