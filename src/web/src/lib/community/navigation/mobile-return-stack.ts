@@ -1,18 +1,12 @@
-import {
-  normalizeCommunityHref,
-  resolveCommunityModulePlan,
-} from "./community-route"
+import { normalizeCommunityHref, resolveCommunityModulePlan } from "./community-route"
 
 export const MAX_MOBILE_RETURN_STACK_DEPTH = 20
 
-export type MobileReturnStackEntry = {
-  leafKey: string
-  returnHref: string
-}
+export type MobileReturnStackEntry = { leafKey: string; returnHref: string }
 
-const EMPTY_MOBILE_RETURN_STACK: readonly MobileReturnStackEntry[] = []
+const EMPTY_STACK: readonly MobileReturnStackEntry[] = []
 
-function isReturnableCommunityRoute(pathname: string): boolean {
+function isReturnableRoute(pathname: string): boolean {
   const plan = resolveCommunityModulePlan(pathname)
   return plan.rail === "community" && plan.surface !== "neutral" && plan.route !== "message-resolution"
 }
@@ -24,33 +18,16 @@ export function pushMobileReturnEntry(
   const from = normalizeCommunityHref(fromHref)
   const to = normalizeCommunityHref(toHref)
   const toPlan = resolveCommunityModulePlan(to.pathname)
-  if (toPlan.rail !== "community") return stack
-  if (toPlan.surface === "list") return stack.length === 0 ? stack : EMPTY_MOBILE_RETURN_STACK
-  if (toPlan.surface === "neutral") return stack
-  if (from.leafKey === to.leafKey) return stack
-  if (!isReturnableCommunityRoute(from.pathname)) return stack
+  if (toPlan.rail !== "community" || toPlan.surface === "neutral") return stack
+  if (toPlan.surface === "list") return stack.length === 0 ? stack : EMPTY_STACK
+  if (from.leafKey === to.leafKey || !isReturnableRoute(from.pathname)) return stack
 
-  let base: MobileReturnStackEntry[]
-  if (from.surface === "list") {
-    base = []
-  } else {
-    const fromIndex = stack.findLastIndex((entry) => entry.leafKey === from.leafKey)
-    base = fromIndex >= 0 ? stack.slice(0, fromIndex + 1) : [...stack]
-  }
-
-  const nextEntry: MobileReturnStackEntry = {
-    leafKey: to.leafKey,
-    returnHref: from.pathname,
-  }
-  if (base.at(-1)?.leafKey === nextEntry.leafKey) {
-    base[base.length - 1] = nextEntry
-  } else {
-    base.push(nextEntry)
-  }
-
-  return base.length > MAX_MOBILE_RETURN_STACK_DEPTH
-    ? base.slice(-MAX_MOBILE_RETURN_STACK_DEPTH)
-    : base
+  const fromIdx = from.surface === "list" ? -1 : stack.findLastIndex((e) => e.leafKey === from.leafKey)
+  const base = from.surface === "list" ? [] : fromIdx >= 0 ? stack.slice(0, fromIdx + 1) : [...stack]
+  const entry: MobileReturnStackEntry = { leafKey: to.leafKey, returnHref: from.pathname }
+  if (base.at(-1)?.leafKey === entry.leafKey) base[base.length - 1] = entry
+  else base.push(entry)
+  return base.length > MAX_MOBILE_RETURN_STACK_DEPTH ? base.slice(-MAX_MOBILE_RETURN_STACK_DEPTH) : base
 }
 
 export function rewindMobileReturnStack(
@@ -60,34 +37,31 @@ export function rewindMobileReturnStack(
 ): readonly MobileReturnStackEntry[] {
   const to = normalizeCommunityHref(toHref)
   const toPlan = resolveCommunityModulePlan(to.pathname)
-  if (toPlan.surface === "list") return stack.length === 0 ? stack : EMPTY_MOBILE_RETURN_STACK
+  if (toPlan.surface === "list") return stack.length === 0 ? stack : EMPTY_STACK
   if (stack.length === 0) return stack
   const top = stack.at(-1)!
   if (top.leafKey === to.leafKey) return stack
 
   if (options?.fromHref) {
     const from = normalizeCommunityHref(options.fromHref)
-    const fromPlan = resolveCommunityModulePlan(from.pathname)
     if (
-      fromPlan.route === "message-resolution"
+      resolveCommunityModulePlan(from.pathname).route === "message-resolution"
       && top.leafKey === from.leafKey
-      && toPlan.rail === "community"
-      && toPlan.surface === "detail"
+      && toPlan.rail === "community" && toPlan.surface === "detail"
     ) {
-      return [...stack.slice(0, -1), { leafKey: to.leafKey, returnHref: top.returnHref }]
+      const prior = stack.slice(0, -1)
+      if (normalizeCommunityHref(top.returnHref).leafKey === to.leafKey) return prior
+      const existing = prior.findLastIndex((entry) => entry.leafKey === to.leafKey)
+      return existing >= 0 ? prior.slice(0, existing + 1) : [...prior, { leafKey: to.leafKey, returnHref: top.returnHref }]
     }
   }
 
   const matchIndex = stack.findLastIndex((entry) => entry.leafKey === to.leafKey)
   if (matchIndex >= 0) return stack.slice(0, matchIndex + 1)
-  if (top.returnHref === to.leafKey) return stack.slice(0, -1)
-  return EMPTY_MOBILE_RETURN_STACK
+  return top.returnHref === to.leafKey ? stack.slice(0, -1) : EMPTY_STACK
 }
 
-export function readMobileReturnHref(
-  stack: readonly MobileReturnStackEntry[],
-  activeHref: string,
-): string | null {
+export function readMobileReturnHref(stack: readonly MobileReturnStackEntry[], activeHref: string): string | null {
   if (stack.length === 0) return null
   const active = normalizeCommunityHref(activeHref)
   if (active.surface === "list") return null
@@ -95,14 +69,16 @@ export function readMobileReturnHref(
   return top && top.leafKey === active.leafKey ? top.returnHref : null
 }
 
-export function resolveMobileThreadBackTarget({
-  returnHref,
-  fallbackParentPath,
-}: {
+export function resolveMobileThreadBackTarget({ returnHref, fallbackParentPath, currentHref }: {
   returnHref: string | null | undefined
   fallbackParentPath: string
+  currentHref?: string | null
 }): string {
-  return returnHref || fallbackParentPath
+  if (!returnHref) return fallbackParentPath
+  if (currentHref && normalizeCommunityHref(returnHref).leafKey === normalizeCommunityHref(currentHref).leafKey) {
+    return fallbackParentPath
+  }
+  return returnHref
 }
 
 export function resolveSameServerBackgroundChannelId(
@@ -111,12 +87,7 @@ export function resolveSameServerBackgroundChannelId(
   currentChannelId: string,
 ): string | null {
   const plan = resolveCommunityModulePlan(backTarget)
-  if (
-    plan.main.kind === "server-conversation"
-    && plan.main.serverId === serverId
-    && plan.main.leafId !== currentChannelId
-  ) {
-    return plan.main.leafId
-  }
-  return null
+  return plan.main.kind === "server-conversation" && plan.main.serverId === serverId && plan.main.leafId !== currentChannelId
+    ? plan.main.leafId
+    : null
 }

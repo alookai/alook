@@ -274,8 +274,7 @@ export function DmRoute({
   const parentDmPath = parentGroupDmId ? dmHref(parentGroupDmId) : ME_ROOT
   const mobileThreadBackTarget = parentGroupDmId
     ? resolveMobileThreadBackTarget({
-        returnHref: navigation?.mobileReturnHref ?? null,
-        fallbackParentPath: parentDmPath,
+        returnHref: navigation?.mobileReturnHref, fallbackParentPath: parentDmPath, currentHref: dmHref(dmId),
       })
     : ME_ROOT
 
@@ -284,27 +283,16 @@ export function DmRoute({
     if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     if (breakpoint === "mobile") {
       const goBackMobile = runtime.ui.get().uiHandlers.goBackMobile
-      if (goBackMobile) {
-        goBackMobile(mobileThreadBackTarget)
-        return
-      }
+      if (goBackMobile) return goBackMobile(mobileThreadBackTarget)
       if (navigation) navigation.replace(mobileThreadBackTarget, { resume: true })
       else router.replace(mobileThreadBackTarget)
       return
     }
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
-    const push = navigation?.push ?? router.push
-    push(parentDmPath)
+    ;(navigation?.push ?? router.push)(parentDmPath)
   }, [
-    breakpoint,
-    closeActiveTab,
-    focusedDesktop,
-    mobileThreadBackTarget,
-    navigation,
-    parentDmPath,
-    parentGroupDmId,
-    router,
-    runtime,
+    breakpoint, closeActiveTab, focusedDesktop, mobileThreadBackTarget,
+    navigation, parentDmPath, parentGroupDmId, router, runtime,
   ])
 
   const exitGroup = useCallback(() => {
@@ -342,12 +330,7 @@ export function DmRoute({
         onOpenThread={enterThread}
       />
     )
-    const showMobileBackdrop = Boolean(
-      !focusedDesktop
-      && routeFrame
-      && breakpoint === "mobile"
-      && mobileThreadBackTarget === parentDmPath,
-    )
+    const showMobileBackdrop = Boolean(!focusedDesktop && routeFrame && breakpoint === "mobile" && mobileThreadBackTarget === parentDmPath)
     return (
       <>
         {showMobileBackdrop && (

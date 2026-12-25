@@ -335,22 +335,20 @@ it("renders DM sidechat with bot peer (warm + cold roster), hides Leave, enables
 })
 
 describe("DM sidechat & group DM thread mobile swipe-back and backdrop alignment", () => {
-  async function seedBotSidechat() {
+  async function renderSidechat(opts: {
+    breakpoint: "mobile" | "desktop"
+    returnHref: string | null
+    goBackMobile?: ReturnType<typeof vi.fn> | null
+  }) {
+    threadSurfaceProps.last = null
+    mocks.breakpoint = opts.breakpoint
+    mocks.verification.status = "readable"
+    mocks.goBackMobile = opts.goBackMobile ?? null
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const now = "2026-12-26T00:00:00.000Z"
     const base = {
-      serverId: null,
-      categoryId: null,
-      topic: "",
-      position: 0,
-      parentMessageId: null,
-      messageCount: 1,
-      archived: false,
-      muted: false,
-      lastMessageAt: now,
-      createdAt: now,
-      tags: [],
-      pending: false,
+      serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+      messageCount: 1, archived: false, muted: false, lastMessageAt: now, createdAt: now, tags: [], pending: false,
     }
     await act(async () => {
       await registry.collections.channels.utils.writeInsert([
@@ -358,151 +356,74 @@ describe("DM sidechat & group DM thread mobile swipe-back and backdrop alignment
         { ...base, id: "th-sidechat", name: "Task thread", type: "thread", parentChannelId: "dm-bot", creatorId: "viewer" },
       ])
     })
-  }
-
-  function makeRouteContext(breakpoint: "mobile" | "desktop", mobileReturnHref: string | null) {
     const navReplace = vi.fn()
     const navPush = vi.fn()
     const navigation: CommunityNavigationController = {
-      publishedHref: "/c/me/th-sidechat",
-      pendingHref: null,
-      navigationPending: false,
-      mobileReturnHref,
-      captureIntent: () => () => true,
-      push: navPush,
-      pushImmediate: vi.fn(),
-      replace: navReplace,
-      resolveAndPush: vi.fn(async () => true),
-      cancelPendingNavigation: vi.fn(),
+      publishedHref: "/c/me/th-sidechat", pendingHref: null, navigationPending: false, mobileReturnHref: opts.returnHref,
+      captureIntent: () => () => true, push: navPush, pushImmediate: vi.fn(), replace: navReplace,
+      resolveAndPush: vi.fn(async () => true), cancelPendingNavigation: vi.fn(),
     }
-    return {
-      value: {
-        breakpoint,
-        frame: { ...normalizeCommunityHref("/c/me/th-sidechat"), revision: 1 },
-        navigation,
-        ownerDeleteRouteScope: undefined,
+    let registeredBack: MobilePageBack | null = null
+    const registryBack = {
+      register: (req: MobilePageBack) => {
+        registeredBack = req
+        return () => { if (registeredBack === req) registeredBack = null }
       },
-      navReplace,
-      navPush,
     }
+    const routeValue = {
+      breakpoint: opts.breakpoint,
+      frame: { ...normalizeCommunityHref("/c/me/th-sidechat"), revision: 1 },
+      navigation,
+      ownerDeleteRouteScope: undefined,
+    }
+    const view = render(React.createElement(
+      CommunityRouteContext.Provider, { value: routeValue },
+      React.createElement(MobilePageBackContext.Provider, { value: registryBack },
+        React.createElement(DmRoute, { dmId: "th-sidechat" })),
+    ))
+    await waitFor(() => expect(screen.getByTestId("sidechat-surface")).toBeInTheDocument())
+    return { view, navReplace, navPush, getRegisteredBack: () => registeredBack }
   }
 
   it.each([
-    {
-      label: "DM sidebar /c/me skips parent DmView backdrop and routes mobile back to /c/me",
-      returnHref: "/c/me",
-      expectBackdrop: false,
-      expectedBackTarget: "/c/me",
-    },
-    {
-      label: "parent DM /c/me/dm-bot keeps parent DmView backdrop and routes mobile back to /c/me/dm-bot",
-      returnHref: "/c/me/dm-bot",
-      expectBackdrop: true,
-      expectedBackTarget: "/c/me/dm-bot",
-    },
-    {
-      label: "cold deep-link falls back to parent DM /c/me/dm-bot with parent DmView backdrop",
-      returnHref: null as string | null,
-      expectBackdrop: true,
-      expectedBackTarget: "/c/me/dm-bot",
-    },
-  ])("$label", async ({ returnHref, expectBackdrop, expectedBackTarget }) => {
-    threadSurfaceProps.last = null
-    mocks.breakpoint = "mobile"
-    mocks.verification.status = "readable"
+    ["DM sidebar /c/me", "/c/me", false, "/c/me"],
+    ["parent DM /c/me/dm-bot", "/c/me/dm-bot", true, "/c/me/dm-bot"],
+    ["cold deep-link", null, true, "/c/me/dm-bot"],
+  ] as const)("mobile back & backdrop (%s)", async (_label, returnHref, expectBackdrop, expectedBack) => {
     const goBackMobile = vi.fn()
-    mocks.goBackMobile = goBackMobile
-    await seedBotSidechat()
-    const routeCtx = makeRouteContext("mobile", returnHref)
-    let registeredPageBack: MobilePageBack | null = null
-    const pageBackRegistry = {
-      register: (request: MobilePageBack) => {
-        registeredPageBack = request
-        return () => {
-          if (registeredPageBack === request) registeredPageBack = null
-        }
-      },
-    }
-
-    const view = render(
-      React.createElement(
-        CommunityRouteContext.Provider,
-        { value: routeCtx.value },
-        React.createElement(
-          MobilePageBackContext.Provider,
-          { value: pageBackRegistry },
-          React.createElement(DmRoute, { dmId: "th-sidechat" }),
-        ),
-      ),
-    )
+    const { view, navPush, getRegisteredBack } = await renderSidechat({ breakpoint: "mobile", returnHref, goBackMobile })
     try {
-      await waitFor(() => expect(screen.getByTestId("sidechat-surface")).toBeInTheDocument())
-      const parentBackdrop = view.container.querySelector('main[data-channel-id="dm-bot"]')
-      if (expectBackdrop) expect(parentBackdrop).not.toBeNull()
-      else expect(parentBackdrop).toBeNull()
-
-      // Verify MobilePage registered the exact swipe-back target (rejecting wrong parentPath).
-      const wrongTarget = expectedBackTarget === "/c/me" ? "/c/me/dm-bot" : "/c/me"
-      expect(registeredPageBack).toBeTypeOf("function")
-      expect(registeredPageBack!(wrongTarget)).toBe(false)
+      const backdrop = view.container.querySelector('main[data-channel-id="dm-bot"]')
+      expect(Boolean(backdrop)).toBe(expectBackdrop)
+      const wrong = expectedBack === "/c/me" ? "/c/me/dm-bot" : "/c/me"
+      expect(getRegisteredBack()!(wrong)).toBe(false)
       let accepted = false
-      act(() => { accepted = registeredPageBack!(expectedBackTarget) })
+      act(() => { accepted = getRegisteredBack()!(expectedBack) })
       expect(accepted).toBe(true)
-
-      const onNavigateParent = threadSurfaceProps.last?.onNavigateParent as (() => void) | undefined
-      expect(onNavigateParent).toBeTypeOf("function")
-      act(() => onNavigateParent?.())
-      expect(goBackMobile).toHaveBeenCalledExactlyOnceWith(expectedBackTarget)
-      expect(routeCtx.navPush).not.toHaveBeenCalled()
+      act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
+      expect(goBackMobile).toHaveBeenCalledExactlyOnceWith(expectedBack)
+      expect(navPush).not.toHaveBeenCalled()
     } finally {
       view.unmount()
     }
   })
 
-  it("falls back to navigation.replace(resume:true) on mobile back when goBackMobile handler is absent", async () => {
-    threadSurfaceProps.last = null
-    mocks.breakpoint = "mobile"
-    mocks.verification.status = "readable"
-    mocks.goBackMobile = null
-    await seedBotSidechat()
-    const routeCtx = makeRouteContext("mobile", "/c/me")
-
-    const view = render(
-      React.createElement(
-        CommunityRouteContext.Provider,
-        { value: routeCtx.value },
-        React.createElement(DmRoute, { dmId: "th-sidechat" }),
-      ),
-    )
+  it("falls back to navigation.replace(resume:true) on mobile back when goBackMobile is absent", async () => {
+    const { view, navReplace } = await renderSidechat({ breakpoint: "mobile", returnHref: "/c/me" })
     try {
-      await waitFor(() => expect(screen.getByTestId("sidechat-surface")).toBeInTheDocument())
       act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
-      expect(routeCtx.navReplace).toHaveBeenCalledExactlyOnceWith("/c/me", { resume: true })
+      expect(navReplace).toHaveBeenCalledExactlyOnceWith("/c/me", { resume: true })
     } finally {
       view.unmount()
     }
   })
 
   it("keeps desktop thread Back pushing structural parent DM even when mobileReturnHref is /c/me", async () => {
-    threadSurfaceProps.last = null
-    mocks.breakpoint = "desktop"
-    mocks.verification.status = "readable"
     const goBackMobile = vi.fn()
-    mocks.goBackMobile = goBackMobile
-    await seedBotSidechat()
-    const routeCtx = makeRouteContext("desktop", "/c/me")
-
-    const view = render(
-      React.createElement(
-        CommunityRouteContext.Provider,
-        { value: routeCtx.value },
-        React.createElement(DmRoute, { dmId: "th-sidechat" }),
-      ),
-    )
+    const { view, navPush } = await renderSidechat({ breakpoint: "desktop", returnHref: "/c/me", goBackMobile })
     try {
-      await waitFor(() => expect(screen.getByTestId("sidechat-surface")).toBeInTheDocument())
       act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
-      expect(routeCtx.navPush).toHaveBeenCalledExactlyOnceWith("/c/me/dm-bot")
+      expect(navPush).toHaveBeenCalledExactlyOnceWith("/c/me/dm-bot")
       expect(goBackMobile).not.toHaveBeenCalled()
     } finally {
       view.unmount()

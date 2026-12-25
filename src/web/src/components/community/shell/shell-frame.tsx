@@ -155,16 +155,16 @@ export function ShellFrame(props: ShellFrameProps) {
     && displayedChannel.serverId === null
     && Boolean(displayedChannel.parentChannelId)
   const structuralMobileParentPath = isDisplayedServerThread
-    && displayedModule.sidebar.kind === "server"
-    && displayedChannel?.parentChannelId
+    && displayedModule.sidebar.kind === "server" && displayedChannel?.parentChannelId
     ? channelHref(displayedModule.sidebar.serverId, displayedChannel.parentChannelId)
     : isDisplayedDmThread && displayedChannel?.parentChannelId
       ? dmHref(displayedChannel.parentChannelId)
       : displayedRoute.parentPath
   const mobileParentPath = (isDisplayedServerThread || isDisplayedDmThread) && structuralMobileParentPath
     ? resolveMobileThreadBackTarget({
-        returnHref: navigation.mobileReturnHref ?? null,
+        returnHref: navigation.mobileReturnHref,
         fallbackParentPath: structuralMobileParentPath,
+        currentHref: target?.href ?? committedFrame.href,
       })
     : structuralMobileParentPath
   const targetReady = targetServerId

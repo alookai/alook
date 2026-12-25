@@ -627,36 +627,11 @@ describe("ShellFrame orchestration", () => {
   })
 
   it.each([
-    [
-      "/c/channels/s1/thread1",
-      { id: "thread1", serverId: "s1", parentChannelId: "parent1" },
-      "/c/channels/s1",
-      "/c/channels/s1",
-    ],
-    [
-      "/c/channels/s1/thread1",
-      { id: "thread1", serverId: "s1", parentChannelId: "parent1" },
-      "/c/channels/s1/c2",
-      "/c/channels/s1/c2",
-    ],
-    [
-      "/c/channels/s1/thread1",
-      { id: "thread1", serverId: "s1", parentChannelId: "parent1" },
-      "/c/me",
-      "/c/me",
-    ],
-    [
-      "/c/me/sc1",
-      { id: "sc1", serverId: null, parentChannelId: "dm1" },
-      "/c/me",
-      "/c/me",
-    ],
-    [
-      "/c/me/sc1",
-      { id: "sc1", serverId: null, parentChannelId: "dm1" },
-      null,
-      "/c/me/dm1",
-    ],
+    ["/c/channels/s1/thread1", { id: "thread1", serverId: "s1", parentChannelId: "parent1" }, "/c/channels/s1", "/c/channels/s1"],
+    ["/c/channels/s1/thread1", { id: "thread1", serverId: "s1", parentChannelId: "parent1" }, "/c/channels/s1/c2", "/c/channels/s1/c2"],
+    ["/c/channels/s1/thread1", { id: "thread1", serverId: "s1", parentChannelId: "parent1" }, "/c/me", "/c/me"],
+    ["/c/me/sc1", { id: "sc1", serverId: null, parentChannelId: "dm1" }, "/c/me", "/c/me"],
+    ["/c/me/sc1", { id: "sc1", serverId: null, parentChannelId: "dm1" }, null, "/c/me/dm1"],
   ])("routes native back on thread %s with mobileReturnHref=%s to %s", (href, channel, returnHref, expected) => {
     mocks.breakpoint.current = "mobile"
     mocks.currentHref.current = href

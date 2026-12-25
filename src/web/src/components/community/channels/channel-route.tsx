@@ -110,30 +110,23 @@ export function ChannelRoute(props: ChannelRouteProps) {
   const previous = isMobileRoute && !enteringMobile
     ? (retained.current !== props.channelId ? retained.current : retained.previous)
     : null
-  const serverId = decodeURIComponent(props.serverParam)
+  const currentHref = channelHref(props.serverParam, props.channelId)
   const threadBackTarget = parentId
     ? resolveMobileThreadBackTarget({
-        returnHref: navigation.mobileReturnHref ?? null,
-        fallbackParentPath: channelHref(props.serverParam, parentId),
+        returnHref: navigation.mobileReturnHref, fallbackParentPath: channelHref(props.serverParam, parentId), currentHref,
       })
     : null
   const visibleBackgroundId = threadBackTarget
-    ? resolveSameServerBackgroundChannelId(threadBackTarget, serverId, props.channelId)
+    ? resolveSameServerBackgroundChannelId(threadBackTarget, decodeURIComponent(props.serverParam), props.channelId)
     : null
-  const backgroundId = isMobileRoute
-    ? (parentId ? visibleBackgroundId : (identity === undefined ? previous : null))
-    : null
+  const backgroundId = isMobileRoute ? (parentId ? visibleBackgroundId : (identity === undefined ? previous : null)) : null
   const ids = backgroundId && backgroundId !== props.channelId ? [backgroundId, props.channelId] : [props.channelId]
   return <>{ids.map(id => <ConversationActivityContext key={!isMobileRoute || id === initialId ? "initial" : id} value={id === props.channelId}>
     <ConversationPresentationContext value={id === props.channelId}>
-      <ChannelRouteLayer
-        {...props}
-        channelId={id}
-        foreground={id === props.channelId}
+      <ChannelRouteLayer {...props} channelId={id} foreground={id === props.channelId}
         backgroundVisible={visibleBackgroundId !== null && id === visibleBackgroundId}
         routeCommitted={id === props.channelId ? props.routeCommitted : true}
-        targetHref={id === props.channelId ? props.targetHref : channelHref(props.serverParam, id)}
-      />
+        targetHref={id === props.channelId ? props.targetHref : channelHref(props.serverParam, id)} />
     </ConversationPresentationContext>
   </ConversationActivityContext>)}</>
 }
@@ -183,18 +176,13 @@ function ChannelRouteLayer({ serverParam, channelId, targetHref, routeCommitted 
     searchParams={searchParams} routeCommitted={routeCommitted} resume={resume}
     routeModel={routeModel} anchorSeq={anchorSeq} silentAnchorRestore={silentAnchorRestore} currentUser={currentUser} />
   const parentChannelId = routeModel.layoutHint.parentChannelId
-  const fallbackParentPath = parentChannelId
-    ? channelHref(serverParam, parentChannelId)
-    : serverRootHref(serverParam)
+  const fallbackParentPath = parentChannelId ? channelHref(serverParam, parentChannelId) : serverRootHref(serverParam)
   const mobileParentPath = parentChannelId && foreground
     ? resolveMobileThreadBackTarget({
-        returnHref: navigation.mobileReturnHref ?? null,
-        fallbackParentPath,
+        returnHref: navigation.mobileReturnHref, fallbackParentPath, currentHref: channelHref(serverParam, channelId),
       })
     : fallbackParentPath
-  return <MobilePage active={foreground} backgroundVisible={backgroundVisible} parentPath={mobileParentPath}>
-    {content}
-  </MobilePage>
+  return <MobilePage active={foreground} backgroundVisible={backgroundVisible} parentPath={mobileParentPath}>{content}</MobilePage>
 }
 
 function ChannelRouteFrame(target: RouteTarget) {
@@ -448,20 +436,14 @@ function ChannelTargetPane({
     const parentChannelId = currentChannelMeta?.parentChannelId ?? routeModel.layoutHint.parentChannelId
     if (!parentChannelId) return
     const fallbackParentPath = channelHref(serverParam, parentChannelId)
-    const target = breakpoint === "mobile"
+    navigateAfterLeave(breakpoint === "mobile"
       ? resolveMobileThreadBackTarget({
-          returnHref: navigationRef.current.mobileReturnHref ?? null,
-          fallbackParentPath,
+          returnHref: navigationRef.current.mobileReturnHref, fallbackParentPath, currentHref: channelHref(serverParam, channelId),
         })
-      : fallbackParentPath
-    navigateAfterLeave(target)
+      : fallbackParentPath)
   }, [
-    breakpoint,
-    currentChannelMeta?.parentChannelId,
-    navigateAfterLeave,
-    navigationRef,
-    routeModel.layoutHint.parentChannelId,
-    serverParam,
+    breakpoint, channelId, currentChannelMeta?.parentChannelId, navigateAfterLeave,
+    navigationRef, routeModel.layoutHint.parentChannelId, serverParam,
   ])
   const setNotificationLevel = useCallback((level: ChannelNotifLevel) => {
     setChannelNotif({ channelId, level }, {

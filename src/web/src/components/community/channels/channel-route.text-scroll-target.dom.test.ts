@@ -1399,41 +1399,12 @@ describe("ChannelRoute message surface ownership", () => {
   })
 
   it.each([
-    {
-      label: "channel panel returns to server root without mounting parent backdrop",
-      returnHref: "/c/channels/server_1",
-      expectedBackTarget: "/c/channels/server_1",
-      expectedBackgroundHref: null as string | null,
-    },
-    {
-      label: "parent channel retains parent channel as visible backdrop",
-      returnHref: "/c/channels/server_1/parent_1",
-      expectedBackTarget: "/c/channels/server_1/parent_1",
-      expectedBackgroundHref: "/c/channels/server_1/parent_1",
-    },
-    {
-      label: "cross-channel msg_ref mounts previous channel as visible backdrop instead of parent",
-      returnHref: "/c/channels/server_1/channel_2",
-      expectedBackTarget: "/c/channels/server_1/channel_2",
-      expectedBackgroundHref: "/c/channels/server_1/channel_2",
-    },
-    {
-      label: "cross-scope /c/me jump omits parent backdrop and returns to /c/me",
-      returnHref: "/c/me",
-      expectedBackTarget: "/c/me",
-      expectedBackgroundHref: null as string | null,
-    },
-    {
-      label: "cold deep-link falls back to structural parent with parent backdrop",
-      returnHref: null as string | null,
-      expectedBackTarget: "/c/channels/server_1/parent_1",
-      expectedBackgroundHref: "/c/channels/server_1/parent_1",
-    },
-  ])("mobile thread back & swipe-reveal backdrop: $label", async ({
-    returnHref,
-    expectedBackTarget,
-    expectedBackgroundHref,
-  }) => {
+    ["channel panel", "/c/channels/server_1", "/c/channels/server_1", null],
+    ["parent channel", "/c/channels/server_1/parent_1", "/c/channels/server_1/parent_1", "/c/channels/server_1/parent_1"],
+    ["cross-channel", "/c/channels/server_1/channel_2", "/c/channels/server_1/channel_2", "/c/channels/server_1/channel_2"],
+    ["cross-scope", "/c/me", "/c/me", null],
+    ["cold deep-link", null, "/c/channels/server_1/parent_1", "/c/channels/server_1/parent_1"],
+  ] as const)("mobile thread back & backdrop (%s)", async (_label, returnHref, expectedBack, expectedBg) => {
     configureThreadRoute()
     mockBreakpoint.value = "mobile"
     mockNavigation.mobileReturnHref = returnHref
@@ -1441,86 +1412,52 @@ describe("ChannelRoute message surface ownership", () => {
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const now = "2026-12-26T00:00:00.000Z"
     const base = {
-      serverId: "server_1",
-      categoryId: "cat_1",
-      topic: "",
-      position: 0,
-      parentMessageId: null,
-      messageCount: 1,
-      archived: false,
-      muted: false,
-      lastMessageAt: now,
-      createdAt: now,
-      tags: [],
-      pending: false,
-      creatorId: "viewer_1",
+      serverId: "server_1", categoryId: "cat_1", topic: "", position: 0, parentMessageId: null,
+      messageCount: 1, archived: false, muted: false, lastMessageAt: now, createdAt: now, tags: [], pending: false, creatorId: "viewer_1",
     }
     await act(async () => {
       await registry.collections.channels.utils.writeInsert([
         channelSchema.parse({ ...base, id: "parent_1", name: "general", type: "text", parentChannelId: null }),
         channelSchema.parse({ ...base, id: "channel_2", name: "random", type: "text", parentChannelId: null }),
         channelSchema.parse({
-          ...base,
-          id: "channel_1",
-          name: "thread",
-          type: "thread",
-          parentChannelId: "parent_1",
-          parentMessageId: "opener_1",
+          ...base, id: "channel_1", name: "thread", type: "thread", parentChannelId: "parent_1", parentMessageId: "opener_1",
         }),
       ])
     })
-
-    let registeredPageBack: MobilePageBack | null = null
+    let registeredBack: MobilePageBack | null = null
     const pageBackRegistry = {
-      register: (request: MobilePageBack) => {
-        registeredPageBack = request
-        return () => {
-          if (registeredPageBack === request) registeredPageBack = null
-        }
+      register: (req: MobilePageBack) => {
+        registeredBack = req
+        return () => { if (registeredBack === req) registeredBack = null }
       },
     }
     let renderer!: ReturnType<typeof render>
     await act(async () => {
-      renderer = render(
-        React.createElement(
-          MobilePageBackContext.Provider,
-          { value: pageBackRegistry },
-          routeElement(),
-        ),
-      )
+      renderer = render(React.createElement(MobilePageBackContext.Provider, { value: pageBackRegistry }, routeElement()))
     })
     try {
       const layers = renderer.container.querySelectorAll<HTMLElement>("[data-mobile-page-active]")
-      const backgroundLayer = renderer.container.querySelector<HTMLElement>('[data-mobile-page-active="false"]')
-      if (expectedBackgroundHref) {
-        expect(layers).toHaveLength(2)
-        expect(backgroundLayer).not.toBeNull()
-        expect(backgroundLayer).not.toHaveAttribute("hidden")
-        expect(backgroundLayer?.querySelector("[data-community-target-href]"))
-          .toHaveAttribute("data-community-target-href", expectedBackgroundHref)
+      const bg = renderer.container.querySelector<HTMLElement>('[data-mobile-page-active="false"]')
+      expect(layers).toHaveLength(expectedBg ? 2 : 1)
+      if (expectedBg) {
+        expect(bg).not.toHaveAttribute("hidden")
+        expect(bg?.querySelector("[data-community-target-href]")).toHaveAttribute("data-community-target-href", expectedBg)
       } else {
-        expect(layers).toHaveLength(1)
-        expect(backgroundLayer).toBeNull()
+        expect(bg).toBeNull()
       }
-
-      // Verify MobilePage registered the exact swipe-back target (rejecting wrong parentPath).
-      const wrongTarget = expectedBackTarget === "/c/channels/server_1"
-        ? "/c/channels/server_1/parent_1"
-        : "/c/channels/server_1"
-      expect(registeredPageBack).toBeTypeOf("function")
-      expect(registeredPageBack!(wrongTarget)).toBe(false)
+      const wrong = expectedBack === "/c/channels/server_1" ? "/c/channels/server_1/parent_1" : "/c/channels/server_1"
+      expect(registeredBack!(wrong)).toBe(false)
       let accepted = false
-      act(() => { accepted = registeredPageBack!(expectedBackTarget) })
+      act(() => { accepted = registeredBack!(expectedBack) })
       expect(accepted).toBe(true)
-
       act(() => mockHeaderParentNavigate.current?.())
-      expect(mockUiHandlers.goBackMobile).toHaveBeenCalledExactlyOnceWith(expectedBackTarget)
+      expect(mockUiHandlers.goBackMobile).toHaveBeenCalledExactlyOnceWith(expectedBack)
     } finally {
       renderer.unmount()
     }
   })
 
-  it("keeps desktop thread header Back navigating to structural parent even when mobileReturnHref is server root", async () => {
+  it("keeps desktop thread Back navigating to structural parent even when mobileReturnHref is server root", async () => {
     configureThreadRoute()
     mockBreakpoint.value = "desktop"
     mockNavigation.mobileReturnHref = "/c/channels/server_1"
