@@ -181,158 +181,68 @@ function matchBuiltInCommunityRoute(
     }
   }
 
-  if (plan.route === "me-friends") {
-    const routeKey = "/c/me/friends"
+  const homeRoute = HOME_ROUTE_SPECS[plan.route]
+  if (homeRoute) {
     return {
-      routeKey,
-      href: buildAllowedHref(routeKey, search, ["tab"]),
+      routeKey: homeRoute.routeKey,
+      href: homeRoute.allowedParams
+        ? buildAllowedHref(homeRoute.routeKey, search, homeRoute.allowedParams)
+        : homeRoute.routeKey,
       kind: "home",
       ephemeral: false,
       supportsAnchorSeq: false,
-      defaultTitle: "Friends",
-      entity: { type: "home", section: "friends" },
-    }
-  }
-
-  if (plan.route === "me-machines") {
-    const routeKey = "/c/me/machines"
-    return {
-      routeKey,
-      href: routeKey,
-      kind: "home",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Machines",
-      entity: { type: "home", section: "machines" },
-    }
-  }
-
-  if (plan.route === "me-bots") {
-    const routeKey = "/c/me/bots"
-    return {
-      routeKey,
-      href: buildAllowedHref(routeKey, search, ["machineId"]),
-      kind: "home",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Bots",
-      entity: { type: "home", section: "bots" },
-    }
-  }
-
-  if (plan.route === "me-privacy") {
-    const routeKey = "/c/me/privacy"
-    return {
-      routeKey,
-      href: buildAllowedHref(routeKey, search, ["bot", "filter"]),
-      kind: "home",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Privacy",
-      entity: { type: "home", section: "privacy" },
-    }
-  }
-
-  if (plan.route === "me-schedule") {
-    const routeKey = "/c/me/schedule"
-    return {
-      routeKey,
-      href: routeKey,
-      kind: "home",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Schedule",
-      entity: { type: "home", section: "schedule" },
-    }
-  }
-
-  if (plan.route === "me-root") {
-    const routeKey = "/c/me"
-    return {
-      routeKey,
-      href: routeKey,
-      kind: "home",
-      ephemeral: false,
-      supportsAnchorSeq: false,
-      defaultTitle: "Home",
-      entity: { type: "home", section: "root" },
+      defaultTitle: homeRoute.defaultTitle,
+      entity: { type: "home", section: homeRoute.section },
     }
   }
 
   return null
 }
 
+const HOME_ROUTE_SPECS: Partial<
+  Record<
+    ReturnType<typeof resolveCommunityModulePlan>["route"],
+    {
+      routeKey: string
+      defaultTitle: string
+      section: Extract<TabRouteEntity, { type: "home" }>["section"]
+      allowedParams?: readonly string[]
+    }
+  >
+> = {
+  "me-friends": { routeKey: "/c/me/friends", defaultTitle: "Friends", section: "friends", allowedParams: ["tab"] },
+  "me-machines": { routeKey: "/c/me/machines", defaultTitle: "Machines", section: "machines" },
+  "me-bots": { routeKey: "/c/me/bots", defaultTitle: "Bots", section: "bots", allowedParams: ["machineId"] },
+  "me-privacy": { routeKey: "/c/me/privacy", defaultTitle: "Privacy", section: "privacy", allowedParams: ["bot", "filter"] },
+  "me-schedule": { routeKey: "/c/me/schedule", defaultTitle: "Schedule", section: "schedule" },
+  "me-root": { routeKey: "/c/me", defaultTitle: "Home", section: "root" },
+}
+
+function createBuiltInDescriptor(
+  kind: BuiltInTabKind,
+  defaultTitle: string,
+  supportsAnchorSeq: boolean,
+): TabKindDescriptor {
+  return {
+    kind,
+    priority: 0,
+    defaultTitle,
+    supportsAnchorSeq,
+    match: (pathname, search, hints) => {
+      const target = matchBuiltInCommunityRoute(pathname, search, hints)
+      return target && target.kind === kind ? target : null
+    },
+  }
+}
+
 const BUILT_IN_DESCRIPTORS: readonly TabKindDescriptor[] = [
-  {
-    kind: "channel",
-    priority: 0,
-    defaultTitle: "Channel",
-    supportsAnchorSeq: true,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "channel" ? target : null
-    },
-  },
-  {
-    kind: "forum",
-    priority: 0,
-    defaultTitle: "Forum",
-    supportsAnchorSeq: false,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "forum" ? target : null
-    },
-  },
-  {
-    kind: "post",
-    priority: 0,
-    defaultTitle: "Post",
-    supportsAnchorSeq: true,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "post" ? target : null
-    },
-  },
-  {
-    kind: "thread",
-    priority: 0,
-    defaultTitle: "Thread",
-    supportsAnchorSeq: true,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "thread" ? target : null
-    },
-  },
-  {
-    kind: "work",
-    priority: 0,
-    defaultTitle: "Work Thread",
-    supportsAnchorSeq: false,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "work" ? target : null
-    },
-  },
-  {
-    kind: "dm",
-    priority: 0,
-    defaultTitle: "Direct Message",
-    supportsAnchorSeq: true,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "dm" ? target : null
-    },
-  },
-  {
-    kind: "home",
-    priority: 0,
-    defaultTitle: "Home",
-    supportsAnchorSeq: false,
-    match: (pathname, search, hints) => {
-      const target = matchBuiltInCommunityRoute(pathname, search, hints)
-      return target && target.kind === "home" ? target : null
-    },
-  },
+  createBuiltInDescriptor("channel", "Channel", true),
+  createBuiltInDescriptor("forum", "Forum", false),
+  createBuiltInDescriptor("post", "Post", true),
+  createBuiltInDescriptor("thread", "Thread", true),
+  createBuiltInDescriptor("work", "Work Thread", false),
+  createBuiltInDescriptor("dm", "Direct Message", true),
+  createBuiltInDescriptor("home", "Home", false),
 ]
 
 export function createTabKindRegistry(

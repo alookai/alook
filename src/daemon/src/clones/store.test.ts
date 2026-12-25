@@ -21,6 +21,27 @@ afterEach(() => {
 });
 
 describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
+  function appendMsg(
+    store: LocalClonesStore,
+    agentId: string,
+    mainHandle: string,
+    text: string,
+    opts: { sender?: string; threadSeq?: number | null } = {},
+  ) {
+    const senderHandle = opts.sender ?? mainHandle;
+    return store.appendMessage(agentId, {
+      senderHandle,
+      isMain: senderHandle === mainHandle,
+      mainHandle,
+      threadSeq: opts.threadSeq ?? null,
+      text,
+    });
+  }
+
+  function agentInternals<T>(store: LocalClonesStore, agentId: string): T {
+    return (store as unknown as { agents: Map<string, T> }).agents.get(agentId)!;
+  }
+
   it("stays lazy at startup (0 files created/read) and persists history across restarts while never reusing historical handles", () => {
     const stateDir = makeStateDir();
     const store1 = new LocalClonesStore(stateDir);
@@ -29,34 +50,22 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const c1 = store1.createClone("bot-1", "Elwira#8700", "Check logs");
     expect(c1.handle).toMatch(/^Elwira#8700#\d{4}$/);
 
-    const root = store1.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Task: inspect logs",
-    });
+    const root = appendMsg(store1, "bot-1", "Elwira#8700", "Task: inspect logs");
     expect(root.message.seq).toBe("#1");
 
-    const reply = store1.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "Done @Elwira#8700",
-    });
+    const reply = appendMsg(store1, "bot-1", "Elwira#8700", "Done @Elwira#8700", { sender: c1.handle, threadSeq: 1 });
     expect(reply.message.seq).toBe("#2");
     expect(reply.message.channel).toBe("/.local/clones/#1");
     expect(reply.wakeTargets).toEqual(["Elwira#8700"]);
 
     // Even when a clone omits @Elwira#8700 in its thread reply, main bot is still woken.
-    const unmentionedReply = store1.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "Follow-up without explicit mention",
-    });
+    const unmentionedReply = appendMsg(
+      store1,
+      "bot-1",
+      "Elwira#8700",
+      "Follow-up without explicit mention",
+      { sender: c1.handle, threadSeq: 1 },
+    );
     expect(unmentionedReply.wakeTargets).toEqual(["Elwira#8700"]);
 
     // Deleting clone or closing store keeps persistent JSONL history intact.
@@ -95,48 +104,16 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const cloneB = store.createClone("bot-1", "Elwira#8700", "Task B");
 
     // Two unmentioned root openers: #1 (for A) and #2 (for B) — under mention-only root neither clone wakes
-    const r1 = store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Thread A root",
-    });
-    expect(r1.wakeTargets).toEqual([]);
-    store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Thread B root",
-    });
+    expect(appendMsg(store, "bot-1", "Elwira#8700", "Thread A root").wakeTargets).toEqual([]);
+    appendMsg(store, "bot-1", "Elwira#8700", "Thread B root");
 
     // Mention Clone A in #1, Clone B in #2 -> side threads stay strictly isolated
-    const mA = store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${cloneA.handle} secret work A`,
-    });
-    expect(mA.wakeTargets).toEqual([cloneA.handle]);
+    const msgA = appendMsg(store, "bot-1", "Elwira#8700", `@${cloneA.handle} secret work A`, { threadSeq: 1 });
+    expect(msgA.wakeTargets).toEqual([cloneA.handle]);
     // Follow-up in #1 WITHOUT @mention still wakes participant Clone A, NOT Clone B
-    const mA2 = store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "follow-up A without mention",
-    });
-    expect(mA2.wakeTargets).toEqual([cloneA.handle]);
-    const mB = store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 2,
-      text: `@${cloneB.handle} secret work B`,
-    });
-    expect(mB.wakeTargets).toEqual([cloneB.handle]);
+    expect(appendMsg(store, "bot-1", "Elwira#8700", "follow-up A without mention", { threadSeq: 1 }).wakeTargets).toEqual([cloneA.handle]);
+    const msgB = appendMsg(store, "bot-1", "Elwira#8700", `@${cloneB.handle} secret work B`, { threadSeq: 2 });
+    expect(msgB.wakeTargets).toEqual([cloneB.handle]);
 
     const batchA = store.issueUnreadBatch("bot-1", cloneA.handle, { isMain: false });
     expect(batchA.messages.map((m) => m.content.text)).toEqual([
@@ -157,71 +134,29 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const c1 = store.createClone("bot-1", "Elwira#8700", "A");
     const c2 = store.createClone("bot-1", "Elwira#8700", "B");
 
-    store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Root",
-    });
+    appendMsg(store, "bot-1", "Elwira#8700", "Root");
 
     // Turn 1 & 2: clones bounce normally (main is also notified under `all` parity)
-    const t1 = store.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c2.handle} ping 1`,
-    });
+    const t1 = appendMsg(store, "bot-1", "Elwira#8700", `@${c2.handle} ping 1`, { sender: c1.handle, threadSeq: 1 });
     expect(t1.wakeTargets).toEqual(["Elwira#8700", c2.handle]);
     expect(t1.circuitBreakerNotice).toBeUndefined();
 
-    const t2 = store.appendMessage("bot-1", {
-      senderHandle: c2.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c1.handle} pong 2`,
-    });
+    const t2 = appendMsg(store, "bot-1", "Elwira#8700", `@${c1.handle} pong 2`, { sender: c2.handle, threadSeq: 1 });
     expect(t2.wakeTargets).toEqual(["Elwira#8700", c1.handle]);
 
     // Turn 3 with @everyone MUST still trip the circuit breaker (not bypassed by waking main)
-    const t3 = store.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "@everyone ping 3",
-    });
+    const t3 = appendMsg(store, "bot-1", "Elwira#8700", "@everyone ping 3", { sender: c1.handle, threadSeq: 1 });
     expect(t3.circuitBreakerNotice).toBeDefined();
     expect(t3.wakeTargets).toEqual(["Elwira#8700"]);
 
     // Turn 4 after @system pause notice MUST stay tripped until main speaks (P2-1)
-    const t4 = store.appendMessage("bot-1", {
-      senderHandle: c2.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c1.handle} trying to resume without main`,
-    });
+    const t4 = appendMsg(store, "bot-1", "Elwira#8700", `@${c1.handle} trying to resume without main`, { sender: c2.handle, threadSeq: 1 });
     expect(t4.circuitBreakerNotice).toBeDefined();
     expect(t4.wakeTargets).toEqual(["Elwira#8700"]);
 
     // Main speaks -> streak resets
-    store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c1.handle} continue`,
-    });
-    const t5 = store.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c2.handle} resumed`,
-    });
+    appendMsg(store, "bot-1", "Elwira#8700", `@${c1.handle} continue`, { threadSeq: 1 });
+    const t5 = appendMsg(store, "bot-1", "Elwira#8700", `@${c2.handle} resumed`, { sender: c1.handle, threadSeq: 1 });
     expect(t5.circuitBreakerNotice).toBeUndefined();
     expect(t5.wakeTargets).toEqual(["Elwira#8700", c2.handle]);
   });
@@ -230,20 +165,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const store = new LocalClonesStore(makeStateDir());
     const c1 = store.createClone("bot-1", "Elwira#8700", "Worker");
 
-    store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Root",
-    });
-    store.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "@Elwira#8700 first update",
-    });
+    appendMsg(store, "bot-1", "Elwira#8700", "Root");
+    appendMsg(store, "bot-1", "Elwira#8700", "@Elwira#8700 first update", { sender: c1.handle, threadSeq: 1 });
 
     // Main has unread in #1 -> alignment blocked
     expect(store.checkAlignment("bot-1", "Elwira#8700", 1, true).blocked).toBe(true);
@@ -253,13 +176,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     b1.commitDelivery();
 
     // Second message arrives -> new beacon cumulatively covers both
-    store.appendMessage("bot-1", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "@Elwira#8700 second update",
-    });
+    appendMsg(store, "bot-1", "Elwira#8700", "@Elwira#8700 second update", { sender: c1.handle, threadSeq: 1 });
     const b2 = store.issueUnreadBatch("bot-1", "Elwira#8700", { isMain: true });
     expect(b2.messages).toHaveLength(1);
     expect(b2.messages[0]!.content.text).toBe("@Elwira#8700 second update");
@@ -274,13 +191,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     // once explicitly mentioned on root, c1 aligns on that root message, while an unjoined side thread never blocks.
     expect(store.checkAlignment("bot-1", c1.handle, null, false).blocked).toBe(false);
     expect(store.pullInbox("bot-1", c1.handle, { isMain: false }).messages).toHaveLength(0);
-    store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: `@${c1.handle} root ping`,
-    });
+    appendMsg(store, "bot-1", "Elwira#8700", `@${c1.handle} root ping`);
     expect(store.checkAlignment("bot-1", c1.handle, null, false).blocked).toBe(true);
     const pulledRoot = store.pullInbox("bot-1", c1.handle, { isMain: false });
     expect(pulledRoot.messages.map((m) => m.content.text)).toEqual([`@${c1.handle} root ping`]);
@@ -288,25 +199,12 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(store.checkAlignment("bot-1", c1.handle, 999, false).blocked).toBe(false);
 
     // CJK punctuation, CJK-adjacent, comma-separated, and 5-digit discriminator mentions all wake properly
-    const cjkWake = store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      // cjk-fixture
-      text: `请@${c1.handle}看一下`,
-    });
-    expect(cjkWake.wakeTargets).toEqual([c1.handle]);
+    // cjk-fixture
+    expect(appendMsg(store, "bot-1", "Elwira#8700", `请@${c1.handle}看一下`, { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
 
     const c2 = store.createClone("bot-1", "Elwira#8700", "Born later");
     // Newly created clone must NOT replay pre-birth messages or hit 409 on them
-    store.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: `@${c1.handle},@${c2.handle} new root task`,
-    });
+    appendMsg(store, "bot-1", "Elwira#8700", `@${c1.handle},@${c2.handle} new root task`);
     const c2Batch = store.issueUnreadBatch("bot-1", c2.handle, { isMain: false });
     expect(c2Batch.messages).toHaveLength(1);
     expect(c2Batch.messages[0]!.content.text).toContain("new root task");
@@ -316,29 +214,10 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     // Widened 5-digit discriminator handles parse in side threads; email addresses do not
     const c5 = store.createClone("bot-5", "Bot#12345", "Widened");
-    store.appendMessage("bot-5", {
-      senderHandle: "Bot#12345",
-      isMain: true,
-      mainHandle: "Bot#12345",
-      threadSeq: null,
-      text: "Thread for bot-5",
-    });
-    const emailOnly = store.appendMessage("bot-5", {
-      senderHandle: "Bot#12345",
-      isMain: true,
-      mainHandle: "Bot#12345",
-      threadSeq: 1,
-      text: `foo@${c5.handle} is an email`,
-    });
-    expect(emailOnly.wakeTargets).toEqual([]);
-    const w5 = store.appendMessage("bot-5", {
-      senderHandle: "Bot#12345",
-      isMain: true,
-      mainHandle: "Bot#12345",
-      threadSeq: 1,
-      text: `foo@${c5.handle} vs @${c5.handle} ok`,
-    });
-    expect(w5.wakeTargets).toEqual([c5.handle]);
+    appendMsg(store, "bot-5", "Bot#12345", "Thread for bot-5");
+    expect(appendMsg(store, "bot-5", "Bot#12345", `foo@${c5.handle} is an email`, { threadSeq: 1 }).wakeTargets).toEqual([]);
+    const mentionOk = appendMsg(store, "bot-5", "Bot#12345", `foo@${c5.handle} vs @${c5.handle} ok`, { threadSeq: 1 });
+    expect(mentionOk.wakeTargets).toEqual([c5.handle]);
   });
 
   it("defaults maxClonesPerAgent to 32 and rejects the 33rd active clone", () => {
@@ -366,14 +245,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     // Multi-byte UTF-8 (CJK + emoji) messages triggering byte compaction
     for (let i = 1; i <= 15; i += 1) {
-      store.appendMessage("bot-1", {
-        senderHandle: "Elwira#8700",
-        isMain: true,
-        mainHandle: "Elwira#8700",
-        threadSeq: null,
-        // cjk-fixture
-        text: `中文消息🔥-${i}-${"甲".repeat(40)}`,
-      });
+      // cjk-fixture
+      appendMsg(store, "bot-1", "Elwira#8700", `中文消息🔥-${i}-${"甲".repeat(40)}`);
     }
     const page = store.readHistory("bot-1", { threadSeq: null, limit: 50 });
     expect(page.items.length).toBeLessThanOrEqual(10);
@@ -388,41 +261,23 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     // cjk-fixture
     expect(afterRecovery.items.at(-1)!.content.text).toContain("中文消息🔥-15-");
     // Appending after recovery keeps byte offsets intact
-    const next = reloaded.appendMessage("bot-1", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "post-recovery-ok",
-    });
+    const next = appendMsg(reloaded, "bot-1", "Elwira#8700", "post-recovery-ok");
     expect(reloaded.readHistory("bot-1", { threadSeq: null, limit: 1 }).items[0]!.content.text).toBe("post-recovery-ok");
     expect(next.message.seq).toBe("#16");
 
     // P2-5: Tripped circuit breaker must NOT register unjoined sibling clone in cloneThreads
     const a = reloaded.createClone("bot-cb", "Elwira#8700", "A");
     const b = reloaded.createClone("bot-cb", "Elwira#8700", "B");
-    const opener = reloaded.appendMessage("bot-cb", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Thread root",
-    });
+    const opener = appendMsg(reloaded, "bot-cb", "Elwira#8700", "Thread root");
     const rootSeq = Number(opener.message.seq.slice(1));
-    reloaded.appendMessage("bot-cb", {
-      senderHandle: a.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: rootSeq,
-      text: `@${a.handle} self step 1`,
-    });
-    const tripped = reloaded.appendMessage("bot-cb", {
-      senderHandle: a.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: rootSeq,
-      text: `@${b.handle} ping b on tripped turn`,
-    });
+    appendMsg(reloaded, "bot-cb", "Elwira#8700", `@${a.handle} self step 1`, { sender: a.handle, threadSeq: rootSeq });
+    const tripped = appendMsg(
+      reloaded,
+      "bot-cb",
+      "Elwira#8700",
+      `@${b.handle} ping b on tripped turn`,
+      { sender: a.handle, threadSeq: rootSeq },
+    );
     expect(tripped.circuitBreakerNotice).toBeDefined();
     expect(tripped.wakeTargets).toEqual(["Elwira#8700"]);
     // Clone B was never joined to side thread rootSeq because breaker tripped (only root #1 is visible)
@@ -433,13 +288,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const bigStore = new LocalClonesStore(makeStateDir());
     const cBig = bigStore.createClone("bot-big", "Elwira#8700", "Big");
     for (let i = 1; i <= 5; i += 1) {
-      bigStore.appendMessage("bot-big", {
-        senderHandle: "Elwira#8700",
-        isMain: true,
-        mainHandle: "Elwira#8700",
-        threadSeq: null,
-        text: `@${cBig.handle} ${"x".repeat(400)}-${i}`,
-      });
+      appendMsg(bigStore, "bot-big", "Elwira#8700", `@${cBig.handle} ${"x".repeat(400)}-${i}`);
     }
     const capped = bigStore.issueUnreadBatch("bot-big", cBig.handle, { isMain: false, max: 20, maxBytes: 1000 });
     expect(capped.messages.length).toBeGreaterThanOrEqual(1);
@@ -458,20 +307,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     store1.setCloneExternalSessionId("bot-p", c1.handle, "sess-persisted-1");
     store1.setCloneStatus("bot-p", c1.handle, "working");
 
-    store1.appendMessage("bot-p", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Historical root",
-    });
-    store1.appendMessage("bot-p", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c1.handle} pre-restart work`,
-    });
+    appendMsg(store1, "bot-p", "Elwira#8700", "Historical root");
+    appendMsg(store1, "bot-p", "Elwira#8700", `@${c1.handle} pre-restart work`, { threadSeq: 1 });
     expect(fs.existsSync(path.join(dir, "bot-p.clones.json"))).toBe(true);
     store1.closeAll();
 
@@ -492,14 +329,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     // Pre-restart messages do NOT replay as unread; new @mention after restart wakes cleanly
     expect(store2.issueUnreadBatch("bot-p", c1.handle, { isMain: false }).messages).toHaveLength(0);
-    const afterRestart = store2.appendMessage("bot-p", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c1.handle} post-restart work`,
-    });
-    expect(afterRestart.wakeTargets).toEqual([c1.handle]);
+    expect(appendMsg(store2, "bot-p", "Elwira#8700", `@${c1.handle} post-restart work`, { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
     const postBatch = store2.issueUnreadBatch("bot-p", c1.handle, { isMain: false });
     expect(postBatch.messages.map((m) => m.content.text)).toEqual([`@${c1.handle} post-restart work`]);
 
@@ -595,31 +425,17 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(unused.lastSpokeAt).toBe(Date.parse(unused.createdAt));
     expect(store.deleteClone("bot-h", unused.handle)?.handle).toBe(unused.handle);
     expect(store.listClones("bot-h")).toHaveLength(0);
-    const internals = (store as unknown as {
-      agents: Map<string, { usedHandles: Set<string> }>;
-    }).agents.get("bot-h")!;
+    const internals = agentInternals<{ usedHandles: Set<string> }>(store, "bot-h");
     expect(internals.usedHandles.has(unused.handle.toLowerCase())).toBe(false);
 
     // 2. lastSpokeAt does NOT advance on main's @handle or @everyone messages — ONLY when clone itself speaks
     const spoken = store.createClone("bot-h", "Elwira#8700", "Spoke once");
     const initialSpokeAt = spoken.lastSpokeAt;
     await new Promise((r) => setTimeout(r, 15));
-    store.appendMessage("bot-h", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: `@${spoken.handle} @everyone ping`,
-    });
+    appendMsg(store, "bot-h", "Elwira#8700", `@${spoken.handle} @everyone ping`);
     expect(store.getClone("bot-h", spoken.handle)?.lastSpokeAt).toBe(initialSpokeAt);
 
-    store.appendMessage("bot-h", {
-      senderHandle: spoken.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Hello @Elwira#8700",
-    });
+    appendMsg(store, "bot-h", "Elwira#8700", "Hello @Elwira#8700", { sender: spoken.handle });
     const afterSpeakAt = store.getClone("bot-h", spoken.handle)!.lastSpokeAt;
     expect(afterSpeakAt).toBeGreaterThan(initialSpokeAt);
 
@@ -630,19 +446,11 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     // Delete clone WITH retained message -> kept in usedHandles until compaction rolls its message off
     storeRestart.deleteClone("bot-h", spoken.handle);
-    const internals2 = (storeRestart as unknown as {
-      agents: Map<string, { usedHandles: Set<string> }>;
-    }).agents.get("bot-h")!;
+    const internals2 = agentInternals<{ usedHandles: Set<string> }>(storeRestart, "bot-h");
     expect(internals2.usedHandles.has(spoken.handle.toLowerCase())).toBe(true);
 
     for (let i = 0; i < 6; i += 1) {
-      storeRestart.appendMessage("bot-h", {
-        senderHandle: "Elwira#8700",
-        isMain: true,
-        mainHandle: "Elwira#8700",
-        threadSeq: null,
-        text: `Rolling filler ${i}`,
-      });
+      appendMsg(storeRestart, "bot-h", "Elwira#8700", `Rolling filler ${i}`);
     }
     expect(internals2.usedHandles.has(spoken.handle.toLowerCase())).toBe(false);
 
@@ -661,35 +469,16 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const c1 = store1.createClone("bot-t", "Elwira#8700", "Thread participant");
     const c2 = store1.createClone("bot-t", "Elwira#8700", "Bystander");
 
-    store1.appendMessage("bot-t", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: "Task root #1",
-    });
+    appendMsg(store1, "bot-t", "Elwira#8700", "Task root #1");
     // Mention c1 in side thread /#1 (c1 has not even spoken yet)
-    store1.appendMessage("bot-t", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: `@${c1.handle} join side thread`,
-    });
+    appendMsg(store1, "bot-t", "Elwira#8700", `@${c1.handle} join side thread`, { threadSeq: 1 });
     // Updating externalSessionId must preserve persisted threads
     store1.setCloneExternalSessionId("bot-t", c1.handle, "sid-t-1", "codex-cli");
     store1.closeAll();
 
     // Restart: follow-up in /#1 WITHOUT @handle wakes c1 (not c2), delivers unread, and enforces alignment
     const store2 = new LocalClonesStore(dir);
-    const followUp = store2.appendMessage("bot-t", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "Follow-up without mention",
-    });
-    expect(followUp.wakeTargets).toEqual([c1.handle]);
+    expect(appendMsg(store2, "bot-t", "Elwira#8700", "Follow-up without mention", { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
     expect(store2.checkAlignment("bot-t", c1.handle, 1, false).blocked).toBe(true);
     expect(store2.checkAlignment("bot-t", c2.handle, 1, false).blocked).toBe(false);
     const batch = store2.issueUnreadBatch("bot-t", c1.handle, { isMain: false });
@@ -698,13 +487,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(store2.checkAlignment("bot-t", c1.handle, 1, false).blocked).toBe(false);
 
     // Clone speaks in /#1 -> lastSpokeAt updates and threads:[1] remains persisted
-    store2.appendMessage("bot-t", {
-      senderHandle: c1.handle,
-      isMain: false,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "Acked and working",
-    });
+    appendMsg(store2, "bot-t", "Elwira#8700", "Acked and working", { sender: c1.handle, threadSeq: 1 });
     store2.closeAll();
 
     // Legacy .clones.json (missing `threads` key) seeds side threads from JSONL where clone spoke
@@ -714,13 +497,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     fs.writeFileSync(clonesFile, JSON.stringify(rawPersisted), "utf8");
 
     const store3 = new LocalClonesStore(dir);
-    const legacyFollowUp = store3.appendMessage("bot-t", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: 1,
-      text: "Legacy follow-up without mention",
-    });
+    const legacyFollowUp = appendMsg(store3, "bot-t", "Elwira#8700", "Legacy follow-up without mention", { threadSeq: 1 });
     expect(legacyFollowUp.wakeTargets).toEqual([c1.handle]);
     store3.closeAll();
   });
@@ -729,13 +506,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const dir = makeStateDir();
     const store1 = new LocalClonesStore(dir, { maxClonesPerAgent: 2, maxMessagesPerAgent: 4 });
     const c1 = store1.createClone("bot-m", "Elwira#8700", "Mentioned only");
-    store1.appendMessage("bot-m", {
-      senderHandle: "Elwira#8700",
-      isMain: true,
-      mainHandle: "Elwira#8700",
-      threadSeq: null,
-      text: `@${c1.handle} please check`,
-    });
+    appendMsg(store1, "bot-m", "Elwira#8700", `@${c1.handle} please check`);
     // c1 never spoke, only mentioned in retained history, then deleted
     expect(store1.deleteClone("bot-m", c1.handle)?.handle).toBe(c1.handle);
     store1.closeAll();
@@ -744,9 +515,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 2, maxMessagesPerAgent: 4 });
     // Trigger lazy load
     store2.readHistory("bot-m", { threadSeq: null });
-    const internals = (store2 as unknown as {
-      agents: Map<string, { usedHandles: Set<string> }>;
-    }).agents.get("bot-m")!;
+    const internals = agentInternals<{ usedHandles: Set<string> }>(store2, "bot-m");
     expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(true);
 
     // Even if all other 9,999 handles are occupied, allocateCloneHandle refuses to reuse the mentioned handle
@@ -778,54 +547,28 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect([...extractMentionTargets(`foo@${c1.handle} \\@${c1.handle} /@${c1.handle} @${c1.handle}extra`).handlesLower]).toEqual([]);
 
     // Open thread #1, then mention spaced clone c1 in side thread #1 -> wakes c1 (not c2) and enrolls c1 in thread #1
-    store1.appendMessage("bot-evan", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "Spaced bot task root",
-    });
-    const handoff = store1.appendMessage("bot-evan", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: 1,
-      text: `@${c1.handle} please review`,
-    });
-    expect(handoff.wakeTargets).toEqual([c1.handle]);
+    appendMsg(store1, "bot-evan", mainHandle, "Spaced bot task root");
+    expect(appendMsg(store1, "bot-evan", mainHandle, `@${c1.handle} please review`, { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
 
     // Follow-up in thread #1 without @mention still wakes c1 via persisted cloneThreads
-    const followUp = store1.appendMessage("bot-evan", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: 1,
-      text: "Any updates?",
-    });
-    expect(followUp.wakeTargets).toEqual([c1.handle]);
+    expect(appendMsg(store1, "bot-evan", mainHandle, "Any updates?", { threadSeq: 1 }).wakeTargets).toEqual([c1.handle]);
 
     // Spaced clone replies mentioning spaced main -> wakes main
-    const reply = store1.appendMessage("bot-evan", {
-      senderHandle: c1.handle,
-      isMain: false,
+    const spacedReply = appendMsg(
+      store1,
+      "bot-evan",
       mainHandle,
-      threadSeq: 1,
-      text: `@${mainHandle} review complete`,
-    });
-    expect(reply.wakeTargets).toEqual([mainHandle]);
+      `@${mainHandle} review complete`,
+      { sender: c1.handle, threadSeq: 1 },
+    );
+    expect(spacedReply.wakeTargets).toEqual([mainHandle]);
 
     // Legacy JSONL record without senderRole: inferSenderRole classifies spaced clone as "clone" and spaced main as "main"
     expect(inferSenderRole({ seq: 10, threadSeq: 1, sender: c1.handle, text: "hi", time: new Date().toISOString() }, c1.handle)).toBe("clone");
     expect(inferSenderRole({ seq: 11, threadSeq: 1, sender: mainHandle, text: "hi", time: new Date().toISOString() }, mainHandle)).toBe("main");
 
     // Mention c2 (never spoke!) then delete c2 -> retained mention must stay reserved in usedHandles across restart
-    store1.appendMessage("bot-evan", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: 1,
-      text: `FYI @${c2.handle}`,
-    });
+    appendMsg(store1, "bot-evan", mainHandle, `FYI @${c2.handle}`, { threadSeq: 1 });
     expect(store1.deleteClone("bot-evan", c2.handle)?.handle).toBe(c2.handle);
     store1.closeAll();
 
@@ -844,9 +587,10 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 3 });
     store2.readHistory("bot-evan", { threadSeq: null });
-    const internals = (store2 as unknown as {
-      agents: Map<string, { index: Array<{ senderLower: string; senderRole: string }>; usedHandles: Set<string> }>;
-    }).agents.get("bot-evan")!;
+    const internals = agentInternals<{
+      index: Array<{ senderLower: string; senderRole: string }>;
+      usedHandles: Set<string>;
+    }>(store2, "bot-evan");
     expect(internals.index.some((e) => e.senderLower === c1.handle.toLowerCase() && e.senderRole === "clone")).toBe(true);
     expect(internals.index.some((e) => e.senderLower === mainHandle.toLowerCase() && e.senderRole === "main")).toBe(true);
     expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(true);
@@ -881,22 +625,14 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(store1.pullInbox("bot-iso", c2.handle, { isMain: false }).messages).toEqual([]);
 
     // Notice also does not count toward maxConsecutiveCloneTurns
-    const c2Reply = store1.appendMessage("bot-iso", {
-      senderHandle: c2.handle,
-      isMain: false,
-      mainHandle,
-      threadSeq: null,
-      text: "Still working fine",
-    });
+    const c2Reply = appendMsg(store1, "bot-iso", mainHandle, "Still working fine", { sender: c2.handle });
     expect(c2Reply.circuitBreakerNotice).toBeUndefined();
     store1.closeAll();
 
     // Persisted mainOnly survives JSONL reload
     const store2 = new LocalClonesStore(dir);
     store2.readHistory("bot-iso", { threadSeq: null });
-    const internals = (store2 as unknown as {
-      agents: Map<string, { index: Array<{ seq: number; mainOnly?: true }> }>;
-    }).agents.get("bot-iso")!;
+    const internals = agentInternals<{ index: Array<{ seq: number; mainOnly?: true }> }>(store2, "bot-iso");
     expect(internals.index.find((e) => e.seq === 1)?.mainOnly).toBe(true);
     store2.closeAll();
   });
@@ -952,29 +688,11 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const mainHandle = "Maia#6751";
     const c1 = store.createClone("bot-idx", mainHandle, "Index check");
 
-    const root1 = store.appendMessage("bot-idx", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: `root 1 @${c1.handle}`,
-    });
+    const root1 = appendMsg(store, "bot-idx", mainHandle, `root 1 @${c1.handle}`);
     const thread1 = Number(root1.message.seq.slice(1));
     for (let i = 0; i < 6; i += 1) {
-      store.appendMessage("bot-idx", {
-        senderHandle: mainHandle,
-        isMain: true,
-        mainHandle,
-        threadSeq: null,
-        text: `root msg ${i} @${c1.handle}`,
-      });
-      store.appendMessage("bot-idx", {
-        senderHandle: mainHandle,
-        isMain: true,
-        mainHandle,
-        threadSeq: thread1,
-        text: `thread msg ${i} @${c1.handle}`,
-      });
+      appendMsg(store, "bot-idx", mainHandle, `root msg ${i} @${c1.handle}`);
+      appendMsg(store, "bot-idx", mainHandle, `thread msg ${i} @${c1.handle}`, { threadSeq: thread1 });
     }
 
     const afterPage = store.readHistory("bot-idx", { threadSeq: null, after: 1, limit: 3 });
@@ -1008,16 +726,10 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const store = new LocalClonesStore(dir, { maxMessagesPerAgent: 10 });
     const mainHandle = "Maia#6751";
     const getUsedHandles = (): Set<string> =>
-      (store as unknown as { agents: Map<string, { usedHandles: Set<string> }> }).agents.get("bot-res")!.usedHandles;
+      agentInternals<{ usedHandles: Set<string> }>(store, "bot-res").usedHandles;
 
     // Seed agent state
-    store.appendMessage("bot-res", {
-      senderHandle: mainHandle,
-      isMain: true,
-      mainHandle,
-      threadSeq: null,
-      text: "hello @Maia#6751#1111",
-    });
+    appendMsg(store, "bot-res", mainHandle, "hello @Maia#6751#1111");
 
     // Unreferenced handle is removed from usedHandles upon release
     const releaseUnused = store.reserveHandle("bot-res", "Maia#6751#2222");
@@ -1032,13 +744,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
 
     // Once compaction drops the message referencing Maia#6751#1111, releasing a reservation removes it
     for (let i = 0; i < 12; i += 1) {
-      store.appendMessage("bot-res", {
-        senderHandle: mainHandle,
-        isMain: true,
-        mainHandle,
-        threadSeq: null,
-        text: `filler ${i}`,
-      });
+      appendMsg(store, "bot-res", mainHandle, `filler ${i}`);
     }
     expect(getUsedHandles().has("maia#6751#1111")).toBe(false);
     const releasePostCompact = store.reserveHandle("bot-res", "Maia#6751#1111");
@@ -1047,23 +753,6 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(getUsedHandles().has("maia#6751#1111")).toBe(false);
     store.closeAll();
   });
-
-  function appendMsg(
-    store: LocalClonesStore,
-    agentId: string,
-    mainHandle: string,
-    text: string,
-    opts: { sender?: string; threadSeq?: number | null } = {},
-  ) {
-    const senderHandle = opts.sender ?? mainHandle;
-    return store.appendMessage(agentId, {
-      senderHandle,
-      isMain: senderHandle === mainHandle,
-      mainHandle,
-      threadSeq: opts.threadSeq ?? null,
-      text,
-    });
-  }
 
   it("enforces mention-only root wake, unread, and 409 isolation while keeping history readable and side threads intact", () => {
     const store = new LocalClonesStore(makeStateDir());

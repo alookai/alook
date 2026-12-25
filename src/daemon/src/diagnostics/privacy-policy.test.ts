@@ -142,54 +142,58 @@ type ProjectionFieldRule = (
   | { type: "enum_array"; values: readonly string[]; maxItems: number; dropUnknown: true }
 ) & { optional?: true };
 
+const INT_0: ProjectionFieldRule = { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER };
+const INT_1: ProjectionFieldRule = { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER };
+const OPT_NUM_0: ProjectionFieldRule = { type: "number", min: 0, max: Number.MAX_VALUE, optional: true };
+
 const FSM_FIELD_RULES: Readonly<Record<string, ProjectionFieldRule>> = {
   recordKind: { type: "enum", values: ["fsm"] },
   agentId: { type: "string", maxChars: 128 },
   event: { type: "enum", values: EXPECTED_MANAGER_EVENTS },
   status: { type: "enum", values: EXPECTED_AGENT_STATUSES },
   turnActive: { type: "boolean" },
-  inbox: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
-  lastDeliverAt: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
-  lastProgressAt: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
-  lastNativeActivityAt: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
+  inbox: INT_0,
+  lastDeliverAt: { ...INT_0, nullable: true },
+  lastProgressAt: INT_0,
+  lastNativeActivityAt: { ...INT_0, optional: true },
   lastNativeActivityKind: { type: "enum", values: EXPECTED_NATIVE_ACTIVITY_KINDS, nullable: true, optional: true },
   runtimePhase: { type: "enum", values: EXPECTED_RUNTIME_PHASES, optional: true },
   backendTurnId: { type: "string", maxChars: 512, nullable: true, optional: true },
-  turnSilenceBudgetMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
-  nativeDeadlineAt: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true, optional: true },
-  recoveryExtensionsUsed: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
-  idleSince: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
+  turnSilenceBudgetMs: { ...INT_0, optional: true },
+  nativeDeadlineAt: { ...INT_0, nullable: true, optional: true },
+  recoveryExtensionsUsed: { ...INT_0, optional: true },
+  idleSince: { ...INT_0, nullable: true },
   resetting: { type: "boolean" },
-  resettingSince: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
-  stoppingSince: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
+  resettingSince: { ...INT_0, nullable: true },
+  stoppingSince: { ...INT_0, nullable: true },
   deliveryPhase: { type: "enum", values: EXPECTED_DELIVERY_PHASES },
-  physicalOpenCount: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  turnCount: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  commandAdmissionCount: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  commandAdmissionLatencyTotalMs: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  queueDwellCount: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  queueDwellTotalMs: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  sseReconnectCount: { type: "number", min: 0, max: Number.MAX_VALUE, optional: true },
-  outstandingToolUses: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
-  anonymousOutstandingToolUses: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
-  toolLifecycleMismatchCount: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
+  physicalOpenCount: OPT_NUM_0,
+  turnCount: OPT_NUM_0,
+  commandAdmissionCount: OPT_NUM_0,
+  commandAdmissionLatencyTotalMs: OPT_NUM_0,
+  queueDwellCount: OPT_NUM_0,
+  queueDwellTotalMs: OPT_NUM_0,
+  sseReconnectCount: OPT_NUM_0,
+  outstandingToolUses: { ...INT_0, optional: true },
+  anonymousOutstandingToolUses: { ...INT_0, optional: true },
+  toolLifecycleMismatchCount: { ...INT_0, optional: true },
   resumeOutcome: { type: "enum", values: ["not_requested", "pending", "resumed", "unverified", "reset_required", "failed"], optional: true },
   terminalOwnerKind: { type: "enum", values: ["transport_request", "vendor_message", "prompt_invocation", "lane_generation"], optional: true },
   effects: { type: "enum_array", values: EXPECTED_MANAGER_EFFECTS, maxItems: 32, dropUnknown: true },
-  nowMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
+  nowMs: INT_0,
   timeIso: { type: "timestamp" },
-  sinceProgressMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
-  sinceNativeActivityMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
-  sinceDeliverMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
-  sinceStoppingMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
+  sinceProgressMs: INT_0,
+  sinceNativeActivityMs: { ...INT_0, optional: true },
+  sinceDeliverMs: { ...INT_0, nullable: true },
+  sinceStoppingMs: { ...INT_0, nullable: true },
   traceTurnId: { type: "string", maxChars: 1_024, optional: true },
-  daemonTurnOrdinal: { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER, optional: true },
-  spawnOrdinal: { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER, optional: true },
-  turnOrdinal: { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER, optional: true },
+  daemonTurnOrdinal: { ...INT_1, optional: true },
+  spawnOrdinal: { ...INT_1, optional: true },
+  turnOrdinal: { ...INT_1, optional: true },
   launchIdSnapshot: { type: "string", maxChars: 1_024, nullable: true, optional: true },
   endReason: { type: "enum", values: ["errored"], optional: true },
   terminationCause: { type: "enum", values: EXPECTED_TERMINATION_CAUSES, maxChars: 64, unknownBucket: "other", optional: true },
-  exitCode: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true, optional: true },
+  exitCode: { ...INT_0, nullable: true, optional: true },
   exitSignal: { type: "enum", values: EXPECTED_EXIT_SIGNALS, maxChars: 64, nullable: true, unknownBucket: "other", optional: true },
   abnormal: { type: "boolean", optional: true },
   spawnFailureReason: { type: "enum", values: EXPECTED_SPAWN_FAILURE_REASONS, maxChars: 64, unknownBucket: "other", optional: true },
@@ -201,12 +205,12 @@ const TURN_SPAN_FIELD_RULES: Readonly<Record<string, ProjectionFieldRule>> = {
   agentId: { type: "string", maxChars: 128 },
   event: { type: "enum", values: EXPECTED_TURN_SPAN_EVENTS },
   effects: { type: "enum_array", values: EXPECTED_MANAGER_EFFECTS, maxItems: 32, dropUnknown: true },
-  nowMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
+  nowMs: INT_0,
   timeIso: { type: "timestamp" },
   traceTurnId: { type: "string", maxChars: 1_024 },
-  daemonTurnOrdinal: { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER },
-  spawnOrdinal: { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER },
-  turnOrdinal: { type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER },
+  daemonTurnOrdinal: INT_1,
+  spawnOrdinal: INT_1,
+  turnOrdinal: INT_1,
   launchIdSnapshot: { type: "string", maxChars: 1_024, nullable: true },
   outcome: { type: "enum", values: EXPECTED_TURN_OUTCOMES, optional: true },
   terminationCause: { type: "enum", values: EXPECTED_TERMINATION_CAUSES, maxChars: 64, unknownBucket: "other", optional: true },
@@ -214,29 +218,35 @@ const TURN_SPAN_FIELD_RULES: Readonly<Record<string, ProjectionFieldRule>> = {
 };
 
 const STATUS_FIELD_RULES: Readonly<Record<string, ProjectionFieldRule>> = {
-  writtenAt: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
+  writtenAt: INT_0,
   agentId: { type: "string", maxChars: 128 },
   status: { type: "enum", values: EXPECTED_AGENT_STATUSES },
   derivedActivity: { type: "enum", values: EXPECTED_DERIVED_ACTIVITIES },
   turnActive: { type: "boolean" },
-  inbox: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
-  sinceProgressMs: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER },
-  stoppingSince: { type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER, nullable: true },
+  inbox: INT_0,
+  sinceProgressMs: INT_0,
+  stoppingSince: { ...INT_0, nullable: true },
 };
 
-const EXPECTED_POLICY: ReadonlyArray<{
-  header: string;
-  message: string;
-  scope: "machine" | "target";
-  fields: Readonly<Record<string, FieldRule>>;
-}> = [
+const STR_64: FieldRule = { type: "string", maxChars: 64 };
+const STR_128: FieldRule = { type: "string", maxChars: 128 };
+const SCRUB_256: FieldRule = { type: "string", maxChars: 256, scrub: true };
+const INT_1M: FieldRule = { type: "number", integer: true, min: 0, max: 1_000_000 };
+const ROUTER_ACK_FIELDS: Readonly<Record<string, FieldRule>> = {
+  agentId: STR_128,
+  status: { type: "string", maxChars: 8, values: ["ok", "error"] },
+  "error.code": { type: "string", maxChars: 32, values: ["bot_unknown", "bot_enroll_failed", "bot_runtime_missing", "internal_error"] },
+};
+const ERR_CLASS_FIELDS: Readonly<Record<string, FieldRule>> = { errorClass: STR_64 };
+
+const EXPECTED_POLICY: ReadonlyArray<DaemonLogPolicyEntry> = [
   {
     header: "@alook/daemon",
     message: "daemon startup",
     scope: "machine",
     fields: {
-      machineId: { type: "string", maxChars: 128 },
-      version: { type: "string", maxChars: 128 },
+      machineId: STR_128,
+      version: STR_128,
       healthyRuntimeIds: { type: "string_array", maxItems: 128, maxChars: 64 },
       unhealthyRuntimeIds: { type: "string_array", maxItems: 128, maxChars: 64 },
     },
@@ -252,142 +262,87 @@ const EXPECTED_POLICY: ReadonlyArray<{
   },
   { header: "@alook/daemon", message: "control plane OPEN", scope: "machine", fields: {} },
   { header: "@alook/daemon", message: "shutting down…", scope: "machine", fields: {} },
-  { header: "@alook/daemon", message: "daemon teardown failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "daemon ownership release failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "uncaught exception", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "unhandled rejection", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "daemon runner initialization failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: { type: "number", integer: true, min: 0, max: 1_000_000 } } },
-  {
-    header: "@alook/daemon:ws",
-    message: "resync sent",
-    scope: "machine",
-    fields: {
-      ready: { type: "number", integer: true, min: 0, max: 1_000_000 },
-      sessions: { type: "number", integer: true, min: 0, max: 1_000_000 },
-      activities: { type: "number", integer: true, min: 0, max: 1_000_000 },
-    },
-  },
+  ...[
+    "daemon teardown failed",
+    "daemon ownership release failed",
+    "uncaught exception",
+    "unhandled rejection",
+    "daemon runner initialization failed",
+  ].map(
+    (message): DaemonLogPolicyEntry => ({ header: "@alook/daemon", message, scope: "machine", fields: ERR_CLASS_FIELDS }),
+  ),
+  { header: "@alook/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: INT_1M } },
+  { header: "@alook/daemon:ws", message: "resync sent", scope: "machine", fields: { ready: INT_1M, sessions: INT_1M, activities: INT_1M } },
   { header: "@alook/daemon:ws", message: "control channel closed", scope: "machine", fields: { code: { type: "number", integer: true, min: 0, max: 65_535 } } },
   {
     header: "@alook/daemon:ws",
     message: "reconnecting",
     scope: "machine",
-    fields: {
-      attempt: { type: "number", integer: true, min: 0, max: 1_000_000 },
-      delayMs: { type: "number", integer: true, min: 0, max: 3_600_000 },
-    },
+    fields: { attempt: INT_1M, delayMs: { type: "number", integer: true, min: 0, max: 3_600_000 } },
   },
   { header: "@alook/daemon:ws", message: "heartbeat pong timeout — forcing reconnect", scope: "machine", fields: {} },
   {
     header: "@alook/daemon:manager",
     message: "spawning agent",
     scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      runtime: { type: "string", maxChars: 64 },
-      model: { type: "string", maxChars: 256, scrub: true },
-    },
+    fields: { agentId: STR_128, runtime: STR_64, model: SCRUB_256 },
   },
   {
     header: "@alook/daemon:manager",
     message: "spawn failed",
     scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      runtime: { type: "string", maxChars: 64 },
-      reason: { type: "string", maxChars: 64, scrub: true },
-    },
+    fields: { agentId: STR_128, runtime: STR_64, reason: { type: "string", maxChars: 64, scrub: true } },
   },
   {
     header: "@alook/daemon:manager",
     message: "runtime stderr",
     scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      runtime: { type: "string", maxChars: 64 },
-      text: { type: "string", maxChars: 65_536, scrub: true },
-    },
+    fields: { agentId: STR_128, runtime: STR_64, text: { type: "string", maxChars: 65_536, scrub: true } },
   },
   {
     header: "@alook/daemon:manager",
     message: "agent session established",
     scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      runtime: { type: "string", maxChars: 64 },
-      sessionId: { type: "string", maxChars: 256, scrub: true },
-    },
+    fields: { agentId: STR_128, runtime: STR_64, sessionId: SCRUB_256 },
   },
   {
     header: "@alook/daemon:manager",
     message: "agent session ended",
     scope: "target",
     fields: {
-      agentId: { type: "string", maxChars: 128 },
+      agentId: STR_128,
       reason: { type: "string", maxChars: 32, values: ["turn_end", "stopped", "terminate_stalled", "exit"] },
-      sessionId: { type: "string", maxChars: 256, scrub: true },
+      sessionId: SCRUB_256,
     },
   },
   {
     header: "@alook/daemon:manager",
     message: "steering message submitted to logical session",
     scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      mode: { type: "string", maxChars: 8, values: ["busy", "idle"] },
-    },
+    fields: { agentId: STR_128, mode: { type: "string", maxChars: 8, values: ["busy", "idle"] } },
   },
   {
     header: "@alook/daemon:manager",
     message: "gated busy message held",
     scope: "target",
     fields: {
-      agentId: { type: "string", maxChars: 128 },
+      agentId: STR_128,
       reason: { type: "string", maxChars: 32, values: ["mid_turn_wake", "tool_batch_complete", "compaction_finished", "review_finished"] },
       blockedReason: {
         type: "string",
         maxChars: 32,
         nullable: true,
         values: [
-          "idle",
-          "tool_wait",
-          "tool_boundary",
-          "assistant_continuation",
-          "compacting",
-          "reviewing",
-          "error",
-          "non_gated",
-          "missing_session",
-          "empty_inbox",
-          "tool_boundary_flush_disabled",
-          "outstanding_tool_uses",
+          "idle", "tool_wait", "tool_boundary", "assistant_continuation", "compacting", "reviewing",
+          "error", "non_gated", "missing_session", "empty_inbox", "tool_boundary_flush_disabled", "outstanding_tool_uses",
         ],
       },
     },
   },
-  { header: "@alook/daemon:router", message: "agent:wake received", scope: "target", fields: { agentId: { type: "string", maxChars: 128 } } },
-  {
-    header: "@alook/daemon:router",
-    message: "agent:wake ack",
-    scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      status: { type: "string", maxChars: 8, values: ["ok", "error"] },
-      "error.code": { type: "string", maxChars: 32, values: ["bot_unknown", "bot_enroll_failed", "bot_runtime_missing", "internal_error"] },
-    },
-  },
-  { header: "@alook/daemon:router", message: "agent:stop received", scope: "target", fields: { agentId: { type: "string", maxChars: 128 } } },
-  {
-    header: "@alook/daemon:router",
-    message: "agent:stop ack",
-    scope: "target",
-    fields: {
-      agentId: { type: "string", maxChars: 128 },
-      status: { type: "string", maxChars: 8, values: ["ok", "error"] },
-      "error.code": { type: "string", maxChars: 32, values: ["bot_unknown", "bot_enroll_failed", "bot_runtime_missing", "internal_error"] },
-    },
-  },
+  { header: "@alook/daemon:router", message: "agent:wake received", scope: "target", fields: { agentId: STR_128 } },
+  { header: "@alook/daemon:router", message: "agent:wake ack", scope: "target", fields: ROUTER_ACK_FIELDS },
+  { header: "@alook/daemon:router", message: "agent:stop received", scope: "target", fields: { agentId: STR_128 } },
+  { header: "@alook/daemon:router", message: "agent:stop ack", scope: "target", fields: ROUTER_ACK_FIELDS },
 ];
 
 function baseFsm(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -503,6 +458,79 @@ function invalidProjectionValues(rule: ProjectionFieldRule): unknown[] {
       ];
     case "enum_array":
       return ["not-an-array", Array.from({ length: rule.maxItems + 1 }, () => rule.values[0])];
+  }
+}
+
+function validFieldValue(key: string, rule: FieldRule): unknown {
+  if (key === "agentId") return "target-agent";
+  if (rule.type === "number") return rule.min;
+  if (rule.type === "boolean") return true;
+  if (rule.type === "string_array") return [rule.values?.[0] ?? "safe"];
+  return rule.values?.[0] ?? "safe";
+}
+
+function daemonLogRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    time: "2026-08-12T12:00:00.000Z",
+    header: "@alook/daemon:manager",
+    level: "warn",
+    message: "runtime stderr",
+    fields: { agentId: "target-agent", runtime: "claude", text: "safe" },
+    ...overrides,
+  };
+}
+
+function assertProjectionRuleTable(
+  api: PrivacyPolicyModule,
+  rules: Readonly<Record<string, ProjectionFieldRule>>,
+  buildRow: (field: string, value: unknown) => Record<string, unknown>,
+  opts: { prefix?: string; checkBooleans?: boolean; checkOptional?: boolean } = {},
+) {
+  const prefix = opts.prefix ?? "";
+  for (const [field, rule] of Object.entries(rules)) {
+    const label = `${prefix}${field}`;
+    for (const invalid of invalidProjectionValues(rule)) {
+      expect(api.projectFsmTraceRow(buildRow(field, invalid), "target-agent"), `${label}=${JSON.stringify(invalid)}`).toBeNull();
+    }
+    if (rule.type === "enum_array") {
+      expect(api.projectFsmTraceRow(buildRow(field, ["HOSTILE_EFFECT"]), "target-agent"), `${label}=unknown`)
+        .toMatchObject({ [field]: [] });
+      continue;
+    }
+    if (rule.type === "integer") {
+      expect(api.projectFsmTraceRow(buildRow(field, rule.min), "target-agent"), `${label}=min`)
+        .toMatchObject({ [field]: rule.min });
+    }
+    if (rule.type === "number") {
+      expect(api.projectFsmTraceRow(fsmWithField(field, rule.min), "target-agent"), `${field}=min`)
+        .toMatchObject({ [field]: rule.min });
+    }
+    if (rule.type === "string" && field !== "agentId") {
+      const bounded = "x".repeat(rule.maxChars);
+      expect(api.projectFsmTraceRow(buildRow(field, bounded), "target-agent"), `${label}=maxChars`)
+        .toMatchObject({ [field]: bounded });
+    }
+    if (opts.checkBooleans && rule.type === "boolean") {
+      for (const value of [false, true]) {
+        expect(api.projectFsmTraceRow(buildRow(field, value), "target-agent"), `${label}=${String(value)}`)
+          .toMatchObject({ [field]: value });
+      }
+    }
+    if ("nullable" in rule && rule.nullable) {
+      expect(api.projectFsmTraceRow(buildRow(field, null), "target-agent"), `${label}=null`)
+        .toMatchObject({ [field]: null });
+    }
+    if (rule.type === "enum" && rule.unknownBucket) {
+      expect(api.projectFsmTraceRow(buildRow(field, "HOSTILE_ENUM_VALUE"), "target-agent"), `${label}=bucket`)
+        .toMatchObject({ [field]: "other" });
+    }
+    if (opts.checkOptional && rule.optional) {
+      const withoutOptional = TRACE_METRIC_FIELDS.has(field)
+        ? baseFsm()
+        : buildRow(field, rule.type === "enum" ? rule.values[0] : undefined);
+      delete withoutOptional[field];
+      expect(api.projectFsmTraceRow(withoutOptional, "target-agent"), `${label}=omitted`).not.toBeNull();
+    }
   }
 }
 
@@ -680,42 +708,7 @@ describe("B2c privacy policy", () => {
       api.projectFsmTraceRow(baseFsm({ event: "exit", spawnFailureReason: "HOSTILE_SPAWN_REASON", terminationSemantics: "HOSTILE_EXIT_SEMANTIC" }), "target-agent"),
     ])).not.toContain("HOSTILE");
 
-    for (const [field, rule] of Object.entries(TURN_SPAN_FIELD_RULES)) {
-      if (rule.type === "enum_array") {
-        for (const invalid of invalidProjectionValues(rule)) {
-          expect(api.projectFsmTraceRow(turnSpanWithField(field, invalid), "target-agent"), `span.${field}=${JSON.stringify(invalid)}`)
-            .toBeNull();
-        }
-        expect(api.projectFsmTraceRow(turnSpanWithField(field, ["HOSTILE_EFFECT"]), "target-agent"))
-          .toMatchObject({ [field]: [] });
-        continue;
-      }
-      for (const invalid of invalidProjectionValues(rule)) {
-        expect(api.projectFsmTraceRow(turnSpanWithField(field, invalid), "target-agent"), `span.${field}=${JSON.stringify(invalid)}`)
-          .toBeNull();
-      }
-      if (rule.type === "integer") {
-        expect(api.projectFsmTraceRow(turnSpanWithField(field, rule.min), "target-agent"), `span.${field}=min`)
-          .toMatchObject({ [field]: rule.min });
-      }
-      if (rule.type === "number") {
-        expect(api.projectFsmTraceRow(fsmWithField(field, rule.min), "target-agent"), `${field}=min`)
-          .toMatchObject({ [field]: rule.min });
-      }
-      if (rule.type === "string" && field !== "agentId") {
-        const bounded = "x".repeat(rule.maxChars);
-        expect(api.projectFsmTraceRow(turnSpanWithField(field, bounded), "target-agent"), `span.${field}=maxChars`)
-          .toMatchObject({ [field]: bounded });
-      }
-      if ("nullable" in rule && rule.nullable) {
-        expect(api.projectFsmTraceRow(turnSpanWithField(field, null), "target-agent"), `span.${field}=null`)
-          .toMatchObject({ [field]: null });
-      }
-      if (rule.type === "enum" && rule.unknownBucket) {
-        expect(api.projectFsmTraceRow(turnSpanWithField(field, "HOSTILE_ENUM_VALUE"), "target-agent"), `span.${field}=bucket`)
-          .toMatchObject({ [field]: "other" });
-      }
-    }
+    assertProjectionRuleTable(api, TURN_SPAN_FIELD_RULES, turnSpanWithField, { prefix: "span." });
   });
 
   it("enforces the test-owned FSM field-rule table and fails closed on every invalid shape", async () => {
@@ -733,49 +726,7 @@ describe("B2c privacy policy", () => {
     const oversizedAgentId = "a".repeat(129);
     expect(api.projectFsmTraceRow(baseFsm({ agentId: oversizedAgentId }), oversizedAgentId)).toBeNull();
 
-    for (const [field, rule] of Object.entries(FSM_FIELD_RULES)) {
-      if (rule.type === "enum_array") {
-        for (const invalid of invalidProjectionValues(rule)) {
-          expect(api.projectFsmTraceRow(fsmWithField(field, invalid), "target-agent"), `${field}=${JSON.stringify(invalid)}`).toBeNull();
-        }
-        expect(api.projectFsmTraceRow(fsmWithField(field, ["HOSTILE_EFFECT"]), "target-agent"), `${field}=unknown`)
-          .toMatchObject({ [field]: [] });
-        continue;
-      }
-      for (const invalid of invalidProjectionValues(rule)) {
-        expect(api.projectFsmTraceRow(fsmWithField(field, invalid), "target-agent"), `${field}=${JSON.stringify(invalid)}`).toBeNull();
-      }
-      if (rule.type === "integer") {
-        expect(api.projectFsmTraceRow(fsmWithField(field, rule.min), "target-agent"), `${field}=min`)
-          .toMatchObject({ [field]: rule.min });
-      }
-      if (rule.type === "string" && field !== "agentId") {
-        const bounded = "x".repeat(rule.maxChars);
-        expect(api.projectFsmTraceRow(fsmWithField(field, bounded), "target-agent"), `${field}=maxChars`)
-          .toMatchObject({ [field]: bounded });
-      }
-      if (rule.type === "boolean") {
-        for (const value of [false, true]) {
-          expect(api.projectFsmTraceRow(fsmWithField(field, value), "target-agent"), `${field}=${String(value)}`)
-            .toMatchObject({ [field]: value });
-        }
-      }
-      if ("nullable" in rule && rule.nullable) {
-        expect(api.projectFsmTraceRow(fsmWithField(field, null), "target-agent"), `${field}=null`)
-          .toMatchObject({ [field]: null });
-      }
-      if (rule.type === "enum" && rule.unknownBucket) {
-        expect(api.projectFsmTraceRow(fsmWithField(field, "HOSTILE_ENUM_VALUE"), "target-agent"), `${field}=bucket`)
-          .toMatchObject({ [field]: "other" });
-      }
-      if (rule.optional) {
-        const withoutOptional = TRACE_METRIC_FIELDS.has(field)
-          ? baseFsm()
-          : fsmWithField(field, rule.type === "enum" ? rule.values[0] : undefined);
-        delete withoutOptional[field];
-        expect(api.projectFsmTraceRow(withoutOptional, "target-agent"), `${field}=omitted`).not.toBeNull();
-      }
-    }
+    assertProjectionRuleTable(api, FSM_FIELD_RULES, fsmWithField, { checkBooleans: true, checkOptional: true });
 
     expect(api.projectFsmTraceRow(baseTurnSpan({ event: "turn_end", outcome: "HOSTILE_OUTCOME" }), "target-agent")).toBeNull();
     expect(api.projectFsmTraceRow(baseTurnSpan({ event: "turn_end", outcome: "errored", terminationCause: 1 }), "target-agent")).toBeNull();
@@ -784,40 +735,29 @@ describe("B2c privacy policy", () => {
 
   it("requires an exact daemon-log tuple before agentId can grant admission", async () => {
     const api = await loadSubject();
-    const unknown = {
-      time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
-      level: "warn",
+    const unknown = daemonLogRow({
       message: "user controlled event",
       fields: { agentId: "target-agent", text: "UNKNOWN_TUPLE_LEAK" },
-    };
+    });
     expect(api.projectDaemonLogRow(unknown, "target-agent")).toBeNull();
     expect(api.projectDaemonLogRow({ ...unknown, header: "@alook/daemon:evil", message: "runtime stderr" }, "target-agent")).toBeNull();
   });
 
   it("drops other-bot stderr even when its text forges a target agent field", async () => {
     const api = await loadSubject();
-    const row = {
-      time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
-      level: "warn",
-      message: "runtime stderr",
+    const row = daemonLogRow({
       fields: {
         agentId: "second-agent",
         runtime: "claude",
         text: "SECOND_BOT_SECRET\n{\"agentId\":\"target-agent\"} cmk_secret Bearer token /Users/private",
       },
-    };
+    });
     expect(api.projectDaemonLogRow(row, "target-agent")).toBeNull();
   });
 
   it("keeps disclosed target stderr but scrubs credentials, authorization, vouchers, and absolute paths", async () => {
     const api = await loadSubject();
-    const row = {
-      time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
-      level: "warn",
-      message: "runtime stderr",
+    const row = daemonLogRow({
       fields: {
         agentId: "target-agent",
         runtime: "claude",
@@ -826,7 +766,7 @@ describe("B2c privacy policy", () => {
         authorization: "AUTH_EXTRA_LEAK",
         otherBotId: "second-agent",
       },
-    };
+    });
     const projected = api.projectDaemonLogRow(row, "target-agent");
     const encoded = JSON.stringify(projected);
 
@@ -843,26 +783,19 @@ describe("B2c privacy policy", () => {
   it("drops every non-allowlisted field from every admitted daemon tuple", async () => {
     const api = await loadSubject();
     for (const entry of EXPECTED_POLICY) {
-      const fields: Record<string, unknown> = Object.fromEntries(Object.entries(entry.fields).map(([field, rule]) => {
-        if (field === "agentId") return [field, "target-agent"];
-        if (rule.type === "number") return [field, rule.min];
-        if (rule.type === "boolean") return [field, true];
-        if (rule.type === "string_array") return [field, [rule.values?.[0] ?? "safe"]];
-        return [field, rule.values?.[0] ?? "safe"];
-      }));
+      const fields: Record<string, unknown> = Object.fromEntries(
+        Object.entries(entry.fields).map(([field, rule]) => [field, validFieldValue(field, rule)]),
+      );
       Object.assign(fields, {
         prompt: "PROMPT_EXTRA_LEAK",
         authorization: "AUTH_EXTRA_LEAK",
         recentEvents: ["RECENT_EXTRA_LEAK"],
         arbitrary: "ARBITRARY_EXTRA_LEAK",
       });
-      const projected = api.projectDaemonLogRow({
-        time: "2026-08-12T12:00:00.000Z",
-        header: entry.header,
-        level: "info",
-        message: entry.message,
-        fields,
-      }, "target-agent");
+      const projected = api.projectDaemonLogRow(
+        daemonLogRow({ header: entry.header, level: "info", message: entry.message, fields }),
+        "target-agent",
+      );
       expect(projected, `${entry.header} ${entry.message}`).not.toBeNull();
       const encoded = JSON.stringify(projected);
       expect(encoded).not.toMatch(/PROMPT_EXTRA|AUTH_EXTRA|RECENT_EXTRA|ARBITRARY_EXTRA/);
@@ -872,13 +805,6 @@ describe("B2c privacy policy", () => {
 
   it("fails closed for every daemon-log field-rule type, enum, and length violation", async () => {
     const api = await loadSubject();
-    const validValue = (key: string, rule: FieldRule): unknown => {
-      if (key === "agentId") return "target-agent";
-      if (rule.type === "number") return rule.min;
-      if (rule.type === "boolean") return true;
-      if (rule.type === "string_array") return [rule.values?.[0] ?? "safe"];
-      return rule.values?.[0] ?? "safe";
-    };
     const invalidValues = (rule: FieldRule): unknown[] => {
       switch (rule.type) {
         case "number":
@@ -886,11 +812,7 @@ describe("B2c privacy policy", () => {
         case "boolean":
           return ["true", 1];
         case "string":
-          return [
-            1,
-            "x".repeat(rule.maxChars + 1),
-            ...(rule.values ? ["NOT_AN_ALLOWLISTED_ENUM"] : []),
-          ];
+          return [1, "x".repeat(rule.maxChars + 1), ...(rule.values ? ["NOT_AN_ALLOWLISTED_ENUM"] : [])];
         case "string_array":
           return [
             "not-an-array",
@@ -902,16 +824,15 @@ describe("B2c privacy policy", () => {
     };
 
     for (const entry of EXPECTED_POLICY) {
-      const validFields = Object.fromEntries(Object.entries(entry.fields).map(([key, rule]) => [key, validValue(key, rule)]));
+      const validFields = Object.fromEntries(Object.entries(entry.fields).map(([key, rule]) => [key, validFieldValue(key, rule)]));
       for (const [key, rule] of Object.entries(entry.fields)) {
         for (const invalid of invalidValues(rule)) {
-          const row = {
-            time: "2026-08-12T12:00:00.000Z",
+          const row = daemonLogRow({
             header: entry.header,
             level: "info",
             message: entry.message,
             fields: { ...validFields, [key]: invalid },
-          };
+          });
           expect(
             api.projectDaemonLogRow(row, "target-agent"),
             `${entry.header} ${entry.message} ${key}=${JSON.stringify(invalid)}`,
@@ -923,40 +844,17 @@ describe("B2c privacy policy", () => {
 
   it("accepts only canonical timestamps and fixed log levels", async () => {
     const api = await loadSubject();
-    const valid = {
-      time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
-      level: "warn",
-      message: "runtime stderr",
-      fields: { agentId: "target-agent", runtime: "claude", text: "safe" },
-    };
+    const valid = daemonLogRow();
     for (const level of EXPECTED_LOG_LEVELS) {
-      expect(api.projectDaemonLogRow({ ...valid, level }, "target-agent"), level).toMatchObject({
-        time: valid.time,
-        level,
-      });
+      expect(api.projectDaemonLogRow({ ...valid, level }, "target-agent"), level).toMatchObject({ time: valid.time, level });
     }
-    expect(api.projectDaemonLogRow({
-      time: valid.time,
-      header: "@alook/daemon:router",
-      level: "info",
-      message: "agent:wake ack",
-      fields: { agentId: "target-agent", status: "ok" },
-    }, "target-agent")).toMatchObject({ fields: { agentId: "target-agent", status: "ok" } });
-    expect(api.projectDaemonLogRow({
-      time: valid.time,
-      header: "@alook/daemon:ws",
-      level: "warn",
-      message: "control channel closed",
-      fields: {},
-    }, "target-agent")).toMatchObject({ fields: {} });
-    for (const time of [
-      0,
-      "2026-08-12",
-      "2026-08-12T12:00:00Z trailing",
-      "not-a-time",
-      "99999-01-01T00:00:00.000Z",
-    ]) {
+    expect(api.projectDaemonLogRow(daemonLogRow({
+      header: "@alook/daemon:router", level: "info", message: "agent:wake ack", fields: { agentId: "target-agent", status: "ok" },
+    }), "target-agent")).toMatchObject({ fields: { agentId: "target-agent", status: "ok" } });
+    expect(api.projectDaemonLogRow(daemonLogRow({
+      header: "@alook/daemon:ws", message: "control channel closed", fields: {},
+    }), "target-agent")).toMatchObject({ fields: {} });
+    for (const time of [0, "2026-08-12", "2026-08-12T12:00:00Z trailing", "not-a-time", "99999-01-01T00:00:00.000Z"]) {
       expect(api.projectDaemonLogRow({ ...valid, time }, "target-agent"), `time=${String(time)}`).toBeNull();
     }
     for (const level of ["trace", "fatal", "INFO", 1, null]) {
@@ -966,13 +864,9 @@ describe("B2c privacy policy", () => {
 
   it("keeps target mismatch as an independent fail-closed gate", async () => {
     const api = await loadSubject();
-    expect(api.projectDaemonLogRow({
-      time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
-      level: "warn",
-      message: "runtime stderr",
+    expect(api.projectDaemonLogRow(daemonLogRow({
       fields: { agentId: "second-agent", runtime: "claude", text: "otherwise-valid" },
-    }, "target-agent")).toBeNull();
+    }), "target-agent")).toBeNull();
   });
 
   it("projects only the target status with an exact bounded field set", async () => {
@@ -1031,31 +925,9 @@ describe("B2c privacy policy", () => {
   it("enforces the test-owned status field-rule table", async () => {
     const api = await loadSubject();
     const boundedAgentId = "a".repeat(128);
-    expect(api.projectStatusRow({
-      writtenAt: 500,
-      agents: [{
-        agentId: boundedAgentId,
-        status: "idle",
-        derivedActivity: "idle",
-        turnActive: false,
-        inbox: 0,
-        sinceProgressMs: 20,
-        stoppingSince: null,
-      }],
-    }, boundedAgentId)).toMatchObject({ agentId: boundedAgentId });
+    expect(api.projectStatusRow(statusInput({ agentId: boundedAgentId }), boundedAgentId)).toMatchObject({ agentId: boundedAgentId });
     const oversizedAgentId = "a".repeat(129);
-    expect(api.projectStatusRow({
-      writtenAt: 500,
-      agents: [{
-        agentId: oversizedAgentId,
-        status: "idle",
-        derivedActivity: "idle",
-        turnActive: false,
-        inbox: 0,
-        sinceProgressMs: 20,
-        stoppingSince: null,
-      }],
-    }, oversizedAgentId)).toBeNull();
+    expect(api.projectStatusRow(statusInput({ agentId: oversizedAgentId }), oversizedAgentId)).toBeNull();
 
     for (const [field, rule] of Object.entries(STATUS_FIELD_RULES)) {
       for (const invalid of invalidProjectionValues(rule)) {

@@ -229,11 +229,53 @@ function renderBootHarness(props?: {
   localStepTimeoutMs?: number
 }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <BootHarness {...props} />
     </QueryClientProvider>,
   )
+  return {
+    ...view,
+    rerenderBoot: (nextProps?: { accountId?: string; onlineAccount?: boolean; localStepTimeoutMs?: number }) =>
+      view.rerender(
+        <QueryClientProvider client={qc}>
+          <BootHarness {...nextProps} />
+        </QueryClientProvider>,
+      ),
+  }
+}
+
+async function waitForBootState(expected: {
+  blocking?: boolean
+  phase?: string
+  outcome?: string
+  detail?: string
+  offline?: boolean
+  error?: string
+  bytes?: string
+}) {
+  await waitFor(() => {
+    if (expected.blocking !== undefined) expect(screen.getByTestId("blocking")).toHaveTextContent(String(expected.blocking))
+    if (expected.phase !== undefined) expect(screen.getByTestId("phase")).toHaveTextContent(expected.phase)
+    if (expected.outcome !== undefined) expect(screen.getByTestId("connection-outcome")).toHaveTextContent(expected.outcome)
+    if (expected.detail !== undefined) expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent(expected.detail)
+    if (expected.offline !== undefined) expect(screen.getByTestId("offline")).toHaveTextContent(String(expected.offline))
+    if (expected.error !== undefined) expect(screen.getByTestId("error-message")).toHaveTextContent(expected.error)
+    if (expected.bytes !== undefined) expect(screen.getByTestId("bytes")).toHaveTextContent(expected.bytes)
+  })
+}
+
+function pairTokenResponse(fillChar = "c", expiresAt = "2026-12-23T01:00:00Z") {
+  return { tokenId: `cmt_${fillChar.repeat(32)}`, expiresAt }
+}
+
+function goOnline() {
+  setOnline(true)
+  act(() => { window.dispatchEvent(new Event("online")) })
+}
+
+function clickRetry() {
+  fireEvent.click(screen.getByText("Retry"))
 }
 
 const UNAVAILABLE_BRIDGE = { available: false, machineId: null, ownerUserId: null } as const
@@ -634,11 +676,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
         { strict: (cmd) => `must not call ${cmd} on ${scenario.label}` },
       )
       const failStopView = renderBootHarness()
-      await waitFor(() => {
-        expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-        expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent(scenario.detail)
-        expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      })
+      await waitForBootState({ outcome: "discovery_unknown", detail: scenario.detail, blocking: true })
       expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
       failStopView.unmount()
     }
@@ -651,10 +689,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
       { strict: (cmd) => `must not call ${cmd} on account mismatch` },
     )
     const mismatchView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("primary_verify_aborted")
-    })
+    await waitForBootState({ outcome: "discovery_unknown", detail: "primary_verify_aborted" })
     mismatchView.unmount()
 
     resetBootCase({ resetApi: true, resetTauri: true })
@@ -668,10 +703,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
       { strict: (cmd) => `must not call ${cmd} on timeout` },
     )
     const timeoutView = renderBootHarness({ localStepTimeoutMs: 25 })
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("primary_verify_timeout")
-    })
+    await waitForBootState({ outcome: "discovery_unknown", detail: "primary_verify_timeout" })
     expect(verifySignal?.aborted).toBe(true)
     timeoutView.unmount()
   })
@@ -719,10 +751,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     })
 
     const view = renderCommunity(<BootHarness />)
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
+    await waitForBootState({ blocking: true, phase: "error" })
     view.unmount()
   })
 
@@ -740,16 +769,10 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     })
 
     const bootView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(startCall).toBe(2)
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
-    })
+    await waitForBootState({ blocking: true, phase: "error" })
+    clickRetry()
+    await waitForBootState({ blocking: false, outcome: "connected" })
+    expect(startCall).toBe(2)
     bootView.unmount()
   })
 
@@ -1070,9 +1093,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     mockBridgeAvailable("cm_running01")
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ blocking: false })
     expect(mocks.syncDesktopActiveAccount).toHaveBeenCalledWith("u_alice")
   })
 
@@ -1101,16 +1122,10 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         ? { available: true, machineId: "cm_logo_ap01", ownerUserId: "u_alice" }
         : { ...UNAVAILABLE_BRIDGE },
     )
-    mocks.apiFetch.mockResolvedValue({
-      tokenId: pairToken,
-      expiresAt: "2026-12-23T01:00:00Z",
-    })
+    mocks.apiFetch.mockResolvedValue(pairTokenResponse("c"))
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("downloading")
-      expect(screen.getByTestId("bytes")).toHaveTextContent("12000000/52800000")
-    })
+    await waitForBootState({ phase: "downloading", bytes: "12000000/52800000" })
 
     act(() => {
       channels[0]!.onmessage(
@@ -1118,9 +1133,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       )
     })
 
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ blocking: false })
     expect(mocks.apiFetch).toHaveBeenCalledWith(
       "/api/community/machines/pair",
       expect.objectContaining({ method: "POST" }),
@@ -1147,12 +1160,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    })
+    await waitForBootState({ phase: "error", blocking: true })
     expect(screen.getByTestId("has-continue-offline")).toHaveTextContent("false")
-    fireEvent.click(screen.getByText("Retry"))
+    clickRetry()
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
     expect(mocks.recordClientErrorBreadcrumb).toHaveBeenCalledWith("boot:retry")
     expect(mocks.reportClientError).toHaveBeenCalledWith(
@@ -1178,9 +1188,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     )
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
+    await waitForBootState({ phase: "error" })
     expect(mocks.recordClientErrorBreadcrumb).toHaveBeenCalledWith("boot:starting")
     expect(mocks.recordClientErrorBreadcrumb).toHaveBeenCalledWith("boot:error")
     expect(mocks.reportClientError).toHaveBeenCalledWith(
@@ -1213,30 +1221,21 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     // 1) Stray native "starting" during daemon_start_local invoke that fails -> settles cleanly to error (Retry).
     startWithStrayStarting(() => ({ success: false, alreadyRunning: false, message: "launch crashed" }))
     const failView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    })
+    await waitForBootState({ phase: "error", blocking: true })
     failView.unmount()
 
     // 2) Stray native "starting" during hanging invoke -> bounded timeout settles cleanly to error (Retry).
     resetBootCase()
     startWithStrayStarting(() => new Promise(() => {}))
     const timeoutView = renderBootHarness({ localStepTimeoutMs: 25 })
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    })
+    await waitForBootState({ phase: "error", blocking: true })
     timeoutView.unmount()
 
     // 3) Stray native "starting" during invoke that succeeds -> settles cleanly to ready (unblocked).
     resetBootCase()
     startWithStrayStarting(() => ({ success: true, alreadyRunning: false, message: "connected" }))
     const okView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ phase: "ready", blocking: false })
     okView.unmount()
   })
 
@@ -1253,17 +1252,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    })
+    await waitForBootState({ phase: "error", blocking: true })
     expect(startCalls).toBe(1)
 
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    clickRetry()
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(startCalls).toBe(2)
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry")
@@ -1280,10 +1273,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness({ localStepTimeoutMs: 25 })
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    })
+    await waitForBootState({ phase: "error", blocking: true })
 
     // Late eligibility response arriving AFTER timeout must be ignored cleanly (no starting transition, no pair API call).
     await act(async () => {
@@ -1298,7 +1288,6 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
   it("skips forced runtime re-provisioning on Try again after network pair or account-sync errors", async () => {
     // 1) Network pair request error -> Try again must NOT call desktop_runtime_boot_retry.
-    const pairToken = `cmt_${"d".repeat(32)}`
     let apiAttempt = 0
     mockTauri({
       daemon_local_machines: [],
@@ -1308,17 +1297,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     mocks.apiFetch.mockImplementation(async () => {
       apiAttempt += 1
       if (apiAttempt === 1) throw new Error("network timeout")
-      return { tokenId: pairToken, expiresAt: "2026-12-23T01:00:00Z" }
+      return pairTokenResponse("d")
     })
 
     const pairView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ phase: "error" })
+    clickRetry()
+    await waitForBootState({ blocking: false })
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
     pairView.unmount()
 
@@ -1338,19 +1323,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ phase: "error" })
+    clickRetry()
+    await waitForBootState({ blocking: false })
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
   })
 
   it("never calls desktop_runtime_boot_retry on pair_failed Retry and lets Rust launcher own retry authority", async () => {
-    const pairToken = `cmt_${"e".repeat(32)}`
-
     let attempt = 0
     mockTauri({
       daemon_local_machines: [],
@@ -1362,19 +1341,12 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           : { status: "started", success: true, busy: false, message: "This computer is connected.", machineId: "cm_busy_ok" }
       },
     })
-    mocks.apiFetch.mockResolvedValue({
-      tokenId: pairToken,
-      expiresAt: "2026-12-23T01:00:00Z",
-    })
+    mocks.apiFetch.mockResolvedValue(pairTokenResponse("e"))
 
     const view = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ phase: "error" })
+    clickRetry()
+    await waitForBootState({ blocking: false })
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry")
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
     view.unmount()
@@ -1394,11 +1366,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     mockBridgeAvailable("cm_ext000001", "u_alice", { installSource: "npm" })
 
     const view = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
-    })
+    await waitForBootState({ blocking: false, phase: "ready", outcome: "connected" })
     expect(mocks.syncDesktopActiveAccount).toHaveBeenCalledWith("u_alice")
     expect(mocks.reportClientError).toHaveBeenCalledWith(
       "Desktop reused running external daemon bridge",
@@ -1434,11 +1402,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         })
         mockBridgeAvailable("cm_legacyext01", "u_alice", installSource === null ? { installSource: null } : undefined)
         const passView = renderBootHarness()
-        await waitFor(() => {
-          expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-          expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-          expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
-        })
+        await waitForBootState({ blocking: false, phase: "ready", outcome: "connected" })
         passView.unmount()
       }
     }
@@ -1463,10 +1427,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         blocked.installSource !== undefined ? { installSource: blocked.installSource } : undefined,
       )
       const blockedView = renderBootHarness()
-      await waitFor(() => {
-        expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-        expect(screen.getByTestId("phase")).toHaveTextContent("downloading")
-      })
+      await waitForBootState({ blocking: true, phase: "downloading" })
       expect(mocks.reportClientError).not.toHaveBeenCalled()
       blockedView.unmount()
     }
@@ -1499,11 +1460,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     )
 
     const aclView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("incompatible_shell")
-    })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+    await waitForBootState({ outcome: "incompatible_shell", blocking: false, phase: "ready" })
     aclView.unmount()
   })
 
@@ -1523,33 +1480,23 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
+    await waitForBootState({ phase: "error" })
     expect(eligibilityCalls).toBe(1)
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_pair", expect.anything())
 
     // Clicking Try again while Rust still reports pairInProgress MUST NOT mint a token or force slot replacement.
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(eligibilityCalls).toBe(2)
-    })
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
+    clickRetry()
+    await waitFor(() => { expect(eligibilityCalls).toBe(2) })
+    await waitForBootState({ phase: "error" })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_pair", expect.anything())
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
   })
 
   it("preserves Pick an agent onboarding by recording the newly paired local machine discovered on retry", async () => {
-    const pairToken = `cmt_${"9".repeat(32)}`
     let attempt = 0
-    mocks.apiFetch.mockResolvedValueOnce({
-      tokenId: pairToken,
-      expiresAt: "2026-12-23T01:00:00Z",
-    })
+    mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("9"))
     mockTauri({
       daemon_local_machines: () =>
         attempt === 0
@@ -1561,29 +1508,21 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness({ localStepTimeoutMs: 40 })
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
+    await waitForBootState({ phase: "error" })
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBeNull()
 
     // Daemon completes pairing before user clicks Try again; retry discovers the local machine and verifies its Bridge.
     attempt = 1
     mockBridgeAvailable("cm_retry_paired01")
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    clickRetry()
+    await waitForBootState({ blocking: false })
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBe("cm_retry_paired01")
     expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
   })
 
   it("never records a foreign account's bridge or local machine ID as pairedMachineId", async () => {
-    const pairToken = `cmt_${"7".repeat(32)}`
     let pairCompleted = false
-    mocks.apiFetch.mockResolvedValueOnce({
-      tokenId: pairToken,
-      expiresAt: "2026-12-23T01:00:00Z",
-    })
+    mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("7"))
     mocks.refreshLocalBridgeStatus.mockImplementation(async () =>
       pairCompleted
         // Bridge is owned by a different account — MUST NOT be attributed to u_alice.
@@ -1604,10 +1543,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-    })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true })
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBeNull()
   })
 
@@ -1623,19 +1559,15 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
     // Fresh mount while Rust already has a daemon_pair in flight (simulates mid-pair remount).
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
+    await waitForBootState({ phase: "error" })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBeNull()
 
     // In-flight pair finishes before Retry; Retry discovers the owned local machine and verifies its Bridge.
     phase = "completed"
     mockBridgeAvailable("cm_remount_paired01")
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    clickRetry()
+    await waitForBootState({ blocking: false })
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBe("cm_remount_paired01")
     expect(mocks.apiFetch).not.toHaveBeenCalled()
   })
@@ -1648,17 +1580,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
-    expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(mocks.reportClientError).not.toHaveBeenCalled()
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_pair", expect.anything())
   })
 
   it("blocks unready offline boot with offline error (zero silent bypass) and recovers on Try again and window online", async () => {
-    const pairToken = `cmt_${"a".repeat(32)}`
-    mocks.apiFetch.mockResolvedValue({ tokenId: pairToken, expiresAt: "2026-12-23T01:00:00Z" })
+    mocks.apiFetch.mockResolvedValue(pairTokenResponse("a"))
     mockTauri({
       daemon_local_machines: [],
       daemon_auto_pair_eligibility: makeEligibility(),
@@ -1668,20 +1596,12 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     // 1) Offline with zero owned machines + onlineAccount=true -> stays blocked and recovers via Try again.
     setOnline(false)
     const retryView = renderBootHarness({ onlineAccount: true })
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("offline")).toHaveTextContent("true")
-      expect(screen.getByTestId("error-message")).toHaveTextContent("You’re offline. Reconnect and try again.")
-    })
+    await waitForBootState({ blocking: true, phase: "error", offline: true, error: "You’re offline. Reconnect and try again." })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
 
     setOnline(true)
-    fireEvent.click(screen.getByText("Retry"))
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    clickRetry()
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
     retryView.unmount()
 
@@ -1689,31 +1609,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     resetBootCase()
     mocks.apiFetch.mockClear()
     setOnline(false)
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const onlineView = render(
-      <QueryClientProvider client={qc}>
-        <BootHarness onlineAccount={false} />
-      </QueryClientProvider>,
-    )
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("offline")).toHaveTextContent("true")
-      expect(screen.getByTestId("error-message")).toHaveTextContent("You’re offline. Reconnect and try again.")
-    })
+    const onlineView = renderBootHarness({ onlineAccount: false })
+    await waitForBootState({ blocking: true, phase: "error", offline: true, error: "You’re offline. Reconnect and try again." })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
 
-    setOnline(true)
-    onlineView.rerender(
-      <QueryClientProvider client={qc}>
-        <BootHarness onlineAccount />
-      </QueryClientProvider>,
-    )
-    act(() => { window.dispatchEvent(new Event("online")) })
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    onlineView.rerenderBoot({ onlineAccount: true })
+    goOnline()
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
     onlineView.unmount()
   })
@@ -1733,17 +1635,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     const syncView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("offline")).toHaveTextContent("true")
-    })
-    setOnline(true)
-    act(() => { window.dispatchEvent(new Event("online")) })
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    await waitForBootState({ blocking: true, phase: "error", offline: true })
+    goOnline()
+    await waitForBootState({ blocking: false, phase: "ready" })
     syncView.unmount()
 
     // 2) Stopped local machine start fails while offline -> stays blocked with offline error and recovers on window "online".
@@ -1765,23 +1659,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     setOnline(false)
 
     const startView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("offline")).toHaveTextContent("true")
-    })
-    setOnline(true)
-    act(() => { window.dispatchEvent(new Event("online")) })
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    await waitForBootState({ blocking: true, phase: "error", offline: true })
+    goOnline()
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(startAttempt).toBe(2)
     startView.unmount()
 
     // 3) Auto-pair request drops offline mid-flight -> stays blocked with offline error and recovers on window "online".
     resetBootCase()
-    const pairToken = `cmt_${"b".repeat(32)}`
     let apiCalls = 0
     mocks.apiFetch.mockImplementation(async () => {
       apiCalls += 1
@@ -1789,7 +1674,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         setOnline(false)
         throw new Error("Failed to fetch")
       }
-      return { tokenId: pairToken, expiresAt: "2026-12-23T01:00:00Z" }
+      return pairTokenResponse("b")
     })
     mockTauri({
       daemon_local_machines: [],
@@ -1799,17 +1684,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     setOnline(true)
 
     const pairView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("offline")).toHaveTextContent("true")
-    })
-    setOnline(true)
-    act(() => { window.dispatchEvent(new Event("online")) })
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    await waitForBootState({ blocking: true, phase: "error", offline: true })
+    goOnline()
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(apiCalls).toBe(2)
     pairView.unmount()
   })
@@ -1823,10 +1700,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     mockBridgeAvailable("cm_bridge_off01")
     const bridgeView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    await waitForBootState({ blocking: false, phase: "ready" })
     bridgeView.unmount()
 
     // 2) Owned local machine reporting running WITHOUT verified Bridge -> discovery_unknown (never fake-ready).
@@ -1834,20 +1708,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     mockBridgeUnavailable()
     mockTauri({ daemon_local_machines: [makeLocalRecord({ running: true })] })
     const runningView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    })
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true })
     runningView.unmount()
 
     // 3) Owned local machine without launch record.
     resetBootCase()
     mockTauri({ daemon_local_machines: [makeLocalRecord({ running: false, hasLaunchRecord: false })] })
     const noLaunchView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    await waitForBootState({ blocking: false, phase: "ready" })
     noLaunchView.unmount()
   })
 
@@ -1867,18 +1735,10 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
 
     renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-      expect(screen.getByTestId("offline")).toHaveTextContent("true")
-    })
+    await waitForBootState({ blocking: true, phase: "error", offline: true })
 
-    setOnline(true)
-    act(() => { window.dispatchEvent(new Event("online")) })
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
+    goOnline()
+    await waitForBootState({ blocking: false, phase: "ready" })
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
   })
 
@@ -1965,10 +1825,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_start_local: { success: false, alreadyRunning: true, message: "A connection request is already in progress." },
     })
     const busyView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
-    })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    await waitForBootState({ phase: "error", blocking: true })
     expect(mocks.reportClientError).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ kind: "boot_timing" }),
@@ -1985,10 +1842,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_start_local: { success: true, alreadyRunning: true, message: "This computer is already connected." },
     })
     const alreadyRunningView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
-    })
+    await waitForBootState({ blocking: false, outcome: "connected" })
     expect(mocks.reportClientError).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ kind: "boot_timing" }),
@@ -2007,9 +1861,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
     })
     const okView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ blocking: false })
     expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
     expect(mocks.reportClientError).toHaveBeenCalledWith(
       "Desktop boot completed",
@@ -2033,7 +1885,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
     // 3) Brand-new auto-pair -> emits ONE unified boot_timing event with bootKind first_pair + all 6 daemon receipt fields (zero PII).
     resetBootCase({ clearReports: true })
-    mocks.apiFetch.mockResolvedValueOnce({ tokenId: `cmt_${"e".repeat(32)}`, expiresAt: "2026-12-23T01:00:00Z" })
+    mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("e"))
     mockTauri({
       daemon_local_machines: [],
       daemon_auto_pair_eligibility: makeEligibility(),
@@ -2052,9 +1904,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
     })
     const pairView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    })
+    await waitForBootState({ blocking: false })
     expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
     expect(mocks.reportClientError).toHaveBeenCalledWith(
       "Desktop boot completed",
@@ -2086,9 +1936,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_local_machines: { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: false })] },
     })
     const missingLaunchView = renderBootHarness()
-    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("reconnect_required") })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("missing_launch_record")
+    await waitForBootState({ outcome: "reconnect_required", blocking: false, detail: "missing_launch_record" })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     missingLaunchView.unmount()
 
@@ -2100,18 +1948,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_cleanup_deleted_local_machine: { outcome: "rotated" },
     })
     const rotatedPersistentView = renderBootHarness()
-    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("cleanup_rotated")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true, detail: "cleanup_rotated" })
     rotatedPersistentView.unmount()
 
     // 3) Native discovery returning { status: "unknown" } -> explicit discovery_unknown (blocking error) & NEVER calls POST /pair!
     resetCase()
     mockTauri({ daemon_local_machines: { status: "unknown", reason: "daemons_dir_unreadable" } })
     const unknownDirView = renderBootHarness()
-    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    expect(screen.getByTestId("phase")).toHaveTextContent("error")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true, phase: "error" })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     unknownDirView.unmount()
 
@@ -2119,8 +1963,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     resetCase()
     mockTauri({ daemon_local_machines: () => { throw new Error("permission denied reading daemons dir") } })
     const ipcErrView = renderBootHarness()
-    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     ipcErrView.unmount()
 
@@ -2131,8 +1974,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_auto_pair_eligibility: makeEligibility({ eligible: false, discoveryUnknown: true }),
     })
     const unreadyEligView = renderBootHarness()
-    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     unreadyEligView.unmount()
 
@@ -2147,19 +1989,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       { strict: (cmd) => `must not call ${cmd} on pair account mismatch` },
     )
     const pairMismatchView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("account_mismatch")
-    })
+    await waitForBootState({ outcome: "discovery_unknown", detail: "account_mismatch" })
     pairMismatchView.unmount()
 
     // 7) Outdated shell lacking daemon_local_machines -> explicit incompatible_shell (non-blocking, NOT connected).
     resetCase()
     mockTauri({ daemon_local_machines: () => { throw new Error("Command daemon_local_machines not found") } })
     const outdatedView = renderBootHarness()
-    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("incompatible_shell") })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-    expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+    await waitForBootState({ outcome: "incompatible_shell", blocking: false, phase: "ready" })
     outdatedView.unmount()
   })
 
@@ -2171,11 +2008,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_local_machines: { status: "known", machines: [makeLocalRecord({ running: true, hasLaunchRecord: true })] },
     })
     const noBridgeView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-    })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
-    expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("bridge_unavailable")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true, detail: "bridge_unavailable" })
     noBridgeView.unmount()
 
     // 2) startLocalDaemon returning { success: true, alreadyRunning: true } without verified Bridge -> discovery_unknown (NEVER fake connected!).
@@ -2185,10 +2018,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_start_local: { success: true, alreadyRunning: true, busy: false, message: "already running" },
     })
     const unverifiedAlreadyView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-    })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    await waitForBootState({ outcome: "discovery_unknown", blocking: true })
     unverifiedAlreadyView.unmount()
 
     // 3) Malformed /api/community/machines/pair response (missing cmt_ prefix) -> retryable error (NEVER no_local_needed!).
@@ -2199,10 +2029,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_auto_pair_eligibility: makeEligibility(),
     })
     const badTokenView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("error")
-    })
-    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    await waitForBootState({ outcome: "error", blocking: true })
     badTokenView.unmount()
 
     // 4) Re-verifying alreadyRunning rejects a Bridge returning a DIFFERENT machineId for same owner!
@@ -2215,10 +2042,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       daemon_start_local: { success: true, alreadyRunning: true, busy: false, message: "already running" },
     })
     const wrongMachineView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
-      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("bridge_unavailable")
-    })
+    await waitForBootState({ outcome: "discovery_unknown", detail: "bridge_unavailable" })
     wrongMachineView.unmount()
   })
 
@@ -2415,21 +2239,17 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
     })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(<QueryClientProvider client={qc}><BootHarness accountId="u_alice" /></QueryClientProvider>)
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      // Read-only pass-through populates localMachines cache for Reconnect without auto-starting.
-      expect(getLocalDaemonStateSnapshot().localMachines.map((m) => m.machineId)).toEqual(["cm_ext01"])
-    })
+    const view = renderBootHarness({ accountId: "u_alice" })
+    await waitForBootState({ outcome: "connected", blocking: false })
+    // Read-only pass-through populates localMachines cache for Reconnect without auto-starting.
+    expect(getLocalDaemonStateSnapshot().localMachines.map((m) => m.machineId)).toEqual(["cm_ext01"])
 
     // User manually stops the external daemon -> bridge becomes unavailable; then native prewarm errors & browser fires "online" -> MUST NOT clear latch or auto-start!
     mockBridgeUnavailable()
     await act(async () => {
       channels.at(-1)?.onmessage?.(makeBootSnapshot("error", { downloadedBytes: 100, totalBytes: 1000, errorMessage: "Network dropped", retryable: true }))
     })
-    await act(async () => { window.dispatchEvent(new Event("online")) })
+    goOnline()
     await act(async () => {
       channels.at(-1)?.onmessage?.(makeBootSnapshot("ready", { downloadedBytes: 1000, totalBytes: 1000 }))
     })
@@ -2438,8 +2258,8 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
     // Sign-out ("" / null) then re-login as same account u_alice with retryNonce = 0 -> latch MUST clear so boot runs cleanly!
     mocks.apiFetch.mockResolvedValue({ status: "offline" })
-    view.rerender(<QueryClientProvider client={qc}><BootHarness accountId="" /></QueryClientProvider>)
-    view.rerender(<QueryClientProvider client={qc}><BootHarness accountId="u_alice" /></QueryClientProvider>)
+    view.rerenderBoot({ accountId: "" })
+    view.rerenderBoot({ accountId: "u_alice" })
     await waitFor(() => expect(startCalls).toBe(1))
     view.unmount()
   })
@@ -2455,24 +2275,19 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
     })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(<QueryClientProvider client={qc}><BootHarness accountId="u_alice" onlineAccount={false} /></QueryClientProvider>)
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("signed_out_or_non_desktop")
-    })
+    const view = renderBootHarness({ accountId: "u_alice", onlineAccount: false })
+    await waitForBootState({ detail: "signed_out_or_non_desktop" })
     expect(pairCalls).toBe(0)
 
     // Hydration settles onlineAccount = true -> re-runs and records pair_guard_blocked!
-    view.rerender(<QueryClientProvider client={qc}><BootHarness accountId="u_alice" onlineAccount={true} /></QueryClientProvider>)
-    await waitFor(() => {
-      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("pair_guard_blocked")
-    })
+    view.rerenderBoot({ accountId: "u_alice", onlineAccount: true })
+    await waitForBootState({ detail: "pair_guard_blocked" })
     expect(pairCalls).toBe(1)
     expect(getLocalDaemonStateSnapshot().autoPairGuardBlockedAccountId).toBe("u_alice")
 
     // Mid-session onlineAccount flip true -> false -> true stays latched (no duplicate eligibility call).
-    view.rerender(<QueryClientProvider client={qc}><BootHarness accountId="u_alice" onlineAccount={false} /></QueryClientProvider>)
-    view.rerender(<QueryClientProvider client={qc}><BootHarness accountId="u_alice" onlineAccount={true} /></QueryClientProvider>)
+    view.rerenderBoot({ accountId: "u_alice", onlineAccount: false })
+    view.rerenderBoot({ accountId: "u_alice", onlineAccount: true })
     await new Promise((r) => setTimeout(r, 30))
     expect(pairCalls).toBe(1)
     view.unmount()

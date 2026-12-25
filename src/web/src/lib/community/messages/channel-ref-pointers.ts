@@ -143,6 +143,50 @@ export function scrubChannelRefPointers(
   }
 }
 
+function writeChannelRefPointers(
+  registry: CommunityDbRegistry,
+  accountId: string,
+  pointers: Record<string, ChannelRefPointerEntry>,
+  removeWhenEmpty: boolean,
+) {
+  const key = communityKeys.channelRefPointers()
+  if (Object.keys(pointers).length === 0) {
+    if (removeWhenEmpty) registry.queryClient.removeQueries({ queryKey: key, exact: true })
+    return
+  }
+  registry.queryClient.setQueryData<ChannelRefPointersWindow>(key, {
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    accountId,
+    pointers,
+  })
+}
+
+function filterChannelRefPointers(
+  registry: CommunityDbRegistry,
+  shouldDrop: (ref: string, entry: ChannelRefPointerEntry) => boolean,
+  removeMismatchedAccount = false,
+) {
+  if (!registry.accountId) return
+  const key = communityKeys.channelRefPointers()
+  const existing = readChannelRefPointers(registry.queryClient.getQueryData(key))
+  if (!existing) return
+  if (existing.accountId !== registry.accountId) {
+    if (removeMismatchedAccount) registry.queryClient.removeQueries({ queryKey: key, exact: true })
+    return
+  }
+  const next: Record<string, ChannelRefPointerEntry> = {}
+  let changed = false
+  for (const [ref, entry] of Object.entries(existing.pointers)) {
+    if (shouldDrop(ref, entry)) {
+      changed = true
+      continue
+    }
+    next[ref] = entry
+  }
+  if (!changed) return
+  writeChannelRefPointers(registry, registry.accountId, next, true)
+}
+
 export function upsertChannelRefPointers(
   registry: CommunityDbRegistry,
   updates: readonly { ref: string; serverId: string | null; channelId: string }[],
@@ -171,19 +215,11 @@ export function upsertChannelRefPointers(
   }
 
   if (!changed) return
-  if (next.size === 0) {
-    if (existing !== undefined) registry.queryClient.removeQueries({ queryKey: key, exact: true })
-    return
-  }
   const entries = [...next.entries()]
   const bounded = entries.length > MAX_PERSISTED_CHANNEL_REF_POINTERS
     ? entries.slice(-MAX_PERSISTED_CHANNEL_REF_POINTERS)
     : entries
-  registry.queryClient.setQueryData<ChannelRefPointersWindow>(key, {
-    schemaVersion: BUSINESS_SCHEMA_VERSION,
-    accountId: registry.accountId,
-    pointers: Object.fromEntries(bounded),
-  })
+  writeChannelRefPointers(registry, registry.accountId, Object.fromEntries(bounded), existing !== undefined)
 }
 
 export function pruneChannelRefPointers(
@@ -194,15 +230,9 @@ export function pruneChannelRefPointers(
     refs?: ReadonlySet<string>
   },
 ) {
-  if (!registry.accountId) return
-  const key = communityKeys.channelRefPointers()
-  const existing = readChannelRefPointers(registry.queryClient.getQueryData(key))
-  if (!existing || existing.accountId !== registry.accountId) return
-  const next: Record<string, ChannelRefPointerEntry> = {}
-  let changed = false
-  for (const [ref, entry] of Object.entries(existing.pointers)) {
+  filterChannelRefPointers(registry, (ref, entry) => {
     const channel = readCommunityCollectionRow(registry, "channels", entry.channelId)
-    const drop = Boolean(
+    return Boolean(
       (scope.serverId && entry.serverId === scope.serverId)
       || (scope.channelIds && (
         scope.channelIds.has(entry.channelId)
@@ -210,21 +240,6 @@ export function pruneChannelRefPointers(
       ))
       || (scope.refs && scope.refs.has(ref)),
     )
-    if (drop) {
-      changed = true
-      continue
-    }
-    next[ref] = entry
-  }
-  if (!changed) return
-  if (Object.keys(next).length === 0) {
-    registry.queryClient.removeQueries({ queryKey: key, exact: true })
-    return
-  }
-  registry.queryClient.setQueryData<ChannelRefPointersWindow>(key, {
-    schemaVersion: BUSINESS_SCHEMA_VERSION,
-    accountId: registry.accountId,
-    pointers: next,
   })
 }
 
@@ -235,48 +250,29 @@ export function pruneChannelRefPointersAgainstDb(
     isRetiredChannel?: (id: string) => boolean
   },
 ) {
-  if (!registry.accountId) return
-  const key = communityKeys.channelRefPointers()
-  const existing = readChannelRefPointers(registry.queryClient.getQueryData(key))
-  if (!existing) return
-  if (existing.accountId !== registry.accountId) {
-    registry.queryClient.removeQueries({ queryKey: key, exact: true })
-    return
-  }
-  const next: Record<string, ChannelRefPointerEntry> = {}
-  let changed = false
   const ws = registry.runtime.ws.get()
-  for (const [ref, entry] of Object.entries(existing.pointers)) {
-    const server = entry.serverId ? readCommunityCollectionRow(registry, "servers", entry.serverId) : undefined
-    const channel = readCommunityCollectionRow(registry, "channels", entry.channelId)
-    const parent = channel?.parentChannelId
-      ? readCommunityCollectionRow(registry, "channels", channel.parentChannelId)
-      : undefined
-    const invalid = !channel || channel.serverId !== entry.serverId || channel.pending
-      || (entry.serverId !== null
-        ? (!server
-          || options?.blockedServers?.has(server.id)
-          || ws.revokedServerIds.has(server.id))
-        : (!parent || parent.type !== "group_dm" || parent.pending))
-      || options?.isRetiredChannel?.(channel.id)
-      || (channel.parentChannelId !== null && options?.isRetiredChannel?.(channel.parentChannelId))
-      || registry.runtime.ws.actions.isChannelAccessRevoked(channel.id, entry.serverId, channel.parentChannelId ?? undefined)
-    if (invalid) {
-      changed = true
-      continue
-    }
-    next[ref] = entry
-  }
-  if (!changed) return
-  if (Object.keys(next).length === 0) {
-    registry.queryClient.removeQueries({ queryKey: key, exact: true })
-    return
-  }
-  registry.queryClient.setQueryData<ChannelRefPointersWindow>(key, {
-    schemaVersion: BUSINESS_SCHEMA_VERSION,
-    accountId: registry.accountId,
-    pointers: next,
-  })
+  filterChannelRefPointers(
+    registry,
+    (_ref, entry) => {
+      const server = entry.serverId ? readCommunityCollectionRow(registry, "servers", entry.serverId) : undefined
+      const channel = readCommunityCollectionRow(registry, "channels", entry.channelId)
+      const parent = channel?.parentChannelId
+        ? readCommunityCollectionRow(registry, "channels", channel.parentChannelId)
+        : undefined
+      return Boolean(
+        !channel || channel.serverId !== entry.serverId || channel.pending
+        || (entry.serverId !== null
+          ? (!server
+            || options?.blockedServers?.has(server.id)
+            || ws.revokedServerIds.has(server.id))
+          : (!parent || parent.type !== "group_dm" || parent.pending))
+        || options?.isRetiredChannel?.(channel.id)
+        || (channel.parentChannelId !== null && options?.isRetiredChannel?.(channel.parentChannelId))
+        || registry.runtime.ws.actions.isChannelAccessRevoked(channel.id, entry.serverId, channel.parentChannelId ?? undefined),
+      )
+    },
+    true,
+  )
 }
 
 export type CommunityDbChannelRefLookup =

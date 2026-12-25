@@ -56,6 +56,40 @@ function observe(
   return owner;
 }
 
+function makeRecorder(opts: {
+  dir?: string;
+  provider?: string;
+  now?: () => Date;
+  diagnosticCodeOnly?: boolean;
+} = {}) {
+  const dir = opts.dir ?? mkDir();
+  const diagnostics: string[] = [];
+  const now = opts.now ?? NOW;
+  const recorder = createTimelineRecorder({
+    timelineDirFor: () => dir,
+    ...(opts.provider ? { providerFor: () => opts.provider! } : {}),
+    now,
+    onDiagnostic: (event) =>
+      diagnostics.push(opts.diagnosticCodeOnly ? event.code : `${event.code}:${event.reason ?? ""}`),
+  });
+  return {
+    dir,
+    recorder,
+    diagnostics,
+    rows: (at: Date = now()) => readRecentEntries(dir, { now: at }),
+  };
+}
+
+function withLocked(dir: string, filename: string, fn: () => void): void {
+  const lock = lockPathFor(dir, filename);
+  expect(acquireLock(lock)).toBe(true);
+  try {
+    fn();
+  } finally {
+    releaseLock(lock);
+  }
+}
+
 describe("createTimelineRecorder exact turn ownership", () => {
   it("keeps an empty pull as a no-op without resolving a directory", () => {
     const timelineDirFor = vi.fn(() => {
@@ -68,8 +102,7 @@ describe("createTimelineRecorder exact turn ownership", () => {
   });
 
   it("records complete messages against one exact row and finalizes idempotently", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: NOW });
+    const { recorder, rows } = makeRecorder({ provider: "claude" });
     recorder.setSession("a", "sess-1", "epoch-1");
     const owner = begin(recorder, "turn-1");
     recorder.recordInboxPull("a", owner, [msg("#1", "hello")]);
@@ -77,20 +110,19 @@ describe("createTimelineRecorder exact turn ownership", () => {
     recorder.finalizeTurn("a", owner);
     recorder.finalizeTurn("a", owner);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ session_id: "sess-1", provider: "claude" });
-    expect(rows[0].messages[0]).toMatchObject({ msg_ref: "/srv/general#1", content: { text: "hello" } });
-    expect("seq" in rows[0].messages[0]!).toBe(false);
-    expect("channel" in rows[0].messages[0]!).toBe(false);
-    expect(rows[0].agent_responses).toEqual([
+    const list = rows();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ session_id: "sess-1", provider: "claude" });
+    expect(list[0].messages[0]).toMatchObject({ msg_ref: "/srv/general#1", content: { text: "hello" } });
+    expect("seq" in list[0].messages[0]!).toBe(false);
+    expect("channel" in list[0].messages[0]!).toBe(false);
+    expect(list[0].agent_responses).toEqual([
       "response-2", "response-3", "response-4", "response-5", "response-6",
     ]);
   });
 
   it("does not let pre-pull output from turn B mutate turn A", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const ownerA = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", ownerA, [msg("#1", "for A")]);
     recorder.recordAssistantMessage("a", ownerA, "answer A");
@@ -100,16 +132,15 @@ describe("createTimelineRecorder exact turn ownership", () => {
     recorder.recordAssistantMessage("a", ownerB, "opening B");
     recorder.finalizeTurn("a", ownerB);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(2);
-    expect(rows[0].agent_responses).toEqual(["answer A"]);
-    expect(rows[1].messages).toEqual([]);
-    expect(rows[1].agent_responses).toEqual(["opening B"]);
+    const list = rows();
+    expect(list).toHaveLength(2);
+    expect(list[0].agent_responses).toEqual(["answer A"]);
+    expect(list[1].messages).toEqual([]);
+    expect(list[1].agent_responses).toEqual(["opening B"]);
   });
 
   it("binds a late pull response to captured turn A after turn B begins", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const ownerA = begin(recorder, "turn-a");
     recorder.recordAssistantMessage("a", ownerA, "answer A");
     recorder.finalizeTurn("a", ownerA);
@@ -119,46 +150,43 @@ describe("createTimelineRecorder exact turn ownership", () => {
     recorder.recordAssistantMessage("a", ownerB, "answer B");
     recorder.finalizeTurn("a", ownerB);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(2);
-    expect(rows[0].messages.map((message) => message.content.text)).toEqual(["late observation for A"]);
-    expect(rows[0].agent_responses).toEqual(["answer A"]);
-    expect(rows[1].agent_responses).toEqual(["answer B"]);
+    const list = rows();
+    expect(list).toHaveLength(2);
+    expect(list[0].messages.map((message) => message.content.text)).toEqual(["late observation for A"]);
+    expect(list[0].agent_responses).toEqual(["answer A"]);
+    expect(list[1].agent_responses).toEqual(["answer B"]);
   });
 
   it("keeps an ownerless pull unowned when a later turn starts", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     recorder.recordInboxPull("a", null, [msg("#1", "ownerless")]);
     const owner = begin(recorder, "turn-b");
     recorder.recordAssistantMessage("a", owner, "answer B");
     recorder.finalizeTurn("a", owner);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(2);
-    expect(rows[0].messages.map((message) => message.content.text)).toEqual(["ownerless"]);
-    expect(rows[0].agent_responses).toEqual([]);
-    expect(rows[1].agent_responses).toEqual(["answer B"]);
+    const list = rows();
+    expect(list).toHaveLength(2);
+    expect(list[0].messages.map((message) => message.content.text)).toEqual(["ownerless"]);
+    expect(list[0].agent_responses).toEqual([]);
+    expect(list[1].agent_responses).toEqual(["answer B"]);
   });
 
   it("refreshes a captured handle across unrelated writes and updates only its row", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "first A")]);
     recorder.recordInboxPull("a", null, [msg("#2", "unrelated newer row")]);
     recorder.recordInboxPull("a", owner, [msg("#3", "busy A")]);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(2);
-    expect(rows[0].messages.map((message) => message.content.text)).toEqual(["first A", "busy A"]);
-    expect(rows[1].messages.map((message) => message.content.text)).toEqual(["unrelated newer row"]);
+    const list = rows();
+    expect(list).toHaveLength(2);
+    expect(list[0].messages.map((message) => message.content.text)).toEqual(["first A", "busy A"]);
+    expect(list[1].messages.map((message) => message.content.text)).toEqual(["unrelated newer row"]);
   });
 
   it("commits after midnight to the prior day's captured row", () => {
-    const dir = mkDir();
     let current = new Date("2026-06-25T12:00:00");
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: () => current });
+    const { dir, recorder } = makeRecorder({ now: () => current });
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "before midnight")]);
 
@@ -172,9 +200,8 @@ describe("createTimelineRecorder exact turn ownership", () => {
   });
 
   it("opens a new-day target when the same turn pulls after midnight", () => {
-    const dir = mkDir();
     let current = new Date("2026-06-25T12:00:00");
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: () => current });
+    const { dir, recorder } = makeRecorder({ now: () => current });
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "day one")]);
     current = new Date("2026-06-26T12:00:00");
@@ -191,14 +218,13 @@ describe("createTimelineRecorder exact turn ownership", () => {
   });
 
   it("bounds multibyte complete messages and row-fit truncation with one explicit marker", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "x".repeat(1_020_000))]);
     recorder.recordAssistantMessage("a", owner, "€".repeat(30_000));
     recorder.finalizeTurn("a", owner);
 
-    const [row] = readRecentEntries(dir, { now: NOW() });
+    const [row] = rows();
     expect(Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8")).toBeLessThanOrEqual(TIMELINE_MAX_BYTES);
     expect(Buffer.byteLength(row.agent_responses[0]!, "utf8")).toBeLessThanOrEqual(65_536);
     expect(row.agent_responses[0]).toMatch(/… \[truncated\]$/u);
@@ -206,27 +232,20 @@ describe("createTimelineRecorder exact turn ownership", () => {
   });
 
   it("adds one marker when row fitting truncates an otherwise unbounded response", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const owner = begin(recorder, "turn-row-fit");
     recorder.recordInboxPull("a", owner, [msg("#1", "x".repeat(1_040_000))]);
     recorder.recordAssistantMessage("a", owner, "r".repeat(20_000));
     recorder.finalizeTurn("a", owner);
 
-    const [row] = readRecentEntries(dir, { now: NOW() });
+    const [row] = rows();
     expect(Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8")).toBeLessThanOrEqual(TIMELINE_MAX_BYTES);
     expect(row.agent_responses[0]).toMatch(/… \[truncated\]$/u);
     expect(row.agent_responses[0]!.match(/… \[truncated\]/gu)).toHaveLength(1);
   });
 
   it("rejects an externally rewritten captured row instead of falling back to latest", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { dir, recorder, diagnostics, rows } = makeRecorder();
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "original")]);
     recorder.recordAssistantMessage("a", owner, "must not redirect");
@@ -234,21 +253,15 @@ describe("createTimelineRecorder exact turn ownership", () => {
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("original", "external"));
     recorder.finalizeTurn("a", owner);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(1);
-    expect(rows[0].messages[0].content.text).toBe("external");
-    expect(rows[0].agent_responses).toEqual([]);
+    const list = rows();
+    expect(list).toHaveLength(1);
+    expect(list[0].messages[0].content.text).toBe("external");
+    expect(list[0].agent_responses).toEqual([]);
     expect(diagnostics).toContain("timeline_exact_write_rejected:generation");
   });
 
   it("fences a captured handle omitted by an external rewrite remap", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { dir, recorder, diagnostics, rows } = makeRecorder();
     const owner = begin(recorder, "turn-rewritten");
     recorder.recordInboxPull("a", owner, [msg("#1", "captured")]);
     recorder.recordAssistantMessage("a", owner, "must not redirect");
@@ -259,30 +272,22 @@ describe("createTimelineRecorder exact turn ownership", () => {
     recorder.finalizeTurn("a", owner);
 
     expect(diagnostics).toContain("timeline_handle_fenced:rewrite_remap");
-    expect(readRecentEntries(dir, { now: NOW() }).flatMap((row) => row.agent_responses))
-      .not.toContain("must not redirect");
+    expect(rows().flatMap((row) => row.agent_responses)).not.toContain("must not redirect");
   });
 
   it("rejects an oversized no-handle fallback before writing a row", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { recorder, diagnostics, rows } = makeRecorder();
     expect(recorder.setSession("a", "s".repeat(TIMELINE_MAX_BYTES), "epoch-large")).toBe(true);
     const owner = begin(recorder, "turn-large", "epoch-large");
     recorder.recordAssistantMessage("a", owner, "pre-pull output");
     recorder.finalizeTurn("a", owner);
 
     expect(diagnostics).toContain("timeline_response_did_not_fit:oversized");
-    expect(readRecentEntries(dir, { now: NOW() })).toEqual([]);
+    expect(rows()).toEqual([]);
   });
 
   it("records a never-begun pull owner as ownerless", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const owner: TimelineTurnOwner = {
       sessionInstanceId: "missing-epoch",
       rootTurnId: "missing-turn",
@@ -290,7 +295,7 @@ describe("createTimelineRecorder exact turn ownership", () => {
     };
     recorder.recordInboxPull("a", owner, [msg("#1", "never begun")]);
 
-    const [row] = readRecentEntries(dir, { now: NOW() });
+    const [row] = rows();
     expect(row.messages.map((message) => message.content.text)).toEqual(["never begun"]);
     expect(row.agent_responses).toEqual([]);
   });
@@ -320,47 +325,30 @@ describe("createTimelineRecorder exact turn ownership", () => {
   });
 
   it("rejects completed output delivered after finalization", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { recorder, diagnostics, rows } = makeRecorder();
     const owner = begin(recorder, "turn-finalized");
     recorder.finalizeTurn("a", owner);
     recorder.recordAssistantMessage("a", owner, "too late");
 
     expect(diagnostics).toContain("timeline_completed_message_rejected:stale_owner");
-    expect(readRecentEntries(dir, { now: NOW() })).toEqual([]);
+    expect(rows()).toEqual([]);
   });
 
   it("rejects a no-handle fallback after another turn becomes active", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { recorder, diagnostics, rows } = makeRecorder();
     const ownerA = begin(recorder, "turn-a");
     recorder.recordAssistantMessage("a", ownerA, "buffered A");
     begin(recorder, "turn-b", "epoch-b");
     recorder.finalizeTurn("a", ownerA);
 
     expect(diagnostics).toContain("timeline_fallback_rejected:fenced_owner");
-    expect(readRecentEntries(dir, { now: NOW() })).toEqual([]);
+    expect(rows()).toEqual([]);
   });
 });
 
 describe("createTimelineRecorder barriers and pending commits", () => {
   it("rejects beginTurn owners captured before a barrier advance", () => {
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => mkDir(),
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { recorder, diagnostics } = makeRecorder();
     const staleOwner: TimelineTurnOwner = {
       sessionInstanceId: "stale-epoch",
       rootTurnId: "stale-turn",
@@ -373,86 +361,63 @@ describe("createTimelineRecorder barriers and pending commits", () => {
   });
 
   it("lets a retained pre-reset handle update in place before the durable barrier", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder, rows } = makeRecorder();
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "old turn")]);
     recorder.recordAssistantMessage("a", owner, "completed before reset");
     recorder.forgetSession("a");
     recorder.finalizeTurn("a", owner);
 
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(2);
-    expect(rows[0].agent_responses).toEqual(["completed before reset"]);
-    expect(rows[1].system?.type).toBe("reset_session");
+    const list = rows();
+    expect(list).toHaveLength(2);
+    expect(list[0].agent_responses).toEqual(["completed before reset"]);
+    expect(list[1].system?.type).toBe("reset_session");
   });
 
   it("drops an old no-handle fallback across reset and model replacement fences", () => {
     for (const fence of ["reset", "model"] as const) {
-      const dir = mkDir();
-      const diagnostics: string[] = [];
-      const recorder = createTimelineRecorder({
-        timelineDirFor: () => dir,
-        now: NOW,
-        onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-      });
+      const { recorder, diagnostics, rows } = makeRecorder();
       const owner = begin(recorder, `turn-${fence}`);
       recorder.recordAssistantMessage("a", owner, "must be dropped");
       if (fence === "reset") recorder.forgetSession("a");
       else recorder.fenceSession("a");
       recorder.finalizeTurn("a", owner);
 
-      const rows = readRecentEntries(dir, { now: NOW() });
-      expect(rows.flatMap((row) => row.agent_responses)).not.toContain("must be dropped");
+      expect(rows().flatMap((row) => row.agent_responses)).not.toContain("must be dropped");
       expect(diagnostics.some((entry) => entry.includes("timeline_fallback_rejected"))).toBe(true);
     }
   });
 
   it("retains a lock-missed exact commit and retries only on later recorder activity", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: NOW });
+    const { dir, recorder, rows } = makeRecorder({ provider: "claude" });
     recorder.setSession("a", "sess-1", "epoch-1");
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "hello")]);
     recorder.recordAssistantMessage("a", owner, "pending response");
-    const lock = lockPathFor(dir, filenameForDate(NOW()));
-    expect(acquireLock(lock)).toBe(true);
-    try {
-      recorder.finalizeTurn("a", owner);
-    } finally {
-      releaseLock(lock);
-    }
+    withLocked(dir, filenameForDate(NOW()), () => recorder.finalizeTurn("a", owner));
 
     expect(recorder.resumeSessionId("a", "claude")).toBe("sess-1");
-    expect(readRecentEntries(dir, { now: NOW() })[0].agent_responses).toEqual([]);
+    expect(rows()[0].agent_responses).toEqual([]);
     begin(recorder, "turn-b", "epoch-2");
-    expect(readRecentEntries(dir, { now: NOW() })[0].agent_responses).toEqual(["pending response"]);
+    expect(rows()[0].agent_responses).toEqual(["pending response"]);
   });
 
   it("retains an authorized pre-pull fallback commit when the next turn begins", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { dir, recorder, rows } = makeRecorder();
     const owner = begin(recorder, "turn-a");
     recorder.recordAssistantMessage("a", owner, "pending fallback");
-    const lock = lockPathFor(dir, filenameForDate(NOW()));
-    expect(acquireLock(lock)).toBe(true);
-    try {
-      recorder.finalizeTurn("a", owner);
-    } finally {
-      releaseLock(lock);
-    }
+    withLocked(dir, filenameForDate(NOW()), () => recorder.finalizeTurn("a", owner));
 
     begin(recorder, "turn-b", "epoch-2");
-    const rows = readRecentEntries(dir, { now: NOW() });
-    expect(rows).toHaveLength(1);
-    expect(rows[0].messages).toEqual([]);
-    expect(rows[0].agent_responses).toEqual(["pending fallback"]);
+    const list = rows();
+    expect(list).toHaveLength(1);
+    expect(list[0].messages).toEqual([]);
+    expect(list[0].agent_responses).toEqual(["pending fallback"]);
   });
 
   it("retains a write-failed exact commit and retries after later real activity", () => {
     if (process.platform === "win32") return;
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { dir, recorder, rows } = makeRecorder();
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "hello")]);
     recorder.recordAssistantMessage("a", owner, "write retry");
@@ -463,41 +428,28 @@ describe("createTimelineRecorder barriers and pending commits", () => {
       fs.chmodSync(dir, 0o700);
     }
 
-    expect(readRecentEntries(dir, { now: NOW() })[0].agent_responses).toEqual([]);
+    expect(rows()[0].agent_responses).toEqual([]);
     begin(recorder, "turn-b", "epoch-2");
-    expect(readRecentEntries(dir, { now: NOW() })[0].agent_responses).toEqual(["write retry"]);
+    expect(rows()[0].agent_responses).toEqual(["write retry"]);
   });
 
   it("expires a pending commit after 15 minutes and never redirects it", () => {
-    const dir = mkDir();
     let current = new Date("2026-06-25T12:00:00");
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: () => current,
-      onDiagnostic: (event) => diagnostics.push(event.code),
-    });
+    const { dir, recorder, diagnostics, rows } = makeRecorder({ now: () => current, diagnosticCodeOnly: true });
     const owner = begin(recorder, "turn-a");
     recorder.recordInboxPull("a", owner, [msg("#1", "hello")]);
     recorder.recordAssistantMessage("a", owner, "expired response");
-    const lock = lockPathFor(dir, filenameForDate(current));
-    expect(acquireLock(lock)).toBe(true);
-    try {
-      recorder.finalizeTurn("a", owner);
-    } finally {
-      releaseLock(lock);
-    }
+    withLocked(dir, filenameForDate(current), () => recorder.finalizeTurn("a", owner));
     current = new Date(current.getTime() + 15 * 60_000 + 1);
     recorder.setSession("a", "new-session", "epoch-2");
 
-    expect(readRecentEntries(dir, { now: current })[0].agent_responses).toEqual([]);
+    expect(rows(current)[0].agent_responses).toEqual([]);
     expect(diagnostics).toContain("timeline_pending_commit_expired");
   });
 
   it("removes a successful finalized state after the retention TTL", () => {
-    const dir = mkDir();
     let current = new Date("2026-06-25T12:00:00");
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: () => current });
+    const { recorder, rows } = makeRecorder({ now: () => current });
     const owner = begin(recorder, "turn-reusable");
     recorder.finalizeTurn("a", owner);
 
@@ -506,43 +458,27 @@ describe("createTimelineRecorder barriers and pending commits", () => {
     recorder.recordAssistantMessage("a", owner, "recreated after ttl");
     recorder.finalizeTurn("a", owner);
 
-    expect(readRecentEntries(dir, { now: current }).flatMap((row) => row.agent_responses))
-      .toEqual(["recreated after ttl"]);
+    expect(rows(current).flatMap((row) => row.agent_responses)).toEqual(["recreated after ttl"]);
   });
 
   it("deletes a pending exact commit when its row becomes terminally stale", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(`${event.code}:${event.reason ?? ""}`),
-    });
+    const { dir, recorder, diagnostics, rows } = makeRecorder();
     const owner = begin(recorder, "turn-pending-terminal");
     recorder.recordInboxPull("a", owner, [msg("#1", "captured")]);
     recorder.recordAssistantMessage("a", owner, "must not redirect");
     const filename = filenameForDate(NOW());
-    const file = path.join(dir, filename);
-    const lock = lockPathFor(dir, filename);
-    expect(acquireLock(lock)).toBe(true);
-    try {
-      recorder.finalizeTurn("a", owner);
-    } finally {
-      releaseLock(lock);
-    }
-    fs.writeFileSync(file, `${JSON.stringify(createTimelineEntry({ messages: [msg("#2", "replacement")] }))}\n`);
+    withLocked(dir, filename, () => recorder.finalizeTurn("a", owner));
+    fs.writeFileSync(path.join(dir, filename), `${JSON.stringify(createTimelineEntry({ messages: [msg("#2", "replacement")] }))}\n`);
 
     begin(recorder, "turn-trigger", "epoch-trigger");
 
     expect(diagnostics).toContain("timeline_exact_write_rejected:generation");
-    expect(readRecentEntries(dir, { now: NOW() }).flatMap((row) => row.agent_responses))
-      .not.toContain("must not redirect");
+    expect(rows().flatMap((row) => row.agent_responses)).not.toContain("must not redirect");
   });
 
   it("prunes the oldest of more than eight retained finalized states", () => {
-    const dir = mkDir();
     let current = new Date("2026-06-25T12:00:00");
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, now: () => current });
+    const { recorder, rows } = makeRecorder({ now: () => current });
     const owners: TimelineTurnOwner[] = [];
     for (let index = 0; index < 9; index++) {
       const owner = begin(recorder, `turn-${index}`, `epoch-${index}`);
@@ -556,37 +492,26 @@ describe("createTimelineRecorder barriers and pending commits", () => {
     recorder.recordAssistantMessage("a", owners[0]!, "oldest recreated");
     recorder.finalizeTurn("a", owners[0]!);
 
-    expect(readRecentEntries(dir, { now: current }).flatMap((row) => row.agent_responses))
-      .toEqual(["oldest recreated"]);
+    expect(rows(current).flatMap((row) => row.agent_responses)).toEqual(["oldest recreated"]);
   });
 
   it("bounds pending exact commits to eight per agent", () => {
-    const dir = mkDir();
-    const diagnostics: string[] = [];
-    const recorder = createTimelineRecorder({
-      timelineDirFor: () => dir,
-      now: NOW,
-      onDiagnostic: (event) => diagnostics.push(event.code),
-    });
+    const { dir, recorder, diagnostics, rows } = makeRecorder({ diagnosticCodeOnly: true });
     const owners: TimelineTurnOwner[] = [];
     for (let index = 1; index <= 9; index++) {
       const owner = begin(recorder, `turn-${index}`, `epoch-${index}`);
       recorder.recordInboxPull("a", owner, [msg(`#${index}`, `message-${index}`)]);
       owners.push(owner);
     }
-    const lock = lockPathFor(dir, filenameForDate(NOW()));
-    expect(acquireLock(lock)).toBe(true);
-    try {
+    withLocked(dir, filenameForDate(NOW()), () => {
       for (const [index, owner] of owners.entries()) {
         recorder.recordAssistantMessage("a", owner, `response-${index + 1}`);
         recorder.finalizeTurn("a", owner);
       }
-    } finally {
-      releaseLock(lock);
-    }
+    });
 
     expect(diagnostics).toContain("timeline_pending_commit_overflow");
-    expect(readRecentEntries(dir, { now: NOW() }).flatMap((row) => row.agent_responses)).toEqual([]);
+    expect(rows().flatMap((row) => row.agent_responses)).toEqual([]);
   });
 });
 
@@ -597,14 +522,14 @@ describe("createTimelineRecorder durable resume control", () => {
       eventId: "bae_crash_recovery",
       occurredAt: "2026-06-24T12:00:00.000Z",
     };
-    const first = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder: first } = makeRecorder({ dir });
     expect(first.forgetSession("a", "reset_session", "sess-old", completion)).toBe(true);
 
-    const rebuilt = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder: rebuilt } = makeRecorder({ dir });
     expect(rebuilt.pendingIdleResetEvents("a")).toEqual([completion]);
     expect(rebuilt.acknowledgeIdleResetEvent("a", completion.eventId)).toBe(true);
 
-    const afterAck = createTimelineRecorder({ timelineDirFor: () => dir, now: NOW });
+    const { recorder: afterAck } = makeRecorder({ dir });
     expect(afterAck.pendingIdleResetEvents("a")).toEqual([]);
     expect(afterAck.resolveResumeSession("a", null)).toMatchObject({
       kind: "barrier",
@@ -613,8 +538,7 @@ describe("createTimelineRecorder durable resume control", () => {
   });
 
   it("resolves only the latest provider-compatible exact turn", () => {
-    const dir = mkDir();
-    const recorder = createTimelineRecorder({ timelineDirFor: () => dir, providerFor: () => "claude", now: NOW });
+    const { recorder } = makeRecorder({ provider: "claude" });
     expect(recorder.setSession("a", "sess-old", "epoch-old")).toBe(true);
     observe(recorder, "a", "old", [msg("#1", "old")]);
     expect(recorder.setSession("a", "sess-new", "epoch-new")).toBe(true);

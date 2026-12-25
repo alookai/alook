@@ -1,20 +1,35 @@
 import { describe, expect, it } from "vitest"
 import { formatImSenderLabel, mutedSystemEventFromMessage, privateEventFromAuditEvent } from "./private-events"
 
+const wakeAudit = (
+  id: string,
+  launchId: string | null,
+  createdAt: string,
+  payload: Record<string, unknown>,
+  kind = "wake_trigger",
+) => privateEventFromAuditEvent({ id, kind, sessionId: null, launchId, createdAt, payload } as never)
+
+const webhookAudit = (
+  id: string,
+  launchId: string,
+  createdAt: string,
+  opts: { triggerId: string; triggerName: string; provider: string; eventType: string; summary: string },
+) => wakeAudit(id, launchId, createdAt, { reason: "webhook", ...opts })
+
+const imAudit = (
+  id: string,
+  launchId: string,
+  createdAt: string,
+  opts: { triggerId: string; triggerName: string; platform: string; senderLabel: string; summary: string },
+) => wakeAudit(id, launchId, createdAt, { reason: "im", ...opts })
+
 describe("privateEventFromAuditEvent", () => {
   it("maps schedule wake triggers into Schedule private events", () => {
-    expect(privateEventFromAuditEvent({
-      id: "bae_sched_1",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "run_1",
-      createdAt: "2026-11-30T06:00:00.000Z",
-      payload: {
-        reason: "schedule",
-        scheduleId: "sch_1",
-        runId: "run_1",
-        title: "Daily metrics check",
-      },
+    expect(wakeAudit("bae_sched_1", "run_1", "2026-11-30T06:00:00.000Z", {
+      reason: "schedule",
+      scheduleId: "sch_1",
+      runId: "run_1",
+      title: "Daily metrics check",
     })).toEqual({
       id: "bae_sched_1",
       eventKind: "schedule",
@@ -25,20 +40,12 @@ describe("privateEventFromAuditEvent", () => {
   })
 
   it("maps webhook wake triggers with canonical provider labels and custom fallback", () => {
-    expect(privateEventFromAuditEvent({
-      id: "bae_wh_1",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_1",
-      createdAt: "2026-11-30T06:01:00.000Z",
-      payload: {
-        reason: "webhook",
-        triggerId: "wh_1",
-        triggerName: "Prod Alerts",
-        provider: "sentry",
-        eventType: "issue.created",
-        summary: "TypeError in /api/ws-do (12 events)",
-      },
+    expect(webhookAudit("bae_wh_1", "del_1", "2026-11-30T06:01:00.000Z", {
+      triggerId: "wh_1",
+      triggerName: "Prod Alerts",
+      provider: "sentry",
+      eventType: "issue.created",
+      summary: "TypeError in /api/ws-do (12 events)",
     })).toEqual({
       id: "bae_wh_1",
       eventKind: "webhook",
@@ -48,20 +55,12 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-11-30T06:01:00.000Z",
     })
 
-    expect(privateEventFromAuditEvent({
-      id: "bae_wh_2",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_2",
-      createdAt: "2026-11-30T06:02:00.000Z",
-      payload: {
-        reason: "webhook",
-        triggerId: "wh_2",
-        triggerName: "Deploy Hook",
-        provider: "custom",
-        eventType: "deploy.finished",
-        summary: "",
-      },
+    expect(webhookAudit("bae_wh_2", "del_2", "2026-11-30T06:02:00.000Z", {
+      triggerId: "wh_2",
+      triggerName: "Deploy Hook",
+      provider: "custom",
+      eventType: "deploy.finished",
+      summary: "",
     })).toEqual({
       id: "bae_wh_2",
       eventKind: "webhook",
@@ -71,20 +70,12 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-11-30T06:02:00.000Z",
     })
 
-    expect(privateEventFromAuditEvent({
-      id: "bae_wh_3",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_3",
-      createdAt: "2026-11-30T06:02:30.000Z",
-      payload: {
-        reason: "webhook",
-        triggerId: "wh_3",
-        triggerName: "Alerts",
-        provider: "grafana",
-        eventType: "alert.firing",
-        summary: "High p99 latency",
-      },
+    expect(webhookAudit("bae_wh_3", "del_3", "2026-11-30T06:02:30.000Z", {
+      triggerId: "wh_3",
+      triggerName: "Alerts",
+      provider: "grafana",
+      eventType: "alert.firing",
+      summary: "High p99 latency",
     })).toEqual({
       id: "bae_wh_3",
       eventKind: "webhook",
@@ -96,20 +87,12 @@ describe("privateEventFromAuditEvent", () => {
   })
 
   it("maps inbound IM triggers including WeChat and Telegram", () => {
-    expect(privateEventFromAuditEvent({
-      id: "bae_im_1",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_im_1",
-      createdAt: "2026-11-30T06:03:00.000Z",
-      payload: {
-        reason: "im",
-        triggerId: "wh_wc",
-        triggerName: "Personal WeChat",
-        platform: "wechat",
-        senderLabel: "Alice",
-        summary: "Dinner at 7?",
-      },
+    expect(imAudit("bae_im_1", "del_im_1", "2026-11-30T06:03:00.000Z", {
+      triggerId: "wh_wc",
+      triggerName: "Personal WeChat",
+      platform: "wechat",
+      senderLabel: "Alice",
+      summary: "Dinner at 7?",
     })).toEqual({
       id: "bae_im_1",
       eventKind: "im",
@@ -122,20 +105,12 @@ describe("privateEventFromAuditEvent", () => {
 
   it("shortens long opaque WeChat iLink, Feishu, Slack, and display-name sender labels while preserving full tooltip text", () => {
     const ilinkId = "o9cq801234567890abcdef1234a1b2@im.wechat"
-    expect(privateEventFromAuditEvent({
-      id: "bae_im_ilink",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_im_ilink",
-      createdAt: "2026-11-30T06:03:10.000Z",
-      payload: {
-        reason: "im",
-        triggerId: "wh_wc",
-        triggerName: "WeChat",
-        platform: "wechat",
-        senderLabel: ilinkId,
-        summary: "Check production alert",
-      },
+    expect(imAudit("bae_im_ilink", "del_im_ilink", "2026-11-30T06:03:10.000Z", {
+      triggerId: "wh_wc",
+      triggerName: "WeChat",
+      platform: "wechat",
+      senderLabel: ilinkId,
+      summary: "Check production alert",
     })).toEqual({
       id: "bae_im_ilink",
       eventKind: "im",
@@ -147,20 +122,12 @@ describe("privateEventFromAuditEvent", () => {
     })
 
     const feishuId = "ou_7d8a6e6df7621556ce0d21922b676706"
-    expect(privateEventFromAuditEvent({
-      id: "bae_im_feishu",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_im_feishu",
-      createdAt: "2026-11-30T06:03:20.000Z",
-      payload: {
-        reason: "im",
-        triggerId: "wh_fs",
-        triggerName: "Feishu",
-        platform: "feishu",
-        senderLabel: feishuId,
-        summary: "Release checklist ready",
-      },
+    expect(imAudit("bae_im_feishu", "del_im_feishu", "2026-11-30T06:03:20.000Z", {
+      triggerId: "wh_fs",
+      triggerName: "Feishu",
+      platform: "feishu",
+      senderLabel: feishuId,
+      summary: "Release checklist ready",
     })).toEqual({
       id: "bae_im_feishu",
       eventKind: "im",
@@ -171,20 +138,12 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-11-30T06:03:20.000Z",
     })
 
-    expect(privateEventFromAuditEvent({
-      id: "bae_im_lark",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_im_lark",
-      createdAt: "2026-11-30T06:03:25.000Z",
-      payload: {
-        reason: "im",
-        triggerId: "wh_lk",
-        triggerName: "Lark",
-        platform: "lark",
-        senderLabel: feishuId,
-        summary: "Global deploy green",
-      },
+    expect(imAudit("bae_im_lark", "del_im_lark", "2026-11-30T06:03:25.000Z", {
+      triggerId: "wh_lk",
+      triggerName: "Lark",
+      platform: "lark",
+      senderLabel: feishuId,
+      summary: "Global deploy green",
     })).toEqual({
       id: "bae_im_lark",
       eventKind: "im",
@@ -195,20 +154,12 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-11-30T06:03:25.000Z",
     })
 
-    expect(privateEventFromAuditEvent({
-      id: "bae_im_sender_only",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: "del_im_sender_only",
-      createdAt: "2026-11-30T06:03:30.000Z",
-      payload: {
-        reason: "im",
-        triggerId: "wh_wc",
-        triggerName: "WeChat",
-        platform: "wechat",
-        senderLabel: ilinkId,
-        summary: "",
-      },
+    expect(imAudit("bae_im_sender_only", "del_im_sender_only", "2026-11-30T06:03:30.000Z", {
+      triggerId: "wh_wc",
+      triggerName: "WeChat",
+      platform: "wechat",
+      senderLabel: ilinkId,
+      summary: "",
     })).toEqual({
       id: "bae_im_sender_only",
       eventKind: "im",
@@ -235,30 +186,15 @@ describe("privateEventFromAuditEvent", () => {
   })
 
   it("ignores Alook chat wake triggers and non-wake audit events", () => {
-    expect(privateEventFromAuditEvent({
-      id: "bae_chat",
-      kind: "wake_trigger",
-      sessionId: null,
-      launchId: null,
-      createdAt: "2026-11-30T06:04:00.000Z",
-      payload: {
-        reason: "mention",
-        messageId: "m1",
-        channel: "/Alook#5620/general",
-        seq: 1,
-        senderId: "u1",
-        senderHandle: "@gus#1813",
-      },
+    expect(wakeAudit("bae_chat", null, "2026-11-30T06:04:00.000Z", {
+      reason: "mention",
+      messageId: "m1",
+      channel: "/Alook#5620/general",
+      seq: 1,
+      senderId: "u1",
+      senderHandle: "@gus#1813",
     })).toBeNull()
-
-    expect(privateEventFromAuditEvent({
-      id: "bae_text",
-      kind: "text",
-      sessionId: null,
-      launchId: null,
-      createdAt: "2026-11-30T06:05:00.000Z",
-      payload: { text: "hello" },
-    })).toBeNull()
+    expect(wakeAudit("bae_text", null, "2026-11-30T06:05:00.000Z", { text: "hello" }, "text")).toBeNull()
   })
 
   it("parses bot third-party DM system logs with single/multi-word handles, empty previews, and leaves unrelated system events untouched", () => {

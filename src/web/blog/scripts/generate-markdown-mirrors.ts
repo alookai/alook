@@ -195,30 +195,35 @@ function convertPreCodeBlocks(chunk: string): string {
   );
 }
 
-function cleanInlineHtml(fragment: string, escapePipes: boolean = false): string {
-  let text = fragment
-    .replace(/<br\s*\/?>/gi, " ")
+function replaceInlineMarkupTags(text: string, trimCode: boolean): string {
+  return text
     .replace(
       /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
       (_m, href: string, inner: string) => {
-        const label = cleanInlineHtml(inner, false).trim();
+        const label = cleanInlineHtml(inner, false);
         return label ? `[${label}](${href})` : href;
       },
     )
     .replace(/<a\b[^>]*>\s*<\/a>/gi, "")
     .replace(
       /<strong\b[^>]*>([\s\S]*?)<\/strong>/gi,
-      (_m, inner: string) => `**${cleanInlineHtml(inner, false).trim()}**`,
+      (_m, inner: string) => `**${cleanInlineHtml(inner, false)}**`,
     )
     .replace(
       /<em\b[^>]*>([\s\S]*?)<\/em>/gi,
-      (_m, inner: string) => `*${cleanInlineHtml(inner, false).trim()}*`,
+      (_m, inner: string) => `*${cleanInlineHtml(inner, false)}*`,
     )
     .replace(
       /<code\b[^>]*>([\s\S]*?)<\/code>/gi,
-      (_m, inner: string) => `\`${decodeHtmlEntities(inner).trim()}\``,
+      (_m, inner: string) => {
+        const decoded = decodeHtmlEntities(inner);
+        return `\`${trimCode ? decoded.trim() : decoded}\``;
+      },
     );
+}
 
+function cleanInlineHtml(fragment: string, escapePipes: boolean = false): string {
+  let text = replaceInlineMarkupTags(fragment.replace(/<br\s*\/?>/gi, " "), true);
   text = decodeHtmlEntities(stripHtmlTags(text)).replace(/\s+/g, " ").trim();
   return escapePipes ? text.replaceAll("|", "\\|") : text;
 }
@@ -302,14 +307,7 @@ function convertNonCodeMdx(chunk: string): string {
   });
 
   out = out.replace(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi, (_m, inner: string) => `\n### ${cleanInlineHtml(inner)}\n`);
-  out = out.replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) => {
-    const label = cleanInlineHtml(inner);
-    return label ? `[${label}](${href})` : href;
-  });
-  out = out.replace(/<a\b[^>]*>\s*<\/a>/gi, "");
-  out = out.replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, (_m, inner: string) => `**${cleanInlineHtml(inner)}**`);
-  out = out.replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, (_m, inner: string) => `*${cleanInlineHtml(inner)}*`);
-  out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner: string) => `\`${decodeHtmlEntities(inner)}\``);
+  out = replaceInlineMarkupTags(out, false);
   out = out.replace(/<\/?(?:BlogImageZoom|figure|div|span|p|source|section)\b[^>]*>/gi, "");
 
   out = out.replace(/\\([{}])/g, "$1");

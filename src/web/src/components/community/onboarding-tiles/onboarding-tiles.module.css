@@ -296,12 +296,6 @@
   24%, 68% { opacity: 0; transform: translate3d(0, 2px, 0); }
 }
 
-@keyframes wb-switcher-knob {
-  0%, 24%, 100% { transform: translate3d(0, 0, 0); }
-  32%, 58% { transform: translate3d(39px, 0, 0); }
-  66%, 90% { transform: translate3d(78px, 0, 0); }
-}
-
 @keyframes cr-placeholder {
   0%, 18%, 94%, 100% { opacity: 0.85; transform: scale(1); }
   26%, 84% { opacity: 0; transform: scale(1.06); }
@@ -401,21 +395,6 @@
 .svg .bvBotTag { animation: bv-bot-tag 6s ease-in-out infinite; }
 .svg .bvShieldPill { --ot-o0: 0.52; --ot-dy: 0px; --ot-s0: 0.96; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
 .svg .bvShieldRing { animation: ot-ring-pulse 6s ease-out -4.5s infinite; }
-
-.svg .wbFolderPulse { --ot-scale: 1.04; animation: ot-bump 6s ease-in-out infinite; }
-.svg .wbSpark {
-  --ot-x0: 74px; --ot-y0: 65px; --ot-x1: 76px; --ot-y1: 65px;
-  --ot-x2: 88px; --ot-y2: 65px; --ot-x3: 90px; --ot-y3: 65px;
-  animation: ot-packet-short 6s ease-in-out -5.4s infinite;
-}
-.svg .wbLockRing { animation: ot-ring-pulse 6s ease-out -4.5s infinite; }
-.svg .wbLine1 { --ot-o0: 0.32; --ot-dy: 2px; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
-.svg .wbLine2 { --ot-dy: 4px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
-.svg .wbSwitcherKnob { animation: wb-switcher-knob 6s ease-in-out infinite; }
-.svg .wbMentionPill { --ot-o0: 0.32; --ot-dx: -4px; --ot-dy: 0px; --ot-s0: 0.96; animation: ot-reveal 6s ease-in-out 0s infinite; }
-.svg .wbBotJoin { --ot-o0: 0.45; --ot-dx: 8px; --ot-dy: 0px; --ot-s0: 0.94; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
-.svg .wbBotRing { animation: ot-ring-pulse 6s ease-out -4.38s infinite; }
-.svg .wbReplyCard { --ot-dy: 4px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
 
 .svg .crPlaceholder { animation: cr-placeholder 6s ease-in-out infinite; }
 .svg .crPlus { --ot-scale: 1.12; animation: ot-bump 6s ease-in-out infinite; }

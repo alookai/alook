@@ -205,6 +205,61 @@ beforeEach(() => {
   mocks.loadUserNotificationSettingLookup.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
 })
 
+const DEFAULT_TIME = "2026-09-27T00:00:00.000Z"
+
+const makeChannelRow = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  serverId: "s1",
+  name: id,
+  type: "text",
+  parentChannelId: null,
+  parentMessageId: null,
+  creatorId: null,
+  archived: false,
+  lastMessageAt: null,
+  ...overrides,
+})
+
+const makeCardEmbeds = (assignees: Array<{ userId: string; handle: string }>) => JSON.stringify([
+  buildDecisionCardEmbed(
+    DecisionCardInputSchema.parse({
+      summary: "Choose when we should ship the release.",
+      questions: [{
+        id: "q1",
+        question: "When should we ship?",
+        multiSelect: false,
+        allowOther: false,
+        options: [
+          { id: "o1", label: "Today" },
+          { id: "o2", label: "Tomorrow" },
+        ],
+      }],
+    }),
+    assignees,
+  ),
+])
+
+const makeQuestionMessage = (
+  id: string,
+  channelId: string,
+  seq: number,
+  content: string,
+  assignees: Array<{ userId: string; handle: string }>,
+  createdAt = DEFAULT_TIME,
+) => ({
+  id,
+  channelId,
+  seq,
+  content,
+  embeds: makeCardEmbeds(assignees),
+  createdAt,
+  authorId: "user_2",
+  authorName: "Peer",
+  authorDiscriminator: "0002",
+  authorImage: null,
+  authorAvatarVersion: 1,
+})
+
 describe("getAccountAttentionProjection", () => {
   it("uses the default limit and projects ordinary DM unread scopes", async () => {
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
@@ -230,24 +285,13 @@ describe("getAccountAttentionProjection", () => {
 
   it("skips channel rows that cannot become canonical owners", async () => {
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([{
-      channelId: "c1",
-      serverId: "s1",
-      parentChannelId: null,
-      type: "text",
-      lastUnreadSeq: 4,
-    }])
-    mocks.getChannelsByIds.mockResolvedValue([{
-      id: "c1",
-      serverId: "s1",
-      name: null,
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-    }])
-    mocks.getServersByIds.mockResolvedValue([{
-      id: "s1", name: "Server", discriminator: "0001",
-    }])
+    mocks.listEligibleUnreadChannels.mockResolvedValue([
+      { channelId: "c1", serverId: "s1", parentChannelId: null, type: "text", lastUnreadSeq: 4 },
+    ])
+    mocks.getChannelsByIds.mockResolvedValue([
+      { id: "c1", serverId: "s1", name: null, type: "text", parentChannelId: null, parentMessageId: null },
+    ])
+    mocks.getServersByIds.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0001" }])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
@@ -257,27 +301,11 @@ describe("getAccountAttentionProjection", () => {
 
   it("drops a scope whose canonical channel belongs to another server", async () => {
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([{
-      channelId: "c1",
-      serverId: "s1",
-      parentChannelId: null,
-      type: "text",
-      lastUnreadSeq: 4,
-    }])
-    mocks.getChannelsByIds.mockResolvedValue([{
-      id: "c1",
-      serverId: "s2",
-      name: "General",
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: null,
-    }])
-    mocks.getServersByIds.mockResolvedValue([{
-      id: "s2", name: "Other", discriminator: "0002",
-    }])
+    mocks.listEligibleUnreadChannels.mockResolvedValue([
+      { channelId: "c1", serverId: "s1", parentChannelId: null, type: "text", lastUnreadSeq: 4 },
+    ])
+    mocks.getChannelsByIds.mockResolvedValue([makeChannelRow("c1", { serverId: "s2", name: "General" })])
+    mocks.getServersByIds.mockResolvedValue([{ id: "s2", name: "Other", discriminator: "0002" }])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
@@ -287,70 +315,28 @@ describe("getAccountAttentionProjection", () => {
 
   it("drops a forum presentation whose child does not own the opener", async () => {
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([{
-      channelId: "forum",
-      serverId: "s1",
-      parentChannelId: null,
-      type: "forum",
-      lastUnreadSeq: 7,
-    }])
+    mocks.listEligibleUnreadChannels.mockResolvedValue([
+      { channelId: "forum", serverId: "s1", parentChannelId: null, type: "forum", lastUnreadSeq: 7 },
+    ])
     mocks.listUnreadForumOpeners.mockResolvedValue([{
       forumChannelId: "forum",
       openerMessageId: "opener",
       childChannelId: "post",
       title: "Launch",
-      createdAt: "2026-09-27T00:00:00.000Z",
+      createdAt: DEFAULT_TIME,
       openerSeq: 7,
     }])
-    mocks.getChannelsByIds.mockResolvedValue([{
-      id: "forum",
-      serverId: "s1",
-      name: "Ideas",
-      type: "forum",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: null,
-    }, {
-      id: "post",
-      serverId: "s1",
-      name: "Launch",
-      type: "thread",
-      parentChannelId: "forum",
-      parentMessageId: "different-opener",
-      creatorId: null,
-      archived: false,
-      lastMessageAt: null,
-    }])
-    mocks.getServersByIds.mockResolvedValue([{
-      id: "s1", name: "Server", discriminator: "0001",
-    }])
+    mocks.getChannelsByIds.mockResolvedValue([
+      makeChannelRow("forum", { name: "Ideas", type: "forum" }),
+      makeChannelRow("post", { name: "Launch", type: "thread", parentChannelId: "forum", parentMessageId: "different-opener" }),
+    ])
+    mocks.getServersByIds.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0001" }])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
     expect(snapshot.scopes).toHaveLength(1)
     expect(snapshot.items.filter((item) => item.kind === "forum_post")).toEqual([])
   })
-
-  const makeCardEmbeds = (assignees: Array<{ userId: string; handle: string }>) => JSON.stringify([
-    buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Choose when we should ship the release.",
-        questions: [{
-          id: "q1",
-          question: "When should we ship?",
-          multiSelect: false,
-          allowOther: false,
-          options: [
-            { id: "o1", label: "Today" },
-            { id: "o2", label: "Tomorrow" },
-          ],
-        }],
-      }),
-      assignees,
-    ),
-  ])
 
   it("projects assigned server questions and DM questions even when read, while excluding unassigned server polls and other-assignee cards", async () => {
     mocks.listVisibleTopLevelChannelsForUser.mockResolvedValue([
@@ -365,77 +351,23 @@ describe("getAccountAttentionProjection", () => {
       otherUserDiscriminator: "0002",
       otherUserImage: null,
       otherUserAvatarVersion: 1,
-      lastMessageAt: "2026-09-27T00:00:00.000Z",
+      lastMessageAt: DEFAULT_TIME,
     }])
-    mocks.getChannelsByIds.mockResolvedValue([{
-      id: "c1",
-      serverId: "s1",
-      name: "general",
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: "2026-09-27T00:00:00.000Z",
-    }])
-    mocks.getServersByIds.mockResolvedValue([{
-      id: "s1",
-      name: "Server",
-      discriminator: "0001",
-    }])
+    mocks.getChannelsByIds.mockResolvedValue([makeChannelRow("c1", { name: "general", lastMessageAt: DEFAULT_TIME })])
+    mocks.getServersByIds.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0001" }])
+    const me = [{ userId: "user_1", handle: "gus#1813" }]
     mocks.listPendingQuestionMessages.mockResolvedValue([
-      {
-        id: "q_dm",
-        channelId: "dm_1",
-        seq: 4,
-        content: "Pick launch window",
-        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
-        createdAt: "2026-09-27T00:00:00.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
-      {
-        id: "q_chan_mine",
-        channelId: "c1",
-        seq: 5,
-        content: "Assigned in read channel",
-        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
-        createdAt: "2026-09-26T23:59:30.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
-      {
-        id: "q_chan_open",
-        channelId: "c1",
-        seq: 3,
-        content: "Unassigned channel poll",
-        embeds: makeCardEmbeds([]),
-        createdAt: "2026-09-26T23:59:00.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
-      {
-        id: "q_other",
-        channelId: "c1",
-        seq: 2,
-        content: "For someone else",
-        embeds: makeCardEmbeds([{ userId: "user_99", handle: "other#9999" }]),
-        createdAt: "2026-09-26T23:58:00.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
+      makeQuestionMessage("q_dm", "dm_1", 4, "Pick launch window", me, DEFAULT_TIME),
+      makeQuestionMessage("q_chan_mine", "c1", 5, "Assigned in read channel", me, "2026-09-26T23:59:30.000Z"),
+      makeQuestionMessage("q_chan_open", "c1", 3, "Unassigned channel poll", [], "2026-09-26T23:59:00.000Z"),
+      makeQuestionMessage(
+        "q_other",
+        "c1",
+        2,
+        "For someone else",
+        [{ userId: "user_99", handle: "other#9999" }],
+        "2026-09-26T23:58:00.000Z",
+      ),
     ])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
@@ -455,64 +387,16 @@ describe("getAccountAttentionProjection", () => {
       id, type: "text", serverId: "s1", parentChannelId: null, archived: 0,
     })))
     mocks.listReadableDmChannelIds.mockResolvedValue([])
-    mocks.listEligibleUnreadChannels.mockResolvedValue([])
     mocks.listEligibleUnreadDms.mockResolvedValue([])
-    mocks.listActionableIncomingRequests.mockResolvedValue([])
-    mocks.listUnreadMentionScopes.mockResolvedValue([])
-    mocks.listUnreadMentions.mockResolvedValue([])
-    mocks.listReadableDmSummariesByChannelIds.mockResolvedValue([])
-    mocks.getChannelsByIds.mockImplementation(async (_db: unknown, ids: string[]) => ids.map((id) => ({
-      id,
-      serverId: "s1",
-      name: id,
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: "2026-09-27T00:00:00.000Z",
-    })))
+    mocks.getChannelsByIds.mockImplementation(
+      async (_db: unknown, ids: string[]) => ids.map((id) => makeChannelRow(id, { lastMessageAt: DEFAULT_TIME })),
+    )
     mocks.getServersByIds.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0001" }])
+    const me = [{ userId: "user_1", handle: "gus#1813" }]
     mocks.listPendingQuestionMessages.mockResolvedValue([
-      {
-        id: "q3",
-        channelId: "c3",
-        seq: 3,
-        content: "Third",
-        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
-        createdAt: "2026-09-27T00:00:03.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
-      {
-        id: "q2",
-        channelId: "c2",
-        seq: 2,
-        content: "Second",
-        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
-        createdAt: "2026-09-27T00:00:02.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
-      {
-        id: "q1",
-        channelId: "c1",
-        seq: 1,
-        content: "First",
-        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
-        createdAt: "2026-09-27T00:00:01.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
+      makeQuestionMessage("q3", "c3", 3, "Third", me, "2026-09-27T00:00:03.000Z"),
+      makeQuestionMessage("q2", "c2", 2, "Second", me, "2026-09-27T00:00:02.000Z"),
+      makeQuestionMessage("q1", "c1", 1, "First", me, "2026-09-27T00:00:01.000Z"),
     ])
 
     const snapshot = await getAccountAttentionProjection(mockDb, "user_1", 2)
@@ -568,32 +452,15 @@ describe("getAccountAttentionProjection", () => {
       },
     }])
     mocks.listPendingQuestionMessages.mockResolvedValue([
-      {
-        id: "q_group_assigned",
-        channelId: "grp12345",
-        seq: 5,
-        content: "Assigned group decision",
-        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
-        createdAt: "2026-09-27T00:00:30.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
-      {
-        id: "q_group_unassigned",
-        channelId: "grp12345",
-        seq: 4,
-        content: "Unassigned group poll",
-        embeds: makeCardEmbeds([]),
-        createdAt: "2026-09-27T00:00:10.000Z",
-        authorId: "user_2",
-        authorName: "Peer",
-        authorDiscriminator: "0002",
-        authorImage: null,
-        authorAvatarVersion: 1,
-      },
+      makeQuestionMessage(
+        "q_group_assigned",
+        "grp12345",
+        5,
+        "Assigned group decision",
+        [{ userId: "user_1", handle: "gus#1813" }],
+        "2026-09-27T00:00:30.000Z",
+      ),
+      makeQuestionMessage("q_group_unassigned", "grp12345", 4, "Unassigned group poll", [], "2026-09-27T00:00:10.000Z"),
     ])
     mocks.listGroupDmSummariesByChannelIds.mockResolvedValue([{
       id: "grp12345",

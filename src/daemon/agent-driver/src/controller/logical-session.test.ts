@@ -332,6 +332,7 @@ afterEach(async () => {
 
 const SHUTDOWN_STOP = { reason: "shutdown", forceAfterMs: 10 } as const;
 const SHUTDOWN_STOP_NOW = { reason: "shutdown", forceAfterMs: 0 } as const;
+const OWNER_STOP = { reason: "owner_request", forceAfterMs: 10 } as const;
 
 const userMsg = (id: string, text = "start", extra?: Partial<AgentMessage>): AgentMessage => ({
   id,
@@ -339,6 +340,20 @@ const userMsg = (id: string, text = "start", extra?: Partial<AgentMessage>): Age
   text,
   ...extra,
 });
+
+async function startCompactingSafeBoundary(
+  backend: "claude" | "codex-cli",
+  queued: Array<[string, string]> = [],
+) {
+  const ctx = makeSafeBoundarySession(backend);
+  const iterator = ctx.session.events[Symbol.asyncIterator]();
+  await ctx.session.start(userMsg("one"));
+  await emit(ctx.driver, { kind: "compaction_started" });
+  for (const [id, text] of queued) {
+    await ctx.session.send(userMsg(id, text));
+  }
+  return { ...ctx, iterator };
+}
 
 async function runCollecting<Id extends BuiltinBackendId>(
   session: LogicalAgentSession<BuiltinBackendSpecs, Id>,
@@ -1129,74 +1144,59 @@ describe("logical delivery diagnostics", () => {
       message: "steer transport failed",
       retryable: false,
     } satisfies AgentDriverError;
-    const { session: rejectedSession } = makeControlledSession("opencode", {
-      sendImpl: async () => { throw physicalFailure; },
-    });
-    const rejectedIterator = rejectedSession.events[Symbol.asyncIterator]();
-    await rejectedSession.start({ id: "one", kind: "user", text: "start" });
-    await expect(rejectedSession.send({ id: "two", kind: "user", text: "steer" })).resolves.toMatchObject({
-      status: "rejected",
-      reason: "runtime_unavailable",
-      error: physicalFailure,
-    });
-    const rejectedEvents = await take(rejectedIterator, 3);
-    expect(rejectedEvents.filter((event) => event.type === "command_failed" && event.commandId === "two"))
-      .toHaveLength(1);
-    await rejectedSession.stop({ reason: "shutdown", forceAfterMs: 10 });
-
-    const { session: plainRejectedSession } = makeControlledSession("opencode", {
-      sendImpl: async () => { throw new Error("plain steer failure"); },
-    });
-    await plainRejectedSession.start({ id: "one", kind: "user", text: "start" });
-    await expect(plainRejectedSession.send({ id: "two", kind: "user", text: "steer" })).resolves.toMatchObject({
-      status: "rejected",
-      reason: "runtime_unavailable",
-      error: { category: "process", code: "delivery_failed" },
-    });
-    await plainRejectedSession.stop({ reason: "shutdown", forceAfterMs: 10 });
-
-    const { session: cancelledSession } = makeControlledSession("opencode", {
-      sendPromise: new Promise<LaneAdmission>(() => {}),
-    });
-    const cancelledIterator = cancelledSession.events[Symbol.asyncIterator]();
-    await cancelledSession.start({ id: "one", kind: "user", text: "start" });
-    const sending = cancelledSession.send({ id: "two", kind: "user", text: "steer" });
-    const cancelledInternals = cancelledSession as unknown as {
-      steeringDeliveries: Set<{ cancel(error: AgentDriverError): void }>;
+    const assertSteerRejected = async (
+      sendImpl: ControlledRuntimeLane["sendImpl"],
+      expectedError: Record<string, unknown>,
+      checkFailedEvent = false,
+    ) => {
+      const { session } = makeControlledSession("opencode", { sendImpl });
+      const iterator = checkFailedEvent ? session.events[Symbol.asyncIterator]() : undefined;
+      await session.start(userMsg("one"));
+      await expect(session.send(userMsg("two", "steer"))).resolves.toMatchObject({
+        status: "rejected",
+        reason: "runtime_unavailable",
+        error: expectedError,
+      });
+      if (iterator) {
+        const events = await take(iterator, 3);
+        expect(events.filter((event) => event.type === "command_failed" && event.commandId === "two")).toHaveLength(1);
+      }
+      await session.stop(SHUTDOWN_STOP);
     };
-    await vi.waitFor(() => expect(cancelledInternals.steeringDeliveries.size).toBe(1));
+    const assertSteerCancelled = async (
+      cancelWith: unknown,
+      expectedError: Record<string, unknown>,
+      checkFailedEvent = false,
+    ) => {
+      const { session } = makeControlledSession("opencode", { sendPromise: new Promise<LaneAdmission>(() => {}) });
+      const iterator = checkFailedEvent ? session.events[Symbol.asyncIterator]() : undefined;
+      await session.start(userMsg("one"));
+      const sending = session.send(userMsg("two", "steer"));
+      const internals = session as unknown as { steeringDeliveries: Set<{ cancel(error: unknown): void }> };
+      await vi.waitFor(() => expect(internals.steeringDeliveries.size).toBe(1));
+      [...internals.steeringDeliveries][0]!.cancel(cancelWith);
+      await expect(sending).resolves.toMatchObject({
+        status: "rejected",
+        reason: "runtime_unavailable",
+        error: expectedError,
+      });
+      if (iterator) {
+        const events = await take(iterator, 3);
+        expect(events.filter((event) => event.type === "command_failed" && event.commandId === "two")).toHaveLength(1);
+      }
+      await session.stop(SHUTDOWN_STOP);
+    };
+
+    await assertSteerRejected(async () => { throw physicalFailure; }, physicalFailure, true);
+    await assertSteerRejected(async () => { throw new Error("plain steer failure"); }, { category: "process", code: "delivery_failed" });
     const cancellationFailure = {
       category: "cancelled",
       code: "structured_external_cancellation",
       message: "external cancellation",
       retryable: false,
     } satisfies AgentDriverError;
-    [...cancelledInternals.steeringDeliveries][0]!.cancel(cancellationFailure);
-    await expect(sending).resolves.toMatchObject({
-      status: "rejected",
-      reason: "runtime_unavailable",
-      error: cancellationFailure,
-    });
-    const cancelledEvents = await take(cancelledIterator, 3);
-    expect(cancelledEvents.filter((event) => event.type === "command_failed" && event.commandId === "two"))
-      .toHaveLength(1);
-    await cancelledSession.stop({ reason: "shutdown", forceAfterMs: 10 });
-
-    const { session: plainCancelledSession } = makeControlledSession("opencode", {
-      sendPromise: new Promise<LaneAdmission>(() => {}),
-    });
-    await plainCancelledSession.start({ id: "one", kind: "user", text: "start" });
-    const plainSending = plainCancelledSession.send({ id: "two", kind: "user", text: "steer" });
-    const plainCancelledInternals = plainCancelledSession as unknown as {
-      steeringDeliveries: Set<{ cancel(error: unknown): void }>;
-    };
-    await vi.waitFor(() => expect(plainCancelledInternals.steeringDeliveries.size).toBe(1));
-    [...plainCancelledInternals.steeringDeliveries][0]!.cancel(new Error("plain cancellation"));
-    await expect(plainSending).resolves.toMatchObject({
-      status: "rejected",
-      reason: "runtime_unavailable",
-      error: { category: "process", code: "delivery_failed" },
-    });
+    await assertSteerCancelled(cancellationFailure, cancellationFailure, true);
+    await assertSteerCancelled(new Error("plain cancellation"), { category: "process", code: "delivery_failed" });
   });
 
   it("uses deterministic precedence and cumulative count/total-ms metrics from logical-session facts", async () => {
@@ -1817,12 +1817,8 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("fails every still-queued command when the session stops", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
+    const { session, iterator } = await startCompactingSafeBoundary("claude", [["two", "follow"]]);
+    await session.stop(SHUTDOWN_STOP);
     const events = await take(iterator, 6);
     expect(events.filter((event) => event.type === "command_failed")).toMatchObject([
       { commandId: "two", error: { code: "session_stopping" } },
@@ -1830,12 +1826,10 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("emits command_failed for every safe-boundary delivery rejection", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
-    await session.send({ id: "three", kind: "user", text: "follow three" });
+    const { session, driver, iterator } = await startCompactingSafeBoundary("claude", [
+      ["two", "follow two"],
+      ["three", "follow three"],
+    ]);
     driver.rejectWrites = true;
     await emit(driver, { kind: "compaction_finished" });
     const events = await take(iterator, 8);
@@ -1845,12 +1839,10 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("single-flights same-tick safe boundaries and delivers queued commands exactly once in FIFO order", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
-    await session.send({ id: "three", kind: "user", text: "follow three" });
+    const { session, driver, iterator } = await startCompactingSafeBoundary("claude", [
+      ["two", "follow two"],
+      ["three", "follow three"],
+    ]);
     emitNow(driver, { kind: "compaction_finished" });
     emitNow(driver, { kind: "review_finished" });
     const events = await take(iterator, 9);
@@ -1864,12 +1856,10 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("single-flights same-tick rejected safe boundaries and fails each queued command exactly once", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
-    await session.send({ id: "three", kind: "user", text: "follow three" });
+    const { session, driver, iterator } = await startCompactingSafeBoundary("claude", [
+      ["two", "follow two"],
+      ["three", "follow three"],
+    ]);
     driver.rejectWrites = true;
     emitNow(driver, { kind: "compaction_finished" });
     emitNow(driver, { kind: "review_finished" });
@@ -1990,13 +1980,9 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("cancels an in-flight safe-boundary admission once before a same-tick terminal stop", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
+    const { session, driver, iterator } = await startCompactingSafeBoundary("claude", [["two", "follow two"]]);
     emitNow(driver, { kind: "compaction_finished" });
-    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
+    await session.stop(SHUTDOWN_STOP);
     const events = await take(iterator, 99);
     const admission = events.filter((event) =>
       (event.type === "command_accepted" || event.type === "command_failed")
@@ -2018,10 +2004,10 @@ describe("backend-owned delivery behavior", () => {
 
   it("keeps stop bounded when a safe-boundary continuation never settles", async () => {
     const { session } = makeSession("claude");
-    await session.start({ id: "one", kind: "user", text: "start" });
+    await session.start(userMsg("one"));
     Object.assign(session, { safeBoundaryFlush: new Promise<void>(() => {}) });
     const stopped = await Promise.race([
-      session.stop({ reason: "shutdown", forceAfterMs: 10 }),
+      session.stop(SHUTDOWN_STOP),
       new Promise<"timed_out">((resolve) => setTimeout(() => resolve("timed_out"), 50)),
     ]);
     expect(stopped).toMatchObject({ status: "accepted" });
@@ -2029,11 +2015,7 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("fails an in-flight boundary command before a same-tick turn completion", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
+    const { driver, iterator } = await startCompactingSafeBoundary("claude", [["two", "follow two"]]);
     emitNow(driver, { kind: "compaction_finished" });
     emitNow(driver, { kind: "turn_end" });
     const events = await take(iterator, 7);
@@ -2052,11 +2034,7 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("settles a rejected in-flight boundary command once before same-tick turn completion", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    const iterator = session.events[Symbol.asyncIterator]();
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
+    const { driver, iterator } = await startCompactingSafeBoundary("claude", [["two", "follow two"]]);
     driver.rejectWrites = true;
     emitNow(driver, { kind: "compaction_finished" });
     emitNow(driver, { kind: "turn_end" });
@@ -2078,26 +2056,17 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("allows a fresh retry attemptId after turn_completed_before_command_acceptance on the same session", async () => {
-    const { session, driver } = makeSafeBoundarySession("claude");
-    await session.start({ id: "one", kind: "user", text: "start" });
-    await emit(driver, { kind: "compaction_started" });
-    await session.send({ id: "two", kind: "user", text: "follow two" });
+    const { session, driver } = await startCompactingSafeBoundary("claude", [["two", "follow two"]]);
     driver.rejectWrites = true;
     emitNow(driver, { kind: "compaction_finished" });
     emitNow(driver, { kind: "turn_end" });
     await vi.waitFor(() => expect(session.snapshot().state).toBe("idle"));
 
     driver.rejectWrites = false;
-    const retry = await session.send({
-      id: "two",
-      attemptId: "two-retry-1",
-      kind: "user",
-      text: "follow two refreshed",
-    });
+    const retry = await session.send(userMsg("two", "follow two refreshed", { attemptId: "two-retry-1" }));
     expect(retry.status).not.toBe("rejected");
     await vi.waitFor(() => expect(driver.writes).toEqual(["follow two", "follow two refreshed"]));
     expect(session.snapshot()).toMatchObject({ activeTurn: { commandIds: ["two"] }, queuedCommands: [] });
-
   });
 
   it("does not start the next turn while a cancelled boundary send is still physically in flight", async () => {
@@ -2453,9 +2422,9 @@ describe("logical-session terminal facts", () => {
     if (backend === "pi") driver.sdkOpenGate = gate.promise;
     else driver.spawnGate = gate.promise;
 
-    const starting = session.start({ id: "one", kind: "user", text: "start" });
+    const starting = session.start(userMsg("one"));
     await Promise.resolve();
-    await expect(session.stop({ reason: "owner_request", forceAfterMs: 10 })).resolves.toMatchObject({ status: "accepted" });
+    await expect(session.stop(OWNER_STOP)).resolves.toMatchObject({ status: "accepted" });
     await expect(session.closed).resolves.toMatchObject({ outcome: "stopped" });
     gate.resolve();
     await expect(starting).resolves.toEqual({ status: "rejected", reason: "closed" });
@@ -2471,9 +2440,9 @@ describe("logical-session terminal facts", () => {
     try {
       const { session, driver, host } = makeSession("claude", { timeout: 25 });
       driver.spawnGate = gate.promise;
-      const starting = session.start({ id: "one", kind: "user", text: "start" });
+      const starting = session.start(userMsg("one"));
       await Promise.resolve();
-      await expect(session.stop({ reason: "owner_request", forceAfterMs: 10 })).resolves.toMatchObject({ status: "accepted" });
+      await expect(session.stop(OWNER_STOP)).resolves.toMatchObject({ status: "accepted" });
       gate.resolve();
       await expect(starting).resolves.toEqual({ status: "rejected", reason: "closed" });
       expect(stop).toHaveBeenCalledTimes(2);
@@ -2490,9 +2459,9 @@ describe("logical-session terminal facts", () => {
     const { session, driver } = makeSession("claude");
     driver.spawnGate = gate.promise;
     driver.failSpawn = new Error("late spawn failure");
-    const starting = session.start({ id: "one", kind: "user", text: "start" });
+    const starting = session.start(userMsg("one"));
     await Promise.resolve();
-    await session.stop({ reason: "owner_request", forceAfterMs: 10 });
+    await session.stop(OWNER_STOP);
     gate.resolve();
     await expect(starting).resolves.toEqual({ status: "rejected", reason: "closed" });
   });
