@@ -9,12 +9,12 @@ export const INBOX_BACKDROP_SELECTOR =
 export const INBOX_ERROR_SELECTOR =
   '[role="dialog"][aria-label="Inbox"] [role="alert"]'
 export const INBOX_SKELETON_SELECTOR =
-  '[data-slot="inbox-pinned-skeleton"], [data-slot="inbox-work-thread-card-skeleton"], [role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]'
+  '[data-slot="inbox-pinned-skeleton"], [role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]'
 export const MENTION_OPTION_SELECTOR = '[data-testid^="community-mention-option-"]'
 export const RICH_PREVIEW_SKELETON_SELECTOR =
   '[data-html-preview] [data-slot="skeleton"], [data-html-preview][data-html-preview-status="loading"]'
 export const RICH_PREVIEW_FRAME_SELECTOR =
-  '[data-html-preview][data-html-preview-status="ready"], iframe[data-testid^="html-preview-frame-"]'
+  '[data-html-preview][data-html-preview-status="ready"], iframe[data-testid^="community-html-preview-frame-"]'
 
 export function analyzeInboxJumpFloor({
   scenario = 'inbox_channel_jump',
@@ -312,6 +312,8 @@ export function analyzeRichPreviewRevisitFloor({
 export async function startIframeRemountObserver(page, key) {
   if (typeof page?.evaluate !== 'function') return
   await page.evaluate((observerKey) => {
+    const READY_PREVIEW_SELECTOR = '[data-html-preview][data-html-preview-status="ready"]'
+    const PREVIEW_IFRAME_SELECTOR = 'iframe[data-testid^="community-html-preview-frame-"]'
     const store = (window.__uiPerfIframeObservers ??= {})
     store[observerKey]?.disconnect?.()
     let disconnectedCount = 0
@@ -321,6 +323,7 @@ export async function startIframeRemountObserver(page, key) {
     const mountsByFrameKey = new Map()
     const readyPreviewKeys = new Set()
     const collectElements = (node, selector) => {
+      if (node === document) return Array.from(document.querySelectorAll(selector))
       if (!(node instanceof Element)) return []
       const out = []
       if (node.matches(selector)) out.push(node)
@@ -336,19 +339,29 @@ export async function startIframeRemountObserver(page, key) {
       const keyStr = el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.tagName
       readyPreviewKeys.add(keyStr)
     }
+    const isReadyPreviewIframe = (iframe) => {
+      if (!iframe.matches(PREVIEW_IFRAME_SELECTOR)) return false
+      const host = iframe.closest('[data-html-preview]')
+      return !host || host.getAttribute('data-html-preview-status') === 'ready'
+    }
+    const scanReadyPreviews = (root) => {
+      for (const preview of collectElements(root, READY_PREVIEW_SELECTOR)) {
+        recordReadyPreview(preview)
+      }
+      for (const iframe of collectElements(root, PREVIEW_IFRAME_SELECTOR)) {
+        if (isReadyPreviewIframe(iframe)) recordReadyPreview(iframe)
+      }
+    }
     for (const iframe of document.querySelectorAll('iframe')) {
       const k = frameKeyOf(iframe)
       if (k) mountsByFrameKey.set(k, (mountsByFrameKey.get(k) ?? 0) + 1)
-      if (iframe.matches('iframe[data-testid^="html-preview-frame-"]')) recordReadyPreview(iframe)
     }
-    for (const preview of document.querySelectorAll('[data-html-preview][data-html-preview-status="ready"]')) {
-      recordReadyPreview(preview)
-    }
+    scanReadyPreviews(document)
     const observer = new MutationObserver((records) => {
       for (const rec of records) {
         if (rec.type === 'attributes' && rec.target instanceof Element) {
-          if (rec.target.matches('[data-html-preview][data-html-preview-status="ready"]')) {
-            recordReadyPreview(rec.target)
+          if (rec.target.matches(READY_PREVIEW_SELECTOR)) {
+            scanReadyPreviews(rec.target)
           }
           continue
         }
@@ -372,16 +385,8 @@ export async function startIframeRemountObserver(page, key) {
               pendingAnonymousRemounts -= 1
               remountCount += 1
             }
-            if (iframe.matches('iframe[data-testid^="html-preview-frame-"]')) {
-              const host = iframe.closest('[data-html-preview]')
-              if (!host || host.getAttribute('data-html-preview-status') !== 'error') {
-                recordReadyPreview(iframe)
-              }
-            }
           }
-          for (const preview of collectElements(added, '[data-html-preview][data-html-preview-status="ready"]')) {
-            recordReadyPreview(preview)
-          }
+          scanReadyPreviews(added)
         }
       }
     })
@@ -393,9 +398,7 @@ export async function startIframeRemountObserver(page, key) {
     })
     store[observerKey] = {
       disconnect: () => {
-        for (const preview of document.querySelectorAll('[data-html-preview][data-html-preview-status="ready"]')) {
-          recordReadyPreview(preview)
-        }
+        scanReadyPreviews(document)
         observer.disconnect()
         delete store[observerKey]
         return {
@@ -407,6 +410,27 @@ export async function startIframeRemountObserver(page, key) {
       },
     }
   }, key)
+}
+
+export async function waitForRichPreviewReady(page, channelId, { timeoutMs = 10000 } = {}) {
+  await page.waitForFunction(
+    ({ cid }) => {
+      const surface = cid
+        ? document.querySelector(`[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`)
+        : document.querySelector('[data-slot="community-conversation-surface"]')
+      if (!surface) return false
+      if (surface.querySelector('[data-html-preview][data-html-preview-status="ready"]')) return true
+      const iframes = surface.querySelectorAll('iframe[data-testid^="community-html-preview-frame-"]')
+      for (const iframe of iframes) {
+        const host = iframe.closest('[data-html-preview]')
+        if (!host || host.getAttribute('data-html-preview-status') === 'ready') return true
+      }
+      return false
+    },
+    { cid: channelId ?? null },
+    { timeout: timeoutMs },
+  )
+  return true
 }
 
 export async function stopIframeRemountObserver(page, key) {
@@ -530,7 +554,7 @@ export async function settleChannelWarmVisit(
   channelId,
   triggerFn,
   waitForPaintedFn,
-  { expectReadAck = false } = {},
+  { expectReadAck = false, expectRichPreview = false } = {},
 ) {
   let inflight = 0
   let readAckSeen = false
@@ -564,6 +588,14 @@ export async function settleChannelWarmVisit(
   try {
     await triggerFn()
     await waitForPaintedFn(page, channelId, 5)
+    if (expectRichPreview) {
+      const scrollToPresentBtn = page.locator('[data-testid="community-scroll-to-present"]').first()
+      if (await scrollToPresentBtn.isVisible().catch(() => false)) {
+        await scrollToPresentBtn.click().catch(() => {})
+        await scrollToPresentBtn.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+      }
+      await waitForRichPreviewReady(page, channelId)
+    }
     if (expectReadAck && !readAckSeen) {
       await Promise.race([
         new Promise(r => { resolveReadAck = r }),
