@@ -15,6 +15,7 @@ import {
   parseScrollBenchSeedArgs,
   parseScrollBenchTeardownArgs,
 } from './scroll-bench/cli-args.mjs'
+import { parseVideoBenchArgs, runVideoBench } from './video-bench/runner.mjs'
 
 async function main(args) {
   const [command] = args
@@ -102,8 +103,16 @@ async function main(args) {
     ) {
       process.exitCode = 1
     }
+  } else if (command === 'video-bench') {
+    const options = parseVideoBenchArgs(args.slice(1))
+    const { markdown, outDir } = await runVideoBench(options)
+    console.log(markdown)
+    console.error(`[video-bench] Saved report.json and summary.md to ${outDir}`)
   } else {
-    console.log('Usage: node src/cli.mjs seed-loadtest [OPTIONS] | load [OPTIONS] | seed-route-bench [OPTIONS] | teardown-route-bench [OPTIONS] | route-bench [OPTIONS] | seed-scroll-bench [OPTIONS] | teardown-scroll-bench [OPTIONS] | scroll-bench [OPTIONS]')
+    console.log(
+      'Usage: node src/cli.mjs seed-loadtest | load | seed-route-bench | teardown-route-bench | route-bench '
+      + '| seed-scroll-bench | teardown-scroll-bench | scroll-bench | video-bench [OPTIONS]',
+    )
     if (command && command !== 'help' && command !== '--help') process.exitCode = 1
   }
 }
