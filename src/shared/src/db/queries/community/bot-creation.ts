@@ -82,7 +82,9 @@ export async function submitCreationRequest(
     reasoningEffort: configured[index]!.reasoningEffort, machineName: configured[index]!.machine.displayName,
     createdBot: null }))
   const targetChannelId = await resolveOwnerDmOrThreadTarget(db, ownerId, requesterId, input.targetChannelId)
-  if (!targetChannelId) throw new BotCreationError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
+  if (!targetChannelId) {
+    throw new BotCreationError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
+  }
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: targetChannelId, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
   try {

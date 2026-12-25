@@ -531,7 +531,10 @@ export function useShellInboxController({
           inbox.onOpenChange(previousOpen)
         }
       })
-  }, [cancelDeferredJump, cancelPendingNavigation, directSurfaceKind, dispatchInboxJump, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+  }, [
+    cancelDeferredJump, cancelPendingNavigation, directSurfaceKind,
+    dispatchInboxJump, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId,
+  ])
 
   const openDm = useCallback((dm: UnreadDm) => {
     const dmId = dm.channelId

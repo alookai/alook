@@ -55,7 +55,8 @@ describe("DM sidechat pure-reuse API routes", () => {
         ('s1', 'tok-owner', 'owner_u', '${futureIso}', '${nowIso}', '${nowIso}'),
         ('s2', 'tok-other', 'other_u', '${futureIso}', '${nowIso}', '${nowIso}');
       INSERT INTO community_machine (id, user_id, display_name, status, available_runtimes, last_seen_at, created_at, updated_at) VALUES
-        ('m_owner', 'owner_u', 'Mac', 'online', '[{"id":"claude-code","label":"Claude","available":true,"models":[]}]', '${nowIso}', '${nowIso}', '${nowIso}');
+        ('m_owner', 'owner_u', 'Mac', 'online',
+         '[{"id":"claude-code","label":"Claude","available":true,"models":[]}]', '${nowIso}', '${nowIso}', '${nowIso}');
       INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at) VALUES
         ('bot_1', 'm_owner', 'claude-code', 1, '${nowIso}'),
         ('bot_off', 'm_owner', 'claude-code', 0, '${nowIso}'),
@@ -83,8 +84,10 @@ describe("DM sidechat pure-reuse API routes", () => {
       WS_DO_WORKER: { fetch: wsFetch }, WS_SERVER: { idFromName: () => "do", get: () => ({ fetch: wsFetch }) },
     } as unknown as ApiEnv
     const db = createDb(d1Wrap.d1)
-    botKey = (await queries.communityMachine.mintAgentRunnerKey(db, { userId: "owner_u", machineId: "m_owner", agentId: "bot_1" })).runnerKey
-    inactiveBotKey = (await queries.communityMachine.mintAgentRunnerKey(db, { userId: "owner_u", machineId: "m_owner", agentId: "bot_off" })).runnerKey
+    const mint = (agentId: string) =>
+      queries.communityMachine.mintAgentRunnerKey(db, { userId: "owner_u", machineId: "m_owner", agentId })
+    botKey = (await mint("bot_1")).runnerKey
+    inactiveBotKey = (await mint("bot_off")).runnerKey
   })
 
   afterAll(() => sqlite.close())
@@ -121,13 +124,23 @@ describe("DM sidechat pure-reuse API routes", () => {
     expect(dmsJson.conversations.find((d) => d.id === "dm_bot")?.hasSidechats).toBe(true)
     expect(dmsJson.conversations.find((d) => d.id === "dm_human")?.hasSidechats).toBeUndefined()
 
-    const botDmItem = (await (await api("/api/community/channels/dm_bot", { headers: humanHeaders("tok-owner") })).json()) as { access: { canCreateDiscussion: boolean } }
-    const humanDmItem = (await (await api("/api/community/channels/dm_human", { headers: humanHeaders("tok-owner") })).json()) as { access: { canCreateDiscussion: boolean } }
+    const getJson = async <T>(path: string, headers: Record<string, string>) =>
+      (await (await api(path, { headers })).json()) as T
+    const botDmItem = await getJson<{ access: { canCreateDiscussion: boolean } }>(
+      "/api/community/channels/dm_bot", humanHeaders("tok-owner"),
+    )
+    const humanDmItem = await getJson<{ access: { canCreateDiscussion: boolean } }>(
+      "/api/community/channels/dm_human", humanHeaders("tok-owner"),
+    )
     expect(botDmItem.access.canCreateDiscussion).toBe(true)
     expect(humanDmItem.access.canCreateDiscussion).toBe(false)
 
-    const botThreads = (await (await api("/api/community/channels/dm_bot/threads", { headers: humanHeaders("tok-owner") })).json()) as { threads: Array<{ id: string; name: string }> }
-    const humanThreads = (await (await api("/api/community/channels/dm_human/threads", { headers: humanHeaders("tok-owner") })).json()) as { threads: unknown[] }
+    const botThreads = await getJson<{ threads: Array<{ id: string; name: string }> }>(
+      "/api/community/channels/dm_bot/threads", humanHeaders("tok-owner"),
+    )
+    const humanThreads = await getJson<{ threads: unknown[] }>(
+      "/api/community/channels/dm_human/threads", humanHeaders("tok-owner"),
+    )
     expect(botThreads.threads.length).toBe(4)
     expect(humanThreads.threads).toEqual([])
     const th1 = botThreads.threads.find((t) => t.name === "Plan A")!.id
@@ -137,9 +150,14 @@ describe("DM sidechat pure-reuse API routes", () => {
     expect(entryRes.status).toBe(200)
 
     // 2. CLI thread listing, recent listing, bot rename by canonical ref, and DELETE 403
-    const cliChild = (await (await api(`/api/community/servers/resolve/channels?channel=${encodeURIComponent("/.dm/Alice#1001")}`, { headers: botHeaders() })).json()) as { channels: Array<{ ref: string }> }
+    const dmRefParam = encodeURIComponent("/.dm/Alice#1001")
+    const cliChild = await getJson<{ channels: Array<{ ref: string }> }>(
+      `/api/community/servers/resolve/channels?channel=${dmRefParam}`, botHeaders(),
+    )
     expect(cliChild.channels.some((c) => c.ref === "/.dm/Alice#1001/#1")).toBe(true)
-    const cliRecent = (await (await api("/api/community/servers/channels?view=recent", { headers: botHeaders() })).json()) as { channels: Array<{ ref: string }> }
+    const cliRecent = await getJson<{ channels: Array<{ ref: string }> }>(
+      "/api/community/servers/channels?view=recent", botHeaders(),
+    )
     expect(cliRecent.channels.some((c) => c.ref === "/.dm/Alice#1001/#1")).toBe(true)
 
     const renameRes = await api(`/api/community/channels/resolve?ref=${encodeURIComponent("/.dm/Alice#1001/#1")}`, {
@@ -150,8 +168,11 @@ describe("DM sidechat pure-reuse API routes", () => {
     expect(delRes.status).toBe(403)
 
     // 3. Inbox pull isolation: excludeChannelIds vs channelId + fail-closed foreign id
-    await api(`/api/community/channels/${th1}/messages`, { method: "POST", headers: humanHeaders("tok-owner"), body: JSON.stringify({ content: "clone msg" }) })
-    await api(`/api/community/channels/${th2}/messages`, { method: "POST", headers: humanHeaders("tok-owner"), body: JSON.stringify({ content: "main msg" }) })
+    const sendHuman = (chId: string, content: string) => api(`/api/community/channels/${chId}/messages`, {
+      method: "POST", headers: humanHeaders("tok-owner"), body: JSON.stringify({ content }),
+    })
+    await sendHuman(th1, "clone msg")
+    await sendHuman(th2, "main msg")
 
     const mainPull = (await (await api("/api/community/users/me/inbox/pull", {
       method: "POST", headers: botHeaders(), body: JSON.stringify({ excludeChannelIds: [th1], ackPulled: true }),

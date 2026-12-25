@@ -338,5 +338,11 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
   anchorChannel: ReturnType<typeof aliasedTable<typeof communityChannel>>;
 } {
   const plan = createFlatChannelReadablePlan(prefix, userId, opts);
-  return { query: plan.apply(query), where: plan.where, viewerUser: plan.viewerUser, anchorCategory: plan.anchorCategory, anchorChannel: plan.anchorChannel };
+  return {
+    query: plan.apply(query),
+    where: plan.where,
+    viewerUser: plan.viewerUser,
+    anchorCategory: plan.anchorCategory,
+    anchorChannel: plan.anchorChannel,
+  };
 }

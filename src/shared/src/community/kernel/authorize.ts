@@ -371,7 +371,13 @@ async function resolveDmRef(
       peerName: col<string>(peerU.name, "k_dm_peer_name"),
       peerDisc: col<string>(peerU.discriminator, "k_dm_peer_disc"),
       viewerReadSeq: viewerWatermarkCol(a.cur),
-      ...(lookupSeq !== null ? { viewerNotifyId: col<string | null>(a.notify.id, "k_viewer_notify_id"), rootMessageId: col<string | null>(a.rootMsg.id, "k_root_id"), th: projectChCols(a.th, "k_th") } : {}),
+      ...(lookupSeq !== null
+        ? {
+            viewerNotifyId: col<string | null>(a.notify.id, "k_viewer_notify_id"),
+            rootMessageId: col<string | null>(a.rootMsg.id, "k_root_id"),
+            th: projectChCols(a.th, "k_th"),
+          }
+        : {}),
       ...dmFriendshipCols(accountId, peerU.id, includeComm),
     })
     .from(peerU)

@@ -342,7 +342,12 @@ export async function resolveOwnerDmOrThreadTarget(
   const dm = await createOrGetDM(db, { userId1: ownerId, userId2: botId });
   if (!targetChannelId || targetChannelId === dm.id) return dm.id;
   const [child] = await db.select({ id: communityChannel.id }).from(communityChannel)
-    .where(and(eq(communityChannel.id, targetChannelId), eq(communityChannel.parentChannelId, dm.id), eq(communityChannel.type, "thread"), eq(communityChannel.archived, 0)))
+    .where(and(
+      eq(communityChannel.id, targetChannelId),
+      eq(communityChannel.parentChannelId, dm.id),
+      eq(communityChannel.type, "thread"),
+      eq(communityChannel.archived, 0),
+    ))
     .limit(1);
   return child?.id ?? null;
 }

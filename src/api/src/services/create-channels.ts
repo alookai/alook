@@ -496,7 +496,9 @@ export async function createMessageWithThread(
   const created = await createCommunityMessage(deps, {
     authorId,
     authorKind: params.authorKind,
-    target: params.dmOtherUserId ? { kind: "dm", channelId: parentChannelId, otherUserId: params.dmOtherUserId } : { kind: "forum", channelId: parentChannelId, serverId: serverId! },
+    target: params.dmOtherUserId
+      ? { kind: "dm", channelId: parentChannelId, otherUserId: params.dmOtherUserId }
+      : { kind: "forum", channelId: parentChannelId, serverId: serverId! },
     ...(params.dmOtherUserId ? { type: "system" } : {}),
     body: params.body,
     source: params.source,
@@ -517,7 +519,12 @@ export async function createMessageWithThread(
       id: threadId,
       serverId,
       name: threadName,
-      ...(params.dmOtherUserId ? { creatorId: params.authorKind === "bot" ? params.dmOtherUserId : authorId, participantIds: [authorId, params.dmOtherUserId] } : {}),
+      ...(params.dmOtherUserId
+        ? {
+            creatorId: params.authorKind === "bot" ? params.dmOtherUserId : authorId,
+            participantIds: [authorId, params.dmOtherUserId],
+          }
+        : {}),
     },
   })
   if (!created.ok) {
@@ -559,7 +566,9 @@ export async function createDmThreadForOwnerBot(
   body: { parentChannelId?: unknown; botId?: unknown; name?: unknown },
 ) {
   const name = body.name === undefined ? "New chat" : typeof body.name === "string" ? body.name.trim() : ""
-  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) return { ok: false as const, status: 400 as const, error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters` }
+  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
+    return { ok: false as const, status: 400 as const, error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters` }
+  }
   const parentId = typeof body.parentChannelId === "string" ? body.parentChannelId.trim() : ""
   const reqBotId = typeof body.botId === "string" ? body.botId.trim() : ""
   if (!parentId && !reqBotId) return { ok: false as const, status: 400 as const, error: "parentChannelId or botId required" }
@@ -580,6 +589,12 @@ export async function createDmThreadForOwnerBot(
     source: isBot ? "cli" : "web", dmOtherUserId: isBot ? ownerId : botId,
   })
   if (!created.ok) return { ok: false as const, status: created.status, error: created.error }
-  const ref = peer ? (formatCanonicalRef({ type: "thread", peerSegment: formatHandle(peer.name, peer.discriminator), rootSeq: created.message.seq }) ?? undefined) : undefined
+  const ref = peer
+    ? (formatCanonicalRef({
+        type: "thread",
+        peerSegment: formatHandle(peer.name, peer.discriminator),
+        rootSeq: created.message.seq,
+      }) ?? undefined)
+    : undefined
   return { ok: true as const, value: { channel: created.thread, ...(ref ? { ref } : {}) } }
 }

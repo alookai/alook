@@ -173,7 +173,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     },
     enabled: onlineAccount && registry?.accountId === viewerId,
     networkMode: "always",
-    retry: (failureCount, error) => failureCount < 1 && !isAbortError(error) && !(error instanceof BusinessSchemaMismatch) && !(error instanceof DOMException && error.name === "TimeoutError"),
+    retry: (failureCount, error) =>
+      failureCount < 1
+      && !isAbortError(error)
+      && !(error instanceof BusinessSchemaMismatch)
+      && !(error instanceof DOMException && error.name === "TimeoutError"),
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
   const schemaUpdating = selfProfileError instanceof BusinessSchemaMismatch

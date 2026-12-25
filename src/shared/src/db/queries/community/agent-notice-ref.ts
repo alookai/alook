@@ -160,7 +160,11 @@ function formatDmPeerRef(
   if (!botUserId) return null;
   const peer = members?.find((m) => m.userId !== botUserId);
   return peer && peer.name && peer.discriminator
-    ? formatCanonicalRef({ type: rootSeq !== undefined ? "thread" : "dm", peerSegment: formatHandle(peer.name, peer.discriminator), rootSeq })
+    ? formatCanonicalRef({
+        type: rootSeq !== undefined ? "thread" : "dm",
+        peerSegment: formatHandle(peer.name, peer.discriminator),
+        rootSeq,
+      })
     : null;
 }
 

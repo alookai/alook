@@ -341,7 +341,11 @@ export async function listGlobalRecentChannelsForCli(
     const ref = groupParent
       ? formatCanonicalRef({ type: "thread", groupId: groupParent.id, rootSeq })
       : dmParent
-        ? formatCanonicalRef({ type: "thread", peerSegment: formatHandle(dmParent.otherUserName, dmParent.otherUserDiscriminator), rootSeq })
+        ? formatCanonicalRef({
+            type: "thread",
+            peerSegment: formatHandle(dmParent.otherUserName, dmParent.otherUserDiscriminator),
+            rootSeq,
+          })
       : serverParent && srv
         ? formatCanonicalRef({ type: "thread", serverHandle: formatHandle(srv.name, srv.discriminator), parentName: serverParent.name, rootSeq })
         : null

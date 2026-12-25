@@ -46,10 +46,18 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           body = (await c.req.raw.json()) as typeof body
         } catch {
           const isBot = actor.kind === "bot"
-          return Response.json({ error: isBot ? "forbidden: creating channels is not available to bots" : "invalid request body" }, { status: isBot ? 403 : 400 })
+          return Response.json(
+            { error: isBot ? "forbidden: creating channels is not available to bots" : "invalid request body" },
+            { status: isBot ? 403 : 400 },
+          )
         }
-        const isDmThread = body.type === "thread" && body.messageId === undefined && (body.parentChannelId !== undefined || body.botId !== undefined)
-        if (actor.kind === "bot" && !isDmThread) return Response.json({ error: "forbidden: creating channels is not available to bots" }, { status: 403 })
+        const isDmThread =
+          body.type === "thread"
+          && body.messageId === undefined
+          && (body.parentChannelId !== undefined || body.botId !== undefined)
+        if (actor.kind === "bot" && !isDmThread) {
+          return Response.json({ error: "forbidden: creating channels is not available to bots" }, { status: 403 })
+        }
 
         const db = getPrimaryDb(c.env.DB)
         const fanoutDeps = makeFanoutDeps(c, db)
@@ -89,7 +97,11 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
             if (isDmThread) {
               const res = await createDmThreadForOwnerBot(makeDispatchDeps(c, db), actor, body)
               if (!res.ok) return Response.json({ error: res.error }, { status: res.status })
-              return Response.json({ ...communityChannelResourceFromStorage(res.value.channel), ...(res.value.ref ? { ref: res.value.ref } : {}) }, { status: 201 })
+              const channel = communityChannelResourceFromStorage(res.value.channel)
+              return Response.json(
+                res.value.ref ? { ...channel, ref: res.value.ref } : channel,
+                { status: 201 },
+              )
             }
             if (typeof body.messageId !== "string" || !body.messageId) {
               return Response.json({ error: "messageId is required" }, { status: 400 })

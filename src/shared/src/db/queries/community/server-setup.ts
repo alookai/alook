@@ -287,7 +287,9 @@ export async function submitServerSetupRequest(
   const spec = buildNormalizedSpec(input, owner, requester, resolved)
 
   const targetChannelId = await resolveOwnerDmOrThreadTarget(db, ownerId, requesterId, input.targetChannelId)
-  if (!targetChannelId) throw new ServerSetupError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
+  if (!targetChannelId) {
+    throw new ServerSetupError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
+  }
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = {
     id: input.requestId,

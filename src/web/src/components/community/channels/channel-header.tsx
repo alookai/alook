@@ -197,12 +197,19 @@ export function ChannelHeader({
             data-slot="channel-header-topic"
             title={topicLabel}
             className={`min-w-0 truncate text-sm font-normal text-muted-foreground${topicInteractive
-              ? " rounded px-1 py-0.5 -my-0.5 transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              ? " rounded px-1 py-0.5 -my-0.5 transition-colors hover:bg-accent hover:text-foreground"
+                + " focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               : ""}`}
           >{topicLabel}</TopicTag>
         </span>
       ) : (
-        <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>{kind === "thread" ? <InlineMarkdown text={channel} /> : channel}</span>
+        <span
+          data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined}
+          className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold"
+          title={channel}
+        >
+          {kind === "thread" ? <InlineMarkdown text={channel} /> : channel}
+        </span>
       )}
       {badge}
       {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
