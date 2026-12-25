@@ -365,14 +365,14 @@ export async function deleteAccountRows(
         WHERE remaining_message.channel_id = ${communityChannel.id}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
           AND remaining_message.deleted_at IS NULL
-          AND COALESCE(remaining_message.type, 'default') != 'system'
+          AND COALESCE(remaining_message.type, 'default') NOT IN ('system', 'thread_created')
       )`,
       lastVisibleSeq: sql<number>`COALESCE((
         SELECT MAX(remaining_message.seq) FROM ${communityMessage} AS remaining_message
         WHERE remaining_message.channel_id = ${communityChannel.id}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
           AND remaining_message.deleted_at IS NULL
-          AND COALESCE(remaining_message.type, 'default') != 'system'
+          AND COALESCE(remaining_message.type, 'default') NOT IN ('system', 'thread_created')
       ), 0)`,
     }).where(and(
       inArray(communityChannel.id, affectedChannelIdsQuery),
@@ -413,7 +413,7 @@ export async function deleteAccountRows(
           WHERE m.channel_id = ${accountChannelCursor.channelId}
             AND m.author_id NOT IN (${identitiesQuery})
             AND m.deleted_at IS NULL
-            AND COALESCE(m.type, 'default') != 'system'
+            AND COALESCE(m.type, 'default') NOT IN ('system', 'thread_created')
             AND (
               m.author_id != ${accountChannelCursor.accountId}
               OR (c.type = 'work_thread' AND m.author_role = 'work_agent')

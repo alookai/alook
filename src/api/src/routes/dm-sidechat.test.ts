@@ -159,14 +159,18 @@ describe("DM sidechat pure-reuse API routes", () => {
     const botH = botHeaders()
     // Bug #1: DM thread openers persist type="thread_created", wire as { type:"system", systemKind:"thread" }, and skip unread/wakes.
     const openerRow = sqlite
-      .prepare("SELECT type FROM community_message WHERE channel_id = 'dm_bot' AND seq = 1")
-      .get() as { type: string }
+      .prepare("SELECT id, type FROM community_message WHERE channel_id = 'dm_bot' AND seq = 1")
+      .get() as { id: string; type: string }
     const dmBotRow = sqlite
       .prepare("SELECT last_visible_seq FROM community_channel WHERE id = 'dm_bot'")
       .get() as { last_visible_seq: number }
     expect(openerRow.type).toBe("thread_created")
     expect(dmBotRow.last_visible_seq).toBe(0)
     expect(wakeCommands).toHaveLength(0)
+    expect((await api(`/api/community/messages/${openerRow.id}`, { method: "DELETE", headers: ownerH })).status).toBe(409)
+    expect((await post("/api/community/messages/forward", ownerH, {
+      sourceChannelId: "dm_bot", targetChannelId: "dm_human", messageIds: [openerRow.id],
+    })).status).toBe(400)
     const dmMsgs = await getJson<{ messages: Array<{ type: string; systemKind?: string }> }>(
       "/api/community/channels/dm_bot/messages", ownerH,
     )
