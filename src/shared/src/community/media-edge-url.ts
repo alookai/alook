@@ -1,21 +1,21 @@
 import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "../constants/community"
 
 export const MEDIA_EDGE_PATH_PREFIX = "/media/v1/"
-export const MEDIA_EDGE_KEY_RE = /^(?:attachments|attachment-thumbnails)\/sha256\/[a-f0-9]{64}$/
+const MEDIA_EDGE_FILE_KEY_RE = /^attachments\/sha256\/[a-f0-9]{64}$/
+const MEDIA_EDGE_THUMB_KEY_RE = /^attachment-thumbnails\/sha256\/[a-f0-9]{64}$/
 const MEDIA_EDGE_PATH_RE =
   /^\/media\/v1\/c\/([A-Za-z0-9_-]{1,64})\/a\/([A-Za-z0-9_-]{1,64})\/(file|thumb)\/([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/
 
 export type MediaEdgeTier = "dm" | "private" | "public"
 export type MediaEdgeKind = "file" | "thumb"
-
 export const MEDIA_EDGE_TIERS: Readonly<Record<MediaEdgeTier, { readonly bucketSec: number, readonly maxTtlSec: number }>> = {
   dm: { bucketSec: 15 * 60, maxTtlSec: 30 * 60 },
   private: { bucketSec: 30 * 60, maxTtlSec: 60 * 60 },
   public: { bucketSec: 3 * 60 * 60, maxTtlSec: 6 * 60 * 60 },
 }
-
+export const SAFE_THUMBNAIL_MEDIA_EDGE_TYPES: ReadonlySet<string> = new Set(["image/jpeg", "image/png", "image/webp"])
 export const SAFE_INLINE_MEDIA_EDGE_TYPES: ReadonlySet<string> = new Set([
-  "image/jpeg", "image/png", "image/webp", "image/gif",
+  ...SAFE_THUMBNAIL_MEDIA_EDGE_TYPES, "image/gif",
   "video/mp4", "video/webm", "video/quicktime",
   "audio/mpeg", "audio/wav", "audio/mp4", "audio/ogg",
 ])
@@ -25,6 +25,8 @@ export type ParsedMediaEdgePath = {
   channelId: string, attachmentId: string, kind: MediaEdgeKind, payloadB64: string, sigB64: string
 }
 
+export const isValidMediaEdgeKey = (kind: MediaEdgeKind, r2Key: string): boolean =>
+  (kind === "thumb" ? MEDIA_EDGE_THUMB_KEY_RE : MEDIA_EDGE_FILE_KEY_RE).test(r2Key)
 export const normalizeMediaContentType = (contentType: string | null | undefined): string =>
   contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
 export const isSafeInlineEdgeContentType = (contentType: string | null | undefined): boolean =>
@@ -56,22 +58,19 @@ function parseMediaEdgeParts(url: string | null | undefined): ParsedMediaEdgePat
   }
 }
 
+const apiAttachmentUrl = (p: ParsedMediaEdgePath): string => `/api/community/channels/${p.channelId}/attachments/${p.attachmentId}`
+
 export function mediaEdgeFallbackUrl(url: string | null | undefined): string | null {
-  const parts = parseMediaEdgeParts(url)
-  if (!parts) return null
-  const base = `/api/community/channels/${parts.channelId}/attachments/${parts.attachmentId}`
-  return parts.kind === "thumb" ? `${base}/thumbnail` : base
+  const p = parseMediaEdgeParts(url)
+  return p ? (p.kind === "thumb" ? `${apiAttachmentUrl(p)}/thumbnail` : apiAttachmentUrl(p)) : null
 }
 
 export function canonicalMediaAttachmentUrl(url: string): string {
-  const parts = parseMediaEdgeParts(url)
-  return parts ? `/api/community/channels/${parts.channelId}/attachments/${parts.attachmentId}` : url
+  const p = parseMediaEdgeParts(url)
+  return p ? apiAttachmentUrl(p) : url
 }
 
-const stripWeakEtag = (tag: string): string => {
-  const t = tag.trim()
-  return t.startsWith("W/") ? t.slice(2).trim() : t
-}
+const stripWeakEtag = (tag: string): string => tag.trim().replace(/^W\/\s*/, "")
 
 export function matchesHttpIfNoneMatch(ifNoneMatch: string | null | undefined, etag: string | null | undefined): boolean {
   const header = ifNoneMatch?.trim() ?? ""
@@ -99,9 +98,10 @@ export function parseMediaByteRange(value: string, size: number): ParsedMediaByt
     return { offset: size - length, length, end: size - 1 }
   }
   const offset = Number(m[1])
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size) return null
   const reqEnd = m[2] ? Number(m[2]) : size - 1
-  if (!Number.isSafeInteger(reqEnd) || reqEnd < offset) return null
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size || !Number.isSafeInteger(reqEnd) || reqEnd < offset) {
+    return null
+  }
   const end = Math.min(reqEnd, size - 1)
   return { offset, length: end - offset + 1, end }
 }

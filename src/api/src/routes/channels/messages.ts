@@ -129,7 +129,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
 
     const includeRefs = params.get("includeRefs") === "1"
-    const mediaEdge = resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, actor.kind, resolved.value.access)
+    const mediaEdge = resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, actor, resolved.value.access)
 
     if (params.get("entry") === "1") {
       const boundary = params.get("newAfterSeq")

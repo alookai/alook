@@ -24,15 +24,22 @@ export function useVideoAutoPlay(
   autoPlay: boolean,
   playStartMs: number | undefined,
   onAutoPlay: (media: HTMLVideoElement, startedAt: number) => void,
+  replay = false,
 ): void {
   const triggered = useRef(false)
+  const replayedVideo = useRef<HTMLVideoElement | null>(null)
   const latest = useRef(onAutoPlay)
   useEffect(() => { latest.current = onAutoPlay }, [onAutoPlay])
   useLayoutEffect(() => {
-    if (!video || !autoPlay || triggered.current) return
-    triggered.current = true
-    latest.current(video, playStartMs ?? analyticsNowMs())
-  }, [autoPlay, playStartMs, video])
+    if (!video) return
+    if (autoPlay && !triggered.current) {
+      triggered.current = true
+      latest.current(video, playStartMs ?? analyticsNowMs())
+    } else if (replay && video.isConnected && replayedVideo.current !== video) {
+      replayedVideo.current = video
+      latest.current(video, playStartMs ?? analyticsNowMs())
+    }
+  }, [autoPlay, playStartMs, replay, video])
 }
 
 export function resetVideoProbeQueueForTests(): void {

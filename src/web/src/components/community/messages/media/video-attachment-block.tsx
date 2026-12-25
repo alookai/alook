@@ -1,6 +1,6 @@
 "use client"
 
-import { mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
+import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient } from "@tanstack/react-query"
@@ -181,10 +181,11 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const [ready, setReady] = useState(Boolean(serverPoster))
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const [fallbackForUrl, setFallbackForUrl] = useState<string | null>(null)
-  const fallbackVideoUrl = mediaEdgeFallbackUrl(attachment.url)
-  const activeUrl =
-    fallbackForUrl === attachment.url && fallbackVideoUrl ? fallbackVideoUrl : attachment.url
+  const [sessionUrl, setSessionUrl] = useState(attachment.url)
+  const [useFallback, setUseFallback] = useState(false)
+  const fallbackVideoUrl = mediaEdgeFallbackUrl(sessionUrl)
+  const activeUrl = useFallback && fallbackVideoUrl ? fallbackVideoUrl : sessionUrl
+  const fallbackAttemptedRef = useRef(false)
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(() => (
     attachment.width && attachment.height && attachment.width > 0 && attachment.height > 0
       ? { width: attachment.width, height: attachment.height }
@@ -192,8 +193,8 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   ))
   const [previewState, setPreviewState] = useState<{
     url: string; registry: CommunityDbRegistry | null; poster?: string; settled: boolean
-  }>(() => ({ url: attachment.url, registry, poster: serverPoster, settled: Boolean(serverPoster) }))
-  const previewMatches = previewState.url === attachment.url && previewState.registry === registry
+  }>(() => ({ url: sessionUrl, registry, poster: serverPoster, settled: Boolean(serverPoster) }))
+  const previewMatches = previewState.url === sessionUrl && previewState.registry === registry
   const poster = serverPoster ?? (previewMatches ? previewState.poster : undefined)
   const previewSettled = Boolean(serverPoster) || (previewMatches ? previewState.settled : false)
   const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
@@ -237,21 +238,21 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
         if (!registry?.accountId) return null
         await registry.ready
         if (!lease.current()) return null
-        const owner = await captureVideoPreviewOwner(registry.accountId, attachment.url)
-        const saved = owner ? await readVideoPreview(owner, attachment.url) : null
+        const owner = await captureVideoPreviewOwner(registry.accountId, sessionUrl)
+        const saved = owner ? await readVideoPreview(owner, sessionUrl) : null
         if (!lease.current()) return null
         if (saved && retryVersion.current === version) {
-          writeVideoMemoryDimensions(registry, attachment.url, { width: saved.width, height: saved.height })
+          writeVideoMemoryDimensions(registry, sessionUrl, { width: saved.width, height: saved.height })
           if (!metadataSeen.current) setDimensions({ width: saved.width, height: saved.height })
           if (saved.poster && !activatedRef.current) {
             try {
               objectUrl = URL.createObjectURL(saved.poster)
               const resolvedPoster = objectUrl
               setPreviewState(previous => ({
-                url: attachment.url,
+                url: sessionUrl,
                 registry,
                 poster: resolvedPoster,
-                settled: previous.url === attachment.url && previous.registry === registry ? previous.settled : false,
+                settled: previous.url === sessionUrl && previous.registry === registry ? previous.settled : false,
               }))
               setReady(true)
               if (!m.posterDone) {
@@ -265,9 +266,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       } finally {
         if (lease.current()) {
           setPreviewState(previous => ({
-            url: attachment.url,
+            url: sessionUrl,
             registry,
-            poster: previous.url === attachment.url && previous.registry === registry ? previous.poster : undefined,
+            poster: previous.url === sessionUrl && previous.registry === registry ? previous.poster : undefined,
             settled: true,
           }))
         }
@@ -283,7 +284,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       }
       if (previewLease.current === lease) previewLease.current = null
     }
-  }, [attachment.url, mountedAt, registry, serverPoster])
+  }, [mountedAt, registry, serverPoster, sessionUrl])
 
   async function rememberPreview(media: HTMLVideoElement, frame = false) {
     const lease = previewLease.current
@@ -346,6 +347,18 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     trackVideoOp("video.playback", "player", expandedRef.current ? "dialog" : "inline", "error", { errorCode: code })
   }, [posterSurface])
 
+  const triggerEdgeFallback = useCallback((media: HTMLVideoElement) => {
+    if (!fallbackVideoUrl || media.getAttribute("src") === fallbackVideoUrl) return false
+    if (fallbackAttemptedRef.current) return true
+    fallbackAttemptedRef.current = true
+    metrics.current.ttffDone = false
+    metrics.current.errDone = false
+    setUseFallback(true)
+    setError(null)
+    setAttempt(value => value + 1)
+    return true
+  }, [fallbackVideoUrl])
+
   const startPlayback = useCallback((playing: HTMLVideoElement, startedAt: number) => {
     const m = metrics.current
     activatedRef.current = true
@@ -366,28 +379,25 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     void playing.play().catch((reason: unknown) => {
       if (currentVideo.current !== playing) return
       const blocked = reason instanceof DOMException && reason.name === "NotAllowedError"
+      const aborted = reason instanceof DOMException && reason.name === "AbortError"
+      if (!blocked && !aborted && triggerEdgeFallback(playing)) return
       setError(blocked ? "Playback was blocked — try again" : "Couldn’t play this file")
-      if (!blocked && !(reason instanceof DOMException && reason.name === "AbortError")) reportPlayError(playing)
+      if (!blocked && !aborted) reportPlayError(playing)
     })
-  }, [activeUrl, posterSurface, reportPlayError])
+  }, [activeUrl, posterSurface, reportPlayError, triggerEdgeFallback])
 
   useLayoutEffect(() => {
-    if (!video || currentVideo.current !== video) return
+    if (!video) return
     const m = metrics.current
-    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) {
-      video.setAttribute("src", activeUrl)
-    }
-    if (activatedRef.current && fallbackForUrl === attachment.url) {
-      startPlayback(video, m.playStart ?? analyticsNowMs())
-    }
+    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) video.setAttribute("src", activeUrl)
     return () => {
       m.stopFrame?.()
       m.stopFrame = null
       detachVideoElement(video)
     }
-  }, [activeUrl, attachment.url, fallbackForUrl, startPlayback, video])
+  }, [activeUrl, video])
 
-  useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback)
+  useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback, activated && useFallback)
 
   const play = () => { if (video) startPlayback(video, analyticsNowMs()) }
 
@@ -408,6 +418,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     setActivated(false)
     setReady(false)
     setError(null)
+    setSessionUrl(attachment.url)
+    setUseFallback(false)
+    fallbackAttemptedRef.current = false
     setAttempt(value => value + 1)
   }
 
@@ -452,14 +465,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
         onLoadedData={() => { if (activatedRef.current) setReady(true) }}
         onPlay={() => { activatedRef.current = true; setActivated(true); setError(null) }}
         onError={event => {
-          if (fallbackVideoUrl && fallbackForUrl !== attachment.url) {
-            metrics.current.ttffDone = false
-            metrics.current.errDone = false
-            setFallbackForUrl(attachment.url)
-            setError(null)
-            setAttempt(value => value + 1)
-            return
-          }
+          if (triggerEdgeFallback(event.currentTarget)) return
           const m = metrics.current
           setError("Couldn’t play this file")
           if (m.seekStart !== null) {
@@ -540,6 +546,6 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
 
 export function VideoAttachmentBlock(props: VideoAttachmentProps) {
   const registry = getCommunityDbRegistry(useQueryClient())
-  const key = `${registry?.accountId ?? ""}\u0000${props.attachment.url}\u0000${props.attachment.name}`
+  const key = `${registry?.accountId ?? ""}\u0000${canonicalMediaAttachmentUrl(props.attachment.url)}\u0000${props.attachment.name}`
   return <VideoAttachmentSession key={key} {...props} registry={registry} />
 }

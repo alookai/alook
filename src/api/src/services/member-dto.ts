@@ -116,19 +116,19 @@ export interface ApiMediaEdgeContext { secret: string; tier: MediaEdgeTier }
 
 export function resolveMediaEdgeContext(
   secret: string | undefined,
-  actorKind: "human" | "bot",
+  actor: { kind: "human" | "bot", isBot?: boolean },
   access: {
     surface?: "dm" | "group_dm" | "channel"
     isPrivate?: boolean
     channel?: { type?: string | null, serverId?: string | null, isPrivate?: boolean | number | null } | null
   },
 ): ApiMediaEdgeContext | undefined {
-  if (actorKind !== "human" || !secret?.trim()) return undefined
+  if (actor.kind !== "human" || actor.isBot || !secret?.trim()) return undefined
   const type = access.channel?.type ?? null
   const isDm = access.surface === "dm" || access.surface === "group_dm"
     || type === "dm" || type === "group_dm" || !access.channel?.serverId
-  const isPrivate = Boolean(access.isPrivate || access.channel?.isPrivate)
-  return { secret, tier: isDm ? "dm" : isPrivate ? "private" : "public" }
+  const isPublic = !isDm && access.isPrivate === false && !access.channel?.isPrivate
+  return { secret, tier: isDm ? "dm" : isPublic ? "public" : "private" }
 }
 
 export function groupAttachments(
@@ -137,24 +137,19 @@ export function groupAttachments(
 ): Record<string, CommunityMessageAttachment[]> {
   const grouped = groupAttachmentsWithUrls(attachments, attachmentUrl, attachmentThumbnailUrl)
   if (!mediaEdge) return grouped
-  const byId = new Map(attachments.map((row) => [row.id, row]))
-  for (const list of Object.values(grouped)) {
+  const byId = new Map(attachments.map((row) => [`${row.messageId}:${row.id}`, row]))
+  for (const [messageId, list] of Object.entries(grouped)) {
     for (const item of list) {
-      const row = byId.get(item.id)
+      const row = byId.get(`${messageId}:${item.id}`)
       if (!row || !item.url.startsWith("/api/community/channels/")) continue
       const inlineCt = resolveEdgeInlineContentType(row.filename, row.contentType)
       if (!inlineCt?.startsWith("video/")) continue
-      const signed = signMediaEdgeUrl({
-        channelId: row.targetId, attachmentId: row.id, kind: "file",
-        r2Key: row.r2Key, contentType: inlineCt, size: row.size, tier: mediaEdge.tier,
-      }, mediaEdge.secret)
+      const base = { channelId: row.targetId, attachmentId: row.id, tier: mediaEdge.tier }
+      const signed = signMediaEdgeUrl({ ...base, kind: "file", r2Key: row.r2Key, contentType: inlineCt, size: row.size }, mediaEdge.secret)
       if (signed) item.url = signed
       if (item.thumbnailUrl && row.thumbnailR2Key) {
-        const signedThumb = signMediaEdgeUrl({
-          channelId: row.targetId, attachmentId: row.id, kind: "thumb",
-          r2Key: row.thumbnailR2Key, contentType: "image/jpeg", tier: mediaEdge.tier,
-        }, mediaEdge.secret)
-        if (signedThumb) item.thumbnailUrl = signedThumb
+        const thumb = signMediaEdgeUrl({ ...base, kind: "thumb", r2Key: row.thumbnailR2Key, contentType: "image/jpeg" }, mediaEdge.secret)
+        if (thumb) item.thumbnailUrl = thumb
       }
     }
   }

@@ -3,7 +3,6 @@ import {
   matchesHttpIfNoneMatch,
   matchesHttpIfRangeEtag,
   parseMediaByteRange,
-  type ParsedMediaByteRange,
 } from "@alook/shared/media-edge-url"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "./db"
@@ -25,7 +24,6 @@ const ISO_BMFF_VIDEO_EXT_MIMES: Readonly<Record<string, string>> = {
   mov: "video/quicktime",
 }
 
-export type ApiParsedByteRange = ParsedMediaByteRange
 export const matchesIfNoneMatch = matchesHttpIfNoneMatch
 export const matchesIfRangeEtag = matchesHttpIfRangeEtag
 export const parseByteRange = parseMediaByteRange

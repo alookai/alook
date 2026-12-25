@@ -1,6 +1,6 @@
 "use client"
 
-import { mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
+import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
@@ -71,7 +71,8 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   const reportedRef = useRef(false)
   const hoverCapable = useHoverCapable()
   const downloadUrl = mediaEdgeFallbackUrl(attachment.url)
-  const download = useFileDownload(downloadUrl ? { ...attachment, url: downloadUrl } : attachment)
+  const downloadAttachment = downloadUrl ? { ...attachment, url: downloadUrl } : attachment
+  const download = useFileDownload(downloadAttachment)
   const rawPosterUrl = attachment.thumbnailUrl?.trim() || undefined
   const fallbackPosterUrl = mediaEdgeFallbackUrl(rawPosterUrl)
   const posterUrl = rawPosterUrl && posterFallbackFor === rawPosterUrl && fallbackPosterUrl ? fallbackPosterUrl : rawPosterUrl
@@ -142,7 +143,7 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
     : attachment
   return (
     <LazyVideoAttachmentBlock
-      key={attachment.url} attachment={activeAttachment} contextMenuDisabled={contextMenuDisabled}
+      key={canonicalMediaAttachmentUrl(attachment.url)} attachment={activeAttachment} contextMenuDisabled={contextMenuDisabled}
       autoPlay={intent?.mode === "play"} initialExpanded={intent?.mode === "expand"}
       playStartMs={intent?.mode === "play" ? intent.clickedAt : undefined}
       loadControl={{
@@ -152,7 +153,7 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
         ),
         wrapStatus: status => renderFrame(<>
           <div className="flex flex-1 items-center justify-center">{status}</div>
-          <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
+          <FileAttachmentCard embedded attachment={downloadAttachment} contextMenuDisabled={contextMenuDisabled} />
         </>, fallbackClass),
       }}
     />
@@ -167,7 +168,8 @@ export function AttachmentCard({ attachment, onPreview, contextMenuDisabled }: {
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const hasUrl = attachment.url.trim().length > 0
   if (hasUrl && presentation.category === "video") {
-    return <VideoAttachmentCard key={attachment.url} attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
+    const key = canonicalMediaAttachmentUrl(attachment.url)
+    return <VideoAttachmentCard key={key} attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
   }
   if (hasUrl && presentation.category === "audio") {
     return <MediaAttachmentBlock attachment={attachment} mediaKind="audio" contextMenuDisabled={contextMenuDisabled} />

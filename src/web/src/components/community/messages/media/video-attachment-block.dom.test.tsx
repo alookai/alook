@@ -832,33 +832,46 @@ describe("video attachment", () => {
     expect(play).not.toHaveBeenCalled()
   })
 
-  it("falls back once from expired /media/v1/* video URL to canonical /api/... without leaking signed URLs", async () => {
+  it("falls back once on expired /media/v1/* with 0 false WAE errors and survives bucket rollover", async () => {
     const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
     const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
-    const signedUrl = "/media/v1/c/c1/a/v-signed/file/eyJrIjoiYXR0In0.c2ln"
-    const signedAttachment: FileAttachment = {
-      ...attachment,
-      name: "signed-clip.mp4",
-      url: signedUrl,
-    }
-    const view = render(<VideoAttachmentBlock attachment={signedAttachment} />)
+    const urlA = "/media/v1/c/c1/a/v-signed/file/eyJlIjoxMDAwfQ.sigA"
+    const urlB = "/media/v1/c/c1/a/v-signed/file/eyJlIjoyMDAwfQ.sigB"
+    const thumbA = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoxMDAwfQ.sigA"
+    const thumbB = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoyMDAwfQ.sigB"
+
+    // 1) play() rejecting NotSupportedError on expired signed URL falls back cleanly with 0 error reports
+    play.mockRejectedValueOnce(new DOMException("403", "NotSupportedError"))
+    const view = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlA }} />)
     mounted.push(view)
-    const initialVideo = view.container.querySelector("video")!
-    expect(initialVideo.getAttribute("src")).toBe(signedUrl)
-
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video signed-clip.mp4" })))
-    expect(play).toHaveBeenCalledTimes(1)
-
-    // Expired signed URL fails -> remounts once onto canonical /api/... and replays
-    await act(async () => { fireEvent.error(initialVideo) })
-    const fallbackVideo = view.container.querySelector("video")!
-    expect(fallbackVideo.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v-signed")
+    await waitFor(() =>
+      expect(view.container.querySelector("video")?.getAttribute("src")).toBe(
+        "/api/community/channels/c1/attachments/v-signed",
+      ),
+    )
     expect(play).toHaveBeenCalledTimes(2)
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(trackSpy.mock.calls.filter(([e]) => e.outcome === "error")).toHaveLength(0)
 
     // Second error on canonical URL surfaces UI error without looping or leaking signed URL
-    await act(async () => { fireEvent.error(fallbackVideo) })
+    await act(async () => { fireEvent.error(view.container.querySelector("video")!) })
     expect(view.getByRole("alert")).toHaveTextContent("Couldn’t play this file")
     expect(JSON.stringify(trackSpy.mock.calls)).not.toContain("/media/v1/")
     expect(JSON.stringify(errSpy.mock.calls)).not.toContain("/media/v1/")
+
+    // 2) Signed URL bucket rollover + thumbnailUrl update while playing preserves the exact <video> DOM node
+    const cardView = render(
+      <AttachmentCard attachment={{ ...attachment, name: "rollover.mp4", url: urlA, thumbnailUrl: thumbA, width: 1280, height: 720 }} />,
+    )
+    mounted.push(cardView)
+    await act(async () => fireEvent.click(cardView.getByRole("button", { name: "Play video rollover.mp4" })))
+    await waitFor(() => expect(cardView.container.querySelector("video")).not.toBeNull())
+    const playingVideo = cardView.container.querySelector("video")!
+    cardView.rerender(
+      <AttachmentCard attachment={{ ...attachment, name: "rollover.mp4", url: urlB, thumbnailUrl: thumbB, width: 1280, height: 720 }} />,
+    )
+    expect(cardView.container.querySelector("video")).toBe(playingVideo)
+    expect(playingVideo.getAttribute("src")).toBe(urlA)
   })
 })

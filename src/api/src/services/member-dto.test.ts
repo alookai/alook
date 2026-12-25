@@ -6,69 +6,47 @@ const SECRET = "test-media-signing-secret-32-bytes-01"
 const SHA = "d".repeat(64)
 
 describe("member-dto media edge signing", () => {
-  it("resolves human-only tiered contexts and returns undefined for bots or missing secrets", () => {
-    expect(resolveMediaEdgeContext(undefined, "human", { surface: "channel" })).toBeUndefined()
-    expect(resolveMediaEdgeContext(SECRET, "bot", { surface: "channel" })).toBeUndefined()
-    expect(resolveMediaEdgeContext(SECRET, "human", { surface: "dm" })).toEqual({ secret: SECRET, tier: "dm" })
+  it("fails closed on missing isPrivate and rejects bots/isBot/missing secrets", () => {
+    expect(resolveMediaEdgeContext(undefined, { kind: "human" }, { surface: "channel" })).toBeUndefined()
+    expect(resolveMediaEdgeContext(SECRET, { kind: "bot" }, { surface: "channel" })).toBeUndefined()
+    expect(resolveMediaEdgeContext(SECRET, { kind: "human", isBot: true }, { surface: "channel" })).toBeUndefined()
+    expect(resolveMediaEdgeContext(SECRET, { kind: "human" }, { surface: "dm" })).toEqual({ secret: SECRET, tier: "dm" })
+    expect(resolveMediaEdgeContext(SECRET, { kind: "human" }, { surface: "group_dm" })).toEqual({ secret: SECRET, tier: "dm" })
+    // Missing isPrivate fails closed to "private" (1h), never "public" (6h)
     expect(
-      resolveMediaEdgeContext(SECRET, "human", { channel: { type: "group_dm", serverId: null } }),
-    ).toEqual({ secret: SECRET, tier: "dm" })
+      resolveMediaEdgeContext(SECRET, { kind: "human" }, { surface: "channel", channel: { type: "text", serverId: "s1" } }),
+    ).toEqual({ secret: SECRET, tier: "private" })
     expect(
-      resolveMediaEdgeContext(SECRET, "human", {
+      resolveMediaEdgeContext(SECRET, { kind: "human" }, {
         surface: "channel", isPrivate: true, channel: { type: "text", serverId: "s1" },
       }),
     ).toEqual({ secret: SECRET, tier: "private" })
     expect(
-      resolveMediaEdgeContext(SECRET, "human", {
+      resolveMediaEdgeContext(SECRET, { kind: "human" }, {
         surface: "channel", isPrivate: false, channel: { type: "text", serverId: "s1" },
       }),
     ).toEqual({ secret: SECRET, tier: "public" })
   })
 
-  it("signs human sha256 videos (including legacy octet-stream .mp4) and thumbnails while keeping others on /api/...", () => {
+  it("signs human sha256 videos+thumbnails, scopes duplicate IDs by messageId, and leaves non-video/legacy on /api/...", () => {
+    const base = {
+      filename: "clip.mp4", contentType: "application/octet-stream", size: 4096,
+      r2Key: `attachments/sha256/${SHA}`, thumbnailR2Key: `attachment-thumbnails/sha256/${SHA}`, width: 1280, height: 720,
+    }
     const rows = [
-      {
-        id: "att-vid", messageId: "m1", targetId: "ch-1",
-        filename: "clip.mp4", contentType: "application/octet-stream", size: 4096,
-        r2Key: `attachments/sha256/${SHA}`, thumbnailR2Key: `attachment-thumbnails/sha256/${SHA}`,
-        width: 1280, height: 720,
-      },
-      {
-        id: "att-legacy", messageId: "m1", targetId: "ch-1",
-        filename: "old.mp4", contentType: "video/mp4", size: 4096,
-        r2Key: "attachments/ch-1/old.mp4", thumbnailR2Key: null, width: null, height: null,
-      },
-      {
-        id: "att-pdf", messageId: "m1", targetId: "ch-1",
-        filename: "doc.pdf", contentType: "application/pdf", size: 1024,
-        r2Key: `attachments/sha256/${SHA}`, thumbnailR2Key: null, width: null, height: null,
-      },
-      {
-        id: "att-img", messageId: "m1", targetId: "ch-1",
-        filename: "photo.jpg", contentType: "image/jpeg", size: 2048,
-        r2Key: `attachments/sha256/${SHA}`, thumbnailR2Key: null, width: 800, height: 600,
-      },
+      { ...base, id: "att-dup", messageId: "m1", targetId: "ch-1" },
+      { ...base, id: "att-dup", messageId: "m2", targetId: "ch-2" },
+      { ...base, id: "att-legacy", messageId: "m1", targetId: "ch-1", r2Key: "attachments/ch-1/old.mp4", thumbnailR2Key: null },
+      { ...base, id: "att-img", messageId: "m1", targetId: "ch-1", filename: "p.jpg", contentType: "image/jpeg", thumbnailR2Key: null },
     ]
+    expect(groupAttachments(rows, undefined).m1?.[0]?.url).toBe("/api/community/channels/ch-1/attachments/att-dup")
 
-    // Secret off -> everything stays canonical /api/...
-    const unsigned = groupAttachments(rows, undefined)
-    expect(unsigned.m1?.[0]?.url).toBe("/api/community/channels/ch-1/attachments/att-vid")
-    expect(unsigned.m1?.[0]?.thumbnailUrl).toBe("/api/community/channels/ch-1/attachments/att-vid/thumbnail")
-
-    // Secret on (DM tier = 30m max TTL)
     const signed = groupAttachments(rows, { secret: SECRET, tier: "dm" })
-    const [vid, legacy, pdf, img] = signed.m1!
-
-    expect(vid!.url).toMatch(/^\/media\/v1\/c\/ch-1\/a\/att-vid\/file\//)
-    expect(vid!.thumbnailUrl).toMatch(/^\/media\/v1\/c\/ch-1\/a\/att-vid\/thumb\//)
-    const verifiedFile = verifyMediaEdgePathname(vid!.url, SECRET)
-    expect(verifiedFile).toMatchObject({ ok: true, contentType: "video/mp4", size: 4096, ttlSec: 1800 })
-    const verifiedThumb = verifyMediaEdgePathname(vid!.thumbnailUrl!, SECRET)
-    expect(verifiedThumb).toMatchObject({ ok: true, kind: "thumb", contentType: "image/jpeg", ttlSec: 1800 })
-
-    // Legacy non-sha256 video, PDF, and image stay on canonical /api/...
-    expect(legacy!.url).toBe("/api/community/channels/ch-1/attachments/att-legacy")
-    expect(pdf!.url).toBe("/api/community/channels/ch-1/attachments/att-pdf")
-    expect(img!.url).toBe("/api/community/channels/ch-1/attachments/att-img")
+    expect(signed.m1![0]!.url).toMatch(/^\/media\/v1\/c\/ch-1\/a\/att-dup\/file\//)
+    expect(signed.m2![0]!.url).toMatch(/^\/media\/v1\/c\/ch-2\/a\/att-dup\/file\//)
+    expect(verifyMediaEdgePathname(signed.m1![0]!.url, SECRET)).toMatchObject({ ok: true, contentType: "video/mp4", ttlSec: 1800 })
+    expect(verifyMediaEdgePathname(signed.m1![0]!.thumbnailUrl!, SECRET)).toMatchObject({ ok: true, kind: "thumb", ttlSec: 1800 })
+    expect(signed.m1![1]!.url).toBe("/api/community/channels/ch-1/attachments/att-legacy")
+    expect(signed.m1![2]!.url).toBe("/api/community/channels/ch-1/attachments/att-img")
   })
 })
