@@ -105,9 +105,12 @@ async function main(args) {
     }
   } else if (command === 'video-bench') {
     const options = parseVideoBenchArgs(args.slice(1))
-    const { markdown, outDir } = await runVideoBench(options)
+    const { report, markdown, outDir } = await runVideoBench(options)
     console.log(markdown)
     console.error(`[video-bench] Saved report.json and summary.md to ${outDir}`)
+    if ((report.totals?.pageErrors ?? 0) > 0) {
+      process.exitCode = 1
+    }
   } else {
     console.log(
       'Usage: node src/cli.mjs seed-loadtest | load | seed-route-bench | teardown-route-bench | route-bench '
