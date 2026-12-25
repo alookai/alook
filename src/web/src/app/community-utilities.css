@@ -4,6 +4,7 @@
 @reference "./tailwind-theme.css";
 @source not "../test";
 @source not "../**/*.test.*";
+@source not "../**/*.json";
 @source not "../../blog";
 @source not "../../app-store-capture";
 @source not "../../readme-capture";

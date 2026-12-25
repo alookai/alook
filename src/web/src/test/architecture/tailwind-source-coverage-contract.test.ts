@@ -568,4 +568,52 @@ describe("Tailwind v4 @source coverage contract", () => {
       expect(compiled.built, `${target.label} missing .markdown-chat community styles`).toContain(".markdown-chat")
     }
   })
+
+  it("excludes JSON data files from public and community Tailwind utility scans so release notes never bloat CSS", async () => {
+    for (const filename of ["public-utilities.css", "community-utilities.css"] as const) {
+      const cssPath = path.join(appDir, filename)
+      const source = readFileSync(cssPath, "utf8")
+      expect(
+        source,
+        `${filename} must exclude src/web/src/**/*.json from Tailwind scanning`,
+      ).toContain('@source not "../**/*.json";')
+    }
+
+    const publicCss = readFileSync(path.join(appDir, "public-utilities.css"), "utf8")
+    for (const excludedTarget of [
+      '@source not "../components/ui/calendar.tsx";',
+      '@source not "../components/ui/resizable.tsx";',
+      '@source not "../lib/theme/packs";',
+    ]) {
+      expect(
+        publicCss,
+        `public-utilities.css must exclude unreachable community target ${excludedTarget}`,
+      ).toContain(excludedTarget)
+    }
+
+    // Verify changelog.json prose tokens do not leak into public-utilities.css
+    const publicCompiled = await compileEntryStylesheet(path.join(appDir, "public-utilities.css"), webRoot)
+    const changelogTokens = new Set(
+      new Scanner({
+        sources: [{ base: path.join(srcRoot, "lib"), pattern: "changelog*.json", negated: false }],
+      }).scan(),
+    )
+    const baselineCss = publicCss.replace('@source not "../**/*.json";\n', "")
+    const baselineCompiler = await compile(baselineCss, { base: appDir, onDependency() {} })
+    const baselineCandidates = new Set(
+      new Scanner({
+        sources: [
+          { base: webRoot, pattern: "**/*", negated: false },
+          ...baselineCompiler.sources.map((s) => ({ base: s.base, pattern: s.pattern, negated: s.negated })),
+        ],
+      }).scan(),
+    )
+    const leakedFromChangelog = [...changelogTokens].filter(
+      (token) => baselineCandidates.has(token) && !publicCompiled.candidates.has(token),
+    )
+    expect(
+      leakedFromChangelog.length,
+      "excluding ../**/*.json must drop changelog prose candidates from public-utilities.css",
+    ).toBeGreaterThan(0)
+  })
 })
