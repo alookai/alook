@@ -1,5 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder } from "./read-state-revision";
-import { and, eq, exists, inArray, isNotNull, isNull, lte, or, notExists, notInArray, sql, type SQL } from "drizzle-orm"
+import { and, eq, exists, inArray, isNull, or, notExists, notInArray, sql, type SQL } from "drizzle-orm"
 import {
   accountChannelCursor,
   communityAttachment,
@@ -13,7 +13,6 @@ import {
   communityServerMember,
 } from "../../community-schema"
 import { user } from "../../schema"
-import { workThreadMeta } from "../../work-threads-schema"
 import type { Database } from "../.."
 import { jsonTextSet } from "../json-set"
 import {
@@ -133,31 +132,19 @@ async function runGuardedDeleteBatch<TDeleted>(
 
 export async function deleteChannelWithMedia(
   db: Database,
-  input: { channelId: string; serverId: string | null; requireWorkThreadArchivedBefore?: string },
+  input: { channelId: string; serverId: string | null },
 ): Promise<DeleteCommunityMediaResult> {
   return deleteChannelWithMediaAttempt(db, input, 0)
 }
 
 async function deleteChannelWithMediaAttempt(
   db: Database,
-  input: { channelId: string; serverId: string | null; requireWorkThreadArchivedBefore?: string },
+  input: { channelId: string; serverId: string | null },
   attempt: number,
 ): Promise<DeleteCommunityMediaResult> {
   const rootScopePredicate = input.serverId === null
     ? and(isNull(communityChannel.serverId), or(eq(communityChannel.type, "group_dm"), eq(communityChannel.type, "work_thread")))!
     : eq(communityChannel.serverId, input.serverId)
-  const workThreadArchivedGuard = input.requireWorkThreadArchivedBefore
-    ? exists(
-        db
-          .select({ channelId: workThreadMeta.channelId })
-          .from(workThreadMeta)
-          .where(and(
-            eq(workThreadMeta.channelId, input.channelId),
-            isNotNull(workThreadMeta.archivedAt),
-            lte(workThreadMeta.archivedAt, input.requireWorkThreadArchivedBefore),
-          )),
-      )
-    : undefined
   const scopedServerPredicate = input.serverId === null
     ? isNull(communityChannel.serverId)
     : eq(communityChannel.serverId, input.serverId)
@@ -174,7 +161,6 @@ async function deleteChannelWithMediaAttempt(
     .where(and(
       eq(communityChannel.id, input.channelId),
       rootScopePredicate,
-      ...(workThreadArchivedGuard ? [workThreadArchivedGuard] : []),
     ))
     .limit(1)
   const scopedChannelIdsForAttachments = db
@@ -202,7 +188,6 @@ async function deleteChannelWithMediaAttempt(
     .where(and(
       eq(communityChannel.id, input.channelId),
       rootScopePredicate,
-      ...(workThreadArchivedGuard ? [workThreadArchivedGuard] : []),
       impactedHumansStable,
     ))
     .returning({ id: communityChannel.id })

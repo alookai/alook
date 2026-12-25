@@ -77,7 +77,7 @@ async function softDeleteMessageAttempt(
       humanUserExistsCondition(db, communityQuestionTodo.userId),
     ));
 
-  const [impactedMentions, impactedTodos, rootAttachments, pinRows, childThreadRows] = await Promise.all([
+  const [impactedMentions, impactedTodos, rootAttachments, pinRows, childThreadRows, targetMsgRows] = await Promise.all([
     rootMentionHumansQuery,
     rootTodoHumansQuery,
     db
@@ -110,7 +110,18 @@ async function softDeleteMessageAttempt(
         isNotNull(communityChannel.parentMessageId),
       ))
       .limit(1),
+    db
+      .select({ authorId: communityMessage.authorId, replyToId: communityMessage.replyToId })
+      .from(communityMessage)
+      .where(and(
+        eq(communityMessage.id, input.messageId),
+        eq(communityMessage.channelId, input.channelId),
+      ))
+      .limit(1),
   ]);
+  const deletedReplyTarget = targetMsgRows[0]?.replyToId
+    ? { authorId: targetMsgRows[0].authorId, replyToId: targetMsgRows[0].replyToId }
+    : null;
 
   const childThreadId = childThreadRows[0]?.id ?? null;
 
@@ -454,6 +465,29 @@ async function softDeleteMessageAttempt(
       eq(communityBotTaskEvent.messageId, input.messageId),
       messageDeletedGuard,
     )),
+    ...(deletedReplyTarget
+      ? [
+          db
+            .update(communityQuestionTodo)
+            .set({ answeredAt: null })
+            .where(and(
+              eq(communityQuestionTodo.userId, deletedReplyTarget.authorId),
+              eq(communityQuestionTodo.messageId, deletedReplyTarget.replyToId),
+              eq(communityQuestionTodo.channelId, input.channelId),
+              isNotNull(communityQuestionTodo.answeredAt),
+              messageDeletedGuard,
+              sql`NOT EXISTS (
+                SELECT 1 FROM community_message AS other_reply
+                WHERE other_reply.channel_id = ${input.channelId}
+                  AND other_reply.reply_to_id = ${deletedReplyTarget.replyToId}
+                  AND other_reply.author_id = ${deletedReplyTarget.authorId}
+                  AND other_reply.id != ${input.messageId}
+                  AND other_reply.deleted_at IS NULL
+                  AND COALESCE(other_reply.type, 'default') != 'system'
+              )`,
+            )),
+        ]
+      : []),
     clearKernelCursorUnread,
   ];
   const hasImpacted = impactedUserIds.length > 0;

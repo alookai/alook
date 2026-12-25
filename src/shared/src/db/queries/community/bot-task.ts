@@ -14,6 +14,7 @@ import {
   type SQL,
   type SQLWrapper,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import {
   communityAttachment,
@@ -30,7 +31,7 @@ import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize";
 import { jsonTextSet } from "../json-set";
-import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
+import { applyFlatChannelReadableFilter, createAuthorVisibleBotPlan } from "./channel-readable-sql";
 import { serializeBlockedByIds } from "./mark";
 
 export const BOT_TASK_EVENT_KINDS = ["marked", "progress", "blocked", "hold", "resumed", "done"] as const;
@@ -136,6 +137,33 @@ export function buildDeleteBotTaskEventsForUsersInChannelTree(
   ));
 }
 
+const msgAuthor = alias(user, "msg_author");
+
+function buildOwnerTaskMarkEligibilitySql(isHumanOrHiddenBotWhere: SQL<boolean>, ownerUserId: string): SQL {
+  return or(
+    isHumanOrHiddenBotWhere,
+    and(
+      sql`${communityMessageMark.blocked} != 0`,
+      isNotNull(communityMessageMark.blockedBy),
+      sql`EXISTS (
+        SELECT 1
+        FROM json_each(
+          CASE
+            WHEN json_valid(${communityMessageMark.blockedBy}) AND json_type(${communityMessageMark.blockedBy}) = 'array'
+            THEN ${communityMessageMark.blockedBy}
+            ELSE '[]'
+          END
+        ) AS bb
+        WHERE bb.value = ${ownerUserId}
+      )`,
+    ),
+  )!;
+}
+
+function buildOwnedBotEventIdSql(ownedBotIdsJson: string): SQL {
+  return sql`+${communityBotTaskEvent.botId} IN (SELECT CAST(value AS TEXT) FROM json_each(${ownedBotIdsJson}))`;
+}
+
 export async function hasOwnerBotTasks(
   db: Database,
   ownerUserId: string,
@@ -144,22 +172,31 @@ export async function hasOwnerBotTasks(
 ): Promise<boolean> {
   const uniqueBotIds = [...new Set(botIds)];
   if (uniqueBotIds.length === 0) return false;
+  const ownedBotIdsJson = JSON.stringify(uniqueBotIds);
+  const activeAuthorVis = createAuthorVisibleBotPlan("hbt_act_avb", ownerUserId, { author: msgAuthor });
   const activeRead = applyFlatChannelReadableFilter(
-    db
-      .select({ ok: sql<number>`1`.as("ok") })
-      .from(sql`json_each(${JSON.stringify(uniqueBotIds)}) AS owned_bot`)
-      .crossJoin(communityMessageMark)
-      .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+    activeAuthorVis.apply(
+      db
+        .select({ ok: sql<number>`1`.as("ok") })
+        .from(sql`json_each(${ownedBotIdsJson}) AS owned_bot`)
+        .crossJoin(communityMessageMark)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+    ),
     "hbt_act",
     communityMessageMark.userId,
   );
+  const doneAuthorVis = createAuthorVisibleBotPlan("hbt_done_avb", ownerUserId, { author: msgAuthor });
   const doneRead = applyFlatChannelReadableFilter(
-    db
-      .select({ ok: sql<number>`1`.as("ok") })
-      .from(communityBotTaskEvent)
-      .innerJoin(communityMessage, eq(communityMessage.id, communityBotTaskEvent.messageId))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    doneAuthorVis.apply(
+      db
+        .select({ ok: sql<number>`1`.as("ok") })
+        .from(communityBotTaskEvent)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityBotTaskEvent.messageId))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    ),
     "hbt_done",
     communityBotTaskEvent.botId,
   );
@@ -168,6 +205,7 @@ export async function hasOwnerBotTasks(
       .where(and(
         eq(communityMessageMark.userId, sql<string>`CAST(owned_bot.value AS TEXT)`),
         isNull(communityMessage.deletedAt),
+        buildOwnerTaskMarkEligibilitySql(activeAuthorVis.isHumanOrHiddenBotWhere, ownerUserId),
         activeRead.where,
       ))
       .limit(1),
@@ -176,6 +214,8 @@ export async function hasOwnerBotTasks(
         eq(communityBotTaskEvent.ownerUserId, ownerUserId),
         eq(communityBotTaskEvent.kind, "done"),
         gte(communityBotTaskEvent.createdAt, doneSinceIso),
+        buildOwnedBotEventIdSql(ownedBotIdsJson),
+        doneAuthorVis.isHumanOrHiddenBotWhere,
         isNull(communityMessage.deletedAt),
         doneRead.where,
       ))
@@ -192,25 +232,6 @@ const taskTargetCols = {
   channelType: communityChannel.type,
   serverId: communityChannel.serverId,
   parentChannelId: communityChannel.parentChannelId,
-};
-
-const botProfileCols = {
-  botName: user.name,
-  botImage: user.image,
-  botAvatarVersion: user.avatarVersion,
-  botIsBot: user.isBot,
-  botOwnerUserId: user.ownerUserId,
-  botDeletedAt: user.deletedAt,
-};
-
-const eventCols = {
-  id: communityBotTaskEvent.id,
-  botId: communityBotTaskEvent.botId,
-  kind: communityBotTaskEvent.kind,
-  note: communityBotTaskEvent.note,
-  blockedBy: communityBotTaskEvent.blockedBy,
-  createdAt: communityBotTaskEvent.createdAt,
-  ...botProfileCols,
 };
 
 const messageAuthorCoreCols = {
@@ -279,38 +300,6 @@ function beforeCursorCond(
   );
 }
 
-export async function listBotTaskEventsPage(
-  db: Database,
-  opts: {
-    messageId: string;
-    before?: BotTaskDetailCursor;
-    limit?: number;
-    excludeBotIds?: readonly string[];
-  },
-) {
-  const pageLimit = clampDetailLimit(opts.limit);
-  const conds: SQL[] = [eq(communityBotTaskEvent.messageId, opts.messageId)];
-  const cursorCond = beforeCursorCond(communityBotTaskEvent.createdAt, communityBotTaskEvent.id, opts.before);
-  if (cursorCond) conds.push(cursorCond);
-
-  const excluded = [...new Set(opts.excludeBotIds ?? [])];
-  if (excluded.length > 0) {
-    conds.push(
-      sql`${communityBotTaskEvent.botId} NOT IN (SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify(excluded)}))`,
-    );
-  }
-
-  const raw = await db
-    .select(eventCols)
-    .from(communityBotTaskEvent)
-    .innerJoin(user, eq(communityBotTaskEvent.botId, user.id))
-    .where(and(...conds))
-    .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
-    .limit(pageLimit + 1);
-  const { rows: events, hasMore: hasMoreEvents } = sliceNewestPage(raw, pageLimit);
-  return { events, hasMoreEvents };
-}
-
 export async function listOwnerBotTaskData(
   db: Database,
   opts: {
@@ -327,37 +316,41 @@ export async function listOwnerBotTaskData(
   if (uniqueBotIds.length === 0 || uniqueAnchorIds.length === 0) {
     return {
       activeMarks: [],
-      activePeerMarks: [],
       recentDoneEvents: [],
-      activeDoneParticipants: [],
     };
   }
   const maxActivePerBot = opts.maxActivePerBot ?? 100;
   const maxDone = opts.maxDone ?? 60;
+  const ownedBotIdsJson = JSON.stringify(uniqueBotIds);
   const anchorCond = inArray(
     sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
     jsonTextSet(db, uniqueAnchorIds),
   );
 
   const perBotQueries = uniqueBotIds.map((botId) => {
+    const actAuthorVis = createAuthorVisibleBotPlan("lbt_act_avb", opts.ownerUserId, { author: msgAuthor });
     const read = applyFlatChannelReadableFilter(
-      db
-        .select({
-          botId: communityMessageMark.userId,
-          channelId: communityMessageMark.channelId,
-          messageId: communityMessageMark.messageId,
-          note: communityMessageMark.note,
-          blocked: communityMessageMark.blocked,
-          blockedBy: communityMessageMark.blockedBy,
-          hold: communityMessageMark.hold,
-          holdBy: communityMessageMark.holdBy,
-          createdAt: communityMessageMark.createdAt,
-          updatedAt: communityMessageMark.updatedAt,
-          ...taskTargetCols,
-        })
-        .from(communityMessageMark)
-        .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
-        .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+      actAuthorVis.apply(
+        db
+          .select({
+            botId: communityMessageMark.userId,
+            channelId: communityMessageMark.channelId,
+            messageId: communityMessageMark.messageId,
+            note: communityMessageMark.note,
+            blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
+            hold: communityMessageMark.hold,
+            holdBy: communityMessageMark.holdBy,
+            createdAt: communityMessageMark.createdAt,
+            updatedAt: communityMessageMark.updatedAt,
+            messageAuthorIsVisibleBot: actAuthorVis.isVisibleBotSelect.as("message_author_is_visible_bot"),
+            ...taskTargetCols,
+          })
+          .from(communityMessageMark)
+          .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+          .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+          .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
+      ),
       "lbt_act",
       botId,
     );
@@ -365,6 +358,7 @@ export async function listOwnerBotTaskData(
       .where(and(
         eq(communityMessageMark.userId, botId),
         isNull(communityMessage.deletedAt),
+        buildOwnerTaskMarkEligibilitySql(actAuthorVis.isHumanOrHiddenBotWhere, opts.ownerUserId),
         anchorCond,
         read.where,
       ))
@@ -372,19 +366,24 @@ export async function listOwnerBotTaskData(
       .limit(maxActivePerBot);
   });
 
+  const doneAuthorVis = createAuthorVisibleBotPlan("lbt_done_avb", opts.ownerUserId, { author: msgAuthor });
   const recentDoneRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        botId: communityBotTaskEvent.botId,
-        channelId: communityBotTaskEvent.channelId,
-        messageId: communityBotTaskEvent.messageId,
-        note: communityBotTaskEvent.note,
-        createdAt: communityBotTaskEvent.createdAt,
-        ...taskTargetCols,
-      })
-      .from(communityBotTaskEvent)
-      .innerJoin(communityMessage, eq(communityBotTaskEvent.messageId, communityMessage.id))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    doneAuthorVis.apply(
+      db
+        .select({
+          botId: communityBotTaskEvent.botId,
+          channelId: communityBotTaskEvent.channelId,
+          messageId: communityBotTaskEvent.messageId,
+          note: communityBotTaskEvent.note,
+          createdAt: communityBotTaskEvent.createdAt,
+          messageAuthorIsVisibleBot: doneAuthorVis.isVisibleBotSelect.as("message_author_is_visible_bot"),
+          ...taskTargetCols,
+        })
+        .from(communityBotTaskEvent)
+        .innerJoin(communityMessage, eq(communityBotTaskEvent.messageId, communityMessage.id))
+        .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
+    ),
     "lbt_done",
     communityBotTaskEvent.botId,
   );
@@ -393,6 +392,8 @@ export async function listOwnerBotTaskData(
       eq(communityBotTaskEvent.ownerUserId, opts.ownerUserId),
       eq(communityBotTaskEvent.kind, "done"),
       gte(communityBotTaskEvent.createdAt, opts.doneSinceIso),
+      buildOwnedBotEventIdSql(ownedBotIdsJson),
+      doneAuthorVis.isHumanOrHiddenBotWhere,
       isNull(communityMessage.deletedAt),
       anchorCond,
       recentDoneRead.where,
@@ -402,62 +403,8 @@ export async function listOwnerBotTaskData(
 
   const [recentDoneEvents, ...perBotResults] = await runBatch(db, [recentDoneQuery, ...perBotQueries]);
   const activeMarks = (perBotResults as Array<Awaited<(typeof perBotQueries)[number]>>).flat();
-  const taskMessageIds = [
-    ...new Set([
-      ...activeMarks.map((m) => m.messageId),
-      ...(recentDoneEvents as Array<{ messageId: string }>).map((e) => e.messageId),
-    ]),
-  ];
 
-  const peerMarksRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        botId: communityMessageMark.userId,
-        messageId: communityMessageMark.messageId,
-        note: communityMessageMark.note,
-        blocked: communityMessageMark.blocked,
-        blockedBy: communityMessageMark.blockedBy,
-        hold: communityMessageMark.hold,
-        holdBy: communityMessageMark.holdBy,
-        createdAt: communityMessageMark.createdAt,
-        updatedAt: communityMessageMark.updatedAt,
-      })
-      .from(sql`json_each(${JSON.stringify(taskMessageIds)}) AS active_msg`)
-      .crossJoin(communityMessageMark)
-      .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
-    "lbt_peer",
-    communityMessageMark.userId,
-  );
-  const doneParticipantsRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        botId: communityBotTaskEvent.botId,
-        messageId: communityBotTaskEvent.messageId,
-        note: communityBotTaskEvent.note,
-        createdAt: communityBotTaskEvent.createdAt,
-      })
-      .from(sql`json_each(${JSON.stringify(taskMessageIds)}) AS active_msg`)
-      .crossJoin(communityBotTaskEvent)
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
-    "lbt_dp",
-    communityBotTaskEvent.botId,
-  );
-  const [activePeerMarks, activeDoneParticipants] = taskMessageIds.length > 0
-    ? await runBatch(db, [
-        peerMarksRead.query.where(and(
-          eq(communityMessageMark.messageId, sql<string>`CAST(active_msg.value AS TEXT)`),
-          sql`+${peerMarksRead.viewerUser.isBot} = 1`,
-          peerMarksRead.where,
-        )),
-        doneParticipantsRead.query.where(and(
-          eq(communityBotTaskEvent.messageId, sql<string>`CAST(active_msg.value AS TEXT)`),
-          DONE_BOT_TASK_EVENT_SQL,
-          doneParticipantsRead.where,
-        )),
-      ])
-    : [[], []];
-
-  return { activeMarks, activePeerMarks, recentDoneEvents, activeDoneParticipants };
+  return { activeMarks, recentDoneEvents };
 }
 
 export async function getOwnerBotTaskDetailPreflight(
@@ -465,6 +412,7 @@ export async function getOwnerBotTaskDetailPreflight(
   ownerUserId: string,
   messageId: string,
 ) {
+  const preflightAuthorVis = createAuthorVisibleBotPlan("dbt_pre_avb", ownerUserId, { author: user });
   const [ownedBots, messageRows, authRows] = await runBatch(db, [
     db
       .select({
@@ -476,10 +424,16 @@ export async function getOwnerBotTaskDetailPreflight(
       .from(user)
       .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
       .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerUserId), isNull(user.deletedAt))),
-    db
-      .select(messageAuthorCoreCols)
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
+    preflightAuthorVis.apply(
+      db
+        .select({
+          ...messageAuthorCoreCols,
+          authorIsVisibleBot: preflightAuthorVis.isVisibleBotSelect.as("author_is_visible_bot"),
+        })
+        .from(communityMessage)
+        .innerJoin(user, eq(communityMessage.authorId, user.id))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId)),
+    )
       .where(eq(communityMessage.id, messageId))
       .limit(1),
     buildChannelIdAuthQuery(
@@ -506,6 +460,7 @@ export async function getOwnerBotTaskDetailData(
     botIds: readonly string[];
     messageId: string;
     channelId: string;
+    includeDoneEvents?: boolean;
     sourceReplyToId?: string | null;
     before?: BotTaskDetailCursor;
     limit?: number;
@@ -516,8 +471,6 @@ export async function getOwnerBotTaskDetailData(
     return {
       activeMarks: [],
       doneEvents: [],
-      ownerDoneHit: false,
-      eventBotIds: [] as string[],
       events: [],
       hasMoreEvents: false,
       directReplies: [],
@@ -535,9 +488,7 @@ export async function getOwnerBotTaskDetailData(
   const eventBeforeCond = beforeCursorCond(communityBotTaskEvent.createdAt, communityBotTaskEvent.id, opts.before);
   const messageBeforeCond = beforeCursorCond(communityMessage.createdAt, communityMessage.id, opts.before);
   const ownedBotIdsJson = JSON.stringify(uniqueBotIds);
-  const ownedBotIdFilter = sql`${communityBotTaskEvent.botId} IN (
-    SELECT CAST(value AS TEXT) FROM json_each(${ownedBotIdsJson})
-  )`;
+  const ownedBotEventFilter = buildOwnedBotEventIdSql(ownedBotIdsJson);
 
   const detailMarksRead = applyFlatChannelReadableFilter(
     db
@@ -550,14 +501,12 @@ export async function getOwnerBotTaskDetailData(
         holdBy: communityMessageMark.holdBy,
         createdAt: communityMessageMark.createdAt,
         updatedAt: communityMessageMark.updatedAt,
-        ...botProfileCols,
       })
-      .from(communityMessageMark)
-      .innerJoin(user, eq(communityMessageMark.userId, user.id))
+      .from(sql`json_each(${ownedBotIdsJson}) AS owned_bot`)
+      .crossJoin(communityMessageMark)
       .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
     "dbt_mk",
     communityMessageMark.userId,
-    { viewerUser: user },
   );
   const detailDoneRead = applyFlatChannelReadableFilter(
     db
@@ -566,79 +515,56 @@ export async function getOwnerBotTaskDetailData(
         botId: communityBotTaskEvent.botId,
         note: communityBotTaskEvent.note,
         createdAt: communityBotTaskEvent.createdAt,
-        ...botProfileCols,
       })
       .from(communityBotTaskEvent)
-      .innerJoin(user, eq(communityBotTaskEvent.botId, user.id))
       .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
     "dbt_dn",
     communityBotTaskEvent.botId,
-    { viewerUser: user },
-  );
-  const ownerDoneRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        id: communityBotTaskEvent.id,
-        botId: communityBotTaskEvent.botId,
-        note: communityBotTaskEvent.note,
-        createdAt: communityBotTaskEvent.createdAt,
-      })
-      .from(communityBotTaskEvent)
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
-    "dbt_od",
-    communityBotTaskEvent.botId,
   );
 
-  // Single-wave D1 batch: marks, done history, active-owned done probe, all event bot IDs,
+  // Single-wave D1 batch scoped strictly to owned bots: active marks, optional done history,
   // paged events, bounded recursive reply chain (with INSTR cycle guard), child thread + paged replies,
   // source attachments, and optional source replyTo preview.
   const plan = createBatchPlan();
   const activeMarksSlot = plan.add(
     detailMarksRead.query.where(and(
       eq(communityMessageMark.messageId, opts.messageId),
-      sql`+${user.isBot} = 1`,
+      eq(communityMessageMark.userId, sql<string>`CAST(owned_bot.value AS TEXT)`),
       detailMarksRead.where,
     )),
   );
-  const doneEventsSlot = plan.add(
-    detailDoneRead.query
-      .where(and(
-        eq(communityBotTaskEvent.messageId, opts.messageId),
-        DONE_BOT_TASK_EVENT_SQL,
-        detailDoneRead.where,
-      ))
-      .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
-      .limit(50),
-  );
-  const ownerDoneSlot = plan.add(
-    ownerDoneRead.query
-      .where(and(
-        eq(communityBotTaskEvent.messageId, opts.messageId),
-        DONE_BOT_TASK_EVENT_SQL,
-        ownedBotIdFilter,
-        ...(opts.ownerUserId ? [sql`+${communityBotTaskEvent.ownerUserId} = ${opts.ownerUserId}`] : []),
-        ownerDoneRead.where,
-      ))
-      .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
-      .limit(1),
-  );
-  // Seeks idx_bot_task_event_message_created without DISTINCT/TEMP B-TREE; deduped in JS for single-pass Hide-My-Bots
-  const eventBotSlot = plan.add(
-    db
-      .select({ botId: communityBotTaskEvent.botId })
-      .from(communityBotTaskEvent)
-      .where(eq(communityBotTaskEvent.messageId, opts.messageId)),
+  const doneEventsSlot = plan.addIf(
+    opts.includeDoneEvents !== false,
+    () =>
+      detailDoneRead.query
+        .where(and(
+          eq(communityBotTaskEvent.messageId, opts.messageId),
+          DONE_BOT_TASK_EVENT_SQL,
+          ownedBotEventFilter,
+          ...(opts.ownerUserId ? [sql`+${communityBotTaskEvent.ownerUserId} = ${opts.ownerUserId}`] : []),
+          detailDoneRead.where,
+        ))
+        .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
+        .limit(50),
+    [],
   );
   const rawEventsSlot = plan.add(
     db
-      .select(eventCols)
+      .select({
+        id: communityBotTaskEvent.id,
+        botId: communityBotTaskEvent.botId,
+        kind: communityBotTaskEvent.kind,
+        note: communityBotTaskEvent.note,
+        blockedBy: communityBotTaskEvent.blockedBy,
+        createdAt: communityBotTaskEvent.createdAt,
+      })
       .from(communityBotTaskEvent)
-      .innerJoin(user, eq(communityBotTaskEvent.botId, user.id))
-      .where(
-        eventBeforeCond
-          ? and(eq(communityBotTaskEvent.messageId, opts.messageId), eventBeforeCond)
-          : eq(communityBotTaskEvent.messageId, opts.messageId),
-      )
+      .where(and(
+        eq(communityBotTaskEvent.messageId, opts.messageId),
+        ownedBotEventFilter,
+        ...(opts.ownerUserId ? [sql`+${communityBotTaskEvent.ownerUserId} = ${opts.ownerUserId}`] : []),
+        ...(eventBeforeCond ? [eventBeforeCond] : []),
+      ))
       .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
       .limit(pageLimit + 1),
   );
@@ -758,8 +684,6 @@ export async function getOwnerBotTaskDetailData(
   const batch = await plan.execute(db);
   const activeMarks = batch.get(activeMarksSlot);
   const doneEvents = batch.get(doneEventsSlot);
-  const ownerDoneRows = batch.get(ownerDoneSlot);
-  const eventBotRows = batch.get(eventBotSlot);
   const rawEvents = batch.get(rawEventsSlot);
   const rawChainReplies = batch.get(rawChainRepliesSlot);
   const childThreads = batch.get(childThreadsSlot);
@@ -778,17 +702,11 @@ export async function getOwnerBotTaskDetailData(
 
   const thread = childThreads[0] ?? null;
   const threadPage = thread ? sliceNewestPage(rawThreadReplies, pageLimit) : { rows: [], hasMore: false };
-  const mergedDoneEvents =
-    ownerDoneRows.length > 0 && !doneEvents.some((e) => e.id === ownerDoneRows[0]!.id)
-      ? [...doneEvents, ownerDoneRows[0]!]
-      : doneEvents;
   const sourceAttachments = sourceAttachmentRows.map((r) => ({ ...r, targetId: opts.channelId }));
 
   return {
     activeMarks,
-    doneEvents: mergedDoneEvents,
-    ownerDoneHit: ownerDoneRows.length > 0,
-    eventBotIds: [...new Set(eventBotRows.map((r) => r.botId))],
+    doneEvents,
     events,
     hasMoreEvents,
     directReplies,

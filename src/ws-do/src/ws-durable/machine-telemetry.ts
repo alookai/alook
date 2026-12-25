@@ -197,7 +197,10 @@ export async function handleActivityFrame(
     resolveBinding: async () => {
       const cached = context.telemetryCache?.getBotBinding(identity.machineId, agentId, frameNowMs)
       if (cached) return cached
-      const fetched = await queries.communityBot.getBotBinding(db, agentId)
+      const fetched = await withD1Retry(
+        () => queries.communityBot.getBotBinding(db, agentId),
+        { route: "ws-do:agent-activity-binding" },
+      )
       if (fetched && fetched.machineId === identity.machineId) {
         context.telemetryCache?.setBotBinding(identity.machineId, agentId, fetched, frameNowMs)
       }

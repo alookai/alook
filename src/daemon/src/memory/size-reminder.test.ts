@@ -40,16 +40,16 @@ function makeHarness(overrides: Partial<MemorySizeReminderOptions> = {}) {
 }
 
 describe("formatMemorySizeKiB & buildMemorySizeReminderPrompt", () => {
-  it("formats sizes cleanly including the 32 KiB + 1 byte boundary and produces a single concise sentence", () => {
+  it("formats sizes cleanly including the 16 KiB + 1 byte boundary and produces a single concise sentence", () => {
     expect(formatMemorySizeKiB(0)).toBe("0.0 KiB");
     expect(formatMemorySizeKiB(-10)).toBe("0.0 KiB");
     expect(formatMemorySizeKiB(Number.NaN)).toBe("0.0 KiB");
-    expect(formatMemorySizeKiB(MEMORY_SIZE_REMINDER_THRESHOLD_BYTES)).toBe("32.0 KiB");
-    expect(formatMemorySizeKiB(MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1)).toBe("32.1 KiB");
-    expect(formatMemorySizeKiB(36_250)).toBe("35.4 KiB");
+    expect(formatMemorySizeKiB(MEMORY_SIZE_REMINDER_THRESHOLD_BYTES)).toBe("16.0 KiB");
+    expect(formatMemorySizeKiB(MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1)).toBe("16.1 KiB");
+    expect(formatMemorySizeKiB(19_866)).toBe("19.4 KiB");
 
-    expect(buildMemorySizeReminderPrompt(36_250)).toBe(
-      "[Memory Size Reminder] Your `memory.md` is now 35.4 KiB (target <= 32 KiB); "
+    expect(buildMemorySizeReminderPrompt(19_866)).toBe(
+      "[Memory Size Reminder] Your `memory.md` is now 19.4 KiB (target <= 16 KiB); "
       + "read `@alook-memory.md` to deduplicate/trim entries and move multi-step detail into `experiences/` "
       + "while preserving `## Red Lines` (no need to reply to this reminder).",
     );
@@ -57,7 +57,7 @@ describe("formatMemorySizeKiB & buildMemorySizeReminderPrompt", () => {
 });
 
 describe("MemorySizeReminder", () => {
-  it("enforces exact 32768 vs 32769 byte threshold and skips unchanged, closing, or ineligible turns silently", async () => {
+  it("enforces exact 16384 vs 16385 byte threshold and skips unchanged, closing, or ineligible turns silently", async () => {
     let eligible = true;
     const h = makeHarness({ canDeliver: () => eligible });
 
@@ -74,30 +74,30 @@ describe("MemorySizeReminder", () => {
     expect(h.telemetry).toHaveLength(0);
     expect(h.logs).toHaveLength(0);
 
-    // Once eligible, exact 32769 byte changed turn fires initial reminder.
+    // Once eligible, exact 16385 byte changed turn fires initial reminder.
     eligible = true;
     await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1 });
     expect(h.deliveries).toHaveLength(1);
-    expect(h.deliveries[0]!.text).toContain("32.1 KiB (target <= 32 KiB)");
-    expect(h.telemetry).toEqual([{ surface: "memory", target: "initial", outcome: "ok", value: 33 }]);
+    expect(h.deliveries[0]!.text).toContain("16.1 KiB (target <= 16 KiB)");
+    expect(h.telemetry).toEqual([{ surface: "memory", target: "initial", outcome: "ok", value: 17 }]);
 
     // Unchanged turn while in cooldown does not fire or clear cooldown.
-    await h.reminder.observeTurnFinish("bot-1", { changed: false, sizeBytes: 40 * 1024 });
-    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 34 * 1024 });
+    await h.reminder.observeTurnFinish("bot-1", { changed: false, sizeBytes: 24 * 1024 });
+    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 18 * 1024 });
     expect(h.deliveries).toHaveLength(1);
   });
 
-  it("applies 6h cooldown, re-reminds on >= 4 KiB growth or cooldown expiry, and clears cooldown on <= 32 KiB or delete", async () => {
+  it("applies 6h cooldown, re-reminds on >= 4 KiB growth or cooldown expiry, and clears cooldown on <= 16 KiB or delete", async () => {
     const h = makeHarness();
-    const baseSize = 35 * 1024;
+    const baseSize = 19 * 1024;
 
     await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: baseSize });
     expect(h.deliveries).toHaveLength(1);
 
-    // Within 6h: same size, shrink above 32 KiB, and +4095B (< 4 KiB) are all suppressed.
+    // Within 6h: same size, shrink above 16 KiB, and +4095B (< 4 KiB) are all suppressed.
     h.advance(60 * 60 * 1000);
     await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: baseSize });
-    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 33 * 1024 });
+    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 17 * 1024 });
     await h.reminder.observeTurnFinish("bot-1", {
       changed: true,
       sizeBytes: baseSize + DEFAULT_MEMORY_SIZE_REMINDER_GROWTH_BYTES - 1,
@@ -113,7 +113,7 @@ describe("MemorySizeReminder", () => {
       target: "growth",
       outcome: "ok",
       durationMs: 60 * 60 * 1000,
-      value: 39,
+      value: 23,
     });
 
     // 5h later (< 6h from growth re-remind) + < 4 KiB above new baseline -> suppressed.
@@ -130,24 +130,24 @@ describe("MemorySizeReminder", () => {
       target: "cooldown_expired",
       outcome: "ok",
       durationMs: DEFAULT_MEMORY_SIZE_REMINDER_COOLDOWN_MS,
-      value: 39,
+      value: 23,
     });
 
-    // Drop back to exact 32 KiB clears cooldown immediately (even with sessionClosing: true) -> regrowth reminds promptly.
+    // Drop back to exact 16 KiB clears cooldown immediately (even with sessionClosing: true) -> regrowth reminds promptly.
     await h.reminder.observeTurnFinish("bot-1", {
       changed: true,
       sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES,
       sessionClosing: true,
     });
-    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 34 * 1024 });
+    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 18 * 1024 });
     expect(h.deliveries).toHaveLength(4);
-    expect(h.telemetry[3]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 34 });
+    expect(h.telemetry[3]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 18 });
 
     // Deletion (sizeBytes: null) also clears cooldown immediately.
     await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: null });
-    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 34 * 1024 });
+    await h.reminder.observeTurnFinish("bot-1", { changed: true, sizeBytes: 18 * 1024 });
     expect(h.deliveries).toHaveLength(5);
-    expect(h.telemetry[4]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 34 });
+    expect(h.telemetry[4]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 18 });
   });
 
   it("handles delivery rejection/errors without recording cooldown, scrubs warn logs, and keeps telemetry fail-open and WAE-valid", async () => {

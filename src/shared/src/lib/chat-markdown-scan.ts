@@ -1,4 +1,64 @@
+import {
+  isValidInlineQuoteSourceRef,
+  MAX_INLINE_QUOTE_REF_CHARS,
+  unescapeInlineQuoteText,
+} from "./inline-quote-syntax"
+
 export const AUTOLINK_START_RE = /^(?:https?:\/\/|www\.)/i
+export const POTENTIAL_ANGLE_AUTOLINK_RE = /<[^><\s]+[:@]/
+export const GFM_TABLE_DELIMITER_LINE_RE =
+  /(?:^|\n)[ \t]*(?:>[ \t]*)*(?:\|[ \t]*:?-+:?[ \t]*(?:\||$|\r|\n)|:?-+:?[ \t]*\|)/
+
+export function matchInlineQuote(line: string, pos: number): { value: string; end: number } | null {
+  if (!line.startsWith("[[> ", pos)) return null
+  const n = line.length
+  let i = pos + 4
+  if (i >= n) return null
+  const first = line.charCodeAt(i)
+  if (first === 47 || first === 35) {
+    const refStart = i
+    while (i < n) {
+      const c = line.charCodeAt(i)
+      if (c === 32) break
+      if (c === 34 || c === 10 || c === 13 || i - refStart >= MAX_INLINE_QUOTE_REF_CHARS) return null
+      i += 1
+    }
+    if (i >= n || line.charCodeAt(i) !== 32) return null
+    if (!isValidInlineQuoteSourceRef(line.slice(refStart, i))) return null
+    i += 1
+  }
+  if (i >= n || line.charCodeAt(i) !== 34) return null
+  i += 1
+  const bodyStart = i
+  let hasNonWhitespace = false
+  let hasEscape = false
+  while (i < n) {
+    const c = line.charCodeAt(i)
+    if (c === 10 || c === 13) return null
+    if (c === 92) {
+      if (i + 1 >= n) return null
+      const next = line.charCodeAt(i + 1)
+      if (next === 10 || next === 13) return null
+      hasNonWhitespace = true
+      hasEscape = true
+      i += 2
+      continue
+    }
+    if (c === 34) {
+      if (!hasNonWhitespace || i + 2 >= n || line.charCodeAt(i + 1) !== 93 || line.charCodeAt(i + 2) !== 93) {
+        return null
+      }
+      const rawBody = line.slice(bodyStart, i)
+      return {
+        value: hasEscape ? unescapeInlineQuoteText(rawBody) : rawBody,
+        end: i + 3,
+      }
+    }
+    if (c > 32 && !/\s/.test(line[i]!)) hasNonWhitespace = true
+    i += 1
+  }
+  return null
+}
 
 export function isHorizontalSpace(code: number): boolean {
   return code === 32 || code === 9
@@ -58,12 +118,19 @@ export function findMatchingBacktickClose(line: string, searchStart: number, tar
 }
 
 const SIMPLE_LINK_RE = /\[([^[\]`\\<@$*~_|&]+)\]\(([^\s\x00-\x1f\x7f()<>\\"']+)\)/y
+const SIMPLE_IMAGE_RE = /!\[([^[\]`\\<@$*~_|&]*)\]\(([^\s\x00-\x1f\x7f()<>\\"']+)\)/y
 const LITERAL_BRACKET_RE = /\[[^[\]`\\<@$^|*_~:;&]+\](?!\()/y
 
 export function matchSimpleLink(line: string, bracketPos: number): { label: string; end: number } | null {
   SIMPLE_LINK_RE.lastIndex = bracketPos
   const match = SIMPLE_LINK_RE.exec(line)
   return match ? { label: match[1]!, end: SIMPLE_LINK_RE.lastIndex } : null
+}
+
+export function matchSimpleImage(line: string, bangPos: number): { alt: string; end: number } | null {
+  SIMPLE_IMAGE_RE.lastIndex = bangPos
+  const match = SIMPLE_IMAGE_RE.exec(line)
+  return match ? { alt: match[1]!, end: SIMPLE_IMAGE_RE.lastIndex } : null
 }
 
 export function skipLiteralBracket(line: string, bracketPos: number): number {

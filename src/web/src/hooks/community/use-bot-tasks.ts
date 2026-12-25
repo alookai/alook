@@ -26,6 +26,7 @@ import type {
   TaskDetailMsg,
 } from "@/lib/community/models/bot-task"
 import { apiFetch } from "@/lib/api/client"
+import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
 import {
@@ -118,6 +119,13 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
+    retry: (failureCount, err) => {
+      if ((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404) {
+        return false
+      }
+      const defaultRetry = queryClient.getDefaultOptions().queries?.retry
+      return defaultRetry === false ? false : failureCount < (typeof defaultRetry === "number" ? defaultRetry : 1)
+    },
   })
 
   useEffect(() => {

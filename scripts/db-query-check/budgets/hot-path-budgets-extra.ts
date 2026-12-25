@@ -56,20 +56,20 @@ export async function runExtraHotPathBudgets(ctx: {
 
     const small = await capture(() => runBotTaskProbe(channels2))
     const large = await capture(() => runBotTaskProbe(channels20))
-    const donePartQuery = small.queries.find((q) => q.sql.includes("lbt_dp_anchor"))
-    const donePartPlan = donePartQuery ? explainDetails(sqlite, donePartQuery) : []
-    if (small.result.activeDoneParticipants.length !== 1) {
-      failures.push(`expected 1 done participant, got ${small.result.activeDoneParticipants.length}`)
+    const doneQuery = small.queries.find((q) => q.sql.includes("lbt_done_anchor"))
+    const donePlan = doneQuery ? explainDetails(sqlite, doneQuery) : []
+    if (small.result.recentDoneEvents.length !== 1) {
+      failures.push(`expected 1 recent done event, got ${small.result.recentDoneEvents.length}`)
     }
-    if (small.sqlCount > 5) failures.push(`expected <= 5 SQLs for listOwnerBotTaskData, got ${small.sqlCount}`)
+    if (small.sqlCount > 3) failures.push(`expected <= 3 SQLs for listOwnerBotTaskData, got ${small.sqlCount}`)
     assertConstantQueryScaling("bot_task.done_participants", { n: 2, sqlCount: small.sqlCount }, { n: 20, sqlCount: large.sqlCount }, failures)
-    if (!donePartPlan.some((line) => line.includes("idx_bot_task_event_done_message_created"))) {
-      failures.push(`doneParticipantsRead missed partial index idx_bot_task_event_done_message_created: ${donePartPlan.join(" | ")}`)
+    if (!donePlan.some((line) => line.includes("idx_bot_task_event_owner_kind_created"))) {
+      failures.push(`recentDoneQuery missed idx_bot_task_event_owner_kind_created: ${donePlan.join(" | ")}`)
     }
 
     const elapsed = await benchLoop(preset.iterations.botTaskDoneParticipants, () => runBotTaskProbe(channels2))
     budgets.push(
-      recordMetric("bot_task.done_participants", preset.iterations.botTaskDoneParticipants, small.sqlCount, 0, "idx_bot_task_event_done_message_created partial idx (WHERE kind='done')", elapsed, failures),
+      recordMetric("bot_task.done_participants", preset.iterations.botTaskDoneParticipants, small.sqlCount, 0, "single-wave owned-only listOwnerBotTaskData (idx_bot_task_event_owner_kind_created)", elapsed, failures),
     )
   }
 

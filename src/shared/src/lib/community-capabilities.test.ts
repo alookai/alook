@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
+  MAX_SERVER_THEME_JSON_BYTES,
   evaluateChannelCapability,
   evaluateServerCapability,
+  isValidServerTheme,
   normalizeChannelBotDefaultPermission,
   normalizeChannelPostingPolicy,
   normalizeServerPolicy,
@@ -210,5 +212,54 @@ describe("community-capabilities", () => {
     expect(evaluateChannelCapability(member, "channel.react", { ...botReadCtx, permissionOverride: "perm_none" })).toBe(false)
     expect(evaluateChannelCapability(member, "channel.react", { ...botReadCtx, permissionOverride: "perm_read" })).toBe(true)
     expect(evaluateChannelCapability(member, "channel.post", { ...botReadCtx, permissionOverride: "perm_read" })).toBe(false)
+  })
+
+  it("validates null, bare theme identifiers, and bounded structured JSON server themes", () => {
+    expect(isValidServerTheme(null)).toBe(true)
+    expect(isValidServerTheme("technostalgia")).toBe(true)
+    expect(isValidServerTheme("clean-warm")).toBe(true)
+    expect(isValidServerTheme("my_theme_1")).toBe(true)
+    expect(isValidServerTheme("a".repeat(64))).toBe(true)
+
+    const validConfig = JSON.stringify({
+      v: 1,
+      pack: "technostalgia",
+      mode: "dark",
+      preset: "cobalt",
+      surface: { radiusScale: "round", fontPreset: "serif", texture: "paper" },
+      customPalette: { accent: "#3d67a8", surfaceTint: "#faf6ee", tintStrength: 40 },
+    })
+    expect(isValidServerTheme(validConfig)).toBe(true)
+
+    // Whitespace, casing, and length rejections
+    expect(isValidServerTheme("")).toBe(false)
+    expect(isValidServerTheme("  technostalgia  ")).toBe(false)
+    expect(isValidServerTheme("Technostalgia")).toBe(false)
+    expect(isValidServerTheme("a".repeat(65))).toBe(false)
+    expect(isValidServerTheme("-bad")).toBe(false)
+
+    // Structured JSON validation rejections
+    const oversized = JSON.stringify({
+      v: 1,
+      pack: "technostalgia",
+      mode: "light",
+    }) + " ".repeat(MAX_SERVER_THEME_JSON_BYTES)
+    expect(isValidServerTheme(oversized)).toBe(false)
+    expect(isValidServerTheme("{not-valid-json")).toBe(false)
+    expect(isValidServerTheme(JSON.stringify({ v: 1, pack: "technostalgia", extra: true }))).toBe(false)
+    expect(
+      isValidServerTheme(
+        JSON.stringify({ v: 1, pack: "technostalgia", customPalette: { accent: "not-hex" } }),
+      ),
+    ).toBe(false)
+    expect(
+      isValidServerTheme('{"v":1,"pack":"technostalgia","__proto__":{"admin":true}}'),
+    ).toBe(false)
+
+    // Non-string rejections
+    expect(isValidServerTheme(undefined)).toBe(false)
+    expect(isValidServerTheme(123)).toBe(false)
+    expect(isValidServerTheme({ v: 1, pack: "technostalgia" })).toBe(false)
+    expect(isValidServerTheme(["technostalgia"])).toBe(false)
   })
 })

@@ -35,6 +35,7 @@ import {
   isDesktopLocalDaemonSupported,
 } from "@/lib/community/desktop-local-daemon"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
+import { handleDesktopOnboardingBotAuditError } from "@/lib/community/desktop-onboarding"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
 
@@ -125,6 +126,9 @@ export function handleBotAuditEvent(event: CommunityBotAuditEvent, { queryClient
     sessionId: event.sessionId ?? null, launchId: event.launchId ?? null, createdAt: event.createdAt,
   }
   appendBotAuditEvent(queryClient, event.botId, row)
+  if (event.kind === "error") {
+    handleDesktopOnboardingBotAuditError(event.botId, event.payload)
+  }
 }
 
 export function handleBotRuntimeSnapshot(event: CommunityBotRuntimeSnapshot, { queryClient }: PresenceMachineEventContext) {

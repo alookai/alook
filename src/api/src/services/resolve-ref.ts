@@ -149,14 +149,21 @@ interface ApiResolvedMessageChannel {
 }
 
 export type ApiResolveMessageRefResult =
-  | { ok: true; messageId: string; channelId: string; channel?: ApiResolvedMessageChannel }
+  | {
+      ok: true
+      messageId: string
+      channelId: string
+      authorId?: string
+      authorIsVisibleBot?: boolean
+      channel?: ApiResolvedMessageChannel
+    }
   | { ok: false; status: number; error: string }
 
 export async function resolveMessageRefForBot(
   db: Database,
   userId: string,
   raw: unknown,
-  opts: { requireSurfaceAccess: boolean },
+  opts: { requireSurfaceAccess: boolean; visibilityForUserId?: string | null },
 ): Promise<ApiResolveMessageRefResult> {
   const body = (raw ?? {}) as { channel?: unknown; seq?: unknown }
   const ref = typeof body.channel === "string" ? body.channel : ""
@@ -172,6 +179,7 @@ export async function resolveMessageRefForBot(
     db,
     { channelId },
     seq,
+    opts.visibilityForUserId ? { visibilityForUserId: opts.visibilityForUserId } : undefined,
   )
   if (!message) return { ok: false, status: 404, error: "message not found" }
   const ch = opts.requireSurfaceAccess ? resolved.value.access.channel : undefined
@@ -179,6 +187,8 @@ export async function resolveMessageRefForBot(
     ok: true,
     messageId: message.id,
     channelId: message.channelId,
+    ...(message.authorId !== undefined ? { authorId: message.authorId } : {}),
+    ...(message.authorIsVisibleBot !== undefined ? { authorIsVisibleBot: Boolean(message.authorIsVisibleBot) } : {}),
     ...(ch
       ? {
           channel: {

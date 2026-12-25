@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { builtPrecacheEntries } from "./dev-zone-processes.mjs"
 import { publicRuntimeAssetKind } from "../src/lib/service-worker/public-cache"
 
-const LAZY_CHUNK_SOURCE = "src/web/src/components/community/shell/shell-overlays-bundle.ts"
+const LAZY_CHUNK_SOURCE = "src/web/src/components/community/settings/user-settings.tsx"
 const SEALED = ["src/web/out", "src/web/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/wrangler.toml", "src/web/blog/custom-worker.ts", "src/web/blog/out"]
 const UNSHARED = new Set([".git", ".wrangler", ".next", ".turbo", "e2e-service-logs", "test-results"])
 const REQUIRED_INPUTS = ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/blog/out/blog.html", "src/web/out/index.html", "src/web/out/sw.js"]

@@ -43,6 +43,7 @@ import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useNativeSystemNotifications } from "@/hooks/community/use-native-system-notifications"
 import { CommunityRouteContext, type NativeNotificationConversationConsumer } from "./community-route-context"
+import { preloadMediaOverlays } from "./media-overlays-lazy"
 import { ShellFrameView } from "./shell-frame-view"
 import { useShellRailController } from "./rail/use-shell-rail-controller"
 import { useShellProfileController } from "./user-bar/use-shell-profile-controller"
@@ -458,6 +459,7 @@ export function ShellFrame(props: ShellFrameProps) {
       previewImage: profile.previewImage,
       previewAttachment: profile.previewAttachment,
       previewForwardedMessages: profile.previewForwardedMessages,
+      preloadMediaOverlays,
       openPage: profile.openPage,
       openProfile: profile.openProfile,
       openUserSettings: openUserSettingsFromShell,

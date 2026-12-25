@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { reportClientError } from "@alook/shared/client-errors/collector"
+import { businessSchemaLifecycle } from "@/lib/business-schema-lifecycle"
+import { reportClientError } from "@/lib/client-errors"
+import { readUpdateAttemptRecord } from "@/lib/service-worker/business-upgrade"
 
 export const BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS = 25_000
 export const BUSINESS_SCHEMA_PROGRESS_INITIAL = 6
@@ -68,11 +70,25 @@ export function useBusinessSchemaUpdateProgress({
           && baseElapsedMs + liveElapsedRef.current >= BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS
         ) {
           timeoutReportedRef.current = true
+          const lifecycle = businessSchemaLifecycle.get()
+          const attemptRecord = typeof window !== "undefined" && window.location?.href
+            ? readUpdateAttemptRecord(window.location.href)
+            : null
+          const recoveryAttempt = attemptRecord
+            ? Math.min(999, Math.max(0, Math.max(attemptRecord.attempts, attemptRecord.totalAttempts)))
+            : 0
           reportClientError("Business schema update updating_timeout", {
             kind: "sw_update_failed",
             boundary: "business_schema_update_overlay",
             code: "updating_timeout",
             noStack: true,
+            state: {
+              elapsedMs: Math.max(0, Math.round(baseElapsedMs + liveElapsedRef.current)),
+              stallStage: "updating_timeout",
+              expectedSchemaVersion: lifecycle.expectedVersion,
+              recoveryAttempt,
+              ...(lifecycle.availableBuildId ? { availableBuildId: lifecycle.availableBuildId } : {}),
+            },
             force: true,
           })
         }

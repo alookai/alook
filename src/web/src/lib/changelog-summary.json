@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.119",
+    "date": "2026-12-25",
+    "summary": "macOS Startup PATH Hardening, Public Agents Bundle Slimming, and Retired Workbench Table Cleanup",
+    "highlightCount": 3
+  },
+  {
     "version": "v0.1.118",
     "date": "2026-12-25",
     "summary": "Full Workbench Retirement, macOS Startup Fix, Redesigned Tasks Dock, and Security Hardening",

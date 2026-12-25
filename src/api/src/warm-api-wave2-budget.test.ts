@@ -560,17 +560,9 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
        VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z')`,
     ).run(wtDoneId, "Wave budget done")
     sqlite.prepare(
-      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
-       VALUES (?, 'alice', 'm-1', 'claude', 'idle', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:01.000Z')`,
-    ).run(wtDoneId)
-    sqlite.prepare(
       `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
        VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 0, 0, 0, '2026-06-01T00:00:00.000Z')`,
     ).run(wtWaitId, "Wave budget waiting")
-    sqlite.prepare(
-      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
-       VALUES (?, 'alice', 'm-1', 'claude', 'waiting_input', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:02.000Z')`,
-    ).run(wtWaitId)
 
     budgeted.reset()
     const resAfter = await callApi("/api/community/users/me/attention?limit=50", {
@@ -970,10 +962,6 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
        VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z')`,
     ).run(wtEntryId, "Entry work thread")
-    sqlite.prepare(
-      `INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at)
-       VALUES (?, 'alice', 'm-1', 'claude', 'idle', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:01.000Z')`,
-    ).run(wtEntryId)
 
     budgeted.reset()
     const wtOwnerRes = await callApi(

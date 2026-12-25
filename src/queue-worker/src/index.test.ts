@@ -299,6 +299,21 @@ describe("queue-worker queue consumer", () => {
       expect(msg.retry).not.toHaveBeenCalled()
     }
   })
+
+  it("shares one mobilePushBatchContext across distinct messageIds in a multi-push batch", async () => {
+    const waitUntil = vi.fn()
+    const messages = [
+      makeMessage({ ...mobilePush, messageId: "msg-p1", userId: "user-1" }),
+      makeMessage({ ...mobilePush, messageId: "msg-p2", userId: "user-2" }),
+    ]
+
+    await handler.queue({ messages } as never, env, { waitUntil } as never)
+
+    const pushCalls = mockExecuteQueueTask.mock.calls.filter((c) => c[2]?.kind === "mobile-push")
+    expect(pushCalls).toHaveLength(2)
+    expect(pushCalls[0]![4]?.mobilePushBatchContext).toBeDefined()
+    expect(pushCalls[0]![4]?.mobilePushBatchContext).toBe(pushCalls[1]![4]?.mobilePushBatchContext)
+  })
 })
 
 describe("queue-worker development HTTP entrypoint", () => {

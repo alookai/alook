@@ -34,6 +34,7 @@ import { UserBarPopover } from "./user-bar-popover"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./user-bar.module.css"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
+import { preloadUserSettings } from "../../settings/user-settings-lazy"
 const RUNNING_BOTS_CONIC_STYLE = {
   background: "conic-gradient(from 30deg, var(--running-bots-accent), var(--running-bots-primary), var(--running-bots-accent))",
 } as const
@@ -383,6 +384,9 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
           )
         })() : null)}
         <IconButton variant="ghost" size="icon-sm"
+          onPointerEnter={preloadUserSettings}
+          onFocus={preloadUserSettings}
+          onTouchStart={preloadUserSettings}
           onClick={() => {
             dismissOpenSlot()
             onEditProfile?.()

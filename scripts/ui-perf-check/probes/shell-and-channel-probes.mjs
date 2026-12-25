@@ -39,6 +39,7 @@ import {
   startIframeRemountObserver,
   stopDomSelectorObserver,
   stopIframeRemountObserver,
+  waitForRichPreviewReady,
   WARM_SWITCH_SKELETON_SELECTOR,
 } from './journey-floor-analyzers.mjs'
 
@@ -141,7 +142,10 @@ export async function waitForPainted(page, channelId, minRows = 5) {
         : document.querySelector('[data-slot="community-conversation-surface"]')
       if (!surface || surface.getAttribute('aria-busy') === 'true') return false
       const scroller = surface.querySelector('[data-testid="community-message-scroller"]')
-      if (!scroller || scroller.querySelector('[data-slot="skeleton"]')) return false
+      if (!scroller) return false
+      const hasListSkeleton = Array.from(scroller.querySelectorAll('[data-slot="skeleton"]'))
+        .some(el => !el.closest('[data-html-preview], [data-msg-id]'))
+      if (hasListSkeleton) return false
       return scroller.querySelectorAll('[data-msg-id]').length >= min
     },
     { cid: channelId ?? null, min: minRows },
@@ -257,6 +261,11 @@ export async function runChannelInteractionProbes({
   coveredSurfaces,
   scenarioTraces,
   leakProbes,
+  withCdpTraceFn = withAlookCdpTrace,
+  waitForPaintedFn = waitForPainted,
+  settleFramesFn = settleFrames,
+  waitForRichPreviewReadyFn = waitForRichPreviewReady,
+  settleChannelWarmVisitFn = settleChannelWarmVisit,
 }) {
   const betaRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.betaCh}"]`)
   const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`)
@@ -265,10 +274,15 @@ export async function runChannelInteractionProbes({
     .first()
     .evaluate(el => el.getBoundingClientRect().height > 0)
     .catch(() => false)
-  await settleChannelWarmVisit(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPainted, { expectReadAck: betaHasUnread })
-  await settleChannelWarmVisit(page, dataset.serverA.largeCh, () => largeRow.click(), waitForPainted)
-  await settleChannelWarmVisit(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPainted)
-  await settleChannelWarmVisit(page, dataset.serverA.largeCh, () => largeRow.click(), waitForPainted)
+  await settleChannelWarmVisitFn(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPaintedFn, {
+    expectReadAck: betaHasUnread,
+    expectRichPreview: true,
+  })
+  await settleChannelWarmVisitFn(page, dataset.serverA.largeCh, () => largeRow.click(), waitForPaintedFn)
+  await settleChannelWarmVisitFn(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPaintedFn, {
+    expectRichPreview: true,
+  })
+  await settleChannelWarmVisitFn(page, dataset.serverA.largeCh, () => largeRow.click(), waitForPaintedFn)
 
   coveredSurfaces.add('channel_switch')
   {
@@ -277,11 +291,13 @@ export async function runChannelInteractionProbes({
       page,
       scenario: 'warm_channel_switch',
       expectRichPreview: true,
+      withCdpTraceFn,
       fn: async () => {
         await betaRow.click()
-        await waitForPainted(page, dataset.serverA.betaCh, 5)
+        await waitForPaintedFn(page, dataset.serverA.betaCh, 5)
+        await waitForRichPreviewReadyFn(page, dataset.serverA.betaCh).catch(() => false)
         await largeRow.click()
-        await waitForPainted(page, dataset.serverA.largeCh, 5)
+        await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
       },
     })
     scenarioTraces.push(analysis)
@@ -300,7 +316,7 @@ export async function runChannelInteractionProbes({
         .slice(0, 8)
         .map(b => ({ x: Math.round(b.left + Math.min(120, b.width * 0.4)), y: Math.round(b.top + b.height / 2) }))
     })
-    const { analysis } = await withAlookCdpTrace(cdp, page, 'message_hover_sweep', async () => {
+    const { analysis } = await withCdpTraceFn(cdp, page, 'message_hover_sweep', async () => {
       for (const pt of hoverBoxes) {
         await page.mouse.move(pt.x, pt.y)
         await settleFrames(page, 2)
@@ -325,7 +341,7 @@ export async function runChannelInteractionProbes({
       return null
     })
     if (clickBox) {
-      const { analysis } = await withAlookCdpTrace(cdp, page, 'message_click', async () => {
+      const { analysis } = await withCdpTraceFn(cdp, page, 'message_click', async () => {
         await page.mouse.click(clickBox.x, clickBox.y)
         await settleFrames(page, 2)
       })
@@ -346,7 +362,7 @@ export async function runChannelInteractionProbes({
         await settleFrames(page, 2)
       }
       await editor.click()
-      const { analysis } = await withAlookCdpTrace(
+      const { analysis } = await withCdpTraceFn(
         cdp,
         page,
         'composer_typing',
@@ -404,7 +420,7 @@ export async function runChannelInteractionProbes({
     const scrollerBox = await page.locator('[data-testid="community-message-scroller"]').first().boundingBox()
     if (scrollerBox) {
       await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
-      const { analysis } = await withAlookCdpTrace(cdp, page, 'message_list_scroll', async () => {
+      const { analysis } = await withCdpTraceFn(cdp, page, 'message_list_scroll', async () => {
         for (let i = 0; i < 8; i++) {
           await page.mouse.wheel(0, -240)
           await settleFrames(page, 2)
@@ -439,7 +455,7 @@ export async function runChannelInteractionProbes({
       await settleFrames(page, 4)
       await ensureThreadPanelClosed()
 
-      const { analysis } = await withAlookCdpTrace(
+      const { analysis } = await withCdpTraceFn(
         cdp,
         page,
         'thread_panel_toggle',
@@ -485,7 +501,7 @@ export async function runChannelInteractionProbes({
         if (await tabList.isVisible().catch(() => false)) {
           await page.keyboard.press('Escape')
           await tabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
-          await settleFrames(page, 2)
+          await settleFramesFn(page, 2)
         }
       }
       let warmInboxInFlight = 0
@@ -511,7 +527,7 @@ export async function runChannelInteractionProbes({
       try {
         await inboxBtn.click()
         await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
-        await settleFrames(page, 2)
+        await settleFramesFn(page, 2)
         await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
         if (warmInboxInFlight > 0) {
           await Promise.race([
@@ -520,7 +536,7 @@ export async function runChannelInteractionProbes({
           ])
         }
         await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
-        await settleFrames(page, 2)
+        await settleFramesFn(page, 2)
       } finally {
         page.off('request', onWarmInboxReq)
         page.off('requestfinished', onWarmInboxDone)
@@ -528,8 +544,8 @@ export async function runChannelInteractionProbes({
       }
       await ensureInboxClosed()
 
-      let latestInboxFloor = null
-      const { analysis } = await withAlookCdpTrace(
+      const attemptInboxFloors = []
+      const { result: inboxResult, analysis } = await withCdpTraceFn(
         cdp,
         page,
         'popover_inbox_toggle',
@@ -555,7 +571,7 @@ export async function runChannelInteractionProbes({
           try {
             await inboxBtn.click()
             await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
-            await settleFrames(page, 2)
+            await settleFramesFn(page, 2)
             await page.keyboard.press('Escape')
             await tabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
           } finally {
@@ -563,19 +579,25 @@ export async function runChannelInteractionProbes({
             loadErrorCount = await stopDomSelectorObserver(page, 'inbox-error')
             skeletonCount = await stopDomSelectorObserver(page, 'inbox-skeleton')
           }
-          latestInboxFloor = analyzeInboxToggleFloor({
+          const inboxFloor = analyzeInboxToggleFloor({
             scenario: 'popover_inbox_toggle',
             loadErrorCount,
             skeletonCount,
             attentionRequests,
             messageRequests,
           })
+          attemptInboxFloors.push(inboxFloor)
+          return inboxFloor
         },
         { beforeRetry: ensureInboxClosed },
       )
-      if (latestInboxFloor) {
-        analysis.inboxFloor = latestInboxFloor
-        analysis.hazards.push(...latestInboxFloor.hazards)
+      const selectedInboxFloor =
+        inboxResult && typeof inboxResult === 'object' && Array.isArray(inboxResult.hazards)
+          ? inboxResult
+          : (attemptInboxFloors.at(-1) ?? null)
+      if (selectedInboxFloor) {
+        analysis.inboxFloor = selectedInboxFloor
+        analysis.hazards.push(...selectedInboxFloor.hazards)
       }
       scenarioTraces.push(analysis)
     }
@@ -585,7 +607,7 @@ export async function runChannelInteractionProbes({
     const settingsBtn = page.locator('[data-testid="community-user-settings-open"]').first()
     if (await settingsBtn.count()) {
       coveredSurfaces.add('settings_modal')
-      const { analysis } = await withAlookCdpTrace(cdp, page, 'settings_modal_toggle', async () => {
+      const { analysis } = await withCdpTraceFn(cdp, page, 'settings_modal_toggle', async () => {
         await settingsBtn.click()
         await page.locator('[data-testid="community-settings-shell"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFrames(page, 2)
@@ -868,6 +890,9 @@ export async function runMemberForumAndDmProbes({
   coveredSurfaces,
   scenarioTraces,
   runDocsSheetProbeFn,
+  withCdpTraceFn = withAlookCdpTrace,
+  waitForPaintedFn = waitForPainted,
+  settleChannelWarmVisitFn = settleChannelWarmVisit,
 }) {
   {
     const memberBtn = page.locator('header button[aria-label="Member list"]:visible').first()
@@ -951,23 +976,21 @@ export async function runMemberForumAndDmProbes({
     const dm1Row = page.locator(`[data-testid="community-dm-row-${dataset.dm1}"]`)
     const dm2Row = page.locator(`[data-testid="community-dm-row-${dataset.dm2}"]`)
     await dm1Row.waitFor({ state: 'visible', timeout: 15000 })
-    await dm1Row.click()
-    await waitForPainted(page, dataset.dm1, 5)
-    await dm2Row.click()
-    await waitForPainted(page, dataset.dm2, 5)
-    await dm1Row.click()
-    await waitForPainted(page, dataset.dm1, 5)
+    await settleChannelWarmVisitFn(page, dataset.dm1, () => dm1Row.click(), waitForPaintedFn, { expectReadAck: true })
+    await settleChannelWarmVisitFn(page, dataset.dm2, () => dm2Row.click(), waitForPaintedFn, { expectReadAck: true })
+    await settleChannelWarmVisitFn(page, dataset.dm1, () => dm1Row.click(), waitForPaintedFn)
 
     coveredSurfaces.add('dm_switch')
     const analysis = await runWarmSwitchWithFloor({
       cdp,
       page,
       scenario: 'warm_dm_switch',
+      withCdpTraceFn,
       fn: async () => {
         await dm2Row.click()
-        await waitForPainted(page, dataset.dm2, 5)
+        await waitForPaintedFn(page, dataset.dm2, 5)
         await dm1Row.click()
-        await waitForPainted(page, dataset.dm1, 5)
+        await waitForPaintedFn(page, dataset.dm1, 5)
       },
     })
     scenarioTraces.push(analysis)

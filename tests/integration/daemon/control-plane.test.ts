@@ -63,6 +63,7 @@ async function waitForAsync<T>(
   check: () => Promise<T | undefined>,
   timeoutMs = 15_000,
   intervalMs = 200,
+  describeTimeout?: () => string,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs
   let lastDetail = "no attempt yet"
@@ -74,7 +75,10 @@ async function waitForAsync<T>(
     } catch (err) {
       lastDetail = err instanceof Error ? err.message : String(err)
     }
-    if (Date.now() > deadline) throw new Error(`waitForAsync: timed out (${lastDetail})`)
+    if (Date.now() > deadline) {
+      const extra = describeTimeout ? `; ${describeTimeout()}` : ""
+      throw new Error(`waitForAsync: timed out (${lastDetail}${extra})`)
+    }
     await new Promise((r) => setTimeout(r, intervalMs))
   }
 }
@@ -264,32 +268,61 @@ describe("daemon control plane — real ws-do wake round-trip", () => {
     // plan's UI depends on for a fresh page load).
     expect(channel).toBeDefined()
 
+    const waitForBotProfileStatus = async (
+      phase: "running" | "idle",
+      matches: (statusText: string | null) => boolean,
+    ) => {
+      let lastHttpStatus: number | null = null
+      let lastStatusText: string | null | undefined = undefined
+      let lastBodySnippet: string | null = null
+      return waitForAsync(
+        async () => {
+          const res = await sessionRequest(`/api/community/users/${fixture.bot.botUserId}/profile`, cookie)
+          lastHttpStatus = res.status
+          const raw = await res.text()
+          if (!res.ok) {
+            lastStatusText = undefined
+            lastBodySnippet = raw.slice(0, 200)
+            return undefined
+          }
+          if (!raw.trim()) {
+            lastStatusText = undefined
+            lastBodySnippet = "<empty body>"
+            return undefined
+          }
+          lastBodySnippet = raw.slice(0, 200)
+          const body = JSON.parse(raw) as { statusText: string | null }
+          lastStatusText = body.statusText
+          lastBodySnippet = null
+          return matches(body.statusText) ? body : undefined
+        },
+        15_000,
+        200,
+        () =>
+          `phase=${phase} httpStatus=${lastHttpStatus ?? "none"} statusText=${lastStatusText === undefined ? "none" : JSON.stringify(lastStatusText)} channelStatus=${channel?.status ?? "undefined"}${lastBodySnippet !== null ? ` body=${JSON.stringify(lastBodySnippet)}` : ""}`,
+      )
+    }
+
     // Bot activity is stored on the same `statusEmoji`/`statusText` fields
     // humans use — the WS DO translates the daemon's `agent_activity` frame
     // into the appropriate preset and writes/broadcasts it as an ordinary
     // status update.
     await channel!.reportAgentActivity({ agentId: fixture.bot.botUserId, state: "running" })
-    const runningProfile = await waitForAsync(async () => {
-      const res = await sessionRequest(`/api/community/users/${fixture.bot.botUserId}/profile`, cookie)
-      if (!res.ok) return undefined
-      const body = (await res.json()) as { statusText: string | null }
+    const runningProfile = await waitForBotProfileStatus(
+      "running",
       // Any of the running gerund presets counts — the WS DO picks one at random.
-      return typeof body.statusText === "string" && /Working|Cooking|Thinking|Tinkering|Building|Crafting/.test(body.statusText)
-        ? body
-        : undefined
-    }, 15_000)
+      (statusText) => typeof statusText === "string" && /Working|Cooking|Thinking|Tinkering|Building|Crafting/.test(statusText),
+    )
     expect(runningProfile.statusText).toMatch(/Working|Cooking|Thinking|Tinkering|Building|Crafting/)
 
     // Simulates the stub session's turn ending (the real daemon would derive
     // this via `deriveActivity` — here we report the wire-level state
     // directly since no CLI is spawned in this harness).
     await channel!.reportAgentActivity({ agentId: fixture.bot.botUserId, state: "idle" })
-    const idleProfile = await waitForAsync(async () => {
-      const res = await sessionRequest(`/api/community/users/${fixture.bot.botUserId}/profile`, cookie)
-      if (!res.ok) return undefined
-      const body = (await res.json()) as { statusText: string | null }
-      return body.statusText === "Idle" ? body : undefined
-    }, 15_000)
+    const idleProfile = await waitForBotProfileStatus(
+      "idle",
+      (statusText) => statusText === "Idle",
+    )
     expect(idleProfile.statusText).toBe("Idle")
   }, 30_000)
 

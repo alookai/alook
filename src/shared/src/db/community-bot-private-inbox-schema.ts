@@ -1,5 +1,5 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
-import { sql } from "drizzle-orm"
+import { desc, sql } from "drizzle-orm"
 import { user } from "./schema"
 import type {
   BotPrivateInboxDirection,
@@ -38,7 +38,12 @@ export const communityBotPrivateInbox = sqliteTable(
       .on(t.sourceKind, t.sourceId, t.dedupeKey)
       .where(sql`${t.dedupeKey} IS NOT NULL`),
     index("idx_community_bot_private_inbox_bot_pending").on(t.botUserId, t.status, t.createdAtMs),
-    index("idx_community_bot_private_inbox_source_created").on(t.sourceKind, t.sourceId, t.createdAtMs),
+    index("idx_community_bot_private_inbox_source_created").on(
+      t.sourceKind,
+      t.sourceId,
+      desc(t.createdAtMs),
+      desc(t.id),
+    ),
     index("idx_community_bot_private_inbox_owner").on(t.ownerUserId),
   ],
 )

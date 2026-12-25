@@ -6141,7 +6141,7 @@ describe("running liveness reminder integration", () => {
 });
 
 describe("memory size reminder integration", () => {
-  it("reminds main bot only without wake footer or JIT inbox/pull, enforces 6h/+4 KiB/<=32 KiB cooldown, emits WAE telemetry, and never reminds clones", async () => {
+  it("reminds main bot only without wake footer or JIT inbox/pull, enforces 6h/+4 KiB/<=16 KiB cooldown, emits WAE telemetry, and never reminds clones", async () => {
     const inboxPullUrls: string[] = [];
     const recordedOpEvents: Array<Record<string, unknown>> = [];
     const origRecord = OpTelemetryBuffer.prototype.record;
@@ -6161,13 +6161,13 @@ describe("memory size reminder integration", () => {
       h.clock.setNow(10_000);
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 1", { launchId: "launch_mem" }, "codex"));
       await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
-      const payload35k = `## Red Lines\n\n- ${"x".repeat(36_230)}\n`;
-      writeFileSync(h.memoryPath, payload35k, "utf8");
+      const payload19k = `## Red Lines\n\n- ${"x".repeat(19_850)}\n`;
+      writeFileSync(h.memoryPath, payload19k, "utf8");
       await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
 
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(1));
       expect(h.sizeReminders()[0]!.text.endsWith(
-        "] [Memory Size Reminder] Your `memory.md` is now 35.4 KiB (target <= 32 KiB); "
+        "] [Memory Size Reminder] Your `memory.md` is now 19.4 KiB (target <= 16 KiB); "
         + "read `@alook-memory.md` to deduplicate/trim entries and move multi-step detail into `experiences/` "
         + "while preserving `## Red Lines` (no need to reply to this reminder).",
       )).toBe(true);
@@ -6195,33 +6195,33 @@ describe("memory size reminder integration", () => {
       h.clock.setNow(10_000 + 60 * 60 * 1000);
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 3", { launchId: "launch_mem" }, "codex"));
       await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 3"))).toBe(true));
-      writeFileSync(h.memoryPath, `${payload35k}- ${"y".repeat(2 * 1024)}\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- ${"y".repeat(2 * 1024)}\n`, "utf8");
       await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await drainEventTasks();
       expect(h.sizeReminders()).toHaveLength(1);
 
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 4", { launchId: "launch_mem" }, "codex"));
       await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 4"))).toBe(true));
-      writeFileSync(h.memoryPath, `${payload35k}- ${"z".repeat(5 * 1024)}\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- ${"z".repeat(5 * 1024)}\n`, "utf8");
       await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(2));
 
-      // Trim <= 32 KiB clears cooldown immediately -> regrowth reminds promptly as initial.
+      // Trim <= 16 KiB clears cooldown immediately -> regrowth reminds promptly as initial.
       writeFileSync(h.memoryPath, "## Red Lines\n\n- Compact.\n", "utf8");
       await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await drainEventTasks();
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 6", { launchId: "launch_mem" }, "codex"));
       await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 6"))).toBe(true));
-      writeFileSync(h.memoryPath, payload35k, "utf8");
+      writeFileSync(h.memoryPath, payload19k, "utf8");
       await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(3));
       expect(h.cloneDelivered.some((m) => m.id.includes(":memory-size:") || m.text.includes("Memory Size Reminder"))).toBe(false);
 
       await h.daemon.stop();
       expect(recordedOpEvents.filter((e) => e.name === "daemon.memory_size_reminder")).toEqual([
-        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 36 },
-        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "growth", outcome: "ok", durationMs: 60 * 60 * 1000, value: 41 },
-        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 36 },
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 20 },
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "growth", outcome: "ok", durationMs: 60 * 60 * 1000, value: 25 },
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 20 },
       ]);
     } finally {
       await h.daemon.stop();
@@ -6252,13 +6252,13 @@ describe("memory size reminder integration", () => {
     });
 
     try {
-      const payload35k = `## Red Lines\n\n- ${"m".repeat(35 * 1024)}\n`;
+      const payload19k = `## Red Lines\n\n- ${"m".repeat(19 * 1024)}\n`;
       h.clock.setNow(10_000);
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "boot", { launchId: "launch_life_1" }, "codex"));
       await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
 
-      // P1-1a: commit --reset with memory.md > 32 KiB skips reminder (0 respawn, 0 cooldown burned, 0 errors).
-      writeFileSync(h.memoryPath, payload35k, "utf8");
+      // P1-1a: commit --reset with memory.md > 16 KiB skips reminder (0 respawn, 0 cooldown burned, 0 errors).
+      writeFileSync(h.memoryPath, payload19k, "utf8");
       const commitOver = credentialProxyHarness.onMemoryCommit!(
         { agentId: "bot_mem_life", launchId: "launch_life_1" },
         { log: "review over limit", reset: true },
@@ -6268,24 +6268,24 @@ describe("memory size reminder integration", () => {
       expect(h.sizeReminders()).toHaveLength(0);
       expect(h.mainSessions).toHaveLength(1);
 
-      // Next wake + edit > 32 KiB reminds immediately as initial (proving commit --reset did not burn cooldown).
+      // Next wake + edit > 16 KiB reminds immediately as initial (proving commit --reset did not burn cooldown).
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "after reset", { launchId: "launch_life_2" }, "codex"));
       await vi.waitFor(() => expect(h.mainSessions).toHaveLength(2));
-      writeFileSync(h.memoryPath, `${payload35k}- more\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- more\n`, "utf8");
       await h.mainSessions[1]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(1));
 
-      // P1-1b: trim <= 32 KiB + commit --reset clears cooldown -> next wake + regrowth reminds immediately.
+      // P1-1b: trim <= 16 KiB + commit --reset clears cooldown -> next wake + regrowth reminds immediately.
       writeFileSync(h.memoryPath, "## Red Lines\n\n- Slim.\n", "utf8");
       const commitSlim = credentialProxyHarness.onMemoryCommit!(
         { agentId: "bot_mem_life", launchId: "launch_life_2" },
-        { log: "trimmed under 32k", reset: true },
+        { log: "trimmed under 16k", reset: true },
       );
       await commitSlim.resetSession!();
       await drainEventTasks();
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "regrow", { launchId: "launch_life_3" }, "codex"));
       await vi.waitFor(() => expect(h.mainSessions).toHaveLength(3));
-      writeFileSync(h.memoryPath, payload35k, "utf8");
+      writeFileSync(h.memoryPath, payload19k, "utf8");
       await h.mainSessions[2]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(2));
 
@@ -6300,7 +6300,7 @@ describe("memory size reminder integration", () => {
       try {
         h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "big growth", { launchId: "launch_life_3" }, "codex"));
         await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("big growth"))).toBe(true));
-        writeFileSync(h.memoryPath, `${payload35k}- ${"g".repeat(5 * 1024)}\n`, "utf8");
+        writeFileSync(h.memoryPath, `${payload19k}- ${"g".repeat(5 * 1024)}\n`, "utf8");
         await h.mainSessions[2]!.fire("runtime_event", { kind: "turn_end" });
         await vi.waitFor(() => expect(filterSpy).toHaveBeenCalledTimes(1));
 
@@ -6317,7 +6317,7 @@ describe("memory size reminder integration", () => {
       // Existing 6h cooldown is still intact after agent:stop (re-wake + < 4 KiB edit stays suppressed).
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "after stop", { launchId: "launch_life_4" }, "codex"));
       await vi.waitFor(() => expect(h.mainSessions).toHaveLength(4));
-      writeFileSync(h.memoryPath, `${payload35k}- ${"h".repeat(1024)}\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- ${"h".repeat(1024)}\n`, "utf8");
       await h.mainSessions[3]!.fire("runtime_event", { kind: "turn_end" });
       await drainEventTasks();
       expect(h.sizeReminders()).toHaveLength(2);
@@ -6328,7 +6328,7 @@ describe("memory size reminder integration", () => {
       vi.spyOn(AgentProcessManager.prototype, "snapshot").mockReturnValueOnce({
         agents: { bot_mem_life: { status: "stopping", resetting: false, inbox: [] } },
       } as never);
-      writeFileSync(h.memoryPath, `${payload35k}- ${"s".repeat(5 * 1024)}\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- ${"s".repeat(5 * 1024)}\n`, "utf8");
       await h.mainSessions[3]!.fire("runtime_event", { kind: "turn_end" });
       await drainEventTasks();
       expect(h.sizeReminders()).toHaveLength(2);
@@ -6339,7 +6339,7 @@ describe("memory size reminder integration", () => {
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "deliver boom", { launchId: "launch_life_4" }, "codex"));
       await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("deliver boom"))).toBe(true));
       vi.spyOn(AgentProcessManager.prototype, "deliver").mockImplementationOnce(() => { throw new Error("deliver boom"); });
-      writeFileSync(h.memoryPath, `${payload35k}- ${"e".repeat(5 * 1024)}\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- ${"e".repeat(5 * 1024)}\n`, "utf8");
       await h.mainSessions[3]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(warnCalls).toContain("memory size reminder delivery failed"));
       expect(recordedOpEvents.some((e) => e.name === "daemon.memory_size_reminder" && e.errorCode === "deliver_threw")).toBe(true);
@@ -6356,7 +6356,7 @@ describe("memory size reminder integration", () => {
       }));
       h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "reborn", { launchId: "launch_life_5" }, "codex"));
       await vi.waitFor(() => expect(h.mainSessions).toHaveLength(5));
-      writeFileSync(h.memoryPath, `${payload35k}- reborn\n`, "utf8");
+      writeFileSync(h.memoryPath, `${payload19k}- reborn\n`, "utf8");
       await h.mainSessions[4]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(3));
     } finally {

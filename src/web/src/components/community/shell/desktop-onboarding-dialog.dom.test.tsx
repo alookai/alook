@@ -11,8 +11,10 @@ import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import {
   MANUAL_BUTLER_BIO,
   MANUAL_BUTLER_WAKE_PROMPT,
+  clearDesktopOnboardingSetupReplies,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
+  observeDesktopOnboardingSetupReplyMessages,
 } from "@/lib/community/desktop-onboarding"
 import {
   recordAutoPairedLocalMachine,
@@ -242,6 +244,7 @@ describe("DesktopOnboardingPrompt", () => {
   })
 
   afterEach(() => {
+    clearDesktopOnboardingSetupReplies()
     cleanup()
     vi.useRealTimers()
     vi.unstubAllGlobals()
@@ -834,6 +837,7 @@ describe("DesktopOnboardingPrompt", () => {
       })
 
       mocks.createBotMutateAsync.mockResolvedValueOnce({ bot: { id: "bot-wae-1" }, dmId: "dm-wae-1" })
+      mocks.apiFetch.mockResolvedValueOnce({ message: { id: "msg-wake-wae-1", seq: 1 } })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
         expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -844,6 +848,20 @@ describe("DesktopOnboardingPrompt", () => {
           outcome: "ok",
         }))
       })
+
+      expect(observeDesktopOnboardingSetupReplyMessages("dm-wae-1", [
+        { id: "msg-wake-wae-1", seq: 1, authorId: "bot-wae-1", type: "default" },
+      ])).toBe(false)
+      expect(observeDesktopOnboardingSetupReplyMessages("dm-wae-1", [
+        { id: "msg-butler-reply-1", seq: 2, authorId: "bot-wae-1", type: "default" },
+      ])).toBe(true)
+      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "lifecycle",
+        name: "desktop.onboarding",
+        surface: "setup_reply",
+        target: "claude",
+        outcome: "ok",
+      }))
 
       expect(firstHumanSpy).not.toHaveBeenCalled()
       view.unmount()

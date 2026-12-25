@@ -51,9 +51,11 @@ export function communityWriteDb() {
       channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
       created_at TEXT NOT NULL,
       dismissed_at TEXT,
+      answered_at TEXT,
       PRIMARY KEY (user_id, message_id)
     );
     CREATE INDEX idx_community_question_todo_user_active ON community_question_todo(user_id, created_at DESC, message_id DESC) WHERE dismissed_at IS NULL;
+    CREATE INDEX idx_community_question_todo_user_pending ON community_question_todo(user_id, created_at DESC, message_id DESC) WHERE dismissed_at IS NULL AND answered_at IS NULL;
     CREATE INDEX idx_community_question_todo_message_id_lookup ON community_question_todo(message_id);
     CREATE INDEX idx_community_question_todo_channel_id_lookup ON community_question_todo(channel_id);
     CREATE TABLE community_read_state_revision (user_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, full_sync_revision INTEGER NOT NULL DEFAULT 0);

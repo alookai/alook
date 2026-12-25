@@ -468,6 +468,7 @@ export const tid = {
   imageLightboxThumbnail: "community-image-lightbox-thumbnail",
   imageLightboxOriginal: "community-image-lightbox-original",
   imageLightboxLoading: "community-image-lightbox-loading",
+  imageLightboxOriginalLoading: "community-image-lightbox-original-loading",
   imageLightboxError: "community-image-lightbox-error",
   imageLightboxRetry: "community-image-lightbox-retry",
 

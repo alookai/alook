@@ -13,10 +13,20 @@ import {
   withCdpTrace,
 } from '../lib.mjs'
 import { alookConfig, RICH_PREVIEW_REVISIT_FLOOR_BUDGET } from '../config.mjs'
-import { WARM_SWITCH_SKELETON_SELECTOR } from '../probes/journey-floor-analyzers.mjs'
+import {
+  INBOX_SKELETON_SELECTOR,
+  RICH_PREVIEW_FRAME_SELECTOR,
+  settleChannelWarmVisit,
+  startIframeRemountObserver,
+  stopIframeRemountObserver,
+  waitForRichPreviewReady,
+  WARM_SWITCH_SKELETON_SELECTOR,
+} from '../probes/journey-floor-analyzers.mjs'
 import {
   collectMessageListScalingSnapshot,
+  runChannelInteractionProbes,
   runWarmSwitchWithFloor,
+  waitForPainted,
 } from '../probes/shell-and-channel-probes.mjs'
 
 function makeTraceRecorder(events) {
@@ -483,4 +493,379 @@ test('mobile_viewport_navigation has calibrated 4x CPU trace budgets while deskt
   assert.deepEqual(realRegression.hazards.map(h => [h.ruleId, h.severity]), [
     ['runtime-loaf-inp-breach', 'error'],
   ])
+})
+
+function installFakeDomRuntime() {
+  const prevWindow = globalThis.window
+  const prevDocument = globalThis.document
+  const prevElement = globalThis.Element
+  const prevMutationObserver = globalThis.MutationObserver
+  const prevRaf = globalThis.requestAnimationFrame
+
+  const observers = new Set()
+
+  const matchesSimpleSelector = (el, sel) => {
+    const trimmed = sel.trim()
+    if (!trimmed) return false
+    if (trimmed.includes(',')) {
+      return trimmed.split(',').some(part => matchesSimpleSelector(el, part))
+    }
+    const tagMatch = trimmed.match(/^([a-zA-Z0-9_-]+)/)
+    if (tagMatch && el.tagName.toLowerCase() !== tagMatch[1].toLowerCase()) return false
+    const attrRe = /\[([^\]=^$*~]+)(?:(\^?=)"([^"]*)")?\]/g
+    let match
+    while ((match = attrRe.exec(trimmed)) !== null) {
+      const [, name, op, expected] = match
+      const actual = el.getAttribute(name)
+      if (actual === null) return false
+      if (op === '=' && actual !== expected) return false
+      if (op === '^=' && !actual.startsWith(expected)) return false
+    }
+    return true
+  }
+
+  const notifyObservers = (record) => {
+    for (const obs of observers) {
+      if (!obs.active) continue
+      if (record.type === 'attributes') {
+        if (!obs.options?.attributes) continue
+        if (Array.isArray(obs.options.attributeFilter) && !obs.options.attributeFilter.includes(record.attributeName)) continue
+      }
+      if (record.type === 'childList' && !obs.options?.childList) continue
+      obs.callback([record])
+    }
+  }
+
+  class FakeElement {
+    constructor(tagName, attrs = {}) {
+      this.tagName = tagName.toUpperCase()
+      this.attrs = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]))
+      this.parentElement = null
+      this.children = []
+    }
+    get childElementCount() { return this.children.length }
+    getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null }
+    setAttribute(name, value) {
+      this.attrs.set(name, String(value))
+      notifyObservers({ type: 'attributes', target: this, attributeName: name, addedNodes: [], removedNodes: [] })
+    }
+    setAttributeSilent(name, value) {
+      this.attrs.set(name, String(value))
+    }
+    appendChild(child, { silent = false } = {}) {
+      child.parentElement = this
+      this.children.push(child)
+      if (!silent) {
+        notifyObservers({ type: 'childList', target: this, addedNodes: [child], removedNodes: [] })
+      }
+      return child
+    }
+    removeChild(child, { silent = false } = {}) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) this.children.splice(idx, 1)
+      child.parentElement = null
+      if (!silent) {
+        notifyObservers({ type: 'childList', target: this, addedNodes: [], removedNodes: [child] })
+      }
+      return child
+    }
+    matches(selector) { return matchesSimpleSelector(this, selector) }
+    closest(selector) {
+      let cur = this
+      while (cur) {
+        if (cur.matches(selector)) return cur
+        cur = cur.parentElement
+      }
+      return null
+    }
+    querySelectorAll(selector) {
+      const out = []
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.matches(selector)) out.push(child)
+          walk(child)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
+  }
+
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback
+      this.active = false
+      this.options = null
+    }
+    observe(_target, options) {
+      this.active = true
+      this.options = options
+      observers.add(this)
+    }
+    disconnect() {
+      this.active = false
+      observers.delete(this)
+    }
+  }
+
+  const root = new FakeElement('html')
+  const doc = {
+    documentElement: root,
+    querySelectorAll: selector => root.querySelectorAll(selector),
+    querySelector: selector => root.querySelector(selector),
+  }
+  globalThis.window = {}
+  globalThis.document = doc
+  globalThis.Element = FakeElement
+  globalThis.MutationObserver = FakeMutationObserver
+  globalThis.requestAnimationFrame = cb => cb()
+
+  return {
+    root,
+    FakeElement,
+    page: {
+      async evaluate(fn, arg) { return fn(arg) },
+      async waitForFunction(fn, arg) {
+        if (!fn(arg)) throw new Error('waitForFunction predicate returned false')
+      },
+    },
+    restore() {
+      globalThis.window = prevWindow
+      globalThis.document = prevDocument
+      globalThis.Element = prevElement
+      globalThis.MutationObserver = prevMutationObserver
+      globalThis.requestAnimationFrame = prevRaf
+    },
+  }
+}
+
+test('startIframeRemountObserver enforces canonical frame testid, strict ready status, symmetric disconnect scan, and remount counts', async () => {
+  assert.match(RICH_PREVIEW_FRAME_SELECTOR, /iframe\[data-testid\^="community-html-preview-frame-"\]/)
+  assert.equal(INBOX_SKELETON_SELECTOR.includes('inbox-work-thread-card-skeleton'), false)
+
+  const dom = installFakeDomRuntime()
+  try {
+    // 1. Legacy non-canonical iframe testid and hosted loading/error iframes must NEVER count as observed ready previews
+    const legacyFrame = new dom.FakeElement('iframe', { 'data-testid': 'html-preview-frame-legacy' })
+    dom.root.appendChild(legacyFrame, { silent: true })
+
+    const loadingHost = new dom.FakeElement('div', {
+      'data-html-preview': '',
+      'data-testid': 'community-html-preview-att1',
+      'data-html-preview-status': 'loading',
+    })
+    const loadingFrame = new dom.FakeElement('iframe', { 'data-testid': 'community-html-preview-frame-att1' })
+    loadingHost.appendChild(loadingFrame, { silent: true })
+    dom.root.appendChild(loadingHost, { silent: true })
+
+    await startIframeRemountObserver(dom.page, 'case-loading-error')
+    loadingHost.setAttribute('data-html-preview-status', 'error')
+    const errorHostAdded = new dom.FakeElement('div', {
+      'data-html-preview': '',
+      'data-testid': 'community-html-preview-att2',
+      'data-html-preview-status': 'error',
+    })
+    errorHostAdded.appendChild(
+      new dom.FakeElement('iframe', { 'data-testid': 'community-html-preview-frame-att2' }),
+      { silent: true },
+    )
+    dom.root.appendChild(errorHostAdded)
+    const loadingStats = await stopIframeRemountObserver(dom.page, 'case-loading-error')
+    assert.equal(loadingStats.observedPreviewCount, 0)
+    assert.equal(loadingStats.remountCount, 0)
+
+    // 2. Attribute transition to ready and remount detection are accurately recorded
+    await startIframeRemountObserver(dom.page, 'case-ready-and-remount')
+    loadingHost.setAttribute('data-html-preview-status', 'ready')
+    loadingHost.removeChild(loadingFrame)
+    loadingHost.appendChild(new dom.FakeElement('iframe', { 'data-testid': 'community-html-preview-frame-att1' }))
+    const readyStats = await stopIframeRemountObserver(dom.page, 'case-ready-and-remount')
+    assert.ok(readyStats.observedPreviewCount >= 1)
+    assert.equal(readyStats.disconnectedCount, 1)
+    assert.equal(readyStats.connectedCount, 1)
+    assert.equal(readyStats.remountCount, 1)
+
+    // 3. Symmetric disconnect() scan catches standalone canonical preview iframe attached without observer mutations
+    dom.root.children.length = 0
+    await startIframeRemountObserver(dom.page, 'case-disconnect-scan')
+    dom.root.appendChild(
+      new dom.FakeElement('iframe', { 'data-testid': 'community-html-preview-frame-standalone' }),
+      { silent: true },
+    )
+    const disconnectStats = await stopIframeRemountObserver(dom.page, 'case-disconnect-scan')
+    assert.equal(disconnectStats.observedPreviewCount, 1)
+  } finally {
+    dom.restore()
+  }
+})
+
+test('waitForRichPreviewReady and waitForPainted enforce channel surface scoping, ready status, and list-only skeleton checks', async () => {
+  const dom = installFakeDomRuntime()
+  try {
+    const surface = new dom.FakeElement('div', {
+      'data-slot': 'community-conversation-surface',
+      'data-channel-id': 'ch-beta',
+    })
+    const scroller = new dom.FakeElement('div', { 'data-testid': 'community-message-scroller' })
+    for (let i = 1; i <= 5; i += 1) {
+      const row = new dom.FakeElement('div', { 'data-msg-id': `msg-${i}` })
+      if (i === 5) {
+        // Message-internal skeleton (lazy image) and preview-internal skeleton must NOT block waitForPainted
+        row.appendChild(new dom.FakeElement('div', { 'data-slot': 'skeleton' }), { silent: true })
+        const previewHost = new dom.FakeElement('div', {
+          'data-html-preview': '',
+          'data-html-preview-status': 'loading',
+        })
+        previewHost.appendChild(new dom.FakeElement('div', { 'data-slot': 'skeleton' }), { silent: true })
+        previewHost.appendChild(new dom.FakeElement('iframe', { 'data-testid': 'community-html-preview-frame-1' }), { silent: true })
+        row.appendChild(previewHost, { silent: true })
+      }
+      scroller.appendChild(row, { silent: true })
+    }
+    surface.appendChild(scroller, { silent: true })
+    dom.root.appendChild(surface, { silent: true })
+
+    // waitForPainted passes despite message/preview-internal skeletons
+    await waitForPainted(dom.page, 'ch-beta', 5)
+
+    // waitForPainted blocks when a list-level skeleton is mounted inside scroller
+    const listSkeleton = new dom.FakeElement('div', { 'data-slot': 'skeleton' })
+    scroller.appendChild(listSkeleton, { silent: true })
+    await assert.rejects(() => waitForPainted(dom.page, 'ch-beta', 5))
+    scroller.removeChild(listSkeleton, { silent: true })
+
+    // waitForRichPreviewReady rejects while hosted preview is loading or error, and resolves once ready
+    await assert.rejects(() => waitForRichPreviewReady(dom.page, 'ch-beta', { timeoutMs: 50 }))
+    const previewHost = scroller.querySelector('[data-html-preview]')
+    previewHost.setAttributeSilent('data-html-preview-status', 'error')
+    await assert.rejects(() => waitForRichPreviewReady(dom.page, 'ch-beta', { timeoutMs: 50 }))
+    previewHost.setAttributeSilent('data-html-preview-status', 'ready')
+    assert.equal(await waitForRichPreviewReady(dom.page, 'ch-beta', { timeoutMs: 50 }), true)
+  } finally {
+    dom.restore()
+  }
+})
+
+test('settleChannelWarmVisit with expectRichPreview clicks scroll-to-present when visible and waits for ready preview', async () => {
+  const events = []
+  let scrollBtnVisible = true
+  const emitter = new EventEmitter()
+  emitter.locator = selector => ({
+    first() { return this },
+    async isVisible() {
+      events.push(`isVisible:${selector}`)
+      return selector === '[data-testid="community-scroll-to-present"]' ? scrollBtnVisible : false
+    },
+    async click() {
+      events.push(`click:${selector}`)
+      if (selector === '[data-testid="community-scroll-to-present"]') scrollBtnVisible = false
+    },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  emitter.waitForFunction = async (_fn, arg) => { events.push(`waitForRichPreviewReady:${arg.cid}`) }
+  emitter.waitForTimeout = async () => {}
+  emitter.evaluate = async () => {}
+
+  await settleChannelWarmVisit(
+    emitter,
+    'ch-beta',
+    async () => { events.push('trigger:ch-beta') },
+    async (_p, cid, min) => { events.push(`waitForPainted:${cid}:${min}`) },
+    { expectRichPreview: true },
+  )
+
+  assert.deepEqual(events, [
+    'trigger:ch-beta',
+    'waitForPainted:ch-beta:5',
+    'isVisible:[data-testid="community-scroll-to-present"]',
+    'click:[data-testid="community-scroll-to-present"]',
+    'waitFor:[data-testid="community-scroll-to-present"]:hidden',
+    'waitForRichPreviewReady:ch-beta',
+  ])
+})
+
+test('runChannelInteractionProbes warms betaCh rich preview, waits before switching to largeCh, and still fails closed when preview never becomes ready', async () => {
+  const runWarmChannelSwitchFlow = async ({ previewReady }) => {
+    const events = []
+    const warmCalls = []
+    const emitter = new EventEmitter()
+    const makeLoc = selector => ({
+      first() { return this },
+      locator(child) { return makeLoc(`${selector} ${child}`) },
+      async count() {
+        if (selector.includes('community-channel-row-')) return 1
+        return 0
+      },
+      async click() { events.push(`click:${selector}`) },
+      async evaluate() { return false },
+      async boundingBox() { return null },
+    })
+    emitter.locator = makeLoc
+    emitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+    emitter.evaluate = async (fn, arg) => {
+      if (typeof arg === 'string') {
+        if (arg.startsWith('warm-switch-iframe:')) {
+          return {
+            disconnectedCount: 0,
+            connectedCount: 0,
+            remountCount: 0,
+            observedPreviewCount: previewReady ? 1 : 0,
+          }
+        }
+        return 0
+      }
+      if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+      return fn.toString().includes('return null') ? null : []
+    }
+    const scenarioTraces = []
+    await runChannelInteractionProbes({
+      page: emitter,
+      cdp: {},
+      dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
+      coveredSurfaces: new Set(),
+      scenarioTraces,
+      leakProbes: [],
+      settleChannelWarmVisitFn: async (_page, channelId, triggerFn, _waitFn, opts = {}) => {
+        warmCalls.push({ channelId, opts })
+        await triggerFn()
+      },
+      waitForPaintedFn: async (_page, channelId, min) => { events.push(`waitForPainted:${channelId}:${min}`) },
+      waitForRichPreviewReadyFn: async (_page, channelId) => {
+        events.push(`waitForRichPreviewReady:${channelId}`)
+        if (!previewReady) throw new Error('preview timed out')
+        return true
+      },
+      settleFramesFn: async () => {},
+      withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+        const result = await fn()
+        return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+      },
+    })
+    const warmTrace = scenarioTraces.find(t => t.scenario === 'warm_channel_switch')
+    return { events, warmCalls, warmTrace }
+  }
+
+  const clean = await runWarmChannelSwitchFlow({ previewReady: true })
+  assert.deepEqual(clean.warmCalls, [
+    { channelId: 'ch-beta', opts: { expectReadAck: false, expectRichPreview: true } },
+    { channelId: 'ch-large', opts: {} },
+    { channelId: 'ch-beta', opts: { expectRichPreview: true } },
+    { channelId: 'ch-large', opts: {} },
+  ])
+  const measuredIdx = clean.events.indexOf('waitForPainted:ch-beta:5')
+  assert.deepEqual(clean.events.slice(measuredIdx - 1, measuredIdx + 4), [
+    'click:[data-testid="community-channel-row-ch-beta"]',
+    'waitForPainted:ch-beta:5',
+    'waitForRichPreviewReady:ch-beta',
+    'click:[data-testid="community-channel-row-ch-large"]',
+    'waitForPainted:ch-large:5',
+  ])
+  assert.equal(clean.warmTrace.hazards.length, 0)
+
+  const timedOut = await runWarmChannelSwitchFlow({ previewReady: false })
+  assert.deepEqual(
+    timedOut.warmTrace.hazards.map(h => h.ruleId),
+    ['runtime-rich-preview-revisit-not-observed'],
+  )
 })

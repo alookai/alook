@@ -440,9 +440,9 @@ export async function readCommunityConversationEntry(
       preferTail && !hasExplicitAnchor
         ? ({ kind: "tail", limit: window.pageSize + 1, ...(tag ? { tag } : {}) } as const)
         : window.anchorId
-          ? ({ kind: "anchor_id", anchorId: window.anchorId } as const)
+          ? ({ kind: "anchor_id", anchorId: window.anchorId, pageSize: window.pageSize, ...(tag ? { tag } : {}) } as const)
           : window.anchorSeq !== undefined
-            ? ({ kind: "anchor_seq", anchorSeq: window.anchorSeq } as const)
+            ? ({ kind: "anchor_seq", anchorSeq: window.anchorSeq, pageSize: window.pageSize, ...(tag ? { tag } : {}) } as const)
             : ({ kind: "read_pointer", pageSize: window.pageSize, ...(tag ? { tag } : {}) } as const)
     const needsOpenerFetch = Boolean(
       !archivedPost && channel.parentChannelId && channel.parentMessageId,
@@ -535,6 +535,8 @@ export async function readCommunityConversationEntry(
     const prefetchedAnchor =
       mode.kind === "read_pointer" ? (core.readPointerAnchor ?? null) : (core.anchorRow ?? null)
 
+    const prefetchedAround =
+      mode.kind === "read_pointer" ? core.readPointerAround : core.anchorAround
     let result = await readCommunityMessageWindow(db, {
       viewerId,
       target,
@@ -543,11 +545,9 @@ export async function readCommunityConversationEntry(
       tag,
       includeRefs: input.includeRefs,
       readProfiles,
-      ...(mode.kind === "tail" ? { prefetchedTailRows: core.tailRows } : {}),
+      ...(core.tailRows !== undefined ? { prefetchedTailRows: core.tailRows } : {}),
       ...(hasPrefetchedAnchor ? { hasPrefetchedAnchor: true, prefetchedAnchor } : {}),
-      ...(mode.kind === "read_pointer" && core.readPointerAround
-        ? { prefetchedAround: core.readPointerAround }
-        : {}),
+      ...(prefetchedAround ? { prefetchedAround } : {}),
       entryBatch,
     })
     if (!result.ok && !hasExplicitAnchor && anchorId) {
@@ -560,6 +560,7 @@ export async function readCommunityConversationEntry(
         tag,
         includeRefs: input.includeRefs,
         readProfiles,
+        ...(core.tailRows !== undefined ? { prefetchedTailRows: core.tailRows } : {}),
         entryBatch,
       })
     }

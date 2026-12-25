@@ -26,6 +26,7 @@ import { SortableChannel, PendingChannelRow } from "./sortable-channel"
 import { projectChannelTreeDrop, type ChannelCategoryMove, type ChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
+import { preloadServerSettings } from "@/components/community/settings/server-settings-lazy"
 import type { ChannelBotDefaultPermission, ChannelDefaultNotificationLevel, ChannelPostingPolicy, ChannelType, NotifLevel, ServerDefaultNotificationLevel } from "@alook/shared"
 import { resolveChannelInheritedNotification } from "@/lib/community/channels/default-notification-options"
 import { tid } from "@/lib/community/testids"
@@ -576,7 +577,13 @@ function ChannelSidebarContent({
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
           <DropdownMenu disabled={!hasHeaderMenu} actionsRef={headerMenuActionsRef}>
-            <DropdownMenuTrigger disabled={!hasHeaderMenu} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1">
+            <DropdownMenuTrigger
+              disabled={!hasHeaderMenu}
+              onPointerEnter={onOpenSettings || onOpenNotifications ? preloadServerSettings : undefined}
+              onFocus={onOpenSettings || onOpenNotifications ? preloadServerSettings : undefined}
+              onTouchStart={onOpenSettings || onOpenNotifications ? preloadServerSettings : undefined}
+              className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1"
+            >
               <span data-slot="community-sidebar-server-name" className="min-w-0 truncate pr-1 font-brand text-[1.75rem] leading-none font-bold">{serverName || "\u00a0"}</span>
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
             </DropdownMenuTrigger>
@@ -584,26 +591,26 @@ function ChannelSidebarContent({
               <DropdownMenuContent align="start" className="w-52">
                 {onOpenSettings && isAdmin && (
                   <>
-                    <DropdownMenuItem onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onOpenSettings("trust")}><Shield className="size-4" /> Trust</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
+                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
+                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("trust")}><Shield className="size-4" /> Trust</DropdownMenuItem>
+                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
+                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
                   </>
                 )}
                 {(onOpenNotifications || onOpenSettings) && (
                   <>
                     {onOpenSettings && isAdmin && <DropdownMenuSeparator />}
                     {onOpenNotifications ? (
-                      <DropdownMenuItem onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
+                      <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
                         <Bell className="size-4" /> Notification Settings
                       </DropdownMenuItem>
                     ) : onOpenSettings && !isAdmin ? (
-                      <DropdownMenuItem onClick={() => onOpenSettings("notifications")} data-testid={tid.serverSettingsOpen}>
+                      <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("notifications")} data-testid={tid.serverSettingsOpen}>
                         <Settings className="size-4" /> Server Settings
                       </DropdownMenuItem>
                     ) : null}
                     {onOpenSettings && (
-                      <DropdownMenuItem onClick={() => onOpenSettings("bot-privacy")}>
+                      <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("bot-privacy")}>
                         <Bot className="size-4" /> Bot privacy
                       </DropdownMenuItem>
                     )}

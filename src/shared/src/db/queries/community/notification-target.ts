@@ -12,7 +12,7 @@ import { communityServerSetupRequest } from "../../server-setup-schema";
 import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
-import { runBatch } from "../../batch";
+import { dedupNonEmptyIds, runBatch, runChunkedBatchDynamic } from "../../batch";
 import type { Database } from "../..";
 
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
@@ -27,10 +27,7 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   parentChannelName: string | null;
 }
 
-export async function getPushNotificationTarget(
-  db: Database,
-  messageId: string,
-): Promise<PushNotificationTarget | null> {
+function buildPushNotificationTargetQueries(db: Database, messageId: string) {
   const parentChannel = aliasedTable(
     communityChannel,
     "push_notification_parent_channel",
@@ -94,12 +91,18 @@ export async function getPushNotificationTarget(
       asc(communityAttachment.createdAt),
     );
 
-  const [rows, attachments] = await runBatch(db, [messageQuery, attachmentsQuery]);
-  const message = rows[0];
+  return { messageQuery, attachmentsQuery };
+}
+
+type TargetMessageRow = Awaited<ReturnType<typeof buildPushNotificationTargetQueries>["messageQuery"]>[number];
+type TargetAttachmentRow = Awaited<ReturnType<typeof buildPushNotificationTargetQueries>["attachmentsQuery"]>[number];
+
+function mapPushNotificationTarget(
+  message: TargetMessageRow | undefined,
+  attachments: TargetAttachmentRow[],
+): PushNotificationTarget | null {
   if (!message) return null;
-
   const parsedEmbeds = parseRawEmbedsArray(message.embeds);
-
   return {
     messageId: message.messageId,
     channelId: message.channelId,
@@ -124,4 +127,42 @@ export async function getPushNotificationTarget(
     ...(message.type === "thread_created" ? { systemKind: "thread" as const } : {}),
     ...(parsedEmbeds ? { embeds: parsedEmbeds } : {}),
   };
+}
+
+export async function getPushNotificationTarget(
+  db: Database,
+  messageId: string,
+): Promise<PushNotificationTarget | null> {
+  const { messageQuery, attachmentsQuery } = buildPushNotificationTargetQueries(db, messageId);
+  const [rows, attachments] = await runBatch(db, [messageQuery, attachmentsQuery]);
+  return mapPushNotificationTarget(rows[0], attachments);
+}
+
+type TargetQueries = ReturnType<typeof buildPushNotificationTargetQueries>;
+type TargetBatchQuery = TargetQueries["messageQuery"] | TargetQueries["attachmentsQuery"];
+
+export async function getPushNotificationTargetsByIds(
+  db: Database,
+  messageIds: readonly string[],
+): Promise<Map<string, PushNotificationTarget | null>> {
+  const uniqueIds = dedupNonEmptyIds(messageIds);
+  const out = new Map<string, PushNotificationTarget | null>();
+  if (uniqueIds.length === 0) return out;
+  if (uniqueIds.length === 1) {
+    const only = uniqueIds[0]!;
+    out.set(only, await getPushNotificationTarget(db, only));
+    return out;
+  }
+  const statements: TargetBatchQuery[] = [];
+  for (const id of uniqueIds) {
+    const { messageQuery, attachmentsQuery } = buildPushNotificationTargetQueries(db, id);
+    statements.push(messageQuery, attachmentsQuery);
+  }
+  const results = await runChunkedBatchDynamic(db, statements);
+  for (let i = 0; i < uniqueIds.length; i += 1) {
+    const rows = (results[i * 2] ?? []) as TargetMessageRow[];
+    const attachments = (results[i * 2 + 1] ?? []) as TargetAttachmentRow[];
+    out.set(uniqueIds[i]!, mapPushNotificationTarget(rows[0], attachments));
+  }
+  return out;
 }

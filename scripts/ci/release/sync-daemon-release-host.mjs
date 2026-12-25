@@ -5,13 +5,14 @@
  * atomically from GitHub Releases CDN assets with zero api.github.com polling.
  */
 import { pathToFileURL } from "node:url"
+import { DEFAULT_RELEASE_RETRY_DELAYS_MS } from "./release-retry.mjs"
 
 export const DEFAULT_SYNC_ENDPOINT = "https://releases.alook.ai/daemon/sync"
 export const DEFAULT_OIDC_AUDIENCE = "https://releases.alook.ai"
 const OIDC_TIMEOUT_MS = 15_000
 const SYNC_TIMEOUT_MS = 30_000
 const DEFAULT_OIDC_RETRY_DELAYS_MS = [1_000, 3_000, 5_000]
-const DEFAULT_SYNC_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 15_000]
+export const DEFAULT_SYNC_RETRY_DELAYS_MS = DEFAULT_RELEASE_RETRY_DELAYS_MS
 const DAEMON_TAG_RE = /^daemon-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/
 const MAX_DAEMON_TAG_LENGTH = 80
 

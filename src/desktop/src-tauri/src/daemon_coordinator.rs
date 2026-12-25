@@ -509,7 +509,10 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
         "below_security_floor", "missing_node", "missing_slot", "shim_install_failed",
         "receipt_invalid_json", "receipt_unreadable", "receipt_missing", "receipt_phase_pending",
         "shell_env_timeout", "shell_env_spawn_failed", "shell_env_exit_nonzero",
-        "shell_env_parse_failed", "shell_env_non_posix_shell", "shell_lookup_failed",
+        "shell_env_parse_too_large", "shell_env_parse_marker_missing",
+        "shell_env_parse_entry_invalid", "shell_env_parse_home_missing",
+        "shell_env_parse_path_invalid", "shell_env_parse_failed",
+        "shell_env_non_posix_shell", "shell_lookup_failed",
         "shell_path_missing", "external_cli_probe_failed", "managed_root_unavailable",
         "runtime_probe_join_error",
     ] {
@@ -757,6 +760,16 @@ fn startup_prewarm_unavailable_stage(reason: &str) -> NativeBootFailureStage {
     }
 }
 
+fn should_report_prewarm_shell_env_fallback(resolution: &DaemonRuntimeResolution) -> bool {
+    matches!(
+        resolution,
+        DaemonRuntimeResolution::VerifiedExternal(_)
+            | DaemonRuntimeResolution::VerifiedManaged(_)
+            | DaemonRuntimeResolution::RunningProtectedExternal
+            | DaemonRuntimeResolution::NeedsInstall
+    )
+}
+
 /// Immediately pre-warm the managed Node 22 + connector slot in the background on Desktop launch
 /// so downloads start before the WebView even finishes hydrating.
 pub fn spawn_startup_prewarm(app: AppHandle) {
@@ -784,12 +797,7 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
         let (resolution, degraded_reason) = resolve_runtime_for_prewarm(managed_root.clone()).await;
         let elapsed_ms = started.elapsed().as_millis() as u64;
         if let Some(reason) = degraded_reason.as_deref() {
-            if matches!(
-                resolution,
-                DaemonRuntimeResolution::VerifiedExternal(_)
-                    | DaemonRuntimeResolution::VerifiedManaged(_)
-                    | DaemonRuntimeResolution::NeedsInstall
-            ) {
+            if should_report_prewarm_shell_env_fallback(&resolution) {
                 crate::native_telemetry::report_analytics_event(
                     "operation",
                     "native.runtime_boot",
@@ -2008,7 +2016,7 @@ fn protected_external_or_legacy_flags(
 pub(crate) fn resolve_daemon_runtime_in_with_env_probe(
     managed_root: Option<&Path>,
     env_probe: &ShellEnvResolution,
-    (has_any_protected, has_running_protected): (bool, bool),
+    protected: (bool, bool),
 ) -> DaemonRuntimeResolution {
     let (external_outcome, degraded_reason) = match env_probe {
         ShellEnvResolution::Full(entries) => {
@@ -2025,8 +2033,25 @@ pub(crate) fn resolve_daemon_runtime_in_with_env_probe(
             None,
         ),
     };
+    resolve_daemon_runtime_from_external_outcome(
+        managed_root,
+        external_outcome,
+        degraded_reason,
+        protected,
+    )
+}
+
+fn resolve_daemon_runtime_from_external_outcome(
+    managed_root: Option<&Path>,
+    external_outcome: ExternalDaemonProbeOutcome,
+    degraded_reason: Option<&str>,
+    (has_any_protected, has_running_protected): (bool, bool),
+) -> DaemonRuntimeResolution {
     if let ExternalDaemonProbeOutcome::Verified(ext) = external_outcome {
         return DaemonRuntimeResolution::VerifiedExternal(ext);
+    }
+    if has_running_protected {
+        return DaemonRuntimeResolution::RunningProtectedExternal;
     }
     if let ExternalDaemonProbeOutcome::Unavailable { ref reason } = external_outcome {
         if degraded_reason.is_some() || has_any_protected {
@@ -2065,9 +2090,6 @@ pub(crate) fn resolve_daemon_runtime_in_with_env_probe(
     match external_outcome {
         ExternalDaemonProbeOutcome::Unavailable { reason } => {
             DaemonRuntimeResolution::Unavailable { reason }
-        }
-        ExternalDaemonProbeOutcome::Absent if has_running_protected => {
-            DaemonRuntimeResolution::RunningProtectedExternal
         }
         ExternalDaemonProbeOutcome::Absent => DaemonRuntimeResolution::NeedsInstall,
         ExternalDaemonProbeOutcome::Verified(ext) => DaemonRuntimeResolution::VerifiedExternal(ext),
@@ -4411,7 +4433,7 @@ mod tests {
             other => panic!("expected Unavailable for corrupt current.json, got: {other:?}"),
         }
 
-        // 3. Protected stopped/running external machine under Degraded + Absent -> Unavailable (never hijacks!).
+        // 3. Protected stopped external machine under Degraded + Absent -> Unavailable (never hijacks!).
         match resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded, (true, false)) {
             DaemonRuntimeResolution::Unavailable { reason } => {
                 assert!(reason.contains("shell_env_timeout"), "got: {reason}");
@@ -4420,6 +4442,12 @@ mod tests {
             }
             other => panic!("expected Unavailable protecting stopped external under Degraded, got: {other:?}"),
         }
+
+        // 3b. Running protected external machine preempts Degraded (Absent or Unavailable) and Unavailable shell env.
+        assert!(matches!(
+            resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded, (true, true)),
+            DaemonRuntimeResolution::RunningProtectedExternal
+        ));
 
         // 4. Degraded with missing PATH -> Unavailable(shell_path_missing), never silently installs.
         let degraded_no_path = ShellEnvResolution::Degraded {
@@ -4434,6 +4462,14 @@ mod tests {
             }
             other => panic!("expected Unavailable for missing PATH, got: {other:?}"),
         }
+        assert!(matches!(
+            resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded_no_path, (true, true)),
+            DaemonRuntimeResolution::RunningProtectedExternal
+        ));
+        assert!(matches!(
+            resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &degraded_no_path, (true, false)),
+            DaemonRuntimeResolution::Unavailable { .. }
+        ));
 
         // 5. Missing managed_root under Degraded -> managed_root_unavailable.
         match resolve_daemon_runtime_in_with_env_probe(None, &degraded, (false, false)) {
@@ -4445,7 +4481,8 @@ mod tests {
             other => panic!("expected Unavailable for missing managed_root, got: {other:?}"),
         }
 
-        // 6. Unavailable env with no cached managed runtime stays Unavailable.
+        // 6. Unavailable env with no cached managed runtime stays Unavailable (and fail-closed for stopped external),
+        // while a live running external daemon resolves to RunningProtectedExternal.
         let unavailable_env = ShellEnvResolution::Unavailable {
             reason: "shell_env_spawn_failed".to_string(),
         };
@@ -4457,6 +4494,72 @@ mod tests {
             }
             other => panic!("expected Unavailable when env is Unavailable, got: {other:?}"),
         }
+        assert!(matches!(
+            resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &unavailable_env, (true, true)),
+            DaemonRuntimeResolution::RunningProtectedExternal
+        ));
+        assert!(matches!(
+            resolve_daemon_runtime_in_with_env_probe(Some(&managed_empty), &unavailable_env, (true, false)),
+            DaemonRuntimeResolution::Unavailable { .. }
+        ));
+
+        // 7. VerifiedExternal still takes precedence over RunningProtectedExternal when verified.
+        let verified_ext = crate::external_daemon::VerifiedExternalLaunch {
+            node_bin: PathBuf::from("/usr/local/bin/node"),
+            node_version: "22.14.0".into(),
+            cli_entry: PathBuf::from("/usr/local/lib/node_modules/@alook/daemon/dist/cli/index.js"),
+            daemon_version: "0.1.118".into(),
+        };
+        assert!(matches!(
+            resolve_daemon_runtime_from_external_outcome(
+                Some(&managed_empty),
+                ExternalDaemonProbeOutcome::Verified(verified_ext.clone()),
+                Some("shell_env_parse_path_invalid"),
+                (true, true),
+            ),
+            DaemonRuntimeResolution::VerifiedExternal(_)
+        ));
+        assert!(matches!(
+            resolve_daemon_runtime_from_external_outcome(
+                Some(&managed_empty),
+                ExternalDaemonProbeOutcome::Unavailable {
+                    reason: "external_cli_probe_failed: broken".into(),
+                },
+                Some("shell_env_parse_path_invalid"),
+                (true, true),
+            ),
+            DaemonRuntimeResolution::RunningProtectedExternal
+        ));
+        assert!(matches!(
+            resolve_daemon_runtime_from_external_outcome(
+                Some(&managed_empty),
+                ExternalDaemonProbeOutcome::Unavailable {
+                    reason: "external_cli_probe_failed: broken".into(),
+                },
+                Some("shell_env_parse_path_invalid"),
+                (true, false),
+            ),
+            DaemonRuntimeResolution::Unavailable { .. }
+        ));
+
+        // 8. Prewarm shell_env_fallback eligibility includes RunningProtectedExternal and excludes Unavailable.
+        let verified_managed = ManagedLaunchPaths {
+            managed_root: managed_empty.clone(),
+            node_bin: managed_empty.join("node/22.24.0/bin/node"),
+            node_version: "22.24.0".into(),
+            slot_id: "0.1.118".into(),
+            cli_entry: managed_empty.join("slots/0.1.118/dist/cli/index.js"),
+            alook_cli: None,
+            channel: ManagedReleaseChannel::Stable,
+            from_cache: true,
+        };
+        assert!(should_report_prewarm_shell_env_fallback(&DaemonRuntimeResolution::VerifiedExternal(verified_ext)));
+        assert!(should_report_prewarm_shell_env_fallback(&DaemonRuntimeResolution::VerifiedManaged(verified_managed)));
+        assert!(should_report_prewarm_shell_env_fallback(&DaemonRuntimeResolution::RunningProtectedExternal));
+        assert!(should_report_prewarm_shell_env_fallback(&DaemonRuntimeResolution::NeedsInstall));
+        assert!(!should_report_prewarm_shell_env_fallback(&DaemonRuntimeResolution::Unavailable {
+            reason: "shell_env_timeout".into(),
+        }));
 
         let _ = fs::remove_dir_all(&managed_empty);
         let _ = fs::remove_dir_all(&managed_corrupt);
@@ -4472,6 +4575,11 @@ mod tests {
             ("Could not resolve shell PATH for external CLI: shell_env_timeout", NativeBootFailureStage::ShellEnv, "shell_env_timeout"),
             ("Could not resolve shell PATH for external CLI: shell_env_spawn_failed", NativeBootFailureStage::ShellEnv, "shell_env_spawn_failed"),
             ("Could not resolve shell PATH for external CLI: shell_env_exit_nonzero", NativeBootFailureStage::ShellEnv, "shell_env_exit_nonzero"),
+            ("Could not resolve shell PATH for external CLI: shell_env_parse_too_large", NativeBootFailureStage::ShellEnv, "shell_env_parse_too_large"),
+            ("Could not resolve shell PATH for external CLI: shell_env_parse_marker_missing", NativeBootFailureStage::ShellEnv, "shell_env_parse_marker_missing"),
+            ("Could not resolve shell PATH for external CLI: shell_env_parse_entry_invalid", NativeBootFailureStage::ShellEnv, "shell_env_parse_entry_invalid"),
+            ("Could not resolve shell PATH for external CLI: shell_env_parse_home_missing", NativeBootFailureStage::ShellEnv, "shell_env_parse_home_missing"),
+            ("Could not resolve shell PATH for external CLI: shell_env_parse_path_invalid", NativeBootFailureStage::ShellEnv, "shell_env_parse_path_invalid"),
             ("Could not resolve shell PATH for external CLI: shell_env_parse_failed", NativeBootFailureStage::ShellEnv, "shell_env_parse_failed"),
             ("Could not resolve shell PATH for external CLI: shell_env_non_posix_shell", NativeBootFailureStage::ShellEnv, "shell_env_non_posix_shell"),
             ("shell_lookup_failed: no login shell", NativeBootFailureStage::ShellEnv, "shell_lookup_failed"),
@@ -4484,6 +4592,11 @@ mod tests {
         for (raw, expected_stage, expected_reason) in cases {
             assert_eq!(startup_prewarm_unavailable_stage(raw), expected_stage, "stage mismatch for {raw}");
             assert_eq!(classify_boot_error_reason(raw), expected_reason, "reason mismatch for {raw}");
+            assert_eq!(
+                crate::native_telemetry::sanitize_analytics_slug(expected_reason),
+                expected_reason,
+                "analytics slug mismatch for {expected_reason}"
+            );
         }
         assert_eq!(NativeBootFailureStage::ShellEnv.as_code(), "shell_env");
         assert_eq!(NativeBootFailureStage::ExternalProbe.as_code(), "external_probe");

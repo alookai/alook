@@ -725,6 +725,19 @@ describe("community schedule D1 queries", () => {
       nowMs: baseMs - 10_000,
     })
     expect(selfUpdate.ok).toBe(true)
+
+    // Rescheduling while a pending run exists deletes the pending run + inbox item and refreshes latestRun
+    const due = await listDueEventsForOwner(db, "owner_1", baseMs)
+    const claimedPending = await claimDueEventOccurrences(db, due, baseMs)
+    expect(claimedPending).toHaveLength(1)
+    const rescheduled = await updateScheduleEvent(db, "owner_1", created.event.id, {
+      createdByUserId: "bot_1",
+      startAtMs: baseMs + 3_600_000,
+      nowMs: baseMs + 1_000,
+    })
+    expect(rescheduled.ok).toBe(true)
+    if (rescheduled.ok) expect(rescheduled.latestRun).toBeNull()
+
     expect(await deleteScheduleEvent(db, "owner_1", created.event.id, "bot_1")).toBe(true)
   })
 })

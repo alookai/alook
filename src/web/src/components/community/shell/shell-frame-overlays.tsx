@@ -18,26 +18,17 @@ import type { useShellProfileController } from "./user-bar/use-shell-profile-con
 import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider } from "@/lib/theme/theme-scope"
 
-const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
+import { LazyUserSettings as UserSettings } from "../settings/user-settings-lazy"
+import {
+  attachmentPreviewSheetLazy,
+  forwardedMessagesSheetLazy,
+  imageLightboxLazy,
+} from "./media-overlays-lazy"
 
-const UserSettings = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.UserSettings),
-  undefined,
-  { label: "settings" },
-).Component
-const imageLightboxLazy = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.ImageLightbox),
-  undefined,
-  { label: "image preview" },
-)
-const AttachmentPreviewSheet = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.AttachmentPreviewSheet),
-).Component
-const ForwardedMessagesSheet = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.ForwardedMessagesSheet),
-).Component
+const AttachmentPreviewSheet = attachmentPreviewSheetLazy.Component
+const ForwardedMessagesSheet = forwardedMessagesSheetLazy.Component
 const ImageCropDialog = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.ImageCropDialog),
+  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
 ).Component
 
 type ProfileController = ReturnType<typeof useShellProfileController>

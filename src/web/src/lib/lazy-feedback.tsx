@@ -2,7 +2,7 @@
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import { useReportLazyFeedbackFailure } from "@/hooks/use-client-error-telemetry"
+import { toLazyStallStage, useReportLazyFeedbackFailure } from "@/hooks/use-client-error-telemetry"
 import { discoverDocumentUpdate, isChunkLoadError } from "./business-schema-lifecycle"
 import { reportClientError } from "./client-errors"
 import type { ViewRecovery } from "./view-recovery"
@@ -25,36 +25,56 @@ type FeedbackProps = {
   phase: "failed" | "render"
   retry: () => void
   error?: unknown
+  elapsedMs?: number
+  recoveryAttempt?: number
   view?: typeof ViewRecovery
   compact?: boolean
   label?: string
 }
 
-export function LazyFeedback({ control, phase, retry, error, view: Recovery, compact, label = "this view" }: FeedbackProps) {
+export function LazyFeedback({
+  control,
+  phase,
+  retry,
+  error,
+  elapsedMs,
+  recoveryAttempt,
+  view: Recovery,
+  compact,
+  label,
+}: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  useReportLazyFeedbackFailure(phase, label, error)
-  if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={retry} />
-  const message = phase === "render"
-    ? "Couldn’t display this content."
-    : `Couldn't load ${label}.`
+  const displayLabel = label ?? "this view"
+  const failureState = {
+    stallStage: toLazyStallStage(label),
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(recoveryAttempt !== undefined ? { recoveryAttempt } : {}),
+  }
+  useReportLazyFeedbackFailure(phase, label, error, { elapsedMs, recoveryAttempt })
   const hasError = error !== undefined && error !== null
   const handleRetry = () => {
-    reportClientError(hasError ? error : `Lazy fallback retry: ${label}`, {
+    reportClientError(hasError ? error : `Lazy fallback retry: ${displayLabel}`, {
       kind: "ui_retry",
       boundary: "lazy_feedback",
       code: "try_again",
       noStack: !hasError,
+      state: failureState,
       force: true,
     })
     retry()
   }
+  if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={handleRetry} />
+  const message = phase === "render"
+    ? "Couldn’t display this content."
+    : `Couldn't load ${displayLabel}.`
   if (control.reload) {
     const handleReload = () => {
-      reportClientError(hasError ? error : `Lazy fallback reload: ${label}`, {
+      reportClientError(hasError ? error : `Lazy fallback reload: ${displayLabel}`, {
         kind: "ui_retry",
         boundary: "lazy_feedback",
         code: "reload",
         noStack: !hasError,
+        state: failureState,
         force: true,
       })
       control.reload?.()
@@ -82,7 +102,7 @@ export function LazyFeedback({ control, phase, retry, error, view: Recovery, com
   return wrapStatus ? wrapStatus(status) : status
 }
 
-type RenderBoundaryProps = { children: ReactNode; control: LoadControl; silent?: boolean; placeholder?: ReactNode }
+type RenderBoundaryProps = { children: ReactNode; control: LoadControl; silent?: boolean; placeholder?: ReactNode; label?: string }
 type RenderBoundaryState = { failed: boolean; chunk: boolean; prevScope?: string; prevActive?: boolean }
 
 export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBoundaryState> {
@@ -117,6 +137,7 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
       kind: isChunkLoadError(error) ? "chunk_load" : "react_boundary",
       boundary: "lazy_render_boundary",
       componentStack: errorInfo.componentStack,
+      ...(this.props.label ? { state: { stallStage: toLazyStallStage(this.props.label) } } : {}),
     })
     if (isChunkLoadError(error)) {
       void discoverDocumentUpdate({ reloadIfClean: true, force: true })
@@ -130,6 +151,7 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
     return (
       <LazyFeedback
         control={this.props.control}
+        label={this.props.label}
         phase={this.state.chunk ? "failed" : "render"}
         error={this.lastError}
         retry={() => {

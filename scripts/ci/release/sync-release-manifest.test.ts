@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { validateReleaseManifest } from "../../../src/shared/src/lib/release-manifest"
 import {
   buildReleaseManifest,
+  DEFAULT_RETRY_DELAYS_MS,
   DOWNLOAD_TARGETS,
   parseCliArgs,
   pushReleaseManifest,
@@ -147,6 +148,10 @@ describe("sync-release-manifest builder", () => {
 })
 
 describe("OIDC token request and manifest push", () => {
+  it("uses the unified 3-4 minute default retry schedule", () => {
+    expect(DEFAULT_RETRY_DELAYS_MS).toEqual([3_000, 8_000, 15_000, 30_000, 45_000, 60_000])
+  })
+
   it("requests an OIDC JWT with the configured audience and retries transient 5xx", async () => {
     const fetchFn = vi
       .fn<typeof fetch>()

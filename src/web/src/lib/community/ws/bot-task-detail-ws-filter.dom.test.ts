@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { render, waitFor } from "@testing-library/react"
+import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useBotTaskDetail } from "@/hooks/community/use-bot-tasks"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "./message-events"
@@ -204,6 +207,115 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       expect(scheduleRefreshMock).toHaveBeenCalledWith(h.client, "m_root")
     } finally {
       h.cleanup()
+    }
+  })
+
+  it("invalidates multi-page TaskDetailSheet query when background refresh returns 404 (e.g. blockedBy-owner task exited)", async () => {
+    vi.useFakeTimers()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = communityKeys.botTaskDetail("m_blk_exit")
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          error: { code: "not_found", message: "task not found", retryable: false },
+        }),
+        {
+          status: 404,
+          headers: {
+            "content-type": "application/json",
+            "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+    )
+    client.setQueryData(key, {
+      pages: [makePage({ task: { id: "m_blk_exit", messageId: "m_blk_exit", channelId: "ch_parent" } }), makePage()],
+      pageParams: [null, "2026-12-22T01:00:00.000Z|r_1"],
+    })
+    const query = client.getQueryCache().find({ queryKey: key, exact: true })!
+    const fakeObserver = { onQueryUpdate: () => {}, options: { queryKey: key } }
+    query.addObserver(fakeObserver as never)
+    try {
+      const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit")
+      await vi.advanceTimersByTimeAsync(300)
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        { queryKey: key, exact: true, refetchType: "active" },
+        { cancelRefetch: false },
+      )
+      actual.cancelBotTaskDetailRefresh(client, "m_blk_exit")
+    } finally {
+      query.removeObserver(fakeObserver as never)
+      fetchSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("P2-2: useBotTaskDetail skips React Query retries on HTTP 404 so removed tasks transition to error immediately", async () => {
+    // Intentionally leave default React Query retries enabled (not retry: false) to verify the hook's 404 retry guard
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } })
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          error: { code: "not_found", message: "task not found", retryable: false },
+        }),
+        {
+          status: 404,
+          headers: {
+            "content-type": "application/json",
+            "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+    )
+
+    function Probe() {
+      const { isError, isLoading } = useBotTaskDetail("m_404_no_retry")
+      return createElement("div", { "data-testid": "state" }, isError ? "error" : isLoading ? "loading" : "ok")
+    }
+
+    const rendered = render(createElement(QueryClientProvider, { client }, createElement(Probe)))
+    try {
+      await waitFor(() => {
+        expect(rendered.getByTestId("state").textContent).toBe("error")
+      })
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      rendered.unmount()
+      fetchSpy.mockRestore()
+      client.clear()
+    }
+
+    // Non-404 transient errors still honor QueryClient default retry policy (default 1 retry, or disabled when retry: false)
+    for (const { retryOpt, expectedCalls, id } of [
+      { retryOpt: 1 as number | false, expectedCalls: 2, id: "m_500_retry_num" },
+      { retryOpt: undefined, expectedCalls: 2, id: "m_500_retry_default" },
+      { retryOpt: false as number | false, expectedCalls: 1, id: "m_500_retry_false" },
+    ]) {
+      const retryClient = new QueryClient({
+        defaultOptions: { queries: { ...(retryOpt !== undefined ? { retry: retryOpt } : {}), retryDelay: 1 } },
+      })
+      const errSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "content-type": "application/json" } })),
+      )
+      function RetryProbe() {
+        const { isError, isLoading } = useBotTaskDetail(id)
+        return createElement("div", { "data-testid": "retry-state" }, isError ? "error" : isLoading ? "loading" : "ok")
+      }
+      const view = render(createElement(QueryClientProvider, { client: retryClient }, createElement(RetryProbe)))
+      try {
+        await waitFor(() => {
+          expect(view.getByTestId("retry-state").textContent).toBe("error")
+        })
+        expect(errSpy).toHaveBeenCalledTimes(expectedCalls)
+      } finally {
+        view.unmount()
+        errSpy.mockRestore()
+        retryClient.clear()
+      }
     }
   })
 })

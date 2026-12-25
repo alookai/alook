@@ -35,15 +35,10 @@ import { ChannelSidebarRevealBoundary } from "@/components/community/channels/si
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 
-const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
+import { LazyServerSettings as ServerSettings } from "../settings/server-settings-lazy"
 
-const ServerSettings = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.ServerSettings),
-  undefined,
-  { label: "settings" },
-).Component
 const ImageCropDialog = createPreloadableLazy(
-  () => loadShellOverlaysBundle().then((m) => m.ImageCropDialog),
+  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
 ).Component
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"

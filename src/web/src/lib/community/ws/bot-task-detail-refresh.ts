@@ -2,6 +2,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { CommunityMessageAttachment, CommunityMessageResource } from "@alook/shared"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { apiFetch } from "@/lib/api/client"
+import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { projectMessageRichContent } from "@/lib/community/messages/message-wire"
 import type { BotTaskDetailResponse, TaskDetailMsg } from "@/lib/community/models/bot-task"
 import { communityKeys } from "@/lib/query-keys"
@@ -237,7 +238,15 @@ function armRefreshTimer(queryClient: QueryClient, messageId: string, slot: Refr
           )
         }
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (controller.signal.aborted || slotsByClient.get(queryClient)?.get(messageId) !== slot) return
+        if ((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404) {
+          void queryClient.invalidateQueries(
+            { queryKey: key, exact: true, refetchType: "active" },
+            { cancelRefetch: false },
+          )
+        }
+      })
       .finally(() => {
         const activeSlots = slotsByClient.get(queryClient)
         if (activeSlots?.get(messageId) !== slot) return

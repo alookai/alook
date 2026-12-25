@@ -27,6 +27,7 @@ import {
   mockTouchBotRefreshContextForAuditEventStatement,
   mockUpdateProfile,
   mockUpsertMachineByMachineId,
+  mockWithD1Retry,
   readStubFetchBodies,
   readStubFetchCalls,
   resetHarness,
@@ -239,6 +240,33 @@ describe("WebSocketDurableObject", () => {
       expect(mockStubFetch).not.toHaveBeenCalled()
       // Socket didn't close — the DO doesn't touch ws.close() on any per-frame D1 error.
       expect(ws.close).not.toHaveBeenCalled()
+    })
+
+    it("retries transient SQLITE_BUSY_SNAPSHOT on getBotBinding and persists and broadcasts status", async () => {
+      const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+      mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>, opts?: { route?: string }): Promise<T> =>
+        withD1Retry(fn, { ...opts, baseDelayMs: 0 }))
+
+      const { durable, ws } = createConnectedMachineDO()
+      mockGetBotBinding
+        .mockRejectedValueOnce(new Error("D1_ERROR: database is locked: SQLITE_BUSY (extended: SQLITE_BUSY_SNAPSHOT)"))
+        .mockResolvedValueOnce(ACTIVE_BOT_BINDING)
+      mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
+
+      await sendActivity(durable, ws)
+
+      expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), { route: "ws-do:agent-activity-binding" })
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(2)
+      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", WORKING_PROFILE)
+      const [body] = await readStubFetchBodies("/community-broadcast")
+      expect(body).toEqual({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        type: "community:status.update",
+        userId: "bot_1",
+        ...WORKING_PROFILE,
+      })
+      expect(ws.close).not.toHaveBeenCalled()
+      expect(mockLogWarn).not.toHaveBeenCalledWith("ws_frame_dropped", expect.anything())
     })
 
     it("persists an idle bot's usage and matching backend quota in one D1 batch", async () => {

@@ -45,6 +45,24 @@ describe("Alook Page wire contract", () => {
     ].join("\n");
     expect(extractDocExcerpt(md)).toBe("Zero Durable Objects with ETag locking. Fast links and inline code.");
     expect(extractDocExcerpt("# Only Title")).toBeUndefined();
+
+    // LF, CRLF, bare CR, trailing CR, HTML comments, fences, and early-stop on 512 KiB docs
+    expect(deriveDocTitle("<!-- header -->\r\n# CRLF Title\r\nBody")).toBe("CRLF Title");
+    expect(deriveDocTitle("<!-- c -->\r# Bare CR Title\rBody\r")).toBe("Bare CR Title");
+    expect(deriveDocTitle("   \r", "   ")).toBe("Untitled doc");
+    expect(extractDocExcerpt("<!-- skip -->\r\n# Title\r\n\r\nFirst line.\rSecond line.\r")).toBe("First line. Second line.");
+    const bigDoc = `# Big Doc\n\n${"Paragraph content for early-stop verification across 512 KiB. ".repeat(8_000)}`;
+    const excerpt = extractDocExcerpt(bigDoc, 60);
+    expect(excerpt).toBeDefined();
+    expect(excerpt!.length).toBeLessThanOrEqual(60);
+    expect(excerpt!.endsWith("…")).toBe(true);
+
+    // Pure bare-CR large input must stay strictly O(N) (no quadratic re-slicing)
+    const bareCrDoc = `${" \r".repeat(40_000)}# Bare CR Large Title\rBody after CR`;
+    const startedAt = performance.now();
+    expect(deriveDocTitle(bareCrDoc)).toBe("Bare CR Large Title");
+    expect(extractDocExcerpt(bareCrDoc)).toBe("Body after CR");
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
   });
 
   it("validates public share toggles and 43-char base64url public tokens strictly", () => {

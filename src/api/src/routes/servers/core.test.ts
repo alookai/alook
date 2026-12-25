@@ -1,3 +1,9 @@
+import {
+  COMMUNITY_BOT_ACTOR_HEADER,
+  MAX_SERVER_THEME_JSON_BYTES,
+  WS_EVENTS,
+  decodeCommunityBrowserEvent,
+} from "@alook/shared"
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -190,5 +196,84 @@ describe("community/servers core routes", () => {
     })
     expect(transferRes.status).toBe(200)
     await expect(transferRes.json()).resolves.toMatchObject({ server: { id: "srv_1", ownerId: "human_2" } })
+  })
+
+  it("updates server theme with structured JSON for admins, validates bad payloads, and blocks bots", async () => {
+    const structuredTheme = JSON.stringify({
+      v: 1,
+      pack: "technostalgia",
+      mode: "dark",
+      preset: "terracotta",
+      surface: { radiusScale: "sharp", fontPreset: "mono", texture: "grid" },
+      customPalette: { accent: "#b85a3a", surfaceTint: "#f8f1eb", tintStrength: 35 },
+    })
+    const wsFetch = vi.fn(async () => new Response(null, { status: 200 }))
+    const env = makeApiEnv(SECRET, { wsFetch })
+
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "admin" })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", defaultNotificationLevel: "all" })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: structuredTheme })
+
+    const okRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: structuredTheme },
+      env,
+    })
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toMatchObject({ id: "srv_1", theme: structuredTheme })
+    expect(q.communityServer.updateServer).toHaveBeenCalledWith(
+      expect.anything(),
+      "srv_1",
+      { theme: structuredTheme },
+    )
+    expect(wsFetch).toHaveBeenCalled()
+    const wsPayload = JSON.parse(String((wsFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as {
+      userIds: string[]
+      message: unknown
+    }
+    const decoded = decodeCommunityBrowserEvent(wsPayload.message)
+    expect(decoded.ok).toBe(true)
+    expect(decoded.ok ? decoded.event : null).toMatchObject({
+      type: WS_EVENTS.SERVER_UPDATE,
+      serverId: "srv_1",
+      changes: { theme: structuredTheme },
+    })
+
+    // Invalid payloads (> 2048 B, unknown key, invalid hex) return 400
+    const invalidThemes = [
+      JSON.stringify({ v: 1, pack: "technostalgia", unknownKey: true }),
+      JSON.stringify({ v: 1, pack: "technostalgia", customPalette: { accent: "not-a-hex" } }),
+      `${JSON.stringify({ v: 1, pack: "technostalgia" })}${" ".repeat(MAX_SERVER_THEME_JSON_BYTES)}`,
+    ]
+    for (const invalidTheme of invalidThemes) {
+      q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+      q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "human_1", defaultNotificationLevel: "all" })
+      const badRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+        body: { theme: invalidTheme },
+      })
+      expect(badRes.status).toBe(400)
+    }
+    expect(q.communityServer.updateServer).toHaveBeenCalledTimes(1)
+
+    // Delegated bot actor and work-thread machine key are blocked with 403
+    const delegatedBotRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" },
+      body: { theme: structuredTheme },
+    })
+    expect(delegatedBotRes.status).toBe(403)
+
+    const machineKeyBotRes = await req.bot("PATCH", "/api/community/servers/srv_1", {
+      bearer: "cmk_bot_1",
+      body: { theme: structuredTheme },
+    })
+    expect(machineKeyBotRes.status).toBe(403)
+
+    // Non-admin human member is blocked with 403 by server.manage_theme capability
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_member", userId: "human_1", role: "member" })
+    q.communityServer.getServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", defaultNotificationLevel: "all" })
+    const memberRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: structuredTheme },
+    })
+    expect(memberRes.status).toBe(403)
+    expect(q.communityServer.updateServer).toHaveBeenCalledTimes(1)
   })
 })

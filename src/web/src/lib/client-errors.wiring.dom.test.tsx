@@ -39,9 +39,16 @@ import {
   resetBusinessSchemaLifecycleForTests,
   retryBusinessSchemaUpdate,
 } from "@/lib/business-schema-lifecycle"
-import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
+import {
+  computeClientErrorFingerprint,
+  normalizeClientErrorEvent,
+  resetClientErrorTelemetryForTests,
+} from "@alook/shared/client-errors"
 import { LazyFeedback, LazyRenderBoundary } from "@/lib/lazy-feedback"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { ViewRecovery } from "@/lib/view-recovery"
+import { hydrateRoot } from "react-dom/client"
+import { renderToString } from "react-dom/server"
 import { businessUpdateMarker } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 
@@ -138,10 +145,11 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     v6.unmount()
 
     const v7 = render(
-      <LazyRenderBoundary control={{ active: true, scope: "s1" }}>
+      <LazyRenderBoundary control={{ active: true, scope: "s1" }} label="settings panel">
         <Thrower error={new Error("lazy render crash")} />
       </LazyRenderBoundary>,
     )
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     v7.unmount()
 
     const retryLazy = vi.fn()
@@ -186,11 +194,155 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     const lazyBoundaryCrash = events.find((e) => e.boundary === "lazy_render_boundary" && e.kind === "react_boundary")
     expect(Array.isArray(lazyBoundaryCrash?.componentStack)).toBe(true)
     expect((lazyBoundaryCrash?.componentStack as string[]).length).toBeGreaterThan(0)
+    expect((lazyBoundaryCrash?.state as { stallStage?: string })?.stallStage).toBe("lazy:settings_panel")
+    expect(events.some((e) =>
+      e.boundary === "lazy_feedback"
+      && e.kind === "ui_retry"
+      && e.code === "try_again"
+      && (e.state as { stallStage?: string })?.stallStage === "lazy:settings_panel",
+    )).toBe(true)
     // Retries emit kind="ui_retry" and synthetic string fallbacks emit stack: []
     expect(events.some((e) => e.boundary === "community_chunk_boundary" && e.kind === "ui_retry" && e.code === "try_again")).toBe(true)
     expect(events.some((e) => e.boundary === "lazy_feedback" && e.kind === "ui_retry" && e.code === "try_again" && Array.isArray(e.stack) && e.stack.length === 0)).toBe(true)
-    // preloadable-lazy threads real caught import() error + assetPath to LazyFeedback
-    expect(events.some((e) => e.boundary === "lazy_feedback" && e.kind === "chunk_load" && (e.state as { assetPath?: string })?.assetPath === "/_next/static/chunks/lazy-99.js")).toBe(true)
+    // preloadable-lazy threads real caught import() error + assetPath + stallStage/elapsedMs/recoveryAttempt to LazyFeedback
+    expect(events.some((e) =>
+      e.boundary === "lazy_feedback"
+      && e.kind === "chunk_load"
+      && (e.state as { assetPath?: string })?.assetPath === "/_next/static/chunks/lazy-99.js"
+      && (e.state as { stallStage?: string })?.stallStage === "lazy:settings"
+      && typeof (e.state as { elapsedMs?: number })?.elapsedMs === "number"
+      && (e.state as { recoveryAttempt?: number })?.recoveryAttempt === 0,
+    )).toBe(true)
+  })
+
+  it("enriches preloadable-lazy 15s timeouts with label, stallStage, elapsedMs, bounded retry dedupe bypass, stable fingerprint, and never guesses DOM script assetPath", async () => {
+    vi.useFakeTimers()
+    const decoyScript = document.createElement("script")
+    decoyScript.src = "https://alook.ai/_next/static/chunks/unrelated-decoy.js"
+    document.head.appendChild(decoyScript)
+    try {
+      const lazy = createPreloadableLazy(
+        () => new Promise<() => ReactNode>(() => {}),
+        undefined,
+        { label: "the app" },
+      )
+      const view = render(<lazy.Component />)
+      try {
+        // Attempt 0..4: attempts 0, 1, 2, 3 report; attempt 4 is deduped again
+        for (let attempt = 0; attempt <= 4; attempt += 1) {
+          await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+          expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the app.")
+          if (attempt < 4) {
+            fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+          }
+        }
+      } finally {
+        view.unmount()
+      }
+
+      const events = await decodeBeacons(sendBeaconMock)
+      const chunkEvents = events.filter((e) => e.boundary === "lazy_feedback" && e.kind === "chunk_load")
+      const retryEvents = events.filter((e) => e.boundary === "lazy_feedback" && e.kind === "ui_retry")
+      expect(chunkEvents).toHaveLength(4)
+      expect(retryEvents).toHaveLength(4)
+
+      const expectedFingerprint = computeClientErrorFingerprint({
+        kind: "chunk_load",
+        boundary: "lazy_feedback",
+        name: "Error",
+        code: "chunk_load",
+        surface: "/c/channel",
+        message: "",
+      })
+      for (const [idx, ev] of chunkEvents.entries()) {
+        expect(ev.message).toBe("Lazy resource load (the app) timed out after 15s")
+        expect(ev.fingerprint).toBe(expectedFingerprint)
+        const state = ev.state as Record<string, unknown>
+        expect(state.stallStage).toBe("lazy:the_app")
+        expect(state.recoveryAttempt).toBe(idx)
+        expect(typeof state.elapsedMs).toBe("number")
+        expect(state.elapsedMs as number).toBeGreaterThanOrEqual(15_000)
+        expect(state.assetPath).toBeUndefined()
+        const normalized = normalizeClientErrorEvent(ev as never)
+        expect(normalized.state?.stallStage).toBe("lazy:the_app")
+        expect(normalized.state?.recoveryAttempt).toBe(idx)
+        expect(normalized.state?.elapsedMs).toBe(state.elapsedMs)
+      }
+      expect(retryEvents.map((e) => (e.state as { recoveryAttempt?: number })?.recoveryAttempt)).toEqual([0, 1, 2, 3])
+      expect(retryEvents.every((e) => (e.state as { stallStage?: string })?.stallStage === "lazy:the_app")).toBe(true)
+    } finally {
+      decoyScript.remove()
+    }
+  })
+
+  it("propagates label, timeout error, elapsedMs, recoveryAttempt, and single ui_retry through custom ViewRecovery hydration failures", async () => {
+    vi.useFakeTimers()
+    function ReadyView() {
+      return <div>Server View</div>
+    }
+    const server = createPreloadableLazy(async () => ReadyView, undefined, { view: ViewRecovery, label: "server settings" })
+    await server.preload()
+    const host = document.createElement("div")
+    host.innerHTML = renderToString(<server.Component />)
+    document.body.appendChild(host)
+
+    let attempt = 0
+    const gates: Array<PromiseWithResolvers<typeof ReadyView>> = []
+    const loader = vi.fn(() => {
+      attempt += 1
+      const gate = Promise.withResolvers<typeof ReadyView>()
+      gates.push(gate)
+      return gate.promise
+    })
+    const client = createPreloadableLazy(loader, undefined, { view: ViewRecovery, label: "server settings" })
+    let root!: ReturnType<typeof hydrateRoot>
+    try {
+      await act(async () => { root = hydrateRoot(host, <client.Component />) })
+      // Hydration timeout (recoveryAttempt = 0)
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+
+      // Click Try again on ViewRecovery -> emits single ui_retry (0 double-count) and retries as attempt 1
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      expect(attempt).toBe(2)
+
+      const events = await decodeBeacons(sendBeaconMock)
+      const chunkEvents = events.filter((e) => e.boundary === "lazy_feedback" && e.kind === "chunk_load")
+      const retryEvents = events.filter((e) => e.boundary === "lazy_feedback" && e.kind === "ui_retry")
+      expect(chunkEvents).toHaveLength(2)
+      expect(retryEvents).toHaveLength(1)
+
+      expect(chunkEvents[0]).toMatchObject({
+        message: "Lazy resource load (server settings) timed out after 15s",
+        state: expect.objectContaining({
+          stallStage: "lazy:server_settings",
+          recoveryAttempt: 0,
+        }),
+      })
+      expect((chunkEvents[0]?.state as { elapsedMs?: number })?.elapsedMs).toBeGreaterThanOrEqual(15_000)
+      expect(chunkEvents[1]).toMatchObject({
+        message: "Lazy resource load (server settings) timed out after 15s",
+        state: expect.objectContaining({
+          stallStage: "lazy:server_settings",
+          recoveryAttempt: 1,
+        }),
+      })
+      expect((chunkEvents[1]?.state as { elapsedMs?: number })?.elapsedMs).toBeGreaterThanOrEqual(15_000)
+      expect(retryEvents[0]).toMatchObject({
+        code: "try_again",
+        state: expect.objectContaining({
+          stallStage: "lazy:server_settings",
+          recoveryAttempt: 0,
+        }),
+      })
+    } finally {
+      await act(async () => {
+        for (const gate of gates) gate.resolve(ReadyView)
+        root.unmount()
+      })
+      host.remove()
+    }
   })
 
   it("reports from UpdateOverlayErrorBoundary when the lazy update overlay chunk fails", async () => {
