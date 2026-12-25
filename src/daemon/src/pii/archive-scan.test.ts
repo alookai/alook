@@ -1678,17 +1678,73 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       );
     }
     // Split ZIP-first polyglot: %PDF-1.7 header in localExtra + object body in stored entry fails closed
+    const splitPdfBody = Buffer.concat([
+      Buffer.from(`\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedZipMetaPii.length} >>\nstream\n`, "latin1"),
+      flatedZipMetaPii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
     const splitZipMetaPdf = buildSingleEntryZip({
       name: "a.bin",
-      payload: Buffer.concat([
-        Buffer.from(`\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedZipMetaPii.length} >>\nstream\n`, "latin1"),
-        flatedZipMetaPii,
-        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
-      ]),
+      payload: splitPdfBody,
       localExtra: Buffer.from("\x00\x00\x0a\x00%PDF-1.7\n%", "latin1"),
     });
     await expectPiiErrorCode(
       filterPiiAttachmentUploadRequest(makeMultipartRequest("split-meta.zip", splitZipMetaPdf, "application/zip"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // R3 P0-1: %PDF-1.7 header in ZIP localName/entryName and cross-boundary localExtra+stored split fail closed
+    const localNameSplitZip = buildSingleEntryZip({
+      name: "%PDF-1.7\n%",
+      payload: splitPdfBody,
+    });
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("name-pdf.zip", localNameSplitZip, "application/zip"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const crossBoundarySplitZip = buildSingleEntryZip({
+      name: "a.bin",
+      localExtra: Buffer.from("ABCD%PDF", "latin1"),
+      payload: Buffer.concat([Buffer.from("-1.7\n", "latin1"), splitPdfBody]),
+    });
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("cross-split.zip", crossBoundarySplitZip, "application/zip"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    // Mid-entry %PDF-1.7 in entry1 + PDF object body in entry2 fails closed (only start-of-entry stored PDFs are exempt)
+    const makeStoredRec = (name: string, payload: Buffer, localOff: number) => {
+      const nb = Buffer.from(name, "utf8");
+      const crc = crc32(payload);
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(20, 4);
+      lfh.writeUInt32LE(crc, 14);
+      lfh.writeUInt32LE(payload.byteLength, 18);
+      lfh.writeUInt32LE(payload.byteLength, 22);
+      lfh.writeUInt16LE(nb.byteLength, 26);
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt32LE(crc, 16);
+      cd.writeUInt32LE(payload.byteLength, 20);
+      cd.writeUInt32LE(payload.byteLength, 24);
+      cd.writeUInt16LE(nb.byteLength, 28);
+      cd.writeUInt32LE(localOff, 42);
+      return { local: Buffer.concat([lfh, nb, payload]), cd: Buffer.concat([cd, nb]) };
+    };
+    const e1 = makeStoredRec("p1.bin", Buffer.from("junk%PDF-1.7\n%", "latin1"), 0);
+    const e2 = makeStoredRec("p2.bin", splitPdfBody, e1.local.byteLength);
+    const twoEntryCd = Buffer.concat([e1.cd, e2.cd]);
+    const twoEntryEocd = Buffer.alloc(22);
+    twoEntryEocd.writeUInt32LE(0x06054b50, 0);
+    twoEntryEocd.writeUInt16LE(2, 8);
+    twoEntryEocd.writeUInt16LE(2, 10);
+    twoEntryEocd.writeUInt32LE(twoEntryCd.byteLength, 12);
+    twoEntryEocd.writeUInt32LE(e1.local.byteLength + e2.local.byteLength, 16);
+    const midEntrySplitZip = Buffer.concat([e1.local, e2.local, twoEntryCd, twoEntryEocd]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("mid-entry-split.zip", midEntrySplitZip, "application/zip"), botId, store),
       "PII_ARCHIVE_UNSCANNABLE",
     );
 

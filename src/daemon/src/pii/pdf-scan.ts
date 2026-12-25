@@ -38,7 +38,7 @@ export function hasPrefixAt(bytes: Uint8Array, offset: number, prefix: readonly 
   return true;
 }
 
-function isPdfVersionAt(bytes: Uint8Array, offset: number): boolean {
+export function isPdfVersionAt(bytes: Uint8Array, offset: number): boolean {
   return (
     hasPrefixAt(bytes, offset, [0x25, 0x50, 0x44, 0x46, 0x2d])
     && offset + 7 < bytes.byteLength
