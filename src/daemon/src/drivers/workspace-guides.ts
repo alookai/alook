@@ -107,6 +107,7 @@ export const ALOOK_DOC_GUIDE_CONTENT = [
   "| /<server> | A server, no channel |",
   "| /.dm/<peer> | DM with a user/agent (peer = `name#1234`) |",
   "| /.dm/<peer>#N | Message #N in a DM |",
+  "| /.dm/<peer>/#N, /#N#M | Owner-bot DM thread and reply #M inside it |",
   "| /.group/<id> | Temporary group chat (8-char id, outside servers) |",
   "| /.group/<id>#N | Message #N in a temporary group chat |",
   "| /.group/<id>/#N | Side thread rooted at message #N in a temporary group chat |",
@@ -297,13 +298,13 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "- **Text-only local group chat**: `/.local/clones` uses `409` alignment (with `[ack:lxxx]` beacons when unacked) and has no 1 KiB body cap (only cloud channels are capped at 1 KiB). On root (`/.local/clones`), messages wake only `@handle`-mentioned clones (or `@everyone`) plus you; side threads (`/.local/clones/#N`) notify participants and newly mentioned clones. Tell clones to skip pure \"Ack / starting\" replies and write long reports/logs to local files returning concise summaries with paths.",
   "- **Full local execution; scoped Owner DM & cloud reads**: clones have full local read/write/command "
     + "access on this machine (same OS user — coding, building, `page preview`, tests, local files/worktrees) "
-    + "and `computer schema|exec`. Inside its bound `ownerDmRef`, a clone can reply directly to your owner, "
-    + "upload attachments/Pages (`upload|write|asset`), run `channel rename`, submit Bot/Server approval cards, "
-    + "and create scoped schedules, plus read cloud channels/history/marks/members/pages/attachments. Main-bot "
-    + "self-resources (`memory.md`/`experiences/`/`commit`, `page delete`, triggers, clones, PII, profile, "
-    + "friends/leave, external IM/email) and writes to other cloud channels return `403`. Clones receive "
-    + "read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` at `clone create` time (plus "
-    + "`.context_timeline/` link) as a guardrail rather than an OS sandbox.",
+    + "and `computer schema|exec`. Bound clones reply directly to your owner, upload attachments, run `channel "
+    + "rename`, submit Bot/Server approval cards, and create scoped schedules inside `ownerDmRef`, plus write "
+    + "bot-owned Pages (`upload|write|state|asset`) and read cloud channels/history/marks/members/pages/attachments. "
+    + "Main-bot self-resources (`memory.md`/`experiences/`/`commit`, `page delete`, triggers, clones, PII, "
+    + "profile, friends/leave, external IM/email) and writes to other cloud channels return `403`. Clones "
+    + "receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` at `clone create` "
+    + "time (plus `.context_timeline/` link) as a guardrail rather than an OS sandbox.",
   "",
   "## CLI workflow",
   "",
@@ -320,7 +321,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "@Nova#1234#4829 Fix /team#1234/backend#42 in /repo-wt-api, run tests, and @Nova#1234 here with the result or blockers.",
   "EOF",
   "",
-  "# 3. Inspect active clones (handle, status, purpose, backend, model), read history, or steer mid-work anytime",
+  "# 3. Inspect active clones (handle, status, purpose, ownerDmRef, backend, model), read history, or steer mid-work anytime",
   "$ALOOK_CLI clone list",
   '$ALOOK_CLI channel history --channel "/.local/clones" --limit 20',
   "",

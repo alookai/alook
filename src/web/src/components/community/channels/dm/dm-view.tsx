@@ -265,7 +265,10 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const conversationActive = useConversationActivity()
   const sendAllowed = historyAllowed && (isGroupDm || !!peerId) && !navigationBlocked
   const inputActive = conversationActive && (dmBlocked || !navigationBlocked)
-  const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
+  const messages = useMemo(
+    () => !historyAllowed ? [] : isGroupDm ? fetchedMessages : fetchedMessages.filter((m) => m.systemKind !== "thread"),
+    [fetchedMessages, historyAllowed, isGroupDm],
+  )
   const orderedGroupComposerMembers = useMemo(
     () => (isGroupDm ? orderMembersByRecentSpeakers(group.composerMembers, messages) : group.composerMembers),
     [group.composerMembers, isGroupDm, messages],

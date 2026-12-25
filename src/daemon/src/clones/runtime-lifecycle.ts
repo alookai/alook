@@ -104,14 +104,15 @@ export async function wakeOrCreateSidechatCloneInHost(
   const main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
   if (!main) return false;
   expireInactiveAgentClones(host, p.agentId);
-  const notice = { channelId: p.channelId, channel: p.channelRef, latestSeq: p.latestSeq };
+  const nextRef = p.channelRef.trim();
+  const notice = { channelId: p.channelId, channel: nextRef, latestSeq: p.latestSeq };
   const found = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
   if (found) {
     const handle = found.deleted
       ? host.recoverClone(p.agentId, found.record.handle).handle
       : found.record.handle;
-    const refChanged = Boolean(p.channelRef && found.record.ownerDmRef !== p.channelRef);
-    if (refChanged) host.broker.updateCloneOwnerDmRef(p.agentId, handle, p.channelRef);
+    const refChanged = Boolean(nextRef && found.record.ownerDmRef !== nextRef);
+    if (refChanged) host.broker.updateCloneOwnerDmRef(p.agentId, handle, nextRef);
     const shouldWake = host.store.recordCloudUnread(p.agentId, handle, notice);
     if (refChanged) {
       const updated = host.store.getClone(p.agentId, handle);
@@ -119,21 +120,28 @@ export async function wakeOrCreateSidechatCloneInHost(
       if (updated && fs.existsSync(cloneDir)) {
         const refreshed = buildCloneSystemPrompt({
           cloneHandle: updated.handle, parentHandle: main.handle, purpose: updated.purpose,
-          ownerDmRef: p.channelRef, hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
+          ownerDmRef: nextRef, hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
         });
-        try { fs.writeFileSync(path.join(cloneDir, "AGENTS.md"), refreshed, { encoding: "utf8", mode: 0o600 }); } catch {}
+        const dest = path.join(cloneDir, "AGENTS.md");
+        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+        try {
+          fs.writeFileSync(tmp, refreshed, { encoding: "utf8", mode: 0o600 });
+          fs.renameSync(tmp, dest);
+        } catch {
+          try { fs.unlinkSync(tmp); } catch {}
+        }
       }
     }
     if (shouldWake) host.wakeClone(p.agentId, handle);
     return true;
   }
-  const purpose = (p.title?.trim() || `Owner DM thread ${p.channelRef}`).slice(0, 500);
+  const purpose = (p.title?.trim() || "New chat").slice(0, 500);
   const record = host.store.createClone(
     p.agentId,
     main.handle,
     purpose,
     undefined,
-    { channelId: p.channelId, ref: p.channelRef },
+    { channelId: p.channelId, ref: nextRef },
   );
   host.store.recordCloudUnread(p.agentId, record.handle, notice);
   await launchCloneSession(host, { agentId: p.agentId, record, isCreate: true, initialPendingWake: true });
@@ -142,7 +150,7 @@ export async function wakeOrCreateSidechatCloneInHost(
     p.agentId,
     record.handle,
     main.handle,
-    `Started handling ${p.channelRef} (${purpose}).`,
+    `Started handling ${nextRef} (${purpose}).`,
   );
   return true;
 }

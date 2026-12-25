@@ -95,7 +95,7 @@ function mergeDmSidechatTasks(
   const live = liveTasks.map((task): BotSidechatRowItem => {
     const thread = persisted.get(task.id)
     persisted.delete(task.id)
-    const purpose = normalizeSidechatTopic(thread?.name) || task.purpose.trim() || "New chat"
+    const purpose = normalizeSidechatTopic(thread?.name) || normalizeSidechatTopic(task.purpose) || "New chat"
     return { ...task, purpose, unread: Boolean(unreadChildIds?.has(task.id)) }
   })
   const byRecent = (a: ChannelRow, b: ChannelRow) =>

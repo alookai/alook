@@ -90,7 +90,7 @@ export function enforceCloneChannelScope(
     if (matched.spec.id === "channels.attachments.upload") {
       const targets = info.url.searchParams.getAll("target");
       const pathOk = !pathId || pathId === "resolve" || pathId === cid;
-      allowed = pathOk && targets.length === 1;
+      allowed = pathOk && targets.length <= 1;
     } else if (scope === "send") {
       const pathOk = pathId === "resolve" || pathId === cid;
       allowed = pathOk && matchRef(info.sendChannel);

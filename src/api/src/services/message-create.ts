@@ -230,7 +230,8 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  const skipMentions = isDmTarget(target) || type === "system"
+  const isSystemType = type === "system" || type === "thread_created"
+  const skipMentions = isDmTarget(target) || isSystemType
   const mentionType: MentionType | undefined =
     explicitMentionedUserIds === undefined
     && !skipMentions
@@ -303,7 +304,7 @@ export async function createCommunityMessage(
     if (!validated.ok) return finishEarlyError(validated.result)
     resolvedReplyMsg = validated.msg
     if (
-      type !== "system"
+      !isSystemType
       && replyToId
       && resolvedReplyMsg?.authorId
       && resolvedReplyMsg.authorId !== authorId
@@ -488,7 +489,7 @@ export async function createCommunityMessage(
   }
 
   const qualifiesForFirstAgentReply =
-    authorKind === "bot" && type !== "system" && (source === "cli" || source === "daemon-http")
+    authorKind === "bot" && !isSystemType && (source === "cli" || source === "daemon-http")
   const messageId =
     qualifiesForFirstAgentReply || extraStatementsForMessage ? generateApiId() : undefined
   const messageStatements = messageId ? (extraStatementsForMessage?.(messageId) ?? []) : []
@@ -862,7 +863,7 @@ export async function createCommunityMessage(
 
   const shouldMirrorBotDm =
     target.kind === "dm"
-    && type !== "system"
+    && !isSystemType
     && target.otherUserId !== authorId
     && (authorKind === "bot" || resolvedDmPeerIsBot !== false)
 

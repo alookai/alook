@@ -248,7 +248,7 @@ async function commitAppendBatch(
   const now = cmd.now ?? new Date().toISOString();
   const messageId = cmd.id ?? nanoid();
   const msgType = cmd.type ?? "default";
-  const isSystem = msgType === "system";
+  const isSystem = msgType === "system" || msgType === "thread_created";
   const authorRole = inferAuthorRole(cmd, channelType);
   const mentionIdsJson = serializeMentionIds(cmd.mentions);
   const caps = getChannelCaps(channelType, cmd.channelIsPrivate === true);

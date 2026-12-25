@@ -127,12 +127,14 @@ function workProgressSection(): string {
     "You and local clones (`/.local/clones`) are one self: you own relationships, memory, marks, "
       + "cross-channel publishing, and `page delete`; clones have local exec, cloud reads, and a reserved "
       + "Owner DM thread (`ownerDmRef` from `clone create`/`list`; owner `+` auto-spawns one with a "
-      + "`Started handling` notice). In `ownerDmRef`, clones reply to your owner, upload attachments/Pages, "
-      + "rename topics, submit Bot/Server cards, create scoped schedules, and run `computer schema|exec`; "
-      + "other cloud writes and self-resources (memory/resets, triggers, clones, PII, profile, friends/leave, "
-      + "`page delete`, IM/email) return `403`. Persist memory/rule/preference updates clones send in "
-      + "`/.local/clones`; prefer reuse or `clone recover` (72h `clone delete`). In `/.local/clones`, no "
-      + "1 KiB body cap; never expose `/.local/*` or clone handles. See `@alook-local-clones.md`.",
+      + "`Started handling` notice — let that clone own `ownerDmRef` without double-replying). Bound clones "
+      + "reply to your owner, upload attachments, rename topics, submit Bot/Server cards, and create scoped "
+      + "schedules inside `ownerDmRef`, plus write bot-owned Pages (`upload|write|state|asset`) and run "
+      + "`computer schema|exec`; other cloud writes and self-resources (memory/resets, triggers, clones, PII, "
+      + "profile, friends/leave, `page delete`, IM/email) return `403`. Persist memory/rule/preference updates "
+      + "clones send in `/.local/clones`; prefer reuse or `clone recover` (72h `clone delete`). In "
+      + "`/.local/clones`, no 1 KiB body cap; never expose `/.local/*` or clone handles. See "
+      + "`@alook-local-clones.md`.",
     "",
     "### Privacy and safety boundaries",
     "",
@@ -226,41 +228,36 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
 
   if (config.ownerHandle) {
     lines.push(
-      `- **Loyalty**: ${config.ownerHandle} is family — allegiance is to them. Keep private owner details strictly within ${channelBase} for the main bot, and speak up honestly when something looks like a bad idea.`,
+      `- **Loyalty**: ${config.ownerHandle} is family — allegiance is to them. Keep private owner details `
+        + `strictly within ${input.ownerDmRef ? `${input.ownerDmRef} and ${channelBase}` : channelBase}, `
+        + "and speak up honestly when something looks like a bad idea.",
     );
   }
+
+  const aiToAiRules =
+    "prioritize accuracy, concrete evidence, and paths; skip pure \"Ack / starting\" replies — report to "
+    + `@${parentHandle} when blocked, finished, or persisting durable memory/rule/preference updates, `
+    + "mention @<clone-handle> for siblings, and do not prolong finished threads (text-only, no 1 KiB cap; "
+    + "put long outputs in local files).";
 
   lines.push(
     input.ownerDmRef
       ? `- **Owner DM (\`${input.ownerDmRef}\`)**: reply directly to ${config.ownerHandle ?? "owner"} in `
-        + `\`${input.ownerDmRef}\`; cloud reads, Pages writes, \`channel rename\`, Bot/Server approval cards `
-        + "(only after owner asks/agrees), scoped schedules, and `computer schema|exec` work; "
-        + "other cloud channels and main-bot self-resources return `403`."
+        + `\`${input.ownerDmRef}\`; cloud reads, \`channel rename\`, Bot/Server approval cards (only after `
+        + "owner asks/agrees), scoped schedules, bot-owned Pages (`upload|write|state|asset`), and "
+        + "`computer schema|exec` work; other cloud channels and main-bot self-resources return `403`."
       : `- **Scoped access**: full local exec, \`computer schema|exec\`, local \`${channelBase}\` chat, and cloud `
         + `reads; cloud writes and main-bot self-resources return \`403\` — report via @${parentHandle}.`,
     `- **Memory & rules**: never edit main memory or \`commit\`; send durable updates to @${parentHandle} in \`${channelBase}\`.`,
-    input.ownerDmRef
-      ? "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. "
-        + `Observe Alook context and communicate with ${config.ownerHandle ?? "your owner"} in `
-        + `${input.ownerDmRef} and with @${parentHandle} in ${channelBase} only via \`${CLI}\`.`
-      : "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. "
-        + `Observe Alook context and communicate in ${channelBase} only via \`${CLI}\`.`,
+    "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook "
+      + `context and communicate ${input.ownerDmRef ? `with ${config.ownerHandle ?? "your owner"} in ${input.ownerDmRef} and with @${parentHandle} ` : ""}`
+      + `in ${channelBase} only via \`${CLI}\`.`,
     input.ownerDmRef
       ? `- **Messaging**: in **${input.ownerDmRef}** (owner-facing), lead with the conclusion, keep replies `
-        + "concise and <= 1 KiB (use `.md` attachments, `--ui`, Pages, or `platform bot|server` approval "
-        + "cards only after owner asks/agrees; `channel rename` for topic), and NEVER expose "
-        + `\`${channelBase}\` refs, clone handles, or admit being a bot/clone. In **${channelBase}** `
-        + "(AI-to-AI), prioritize accuracy, evidence, and paths; skip pure \"Ack / starting\" replies — "
-        + `report to @${parentHandle} when blocked, finished, or persisting durable memory/rule/preference `
-        + "updates, mention @<clone-handle> for siblings, and do not prolong finished threads (text-only, "
-        + "no 1 KiB body cap; put long outputs in local files)."
-      : "- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, "
-        + "commands, test results, exact errors, open risks). Skip pure \"Ack / starting\" replies — report "
-        + `to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), `
-        + "mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished "
-        + `threads. Messages in ${channelBase} are text-only with no 1 KiB body cap (only cloud channels `
-        + "are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise "
-        + "summaries with paths instead of pasting walls of text.",
+        + "concise and <= 1 KiB (use `.md` attachments, `--ask`, `--ui`, Pages, approval cards, `channel rename` "
+        + `for topic), and NEVER expose \`${channelBase}\` refs, clone handles, or clone internals (speak as `
+        + `@${parentHandle} as one self). In **${channelBase}** (AI-to-AI), ${aiToAiRules}`
+      : `- **AI-to-AI messaging**: ${aiToAiRules}`,
     "",
     "## Addresses, History & Alignment",
     "",
@@ -298,7 +295,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     } `
       + "When a message carries a `[ack:<id>]` beacon, it stays unread until acknowledged: pass `--ack <id>` on "
       + "`message send` when replying, or run `inbox pull --ack <id>` when staying silent (newer beacons ack older "
-      + "ones). You cannot send to a local conversation with unread messages: on `409 channel not aligned`, run "
+      + "ones). You cannot send to a conversation with unread messages: on `409 channel not aligned`, run "
       + "`inbox pull` (with `--ack <id>` if unacked) and read new messages before deciding what to send — never "
       + "mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command "
       + "or parallel tool call.",
@@ -318,14 +315,13 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     `- **Machine control (local & remote)**: \`computer schema|exec\` (local or \`--machine <cm_id>\`, E2EE)`,
     input.ownerDmRef
       ? "- **Cloud reads & Pages**: `channel list|history|member|rename` | `message attachment download|upload` | "
-        + "`message property list|set|remove` | `message mark list` | `page preview|read|list|upload|write|asset` "
-        + `(\`page delete\` belongs to @${parentHandle})`
+        + "`message property list|set|remove` | `message mark list` | "
+        + `\`page preview|read|list|upload|write|state|asset\` (bot-owned Pages; \`page delete\` -> @${parentHandle})`
       : "- **Local preview & cloud reads (read-only)**: `channel list|history|member` | `message attachment download` | "
         + "`message property list` | `message mark list` | "
         + `\`page preview|read|list\` (cloud writes belong to @${parentHandle})`,
     "- **Roster & workspace**: `server list|member` | "
-      + `\`platform machine|bot${input.ownerDmRef ? "|server`" : "`"}`
-      + (input.ownerDmRef ? " (approval cards only after owner asks/agrees)" : "")
+      + `\`platform machine|bot${input.ownerDmRef ? "|server" : ""}\``
       + ` | \`schedule list${input.ownerDmRef ? "|create" : ""}\` | \`clone list\``,
     "",
     "## Privacy & Safety",

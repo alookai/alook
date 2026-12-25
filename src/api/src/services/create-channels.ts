@@ -502,7 +502,7 @@ export async function createMessageWithThread(
     target: params.dmOtherUserId
       ? { kind: "dm", channelId: parentChannelId, otherUserId: params.dmOtherUserId }
       : { kind: "forum", channelId: parentChannelId, serverId: serverId! },
-    ...(params.dmOtherUserId ? { type: "system" } : {}),
+    ...(params.dmOtherUserId ? { type: "thread_created" } : {}),
     body: params.body,
     source: params.source,
     attachmentIds: params.attachmentIds,
