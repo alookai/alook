@@ -1042,7 +1042,7 @@ describe("step-0-reuse gate", () => {
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", typePacked)).toContain("type/interface")
 
     // Single-statement loop with trailing semicolon or string semicolon, comment-only catch,
-    // <=140ch compact type, and test files stay allowed.
+    // <=140ch compact type, and fixtures/snapshots stay allowed; test files are checked.
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  for (const x of xs) { seen.add(x); }")).toBeNull()
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", '  for (const x of xs) { parts.push("a;b") }')).toBeNull()
     expect(
@@ -1053,15 +1053,66 @@ describe("step-0-reuse gate", () => {
     ).toBeNull()
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  try { cleanup() } catch { }")).toBeNull()
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "export type Pt = { x: number; y: number }")).toBeNull()
-    expect(findHorizontalCompressionIssue("src/web/src/foo.test.ts", loopPacked)).toBeNull()
+    expect(findHorizontalCompressionIssue("src/web/src/foo.test.ts", loopPacked)).toContain("single-line loop")
 
-    const diff = fileDiff("src/api/src/routes/foo.ts", [
-      `+${loopPacked}`,
-      `+${tryPacked}`,
-      `+${typePacked}`,
-    ])
-    const violations = validateDiff(diff)
-    expect(violations.map((v) => v.rule)).toEqual([
+    // PR #2726 R1 test-file compression regressions + safe exemptions.
+    const testTs = "src/web/src/foo.test.ts"
+    const prodTs = "src/web/src/foo.ts"
+    const prodTsx = "src/web/src/foo.tsx"
+    const r1Callback = "    await act(async () => { scrollRootAtom.set(root); await Promise.resolve() })"
+    const r1TopLevel = "    fireEvent.pointerEnter(row); fireEvent.contextMenu(row)"
+    const r1LongObj = [
+      '    const { seen, api } = captureJsonApi({ id: "att_sticker", filename: "wave.webp", ',
+      'contentType: "image/webp", size: 30, displayMode: "sticker" });',
+    ].join("")
+    const r1LongProps = [
+      '      id: "mach_1", userId: "owner_1", hostname: "macbook", displayName: "MacBook", ',
+      'status: "online", createdAt: NOW_ISO, updatedAt: NOW_ISO,',
+    ].join("")
+    expect(findHorizontalCompressionIssue(testTs, r1Callback)).toContain("semicolon-separated")
+    expect(findHorizontalCompressionIssue(testTs, r1TopLevel)).toContain("semicolon-separated")
+    expect(findHorizontalCompressionIssue("src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj)).toContain(">140ch")
+    expect(findHorizontalCompressionIssue("src/shared/test/community/dispatch.test.ts", r1LongProps)).toContain(">140ch")
+
+    const safeLines: Array<[string, string]> = [
+      [prodTs, "  for (let i = 0; i < items.length; i += 1) {"],
+      [prodTs, "  // const a = 1; const b = 2"],
+      [prodTs, "  /* reset(); flush() */"],
+      [testTs, "  expect(row.n).toBe(1); // Author cursor only!"],
+      [testTs, '  const msg = "first; second";'],
+      [testTs, '  const tpl = `a; ${fmt("x;y")}; b`;'],
+      [testTs, "      VALUES ('bot_1', 'NoDm', 'bot@test.local');`)"],
+      [testTs, "  const re = /foo;bar;[a/b]+/gi"],
+      [prodTs, "  const ratio = total / count / scale"],
+      [prodTsx, "    Experience {serverPack.label}&apos;s full dark theme"],
+      [prodTsx, "    ;(navigation?.push ?? router.push)(parentDmPath)"],
+      [testTs, "  onBatch: (s: { toSQL?: () => { sql: string; params: unknown[] } }) => void"],
+      [prodTs, "  id: string; name: string"],
+      [testTs, '  setParentActivity: (v: "idle" | "running") => { parentActivity = v; },'],
+      [testTs, "  await assertSteerRejected(async () => { throw physicalFailure; }, physicalFailure, true);"],
+      [prodTs, `import type { ${Array.from({ length: 8 }, (_, i) => `LongTypeName${i}`).join(", ")} } from "@alook/shared"`],
+      [testTs, `  const url = "https://example.com/api/v1/${"segment/".repeat(16)}items?a=1&b=2"`],
+      [prodTs, `  const pat = /^(${Array.from({ length: 12 }, (_, i) => `token_${i}_val`).join("|")})$/i`],
+      [prodTsx, `    <path d="M12 2L15 8L22 9L17 14L18 21L12 18L6 21Z${" L10 10".repeat(15)}" />`],
+      [prodTsx, `    <div role="alert" className="${"flex items-center justify-between gap-2 ".repeat(4)}" />`],
+      [testTs, `  expect(error.message).toContain("${"detailed validation error description ".repeat(4)}")`],
+      [testTs, `  it("${"verifies end-to-end behavior cleanly ".repeat(4)}", async () => {`],
+      ["src/web/src/test/fixtures/sample.ts", r1LongObj],
+      ["src/web/src/lib/sample.fixture.ts", r1Callback],
+      ["src/web/src/__snapshots__/card.snap", r1TopLevel],
+      ["src/web/out/bundle.js", r1TopLevel],
+    ]
+    for (const [file, line] of safeLines) {
+      expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toBeNull()
+    }
+
+    const diff = [
+      fileDiff("src/api/src/routes/foo.ts", [`+${loopPacked}`, `+${tryPacked}`, `+${typePacked}`]),
+      fileDiff("src/daemon/src/cli/proxy-server-api.test.ts", [`+${r1Callback}`, `+${r1LongObj}`]),
+    ].join("\n")
+    expect(validateDiff(diff).map((v) => v.rule)).toEqual([
+      "diff-horizontal-compression",
+      "diff-horizontal-compression",
       "diff-horizontal-compression",
       "diff-horizontal-compression",
       "diff-horizontal-compression",
