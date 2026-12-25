@@ -112,12 +112,6 @@
     "route-module:me-schedule": [
       "home_module_routes"
     ],
-    "route-module:me-thread-detail": [
-      "home_module_routes"
-    ],
-    "route-module:me-threads": [
-      "home_module_routes"
-    ],
     "route-module:server-detail": [
       "channel_message_list",
       "channel_switch",
