@@ -1344,6 +1344,7 @@ describe("channel rename", () => {
   it.each([
     ["text side thread", "/demo#1234/general/#42", "  Auth timeout investigation  ", "Auth timeout investigation"],
     ["group side thread", "/.group/ab12cd34/#7", "Release checklist", "Release checklist"],
+    ["owner DM thread", "/.dm/alice#0042/#3", "QA Live Check", "QA Live Check"],
   ])("renames a %s ref with trimmed name", async (_label, channel, rawName, expectedName) => {
     const renameChannel = vi.fn(async (req: { channel: string; name: string }) => ({ channel: req.channel, name: req.name }));
     expect(await runCli(["channel", "rename", "--channel", channel, "--name", rawName], { renameChannel: renameChannel as ServerApi["renameChannel"] }))

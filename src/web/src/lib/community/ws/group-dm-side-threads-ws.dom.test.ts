@@ -107,6 +107,24 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
       revoked: false,
     })
 
+    // Bug #2: live channel.child_create with parent.type === "dm" projects the child thread row into channels.
+    await owner.registry.collections.channels.utils.writeInsert({
+      id: "dm_1", serverId: null, categoryId: null, name: null, type: "dm", topic: "", position: 0,
+      parentChannelId: null, parentMessageId: null, creatorId: null, messageCount: 0, archived: false,
+      muted: false, lastMessageAt: null, createdAt: "2026-12-07T00:00:00.000Z", tags: [], pending: false,
+    })
+    await dispatchCommunityWsEvents([{
+      type: WS_EVENTS.CHILD_CHANNEL_CREATE, parentChannelId: "dm_1", parentMessageId: "op_dm_1",
+      channel: {
+        id: "th_dm_1", serverId: null, categoryId: null, name: "New chat", type: "thread", topic: "",
+        position: 0, parentChannelId: "dm_1", parentMessageId: "op_dm_1", creatorId: "peer_1",
+        messageCount: 0, archived: false, lastMessageAt: null, createdAt: "2026-12-07T00:01:00.000Z",
+      },
+    }], context)
+    expect(owner.registry.collections.channels.get("th_dm_1")).toMatchObject({
+      id: "th_dm_1", serverId: null, type: "thread", parentChannelId: "dm_1", parentMessageId: "op_dm_1",
+    })
+
     // Seed peer_1 as notify participant + bot follow on the side thread, and seed threads cache with serverId: null.
     await owner.registry.collections.channelMemberships.utils.writeInsert({
       id: channelMembershipKey("th_gdm_1", "peer_1", "notify"),

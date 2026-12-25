@@ -367,7 +367,7 @@ export function buildNotificationEligibilityQuery(
       hasAttention: sql<boolean>`(${attention})`.as("has_attention"),
       isUnread: sql<boolean>`
         ${communityMessage.deletedAt} IS NULL
-        AND COALESCE(${communityMessage.type}, 'default') != 'system'
+        AND COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')
         AND ${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))
       `.as("is_unread"),
       isReadable: sql<boolean>`(${and(

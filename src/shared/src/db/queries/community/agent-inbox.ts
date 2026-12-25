@@ -100,7 +100,7 @@ import { listMessagesBySeq, SEQ_MESSAGE_COLUMNS, type RawSeqMessage } from "./me
 export { listMessagesBySeq };
 export type RawAgentMessage = RawSeqMessage;
 
-const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
+const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`;
 const channelJoinBaselineGuard = sql`
   ${communityMessage.createdAt} > COALESCE(
     ${communityChannelMember.addedAt},

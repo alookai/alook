@@ -74,17 +74,31 @@ describe("DmView real read observer gating", () => {
     entry.channel = { ...entry.channel, id: "dm-1" }
     entry.access = { ...entry.access, channelId: "dm-1" }
     entry.surfaceReceipt = { channelId: "dm-1", surfaceKind: "dm" }
-    entry.readState = { channelId: "dm-1", lastReadMessageId: "m-1", lastReadAt: "2026-10-01T00:00:01.000Z", lastReadSeq: 1 }
+    entry.readState = { channelId: "dm-1", lastReadMessageId: "m-1", lastReadAt: "2026-10-01T00:00:01.000Z", lastReadSeq: 3 }
     entry.readStateRevision = 5
     entry.messages = [
-      messageResourceFixture({ id: "m-1", channelId: "dm-1", authorId: "peer", seq: 1, content: "Already read", createdAt: "2026-10-01T00:00:01.000Z" }),
-      messageResourceFixture({ id: "m-2", channelId: "dm-1", authorId: "peer", seq: 2, content: "Unread DM", createdAt: "2026-10-01T00:00:02.000Z" }),
+      messageResourceFixture({
+        id: "m-th", channelId: "dm-1", authorId: "peer", seq: 1, type: "system",
+        systemKind: "thread", content: "Hidden opener", createdAt: "2026-10-01T00:00:00.000Z",
+      }),
+      messageResourceFixture({
+        id: "m-sys", channelId: "dm-1", authorId: "peer", seq: 2, type: "system",
+        content: "Visible system", createdAt: "2026-10-01T00:00:00.500Z",
+      }),
+      messageResourceFixture({
+        id: "m-1", channelId: "dm-1", authorId: "peer", seq: 3, content: "Already read",
+        createdAt: "2026-10-01T00:00:01.000Z",
+      }),
+      messageResourceFixture({
+        id: "m-2", channelId: "dm-1", authorId: "peer", seq: 4, content: "Unread DM",
+        createdAt: "2026-10-01T00:00:02.000Z",
+      }),
     ]
     entry.profiles = [
       profileResourceFixture({ id: "peer", name: "Peer" }),
       profileResourceFixture({ id: "viewer", name: "Viewer" }),
     ]
-    entry.page = { ...entry.page, latestSeq: 2, olderCursor: null, hasMoreOlder: false }
+    entry.page = { ...entry.page, latestSeq: 4, olderCursor: null, hasMoreOlder: false }
     await seedConversationEntry(owner.client, entry)
 
     const readCalls: Array<{ url: string; body: unknown }> = []
@@ -118,6 +132,8 @@ describe("DmView real read observer gating", () => {
 
       const msg = view.container.querySelector<HTMLElement>('[data-msg-id="m-2"]')
       expect(msg).not.toBeNull()
+      expect(view.container.querySelector('[data-msg-id="m-th"]')).toBeNull()
+      expect(view.container.querySelector('[data-msg-id="m-sys"]')).not.toBeNull()
       expect(activeObserversFor(msg!)).toHaveLength(0)
       expect(readCalls).toEqual([])
 

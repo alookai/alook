@@ -157,6 +157,20 @@ describe("DM sidechat pure-reuse API routes", () => {
   it("supports listing, hasSidechats, entry, rename, delete-403, inbox isolation, --ask, and approval routing", async () => {
     const ownerH = humanHeaders("tok-owner")
     const botH = botHeaders()
+    // Bug #1: DM thread openers persist type="thread_created", wire as { type:"system", systemKind:"thread" }, and skip unread/wakes.
+    const openerRow = sqlite
+      .prepare("SELECT type FROM community_message WHERE channel_id = 'dm_bot' AND seq = 1")
+      .get() as { type: string }
+    const dmBotRow = sqlite
+      .prepare("SELECT last_visible_seq FROM community_channel WHERE id = 'dm_bot'")
+      .get() as { last_visible_seq: number }
+    expect(openerRow.type).toBe("thread_created")
+    expect(dmBotRow.last_visible_seq).toBe(0)
+    expect(wakeCommands).toHaveLength(0)
+    const dmMsgs = await getJson<{ messages: Array<{ type: string; systemKind?: string }> }>(
+      "/api/community/channels/dm_bot/messages", ownerH,
+    )
+    expect(dmMsgs.messages[0]).toMatchObject({ type: "system", systemKind: "thread" })
     // 1. DMs hasSidechats + GET /:id canCreateDiscussion + ?entry=1 + GET /:id/threads
     const dmsJson = await getJson<{ conversations: Array<{ id: string; hasSidechats?: boolean }> }>("/api/community/users/me/dms", ownerH)
     expect(dmsJson.conversations.find((d) => d.id === "dm_bot")?.hasSidechats).toBe(true)

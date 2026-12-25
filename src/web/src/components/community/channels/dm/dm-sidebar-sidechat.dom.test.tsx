@@ -47,6 +47,16 @@ const makeThreadsRead = (dmId: string, threads: Array<{ id: string; name: string
   page: { nextCursor: null, hasMore: false },
 })
 
+const seedBotProfile = (registry: NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>) =>
+  registry.collections.profiles.utils.writeInsert({
+    id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1,
+    kind: "bot", ownerUserId: "viewer", presence: "online",
+  })
+const makeScope = (id: string, parentChannelId: string, lastUnreadSeq: number) => ({
+  scopeId: id, serverId: null, channelId: id, parentChannelId, ordinaryUnread: true, passiveUnread: false,
+  attentionCount: 0, unreadCount: 1, lastUnreadSeq, lastAttentionSeq: 0,
+})
+
 afterEach(() => { apiFetchMock.mockReset(); vi.mocked(toast.error).mockClear() })
 
 describe("DM sidebar pure-reuse sidechats", () => {
@@ -54,15 +64,8 @@ describe("DM sidebar pure-reuse sidechats", () => {
     const onPickDm = vi.fn()
     const dm = makeBotDm()
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
-    const view = renderCommunity(
-      <DmSidebar dms={[dm]} activeDm={null} onPickDm={onPickDm} onShowFriends={vi.fn()} />,
-    )
-    await act(async () => {
-      await registry.collections.profiles.utils.writeInsert({
-        id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1,
-        kind: "bot", ownerUserId: "viewer", presence: "online",
-      })
-    })
+    const view = renderCommunity(<DmSidebar dms={[dm]} activeDm={null} onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    await act(async () => { await seedBotProfile(registry) })
     const addBtn = screen.getByTestId(tid.dmBotSidechatNew("bot-alli"))
     expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
     expect(view.container.textContent?.toLowerCase()).not.toMatch(/clone|daemon/)
@@ -92,18 +95,12 @@ describe("DM sidebar pure-reuse sidechats", () => {
     }
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const client = registry.queryClient
-    const view = renderCommunity(
-      <DmSidebar dms={[dm, groupDm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />,
-    )
+    const view = renderCommunity(<DmSidebar dms={[dm, groupDm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
     await act(async () => {
-      await registry.collections.profiles.utils.writeInsert({
-        id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1,
-        kind: "bot", ownerUserId: "viewer", presence: "online",
-      })
+      await seedBotProfile(registry)
       ingestDms(registry, {
         conversations: [dmListRowFixture({
-          id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011",
-          avatar: "A", status: "online", preview: "",
+          id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", status: "online", preview: "",
         })],
       })
       await registry.collections.channels.utils.writeInsert([
@@ -111,16 +108,8 @@ describe("DM sidebar pure-reuse sidechats", () => {
         makeChannelRow("ch-hist-1", "Older topic"),
       ])
       await registry.collections.attentionScopes.utils.writeInsert([
-        {
-          scopeId: "ch-hist-1", serverId: null, channelId: "ch-hist-1",
-          parentChannelId: "dm-alli", ordinaryUnread: true, passiveUnread: false,
-          attentionCount: 0, unreadCount: 1, lastUnreadSeq: 3, lastAttentionSeq: 0,
-        },
-        {
-          scopeId: "th-gdm-1", serverId: null, channelId: "th-gdm-1",
-          parentChannelId: "gdm-1", ordinaryUnread: true, passiveUnread: false,
-          attentionCount: 0, unreadCount: 1, lastUnreadSeq: 2, lastAttentionSeq: 0,
-        },
+        makeScope("ch-hist-1", "dm-alli", 3),
+        makeScope("th-gdm-1", "gdm-1", 2),
       ])
       registry.runtime.ws.actions.applyBotRuntimeSnapshot([{
         botId: "bot-alli", machineId: "m1", online: true, state: "working",

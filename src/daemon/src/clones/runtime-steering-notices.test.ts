@@ -623,18 +623,20 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1));
       expect(sessions[0]!.sent[0]).toContain("/.dm/gus#1813/#9");
       expect(mainNotices.some((t) => t.includes("Started handling /.dm/gus#1813/#9"))).toBe(true);
-      // P2: owner handle rename persists updated ownerDmRef to disk, refreshes live broker voucher & workspace AGENTS.md
+      // P2: owner handle rename persists trimmed ownerDmRef to disk, refreshes voucher & atomically rewrites AGENTS.md
       const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
       const renamedVch = broker.mintClone("bot-1", liveHandle, "rk_1", ["read", "send"], {
         channelId: "ch_dm_9",
         ref: "/.dm/gus#1813/#9",
       });
-      await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus_renamed#1813/#9", 1);
+      await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "  /.dm/gus_renamed#1813/#9  ", 1);
       expect(runtime.store.getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
       expect(new LocalClonesStore(stateDir).getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
       const checkedRenamed = broker.check(`Bearer ${renamedVch.voucher}`);
       expect(checkedRenamed.ok && checkedRenamed.reg.clone?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
-      expect(fs.readFileSync(path.join(sessions[0]!.workingDirectory!, "AGENTS.md"), "utf8")).toContain("/.dm/gus_renamed#1813/#9");
+      const cloneWorkDir = sessions[0]!.workingDirectory!;
+      expect(fs.readFileSync(path.join(cloneWorkDir, "AGENTS.md"), "utf8")).toContain("/.dm/gus_renamed#1813/#9");
+      expect(fs.readdirSync(cloneWorkDir).filter((f) => f.startsWith("AGENTS.md.tmp."))).toEqual([]);
       await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_9", "/.dm/gus#1813/#9", 1);
 
       // 2. turn_failed BEFORE turn_started keeps admittedSeq=0 -> retried automatically
@@ -681,6 +683,10 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(wokeExpired).toBe(true);
       expect(runtime.listActiveClones("bot-1")[0]).toMatchObject({ handle, ownerDmRef: "/.dm/gus#1813/#9" });
       await vi.waitFor(() => expect(sessions[3]?.sent[0]).toContain("#4"));
+      // Bug #5 + P1-3: empty title defaults to "New chat" and whitespace-padded channelRef is trimmed
+      expect(await runtime.wakeOrCreateSidechatClone("bot-1", "ch_dm_empty", "  /.dm/gus#1813/#10  ", 1)).toBe(true);
+      expect(runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")?.record)
+        .toMatchObject({ purpose: "New chat", ownerDmRef: "/.dm/gus#1813/#10" });
     } finally {
       nowSpy.restore();
       await runtime.closeAll();
@@ -694,47 +700,22 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
     globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
       fetchCalls += 1;
       lastThreadName = (JSON.parse(String(init?.body ?? "{}")) as { name?: string }).name ?? "";
-      await new Promise<void>((r) => {
-        releaseFetch = r;
-      });
+      await new Promise<void>((r) => { releaseFetch = r; });
       return new Response(
         JSON.stringify({ id: "ch_late", ref: "/.dm/gus#1813/#99" }),
         { status: 201, headers: { "content-type": "application/json" } },
       );
     }) as typeof fetch;
-    const rt2 = new LocalCloneRuntime({
-      stateDir: makeTmpDir("alook-p13-"),
-      broker: new CredentialBroker({
-        upstreamBaseUrl: "http://127.0.0.1:9999",
-        voucherDir: makeTmpDir("alook-vch-p13-"),
-      }),
-      storeOptions: { maxClonesPerAgent: 1 },
-      resolveMainAgent: () => ({
-        handle: "Main#1234",
-        name: "Main",
-        runnerKey: "rk_1",
-        online: true,
-        workingDirectory: mainDir,
-      }),
+    const makeRt = (prefix: string, storeOptions?: { maxClonesPerAgent?: number }) => new LocalCloneRuntime({
+      stateDir: makeTmpDir(prefix),
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9999", voucherDir: makeTmpDir(`${prefix}v-`) }),
+      ...(storeOptions ? { storeOptions } : {}),
+      resolveMainAgent: () => ({ handle: "Main#1234", name: "Main", runnerKey: "rk_1", online: true, workingDirectory: mainDir }),
       openSession: async () => new FakeCloneSession(),
       deliverToMain: () => {},
     });
-    const rt3 = new LocalCloneRuntime({
-      stateDir: makeTmpDir("alook-p13-close-"),
-      broker: new CredentialBroker({
-        upstreamBaseUrl: "http://127.0.0.1:9999",
-        voucherDir: makeTmpDir("alook-vch-p13-close-"),
-      }),
-      resolveMainAgent: () => ({
-        handle: "Main#1234",
-        name: "Main",
-        runnerKey: "rk_1",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => new FakeCloneSession(),
-      deliverToMain: () => {},
-    });
+    const rt2 = makeRt("alook-p13-", { maxClonesPerAgent: 1 });
+    const rt3 = makeRt("alook-p13-close-");
     try {
       rt2.store.createClone("bot-1", "Main#1234", "Existing");
       await expect(rt2.createClone("bot-1", "   ")).rejects.toMatchObject({ code: "purpose_required" });

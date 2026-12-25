@@ -97,7 +97,7 @@ describe("buildCliSystemPrompt", () => {
     expect(bound).toContain("/.dm/alice#0001/#7");
     expect(bound).toContain("send durable updates");
     expect(bound).toContain("channel list|history|member|rename");
-    expect(bound).toContain("page preview|read|list|upload|write|asset");
+    expect(bound).toContain("page preview|read|list|upload|write|state|asset");
     expect(bound).toContain("platform machine|bot|server");
     expect(bound).toContain("schedule list|create");
     expect(bound).not.toContain("clone_read_only");

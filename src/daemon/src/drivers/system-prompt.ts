@@ -235,10 +235,10 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
   }
 
   const aiToAiRules =
-    "prioritize accuracy, concrete evidence, and paths; skip pure \"Ack / starting\" replies — report to "
+    "prioritize accuracy, concrete evidence, and paths. Skip pure \"Ack / starting\" replies — report to "
     + `@${parentHandle} when blocked, finished, or persisting durable memory/rule/preference updates, `
-    + "mention @<clone-handle> for siblings, and do not prolong finished threads (text-only, no 1 KiB cap; "
-    + "put long outputs in local files).";
+    + "mention @<clone-handle> for siblings, and do not prolong finished threads (text-only, no 1 KiB body "
+    + "cap; put long outputs in local files).";
 
   lines.push(
     input.ownerDmRef
@@ -250,7 +250,8 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
         + `reads; cloud writes and main-bot self-resources return \`403\` — report via @${parentHandle}.`,
     `- **Memory & rules**: never edit main memory or \`commit\`; send durable updates to @${parentHandle} in \`${channelBase}\`.`,
     "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook "
-      + `context and communicate ${input.ownerDmRef ? `with ${config.ownerHandle ?? "your owner"} in ${input.ownerDmRef} and with @${parentHandle} ` : ""}`
+      + "context and communicate "
+      + (input.ownerDmRef ? `with ${config.ownerHandle ?? "your owner"} in ${input.ownerDmRef} and with @${parentHandle} ` : "")
       + `in ${channelBase} only via \`${CLI}\`.`,
     input.ownerDmRef
       ? `- **Messaging**: in **${input.ownerDmRef}** (owner-facing), lead with the conclusion, keep replies `

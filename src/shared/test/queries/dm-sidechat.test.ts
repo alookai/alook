@@ -95,7 +95,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
   it("covers append, authz, readability, attachments, notices, attention, inbox, read-state, and approval targeting", async () => {
     const { sqlite, db } = seedDmFixture()
     const opener = await appendMessage(db, {
-      channelId: "dm_bot", authorId: "bot_u", content: "Side 1", type: "system", advanceAuthorRead: false,
+      channelId: "dm_bot", authorId: "bot_u", content: "Side 1", type: "thread_created", advanceAuthorRead: false,
       forumThread: { id: "th_active", serverId: null, name: "Side 1", creatorId: "owner_u", participantIds: ["owner_u", "bot_u"] },
     })
     expect(opener.message.seq).toBe(1)

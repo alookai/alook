@@ -71,7 +71,7 @@ const hasUnreadAfterSeqInChannelSql = (
   WHERE k_rem.channel_id = ${channelIdRef}
     AND k_rem.seq > ${watermarkSeqExpr}
     AND k_rem.deleted_at IS NULL
-    AND COALESCE(k_rem.type, 'default') != 'system'
+    AND COALESCE(k_rem.type, 'default') NOT IN ('system', 'thread_created')
     AND (
       k_rem.author_id != ${accountId}
       OR (
@@ -591,7 +591,7 @@ export function buildAuthorCursorStatements(
         and(
           eq(otherMsg.channelId, communityMessage.channelId),
           isNull(otherMsg.deletedAt),
-          sql`COALESCE(${otherMsg.type}, 'default') != 'system'`,
+          sql`COALESCE(${otherMsg.type}, 'default') NOT IN ('system', 'thread_created')`,
           ne(otherMsg.authorId, cmd.authorId),
           ne(otherMsg.id, communityMessage.id),
           ne(otherMsg.id, cmd.replyToId),
