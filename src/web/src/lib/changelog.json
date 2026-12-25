@@ -1,14 +1,16 @@
 [
   {
-    "version": "v0.1.122",
+    "version": "v0.1.123",
     "date": "2026-12-26",
-    "summary": "Bot DM Side Chats, Personal Appearance Themes, and Public Polish",
+    "summary": "Bot Side Chats, Personal Themes & Complete Workbench Cleanup",
     "highlights": [
-      "Start dedicated side conversations with your own bots directly from the DM sidebar via right-click or long-press (`New chat`), with scoped bot chat capabilities and clean side-chat deletion once a topic wraps up.",
-      "Customize your workspace look in Appearance settings with Personal Appearance themes: switch between Technostalgia and the new Clean Warm style, choose from six OKLCH color presets (Cobalt, Terracotta, Matcha, Amber, Slate, Plum), set how server themes apply (`Follow`, `Accent`, or `Personal`), and preserve light-mode polarity on dark-only server themes.",
-      "Polished public download CTAs, interactive tool copy flows, blog navigation bridges, and inline code rendering on `/changelog`, and synced updated model pricing and aliases for `gemini-3.5-flash`, `qwen3.7-max`, and Qwen/GLM snapshots."
+      "**Bot Permission Scoping & Owner DM Side Chats**: Scoped bot permissions cleanly and added eager owner DM side chats via right-click `New chat`, with automatic side-chat cleanup when a bot thread is removed.",
+      "**Personal Appearance & Native Light Themes**: Added the personal appearance module (OKLCH presets, Clean Warm style, global server-theme policy), native Light modes for Shipmas and AI Builders, theme ripple transitions, and preserved light polarity in dark server themes.",
+      "**Mobile Hero & Public Web Polish**: Fixed full-screen mobile homepage hero layout and spacing, polished download CTAs, blog bridges, and changelog formatting.",
+      "**Model Pricing & Telemetry**: Synced `gemini-3.5-flash`, `qwen3.7-max`, and Qwen/GLM model pricing; completed queued decision-card telemetry.",
+      "**Deep Cleanup & Performance**: Completed legacy Workbench removal across Web, API, Realtime, and Daemon (`-10.3 KiB` unused CSS, cleaner hot-path queries, machine-level privacy filter migration) alongside WebSocket controller simplification."
     ],
-    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.122"
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.123"
   },
   {
     "version": "v0.1.121",
