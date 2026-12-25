@@ -143,6 +143,7 @@ type ContentImageProps = Omit<
   errorLabel?: ReactNode
   retryLabel?: string
   onActivate?: (event: MouseEvent<HTMLButtonElement>) => void
+  onActivateIntent?: () => void
   activateLabel?: string
   onReady?: (image: HTMLImageElement) => void
   onStateChange?: (status: RemoteImageStatus) => void
@@ -164,6 +165,7 @@ function ContentImageAttempt({
   errorLabel = "Image failed to load",
   retryLabel = "Retry",
   onActivate,
+  onActivateIntent,
   activateLabel,
   onReady,
   onStateChange,
@@ -261,6 +263,9 @@ function ContentImageAttempt({
           type="button"
           aria-label={activateLabel ?? `Open ${alt}`}
           onClick={onActivate}
+          onPointerEnter={onActivateIntent}
+          onFocus={onActivateIntent}
+          onTouchStart={onActivateIntent}
           className="absolute inset-0 z-1 block size-full cursor-pointer alook-rounded-inherit bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       )}

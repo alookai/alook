@@ -23,11 +23,15 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogContent: host("dialog-content"),
   DialogTitle: host("dialog-title"),
 }))
-vi.mock("./shell-overlays-bundle", () => ({
+vi.mock("../settings/user-settings", () => ({
   UserSettings: host("user-settings"),
+}))
+vi.mock("./media-overlays-bundle", () => ({
   ImageLightbox: host("image-lightbox"),
   AttachmentPreviewSheet: host("attachment-sheet"),
   ForwardedMessagesSheet: host("forwarded-messages-sheet"),
+}))
+vi.mock("../image-crop-dialog", () => ({
   ImageCropDialog: host("crop-dialog"),
 }))
 vi.mock("../social/profile-card", () => ({

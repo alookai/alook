@@ -10,6 +10,7 @@ import { useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import { useMessageImageStackThrow, type StackThrowPhase } from "@/hooks/community/use-message-image-stack-throw"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHoverCollapseDwell } from "@/hooks/use-hover-dwell"
+import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { useFileDownload } from "@/lib/file-download"
@@ -232,6 +233,7 @@ export function MessageImageStack({
 }) {
   const overlayHost = useMessageOverlayHost()
   const hoverCapable = useHoverCapable()
+  const preloadMediaOverlays = useOptionalMediaOverlaysPreload()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const cardMeasureRef = useRef<HTMLDivElement | null>(null)
   const dragGestureRef = useRef<DragSwipeGesture | null>(null)
@@ -394,6 +396,7 @@ export function MessageImageStack({
   }
 
   const handlePointerEnter = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!selectMode && onPreviewImage) preloadMediaOverlays()
     if (selectMode || touchOnlyMode || event.pointerType === "touch") return
     if (isScrollHoverSuppressed()) return
     cancelCollapseTimer()
@@ -490,6 +493,7 @@ export function MessageImageStack({
   }
 
   const handleFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (!selectMode && onPreviewImage) preloadMediaOverlays()
     if (selectMode || touchOnlyMode) return
     if (!isFocusVisibleTarget(event.target)) {
       setFocused(false)
@@ -509,6 +513,7 @@ export function MessageImageStack({
   }
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (!selectMode && onPreviewImage) preloadMediaOverlays()
     suppressNextClickRef.current = false
     if (selectMode || event.touches.length !== 1) {
       cancelDrag()

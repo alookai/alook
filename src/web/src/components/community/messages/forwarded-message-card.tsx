@@ -106,11 +106,13 @@ function ForwardedCardTriggerButton({
   ariaLabel,
   disabled,
   onClick,
+  onIntent,
   children,
 }: {
   ariaLabel: string
   disabled: boolean
   onClick?: () => void
+  onIntent?: () => void
   children: ReactNode
 }) {
   return (
@@ -120,6 +122,9 @@ function ForwardedCardTriggerButton({
       disabled={disabled}
       aria-label={ariaLabel}
       onClick={onClick}
+      onPointerEnter={onIntent}
+      onFocus={onIntent}
+      onTouchStart={onIntent}
       className={cn(
         "group/forward flex w-full min-w-0 items-center gap-2 alook-rounded-t-inherit alook-rounded-b-inherit-last px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
         disabled
@@ -155,6 +160,7 @@ function ConnectedForwardedCardTrigger({
     <ForwardedCardTriggerButton
       ariaLabel={ariaLabel}
       disabled={disabled}
+      onIntent={disabled ? undefined : ui.preloadMediaOverlays}
       onClick={() => {
         if (disabled) return
         open(target, ui.previewForwardedMessages)

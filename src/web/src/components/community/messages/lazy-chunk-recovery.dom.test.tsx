@@ -13,6 +13,9 @@ afterEach(() => {
   vi.doUnmock("./media/markdown-block-sheets-bundle")
   vi.doUnmock("./message-rich-blocks-bundle")
   vi.doUnmock("../shell/shell-overlays-bundle")
+  vi.doUnmock("../shell/media-overlays-bundle")
+  vi.doUnmock("../settings/user-settings")
+  vi.doUnmock("../settings/server-settings")
   vi.doUnmock("../shell/quick-switcher-dialog")
   vi.doUnmock("./emoji-picker-interactive")
   vi.doUnmock("../social/profile-card")
@@ -40,26 +43,43 @@ describe("Community lazy chunk transient rejection recovery", () => {
     vi.doMock("sonner", () => ({ toast: { error } }))
     vi.doMock("../shell/quick-switcher-dialog", () => ({ QuickSwitcherDialog: () => null }))
     let attempts = 0
-    vi.doMock("../shell/shell-overlays-bundle", () => {
+    vi.doMock("../shell/media-overlays-bundle", () => {
       attempts += 1
       if (attempts === 1 || (attempts === 2 && sibling === "fails")) {
         return Promise.reject(new Error("transient overlay chunk failure"))
       }
       return Promise.resolve({
-        MessageContextSheet: () => <div>Context loaded</div>,
+        AttachmentPreviewSheet: () => <div>Attachment loaded</div>,
+        ForwardedMessagesSheet: () => null,
         ImageLightbox: ({ image, onClose }: { image: ImagePreview | null; onClose: () => void }) =>
           <button type="button" onClick={onClose}>{image?.name ?? "Closed preview"}</button>,
       })
     })
     const { ShellFrameOverlays } = await import("../shell/shell-frame-overlays")
-    const { LazyMessageContextSheet } = await import("./message-context-sheet-lazy")
     const photo = { key: "a:0", originalUrl: "/photo", name: "photo.png" }
+    const siblingAttachment = { id: "att-1", kind: "file" as const, name: "notes.txt", url: "/notes.txt" }
+    const siblingClose = vi.fn()
     function Host() {
       const [preview, setPreview] = useState<ImagePreview | null>(null)
+      const [attachmentPreview, setAttachmentPreview] = useState<typeof siblingAttachment | null>(null)
       const closePreview = useCallback(() => setPreview(null), [])
-      const controller = { currentUser: { id: "self" }, preview, closePreview, editingProfile: false }
+      const onAttachmentPreviewOpenChange = useCallback((next: boolean) => {
+        if (!next) {
+          siblingClose(false)
+          setAttachmentPreview(null)
+        }
+      }, [])
+      const controller = {
+        currentUser: { id: "self" },
+        preview,
+        closePreview,
+        attachmentPreview,
+        onAttachmentPreviewOpenChange,
+        editingProfile: false,
+      }
       return <>
         <button type="button" disabled={!!preview} onClick={() => setPreview(photo)}>Open photo</button>
+        <button type="button" onClick={() => setAttachmentPreview(siblingAttachment)}>Open attachment</button>
         <ShellFrameOverlays controller={controller as never} breakpoint="desktop" />
       </>
     }
@@ -72,14 +92,11 @@ describe("Community lazy chunk transient rejection recovery", () => {
       expect(open).toBeEnabled()
     })
     expect(attempts).toBe(1)
-    const siblingClose = vi.fn()
-    const context = render(<LazyMessageContextSheet open onOpenChange={siblingClose}
-      channelId="c1" targetSeq={1} onOpenProfile={vi.fn()} />)
-    if (sibling === "loads") await waitFor(() => expect(context.getByText("Context loaded")).toBeVisible())
+    fireEvent.click(view.getByRole("button", { name: "Open attachment" }))
+    if (sibling === "loads") await waitFor(() => expect(view.getByText("Attachment loaded")).toBeVisible())
     else {
       await dismissFailure()
       expect(siblingClose).toHaveBeenCalledWith(false)
-      context.unmount()
     }
     expect(attempts).toBe(2)
     expect(view.queryByText("Closed preview")).toBeNull()
@@ -437,7 +454,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     vi.useFakeTimers()
     const pending = Promise.withResolvers<{ UserSettings: () => ReactNode }>()
     vi.doMock("../shell/quick-switcher-dialog", () => ({ QuickSwitcherDialog: () => null }))
-    vi.doMock("../shell/shell-overlays-bundle", () => pending.promise)
+    vi.doMock("../settings/user-settings", () => pending.promise)
 
     const { ShellFrameOverlays } = await import("../shell/shell-frame-overlays")
     function UserSettingsHost() {
@@ -476,7 +493,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
 
   it("renders closable cold-open Skeleton fallback with error recovery for ServerSettings", async () => {
     const pending = Promise.withResolvers<{ ServerSettings: () => ReactNode }>()
-    vi.doMock("../shell/shell-overlays-bundle", () => pending.promise)
+    vi.doMock("../settings/server-settings", () => pending.promise)
     vi.doMock("next/navigation", () => ({
       useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }),
       usePathname: () => "/c/channels/target",
@@ -711,7 +728,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
     const removeBlocker = registerAutoReloadBlocker(() => true)
     vi.doMock("../shell/quick-switcher-dialog", () => ({ QuickSwitcherDialog: () => null }))
-    vi.doMock("../shell/shell-overlays-bundle", () => Promise.reject(
+    vi.doMock("../shell/media-overlays-bundle", () => Promise.reject(
       Object.assign(new Error("Loading chunk lightbox failed"), { name: "ChunkLoadError" }),
     ))
     try {

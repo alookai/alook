@@ -1,8 +1,10 @@
 "use client"
 
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
+import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
 import { cn } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
 import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { FileAudio, FileCode2, FileVideo } from "lucide-react"
@@ -21,11 +23,12 @@ import {
   useFileDownload,
 } from "@/lib/file-download"
 
-const PanePreview = createPreloadableLazy(
+const panePreviewLazy = createPreloadableLazy(
   () => import("./attachment-preview-sheet").then(module => module.AttachmentPreviewSheet),
   undefined,
   { label: "attachment" },
-).Component
+)
+const PanePreview = panePreviewLazy.Component
 
 const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
   image: FileImage,
@@ -112,6 +115,7 @@ function FileAttachmentCard({
   contextMenuDisabled?: boolean
 }) {
   const openPane = useOpenDesktopPane()
+  const preloadMediaOverlays = useOptionalMediaOverlaysPreload()
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const preview = onPreview && openPane && attachment.id
     ? (file: FileAttachment) => openPane({
@@ -152,6 +156,14 @@ function FileAttachmentCard({
         ? (download.state.status === "downloading" ? download.cancel() : void download.start())
         : undefined
   )
+  const handlePreviewIntent = canPreview
+    ? () => {
+        preloadMediaOverlays()
+        if (openPane && attachment.id && !isDataSaverEnabled()) {
+          void panePreviewLazy.preload().catch(() => undefined)
+        }
+      }
+    : undefined
   const card = (
     <button
       type="button"
@@ -159,6 +171,9 @@ function FileAttachmentCard({
       data-testid={tid.attachmentCard(attachment.name)}
       data-attachment-category={presentation.category}
       onClick={handlePrimaryAction}
+      onPointerEnter={handlePreviewIntent}
+      onFocus={handlePreviewIntent}
+      onTouchStart={handlePreviewIntent}
       className={cn("flex w-full max-w-[320px] items-center gap-2 rounded-lg border border-border bg-card p-2 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground", embedded && "rounded-none border-0 border-t")}
       aria-label={detailText ? `${action} ${attachment.name}, ${detailText}` : `${action} ${attachment.name}`}
       aria-busy={!canPreview && download.state.status === "downloading"}

@@ -10,3 +10,25 @@
     grid-template-rows: 4rem minmax(0, 1fr);
   }
 }
+
+@keyframes settings-skeleton-shimmer-reveal {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.skeletonShimmerDelayed {
+  opacity: 0;
+  animation: settings-skeleton-shimmer-reveal 120ms ease-out 120ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeletonShimmerDelayed {
+    opacity: 1;
+    animation: none;
+  }
+}

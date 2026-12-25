@@ -5,6 +5,7 @@ import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
 import { resolveStickerDisplayUrl, useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, findLightboxSourceRect, type FlightRect } from "@/lib/motion/lightbox-flight"
@@ -30,6 +31,7 @@ export function MessageImageAttachment({
 }) {
   const download = useFileDownload(attachment)
   const hoverCapable = useHoverCapable()
+  const preloadMediaOverlays = useOptionalMediaOverlaysPreload()
   const saveMeme = useSaveAttachmentToMemes(attachment.id, attachment.url)
 
   const isSticker = attachment.displayMode === "sticker"
@@ -55,6 +57,7 @@ export function MessageImageAttachment({
       loading={isSticker ? "eager" : "lazy"}
       fetchPriority={isSticker ? "high" : undefined}
       onActivate={handleActivate}
+      onActivateIntent={handleActivate ? preloadMediaOverlays : undefined}
       frameClassName={cn(
         "block max-w-full",
         isSticker

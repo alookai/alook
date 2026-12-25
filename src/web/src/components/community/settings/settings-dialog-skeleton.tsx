@@ -5,9 +5,14 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { tid } from "@/lib/community/testids"
+import { cn } from "@/lib/utils"
 import styles from "./settings-shell.module.css"
 
 const NAV_SKELETON_COUNT = 5
+const SHIMMER_DELAY_CLASS = cn(
+  styles.skeletonShimmerDelayed,
+  "motion-reduce:animate-none motion-reduce:opacity-100",
+)
 
 export function SettingsDialogSkeleton({
   onClose,
@@ -28,7 +33,7 @@ export function SettingsDialogSkeleton({
       <header className="col-start-1 row-start-1 flex h-16 min-w-0 items-center px-4 sm:col-start-2 sm:px-8">
         <div className="min-w-0 flex-1">
           {titleId && <span id={titleId} className="sr-only">{label}</span>}
-          <div aria-hidden="true" className="mx-auto w-full max-w-xl">
+          <div aria-hidden="true" className={cn("mx-auto w-full max-w-xl", SHIMMER_DELAY_CLASS)}>
             <Skeleton className="h-5 w-32 rounded" />
           </div>
         </div>
@@ -50,7 +55,10 @@ export function SettingsDialogSkeleton({
         className="col-start-1 row-start-2 flex min-h-0 min-w-0 items-center gap-1 px-3 pb-3 sm:row-span-2 sm:row-start-1 sm:flex-col sm:items-stretch sm:gap-2 sm:px-4 sm:pt-15 sm:pb-4"
       >
         {Array.from({ length: NAV_SKELETON_COUNT }).map((_, index) => (
-          <Skeleton key={index} className="h-11 flex-1 rounded-md sm:h-9 sm:w-full sm:flex-none" />
+          <Skeleton
+            key={index}
+            className={cn("h-11 flex-1 rounded-md sm:h-9 sm:w-full sm:flex-none", SHIMMER_DELAY_CLASS)}
+          />
         ))}
       </div>
 
@@ -58,7 +66,7 @@ export function SettingsDialogSkeleton({
         aria-hidden="true"
         className="col-start-1 row-start-3 min-h-0 min-w-0 bg-background px-4 pt-6 pb-4 sm:col-start-2 sm:row-start-2 sm:rounded-tl-xl sm:p-8 sm:pt-4"
       >
-        <div className="mx-auto w-full max-w-xl space-y-6">
+        <div className={cn("mx-auto w-full max-w-xl space-y-6", SHIMMER_DELAY_CLASS)}>
           <div className="flex items-center gap-4">
             <Skeleton className="size-16 shrink-0 rounded-full" />
             <div className="flex-1 space-y-2">
