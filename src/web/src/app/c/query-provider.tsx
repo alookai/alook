@@ -31,6 +31,7 @@ import { useRouter } from "next/navigation"
 import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-lifecycle"
 import { registerAccountCacheResetHook, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { clearKnownLoadedImageSources } from "@/components/remote-image/remote-image-attempt"
+import { clearDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding"
 import { isCommunityAccountCleanForAutoReload } from "@/lib/community/auto-reload-cleanliness"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
 import {
@@ -50,6 +51,7 @@ import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-c
 registerAccountCacheResetHook(clearKnownLoadedImageSources)
 registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
+registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
 
 function createRestoreGate() {
   let release!: () => void

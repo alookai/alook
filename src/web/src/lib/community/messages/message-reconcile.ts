@@ -10,6 +10,7 @@ import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotTo
 import { verifiedArchivedForumEntry } from "@/lib/community/navigation/conversation-qualification"
 import { ConversationReadTimeoutError, withConversationReadDeadline, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
 import { ApiError, isAbortError } from "@/lib/errors"
+import { observeDesktopOnboardingSetupReplyMessages } from "@/lib/community/desktop-onboarding"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
@@ -426,7 +427,9 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
             ? [prefetched.page, cached] : [...(cached ? [cached] : []), ...(prefetched ? [prefetched.page] : [])]
           const pending = [refreshed, ...(prefetched ? [prefetched.page] : [])].filter(page => !published.has(page))
           if (pending.length) {
-            await publishCommunityMessages(queryClient, { channelId: scopeId, messages: pending.flatMap(page => page.messages), relatedMessages: pending.flatMap(page => page.relatedMessages ?? []), profiles: [...new Map(pending.flatMap(page => page.profiles).map(profile => [profile.id, profile])).values()], refs: mergePendingMessageRefs(pending), proof: { token, signal } })
+            const pendingMessages = pending.flatMap(page => page.messages)
+            await publishCommunityMessages(queryClient, { channelId: scopeId, messages: pendingMessages, relatedMessages: pending.flatMap(page => page.relatedMessages ?? []), profiles: [...new Map(pending.flatMap(page => page.profiles).map(profile => [profile.id, profile])).values()], refs: mergePendingMessageRefs(pending), proof: { token, signal } })
+            observeDesktopOnboardingSetupReplyMessages(scopeId, pendingMessages)
             for (const page of pending) published.add(page)
           }
           const initialMode = messageWindowIdentity(key)?.initial.mode
