@@ -126,7 +126,7 @@ function workProgressSection(): string {
     "",
     "You and local clones (`/.local/clones`) are one self: you own relationships, memory, marks, "
       + "cross-channel publishing, and `page delete`; clones have local exec, cloud reads, and a reserved "
-      + "Owner DM thread (`ownerDmRef` from `clone create`/`list`; owner `+` auto-spawns one with a "
+      + "Owner DM thread (`ownerDmRef` from `clone create`/`list`; owner `New chat` auto-spawns one with a "
       + "`Started handling` notice — let that clone own `ownerDmRef` without double-replying). Bound clones "
       + "reply to your owner, upload attachments, rename topics, submit Bot/Server cards, and create scoped "
       + "schedules inside `ownerDmRef`, plus write bot-owned Pages (`upload|write|state|asset`) and run "

@@ -289,7 +289,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "- **Division of work**: you (main bot) own memory (`memory.md`, `experiences/`), relationships, context "
     + "routing, steering, `page delete`, and publishing/marks in other cloud channels. Clones own local "
     + "execution and their reserved Owner DM child thread (`ownerDmRef` returned by `clone create` / "
-    + "`clone list`; owners clicking `+` auto-spawn a bound clone and send you a `Started handling` notice). "
+    + "`clone list`; owner-started `New chat` threads auto-spawn a bound clone with a `Started handling` notice). "
     + "Persist durable memory/rule/preference updates that clones send you in `/.local/clones`.",
   "",
   "## Boundaries",
