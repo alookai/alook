@@ -78,6 +78,7 @@ export function projectCommunityAttention(attention: readonly AttentionScopeRow[
 
 export function projectDmAttention(attention: readonly AttentionScopeRow[]) {
   const unreadChannelIds = new Set<string>()
+  const directUnreadChannelIds = new Set<string>()
   const lastUnreadSeqByChannelId = new Map<string, number>()
   for (const scope of attention) {
     if (scope.serverId || scope.kind === "work_thread") continue
@@ -88,8 +89,9 @@ export function projectDmAttention(attention: readonly AttentionScopeRow[]) {
     if (!unread) continue
     unreadChannelIds.add(scope.channelId)
     if (scope.parentChannelId) unreadChannelIds.add(scope.parentChannelId)
+    else directUnreadChannelIds.add(scope.channelId)
   }
-  return { unreadChannelIds, lastUnreadSeqByChannelId }
+  return { unreadChannelIds, directUnreadChannelIds, lastUnreadSeqByChannelId }
 }
 
 export function projectHomeRailAttention(attention: readonly AttentionScopeRow[]): { unread: boolean; count: number } {

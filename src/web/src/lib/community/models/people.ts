@@ -84,6 +84,7 @@ export type DM = CommunityUserCore & {
   pinnedAt?: string | null
   unread?: boolean
   lastUnreadSeq?: number
+  hasSidechats?: boolean
 }
 
 // ── Settings rows ──────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 import { dmListRowFixture } from "@/test/community-resource-fixtures"
 import React from "react"
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, render, waitFor } from "@/test/react-dom-harness"
 import { QueryClient, QueryClientProvider as BareQueryClientProvider } from "@tanstack/react-query"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -489,5 +489,17 @@ describe("complete DM read prepublication refusal", () => {
     expect(data).toEqual({ ids: ["dm-extra"] });
     expect(registry.collections.channels.get("dm-extra")).not.toHaveProperty("futurePinOrder");
     expect(registry.collections.profiles.get("dm-extra-peer")?.name).toBe("dm-extra");
+  });
+
+  it("preserves optional hasSidechats: true from GET /users/me/dms onto projected DM rows", async () => {
+    const { useDms } = await import("./use-dms");
+    const { client, registry } = await createCommunityQueryOwner("viewer");
+    apiFetchMock.mockResolvedValueOnce({ conversations: [Object.assign(dm("dm-bot-1"), { hasSidechats: true })] });
+    let projected!: ReturnType<typeof useDms>;
+    function Probe() { projected = useDms(); return null; }
+    const view = render(React.createElement(QueryClientProvider, { client },
+      React.createElement(CommunityDbProvider, { registry }, React.createElement(Probe))));
+    await waitFor(() => expect(projected.dms[0]?.hasSidechats).toBe(true));
+    await act(async () => view.unmount());
   });
 });

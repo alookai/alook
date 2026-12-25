@@ -465,7 +465,9 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
       .filter((channel) => channel.type === "dm" || channel.type === "group_dm")
       .flatMap((channel): DM[] => {
         const lastUnreadSeq = dmAttention.lastUnreadSeqByChannelId.get(channel.id)
-        const unread = dmAttention.unreadChannelIds.has(channel.id)
+        const unread = channel.type === "group_dm"
+          ? dmAttention.unreadChannelIds.has(channel.id)
+          : dmAttention.directUnreadChannelIds.has(channel.id)
         if (channel.type === "group_dm") {
           const accessUsers = accessUsersByChannelId.get(channel.id) ?? []
           const previewIds = channel.memberPreviewIds && channel.memberPreviewIds.length > 0
@@ -565,7 +567,9 @@ export function useChildChannelsByParentId(parentChannelId: string | null | unde
   const { data } = useCollectionQuery("channels", ({ row }) => eq(row.parentChannelId, parentChannelId ?? ""), enabled && !!parentChannelId, ["by-parent", parentChannelId ?? ""])
   return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
 }
-
+export function useDmChildThreadRows(enabled = true): readonly ChannelRow[] {
+  return useCollectionQuery("channels", ({ row }) => and(isNull(row.serverId), eq(row.type, "thread")), enabled, ["dm-threads"]).data ?? []
+}
 export function useChannelsByIds(channelIds: readonly string[], enabled = true): ReadonlyMap<string, ChannelRow> {
   const stableIds = useStableIds(channelIds) ?? []
   const { data } = useCollectionQuery("channels", ({ row }) => inArray(row.id, [...stableIds]), enabled && stableIds.length > 0, ["by-ids", stableIds.join("\0")])

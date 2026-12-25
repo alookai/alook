@@ -3,8 +3,17 @@
 import { EmptyState } from "../../empty-state"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
-import { memo, useCallback, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
+import type { BotCloneSummary } from "@alook/shared"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { toastApiError } from "@/lib/api/client"
+import { isAbortError } from "@/lib/errors"
+import { useCreateThread } from "@/hooks/community/mutations/messages"
+import { useThreads } from "@/hooks/community/use-channel-panels"
+import { useDmAttentionScopes, useDmChildThreadRows, useRouteChannelProjection } from "@/lib/community-db/projections"
+import type { ChannelRow } from "@/lib/community-db/schema"
 import { PinOff, type LucideIcon } from "lucide-react";
 import { Users, UserPlus, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus, ChevronRight } from "@/components/icons/lucide";
 import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
@@ -14,7 +23,8 @@ import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { BotWorkingBadgeView } from "../../social/bot-working-badge"
-import { DmSidebarBotTasksFolder } from "./dm-sidebar-bot-tasks"
+import { DmSidebarBotTasksFolder, type BotSidechatRowItem } from "./dm-sidebar-bot-tasks"
+import { BotTaskSpinner } from "./bot-task-spinner"
 import { useBotWorkingBadgeState, useCachedOwnedBotModelMeta } from "@/hooks/community/use-bot-clones"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -48,40 +58,89 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
+const ROW_ACTION_CLASS =
+  "pointer-events-auto rounded-md px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+
+function DmBotSidechatThreadsLoader({ dmChannelId }: { dmChannelId: string }) {
+  useThreads(dmChannelId)
+  return null
+}
+
+function DmBotSidechatCreateButton({ dmId, botId, onOpenSidechat }: {
+  dmId: string; botId: string; onOpenSidechat: (id: string) => void
+}) {
+  const createThread = useCreateThread()
+  return (
+    <IconButton
+      type="button" variant="ghost" size="icon-sm" tooltip="New sidechat"
+      data-slot="dm-bot-sidechat-new" data-testid={tid.dmBotSidechatNew(botId)}
+      disabled={createThread.isPending} aria-busy={createThread.isPending || undefined}
+      className={cn(styles.actionButton, ROW_ACTION_CLASS)}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (createThread.isPending) return
+        void createThread.mutateAsync({ serverId: null, channelId: dmId, name: "Sidechat" })
+          .then((created) => onOpenSidechat(created.id))
+          .catch((error) => { if (!isAbortError(error)) toastApiError(error, "Failed to create sidechat") })
+      }}
+    >{createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-3.5" />}</IconButton>
+  )
+}
+
+function mergeDmSidechatTasks(
+  liveTasks: readonly BotCloneSummary[], childThreads: readonly ChannelRow[] | undefined, unreadChildIds?: ReadonlySet<string>,
+): BotSidechatRowItem[] {
+  const persisted = new Map((childThreads ?? []).map((r) => [r.id, r] as const))
+  const live = liveTasks.map((task): BotSidechatRowItem => {
+    const thread = persisted.get(task.id)
+    persisted.delete(task.id)
+    return { ...task, purpose: thread?.name?.trim() || task.purpose.trim() || "Sidechat", unread: Boolean(unreadChildIds?.has(task.id)) }
+  })
+  const byRecent = (a: ChannelRow, b: ChannelRow) =>
+    (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt) || b.id.localeCompare(a.id)
+  return [...live, ...[...persisted.values()].sort(byRecent).map((t): BotSidechatRowItem => ({
+    id: t.id, purpose: t.name?.trim() || "Sidechat", status: "idle",
+    createdAt: t.lastMessageAt ?? t.createdAt, historical: true, unread: Boolean(unreadChildIds?.has(t.id)),
+  }))]
+}
 
 const DmSidebarRow = memo(function DmSidebarRow({
-  dm,
-  active,
-  isBlocked,
-  onPickDm,
-  onTogglePinDm,
+  dm, active, activeDm, activeRouteParentChannelId, childThreads, unreadChildIds, isBlocked,
+  onPickDm, onOpenSidechat, onTogglePinDm,
 }: {
-  dm: DM
-  active: boolean
-  isBlocked: boolean
-  onPickDm: (id: string) => void
-  onTogglePinDm?: (dm: DM) => void
+  dm: DM; active: boolean; activeDm: string | null; activeRouteParentChannelId: string | null
+  childThreads?: readonly ChannelRow[]; unreadChildIds?: ReadonlySet<string>; isBlocked: boolean
+  onPickDm: (id: string) => void; onOpenSidechat: (id: string) => void; onTogglePinDm?: (dm: DM) => void
 }) {
+  const queryClient = useContext(QueryClientContext)
   const isGroup = dm.kind === "group_dm"
   const isPinned = Boolean(dm.pinnedAt)
   const [menuActivated, setMenuActivated] = useState(false)
-  const activateMenu = useCallback(() => {
-    if (!menuActivated) setMenuActivated(true)
-  }, [menuActivated])
-  const unread = selectUnreadPresentation({
-    accountUnread: dm.unread === true,
-    active,
-    suppressed: !isGroup && isBlocked,
-  })
+  const activateMenu = useCallback(() => { if (!menuActivated) setMenuActivated(true) }, [menuActivated])
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
   const previewText = dm.preview || ""
   const botPeerUserId = !isGroup && !isBlocked && dm.peerKind !== "human" ? dm.userId : null
   const botBadgeState = useBotWorkingBadgeState(botPeerUserId)
   const showBotWorkingBadge = Boolean(botPeerUserId) && botBadgeState.isWorking
-  const canExpandTasks = Boolean(botPeerUserId) && botBadgeState.ownedByViewer && botBadgeState.tasks.length > 0
+  const isOwnedBot = Boolean(botPeerUserId) && botBadgeState.ownedByViewer
+  const activeIsChildOfThisDm = Boolean(
+    isOwnedBot && activeDm && activeDm !== dm.id
+    && (activeRouteParentChannelId === dm.id || botBadgeState.tasks.some((task) => task.id === activeDm)),
+  )
+  const canExpandTasks = isOwnedBot && (
+    botBadgeState.tasks.length > 0 || Boolean(childThreads?.length) || Boolean(unreadChildIds?.size)
+    || activeIsChildOfThisDm || Boolean(dm.hasSidechats)
+  )
   const [tasksExpanded, setTasksExpanded] = useState(false)
-  const isTasksExpanded = canExpandTasks && tasksExpanded
+  const [collapsedForActiveId, setCollapsedForActiveId] = useState<string | null>(null)
+  const isTasksExpanded = canExpandTasks && (tasksExpanded || (activeIsChildOfThisDm && collapsedForActiveId !== activeDm))
+  const collapsedChildUnread = !isTasksExpanded && Boolean(unreadChildIds && [...unreadChildIds].some((id) => id !== activeDm))
+  const unread = selectUnreadPresentation({
+    accountUnread: dm.unread === true || collapsedChildUnread,
+    active: active && !collapsedChildUnread,
+    suppressed: !isGroup && isBlocked,
+  })
 
   const rowHeader = (
     <div className={cn(styles.row, "group/dm-row relative flex w-full items-center")}>
@@ -153,54 +212,56 @@ const DmSidebarRow = memo(function DmSidebarRow({
               />
             </span>
           )}
-          {canExpandTasks && dm.userId && (
+          {isOwnedBot && dm.userId && (
             <span
               aria-hidden="true"
               data-slot="dm-sidebar-tasks-toggle-spacer"
-              className={styles.chevronSpacer}
+              className={canExpandTasks ? styles.actionsSpacerDual : styles.actionsSpacerSingle}
             />
           )}
         </span>
       </CommunityNavigationLink>
-      {canExpandTasks && dm.userId && (
-        <span className="pointer-events-none absolute inset-y-0 right-1.5 z-10 flex items-center">
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-slot="dm-bot-tasks-toggle"
-            data-testid={tid.dmBotTasksToggle(dm.userId)}
-            tooltip={isTasksExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
-            aria-expanded={isTasksExpanded}
-            aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
-            className={cn(styles.chevronButton, "pointer-events-auto rounded-md px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")}
-            onClick={(event) => {
-              event.stopPropagation()
-              setTasksExpanded((prev) => !prev)
-            }}
-          >
-            <ChevronRight
-              className={cn(
-                "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
-                isTasksExpanded && "rotate-90",
-              )}
-            />
-          </IconButton>
+      {isOwnedBot && dm.userId && (
+        <span className={cn(styles.actionsOverlay, "pointer-events-none absolute inset-y-0 right-1.5 z-10 flex items-center")}>
+          {queryClient && <DmBotSidechatCreateButton dmId={dm.id} botId={dm.userId} onOpenSidechat={onOpenSidechat} />}
+          {canExpandTasks && (
+            <IconButton
+              type="button" variant="ghost" size="icon-sm"
+              data-slot="dm-bot-tasks-toggle" data-testid={tid.dmBotTasksToggle(dm.userId)}
+              tooltip={isTasksExpanded ? "Collapse sidechats" : "Expand sidechats"}
+              aria-expanded={isTasksExpanded}
+              aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
+              className={cn(styles.chevronButton, ROW_ACTION_CLASS)}
+              onClick={(event) => {
+                event.stopPropagation()
+                setTasksExpanded(!isTasksExpanded)
+                setCollapsedForActiveId(isTasksExpanded && activeIsChildOfThisDm ? activeDm : null)
+              }}
+            >
+              <ChevronRight
+                className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isTasksExpanded && "rotate-90")}
+              />
+            </IconButton>
+          )}
         </span>
       )}
     </div>
   )
 
   const botModelMeta = useCachedOwnedBotModelMeta(isTasksExpanded ? dm.userId : null, botBadgeState.botRuntime)
-
-  const tasksFolder = canExpandTasks && dm.userId ? (
-    <DmSidebarBotTasksFolder
-      botId={dm.userId}
-      tasks={botBadgeState.tasks}
-      expanded={isTasksExpanded}
-      fallbackModelProvider={botModelMeta.modelProvider}
-      fallbackModelLabel={botModelMeta.modelLabel}
-    />
+  const sidechatTasks = useMemo(
+    () => (isTasksExpanded ? mergeDmSidechatTasks(botBadgeState.tasks, childThreads, unreadChildIds) : []),
+    [botBadgeState.tasks, childThreads, isTasksExpanded, unreadChildIds],
+  )
+  const tasksFolder = isTasksExpanded && dm.userId ? (
+    <>
+      {queryClient && <DmBotSidechatThreadsLoader dmChannelId={dm.id} />}
+      <DmSidebarBotTasksFolder
+        botId={dm.userId} tasks={sidechatTasks} expanded
+        fallbackModelProvider={botModelMeta.modelProvider} fallbackModelLabel={botModelMeta.modelLabel}
+        activeSidechatId={activeDm && activeDm !== dm.id ? activeDm : null} onOpenSidechat={onOpenSidechat}
+      />
+    </>
   ) : null
 
   const openInTab = useOptionalDesktopTabActions()?.openInTab
@@ -275,6 +336,29 @@ export const DmSidebar = memo(function DmSidebar({
 }) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const listContentRef = useRef<HTMLDivElement>(null)
+  const activeRouteChannel = useRouteChannelProjection(activeDm)
+  const activeRouteParentChannelId = activeRouteChannel?.serverId === null && activeRouteChannel.type === "thread"
+    ? (activeRouteChannel.parentChannelId ?? null) : null
+  const dmChildThreads = useDmChildThreadRows(dms.length > 0)
+  const dmAttentionScopes = useDmAttentionScopes(dms.length > 0)
+  const { childThreadsByParent, unreadChildIdsByParent } = useMemo(() => {
+    const threads = new Map<string, ChannelRow[]>(), unreads = new Map<string, Set<string>>()
+    for (const row of dmChildThreads) {
+      if (row.archived || !row.parentChannelId) continue
+      const list = threads.get(row.parentChannelId) ?? []
+      list.push(row); threads.set(row.parentChannelId, list)
+    }
+    for (const s of dmAttentionScopes) {
+      if (!s.parentChannelId || !(s.ordinaryUnread || s.passiveUnread || s.attentionCount > 0)) continue
+      const set = unreads.get(s.parentChannelId) ?? new Set<string>()
+      set.add(s.channelId); unreads.set(s.parentChannelId, set)
+    }
+    return { childThreadsByParent: threads, unreadChildIdsByParent: unreads }
+  }, [dmAttentionScopes, dmChildThreads])
+  const handleOpenSidechat = useCallback((id: string) => {
+    startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: id })
+    onPickDm(id)
+  }, [onPickDm])
   useSkeletonRevealMotion({ ref: listContentRef, loading: Boolean(loading && dms.length === 0) })
   const isFriendsActive = friendsActive ?? (activeDm === null && !machinesActive && !botsActive && !privacyActive && !scheduleActive)
   const requestCount = compactRequestCount(friendRequestCount)
@@ -295,6 +379,7 @@ export const DmSidebar = memo(function DmSidebar({
     [dms],
   )
   const getItemKey = useCallback((index: number) => dms[index]?.id ?? index, [dms])
+  // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
     enabled: dms.length > 0,
@@ -476,8 +561,13 @@ export const DmSidebar = memo(function DmSidebar({
                       <DmSidebarRow
                         dm={d}
                         active={d.id === activeDm}
+                        activeDm={activeDm}
+                        activeRouteParentChannelId={activeRouteParentChannelId}
+                        childThreads={childThreadsByParent.get(d.id)}
+                        unreadChildIds={unreadChildIdsByParent.get(d.id)}
                         isBlocked={d.kind !== "group_dm" && (blockedUserIds?.has(d.userId) ?? false)}
                         onPickDm={onPickDm}
+                        onOpenSidechat={handleOpenSidechat}
                         onTogglePinDm={onTogglePinDm}
                       />
                     </div>

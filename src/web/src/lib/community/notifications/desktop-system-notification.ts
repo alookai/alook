@@ -31,7 +31,7 @@ export type DesktopSystemNotificationCandidate = {
 }
 
 type DesktopSystemNotificationConversation = {
-  conversationKind: "group_dm" | "group_dm_thread" | "channel" | "thread"
+  conversationKind: "dm" | "dm_thread" | "group_dm" | "group_dm_thread" | "channel" | "thread"
   serverName?: string | null
   channelName?: string | null
   parentChannelName?: string | null
@@ -55,11 +55,11 @@ function collectionConversation(
     if (channel?.type === "thread" || create.parentChannelId) {
       const parentId = channel?.parentChannelId ?? create.parentChannelId
       const parent = parentId ? registry.collections.channels.get(parentId) : undefined
-      return {
-        conversationKind: "group_dm_thread",
-        channelName: channel?.name,
-        parentChannelName: parent?.name,
+      if (parent?.type === "dm") return { conversationKind: "dm_thread", channelName: channel?.name, parentChannelName: null }
+      if (parent?.type === "group_dm") {
+        return { conversationKind: "group_dm_thread", channelName: channel?.name, parentChannelName: parent.name }
       }
+      return null
     }
     return null
   }
@@ -99,10 +99,13 @@ export function buildDesktopSystemNotificationCandidate(
       messageId: create.message.id,
       seq: create.message.seq,
     }
+  const isDmThread = !create.serverId && conversation?.conversationKind === "dm_thread"
+  const directKind = conversation?.conversationKind === "group_dm" || conversation?.conversationKind === "group_dm_thread"
+    ? conversation.conversationKind : "dm"
   const copy = buildCommunityNotificationCopy({
     conversationKind: create.serverId
-      ? conversation?.conversationKind ?? "channel"
-      : conversation?.conversationKind ?? "dm",
+      ? (conversation?.conversationKind === "thread" ? "thread" : "channel")
+      : (isDmThread ? "dm" : directKind),
     authorName: create.message.authorName,
     content: create.message.content,
     attachments: create.message.attachments,
@@ -116,12 +119,9 @@ export function buildDesktopSystemNotificationCandidate(
     channelName: conversation?.channelName,
     parentChannelName: conversation?.parentChannelName,
   })
-
-  return {
-    viewerUserId,
-    ...copy,
-    target,
-  }
+  const topic = isDmThread ? conversation?.channelName?.trim() || "" : ""
+  const title = isDmThread && topic && topic.toLowerCase() !== "sidechat" ? `${copy.title} · ${topic}` : copy.title
+  return { viewerUserId, ...copy, title, target }
 }
 
 export async function resolveDesktopSystemNotificationCandidate(
@@ -137,9 +137,10 @@ export async function resolveDesktopSystemNotificationCandidate(
   if (!fallback || !viewerUserId) return fallback
 
   if (!create.serverId) {
-    const isGroupThread = cached?.conversationKind === "group_dm_thread" || Boolean(create.parentChannelId)
-    if (!isGroupThread) return fallback
-    if (cached?.channelName && cached.parentChannelName) return fallback
+    const isDmThreadCached = cached?.conversationKind === "dm_thread"
+    const isGroupThreadCached = cached?.conversationKind === "group_dm_thread"
+    if ((isDmThreadCached && cached.channelName) || (isGroupThreadCached && cached.channelName && cached.parentChannelName)) return fallback
+    if (!isDmThreadCached && !isGroupThreadCached && !create.parentChannelId) return fallback
     const token = captureCommunityLiveSnapshotToken(queryClient)
     try {
       await queryClient.query({ ...channelMetadataOptions(queryClient, null, create.channelId), select: undefined })
@@ -147,18 +148,17 @@ export async function resolveDesktopSystemNotificationCandidate(
       const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(create.channelId)
       if (!channel) return fallback
       const parentId = channel.parentChannelId ?? create.parentChannelId ?? null
-      let parent: ChannelRow | undefined = parentId
-        ? getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
-        : undefined
-      if (parentId && !parent?.name) {
+      let parent: ChannelRow | undefined = parentId ? getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId) : undefined
+      if (!isDmThreadCached && parentId && !parent?.name && parent?.type !== "dm") {
         await queryClient.query({ ...channelMetadataOptions(queryClient, null, parentId), select: undefined })
         assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
         parent = getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
       }
+      const kind = isDmThreadCached || parent?.type === "dm" ? "dm_thread" : "group_dm_thread"
       return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
-        conversationKind: "group_dm_thread",
+        conversationKind: kind,
         channelName: channel.name,
-        parentChannelName: parent?.name,
+        parentChannelName: kind === "dm_thread" ? null : parent?.name,
       })
     } catch {
       return fallback

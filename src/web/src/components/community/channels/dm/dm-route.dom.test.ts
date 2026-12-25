@@ -68,6 +68,17 @@ vi.mock("./dm-loading-frame", () => ({
     React.createElement("div", { "data-testid": "dm-pending", "data-skeleton-group": "true", "data-back": String(reserveBackSlot) }),
 }))
 vi.mock("./dm-route-error-frame", () => ({ DmRouteErrorFrame: ({ onRetry, retrying, reserveBackSlot }: { onRetry: () => void; retrying: boolean; reserveBackSlot?: boolean }) => React.createElement("button", { onClick: onRetry, disabled: retrying, "data-back": String(reserveBackSlot) }, "Retry") }))
+const threadSurfaceProps = vi.hoisted(() => ({ last: null as Record<string, unknown> | null, toast: vi.fn() }))
+vi.mock("../thread-channel-surface", () => ({
+  ThreadChannelSurface: (props: Record<string, unknown>) => {
+    threadSurfaceProps.last = props
+    return React.createElement("div", { "data-testid": "sidechat-surface", "data-is-dm-sidechat": String(Boolean(props.isDmSidechat)) })
+  },
+}))
+vi.mock("sonner", () => ({ toast: (...args: unknown[]) => threadSurfaceProps.toast(...args) }))
+vi.mock("@/hooks/community/use-group-dm-thread-route", () => ({
+  useGroupDmThreadRouteLifecycle: () => ({ anchorSeq: null }),
+}))
 
 afterEach(()=>vi.unstubAllGlobals())
 beforeEach(() => {
@@ -261,4 +272,40 @@ it("forwards ?seq=N from targetHref into real DM metadata verification as anchor
     view.unmount()
     await registry.queryClient.cancelQueries()
   }
+})
+
+it("renders DM sidechat with bot peer (warm + cold roster), hides Leave, enables rename, and shows neutral denied toast", async () => {
+  threadSurfaceProps.last = null
+  threadSurfaceProps.toast.mockClear()
+  const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+  const now = "2026-12-25T02:00:00.000Z"
+  const base = {
+    serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+    messageCount: 1, archived: false, muted: false, lastMessageAt: now, createdAt: now, tags: [], pending: false,
+  }
+  await act(async () => {
+    await registry.collections.profiles.utils.writeInsert({
+      id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1,
+      kind: "bot", ownerUserId: "viewer", presence: "online",
+    })
+    await registry.collections.channels.utils.writeInsert([
+      { ...base, id: "dm-bot", name: null, type: "dm", parentChannelId: null, creatorId: "viewer" },
+      { ...base, id: "th-sidechat", name: null, type: "thread", parentChannelId: "dm-bot", creatorId: "bot-alli" },
+    ])
+    await registry.collections.channelMemberships.utils.writeInsert({
+      id: "dm-bot:bot-alli:access", channelId: "dm-bot", userId: "bot-alli", relation: "access", source: "explicit",
+    })
+  })
+  mocks.verification.status = "readable"
+  const view = render(React.createElement(DmRoute, { dmId: "th-sidechat" }))
+  try {
+    await waitFor(() => expect(screen.getByTestId("sidechat-surface")).toHaveAttribute("data-is-dm-sidechat", "true"))
+    expect(threadSurfaceProps.last).toMatchObject({
+      channelName: "", isDmSidechat: true, canRenameThread: true, canShowLeaveChannel: false,
+      sidechatPeer: { userId: "bot-alli", name: "Alli", avatar: "A", presence: "online" },
+    })
+    mocks.verification.status = "denied"
+    view.rerender(React.createElement(DmRoute, { dmId: "th-sidechat" }))
+    await waitFor(() => expect(threadSurfaceProps.toast).toHaveBeenCalledWith("You no longer have access to this conversation."))
+  } finally { view.unmount() }
 })

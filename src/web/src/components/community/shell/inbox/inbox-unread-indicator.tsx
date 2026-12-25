@@ -148,6 +148,32 @@ export function InboxServerCardIdentity({ server, name, kind, location, showJump
   )
 }
 
+export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean) {
+  const clean = topic?.trim() || ""
+  if (!isDmThread) return `${parentName} · ${clean || "Thread"}`
+  return clean && clean.toLowerCase() !== "sidechat" ? `${parentName} · ${clean}` : parentName
+}
+
+export function resolveInboxDirectCardMeta({ channel, parentChannel, peer, parentChannelId, fallbackChannel, fallbackServer }: {
+  channel?: { type?: string; name?: string | null; parentChannelId?: string | null }
+  parentChannel?: { type?: string; name?: string | null }
+  peer?: { kind?: "dm" | "group_dm"; name?: string }
+  parentChannelId?: string | null; fallbackChannel?: string; fallbackServer?: string
+}) {
+  const isThread = Boolean(parentChannelId ?? channel?.parentChannelId ?? (channel?.type === "thread"))
+  const isDmThread = isThread && (peer?.kind === "dm" || parentChannel?.type === "dm")
+  const isGroupThread = isThread && !isDmThread
+  const isGroupDm = isGroupThread || (!isDmThread && (peer?.kind === "group_dm" || channel?.type === "group_dm"))
+  const parentName = peer?.name ?? (isGroupThread ? (parentChannel?.name ?? (fallbackServer || "Group chat"))
+    : isDmThread ? (fallbackServer || "Direct Messages") : (channel?.name ?? fallbackChannel ?? ""))
+  return {
+    isGroupDm,
+    name: isThread ? formatDirectThreadTitle(parentName, channel?.name ?? fallbackChannel, isDmThread) : parentName,
+    context: isGroupThread ? (peer?.name ?? parentChannel?.name ?? (fallbackServer || "Group chat"))
+      : isGroupDm ? "Group chat" : "Direct Messages",
+  }
+}
+
 export function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers, showJumpCue }: {
   name: string
   avatar: string

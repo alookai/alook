@@ -27,7 +27,9 @@ import {
   InboxDmCardIdentity,
   InboxIdentityBadge,
   InboxServerCardIdentity,
+  formatDirectThreadTitle,
   resolveInboxChannelLocation,
+  resolveInboxDirectCardMeta,
   useInboxCardDirectory,
   type InboxCardDirectory,
 } from "./inbox-unread-indicator"
@@ -656,22 +658,19 @@ function UnreadsTab({
     const mentionsOnlyExtra = item.mentionsOnly ? { mentionsOnly: true } : undefined
     const spec = entry.kind === "dm" ? (() => {
       const { dm } = entry
-      const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
+      const isDmThread = dm.kind === "dm_thread"
+      const isGroupDmThread = dm.kind === "group_dm_thread" || (Boolean(dm.parentChannelId) && !isDmThread)
       const isGroupDm = dm.kind === "group_dm" || isGroupDmThread
       const peer = isGroupDm ? peersByChannel.get(dm.parentChannelId ?? dm.channelId) : undefined
       const profile = isGroupDm ? null : readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
       const parentName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
-      const name = isGroupDmThread ? `${parentName} · ${dm.threadName || "Thread"}` : parentName
+      const name = isDmThread || isGroupDmThread ? formatDirectThreadTitle(parentName, dm.threadName, isDmThread) : parentName
+      const channelType: CommunityChannelResource["type"] = isDmThread || isGroupDmThread ? "thread" : isGroupDm ? "group_dm" : "dm"
       return {
-        name,
-        channelType: (isGroupDmThread ? "thread" : isGroupDm ? "group_dm" : "dm") as CommunityChannelResource["type"],
-        mentionContext: (isGroupDm ? "channel" : "dm") as MentionContext,
-        identityTestId: tid.inboxUnreadDm(dm.channelId),
-        identityHref: dmHref(dm.channelId),
-        onOpen: () => onOpenDm?.(dm),
-        messageExtra: { continuation: !isGroupDm, ...mentionsOnlyExtra },
-        replyPlaceholder: isGroupDm ? `Reply in ${name}…` : `Reply to ${name}…`,
-        canReply: true,
+        name, channelType, mentionContext: (isGroupDm ? "channel" : "dm") as MentionContext,
+        identityTestId: tid.inboxUnreadDm(dm.channelId), identityHref: dmHref(dm.channelId),
+        onOpen: () => onOpenDm?.(dm), messageExtra: { continuation: !isGroupDm, ...mentionsOnlyExtra },
+        replyPlaceholder: isGroupDm ? `Reply in ${name}…` : `Reply to ${parentName}…`, canReply: true,
         identity: (
           <InboxDmCardIdentity name={name} avatar={profile?.avatar ?? dm.otherUserAvatar} userId={dm.otherUserId}
             discriminator={profile?.discriminator} groupMembers={isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined} showJumpCue />
@@ -759,22 +758,20 @@ function UnreadsTab({
       const card = todo.m.decisionCard
       if (!card) return null
       const channel = directory.channels.get(todo.channelId)
+      const parentChannel = todo.parentChannelId ? directory.channels.get(todo.parentChannelId) : undefined
       const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
       const peer = peersByChannel.get(todo.parentChannelId ?? todo.channelId)
-      const isGroupDmThread = !todo.serverId && Boolean(todo.parentChannelId || channel?.type === "thread")
-      const isGroupDm = !todo.serverId && (isGroupDmThread || peer?.kind === "group_dm" || channel?.type === "group_dm")
-      const channelName = isGroupDmThread
-        ? (channel?.name ?? todo.channel)
-        : (peer?.name ?? channel?.name ?? todo.channel)
+      const directMeta = !todo.serverId
+        ? resolveInboxDirectCardMeta({
+            channel, parentChannel, peer, parentChannelId: todo.parentChannelId,
+            fallbackChannel: todo.channel, fallbackServer: todo.server,
+          })
+        : null
+      const isGroupDm = Boolean(directMeta?.isGroupDm)
+      const channelName = todo.serverId ? (channel?.name ?? todo.channel) : directMeta!.name
       const serverName = server?.name ?? todo.server
       const location = todo.serverId ? resolveInboxChannelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
-      const context = todo.serverId
-        ? (location ? `${serverName} › ${location}` : serverName)
-        : isGroupDmThread
-          ? (peer?.name ?? (todo.server || "Group chat"))
-          : isGroupDm
-            ? "Group chat"
-            : "Direct Messages"
+      const context = todo.serverId ? (location ? `${serverName} › ${location}` : serverName) : directMeta!.context
       const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
       const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
       const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""

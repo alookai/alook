@@ -15,10 +15,10 @@
 .list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 2px;
   margin-left: calc(var(--dm-bot-task-indent) - var(--dm-bot-task-well-pad-x));
   margin-right: var(--dm-bot-task-px);
-  padding: 6px var(--dm-bot-task-well-pad-x);
+  padding: 4px;
   border-radius: 8px;
   background: color-mix(in oklab, var(--foreground) 3.4%, transparent);
 }
@@ -31,12 +31,22 @@
 
 .row {
   display: flex;
-  min-height: 20px;
+  min-height: 26px;
   align-items: flex-start;
   gap: var(--dm-bot-task-row-gap);
-  padding: 0;
+  padding: 4px;
   border-radius: 6px;
 }
+
+.rowActive .meta { color: color-mix(in oklab, var(--foreground) 74%, var(--muted-foreground)); }
+.rowActive .metaIdle { opacity: 0.9; }
+.rowActive .metaIcon { opacity: 0.92; color: color-mix(in oklab, var(--foreground) 86%, transparent); }
+
+:is(:global(.dark), :global([data-theme-mode="dark"]), :global([data-tn-mode="dark"])) .rowActive .meta {
+  color: color-mix(in oklab, var(--foreground) 86%, var(--muted-foreground));
+}
+:is(:global(.dark), :global([data-theme-mode="dark"]), :global([data-tn-mode="dark"])) .rowActive .metaIdle { opacity: 0.96; }
+:is(:global(.dark), :global([data-theme-mode="dark"]), :global([data-tn-mode="dark"])) .rowActive .metaIcon { color: var(--foreground); }
 
 .indicator {
   display: flex;
@@ -140,11 +150,17 @@
   transition: color 150ms ease-out;
 }
 
-.showMore:hover {
-  color: var(--foreground);
-}
-
 .showMore:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rowHover:hover:not(.rowActive) { background: color-mix(in oklab, var(--sidebar-accent) 62%, transparent); color: var(--foreground); }
+  .rowHover:hover:not(.rowActive) .purpose, .showMore:hover { color: var(--foreground); }
+}
+
+@media (max-width: 639px) {
+  .list { gap: 0; }
+  .rowHover { min-height: 44px; align-items: center; padding: 6px; }
 }

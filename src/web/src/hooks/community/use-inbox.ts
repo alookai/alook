@@ -112,11 +112,12 @@ export function useInboxAttention() {
         if (scope.parentChannelId) {
           const parentDm = dmById.get(scope.parentChannelId)
           if (!channel || !parentDm) continue
+          const isGroupParent = parentDm.kind === "group_dm"
           dms.push({
             channelId: channel.id,
-            kind: "group_dm_thread",
+            kind: isGroupParent ? "group_dm_thread" : "dm_thread",
             parentChannelId: parentDm.id,
-            threadName: channel.name ?? "Thread",
+            threadName: channel.name ?? (isGroupParent ? "Thread" : ""),
             otherUserId: parentDm.userId,
             otherUserName: parentDm.name,
             otherUserDiscriminator: parentDm.discriminator,

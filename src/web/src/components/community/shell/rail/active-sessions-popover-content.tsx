@@ -27,6 +27,7 @@ type ActiveSessionsPopoverBodyProps = {
   showClose?: boolean
   onClose?: () => void
   onOpenBot?: (botId: string) => void
+  onOpenSidechat?: (channelId: string) => void
 }
 
 function InlineModelIcon({ provider }: { provider?: string | null }) {
@@ -47,11 +48,8 @@ function ActiveSessionsLiveList({
   snapshot,
   onClose,
   onOpenBot,
-}: {
-  snapshot: ActiveSessionsSnapshot
-  onClose?: () => void
-  onOpenBot?: (botId: string) => void
-}) {
+  onOpenSidechat,
+}: Pick<ActiveSessionsPopoverBodyProps, "snapshot" | "onClose" | "onOpenBot" | "onOpenSidechat">) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
   const openBot = (botId: string) => { onOpenBot?.(botId); onClose?.() }
@@ -169,6 +167,7 @@ function ActiveSessionsLiveList({
                           defaultShowAll
                           fallbackModelProvider={group.modelProvider}
                           fallbackModelLabel={group.modelLabel}
+                          onOpenSidechat={onOpenSidechat}
                           testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
                         />
                       )}
@@ -190,6 +189,7 @@ function ActiveSessionsPopoverBodyView({
   showClose = false,
   onClose,
   onOpenBot,
+  onOpenSidechat,
 }: ActiveSessionsPopoverBodyProps) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -223,6 +223,7 @@ function ActiveSessionsPopoverBodyView({
         snapshot={snapshot}
         onClose={onClose}
         onOpenBot={onOpenBot}
+        onOpenSidechat={onOpenSidechat}
       />
     </div>
   )
@@ -246,7 +247,12 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
       .catch((error) => toastApiError(error, "Failed to open bot DM"))
       .finally(() => { openingBotRef.current = false })
   }
-  return <ActiveSessionsPopoverBodyView {...props} onOpenBot={openBot} />
+  const openSidechat = (channelId: string) => {
+    if (props.onOpenSidechat) props.onOpenSidechat(channelId)
+    else registry?.runtime.ui.get().uiHandlers.navigatePath?.(dmHref(channelId))
+    props.onClose?.()
+  }
+  return <ActiveSessionsPopoverBodyView {...props} onOpenBot={openBot} onOpenSidechat={openSidechat} />
 }
 
 export function ActiveSessionsPopoverBody({ live = false, ...props }: ActiveSessionsPopoverBodyProps & { live?: boolean }) {

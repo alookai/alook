@@ -59,7 +59,12 @@ function MeDmSidebar({
   const dmsLoading = !isDisplayReady && !initialError
   const friendRequestCount = useInboxUnreads().friendRequests.length
   const routeChannel = useRouteChannelProjection(routeDmId)
-  const currentChannelId = routeChannel?.serverId === null && routeChannel.parentChannelId
+  const parentRouteChannel = useRouteChannelProjection(
+    routeChannel?.serverId === null ? routeChannel.parentChannelId : null,
+  )
+  const currentChannelId = routeChannel?.serverId === null
+    && routeChannel.parentChannelId
+    && parentRouteChannel?.type === "group_dm"
     ? routeChannel.parentChannelId
     : routeDmId
 
