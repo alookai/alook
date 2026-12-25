@@ -1072,10 +1072,6 @@ main.page > .footer {
     display: none;
   }
 
-  .landingHeroTypewriter {
-    transform: translateY(-12%);
-  }
-
   .nav {
     grid-template-columns: auto 1fr auto;
     min-height: 64px;
@@ -1558,16 +1554,32 @@ main.page > .footer {
 
 @media (max-width: 639px) {
   .page :global(.hero-section .hero-content) {
-    padding-top: 16px;
-    padding-bottom: 44px;
+    flex: 1 1 auto;
+    min-height: 100dvh;
+    min-height: 100lvh;
+    max-height: none;
+    justify-content: flex-start;
+    padding-top: max(18px, env(safe-area-inset-top), 2.5svh);
+    padding-bottom: calc(clamp(54px, 7svh, 76px) + env(safe-area-inset-bottom));
   }
 
   .page :global(.hero-section .hero-brand) {
-    margin-bottom: 12px;
+    margin-bottom: clamp(12px, 2.4svh, 28px);
   }
 
   .page :global(.hero-section .typewriter-wrapper) {
-    height: clamp(320px, calc(100svh - 120px), 680px) !important;
+    height: auto !important;
+    flex: 1 1 auto;
+    container-type: normal;
+  }
+
+  .page :global(.hero-section .hero-scalable) {
+    flex: 1 1 auto;
+    justify-content: space-between;
+  }
+
+  .page :global(.hero-section .hero-artwork) {
+    min-height: clamp(275px, 34svh, 325px);
   }
 
   .page :global(.hero-section .typewriter-visual) {
@@ -1581,7 +1593,13 @@ main.page > .footer {
   }
 
   .page :global(.hero-section .hero-ctas) {
-    margin-top: 16px;
+    margin-top: clamp(22px, 4.2svh, 44px);
+  }
+}
+
+@media (min-width: 381px) and (max-width: 419px) {
+  .page :global(.hero-section .typewriter-scene) {
+    scale: 0.66;
   }
 }
 
@@ -1643,6 +1661,18 @@ main.page > .footer {
 }
 
 @media (max-width: 639px) {
+  .page :global(.hero-section) {
+    height: auto;
+    min-height: 100dvh;
+    min-height: 100lvh;
+    align-items: stretch;
+    padding-bottom: 0;
+  }
+
+  .heroThemeToggle {
+    top: calc(max(18px, env(safe-area-inset-top), 2.5svh) + 6px);
+  }
+
   .footer {
     background: var(--landing-bg);
     padding-bottom: max(24px, var(--app-safe-area-bottom));

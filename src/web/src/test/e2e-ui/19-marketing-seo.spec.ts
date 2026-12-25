@@ -796,3 +796,44 @@ test("homepage enforces composited animations, offscreen pause, single-theme LCP
     return img.currentSrc || img.getAttribute("src") || ""
   })).toContain("/typewriter-workspace.webp")
 })
+
+test("homepage mobile hero fills viewport without overlapping intro, typewriter, CTAs, or next section", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  for (const viewport of [{ width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto("/")
+    await page.waitForSelector('[data-testid="landing-hero"]')
+    const g = await page.evaluate(() => {
+      const hero = document.querySelector('[data-testid="landing-hero"]')!
+      const box = (el: Element | null) => el?.getBoundingClientRect() ?? null
+      const heroB = box(hero)!
+      const introB = box(hero.querySelector(".hero-intro"))!
+      const paperB = box(hero.querySelector(".tw-paper, .tw-workspace-frame, .tw-paper-workspace"))!
+      const machineB = box(hero.querySelector(".tw-machine"))!
+      const ctasB = box(hero.querySelector(".hero-ctas"))!
+      const cueB = box(hero.querySelector(":scope > a"))!
+      const s2B = box(document.getElementById("workspace-heading")?.closest("section") ?? null)!
+      return {
+        vh: window.innerHeight,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        heroHeight: heroB.height,
+        heroBottom: heroB.bottom,
+        introBottom: introB.bottom,
+        paperTop: paperB.top,
+        machineBottom: machineB.bottom,
+        ctasTop: ctasB.top,
+        ctasBottom: ctasB.bottom,
+        cueTop: cueB.top,
+        cueBottom: cueB.bottom,
+        section2Top: s2B.top,
+      }
+    })
+    expect(g.overflow).toBe(0)
+    expect(g.heroHeight).toBeGreaterThanOrEqual(g.vh)
+    expect(g.section2Top).toBeGreaterThanOrEqual(g.vh)
+    expect(g.paperTop).toBeGreaterThan(g.introBottom)
+    expect(g.ctasTop).toBeGreaterThan(g.machineBottom)
+    expect(g.cueTop).toBeGreaterThan(g.ctasBottom)
+    expect(g.cueBottom).toBeLessThanOrEqual(g.heroBottom)
+  }
+})

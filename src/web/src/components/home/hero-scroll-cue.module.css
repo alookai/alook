@@ -36,8 +36,8 @@
 
 @media (max-width: 639px) {
   .cue {
-    bottom: 6px;
-    height: 32px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    height: 36px;
   }
 }
 
