@@ -152,7 +152,7 @@ describe("first-touch-attribution", () => {
     )
 
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200 })
-    await syncFirstHumanMessage("workbench")
+    await syncFirstHumanMessage("channel")
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/community/analytics/first-human-message",
       expect.objectContaining({
@@ -163,7 +163,7 @@ describe("first-touch-attribution", () => {
           "Content-Type": "application/json",
           [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
         },
-        body: JSON.stringify({ conversationType: "workbench" }),
+        body: JSON.stringify({ conversationType: "channel" }),
       }),
     )
   })

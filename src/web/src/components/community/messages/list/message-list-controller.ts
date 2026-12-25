@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { isApprovalCardMessage, isWorkAgentApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
+import { isApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
 import { useBoundaryLoadingVisible, useSyncScrollRef } from "@/hooks/community/use-boundary-loading-visible"
@@ -79,7 +79,6 @@ export function useMessageListController({
   onScrollTargetConsumed,
   onUserTakeover,
   onDelete,
-  workAgentRuntime,
   foldMessageChains: foldMessageChainsProp,
   onOpenFoldSettings: onOpenFoldSettingsProp,
   tasksByMessageId,
@@ -156,7 +155,7 @@ export function useMessageListController({
   const { enabled: storedFoldMessageChains } = useMessageChainFoldPreference(resolvedViewerId)
   const openAppearanceSettings = useOptionalOpenUserSettings("appearance")
   const openFoldSettings = onOpenFoldSettingsProp ?? openAppearanceSettings
-  const effectiveFoldMessageChains = !workAgentRuntime && (foldMessageChainsProp ?? storedFoldMessageChains)
+  const effectiveFoldMessageChains = foldMessageChainsProp ?? storedFoldMessageChains
   const [revealState, setRevealState] = useState<{
     scopeKey: string
     targetRevealProp: string | null
@@ -281,8 +280,6 @@ export function useMessageListController({
         && !message.failed
         && !message.botMemoryUpdate
         && !message.botError
-        && !message.workTurn
-        && !isWorkAgentApprovalCardMessage(message)
       ) {
         return message.id
       }
@@ -356,8 +353,6 @@ export function useMessageListController({
     return picked.map((message) => {
       const grouped = !!(
         prev
-        && !prev.workTurn
-        && !message.workTurn
         && !isApprovalCardMessage(prev)
         && !isApprovalCardMessage(message)
         && !message.replyTo

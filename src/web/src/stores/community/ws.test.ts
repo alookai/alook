@@ -174,7 +174,9 @@ describe("useCommunityWsStore", () => {
     expect(mapEntriesCopied).toBeLessThanOrEqual(1000)
   })
 
-  it("dedupes applyBotRuntimeSnapshot/Update and preserves botRuntimeById and activeWorkThreadsById across markAccessDisconnected until reconnect snapshot replaces them", () => {
+  it(
+    "dedupes bot runtime snapshot/update and preserves botRuntimeById across disconnect until reconnect snapshot",
+    () => {
     let notifications = 0
     const unsub = nativeStore.subscribe(() => {
       notifications += 1
@@ -188,34 +190,22 @@ describe("useCommunityWsStore", () => {
         workingSince: "2026-12-13T10:01:00.000Z",
         model: "gpt-5.4",
       }
-      const threadA = {
-        channelId: "wt_1",
-        title: "Sync fix",
-        projectId: "p_1",
-        projectName: "alook",
-        updatedAt: "2026-12-18T01:00:00.000Z",
-        lastMessageAt: "2026-12-18T01:00:00.000Z",
-      }
       expect(nativeStore.get().botRuntimeHydrated).toBe(false)
 
-      // Initial atomic snapshot commits bots + threads + hydrated in one notification
+      // Initial atomic snapshot commits bots + hydrated in one notification
       nativeStore.actions.applyBotRuntimeSnapshot(
         [{ botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [cloneA] }],
-        [threadA],
       )
       expect(notifications).toBe(1)
       expect(nativeStore.get().botRuntimeHydrated).toBe(true)
       const afterSnapshotBots = nativeStore.get().botRuntimeById
-      const afterSnapshotThreads = nativeStore.get().activeWorkThreadsById
 
       // Identical snapshot resend is a zero-work no-op
       nativeStore.actions.applyBotRuntimeSnapshot(
         [{ botId: "bot_1", machineId: "m_1", online: true, state: "working", clones: [{ ...cloneA }] }],
-        [{ ...threadA }],
       )
       expect(notifications).toBe(1)
       expect(nativeStore.get().botRuntimeById).toBe(afterSnapshotBots)
-      expect(nativeStore.get().activeWorkThreadsById).toBe(afterSnapshotThreads)
 
       // Backend-only clone mutation updates botRuntimeById; identical resend stays a no-op
       const cloneWithBackend = { ...cloneA, backend: "claude" }
@@ -241,13 +231,12 @@ describe("useCommunityWsStore", () => {
       ])
       expect(notifications).toBe(3)
 
-      // Transient WS disconnect preserves botRuntimeById, activeWorkThreadsById, and botRuntimeHydrated
+      // Transient WS disconnect preserves botRuntimeById and botRuntimeHydrated
       nativeStore.actions.markAccessConnected()
       notifications = 0
       nativeStore.actions.markAccessDisconnected()
       expect(nativeStore.get().accessConnected).toBe(false)
       expect(nativeStore.get().botRuntimeById.size).toBe(1)
-      expect(nativeStore.get().activeWorkThreadsById.size).toBe(1)
       expect(nativeStore.get().botRuntimeHydrated).toBe(true)
       expect(notifications).toBe(1)
 
@@ -256,32 +245,9 @@ describe("useCommunityWsStore", () => {
       expect(notifications).toBe(1)
 
       // Reconnect atomic snapshot replaces old entries cleanly
-      nativeStore.actions.applyBotRuntimeSnapshot([], [])
+      nativeStore.actions.applyBotRuntimeSnapshot([])
       expect(nativeStore.get().botRuntimeById.size).toBe(0)
-      expect(nativeStore.get().activeWorkThreadsById.size).toBe(0)
       expect(nativeStore.get().botRuntimeHydrated).toBe(true)
-
-      // Bidirectional snapshot vs live server WORK_THREAD_UPDATED race + clock-skew discipline:
-      const stale = { ...threadA, channelId: "wt_stale", updatedAt: "2026-12-18T00:59:00.000Z" }
-      const finished = { ...threadA, channelId: "wt_fin", updatedAt: "2026-12-18T00:59:50.000Z" }
-      const deleted = { ...threadA, channelId: "wt_del", updatedAt: "2026-12-18T00:59:55.000Z" }
-      const started = { ...threadA, channelId: "wt_new", updatedAt: "2026-12-18T01:00:05.000Z" }
-      const localAhead = { ...threadA, channelId: "wt_local_ahead", updatedAt: "2026-12-18T01:10:00.000Z" }
-      const serverAfterLocalClear = { ...threadA, channelId: "wt_local_clear", updatedAt: "2026-12-18T01:00:01.000Z" }
-      nativeStore.actions.upsertActiveWorkThread(stale, { serverUpdatedAt: stale.updatedAt })
-      nativeStore.actions.upsertActiveWorkThread(finished, { serverUpdatedAt: finished.updatedAt })
-      nativeStore.actions.upsertActiveWorkThread(deleted, { serverUpdatedAt: deleted.updatedAt })
-      nativeStore.actions.removeActiveWorkThread("wt_fin", { serverUpdatedAt: "2026-12-18T01:00:02.000Z" })
-      nativeStore.actions.removeActiveWorkThread("wt_del", { deleted: true })
-      nativeStore.actions.upsertActiveWorkThread(started, { serverUpdatedAt: started.updatedAt })
-      // Client clock -10min behind local patch must not erase serverUpdatedAt; stale server remove must not clear newer server start
-      nativeStore.actions.upsertActiveWorkThread({ ...started, updatedAt: "2026-12-18T00:50:00.000Z" })
-      nativeStore.actions.removeActiveWorkThread("wt_new", { serverUpdatedAt: "2026-12-18T01:00:01.000Z" })
-      // Client clock +10min ahead local upsert/remove must neither survive authoritative snapshot nor block it with local tombstones
-      nativeStore.actions.upsertActiveWorkThread(localAhead)
-      nativeStore.actions.removeActiveWorkThread("wt_local_clear")
-      nativeStore.actions.applyBotRuntimeSnapshot([], [finished, deleted, serverAfterLocalClear], "2026-12-18T01:00:00.000Z")
-      expect([...nativeStore.get().activeWorkThreadsById.keys()].sort()).toEqual(["wt_local_clear", "wt_new"])
     } finally {
       unsub.unsubscribe()
     }

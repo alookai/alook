@@ -1,4 +1,4 @@
-import { isWorkAgentApprovalCardMessage, type Msg } from "@/lib/community/models/message"
+import type { Msg } from "@/lib/community/models/message"
 import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
 
 const BOT_TASK_PRIORITY: Record<BotTaskStatus, number> = { blocked: 3, running: 2, hold: 1, done: 0 }
@@ -33,7 +33,7 @@ export const MAX_TIMELINE_SCAN_MESSAGES = 400
 export const formatTimelineReplyCount = (n: number) => (n === 1 ? "1 reply" : n > 1 ? `${n} replies` : undefined)
 
 const isEligible = (m: Msg) =>
-  !m.failed && !m.deletedAt && m.type !== "system" && !m.botMemoryUpdate && !m.botError && !m.workTurn && !isWorkAgentApprovalCardMessage(m)
+  !m.failed && !m.deletedAt && m.type !== "system" && !m.botMemoryUpdate && !m.botError
 const authorOf = (name?: string, id?: string, resolve?: (userId: string) => string) => name || (id ? resolve?.(id) : undefined) || "Unknown"
 
 function pushParticipant(list: TimelineParticipant[], candidate: TimelineParticipant) {

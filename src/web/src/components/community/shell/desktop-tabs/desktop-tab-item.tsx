@@ -6,23 +6,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Kbd } from "@/components/ui/kbd"
 import { PinOff } from "lucide-react"
 import {
-  AlertCircle,
   Bot,
   CalendarDays,
-  CircleHelp,
   FileText,
   Monitor,
   Pin,
-  Pointer,
   Shield,
   Users,
   X,
 } from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
-import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
-import { hasKnownProviderLogo } from "@/lib/community/bots/model-logo-provider"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -40,7 +35,6 @@ type DesktopTabHomeSection = "root" | "friends" | "machines" | "bots" | "schedul
 type DesktopTabBadgeState = Readonly<{
   unread: boolean
   mentionCount: number
-  workStatus?: "idle" | "running" | "waiting_input" | "failed"
 }>
 
 export type DesktopTabViewItem = Readonly<{
@@ -57,7 +51,6 @@ export type DesktopTabViewItem = Readonly<{
   avatarUrl?: string | null
   avatarName?: string | null
   avatarSeed?: string
-  workRuntime?: string
   homeSection?: DesktopTabHomeSection
 }>
 
@@ -87,11 +80,6 @@ function TabKindIcon({
     case "post":
     case "thread":
       return <EntityIcon kind="thread" className={iconClass} />
-    case "work":
-      if (hasKnownProviderLogo(tab.workRuntime)) {
-        return <ProviderLogo provider={tab.workRuntime!} className="size-3.5 shrink-0" />
-      }
-      return <Pointer className={iconClass} aria-hidden="true" />
     case "dm":
       if (tab.dmKind === "group_dm") {
         return <Users className={iconClass} aria-hidden="true" />
@@ -142,45 +130,6 @@ function TabStatusIndicator({
   badge: DesktopTabBadgeState
   active: boolean
 }) {
-  if (badge.workStatus === "waiting_input") {
-    return (
-      <span
-        data-slot="desktop-tab-badge"
-        data-badge-kind="waiting-input"
-        className="inline-flex shrink-0 items-center text-warning"
-      >
-        <CircleHelp className="size-3.5" aria-hidden="true" />
-        <span className="sr-only">Needs input</span>
-      </span>
-    )
-  }
-
-  if (badge.workStatus === "failed") {
-    return (
-      <span
-        data-slot="desktop-tab-badge"
-        data-badge-kind="failed"
-        className="inline-flex shrink-0 items-center text-destructive"
-      >
-        <AlertCircle className="size-3.5" aria-hidden="true" />
-        <span className="sr-only">Failed</span>
-      </span>
-    )
-  }
-
-  if (badge.workStatus === "running") {
-    return (
-      <span
-        data-slot="desktop-tab-badge"
-        data-badge-kind="running"
-        className="inline-flex shrink-0 items-center"
-      >
-        <span className={cn("size-1.5 rounded-full bg-primary", styles.runningDot)} aria-hidden="true" />
-        <span className="sr-only">Running</span>
-      </span>
-    )
-  }
-
   if (badge.mentionCount > 0) {
     return (
       <span

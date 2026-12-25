@@ -2447,26 +2447,6 @@ describe("InboxPopover inline reply in Unreads", () => {
     }
   })
 
-  it("ignores optional unreadWorkThreads prop without rendering work-thread cards or inflating unread counts", () => {
-    const view = renderPopover({
-      unreadWorkThreads: [{
-        channelId: "wt-1",
-        title: "Legacy thread",
-        status: "waiting_input",
-        needsInput: true,
-        lastMessageAt: "2026-12-20T00:00:00.000Z",
-        lastUnreadSeq: 3,
-        unreadCount: 2,
-      }],
-    })
-    try {
-      expect(view.container.querySelector('[data-work-thread="true"]')).toBeNull()
-      expect(view.container.textContent).toContain("Caught up")
-    } finally {
-      view.unmount()
-    }
-  })
-
   it("renders dm_thread unread, todo, and marked cards with Bot identity + topic instead of group chat fallback", () => {
     mocks.profiles.set("bot-alli", {
       id: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", avatarVersion: 1, kind: "bot", presence: "online",

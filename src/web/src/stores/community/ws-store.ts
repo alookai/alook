@@ -1,7 +1,6 @@
 import type { Presence as CommunityPresence } from "@/lib/community/models/people"
 import {
   isBotActivityActive,
-  type ActiveWorkThreadSnapshot,
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import { createStore } from "@tanstack/store"
@@ -43,12 +42,6 @@ function areBotRuntimeEntriesEqual(prev: OwnedBotRuntimeEntry | undefined, next:
       && (a.backend ?? null) === (b.backend ?? null)
       && (a.model ?? null) === (b.model ?? null)
   })
-}
-
-function areActiveWorkThreadsEqual(prev: ActiveWorkThreadSnapshot | undefined, next: ActiveWorkThreadSnapshot): boolean {
-  return !!prev && prev.channelId === next.channelId && prev.title === next.title
-    && prev.projectId === next.projectId && prev.projectName === next.projectName
-    && prev.updatedAt === next.updatedAt && prev.lastMessageAt === next.lastMessageAt
 }
 
 function replaceMapIfChanged<T>(
@@ -100,7 +93,6 @@ export type CommunityWsStoreState = {
   botRuntimeById: Map<string, OwnedBotRuntimeEntry>
   botRuntimeHydrated: boolean
   hasBotTasks: boolean
-  activeWorkThreadsById: Map<string, ActiveWorkThreadSnapshot>
   seenMessageIds: Set<string>
   seenDeliveryOperations: Map<string, DeliveryOperationState>
 
@@ -118,16 +110,12 @@ export type CommunityWsStoreState = {
   setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => void
   applyBotRuntimeSnapshot: (
     bots: readonly OwnedBotRuntimeEntry[],
-    runningWorkThreads?: readonly ActiveWorkThreadSnapshot[],
-    snapshotAt?: string,
   ) => void
   applyBotRuntimeUpdate: (
     bots: readonly OwnedBotRuntimeEntry[],
     removedBotIds?: readonly string[],
   ) => void
   setHasBotTasks: (hasBotTasks: boolean) => void
-  upsertActiveWorkThread: (thread: ActiveWorkThreadSnapshot, options?: { serverUpdatedAt?: string }) => void
-  removeActiveWorkThread: (channelId: string, options?: { serverUpdatedAt?: string; deleted?: boolean }) => void
   applyBotActivitySnapshot: (
     coveredUserIds: Iterable<string>,
     entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
@@ -154,7 +142,7 @@ const initialState = (): Pick<
   CommunityWsStoreState,
   "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
   | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botRuntimeById"
-  | "botRuntimeHydrated" | "hasBotTasks" | "activeWorkThreadsById"
+  | "botRuntimeHydrated" | "hasBotTasks"
   | "seenMessageIds" | "seenDeliveryOperations"
   | "accessEpoch" | "accessConnected" | "disconnectEpoch" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
@@ -176,7 +164,6 @@ const initialState = (): Pick<
   botRuntimeById: new Map(),
   botRuntimeHydrated: false,
   hasBotTasks: false,
-  activeWorkThreadsById: new Map(),
   seenMessageIds: new Set(),
   seenDeliveryOperations: new Map(),
 })
@@ -198,8 +185,6 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let livePresenceRevision = 0
   let liveBotActivityRevisions = new Map<string, number>()
   let liveBotActivityRevision = 0
-  let liveWorkThreadServerUpdatedAt = new Map<string, string>()
-  let workThreadTombstones = new Map<string, { deleted: boolean; updatedAt: string | null }>()
   let liveSeenMessageIds = new Set<string>()
   let liveSeenDeliveryOperations = new Map<string, DeliveryOperationState>()
   let pendingChanged = new Map<string, CommunityPresence>()
@@ -289,8 +274,6 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
-      liveWorkThreadServerUpdatedAt = new Map()
-      workThreadTombstones = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         profileViewerId: viewerId,
@@ -306,7 +289,6 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         botActivityById: new Map(),
         botRuntimeById: new Map(),
         botRuntimeHydrated: false,
-        activeWorkThreadsById: new Map(),
       } }))
       return profileAccountEpoch
     },
@@ -342,48 +324,11 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       store.actions.applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
     },
 
-    applyBotRuntimeSnapshot: (bots, runningWorkThreads, snapshotAt) => {
+    applyBotRuntimeSnapshot: (bots) => {
       const state = get()
       const nextBots = replaceMapIfChanged(state.botRuntimeById, bots, (e) => e.botId, areBotRuntimeEntriesEqual)
-      let nextThreads = { map: state.activeWorkThreadsById, changed: false }
-      if (runningWorkThreads !== undefined) {
-        const merged: ActiveWorkThreadSnapshot[] = []
-        const seenIds = new Set<string>()
-        for (const incoming of runningWorkThreads) {
-          const tombstone = workThreadTombstones.get(incoming.channelId)
-          if (tombstone?.deleted) continue
-          if (tombstone?.updatedAt) {
-            if (tombstone.updatedAt >= incoming.updatedAt || (snapshotAt !== undefined && tombstone.updatedAt >= snapshotAt)) continue
-            workThreadTombstones.delete(incoming.channelId)
-          }
-          const liveServerAt = liveWorkThreadServerUpdatedAt.get(incoming.channelId)
-          const existing = state.activeWorkThreadsById.get(incoming.channelId)
-          if (existing && liveServerAt && liveServerAt > incoming.updatedAt) {
-            seenIds.add(incoming.channelId)
-            merged.push(existing)
-            continue
-          }
-          liveWorkThreadServerUpdatedAt.set(incoming.channelId, incoming.updatedAt)
-          seenIds.add(incoming.channelId)
-          merged.push(incoming)
-        }
-        if (snapshotAt !== undefined) {
-          for (const [id, existing] of state.activeWorkThreadsById) {
-            const liveServerAt = liveWorkThreadServerUpdatedAt.get(id)
-            if (!seenIds.has(id) && liveServerAt !== undefined && liveServerAt >= snapshotAt) merged.push(existing)
-          }
-          for (const [id, tombstone] of workThreadTombstones) {
-            if (!tombstone.deleted && tombstone.updatedAt !== null && tombstone.updatedAt < snapshotAt) workThreadTombstones.delete(id)
-          }
-        }
-        const keptIds = new Set(merged.map((t) => t.channelId))
-        for (const id of liveWorkThreadServerUpdatedAt.keys()) {
-          if (!keptIds.has(id)) liveWorkThreadServerUpdatedAt.delete(id)
-        }
-        nextThreads = replaceMapIfChanged(state.activeWorkThreadsById, merged, (t) => t.channelId, areActiveWorkThreadsEqual)
-      }
-      if (!nextBots.changed && !nextThreads.changed && state.botRuntimeHydrated) return
-      setState((prev) => ({ ...prev, botRuntimeById: nextBots.map, activeWorkThreadsById: nextThreads.map, botRuntimeHydrated: true }))
+      if (!nextBots.changed && state.botRuntimeHydrated) return
+      setState((prev) => ({ ...prev, botRuntimeById: nextBots.map, botRuntimeHydrated: true }))
     },
 
     applyBotRuntimeUpdate: (bots, removedBotIds) => {
@@ -396,47 +341,6 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         if (!areBotRuntimeEntriesEqual((next ?? current).get(entry.botId), entry)) (next ??= new Map(current)).set(entry.botId, entry)
       }
       if (next) setState((state) => ({ ...state, botRuntimeById: next! }))
-    },
-
-    upsertActiveWorkThread: (thread, options) => {
-      if (options?.serverUpdatedAt) {
-        workThreadTombstones.delete(thread.channelId)
-        const prevServerAt = liveWorkThreadServerUpdatedAt.get(thread.channelId)
-        if (!prevServerAt || options.serverUpdatedAt > prevServerAt) {
-          liveWorkThreadServerUpdatedAt.set(thread.channelId, options.serverUpdatedAt)
-        }
-      }
-      const current = get().activeWorkThreadsById
-      const existing = current.get(thread.channelId)
-      const normalized = thread.projectName === null && thread.projectId !== null && existing?.projectId === thread.projectId && existing.projectName
-        ? { ...thread, projectName: existing.projectName }
-        : thread
-      if (areActiveWorkThreadsEqual(existing, normalized)) return
-      const next = new Map(current)
-      next.set(normalized.channelId, normalized)
-      setState((state) => ({ ...state, activeWorkThreadsById: next }))
-    },
-
-    removeActiveWorkThread: (channelId, options) => {
-      if (!options?.deleted && options?.serverUpdatedAt && (liveWorkThreadServerUpdatedAt.get(channelId) ?? "") > options.serverUpdatedAt) return
-      liveWorkThreadServerUpdatedAt.delete(channelId)
-      if (options?.deleted || options?.serverUpdatedAt) {
-        const prior = workThreadTombstones.get(channelId)
-        const nextUpdatedAt = options?.serverUpdatedAt
-          ? (prior?.updatedAt && prior.updatedAt > options.serverUpdatedAt ? prior.updatedAt : options.serverUpdatedAt)
-          : (prior?.updatedAt ?? null)
-        workThreadTombstones.delete(channelId)
-        workThreadTombstones.set(channelId, { deleted: Boolean(prior?.deleted || options?.deleted), updatedAt: nextUpdatedAt })
-        if (workThreadTombstones.size > 200) {
-          const oldest = workThreadTombstones.keys().next().value
-          if (oldest !== undefined) workThreadTombstones.delete(oldest)
-        }
-      }
-      const current = get().activeWorkThreadsById
-      if (!current.has(channelId)) return
-      const next = new Map(current)
-      next.delete(channelId)
-      setState((state) => ({ ...state, activeWorkThreadsById: next }))
     },
 
     applyBotActivitySnapshot: (coveredUserIds, entries) => {
@@ -652,8 +556,6 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
-      liveWorkThreadServerUpdatedAt = new Map()
-      workThreadTombstones = new Map()
       liveSeenMessageIds = new Set()
       liveSeenDeliveryOperations = new Map()
       pendingChanged = new Map()

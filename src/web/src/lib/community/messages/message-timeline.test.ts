@@ -141,7 +141,7 @@ describe("buildMessageTimeline", () => {
     expect(model.anchors[0]!.externalAuthorId).toBe("u-a")
   })
 
-  it("excludes soft-deleted rows, work-turn rows, and work-agent approval cards from anchors and reply counts", () => {
+  it("excludes soft-deleted rows from anchors and reply counts", () => {
     const messages: Msg[] = [
       makeMsg("m1", { authorId: "u-me", authorName: "Viewer", deletedAt: "2026-12-21T10:01:00.000Z" }),
       makeMsg("m2", { authorId: "u-a", authorName: "Maya", content: "Live root" }),
@@ -157,21 +157,6 @@ describe("buildMessageTimeline", () => {
         content: "Deleted reply",
         deletedAt: "2026-12-21T10:03:00.000Z",
         replyTo: { id: "m2", authorId: "u-a", authorName: "Maya", text: "Live root" },
-      }),
-      makeMsg("m5", {
-        authorId: "u-me",
-        authorName: "Viewer",
-        workTurn: { status: "done", blocks: [] } as unknown as Msg["workTurn"],
-      }),
-      makeMsg("m6", {
-        authorId: "u-me",
-        authorName: "Viewer",
-        botTrigger: {
-          requestId: "req-1",
-          requesterId: "u-me",
-          ownerUserId: "u-me",
-          status: "pending",
-        } as unknown as Msg["botTrigger"],
       }),
       makeMsg("m7", { authorId: "u-a", authorName: "Maya", content: "Soft-deleted root", deletedAt: "2026-12-21T10:04:00.000Z" }),
       makeMsg("m8", {

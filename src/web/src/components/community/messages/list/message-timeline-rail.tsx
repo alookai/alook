@@ -74,7 +74,7 @@ function formatTimelinePreviewBody(anchor: TimelineAnchor): { text: string; dele
     root
     && !(root.content ?? "").trim()
     && (root.attachments?.length || root.embeds?.length || root.pages?.length
-      || root.forwarded || root.workTurn || root.decisionCard || root.approval
+      || root.forwarded || root.decisionCard || root.approval
       || root.botCreation || root.serverSetup || root.botTrigger || root.emailSendApproval || root.botError),
   )
   if (!hasRichOnly) {

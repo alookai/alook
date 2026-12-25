@@ -597,12 +597,12 @@ describe("Desktop product analytics", () => {
     mocks.consent = "granted"
     sessionStorage.setItem("alook:landing-attribution", "stale")
     armFirstHumanMessageActivation({ accountId: "owner", entrySource: "desktop" })
-    captureFirstHumanMessage("owner", "workbench")
+    captureFirstHumanMessage("owner", "channel")
     expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
     captureFirstHumanMessage("owner", "dm")
     const { events } = loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement)
     expect(events.map(([, event, params]) => [event, params])).toEqual([
-      ["first_human_message", expect.objectContaining({ client_type: "desktop", conversation_type: "workbench", entry_source: "desktop" })],
+      ["first_human_message", expect.objectContaining({ client_type: "desktop", conversation_type: "channel", entry_source: "desktop" })],
     ])
     localStorage.clear()
   })
@@ -657,12 +657,12 @@ describe("Desktop product analytics", () => {
     captureFirstHumanMessage("acct-2", "channel")
     expect(document.getElementById("alook-product-events")).toBeNull()
 
-    // First message on workbench fires once with entry_source and removes marker
-    captureFirstHumanMessage("acct-1", "workbench")
+    // First message on channel fires once with entry_source and removes marker
+    captureFirstHumanMessage("acct-1", "channel")
     captureFirstHumanMessage("acct-1", "dm")
     const { send } = loadFrame()
     expect(send.mock.calls).toEqual([
-      [{ event: "first_human_message", params: { client_type: "web", conversation_type: "workbench", entry_source: "invite" } }],
+      [{ event: "first_human_message", params: { client_type: "web", conversation_type: "channel", entry_source: "invite" } }],
     ])
 
     // Returning sign-in clears unbound markers so they cannot leak across users

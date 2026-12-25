@@ -1,8 +1,7 @@
 "use client"
 
 import { messagePreviewText } from "@alook/shared"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
-import { isWorkAgentApprovalCardMessage, type ImagePreview } from "@/lib/community/models/message"
+import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "../media/image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -165,7 +164,6 @@ function VirtualizedMessageRows({
     compactOverscan: Boolean(resolvedProps.compactOverscan),
     deferInitialRowRead: Boolean(resolvedProps.deferColdSwitchMount)
       && !hasExplicitJumpTarget
-      && !resolvedProps.workAgentRuntime
       && !resolvedProps.alignTop,
     deferWarmScrollAttach: !hasExplicitJumpTarget
       && !resolvedProps.preserveInitialPresentation
@@ -270,23 +268,18 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     const message = visibleMessages.find((item) => item.id === messageId)
     if (!message) return resolveExtraQuotableMessage?.(messageId) ?? null
     if (message.failed) return null
-    const isWorkAgentCard = isWorkAgentApprovalCardMessage(message)
-    const runtime = message.workTurn?.runtime ?? (isWorkAgentCard ? (props.workAgentRuntime ?? null) : null)
-    const authorName = runtime
-      ? compactRuntimeLabel(runtime)
-      : isWorkAgentCard
-        ? "Work Agent"
-        : message.authorName
-          || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
-          || "Deleted user"
+    const authorName =
+      message.authorName
+      || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
+      || "Deleted user"
     return {
       id: message.id,
-      ...(!message.workTurn && !isWorkAgentCard && message.authorId ? { authorId: message.authorId } : {}),
+      ...(message.authorId ? { authorId: message.authorId } : {}),
       authorName,
       text: messagePreviewText(message),
       failed: message.failed,
     }
-  }, [props.workAgentRuntime, resolveExtraQuotableMessage, resolveUserName, visibleMessages])
+  }, [resolveExtraQuotableMessage, resolveUserName, visibleMessages])
   const selectionQuoteState = useMessageSelectionQuote({
     containerRef: controller.scrollRef,
     enabled: resolvedProps.active === true && !controller.selectMode && Boolean(props.onQuote),

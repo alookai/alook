@@ -1096,14 +1096,10 @@ describe("useShellInboxController", () => {
     hook.unmount()
   })
 
-  it("omits deprecated work-thread inbox props and counts only decision-card todos", async () => {
+  it("counts only decision-card todos alongside unread totals", async () => {
     const hook = await renderController()
     expect(hook.current.todoCount).toBe(0)
     expect(hook.current.unreadCount).toBe(4)
-    expect(hook.current.popoverProps.unreadWorkThreads).toBeUndefined()
-    expect(hook.current.popoverProps.onOpenWorkThread).toBeUndefined()
-    expect(hook.current.popoverProps.onSendWorkTurn).toBeUndefined()
-    expect(hook.current.popoverProps.onRespondWorkInput).toBeUndefined()
     hook.unmount()
   })
 

@@ -262,9 +262,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       ["hold", ["p_hold"]],
     ])
 
-    // P2: work_thread/group_dm/dm checked BEFORE generic channelName
-    expect(taskChannelPillMeta({ channelName: "Custom Work", channelType: "work_thread", participants: [] }))
-      .toEqual({ showIcon: false, serverPrefix: "Workbench", label: "Custom Work" })
+    // P2: group_dm/dm checked BEFORE generic channelName
     expect(taskChannelPillMeta({ channelName: "Release Ops", channelType: "group_dm", participants: [] }))
       .toEqual({ showIcon: true, icon: "group", serverPrefix: "Group", label: "Release Ops" })
     expect(taskChannelPillMeta({ channelName: "Maya", channelType: "dm", participants: [] }))
@@ -888,7 +886,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
       bots: [{ id: "b1", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
     })
-    registry.runtime.ws.actions.applyBotRuntimeSnapshot([], [])
+    registry.runtime.ws.actions.applyBotRuntimeSnapshot([])
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks") return { tasks: MULTI_BOT_TASKS }
       if (url === "/api/community/bots/tasks/m1") {
@@ -1106,15 +1104,6 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     fireEvent.click(forumSheet.getByTestId("task-detail-jump"))
     expect(navigate.mock.calls[0]?.slice(0, 2)).toEqual(["srv1", "th_post"])
     forumSheet.unmount()
-
-    // work_thread jump uses canonical /c/me/threads/:id?seq=
-    const workTask: BotTask = { ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "w1", messageId: "w1", channelId: "wt_1", channelType: "work_thread", messageSeq: 7 }
-    apiFetchMock.mockResolvedValueOnce({ task: workTask, sourceMessage: null, replies: [], events: [], canReply: false })
-    const workSheet = render(<TaskDetailSheet messageId="w1" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
-    await waitFor(() => expect(workSheet.getByTestId("task-detail-w1")).toBeTruthy())
-    fireEvent.click(workSheet.getByTestId("task-detail-jump"))
-    expect(navigatePath).toHaveBeenCalledWith("/c/me/threads/wt_1?seq=7")
-    workSheet.unmount()
 
     // LazyTaskDetailSheet cleans title for DesktopChatPane tab (zero raw #NNNN/markdown)
     apiFetchMock.mockResolvedValue({ task: MULTI_BOT_TASKS[0], sourceMessage: null, replies: [], events: [], canReply: false })

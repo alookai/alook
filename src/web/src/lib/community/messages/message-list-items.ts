@@ -344,11 +344,17 @@ export function flattenMessageItems(
     const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
     const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
     const isNewDivider = !options?.skipNewDivider && m.id === newDividerBefore
-    const isPendingWindowFirst = !options?.forceUngrouped && !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.workTurn && !isApprovalCardMessage(m) && !m.replyTo && !isNewDivider && !emittedPrivateSincePrevChat
+    const isPendingWindowFirst = !options?.forceUngrouped
+      && !seenFirstMessage
+      && hasMoreOlder
+      && m.type === "chat"
+      && !isApprovalCardMessage(m)
+      && !m.replyTo
+      && !isNewDivider
+      && !emittedPrivateSincePrevChat
     const elapsed = isBackwardOptimistic ? 0 : rawElapsed
     const joinsPrevious = !options?.forceUngrouped && !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
       && !prevChat.botMemoryUpdate && !m.botMemoryUpdate
-      && !prevChat.workTurn && !m.workTurn
       && !isApprovalCardMessage(prevChat) && !isApprovalCardMessage(m)
       && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
       && elapsed >= 0 && elapsed < MESSAGE_GROUP_WINDOW_MS)

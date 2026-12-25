@@ -61,7 +61,7 @@ const groupDm = makeDm({ id: "gdm-1", userId: "gdm-1", peerKind: undefined, kind
 const setClones = (r: NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>, clones: BotCloneSummary[]) =>
   r.runtime.ws.actions.applyBotRuntimeSnapshot([
     { botId: "bot-alli", machineId: "m1", online: true, state: clones.length ? "working" : "idle", clones },
-  ], [])
+  ])
 
 afterEach(() => { apiFetchMock.mockReset(); vi.mocked(toast.error).mockClear() })
 

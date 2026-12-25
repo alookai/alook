@@ -273,63 +273,53 @@ describe("community WebSocket registry", () => {
     expect(ambiguousContext.unreadBumpEvidence?.get(bump)).toBeUndefined()
   })
 
-  it("drops runningWorkThreads in handleBotRuntimeSnapshot without loading ./work-events or discovering updates", async () => {
+  it("applies bots in handleBotRuntimeSnapshot while ignoring retired runningWorkThreads without discovering updates", async () => {
     vi.resetModules()
-    const loadWorkEventsSpy = vi.fn(() => {
-      throw new Error("work-events must not be loaded by ws/registry")
-    })
-    vi.doMock("./work-events", loadWorkEventsSpy)
+    const [lifecycle, collections, actualPresence] = await Promise.all([
+      import("@/lib/business-schema-lifecycle"),
+      import("@/lib/community-db/collections"),
+      vi.importActual<typeof import("./presence-machine-events")>("./presence-machine-events"),
+    ])
+    const queryClient = new QueryClient()
+    const db = collections.createCommunityDbRegistry(queryClient, "u1")
+    const unregister = collections.registerCommunityDbRegistry(db)
+    const discover = vi.spyOn(lifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
     try {
-      const [lifecycle, collections, actualPresence] = await Promise.all([
-        import("@/lib/business-schema-lifecycle"),
-        import("@/lib/community-db/collections"),
-        vi.importActual<typeof import("./presence-machine-events")>("./presence-machine-events"),
-      ])
-      const queryClient = new QueryClient()
-      const db = collections.createCommunityDbRegistry(queryClient, "u1")
-      const unregister = collections.registerCommunityDbRegistry(db)
-      const discover = vi.spyOn(lifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
-      try {
-        expect(loadWorkEventsSpy).not.toHaveBeenCalled()
-        expect(discover).not.toHaveBeenCalled()
+      expect(discover).not.toHaveBeenCalled()
 
-        actualPresence.handleBotRuntimeSnapshot(
-          {
-            ...communityWsEventFixtures["community:bot.runtime_snapshot"],
-            snapshotAt: "2026-12-20T00:00:00.000Z",
-            bots: [
-              {
-                botId: "bot-1",
-                online: true,
-                activityState: "running",
-                workingClones: 1,
-                totalClones: 1,
-              },
-            ],
-            runningWorkThreads: [
-              {
-                channelId: "wt-1",
-                status: "running",
-                activeTurnId: "t-1",
-                updatedAt: "2026-12-20T00:00:00.000Z",
-              },
-            ],
-          },
-          { queryClient },
-        )
-        expect(db.runtime.ws.get().botRuntimeById.get("bot-1")).toMatchObject({
-          online: true,
-          activityState: "running",
-          workingClones: 1,
-        })
-        expect(db.runtime.ws.get().activeWorkThreadsById.size).toBe(0)
-      } finally {
-        discover.mockRestore()
-        unregister()
-        queryClient.clear()
-      }
+      actualPresence.handleBotRuntimeSnapshot(
+        {
+          ...communityWsEventFixtures["community:bot.runtime_snapshot"],
+          snapshotAt: "2026-12-20T00:00:00.000Z",
+          bots: [
+            {
+              botId: "bot-1",
+              online: true,
+              activityState: "running",
+              workingClones: 1,
+              totalClones: 1,
+            },
+          ],
+          runningWorkThreads: [
+            {
+              channelId: "wt-1",
+              status: "running",
+              activeTurnId: "t-1",
+              updatedAt: "2026-12-20T00:00:00.000Z",
+            },
+          ],
+        },
+        { queryClient },
+      )
+      expect(db.runtime.ws.get().botRuntimeById.get("bot-1")).toMatchObject({
+        online: true,
+        activityState: "running",
+        workingClones: 1,
+      })
     } finally {
-      vi.doUnmock("./work-events")
+      discover.mockRestore()
+      unregister()
+      queryClient.clear()
     }
   })
 })

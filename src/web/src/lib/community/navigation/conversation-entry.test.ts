@@ -767,29 +767,6 @@ describe("local New boundary derivation and cross-window lookup", () => {
     expect(staleTime(query)).toBe(0)
   })
 
-  it("publishes and qualifies a direct work_thread conversation entry without a peer", async () => {
-    const { client } = await createCommunityQueryOwner()
-    const dm = dmConversationEntryFixture()
-    const workEntry: CommunityConversationEntryRead = {
-      ...dm,
-      peer: null,
-      channel: { ...dm.channel, id: "wt1", type: "work_thread", serverId: null, name: "Fix scroll" },
-      channelId: "wt1",
-      access: { ...dm.access, channelId: "wt1" },
-      readState: { ...dm.readState, channelId: "wt1" },
-      surfaceReceipt: { channelId: "wt1", surfaceKind: "work_thread" },
-      messages: dm.messages.map((m) => ({ ...m, channelId: "wt1" })),
-    }
-    const workTarget = { serverId: null, channelId: "wt1" } as const
-    const resource = await publishConversationEntry(client, workTarget, workEntry, {
-      token: captureCommunityLiveSnapshotToken(client, "wt1"),
-    })
-    expect(resource.channelId).toBe("wt1")
-    const assessment = assessConversationScope(client, workTarget)
-    expect(assessment.reason).toBe("qualified")
-    expect(findConversationDisplayWindow(client, workTarget, assessment.scope!)).toBeDefined()
-  })
-
   it("ignores cached forum feed entries and guards malformed or sparse message pages during anchorSeq reuse", async () => {
     // 1. Live production repro: forum channel entry caches a forumFeed windowKey ({ pages: [{ threads }] })
     //    which must be skipped (not flatMapped as MessageWindowData) when entering with anchorSeq.

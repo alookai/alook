@@ -144,7 +144,7 @@ describe("Composer deferred mobile mount", () => {
     expect(inertChatBase.querySelector('[data-composer-send-size]')).toBeNull()
     inertChat.unmount()
 
-    const inertInline = render(<ComposerStaticShell variant="inline" placeholder="Follow up in Workbench…" />)
+    const inertInline = render(<ComposerStaticShell variant="inline" placeholder="Reply inline…" />)
     const inertInlineBase = inertInline.container.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
     expect(inertInlineBase).toHaveAttribute("aria-hidden", "true")
     expect(inertInlineBase).toHaveClass("pointer-events-none")

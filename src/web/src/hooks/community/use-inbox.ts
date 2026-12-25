@@ -23,7 +23,6 @@ Mention,
 UnreadChannel,
 UnreadDm,
 UnreadServer,
-UnreadWorkThread,
 } from "@/lib/community/models/inbox"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 import { communityServerRetirementId, communityServerRetirementKey } from "@/lib/community-db/message-access-scope"
@@ -58,7 +57,6 @@ function throwIfStale<T extends { stale?: boolean }>(value: T): T {
 }
 
 const EMPTY_MARKED: readonly Marked[] = Object.freeze([])
-const EMPTY_WORK_THREADS = Object.freeze([]) as unknown as UnreadWorkThread[]
 
 
 /**
@@ -320,14 +318,11 @@ export function useInboxAttention() {
     for (const mention of mentions) conversations.add(mention.channelId ?? mention.id)
     for (const todo of todos) conversations.add(todo.channelId)
     const exactAttentionCount = conversations.size + friendRequests.length
-    const needsInputWorkThreadCount = 0
     const hasMarkableUnread = servers.length > 0 || dms.length > 0
 
     return {
       servers,
       dms,
-      workThreads: EMPTY_WORK_THREADS,
-      needsInputWorkThreadCount,
       hasMarkableUnread,
       mentions,
       todos,

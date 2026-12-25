@@ -58,9 +58,6 @@ describe("hover-edge stability CSS contracts", () => {
       '[class~="size-12"][class~="rounded-full"][class~="bg-muted/60"]',
       '[class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]',
       '[class~="size-14"][class~="rounded-full"][class~="bg-muted"]',
-      '[data-slot="work-empty-icon"]',
-      '[data-slot="work-turn-avatar"]',
-      '[data-slot="work-live-avatar"]',
     ]
 
     // Unified Light :active (standard 2.5px var(--tn-key-depth)) + disabled/skeleton exclusions
@@ -91,9 +88,6 @@ describe("hover-edge stability CSS contracts", () => {
     for (const [, excluded] of shellActiveRules) {
       expect(excluded).toContain('[data-slot="empty-state-icon"]:active')
       expect(excluded).toContain('[class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active')
-      expect(excluded).toContain('[data-slot="work-empty-icon"]:active')
-      expect(excluded).toContain('[data-slot="work-turn-avatar"]:active')
-      expect(excluded).toContain('[data-slot="work-live-avatar"]:active')
     }
 
     // Reduced motion keeps :is(...) specificity (not :where) so it beats (0,2,0) base rules like [data-shell] & switch-thumb
@@ -137,12 +131,13 @@ describe("hover-edge stability CSS contracts", () => {
     expect(baseCss).toMatch(
       /\[data-variant="default"\]:not\(\[data-slot="badge"\],\s*:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active/,
     )
-    // Baseline button press & transition rules must exclude object-icon keycaps so <button data-slot="work-empty-icon"> never loses to 1px / box-shadow transition
+    // Baseline button press & transition rules must exclude object-icon keycaps so
+    // empty-state/header icons never lose to 1px / box-shadow transition
     const baselineActive = baseCss.match(/\.alook-tn\s+:is\(button,[^\n]+?\):not\(([^)]+)\):active\s*\{\s*transform:\s*translateY\(1px\);/)
     expect(baselineActive).not.toBeNull()
     const baselineTransition = baseCss.match(/\.alook-tn\s+:is\(button,[^\n]+?\):not\(([^)]+)\)\s*\{\s*transition-property:/)
     expect(baselineTransition).not.toBeNull()
-    for (const sel of ['[data-slot="work-empty-icon"]', '[data-slot="empty-state-icon"]', "[data-channel-header-icon]"]) {
+    for (const sel of ['[data-slot="empty-state-icon"]', "[data-channel-header-icon]"]) {
       expect(baselineActive![1]).toContain(sel)
       expect(baselineTransition![1]).toContain(sel)
     }

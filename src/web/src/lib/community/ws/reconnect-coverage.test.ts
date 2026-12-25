@@ -102,7 +102,6 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "billing"
       | "bugReport"
       | "memes"
-      | "workThreads"
     >,
     () => readonly unknown[]
   >
@@ -194,7 +193,6 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "bugReport",
   "memes",
   "runtimeLatestVersions",
-  "workThreads",
 ])
 
 async function createPopulatedReconnectClient() {
@@ -267,14 +265,12 @@ describe("community WebSocket reconnect coverage contract", () => {
         client.setQueryData(key, name === "channelMeta" ? { id: "child_1", serverId: "srv_b" } : { seeded: true })
       }
       client.setQueryData([...communityKeys.members("srv_b"), "search", "alice"], { members: [] })
-      client.setQueryData(communityKeys.workThreads(), { threads: [] })
 
       const summary = await reconcileCommunityWsReconnect(client, 0, {
         jitterMs: 0,
         viewerUserId: "viewer",
       })
       expect(summary.failureCount).toBe(0)
-      expect(client.getQueryState(communityKeys.workThreads())?.isInvalidated).toBe(false)
 
       for (const key of serverFamilyKeys) {
         expect(

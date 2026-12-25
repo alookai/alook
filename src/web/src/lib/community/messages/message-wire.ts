@@ -1,10 +1,8 @@
 import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractBotMemoryUpdateFromEmbeds, extractBotTriggerRequestEmbed, extractDecisionCardFromEmbeds, extractEmailSendApprovalEmbed, extractForwardedMessageFromEmbeds, messagePreview, stripPiiRedactionEmbeds, type CommunityMessageResource } from "@alook/shared"
-import { WorkTurnEmbedSchema, type WorkTurnEmbed } from "@alook/shared/community-work-turn-embed"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
 import { extractAlookPagesFromEmbeds } from "@/lib/community/media/open-artifact"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
 type UiEmbed = NonNullable<Msg["embeds"]>[number]
 const richContentSchema = CommunityMessageResourceSchema.pick({ attachments: true, embeds: true }).strip()
@@ -23,23 +21,18 @@ function projectEmbed(value: unknown): UiEmbed | undefined {
   return parsed.success ? omitUndefined(parsed.data) : undefined
 }
 
-function extractWorkTurnFromEmbeds(embeds: readonly unknown[]): { workTurn?: WorkTurnEmbed; otherEmbeds: unknown[] } {
-  let workTurn: WorkTurnEmbed | undefined
-  const otherEmbeds: unknown[] = []
-  for (const entry of embeds) {
-    if (!workTurn && entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "work_turn") {
-      const parsed = WorkTurnEmbedSchema.safeParse(entry)
-      if (parsed.success) {
-        workTurn = parsed.data
-        continue
-      }
-    }
-    otherEmbeds.push(entry)
-  }
-  return { workTurn, otherEmbeds }
-}
-
-type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "botTrigger" | "emailSendApproval" | "decisionCard" | "botError" | "botMemoryUpdate" | "forwarded" | "workTurn">
+type RichContentProjection = Pick<
+  Msg,
+  | "attachments"
+  | "embeds"
+  | "pages"
+  | "botTrigger"
+  | "emailSendApproval"
+  | "decisionCard"
+  | "botError"
+  | "botMemoryUpdate"
+  | "forwarded"
+>
 const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
@@ -53,10 +46,9 @@ export function projectMessageRichContent(value: Pick<CommunityMessageResource, 
   const extractedBotError = extractBotErrorFromEmbeds(extractedPages.otherEmbeds)
   const extractedBotMemory = extractBotMemoryUpdateFromEmbeds(extractedBotError.otherEmbeds)
   const extractedForward = extractForwardedMessageFromEmbeds(extractedBotMemory.otherEmbeds)
-  const extractedWorkTurn = extractWorkTurnFromEmbeds(extractedForward.otherEmbeds)
   const extractedBotTrigger = extractBotTriggerRequestEmbed(embeds)
   const extractedEmailApproval = extractEmailSendApprovalEmbed(embeds)
-  const remainingEmbeds = stripPiiRedactionEmbeds(extractedWorkTurn.otherEmbeds) ?? []
+  const remainingEmbeds = stripPiiRedactionEmbeds(extractedForward.otherEmbeds) ?? []
   const genericEmbeds = remainingEmbeds.flatMap((entry) => {
     const embed = projectEmbed(entry)
     return embed ? [embed] : []
@@ -73,7 +65,6 @@ export function projectMessageRichContent(value: Pick<CommunityMessageResource, 
     ...(extractedBotError.card ? { botError: extractedBotError.card } : {}),
     ...(extractedBotMemory.card ? { botMemoryUpdate: extractedBotMemory.card } : {}),
     ...(extractedForward.card ? { forwarded: extractedForward.card } : {}),
-    ...(extractedWorkTurn.workTurn ? { workTurn: extractedWorkTurn.workTurn } : {}),
   }
   richContentCache.set(value as CommunityMessageResource, projected)
   return projected
@@ -87,7 +78,6 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
   const cached = byReply?.get(replyKey)
   if (cached) return cached
 
-  const resolvedReplyWorkTurn = resolvedReply ? projectMessageRichContent(resolvedReply).workTurn : undefined
   const resolvedReplyText = resolvedReply ? messagePreview(resolvedReply) : ""
   const { channelId: _channelId, replyToId, clientNonce, authorAvatar, attachments: _attachments, embeds: _embeds, thread, replyTo, ...fields } = message
   const presentedReply: Msg["replyTo"] = replyTo
@@ -102,9 +92,6 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
           }
         : {
             ...replyTo,
-            ...(resolvedReplyWorkTurn
-              ? { authorId: undefined, authorName: runtimeLabel(resolvedReplyWorkTurn.runtime) }
-              : {}),
             text: resolvedReplyText,
             ...(!resolvedReply ? { loading: true } : {}),
           }
@@ -119,9 +106,8 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
             }
           : {
               id: resolvedReply.id,
-              ...(resolvedReplyWorkTurn
-                ? { authorName: runtimeLabel(resolvedReplyWorkTurn.runtime) }
-                : { authorId: resolvedReply.authorId, authorName: resolvedReply.authorName ?? "" }),
+              authorId: resolvedReply.authorId,
+              authorName: resolvedReply.authorName ?? "",
               text: resolvedReplyText,
             }
         : {

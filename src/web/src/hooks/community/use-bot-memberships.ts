@@ -59,7 +59,7 @@ export function useBotMemberships(botId: string, open: boolean) {
           })
           continue
         }
-        if (channel.type === "work_thread") continue
+        if (channel.type !== "text" && channel.type !== "forum") continue
         const server = extractRefServerHandle(channel.ref)
         if (!server) throw new Error(`Invalid channel ref: ${channel.ref}`)
         const channels = channelsByServer.get(server) ?? []

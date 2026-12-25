@@ -2,7 +2,6 @@ import {
   DM_SERVER,
   GROUP_SERVER,
   LOCAL_SERVER,
-  WORK_SERVER,
   parseRef,
 } from "@alook/shared/community-cli-contract"
 import { asciiNoCase, parseChannelRefDestination, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared/community-resources"
@@ -89,11 +88,9 @@ export function parseDisplayRefParts(ref: string | null | undefined): {
     }
     const containerMeta = parsed.server === GROUP_SERVER
       ? { label: "Group chat", showIcon: true, icon: "group" as const }
-      : parsed.server === WORK_SERVER
-        ? { label: "Workbench", showIcon: false }
-        : parsed.server === LOCAL_SERVER
-          ? { label: "Background tasks", showIcon: false }
-          : null
+      : parsed.server === LOCAL_SERVER
+        ? { label: "Background tasks", showIcon: false }
+        : null
     if (containerMeta) {
       const iconProp = containerMeta.icon ? { icon: containerMeta.icon } : {}
       if (parsed.threadRootSeq !== undefined) {

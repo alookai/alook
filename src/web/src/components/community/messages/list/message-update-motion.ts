@@ -61,7 +61,6 @@ export function useMessageArrivalMotion(
       const pending = !sequence && !!viewerId && item.m.authorId === viewerId && !!item.m.clientNonce
       greatestSequence = Math.max(greatestSequence, sequence)
       if (pending) pendingKeys.add(item.key)
-      if (item.m.workTurn) continue
       if (sameView && last.tailAttached && tailAttached
         && (sequence > last.greatestSequence && !last.pendingKeys.has(item.key)
           || pending && !last.pendingKeys.has(item.key))) {

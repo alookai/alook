@@ -24,7 +24,7 @@ const minsAgo = (mins: number) => new Date(SHOWCASE_NOW_MS - mins * 60_000).toIS
 const SAMPLE_PARALLEL_TASKS = [
   {
     id: "c_0123456789abcdef",
-    purpose: "Investigate & fix Workbench layout issues (#7050, #7052), persist default model selection, and capture before/after 2x screenshots",
+    purpose: "Investigate & fix layout issues (#7050, #7052), persist default model selection, and capture before/after 2x screenshots",
     status: "working" as const,
     createdAt: minsAgo(6),
     workingSince: minsAgo(4),

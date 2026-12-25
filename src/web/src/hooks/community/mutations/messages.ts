@@ -92,7 +92,6 @@ export function resolveMessageConversationType(
   }
   const scope = registry?.collections.attentionScopes.get(channelId)
   if (scope) {
-    if (scope.kind === "work_thread") return "workbench"
     if (!scope.serverId) return "dm"
     return scope.parentChannelId ? "thread" : "channel"
   }

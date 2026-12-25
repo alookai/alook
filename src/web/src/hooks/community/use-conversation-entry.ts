@@ -607,12 +607,11 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const context = useContext(CommunityRouteContext)
   const currentIntent = context?.navigation.entryIntent
   const expectedPath = target ? target.serverId === null ? `/c/me/${encodeURIComponent(target.channelId)}` : channelHref(target.serverId, target.channelId) : null
-  const workThreadPath = target && target.serverId === null ? `/c/me/threads/${encodeURIComponent(target.channelId)}` : null
   const active = useConversationActivity()
   const presented = useConversationPresentation()
   const onlineAccount = useCommunityOnlineAccount()
   const currentIntentPathname = currentIntent ? normalizeCommunityHref(currentIntent.href).pathname : null
-  const incomingIntent = currentIntent && (currentIntentPathname === expectedPath || (workThreadPath !== null && currentIntentPathname === workThreadPath)) ? currentIntent : null
+  const incomingIntent = currentIntent && currentIntentPathname === expectedPath ? currentIntent : null
   const [retainedIntent, setRetainedIntent] = useState({ path: expectedPath, intent: incomingIntent })
   const resuming = incomingIntent?.resume === true
   const foreignIntent = currentIntent !== null && incomingIntent === null

@@ -146,22 +146,6 @@
   pointer-events: auto;
 }
 
-@keyframes desktopTabRunningPulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.4;
-    transform: scale(0.82);
-  }
-}
-
-.runningDot {
-  animation: desktopTabRunningPulse 1.4s var(--ease-in-out, ease-in-out) infinite;
-}
-
 @keyframes paneEnter { from { opacity: 0; transform: translate3d(14px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 @keyframes paneExit { from { opacity: 1; transform: translate3d(0, 0, 0); } to { opacity: 0; transform: translate3d(12px, 0, 0); } }
 .paneSurface[data-pane-state="open"] { animation: paneEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
@@ -174,7 +158,6 @@
     transition: none;
   }
 
-  .runningDot,
   .paneSurface[data-pane-state="open"],
   .paneSurface[data-pane-state="exiting"] {
     animation: none;

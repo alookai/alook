@@ -1,5 +1,4 @@
 import type {
-  AttentionIncludedWorkThreadPendingInput,
   CommunityChannelResource,
   MentionKind,
   MentionType,
@@ -218,23 +217,4 @@ export type InboxPinnedDm = {
   pinnedAt?: string | null
   unread: boolean
   unreadCount?: number
-}
-
-export type UnreadWorkThread = {
-  channelId: string
-  title: string
-  status: "idle" | "running" | "waiting_input" | "failed"
-  needsInput: boolean
-  lastMessageAt: string
-  lastUnreadSeq: number
-  unreadCount?: number
-  pendingInput?: AttentionIncludedWorkThreadPendingInput | null
-}
-
-export type InboxWorkThreadRespondPayload = {
-  requestId: string
-  turnId: string
-  optionId?: string
-  text?: string
-  approved?: boolean
 }

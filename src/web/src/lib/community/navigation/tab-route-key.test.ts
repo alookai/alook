@@ -3,7 +3,6 @@ import {
   createTabKindRegistry,
   normalizeTabRouteKey,
   resolveTabKind,
-  WORK_DRAFT_TAB_ROUTE_KEY,
 } from "./tab-route-key"
 
 describe("tab-route-key", () => {
@@ -63,7 +62,7 @@ describe("tab-route-key", () => {
 
     expect(normalizeTabRouteKey("/c/me/threads")).toBeNull()
     expect(normalizeTabRouteKey("/c/me/threads/wt_1?seq=5")).toBeNull()
-    expect(normalizeTabRouteKey(WORK_DRAFT_TAB_ROUTE_KEY)).toBeNull()
+    expect(normalizeTabRouteKey("/c/me/threads/new")).toBeNull()
     expect(normalizeTabRouteKey("/c/work")).toBeNull()
     expect(normalizeTabRouteKey("/c/work/wt_2")).toBeNull()
 

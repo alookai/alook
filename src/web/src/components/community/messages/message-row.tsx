@@ -63,7 +63,6 @@ export interface MessageRowProps {
   // sheet). Independent of `onEnterSelectId` so share never depends on select
   // plumbing (Cecilia #511).
   onShareSingleId?: (id: string) => void
-  workAgentRuntime?: string | null
   botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
 }
@@ -74,7 +73,7 @@ function MessageRowImpl(props: MessageRowProps) {
     onToggleReactionId, onReactId, onReplyId, onQuoteBlockId, mentionText, onInsertMentionText, onPinId, onMarkId, onCreateThreadId,
     onCopyId, onDeleteId, canModerateDelete, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId,
     resolveUserName, onImageLoad,
-    selectMode, selected, onToggleSelectId, onEnterSelectId, onShareSingleId, workAgentRuntime,
+    selectMode, selected, onToggleSelectId, onEnterSelectId, onShareSingleId,
     botTask, onOpenTask,
   } = props
   const id = m.id
@@ -152,7 +151,6 @@ function MessageRowImpl(props: MessageRowProps) {
         onToggleSelect={onToggleSelectId ? onToggleSelect : undefined}
         onEnterSelect={onEnterSelectId ? onEnterSelect : undefined}
         onShareSingle={onShareSingleId ? onShareSingle : undefined}
-        workAgentRuntime={workAgentRuntime}
         botTask={botTask}
         onOpenTask={onOpenTask}
       />

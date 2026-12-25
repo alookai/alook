@@ -751,8 +751,6 @@ export function deferFocusedUnreadAttentionReconcile(
   ) {
     return false
   }
-  const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(input.channelId)
-  if (channel?.type === "work_thread") return false
   setManagerMap(state, "focusedCandidates", input.channelId, {
     ...focused,
     deferredAttentionReconcile: true,

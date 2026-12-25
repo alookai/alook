@@ -116,7 +116,7 @@ window.sendProductEvent = function ({ event, params }) {
     Object.assign(safe, { surface: 'community', conversation_type: params.conversation_type });
   }
   if (event === 'first_human_message') {
-    if (!['dm', 'channel', 'thread', 'workbench'].includes(params?.conversation_type)) return;
+    if (!['dm', 'channel', 'thread'].includes(params?.conversation_type)) return;
     safe.conversation_type = params.conversation_type;
   }
   if (event === 'desktop_download_clicked') {

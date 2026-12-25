@@ -8,7 +8,6 @@ import {
 } from "./navigation-memory"
 import {
   defaultTabKindRegistry,
-  WORK_DRAFT_TAB_ROUTE_KEY,
   type NormalizedTabTarget,
   type TabKind,
   type TabKindRegistry,
@@ -138,7 +137,7 @@ function createTabFromTarget(target: NormalizedTabTarget, now: number, id: strin
 }
 
 function toClosedEntry(tab: DesktopTab, index: number, now: number): ClosedDesktopTab | null {
-  if (tab.ephemeral || tab.routeKey === WORK_DRAFT_TAB_ROUTE_KEY) return null
+  if (tab.ephemeral) return null
   return {
     routeKey: tab.routeKey,
     lastHref: tab.lastHref,
@@ -199,7 +198,7 @@ function hydratePersistedEntry(
   return {
     routeKey: normalized.routeKey,
     lastHref: normalized.href,
-    kind: item.kind,
+    kind: item.kind === "work" ? normalized.kind : item.kind,
     anchorSeq: normalized.supportsAnchorSeq ? item.anchorSeq : null,
     cachedTitle: item.cachedTitle || normalized.defaultTitle,
     cachedServerId: item.cachedServerId ?? serverIdFromTarget(normalized),
@@ -332,7 +331,7 @@ export function loadPersistedDesktopTabsState(
 
 export function persistDesktopTabsState(state: DesktopTabsState): void {
   if (!state.accountId) return
-  const persistableTabs = state.tabs.filter((tab) => !tab.ephemeral && tab.routeKey !== WORK_DRAFT_TAB_ROUTE_KEY)
+  const persistableTabs = state.tabs.filter((tab) => !tab.ephemeral)
 
   const activePersistedId = persistableTabs.some((tab) => tab.id === state.activeTabId)
     ? state.activeTabId
@@ -358,7 +357,6 @@ export function persistDesktopTabsState(state: DesktopTabsState): void {
     })),
     activeTabId: activePersistedId,
     closedStack: state.closedStack
-      .filter((entry) => entry.routeKey !== WORK_DRAFT_TAB_ROUTE_KEY)
       .slice(0, DESKTOP_TABS_CLOSED_STACK_LIMIT),
   }
   writeNavigationMemory(desktopTabsStorageKey(state.accountId), JSON.stringify(payload))

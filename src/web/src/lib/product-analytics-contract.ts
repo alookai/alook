@@ -35,7 +35,7 @@ export type WebDesktopPromptAction = typeof WEB_DESKTOP_PROMPT_ACTIONS[number]
 export const WEB_DESKTOP_PROMPT_VARIANTS = ["desktop_download", "mobile_welcome"] as const
 export type WebDesktopPromptVariant = typeof WEB_DESKTOP_PROMPT_VARIANTS[number]
 
-export const FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES = ["dm", "channel", "thread", "workbench"] as const
+export const FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES = ["dm", "channel", "thread"] as const
 export type FirstHumanMessageConversationType = typeof FIRST_HUMAN_MESSAGE_CONVERSATION_TYPES[number]
 
 export const PRODUCT_ANALYTICS_EVENTS = [
