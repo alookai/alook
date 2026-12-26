@@ -79,7 +79,7 @@ export function serverNotificationActorDescription({
 }) {
   const scope = serverName ? serverName : "this server"
   if (botName) {
-    return `Only affects when ${botName} wakes up in ${scope}. Does not change your personal alerts.`
+    return `Choose which messages in ${scope} wake ${botName} up.`
   }
-  return `Only affects your personal alerts in ${scope}. Does not change your bots or other members.`
+  return `Choose which messages in ${scope} notify you.`
 }

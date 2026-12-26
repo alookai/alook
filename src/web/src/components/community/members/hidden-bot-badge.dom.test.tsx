@@ -102,7 +102,7 @@ describe("HiddenBotBadge & server member surfaces", () => {
 
     await waitFor(() => {
       const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
-      expect(tooltip?.textContent).toBe("Hidden as human in this server. Only you see this.")
+      expect(tooltip?.textContent).toBe("Shown as a normal member here. Only you can see it's a bot.")
     })
   })
 
@@ -179,7 +179,7 @@ describe("HiddenBotBadge & server member surfaces", () => {
 
     await waitFor(() => {
       const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
-      expect(tooltip?.textContent).toBe("Hidden as human in this server. Only you see this.")
+      expect(tooltip?.textContent).toBe("Shown as a normal member here. Only you can see it's a bot.")
       expect(tooltip?.getAttribute("data-touch-allowed")).toBe("true")
     })
     expect(onOpenProfile).not.toHaveBeenCalled()

@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
-const HIDDEN_BOT_TOOLTIP_COPY = "Hidden as human in this server. Only you see this."
+const HIDDEN_BOT_TOOLTIP_COPY = "Shown as a normal member here. Only you can see it's a bot."
 
 type BadgeOpenMode = "closed" | "hover" | "tap"
 

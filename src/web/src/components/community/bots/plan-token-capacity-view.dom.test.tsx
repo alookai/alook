@@ -132,7 +132,7 @@ describe("PlanTokenCapacityCard", () => {
 
     const card = getByTestId(tid.botPlanCapacity)
     expect(card.textContent).toContain("Plan capacity")
-    expect(card.textContent).toContain("30d avg API value per 100% quota")
+    expect(card.textContent).toContain("Estimated API dollar value per full quota cycle (30-day avg)")
     expect(card.textContent).not.toMatch(/\btokens?\b|\bUncached\b|\bCached\b|\/ full plan/i)
 
     const claudeBadge = getByTestId(tid.botPlanCapacityAgent("m1:claude"))
@@ -396,7 +396,7 @@ describe("PlanTokenCapacityCard", () => {
     expect(getByTestId(tid.botPlanCapacityAgent("m1:cursor")).textContent).toContain("No pricing")
 
     const collectingPanel = within(getByTestId(tid.botPlanCapacityRow("m1:claude")))
-    expect(collectingPanel.getByText("Collecting data · 4.9% / 5% min quota delta")).toBeTruthy()
+    expect(collectingPanel.getByText("Collecting data · 4.9% of 5% quota used so far")).toBeTruthy()
 
     fireEvent.click(getByTestId(tid.botPlanCapacityAgent("m1:cursor")))
     fireEvent.click(getByTestId(tid.botPlanCapacityAgent("m1:claude")))

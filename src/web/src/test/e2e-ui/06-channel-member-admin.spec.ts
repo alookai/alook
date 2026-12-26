@@ -267,7 +267,7 @@ test.describe("channel & member admin", () => {
     await bobPage.getByTestId(tid.serverSettingsOpen).click()
     await expect(bobPage.getByTestId(tid.settingsShell)).toBeVisible()
     await expect(bobPage.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })).toBeVisible()
-    await expect(bobPage.getByText(/Does not change your bots or other members/i)).toBeVisible()
+    await expect(bobPage.getByText(/Choose which messages in .* notify you\./i)).toBeVisible()
     await bobPage.getByTestId(tid.settingsTab("bot-privacy")).click()
     await expect(bobPage.getByTestId(tid.serverBotPrivacySwitch)).toBeVisible()
     await bobPage.keyboard.press("Escape")

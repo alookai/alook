@@ -171,7 +171,8 @@ function BoundMessageSection({
             </span>
             <span className="text-xs leading-relaxed text-muted-foreground">
               {source.unavailableReason
-                ?? "Access to the bound conversation was lost or the message was removed. Content is hidden and automatic replies cannot be posted."}
+                ?? "This message was deleted or moved to a chat your bot can no longer reach. "
+                  + "Ask your bot below to pick a new chat or cancel this task."}
             </span>
           </div>
         </div>

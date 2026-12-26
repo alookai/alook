@@ -25,9 +25,13 @@ describe("channel default notification options & SSOT inheritance", () => {
     expect(resolveChannelInheritedNotification({ parentDefaultLevel: "all", serverDefaultLevel: "mentions" }))
       .toMatchObject({ level: "All Messages", source: "parent_default", defaultHint: "Parent channel default (All)" })
     expect(resolveChannelInheritedNotification({ userParentLevel: "Only @mentions", userServerLevel: "Nothing", parentDefaultLevel: "all" }))
-      .toMatchObject({ level: "Only @mentions", source: "user_parent", defaultHint: "Parent channel override (Mentions)" })
+      .toMatchObject({
+        level: "Only @mentions",
+        source: "user_parent",
+        defaultHint: "Parent channel setting (Mentions)",
+      })
     expect(resolveChannelInheritedNotification({ userServerLevel: "Nothing", channelDefaultLevel: "all", serverDefaultLevel: "mentions" }))
-      .toMatchObject({ level: "Nothing", source: "user_server", defaultHint: "Server override (Nothing)" })
+      .toMatchObject({ level: "Nothing", source: "user_server", defaultHint: "Server setting (Nothing)" })
     expect(resolveChannelInheritedNotification({ channelDefaultLevel: null, serverDefaultLevel: "mentions" }))
       .toMatchObject({ level: "Only @mentions", source: "server_default", defaultHint: "Server default (Mentions)" })
     expect(resolveChannelInheritedNotification({}))

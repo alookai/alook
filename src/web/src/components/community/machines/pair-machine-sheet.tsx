@@ -559,8 +559,10 @@ function Step1({
                     : connectTimedOut
                       ? "Alook started on this computer, but hasn't connected yet. Retry or run the terminal command below."
                       : checkingRuntime
-                        ? "Checking Alook's local runtime on this computer…"
-                        : runtimeCapability?.reason ?? "Alook's local runtime is unavailable on this computer. Use the terminal command below."}
+                        ? "Checking if Alook can connect this computer automatically…"
+                        : runtimeCapability?.reason
+                          ?? "Automatic setup isn't available on this computer. "
+                            + "Run the terminal command below instead."}
                 </p>
               )}
             </div>

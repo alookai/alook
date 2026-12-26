@@ -134,7 +134,9 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
 
     // Switch to Notifications tab and update server default notifications
     await user.click(view.getByTestId(tid.serverTrustTabNotifications))
-    expect(view.getByText(/Applies to both members and bots without a personal override/i)).toBeInTheDocument()
+    expect(
+      view.getByText(/With Only @mentions, bots wake up only when @mentioned or replied to\./i),
+    ).toBeInTheDocument()
     await user.click(view.getByRole("radio", { name: /Only @mentions/i }))
     expect(onUpdatePolicies).toHaveBeenCalledWith({ defaultNotificationLevel: "mentions" })
 

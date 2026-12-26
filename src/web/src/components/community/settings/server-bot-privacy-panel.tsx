@@ -38,7 +38,8 @@ export function ServerBotPrivacyView({
             Hide my bots
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            On by default. Your bots appear like regular members in this server. You still see their details on their profile.
+            Show your bots as normal members to others here, hiding their Bot badge and setup details. You still see
+            full details yourself.
           </p>
         </div>
         <Switch
@@ -57,7 +58,8 @@ export function ServerBotPrivacyView({
             Let others add my bots to private channels I&apos;m not in
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Off by default. When off, someone can only invite your bots into a private channel after you are already in it, and leaving removes your bots too.
+            Allow teammates to add your bots to private channels you aren&apos;t in. Turn off to keep your bots only in
+            private channels you belong to.
           </p>
         </div>
         <Switch

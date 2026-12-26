@@ -230,7 +230,12 @@ describe("ServerSettings theme & personal appearance", () => {
 
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
     expect(toggle).toHaveAttribute("aria-checked", "true")
-    expect(screen.getByText(/Light-safe accent active — keeps your light canvas with Shipmas accents/i)).toBeInTheDocument()
+    expect(screen.getByText(/Using your light background with Shipmas's accent colors\./i)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Shipmas HQ uses a dark theme \(Shipmas\)\. Keep your light background with its accent colors/i,
+      ),
+    ).toBeInTheDocument()
 
     const darkOptIn = screen.getByTestId(tid.serverThemeDarkOptIn)
     expect(darkOptIn).toHaveAttribute("aria-checked", "false")

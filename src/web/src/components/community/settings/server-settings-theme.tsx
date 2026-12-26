@@ -32,10 +32,6 @@ import {
   useServerThemeOptOut,
   useShellThemeScope,
 } from "@/lib/theme/theme-scope"
-import {
-  resolveRuntimeGlobalServerThemePolicy,
-  usePersonalAppearance,
-} from "@/lib/theme/personal-appearance"
 import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
@@ -369,8 +365,6 @@ export function ServerSettingsPersonalAppearance({
   serverTheme?: string | null
 }) {
   const shellScope = useShellThemeScope()
-  const { serverPolicy: storedServerPolicy } = usePersonalAppearance()
-  const serverPolicy = resolveRuntimeGlobalServerThemePolicy(storedServerPolicy)
   const optedOut = useServerThemeOptOut(serverId)
   const modeOverride = useServerThemeModeOverride(serverId)
   const parsedServerTheme = parseServerThemeConfig(serverTheme)
@@ -380,14 +374,10 @@ export function ServerSettingsPersonalAppearance({
   const isDarkOnlyServerPack =
     hasCustomServerTheme
     && (!packSupportsMode(serverPack, "light") || parsedServerTheme?.mode === "dark")
-  const globalPersonalOnly = serverPolicy === "personal-only"
-  const globalAccentOnly = serverPolicy === "accent-only"
   const showDarkOptIn =
     isDarkOnlyServerPack
     && shellScope.mode === "light"
     && !optedOut
-    && !globalPersonalOnly
-    && !globalAccentOnly
   const darkOptedIn = modeOverride === "dark"
 
   return (
@@ -398,15 +388,13 @@ export function ServerSettingsPersonalAppearance({
             Show this server&apos;s custom theme
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {globalPersonalOnly
-              ? <span>Your global Server themes setting is Personal only. Switch it in User Settings → Appearance to view server themes.</span>
-              : <span>Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.</span>}
+            Use <span className="font-medium text-foreground">{serverName}</span>&apos;s custom theme on this device, or
+            turn off to keep your personal theme.
           </p>
         </div>
         <Switch
           aria-label="Show this server's custom theme"
-          checked={!globalPersonalOnly && !optedOut}
-          disabled={globalPersonalOnly}
+          checked={!optedOut}
           onCheckedChange={(checked) => setServerThemeOptOut(serverId, !checked)}
           className="mt-0.5 shrink-0"
         />
@@ -421,7 +409,7 @@ export function ServerSettingsPersonalAppearance({
             <p className="text-xs leading-relaxed text-muted-foreground">
               {darkOptedIn
                 ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your light rail and account bar.`
-                : `Light-safe accent active — keeps your light canvas with ${serverPack.label} accents.`}
+                : `Using your light background with ${serverPack.label}'s accent colors.`}
             </p>
           </div>
           <Switch
@@ -439,17 +427,16 @@ export function ServerSettingsPersonalAppearance({
       <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
         <Eye className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          {globalPersonalOnly
-            ? `Global Personal only mode is active — viewing ${serverName} in your personal Alook theme.`
-            : hasCustomServerTheme
-              ? optedOut
-                ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
-                : globalAccentOnly
-                  ? `Global Accent only mode is active — keeping your personal canvas with ${serverPack.label} accents.`
-                  : showDarkOptIn && !darkOptedIn
-                    ? `${serverName} uses the dark-only ${serverPack.label} theme. Light-safe accent mode keeps your light canvas until you opt in to full dark above.`
-                    : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
-              : `${serverName} currently uses the default Alook theme. If an admin enables a custom theme later, this switch controls whether you see it.`}
+          {hasCustomServerTheme
+            ? optedOut
+              ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
+              : showDarkOptIn && !darkOptedIn
+                ? `${serverName} uses a dark theme (${serverPack.label}). Keep your light background `
+                  + "with its accent colors, or switch to full dark mode above."
+                : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch `
+                  + "back to your personal Alook theme."
+            : `${serverName} currently uses the default Alook theme. If an admin enables a custom `
+              + "theme later, this switch controls whether you see it."}
         </span>
       </div>
     </div>

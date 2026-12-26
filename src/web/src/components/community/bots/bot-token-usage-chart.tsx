@@ -246,7 +246,7 @@ export function BotTokenUsagePanel({
             <p className="max-w-sm text-pretty text-xs text-muted-foreground">
               {boardTab === "bot"
                 ? "Agent time counts active work across your bots and their background tasks."
-                : "New usage will be grouped by AI agent and model once your machines are updated."}
+                : "Update your machines on the Machines page to see usage by AI agent and model."}
             </p>
           </div>
         ) : (

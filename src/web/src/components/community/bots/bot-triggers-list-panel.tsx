@@ -406,7 +406,8 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                 ? `Chat with ${botName} from Telegram, Feishu, Slack, or WeChat.`
                 : activeTab === "email"
                   ? `Let ${botName} read selected emails, save drafts, and ask before sending.`
-                  : `Wake ${botName} from other apps — never posts to channels.`}
+                  : `Let apps like GitHub or Stripe wake ${botName} in the background `
+                    + "to handle events automatically."}
             </p>
             <Button
               type="button"
