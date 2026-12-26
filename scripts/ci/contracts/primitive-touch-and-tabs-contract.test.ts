@@ -21,7 +21,7 @@ describe("primitive touch-target apron & canonical Tabs static contract", () => 
     expect(report.violations).toEqual([])
   })
 
-  it("rejects after:-inset-* clobbers on Button, IconButton, TabsTrigger, Switch, Checkbox, RadioGroupItem (including render={...}) while allowing raw <button>", () => {
+  it("rejects after:-inset-* clobbers on Button, IconButton, TabsTrigger, Switch, Checkbox, RadioGroupItem, SelectTrigger (including render={...}) while allowing raw <button>", () => {
     const bad = [
       "export function Demo() {",
       "  return (",
@@ -30,6 +30,7 @@ describe("primitive touch-target apron & canonical Tabs static contract", () => 
       '      <IconButton tooltip="Close" size="icon-sm" className="after:-inset-1.5" />',
       '      <TabsTrigger value="a" className="after:inset-0">A</TabsTrigger>',
       '      <Switch className="after:-inset-y-2" />',
+      '      <SelectTrigger className="after:-inset-2" />',
       '      <ToastPrimitive.Close render={<Button size="icon-sm" />} className="after:-inset-2" />',
       '      <button type="button" className="relative size-2 max-sm:after:-inset-4.5" />',
       '      <Checkbox className="after:hidden" />',
@@ -45,6 +46,7 @@ describe("primitive touch-target apron & canonical Tabs static contract", () => 
       { line: 6, rule: "no-primitive-after-inset-clobber" },
       { line: 7, rule: "no-primitive-after-inset-clobber" },
       { line: 8, rule: "no-primitive-after-inset-clobber" },
+      { line: 9, rule: "no-primitive-after-inset-clobber" },
     ])
   })
 

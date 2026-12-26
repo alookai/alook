@@ -1,6 +1,14 @@
 export const MIN_TOUCH_TARGET_PX = 44
+export const MIN_HORIZONTAL_TEXT_TOUCH_WIDTH_PX = 32
 export const TOUCH_GEOMETRY_EPSILON_PX = 0.5
 export const MIN_EDITABLE_TOUCH_FONT_PX = 16
+
+export function getMinTouchWidthPx(el: HTMLElement): number {
+  const isHorizontalStripTextControl =
+    (el.classList.contains("alook-btn-touch") || el.classList.contains("alook-tab-touch"))
+    && !el.classList.contains("alook-icon-touch")
+  return isHorizontalStripTextControl ? MIN_HORIZONTAL_TEXT_TOUCH_WIDTH_PX : MIN_TOUCH_TARGET_PX
+}
 
 export type HitBoxRect = {
   left: number
@@ -305,10 +313,7 @@ export function checkMobileTouchTargets(
     const effectiveSize = `${Math.round(box.effective.width * 10) / 10}x${Math.round(box.effective.height * 10) / 10}`
     const selector = describeElement(el)
 
-    const isHorizontalStripTextControl =
-      (el.classList.contains("alook-btn-touch") || el.classList.contains("alook-tab-touch"))
-      && !el.classList.contains("alook-icon-touch")
-    const minWidthThreshold = isHorizontalStripTextControl ? 32 - TOUCH_GEOMETRY_EPSILON_PX : minThreshold
+    const minWidthThreshold = getMinTouchWidthPx(el) - TOUCH_GEOMETRY_EPSILON_PX
 
     const passesWidth = box.effective.width >= minWidthThreshold
     const passesHeight = box.effective.height >= minThreshold

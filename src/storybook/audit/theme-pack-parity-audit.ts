@@ -1,6 +1,7 @@
 import { installThemeParityTransitionFreeze } from "./theme-parity-audit"
 import {
   computeEffectiveHitBox,
+  getMinTouchWidthPx,
   MIN_TOUCH_TARGET_PX,
   TOUCH_GEOMETRY_EPSILON_PX,
   type TouchAuditRoot,
@@ -139,8 +140,9 @@ export function compareThemePackMetrics(
     }
 
     if (checkMobileTouch && !isContainerSlot) {
-      const cwTouchOk = cw.effectiveWidth >= minTouch && cw.effectiveHeight >= minTouch
-      const tnTouchOk = tn.effectiveWidth >= minTouch && tn.effectiveHeight >= minTouch
+      const minWidth = getMinTouchWidthPx(el) - TOUCH_GEOMETRY_EPSILON_PX
+      const cwTouchOk = cw.effectiveWidth >= minWidth && cw.effectiveHeight >= minTouch
+      const tnTouchOk = tn.effectiveWidth >= minWidth && tn.effectiveHeight >= minTouch
       if (cwTouchOk && !tnTouchOk) {
         violations.push({
           stage,

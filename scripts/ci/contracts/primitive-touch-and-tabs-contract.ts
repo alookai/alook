@@ -29,6 +29,7 @@ const GUARDED_TOUCH_PRIMITIVES = new Set([
   "Switch",
   "Checkbox",
   "RadioGroupItem",
+  "SelectTrigger",
 ])
 
 const GUARDED_PRIMITIVE_FILES = new Set([
@@ -38,6 +39,7 @@ const GUARDED_PRIMITIVE_FILES = new Set([
   "src/web/src/components/ui/switch.tsx",
   "src/web/src/components/ui/checkbox.tsx",
   "src/web/src/components/ui/radio-group.tsx",
+  "src/web/src/components/ui/select.tsx",
 ])
 
 const RAW_TABLIST_ALLOWLIST = new Set([

@@ -3,8 +3,9 @@ import {
   checkEditableInputFontFloor,
   checkMobileTouchTargets,
   computeEffectiveHitBox,
+  getMinTouchWidthPx,
 } from "./touch-target-audit"
-import { checkThemePackParity } from "./theme-pack-parity-audit"
+import { checkThemePackParity, compareThemePackMetrics } from "./theme-pack-parity-audit"
 
 const mounted: HTMLElement[] = []
 
@@ -119,5 +120,45 @@ describe("touch-target-audit & theme-pack-parity-audit", () => {
     ])
     expect(surface.classList.contains("alook-tn")).toBe(true)
     expect(document.body.classList.contains("alook-tn")).toBe(true)
+  })
+
+  it("uses horizontal text touch width threshold (32px) in theme-pack parity while still failing height < 44px", () => {
+    const host = mountFixture(
+      `
+        <button type="button" data-slot="tabs-trigger" class="alook-tab-touch">Files</button>
+        <button type="button" data-slot="tabs-trigger" class="alook-tab-touch">Docs</button>
+        <button type="button" data-slot="button" class="alook-icon-touch">X</button>
+      `,
+    )
+    const [tabWidthDelta, tabHeightCrushed, iconBtn] = Array.from(host.querySelectorAll<HTMLElement>("button"))
+    expect(getMinTouchWidthPx(tabWidthDelta!)).toBe(32)
+    expect(getMinTouchWidthPx(iconBtn!)).toBe(44)
+
+    const metric = (selector: string, vw: number, vh: number, ew: number, eh: number) => ({
+      selector,
+      visible: true,
+      visualWidth: vw,
+      visualHeight: vh,
+      effectiveWidth: ew,
+      effectiveHeight: eh,
+    })
+
+    const cleanWarm = new Map([
+      [tabWidthDelta!, metric('button[data-slot="tabs-trigger"]', 44, 32, 44, 44)],
+      [tabHeightCrushed!, metric('button[data-slot="tabs-trigger"]', 44, 32, 44, 44)],
+      [iconBtn!, metric('button[data-slot="button"]', 28, 28, 44, 44)],
+    ])
+    const technostalgia = new Map([
+      [tabWidthDelta!, metric('button[data-slot="tabs-trigger"]', 42, 32, 42, 44)],
+      [tabHeightCrushed!, metric('button[data-slot="tabs-trigger"]', 42, 28, 42, 36)],
+      [iconBtn!, metric('button[data-slot="button"]', 28, 28, 42, 44)],
+    ])
+
+    const violations = compareThemePackMetrics(cleanWarm, technostalgia, "viewport:390x844", true)
+    expect(violations).toHaveLength(2)
+    expect(violations.map((v) => ({ kind: v.kind, selector: v.selector, tn: v.technostalgiaValue }))).toEqual([
+      { kind: "touch-target-crushed", selector: 'button[data-slot="tabs-trigger"]', tn: "42x36" },
+      { kind: "touch-target-crushed", selector: 'button[data-slot="button"]', tn: "42x44" },
+    ])
   })
 })
