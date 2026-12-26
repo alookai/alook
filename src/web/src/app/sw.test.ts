@@ -590,7 +590,7 @@ describe("community shell navigation strategy", () => {
       expect(await (await runUpgrade(upgradePaths[0]!)).text(), failure).toBe("<main>precached-shell</main>")
     }
 
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       mode = "slow-3s"
       const slow = runUpgrade(upgradePaths[0]!)
@@ -659,7 +659,7 @@ describe("community shell navigation strategy", () => {
     expect(buffered.headers.get("x-alook-shell")).toBe("v-next")
     expect(await buffered.text()).toBe("<main>buffered-upgrade-shell</main>")
 
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
     process.on("unhandledRejection", onUnhandled)
@@ -730,7 +730,7 @@ describe("community shell navigation strategy", () => {
       mode = failure
       expect(await (await runReload("reload")).text(), failure).toBe("<main>precached-shell</main>")
     }
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       mode = "slow-2.5s"
       const slow = runReload("reload")

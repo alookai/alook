@@ -57,7 +57,7 @@ describe("useForumOpenerHint", () => {
     let release!: (value: unknown) => void
     const payload = messageResourceFixture({ id: "opener-1", content: "Recovered title", seq: 7, channelId: "forum-1" })
     apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     let rendered!: ReturnType<typeof renderHook<ReturnType<typeof useForumOpenerHint>, unknown>>
     try {
       rendered = renderHook(() => useForumOpenerHint("server-1", "opener-1", true), { wrapper })

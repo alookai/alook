@@ -159,7 +159,7 @@ describe("cold IDB snapshot processing", () => {
   })
 
   it("falls back cleanly to empty cache when IDB restore or boot identity transactions hang", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const never = new Promise<never>(() => {})
     vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation(() => never)
     const reader = persistence.createIdbPersister("hung-user")
@@ -222,7 +222,7 @@ describe("cold IDB snapshot processing", () => {
       return originalTx(mode, operation, options)
     })
 
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const restorePromise = reader.restoreClient()
     await readStarted
     await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RESTORE_TIMEOUT_MS)
@@ -239,7 +239,7 @@ describe("cold IDB snapshot processing", () => {
   })
 
   it("rejects retireAccount with TimeoutError when IDB retirement hangs past IDB_RETIRE_TIMEOUT_MS", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const never = new Promise<never>(() => {})
     vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation(() => never)
     const persister = persistence.createIdbPersister("hung-retire-user")

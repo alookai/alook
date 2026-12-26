@@ -263,7 +263,7 @@ function ProjectedSidebar() {
 
 describe("forum sidebar canonical projection", () => {
   it("renders a new zero-reply thread above five older replies without replacing its null activity", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     vi.setSystemTime(new Date("2026-10-28T00:00:00.000Z"))
     const { queryClient, registry, wrapper } = await setup()
     const previous = envelopeFor(["older-1", "older-2", "older-3", "older-4", "older-5"])
@@ -1061,7 +1061,7 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("expires a canonical row 72h after its latest activity", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     vi.setSystemTime(new Date("2026-09-26T00:00:00.000Z"))
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelopeFor(["post-1"]))
@@ -1079,7 +1079,7 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("keeps the server expiry deadline when a title update rebuilds the timer", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     vi.setSystemTime(new Date("2026-10-30T00:00:00.000Z"))
     const { queryClient, wrapper } = await setup()
     const response = envelopeFor(["post-1"])
@@ -1237,7 +1237,7 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("aborts an unobserved cold request after the StrictMode grace", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const { wrapper } = await setup()
     let requestSignal: AbortSignal | undefined
     apiFetchMock.mockImplementation((_url: string, init: RequestInit) => {
@@ -1270,7 +1270,7 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("renders the Native canonical transport publication and schedules its next expiry", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const { queryClient, wrapper } = await setup()
     apiFetchMock.mockResolvedValue(envelopeFor(["post-1", "post-2"]))
     const rendered = renderHook(

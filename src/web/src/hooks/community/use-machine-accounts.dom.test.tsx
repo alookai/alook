@@ -398,7 +398,7 @@ describe("useMachineAccounts & handleMachineAccounts", () => {
     expect(result.current.unavailableNotice).toBeUndefined()
 
     // 45s timeout sets recoverable error without locking unavailableNotice
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       apiFetch.mockImplementationOnce(() => new Promise(() => {}))
       let timedOut!: Promise<boolean>

@@ -722,7 +722,7 @@ describe("video attachment", () => {
   })
 
   it("releases a stalled legacy probe slot after timeout so queued videos are not starved", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const files: FileAttachment[] = [1, 2, 3, 4, 5].map((n) => ({
         ...attachment,

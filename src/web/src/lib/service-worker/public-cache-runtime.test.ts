@@ -324,7 +324,7 @@ describe("official public runtime strategies with artificial limits", () => {
   })
 
   it("bounds hung ExpirationPlugin waitUntil promises in cachedResponseWillBeUsed and cacheDidUpdate at 3s", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
     process.on("unhandledRejection", onUnhandled)
@@ -525,7 +525,7 @@ describe("warmPublicAssets", () => {
   })
 
   it("aborts hung entry-warm fetches after a bounded 5-8s timeout without throwing unhandled rejections or pinning subsequent assets", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
     process.on("unhandledRejection", onUnhandled)

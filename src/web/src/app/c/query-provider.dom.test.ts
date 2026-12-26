@@ -60,7 +60,7 @@ function mount(userId: string, children: React.ReactNode = "content", strict = f
 
 describe("QueryProvider profile account lifecycle", () => {
   it("cancels retirement during Strict Mode replay and cleans up the final owner once", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const renderer = mount("viewer-strict", "content", true)
       const registry = getCommunityDbRegistry(queryClient)!, cleanup = vi.spyOn(registry, "cleanup")
@@ -74,7 +74,7 @@ describe("QueryProvider profile account lifecycle", () => {
     } finally { vi.useRealTimers() }
   })
   it("keeps the account owner alive while a revealed Suspense subtree is hidden", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     let release!: () => void
     const pending = new Promise<void>((resolve) => { release = resolve })
     function Child({ blocked }: { blocked: boolean }) {
@@ -149,7 +149,7 @@ describe("QueryProvider profile account lifecycle", () => {
     act(() => renderer.unmount())
   })
   it("releases collections after descendant subscriptions release on real retirement", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       let descendantReleased = false
       function Child() { React.useLayoutEffect(() => () => { descendantReleased = true }, []); return null }

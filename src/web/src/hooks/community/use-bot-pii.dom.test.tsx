@@ -200,7 +200,7 @@ describe("PII playground", () => {
     const h = mount()
     await h.reply(h.state()!.requestId)
     await waitFor(() => expect(h.result.current.snapshot).toEqual(snapshot))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       let run: Promise<boolean>
       act(() => { run = h.result.current.preview("sample") })
@@ -252,7 +252,7 @@ describe("PII failure recovery", () => {
     const h = mount()
     await h.reply(h.state()!.requestId)
     await waitFor(() => expect(h.result.current.snapshot).toEqual(snapshot))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       let run!: Promise<boolean>
       act(() => { run = action === "list" ? h.result.current.reload() : h.result.current.remove("email") })

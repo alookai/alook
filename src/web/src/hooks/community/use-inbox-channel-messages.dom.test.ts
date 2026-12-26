@@ -153,7 +153,7 @@ describe("read-only Inbox channel messages", () => {
     mocks.api.mockResolvedValueOnce(messageReadPageFixture({ messages: [row(4), row(5)], hasMore: true, cursor }))
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(messageReadPageFixture({ messages: [row(3)], hasMore: false }))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const view = renderHook(() => useInboxChannelMessages("parent", 5), { wrapper: owner.wrapper })
       await waitForPreviewFailure(owner.client, 1)
@@ -176,7 +176,7 @@ describe("read-only Inbox channel messages", () => {
     if (stage === "before expansion") {
       await expect(owner.client.infiniteQuery(messageWindowOptions(owner.client, "parent", { mode: "newest" }))).rejects.toThrow("offline")
     }
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const view = render(createElement(InboxUnreadMessages, { channelId: "parent", throughSeq: 3, mentions: [] }), { wrapper: owner.wrapper })
       await waitForPreviewFailure(owner.client, 1)
@@ -197,7 +197,7 @@ describe("read-only Inbox channel messages", () => {
   it("backs off and stops when an expanded preview repeatedly fails", async () => {
     const owner = await setup()
     mocks.api.mockRejectedValue(new Error("offline"))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const view = renderHook(({ throughSeq }) => useInboxChannelMessages("parent", throughSeq), {
         wrapper: owner.wrapper, initialProps: { throughSeq: 3 },
@@ -225,7 +225,7 @@ describe("read-only Inbox channel messages", () => {
       .mockRejectedValueOnce(new Error("offline-2"))
       .mockRejectedValueOnce(new Error("offline-3"))
       .mockResolvedValueOnce(messageReadPageFixture({ messages: [row(3)], hasMore: false }))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const view = render(createElement(InboxUnreadMessages, { channelId: "parent", throughSeq: 3, mentions: [] }), { wrapper: owner.wrapper })
       const firstFailureAt = await waitForPreviewFailure(owner.client, 1)
@@ -266,7 +266,7 @@ describe("read-only Inbox channel messages", () => {
   it.each(["after collapse", "after access changes", "on an access error"])("does not retry a failed preview %s", async reason => {
     const owner = await setup()
     mocks.api.mockRejectedValue(reason === "on an access error" ? new ApiError("denied", 403) : new Error("offline"))
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     try {
       const view = renderHook(() => useInboxChannelMessages("parent", 3), { wrapper: owner.wrapper })
       await waitForPreviewFailure(owner.client, 1)
