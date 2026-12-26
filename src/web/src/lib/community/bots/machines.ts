@@ -44,7 +44,10 @@ export const machinesOptions = () => queryOptions<MachinesResponse>({
   queryKey: communityKeys.machines(),
   queryFn: async ({ client, signal }) => {
     const parsed = CommunityMachineListReadSchema.safeParse(
-      await webSdk.machines.list("list", communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal)),
+      await webSdk.machines.list(
+        "list",
+        communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal),
+      ),
     )
     if (!parsed.success) throw new CommunityResourceError(parsed.error)
     return { ...parsed.data, observed: true, source: "network" as const }

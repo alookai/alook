@@ -48,20 +48,47 @@ describe("web-sdk-transport-contract", () => {
     expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/servers/s1")).toBe(false)
   })
 
-  it("blocks concise arrows, transport escapes, aliases, Request/URL, and bracket access", () => {
+  it("blocks concise arrows, transport escapes, aliases, destructuring, namespace, and Request/URL", () => {
     const empty = { schemaVersion: 1, policy: "test", allowedCountsByFile: {} }
     const { violations } = validateWebSdkTransportContract(REPO_ROOT, empty, {
-      "src/web/src/lib/b1.ts": 'const raw = (u: string) => apiFetch(u)\nexport const x = () => raw("/api/community/bots")',
+      "src/web/src/lib/b1.ts": [
+        "const raw = (u: string) => apiFetch(u)",
+        'export const x = () => raw("/api/community/bots")',
+      ].join("\n"),
       "src/web/src/lib/b2.ts": 'export const x = () => webSdk.transport.get("/api/community/diagnostics/dbr_1")',
       "src/web/src/lib/b3.ts": 'const f = fetch; export const x = () => f(new Request("/api/community/servers"))',
-      "src/web/src/lib/b4.ts": 'export const x = (fn = fetch) => fn(new URL("/api/community/runtimes/latest-versions", "https://a.test"))',
-      "src/web/src/lib/b5.ts": 'export const x = (o: { request: (t: number, u: string) => void }) => o.request(1, "/api/community/servers")',
+      "src/web/src/lib/b4.ts": [
+        "export const x = (fn = fetch) =>",
+        '  fn(new URL("/api/community/runtimes/latest-versions", "https://a.test"))',
+      ].join("\n"),
+      "src/web/src/lib/b5.ts": [
+        "export const x = (o: { request: (t: number, u: string) => void }) =>",
+        '  o.request(1, "/api/community/servers")',
+      ].join("\n"),
       "src/web/src/lib/b6.ts": 'export const x = () => globalThis["fetch"]("/api/community/servers")',
+      "src/web/src/lib/b7.ts": [
+        "const g = webSdk.transport.get",
+        "const r = webSdk.transport.request",
+        "export const x = (d = webSdk.transport.get) => [",
+        '  g("/api/community/bots"), r("/api/community/servers"), d("/api/community/bots"),',
+        "]",
+      ].join("\n"),
+      "src/web/src/lib/b8.ts": [
+        "const { fetch: f } = globalThis",
+        "const { get } = webSdk.transport",
+        "export const x = ({ fetchImpl = fetch } = {}) => [",
+        '  f("/api/community/servers"), get("/api/community/bots"), fetchImpl("/api/community/servers"),',
+        "]",
+      ].join("\n"),
+      "src/web/src/lib/b9.ts": [
+        'import * as client from "@/lib/api/client"',
+        'export const x = () => client.apiFetch("/api/community/bots")',
+      ].join("\n"),
     })
-    for (const name of ["b1.ts", "b2.ts", "b3.ts", "b4.ts", "b5.ts", "b6.ts"]) {
+    for (const name of ["b1.ts", "b2.ts", "b3.ts", "b4.ts", "b5.ts", "b6.ts", "b7.ts", "b8.ts", "b9.ts"]) {
       expect(has(violations, name), name).toBe(true)
     }
-    for (const name of ["b1.ts", "b2.ts", "b4.ts"]) {
+    for (const name of ["b1.ts", "b2.ts", "b4.ts", "b7.ts", "b8.ts", "b9.ts"]) {
       expect(violations.some((v) => v.includes("Migrated domain") && v.includes(name)), name).toBe(true)
     }
   })

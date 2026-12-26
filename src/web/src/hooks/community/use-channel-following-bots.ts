@@ -279,14 +279,6 @@ function normalizeFollowingBotsResponse(
   return data
 }
 
-async function fetchNormalizedFollowingBots(
-  url: string,
-  signal?: AbortSignal,
-): Promise<SidebarFollowingBotsResponse> {
-  const data = await apiFetch<SidebarFollowingBotsResponse>(url, { signal })
-  return normalizeFollowingBotsResponse(data)
-}
-
 export function useServerFollowingBots(
   serverId: string | null,
   enabled = true,
@@ -297,10 +289,12 @@ export function useServerFollowingBots(
     queryKey: serverId
       ? communityKeys.serverFollowingBots(serverId)
       : communityKeys.serverFollowingBots("__none__"),
-    queryFn: ({ signal }) =>
-      fetchNormalizedFollowingBots(
-        `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
-        signal,
+    queryFn: async ({ signal }) =>
+      normalizeFollowingBotsResponse(
+        await apiFetch<SidebarFollowingBotsResponse>(
+          `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
+          { signal },
+        ),
       ),
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,

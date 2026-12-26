@@ -82,7 +82,7 @@ export function parseCommunityReadError(body: unknown, contractVersion: number):
   }
 }
 
-export function humanizeValidationDetail(detail: string): string {
+function humanizeValidationDetail(detail: string): string {
   const [rawField, ...rest] = detail.split(":")
   const rawMessage = rest.join(":").trim()
   if (!rawMessage) return detail

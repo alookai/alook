@@ -110,7 +110,9 @@ function useBotAuditLogQuery(
             botId!,
             {
               limit: mode === "text" ? 10 : mode === "wake_trigger" ? WAKE_TRIGGER_PAGE_SIZE : PAGE_SIZE,
-              ...(mode === "text" ? { kind: "text" as const } : mode === "wake_trigger" ? { kind: "wake_trigger" as const } : {}),
+              ...(mode === "text"
+                ? { kind: "text" as const }
+                : mode === "wake_trigger" ? { kind: "wake_trigger" as const } : {}),
               ...(cursor ? { beforeCreatedAt: cursor.beforeCreatedAt, beforeId: cursor.beforeId } : {}),
             },
             options,

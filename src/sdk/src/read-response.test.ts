@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION as V } from "@alook/shared/business-schema-version"
 import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
 import { AlookSchemaMismatchError } from "./errors"
-import { communityReadTarget, decodeCommunityReadResponse } from "./read-response"
+import { decodeCommunityReadResponse } from "./read-response"
+import { communityReadTarget } from "./read-target"
 
 const ok = () => new Response(null, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(V) } })
 const dec = (p: string, m: string, v: unknown, res = ok(), req: number = V) =>

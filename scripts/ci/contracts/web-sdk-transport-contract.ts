@@ -11,7 +11,10 @@ export const MIGRATED_COMMUNITY_DOMAIN_RE =
 
 const COMMUNITY_API_RE = /\/api\/community(?:\/|$)/
 const DIRECT = new Set(["fetch", "apiFetch", "apiFetchCommunity", "apiFetchProfiles"])
-const MEMBER = new Set(["fetch", "fetchRaw", "fetchResponse", "get", "post", "put", "patch", "delete"])
+const MEMBER = new Set([
+  "fetch", "apiFetch", "apiFetchCommunity", "apiFetchProfiles",
+  "fetchRaw", "fetchResponse", "get", "post", "put", "patch", "delete",
+])
 
 export type WebLegacyFetchAllowlist = {
   schemaVersion: number
@@ -47,8 +50,11 @@ function extractUrlArgs(
   const expr = unwrap(call.expression)
   if (ts.isIdentifier(expr)) {
     const name = aliases.get(expr.text) ?? expr.text
-    if (DIRECT.has(name) && call.arguments[0]) return { callee: name, args: [call.arguments[0]] }
-    if (name === "fetchBotDirectory" && call.arguments[1]) return { callee: name, args: [call.arguments[1]] }
+    if ((DIRECT.has(name) || MEMBER.has(name)) && call.arguments[0]) return { callee: name, args: [call.arguments[0]] }
+    if (name === "request") {
+      const args = [call.arguments[0], call.arguments[1]].filter((a): a is ts.Expression => Boolean(a))
+      return args.length ? { callee: name, args } : null
+    }
     const idx = helpers?.get(expr.text)
     return idx !== undefined && call.arguments[idx] ? { callee: expr.text, args: [call.arguments[idx]!] } : null
   }
@@ -109,17 +115,38 @@ export function scanFileCommunityFetches(file: string, source: string) {
     else walk(body)
   }
 
+  const collectBinding = (pat: ts.ObjectBindingPattern) => {
+    for (const el of pat.elements) {
+      if (!ts.isIdentifier(el.name)) continue
+      const defTarget = el.initializer ? directFetchTarget(el.initializer, aliases) : null
+      if (defTarget) {
+        aliases.set(el.name.text, defTarget)
+        continue
+      }
+      const prop = el.propertyName
+        ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName) ? el.propertyName.text : null)
+        : el.name.text
+      if (prop && (DIRECT.has(prop) || MEMBER.has(prop) || prop === "request")) aliases.set(el.name.text, prop)
+    }
+  }
+
   const collect = (n: ts.Node) => {
-    if (ts.isParameter(n) && ts.isIdentifier(n.name) && n.initializer) {
-      const target = directFetchTarget(n.initializer, aliases)
-      if (target) aliases.set(n.name.text, target)
-    } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
-      const init = unwrap(n.initializer)
-      const target = directFetchTarget(init, aliases)
-      if (target) aliases.set(n.name.text, target)
-      else if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-        scanFn(n.name.text, init.parameters, init.body)
-      } else consts.set(n.name.text, init)
+    if (ts.isParameter(n)) {
+      if (ts.isObjectBindingPattern(n.name)) collectBinding(n.name)
+      else if (ts.isIdentifier(n.name) && n.initializer) {
+        const target = directFetchTarget(n.initializer, aliases)
+        if (target) aliases.set(n.name.text, target)
+      }
+    } else if (ts.isVariableDeclaration(n)) {
+      if (ts.isObjectBindingPattern(n.name)) collectBinding(n.name)
+      else if (ts.isIdentifier(n.name) && n.initializer) {
+        const init = unwrap(n.initializer)
+        const target = directFetchTarget(init, aliases)
+        if (target) aliases.set(n.name.text, target)
+        else if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+          scanFn(n.name.text, init.parameters, init.body)
+        } else consts.set(n.name.text, init)
+      }
     } else if (ts.isFunctionDeclaration(n) && n.name && n.body) scanFn(n.name.text, n.parameters, n.body)
     ts.forEachChild(n, collect)
   }

@@ -1,5 +1,5 @@
 import type { Query, QueryClient, QueryFunctionContext, QueryKey } from "@tanstack/react-query"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
@@ -44,13 +44,6 @@ export async function loadBotDirectory<T extends object>(
     }
     throw error
   }
-}
-
-export async function fetchBotDirectory<T extends object>(
-  context: Pick<QueryFunctionContext, "client" | "queryKey" | "signal">,
-  path: string,
-): Promise<T & BotReadProof> {
-  return loadBotDirectory(context, (options) => apiFetch<T>(path, options))
 }
 
 export function captureBotDirectoryCommand(client: QueryClient, key: QueryKey) {

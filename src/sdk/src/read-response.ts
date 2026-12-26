@@ -7,8 +7,6 @@ import {
 import { AlookSchemaMismatchError } from "./errors"
 import { communityReadTarget } from "./read-target"
 
-export { communityReadTarget } from "./read-target"
-
 const check = (cond: unknown, message: string): void => {
   if (!cond) throw new Error(message)
 }
@@ -48,17 +46,20 @@ export function decodeCommunityReadResponse(
     check(boundary === null || String(data.newBoundary.afterSeq) === boundary, "Community entry New snapshot mismatch")
     return data
   }
+
   if (target.resource === "message") {
     const data = CommunityMessageReadSchema.parse(value)
     const ok = data.channelId === data.message.channelId && data.message.id === target.messageId
     check(ok, "Community message resource scope mismatch")
     return data
   }
+
   if (target.resource === "metadata") {
     const data = schemas.channel.parse(value)
     assertScope(data.channelId, data.channel.id, data.access.channelId)
     return { ...data.channel, accessDecision: data.access }
   }
+
   if (target.resource === "posted") {
     const data = CommunityMessagePostedSchema.parse(value)
     assertScope(data.channelId, data.message.channelId)
@@ -85,6 +86,7 @@ export function decodeCommunityReadResponse(
       ...(data.localWakes?.length ? { localWakes: data.localWakes } : {}),
     }
   }
+
   if (target.resource === "messages") {
     const data = schemas.messages.parse(value)
     assertScope(data.channelId, data.surfaceReceipt.channelId, ...data.messages.map((m) => m.channelId))
@@ -101,11 +103,13 @@ export function decodeCommunityReadResponse(
       surfaceReceipt: data.surfaceReceipt,
     }
   }
+
   if (target.resource === "read") {
     const data = schemas.readAdvance.parse(value)
     assertScope(data.channelId)
     return { changed: data.changed, targetSeq: data.targetSeq, revision: data.revision }
   }
+
   if (target.resource === "threads") {
     const data = schemas.threads.parse(value)
     assertScope(data.channelId, data.channel.id)
@@ -129,6 +133,7 @@ export function decodeCommunityReadResponse(
     }
     return data
   }
+
   const data = schemas.members.parse(value)
   assertScope(data.channelId)
   check(params.get("relation") === data.relation, "Community member relation mismatch")

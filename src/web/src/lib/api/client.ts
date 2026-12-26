@@ -83,7 +83,9 @@ const webTransport = createAlookTransport({
     getCommunityReadDecoder: () => registeredDecoder,
     onParseError: () => triggerServiceWorkerUpdateBestEffort(),
     onUnauthorized: async ({ endpoint, authenticationAccount, requestOnUnauthorized }) => {
-      if (hasAccountDeletionAuthTransition(authenticationAccount)) throw new ApiError("Unauthorized", 401, undefined, endpoint)
+      if (hasAccountDeletionAuthTransition(authenticationAccount)) {
+        throw new ApiError("Unauthorized", 401, undefined, endpoint)
+      }
       if (requestOnUnauthorized && !(await requestOnUnauthorized())) {
         throw new DOMException("Retired authentication transition", "AbortError")
       }
@@ -117,7 +119,8 @@ const webTransport = createAlookTransport({
     },
     afterDecoded: ({ response, decoded, options }) => {
       const ctx = localBridgeContexts.get(options)
-      if (!ctx || response.status !== 201 || !decoded || typeof decoded !== "object" || !("localWakes" in decoded)) return
+      if (!ctx || response.status !== 201 || !decoded || typeof decoded !== "object") return
+      if (!("localWakes" in decoded)) return
       const wakes = (decoded as { localWakes?: unknown }).localWakes
       if (Array.isArray(wakes) && wakes.length > 0) void ctx.module.pushLocalWakesBestEffort(ctx.machineId, wakes)
     },

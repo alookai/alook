@@ -90,13 +90,13 @@ export const tokenAuth = (token: string | (() => string)): AlookAuthAdapter => (
   apply(headers, init) {
     init.credentials = init.credentials ?? "omit"
     headers.delete(SESSION_ACCOUNT_HEADER)
-    const value = typeof token === "function" ? token() : token
+    const value = (typeof token === "function" ? token() : token).trim()
     if (value) headers.set("Authorization", `Bearer ${value}`)
     else headers.delete("Authorization")
   },
 })
 
-export const withQuery = (path: string, params?: AlookQueryParams): string => {
+const withQuery = (path: string, params?: AlookQueryParams): string => {
   if (!params) return path
   const search = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) search.set(k, String(v))
@@ -107,6 +107,7 @@ export const withQuery = (path: string, params?: AlookQueryParams): string => {
 const isNonJsonBody = (body: unknown): body is BodyInit =>
   (typeof FormData !== "undefined" && body instanceof FormData)
   || (typeof Blob !== "undefined" && body instanceof Blob)
+  || (typeof ReadableStream !== "undefined" && body instanceof ReadableStream)
   || body instanceof ArrayBuffer
   || ArrayBuffer.isView(body)
   || body instanceof URLSearchParams
@@ -129,7 +130,7 @@ export function bindTransportMethods(
   const get = <T>(path: string, opts?: AlookRequestOptions): Promise<T> => {
     if (!config?.omitDefaultGetMethod) return invoke<T>(path, { ...opts, method: "GET" })
     if (opts === undefined) return invoke<T>(path, undefined)
-    return invoke<T>(path, opts.method ? { ...opts, method: "GET" } : opts)
+    return invoke<T>(path, opts.method !== undefined ? { ...opts, method: "GET" } : opts)
   }
   return {
     fetchRaw,
@@ -252,14 +253,16 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     if (auth) auth.apply(headers, init, { path, isCommunityPath, accountId: authenticationAccount })
     else if (isCommunityPath && authenticationAccount) headers.set(SESSION_ACCOUNT_HEADER, authenticationAccount)
     const isSafeRead = isCommunityPath && (method === "GET" || method === "HEAD")
-    return { path, url: baseUrl + path, isCommunityPath, isSafeRead, init, onUnauthorized, authenticationAccount }
+    return {
+      path, url: baseUrl + path, isCommunityPath, isSafeRead, headers, init, onUnauthorized, authenticationAccount,
+    }
   }
 
   const fetchRaw = async (rawPath: string, options?: AlookRequestOptions): Promise<Response> => {
     makeQualify(options)()
     const p = prepare(rawPath, options)
     const headers: Record<string, string> = {}
-    ;(p.init.headers as Headers).forEach((v, k) => {
+    p.headers.forEach((v, k) => {
       headers[CANONICAL_HEADERS[k.toLowerCase()] ?? k] = v
     })
     return doFetch()(p.url, { ...p.init, headers })
@@ -270,6 +273,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     const endpoint = sanitizeClientErrorEndpoint(p.path) || undefined
     const qualify = makeQualify(options)
     qualify()
+
     let res!: Response
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -283,6 +287,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         throw err
       }
       qualify()
+
       if (res.status === 409 && res.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
         throw abortErr("Request account no longer matches session")
       }
@@ -299,6 +304,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         }
         throw new AlookUnauthorizedError(endpoint)
       }
+
       const ct = res.headers.get("Content-Type") ?? ""
       const canRetry = res.status !== 429 && p.isSafeRead && (ct.includes("json") || res.status === 204)
       if (canRetry && isLagging(res) && attempt < RETRY_DELAYS_MS.length) {
@@ -310,11 +316,13 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       }
       break
     }
+
     const ct = res.headers.get("Content-Type") ?? ""
     if (p.isCommunityPath && res.status !== 429 && (ct.includes("json") || res.status === 204)) {
       assertCommunityContractHeader(res, p.path, hooks)
     }
     if (res.ok) return res
+
     const text = await readText(res, qualify).catch((err) => {
       qualify()
       if (isAbortError(err)) throw err
@@ -324,6 +332,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       ? parseErrorPayload(text, p.isCommunityPath && ct.includes("json"), res.status, endpoint, hooks)
       : {}
     qualify()
+
     const makeErr = (msg: string) => parsed.communityError
       ? new AlookCommunityError(parsed.communityError, res.status, msg, endpoint)
       : new AlookApiError(msg, res.status, parsed.details, endpoint)
@@ -333,9 +342,8 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     throw makeErr(readable || fallback)
   }
 
-  const request = async <T>(rawPath: string, options?: AlookRequestOptions): Promise<T> => {
-    const { query, ...rest } = options ?? {}
-    const path = withQuery(rawPath, query)
+  const request = async <T>(path: string, options?: AlookRequestOptions): Promise<T> => {
+    const rest = options ?? {}
     const qualify = makeQualify(rest)
     const target = communityReadTarget(path, rest.method)
     let reqOpts: AlookRequestOptions = rest

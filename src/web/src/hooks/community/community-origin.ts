@@ -49,9 +49,10 @@ export function useCommunityMutationOrigin() {
     origin: ApiRequestOptions,
     options?: Pick<ApiRequestOptions, "signal" | "assertActive">,
   ): ApiRequestOptions => ({
-    ...options,
     ...origin,
-    signal: options?.signal && origin.signal ? AbortSignal.any([options.signal, origin.signal]) : options?.signal ?? origin.signal,
+    signal: options?.signal && origin.signal
+      ? AbortSignal.any([options.signal, origin.signal])
+      : options?.signal ?? origin.signal,
     assertActive: () => {
       origin.assertActive?.()
       options?.assertActive?.()
@@ -82,8 +83,10 @@ export function useCommunityMutationOrigin() {
     runWith<T>(token, (origin) => apiFetch<T>(path, { ...options, ...origin }), options)
   return {
     registry, begin, assert, assertOwner, request, runWith,
-    run: <T,>(load: (options: ApiRequestOptions) => Promise<T>, extra?: Pick<ApiRequestOptions, "signal" | "assertActive">) =>
-      runWith(begin().token, load, extra),
+    run: <T,>(
+      load: (options: ApiRequestOptions) => Promise<T>,
+      extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+    ) => runWith(begin().token, load, extra),
     fetch: <T,>(path: string, options?: ApiRequestOptions) => request<T>(begin().token, path, options),
   }
   }, [qc, registry])

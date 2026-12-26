@@ -3,8 +3,9 @@
 import { useLayoutEffect } from "react"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { ChannelDefaultNotificationLevel } from "@alook/shared"
+import { apiFetch } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { fetchBotDirectory } from "@/lib/community/bots/bot-directory-read"
+import { loadBotDirectory } from "@/lib/community/bots/bot-directory-read"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
@@ -42,7 +43,15 @@ export function useServerAdminChannels(serverId: string | null, isAdmin: boolean
   }, [client, serverId, isAdmin])
   const query = useQuery({
     queryKey: communityKeys.adminChannels(enabled ? serverId! : "__none__"),
-    queryFn: context => fetchBotDirectory<{ channels: AdminChannel[] }>(context, `/api/community/servers/${serverId}/channels/admin`),
+    queryFn: (context) =>
+      loadBotDirectory<{ channels: AdminChannel[] }>(
+        context,
+        (options) =>
+          apiFetch<{ channels: AdminChannel[] }>(
+            `/api/community/servers/${serverId}/channels/admin`,
+            options,
+          ),
+      ),
     enabled,
     staleTime: 60_000,
     retry: false,

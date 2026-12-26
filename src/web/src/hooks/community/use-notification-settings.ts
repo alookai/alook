@@ -20,7 +20,11 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCallback } from "react"
 import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
-import { loadBotDirectory, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
+import {
+  assertBotDirectoryCommandCurrent,
+  captureBotDirectoryCommand,
+  loadBotDirectory,
+} from "@/lib/community/bots/bot-directory-read"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import type { BotReadProof } from "@/lib/community/bots/bot-directory-window"
 import { ApiError } from "@/lib/errors"
@@ -161,7 +165,10 @@ export function useSetBotNotificationSetting() {
         await origin.runWith(
           original,
           (options) => webSdk.bots.setNotificationSetting(botId, scope, level, options),
-          { signal: assertActive?.signal ? AbortSignal.any([assertActive.signal, view.signal]) : view.signal, assertActive: assert },
+          {
+            signal: assertActive?.signal ? AbortSignal.any([assertActive.signal, view.signal]) : view.signal,
+            assertActive: assert,
+          },
         )
       } catch (error) {
         if (error instanceof ApiError && [403, 404].includes(error.status) && origin.registry) await retireBotDirectoryScopes(origin.registry,

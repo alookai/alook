@@ -15,7 +15,11 @@ export function useBotMarks(botId: string | null | undefined) {
   const query = useQuery<BotMarksResponse>({
     enabled,
     queryKey: botId ? communityKeys.botMarks(botId) : ["disabled-bot-marks"],
-    queryFn: (context) => loadBotDirectory<BotMarksResponse>(context, (options) => webSdk.bots.getMarks<BotMarksResponse>(botId!, options)),
+    queryFn: (context) =>
+      loadBotDirectory<BotMarksResponse>(
+        context,
+        (options) => webSdk.bots.getMarks<BotMarksResponse>(botId!, options),
+      ),
     retry: (failureCount, error) =>
       !(error instanceof ApiError && error.status === 404) && failureCount < 1,
     refetchOnMount: "always",

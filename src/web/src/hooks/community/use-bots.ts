@@ -123,7 +123,9 @@ export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>,
 
 export function useCreateBot() {
   return useBotCommand<CreateBotMutationInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
-    const data = await context.run((options) => webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(input, options))
+    const data = await context.run((options) =>
+      webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(input, options),
+    )
     await context.publishProfile(botProfilePatch(data.bot))
     return data
   }, allBotSurfaceKeys)

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { COMMUNITY_CONTRACT_HEADER as HDR, COMMUNITY_CONTRACT_VERSION as V } from "@alook/shared/community-contract"
+import { createAlookClient } from "./client"
 import {
   AlookApiError, AlookCommunityError, AlookResourceError, AlookSchemaMismatchError, AlookUnauthorizedError,
 } from "./errors"
 import {
   assertCommunityContractHeader, bindTransportMethods, cookieAuth, createAlookTransport, IDEMPOTENCY_KEY_HEADER,
-  SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER, tokenAuth, withQuery, type AlookTransportOptions,
+  SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER, tokenAuth, type AlookTransportOptions,
 } from "./transport"
 
 const okHeaders = { [HDR]: String(V) }
@@ -19,33 +20,36 @@ afterEach(() => {
 })
 
 describe("@alook/sdk transport", () => {
-  it("applies tokenAuth with credentials=omit and strips conflicting headers", async () => {
-    expect(withQuery("/api/x?k=0", { a: "1", b: undefined, c: null, d: true })).toBe("/api/x?k=0&a=1&d=true")
-    expect(withQuery("/api/x", {})).toBe("/api/x")
-    const fetchMock = vi.fn(async () => Response.json({ ok: true }, { headers: okHeaders }))
+  it("applies tokenAuth with trim/credentials=omit, strips headers, and serializes query params", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({ ok: true }, { headers: okHeaders }),
+    )
     const bearer = createAlookTransport({
       baseUrl: "https://alook.test/",
-      auth: tokenAuth(() => "aac_1"),
+      auth: tokenAuth(() => "  aac_1  "),
       fetch: fetchMock as never,
     })
-    await bearer.post("/api/community/bots", { name: "N" }, {
+    await bearer.post("/api/community/bots?k=0", { name: "N" }, {
       idempotencyKey: "k1",
-      query: { dryRun: true },
+      query: { a: "1", b: undefined, c: null, d: true },
       authenticationAccount: "u_leaked",
       headers: { [SESSION_ACCOUNT_HEADER]: "u_stale" },
     })
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("https://alook.test/api/community/bots?dryRun=true")
+    expect(url).toBe("https://alook.test/api/community/bots?k=0&a=1&d=true")
     expect(init.credentials).toBe("omit")
     expect(hdr(init, "Authorization")).toBe("Bearer aac_1")
     expect(hdr(init, SESSION_ACCOUNT_HEADER)).toBeNull()
     expect(hdr(init, IDEMPOTENCY_KEY_HEADER)).toBe("k1")
 
-    await createAlookTransport({ auth: tokenAuth(""), fetch: fetchMock as never })
+    await bearer.get("/api/x", { query: {} })
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://alook.test/api/x")
+
+    await createAlookClient({ token: "   ", fetch: fetchMock as never }).transport
       .get("/api/community/bots", { headers: { Authorization: "Bearer stale" } })
-    const [, emptyInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
-    expect(emptyInit.credentials).toBe("omit")
-    expect(hdr(emptyInit, "Authorization")).toBeNull()
+    const [, blankInit] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
+    expect(blankInit.credentials).toBe("omit")
+    expect(hdr(blankInit, "Authorization")).toBeNull()
   })
 
   it("applies cookieAuth, strips Authorization, preserves non-JSON bodies, and handles 204/fetchRaw", async () => {
@@ -67,7 +71,12 @@ describe("@alook/sdk transport", () => {
     await cookie.put("/api/community/blob", new Blob(["hi"], { type: "text/plain" }))
     await cookie.put("/api/community/bytes", new Uint8Array([1, 2, 3]))
     await cookie.patch("/api/other", new URLSearchParams({ a: "1" }))
-    for (const i of [1, 2, 3]) expect(hdr(fetchMock.mock.calls[i]?.[1] as RequestInit, "Content-Type")).toBeNull()
+    const stream = new ReadableStream({ start(c) { c.close() } })
+    await cookie.post("/api/other", stream)
+    for (const i of [1, 2, 3, 4]) {
+      expect(hdr(fetchMock.mock.calls[i]?.[1] as RequestInit, "Content-Type")).toBeNull()
+    }
+    expect((fetchMock.mock.calls[4]?.[1] as RequestInit).body).toBe(stream)
     expect(await cookie.delete("/api/community/delete")).toBeUndefined()
     expect((await cookie.fetchRaw("/api/community/raw", { method: "POST" })).status).toBe(202)
   })
@@ -84,35 +93,52 @@ describe("@alook/sdk transport", () => {
     const bound = bindTransportMethods(reqSpy as never, vi.fn(), { omitDefaultGetMethod: true })
     await bound.get("/api/x")
     await bound.get("/api/x", { method: "POST" })
+    await bound.get("/api/x", { method: "" })
     expect(reqSpy).toHaveBeenNthCalledWith(1, "/api/x", undefined)
     expect(reqSpy).toHaveBeenNthCalledWith(2, "/api/x", { method: "GET" })
+    expect(reqSpy).toHaveBeenNthCalledWith(3, "/api/x", { method: "GET" })
   })
 
   it("maps async and sync TypeErrors, 409/401/429/500, and structured community errors", async () => {
-    await expect(mockT(async () => { throw new TypeError("offline") }).get("/api/community/bots", { authenticationAccount: "u1" }))
+    const offline = mockT(async () => { throw new TypeError("offline") })
+    await expect(offline.get("/api/community/bots", { authenticationAccount: "u1" }))
       .rejects.toMatchObject({ status: 0, isNetworkError: true })
     const syncFetch = (() => { throw new TypeError("bad url") }) as unknown as typeof fetch
     await expect(createAlookTransport({ fetch: syncFetch }).get("/api/community/bots"))
       .rejects.toMatchObject({ status: 0, isNetworkError: true })
-    await expect(mockT(async () => Response.json({}, { status: 409, headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1" } }))
-      .get("/api/community/bots")).rejects.toMatchObject({ name: "AbortError" })
-    await expect(mockT(async () => new Response(null, { status: 401 })).get("/api/other", { onUnauthorized: async () => false }))
+    const mismatch = mockT(async () => Response.json({}, {
+      status: 409,
+      headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
+    }))
+    await expect(mismatch.get("/api/community/bots")).rejects.toMatchObject({ name: "AbortError" })
+    const unauth = mockT(async () => new Response(null, { status: 401 }))
+    await expect(unauth.get("/api/other", { onUnauthorized: async () => false }))
       .rejects.toMatchObject({ name: "AbortError" })
     const onUnauthorized = vi.fn()
-    await expect(mockT(async () => new Response(null, { status: 401 }), { hooks: { onUnauthorized } }).get("/api/other"))
-      .rejects.toBeInstanceOf(AlookUnauthorizedError)
+    await expect(mockT(async () => new Response(null, { status: 401 }), { hooks: { onUnauthorized } })
+      .get("/api/other")).rejects.toBeInstanceOf(AlookUnauthorizedError)
     expect(onUnauthorized).toHaveBeenCalledOnce()
-    await expect(mockT(async () => new Response("slow", { status: 429 })).get("/api/other")).rejects.toMatchObject({ status: 429 })
-    await expect(mockT(async () => Response.json({ error: "validation error", details: ["name: required"] }, { status: 500 }))
-      .get("/api/other")).rejects.toMatchObject({ status: 500, message: "Name is required" })
+    await expect(mockT(async () => new Response("slow", { status: 429 }))
+      .get("/api/other")).rejects.toMatchObject({ status: 429 })
+    const valErr = mockT(async () =>
+      Response.json({ error: "validation error", details: ["name: required"] }, { status: 500 }),
+    )
+    await expect(valErr.get("/api/other")).rejects.toMatchObject({ status: 500, message: "Name is required" })
     const commErr = (code: string, status: number, cv: number = V) =>
-      Response.json({ contractVersion: cv, error: { code, message: "E", retryable: status === 429 } }, { status, headers: okHeaders })
-    await expect(mockT(async () => commErr("not_allowed", 403)).get("/api/community/bots")).rejects.toBeInstanceOf(AlookCommunityError)
-    await expect(mockT(async () => commErr("blocked", 426, V + 2)).get("/api/community/bots"))
-      .rejects.toBeInstanceOf(AlookSchemaMismatchError)
+      Response.json(
+        { contractVersion: cv, error: { code, message: "E", retryable: status === 429 } },
+        { status, headers: okHeaders },
+      )
+    await expect(mockT(async () => commErr("not_allowed", 403))
+      .get("/api/community/bots")).rejects.toBeInstanceOf(AlookCommunityError)
+    await expect(mockT(async () => commErr("blocked", 426, V + 2))
+      .get("/api/community/bots")).rejects.toBeInstanceOf(AlookSchemaMismatchError)
     const onParseError = vi.fn()
-    await expect(mockT(async () => Response.json({ bad: true }, { status: 400, headers: okHeaders }), { hooks: { onParseError } })
-      .get("/api/community/bots")).rejects.toBeInstanceOf(AlookResourceError)
+    const badJson = mockT(
+      async () => Response.json({ bad: true }, { status: 400, headers: okHeaders }),
+      { hooks: { onParseError } },
+    )
+    await expect(badJson.get("/api/community/bots")).rejects.toBeInstanceOf(AlookResourceError)
     expect(onParseError).toHaveBeenCalledOnce()
   })
 
@@ -134,8 +160,10 @@ describe("@alook/sdk transport", () => {
     await expect(aborted).resolves.toMatchObject({ name: "AbortError" })
 
     const afterDecoded = vi.fn()
-    const readRes = (cv: number = V) =>
-      Response.json({ contractVersion: cv, channelId: "c1", changed: true, targetSeq: 1, revision: 1 }, { headers: okHeaders })
+    const readRes = (cv: number = V) => Response.json(
+      { contractVersion: cv, channelId: "c1", changed: true, targetSeq: 1, revision: 1 },
+      { headers: okHeaders },
+    )
     const hooked = mockT(async () => readRes(), {
       hooks: {
         beforeRequest: async ({ options }) => ({ ...options, headers: { "X-Custom": "1" } }),
@@ -143,17 +171,23 @@ describe("@alook/sdk transport", () => {
         afterDecoded,
       },
     })
-    expect(await hooked.put("/api/community/channels/c1/read", { seq: 1 })).toMatchObject({ custom: { channelId: "c1" } })
+    const decoded = await hooked.put("/api/community/channels/c1/read", { seq: 1 })
+    expect(decoded).toMatchObject({ custom: { channelId: "c1" } })
     expect(afterDecoded).toHaveBeenCalledOnce()
-    await expect(mockT(async () => readRes(V + 3), { hooks: { onSchemaMismatch: (v) => new AlookApiError(`u:${v}`, 426) } })
-      .put("/api/community/channels/c1/read", {})).rejects.toMatchObject({ message: `u:${V + 3}` })
+    const onMismatch = mockT(
+      async () => readRes(V + 3),
+      { hooks: { onSchemaMismatch: (v) => new AlookApiError(`u:${v}`, 426) } },
+    )
+    await expect(onMismatch.put("/api/community/channels/c1/read", {})).rejects.toMatchObject({ message: `u:${V + 3}` })
 
     const onServerBehind = vi.fn()
-    expect(() => assertCommunityContractHeader(new Response(null, { headers: okHeaders }), "/api/community/bots")).not.toThrow()
+    const okRes = new Response(null, { headers: okHeaders })
+    expect(() => assertCommunityContractHeader(okRes, "/api/community/bots")).not.toThrow()
     expect(() => assertCommunityContractHeader(new Response(null, { headers: { [HDR]: String(V + 1) } })))
       .toThrow(AlookSchemaMismatchError)
     const behindRes = new Response(null, { headers: { [HDR]: String(V - 1) } })
-    expect(() => assertCommunityContractHeader(behindRes, "/api/community/bots", { onServerBehind })).toThrow(AlookResourceError)
+    expect(() => assertCommunityContractHeader(behindRes, "/api/community/bots", { onServerBehind }))
+      .toThrow(AlookResourceError)
     expect(onServerBehind).toHaveBeenCalledOnce()
     expect(() => assertCommunityContractHeader(new Response(), "/api/community/bots")).toThrow(AlookResourceError)
   })

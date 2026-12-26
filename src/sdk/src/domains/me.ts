@@ -1,13 +1,15 @@
+import type {
+  AccountAttentionSnapshot,
+  AccountReadStateSnapshot,
+  CommunitySelfProfileRead,
+  ServerRailCommand,
+  ServerRailCommitResponse,
+} from "@alook/shared"
 import {
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_CONTRACT_VERSION,
   COMMUNITY_INBOX_CONTEXT_HEADER,
-  type AccountAttentionSnapshot,
-  type AccountReadStateSnapshot,
-  type CommunitySelfProfileRead,
-  type ServerRailCommand,
-  type ServerRailCommitResponse,
-} from "@alook/shared"
+} from "@alook/shared/community-contract"
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
