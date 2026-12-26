@@ -98,7 +98,6 @@ export type MessageListProps = {
   compactOverscan?: boolean
   deferColdSwitchMount?: boolean
   foldMessageChains?: boolean
-  onOpenFoldSettings?: () => void
   tasksByMessageId?: ReadonlyMap<string, BotTask>
   onOpenTask?: (task: BotTask) => void
 }

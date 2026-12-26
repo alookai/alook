@@ -4,8 +4,6 @@ import { useCallback, useMemo, useRef } from "react"
 import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
-import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
-import { useOptionalOpenUserSettings } from "@/hooks/community/use-open-user-settings"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"
@@ -98,8 +96,6 @@ export function InboxUnreadMessages({
   }), [channels, isForumChannel, messages, openForumPosts])
   const previewMessages = useCanonicalMessagesById(previewIds)
   const lastMessageId = messages.at(-1)?.id
-  const { enabled: foldMessageChains } = useMessageChainFoldPreference(viewerUserId)
-  const openFoldSettings = useOptionalOpenUserSettings("appearance")
   const foldScopeKey = `${viewerUserId ?? ""}:${channelId}`
   const {
     groups: expandedChainGroups,
@@ -111,7 +107,7 @@ export function InboxUnreadMessages({
   )
   const messageChainFoldConfig = useMemo(
     () => (
-      foldMessageChains && !isForumChannel && !mentionsOnly && viewerUserId
+      !isForumChannel && !mentionsOnly && viewerUserId
         ? {
             enabled: true,
             viewerUserId,
@@ -119,7 +115,7 @@ export function InboxUnreadMessages({
           }
         : undefined
     ),
-    [expandedChainGroups, foldMessageChains, isForumChannel, mentionsOnly, viewerUserId],
+    [expandedChainGroups, isForumChannel, mentionsOnly, viewerUserId],
   )
   const flattened = useMemo(
     () => messages.length > 0
@@ -252,7 +248,6 @@ export function InboxUnreadMessages({
                       memberIds={item.memberIds}
                       onToggleGroup={toggleMessageChainGroup}
                       onJumpTo={onOpenReplyTarget}
-                      onOpenFoldSettings={openFoldSettings}
                     />
                   </div>
                 )
