@@ -6,6 +6,8 @@ import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { RailLowerMenuView, RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
+import { ActiveSessionsPopoverBody } from "@/components/community/shell/rail/active-sessions-popover-content"
+import { BotTasksOverview } from "@/components/community/tasks/bot-tasks-overview"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
@@ -46,12 +48,40 @@ const MEMBERS: Member[] = DEMO_USERS.map((p) => ({
 }))
 
 const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 2,
+  total: 4,
   tier: "warm",
   botGroups: [
     {
       botId: "tb-alli", name: "Alli", avatar: "avatar:beam:Alli", isWorking: true, modelProvider: "agy", modelLabel: "gemini-4-neon",
       tasks: [{ id: "clone-alli-1", purpose: "Audit dark-mode hairline contrast across 390px and 1440px", status: "working", createdAt: ago(12), workingSince: ago(8), backend: "agy", model: "gemini-4-neon" }],
+    },
+    {
+      botId: "tb-alex",
+      name: "Claudette",
+      avatar: "avatar:beam:Alex",
+      isWorking: true,
+      modelProvider: "claude",
+      modelLabel: "claude-opus-4-6",
+      tasks: [
+        {
+          id: "clone-alex-1",
+          purpose: "Optimize media player startup cache and range prefetch",
+          status: "working",
+          createdAt: ago(24),
+          workingSince: ago(20),
+          backend: "claude",
+          model: "claude-opus-4-6",
+        },
+      ],
+    },
+    {
+      botId: "tb-sam",
+      name: "Cecilia",
+      avatar: "avatar:beam:Sam",
+      isWorking: false,
+      modelProvider: "codex",
+      modelLabel: "gpt-5.4",
+      tasks: [],
     },
   ],
 }
@@ -109,13 +139,41 @@ const ALL_BOTS_TASKS: BotTask[] = [
     participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "blocked", latestNote: "Waiting on macOS signing check before tagging", blockedBy: [BLOCKER_VIEWER, BLOCKER_JORDAN], createdAt: ago(34), updatedAt: ago(6) }],
   },
   {
-    id: "msg-api-quota", messageId: "msg-api-quota", channelId: "demo-design-review", channelName: "backend-perf",
-    serverId: "demo-studio", serverName: "Studio", messageSeq: 37,
-    title: "Audit database read budget on tasks API",
-    status: "blocked", latestNote: "Need staging read-replica credentials for benchmark",
-    blockedBy: [BLOCKER_JORDAN, BLOCKER_MAYA],
-    createdAt: ago(45), updatedAt: ago(11),
-    participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "blocked", latestNote: "Need staging read-replica credentials for benchmark", blockedBy: [BLOCKER_JORDAN, BLOCKER_MAYA], createdAt: ago(45), updatedAt: ago(11) }],
+    id: "msg-media-cache",
+    messageId: "msg-media-cache",
+    channelId: "demo-design-review",
+    channelName: "media-perf",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 42,
+    // cjk-fixture
+    title: "优化视频播放器首帧加载与缓存策略，确保弱网环境下流畅拖动进度条",
+    status: "blocked",
+    latestNote: "Media range cache track green and ready for review",
+    blockedBy: [{ id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam" }],
+    createdAt: ago(42),
+    updatedAt: ago(24),
+    participants: [
+      {
+        botId: "tb-alex",
+        botName: "Claudette",
+        botAvatar: "avatar:beam:Alex",
+        status: "blocked",
+        latestNote: "Media range cache track green and ready for review",
+        blockedBy: [{ id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam" }],
+        createdAt: ago(42),
+        updatedAt: ago(24),
+      },
+      {
+        botId: "tb-sam",
+        botName: "Cecilia",
+        botAvatar: "avatar:beam:Sam",
+        status: "running",
+        latestNote: "Auditing range cache headers",
+        createdAt: ago(40),
+        updatedAt: ago(18),
+      },
+    ],
   },
   {
     id: "msg-standup", messageId: "msg-standup", channelId: "demo-design-review", channelName: "ops-alerts",
@@ -124,6 +182,31 @@ const ALL_BOTS_TASKS: BotTask[] = [
     status: "running", latestNote: "Confirming Stripe webhook before updating plan",
     createdAt: ago(58), updatedAt: ago(14),
     participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Confirming Stripe webhook before updating plan", createdAt: ago(58), updatedAt: ago(14) }],
+  },
+  {
+    id: "msg-r2-cache",
+    messageId: "msg-r2-cache",
+    channelId: "demo-design-review",
+    channelName: "media-perf",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 43,
+    title: "Audit range cache hit ratio across mobile sessions",
+    status: "running",
+    latestNote: null,
+    createdAt: ago(32),
+    updatedAt: ago(9),
+    participants: [
+      {
+        botId: "tb-alli",
+        botName: "Alli",
+        botAvatar: "avatar:beam:Alli",
+        status: "running",
+        latestNote: null,
+        createdAt: ago(32),
+        updatedAt: ago(9),
+      },
+    ],
   },
   {
     id: "msg-hold-billing", messageId: "msg-hold-billing", channelId: "demo-design-review", channelName: "billing",
@@ -459,6 +542,76 @@ export const DesktopTasksCardDark: Story = {
 export const MobileTasksCardLight: Story = {
   args: { breakpoint: "mobile", themeMode: "light", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
+}
+export const MobileTasksCardDark: Story = {
+  globals: { theme: "dark" },
+  args: {
+    breakpoint: "mobile",
+    themeMode: "dark",
+    initialComboOpen: false,
+    initialTasksOpen: true,
+    initialTaskId: null,
+  },
+  render: (args) => <TaskBoardScene {...args} />,
+}
+
+function LiveAndTasksSideBySide({ themeMode }: { themeMode: "light" | "dark" }) {
+  return (
+    <CommunityPreviewProfileOwner profiles={PROFILES}>
+      <div
+        data-tn-mode={themeMode}
+        className={
+          themeMode === "dark"
+            ? "alook-tn dark flex min-h-screen w-screen items-center justify-center bg-background p-10 text-foreground"
+            : "alook-tn flex min-h-screen w-screen items-center justify-center bg-background p-10 text-foreground"
+        }
+      >
+        <div className="flex flex-wrap items-start justify-center gap-8">
+          <div
+            data-slot="popover-content"
+            className="flex max-h-136 w-80 flex-col overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground shadow-md"
+          >
+            <ActiveSessionsPopoverBody
+              snapshot={LIVE_SNAPSHOT}
+              showClose
+              onClose={fn()}
+              onOpenBot={fn()}
+              onOpenSidechat={fn()}
+            />
+          </div>
+          <div
+            data-slot="popover-content"
+            className="flex max-h-136 w-80 flex-col overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground shadow-md"
+          >
+            <BotTasksOverview
+              tasks={ALL_BOTS_TASKS}
+              viewerUserId={BLOCKER_VIEWER.id}
+              showClose
+              onClose={fn()}
+              onSelectTask={fn()}
+            />
+          </div>
+        </div>
+      </div>
+    </CommunityPreviewProfileOwner>
+  )
+}
+
+export const DesktopLiveAndTasksSideBySideLight: Story = {
+  render: () => <LiveAndTasksSideBySide themeMode="light" />,
+}
+export const DesktopLiveAndTasksSideBySideDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <LiveAndTasksSideBySide themeMode="dark" />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(
+        document.documentElement.classList.contains("dark")
+        || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
+      ).toBe(true)
+      await expect(document.querySelector('[data-slot="bot-tasks-overview"]')).not.toBeNull()
+    })
+  },
 }
 export const DesktopOverflowingRailLight: Story = {
   args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: false, initialTasksOpen: false, initialTaskId: null, overflowRail: true },
