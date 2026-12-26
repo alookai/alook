@@ -150,6 +150,12 @@
   Referrer-Policy: no-referrer
   X-Robots-Tag: noindex, nofollow
 
+/d
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+
 /analytics-events
   X-Robots-Tag: noindex, nofollow
 

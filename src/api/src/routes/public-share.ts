@@ -4,7 +4,6 @@ import {
   buildSlideCompositeEtag,
   headDocMetadataFromR2,
   headPageThemeCssFromR2,
-  isMarkdownBackedPageType,
   matchesIfNoneMatch,
   matchPublicDocEdgeCache,
   matchPublicSlideAssetEdgeCache,
@@ -18,7 +17,11 @@ import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
-import { isLoopbackHostname, stripTrailingDots } from "../services/html-preview-token"
+import {
+  isLoopbackHostname,
+  resolveLoopbackForwardedUrl,
+  stripTrailingDots,
+} from "../services/html-preview-token"
 import { renderPublicDocResponse } from "../services/public-doc-html"
 import { renderPublicSlidesResponse } from "../services/public-slides-html"
 import {
@@ -103,7 +106,16 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
   if (!page || !page.publicShareToken) return renderPublicPageUnavailableResponse(404)
 
-  if (isMarkdownBackedPageType(page.type)) {
+  if (page.type === "dashboard") {
+    const reqUrl = new URL(resolveLoopbackForwardedUrl(c.req.url, c.req.raw.headers))
+    const appOrigin = pageHostOrigin(c.env.ALOOK_PUBLIC_URL)
+      ?? pageHostOrigin(c.env.BETTER_AUTH_URL)
+      ?? (isLoopbackHostname(reqUrl.hostname) ? reqUrl.origin : null)
+    if (!appOrigin) return renderPublicPageUnavailableResponse(503)
+    return publicShareRedirectResponse(`${appOrigin}/d/${parsed.data}`)
+  }
+
+  if (page.type === "docs" || page.type === "slides") {
     if (!c.env.COMMUNITY_MEDIA) return renderPublicPageUnavailableResponse(503)
     const [head, themeHead] = await Promise.all([
       headDocMetadataFromR2(c.env, page.id),

@@ -63,6 +63,7 @@
     "./community-permissions": "./src/community/permissions.ts",
     "./messaging-kernel": "./src/community/kernel/index.ts",
     "./doc-markdown-ast": "./src/community/doc-markdown-ast.ts",
+    "./dashboard": "./src/community/dashboard.ts",
     "./doc-markdown": "./src/community/doc-markdown.ts",
     "./slide-markdown": "./src/community/slide-markdown.ts",
     "./slide-html": "./src/community/slide-html.ts",

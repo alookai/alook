@@ -65,6 +65,9 @@ export const RATE_LIMITS = {
   "community:pageStateWrite": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:pageSend": { windowMs: 60_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "community:publicDashboardPoll": {
+    windowMs: 60_000, max: 300, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
+  },
   "community:publicPageAsset": { windowMs: 60_000, max: 300, failClosed: false, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:publicPageState": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:pushDeviceRegister": { windowMs: 60_000, max: 20, failClosed: false, auth: "authenticated", keyKind: "user", storage: "sharded" },

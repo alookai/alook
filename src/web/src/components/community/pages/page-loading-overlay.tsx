@@ -55,8 +55,14 @@ export function ArtifactCornerActions({
 }
 
 export function ArtifactErrorState({
-  error, onRetry, onClose,
-}: { error: { kind: PageViewerErrorKind; title: string; description: string; retryable: boolean }; onRetry: () => void; onClose: () => void }) {
+  error,
+  onRetry,
+  onClose,
+}: {
+  error: { kind: PageViewerErrorKind; title: string; description: string; retryable: boolean }
+  onRetry: () => void
+  onClose?: () => void
+}) {
   return (
     <div role="alert" data-testid={error.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus} className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
       <div className="flex flex-col items-center gap-3">
@@ -73,7 +79,7 @@ export function ArtifactErrorState({
             <span>Retry</span>
           </Button>
         )}
-        <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+        {onClose ? <Button type="button" variant="outline" onClick={onClose}>Close</Button> : null}
       </div>
     </div>
   )
