@@ -49,6 +49,16 @@ type MessageChainFoldFlatItem = {
   paddingBottom?: number
 }
 
+type DividerFlatItem = {
+  kind: "divider"
+  dateLabel?: string
+  newDivider?: boolean
+}
+
+function isDividerFlatItem(item: { kind: string } | undefined): item is DividerFlatItem {
+  return item?.kind === "divider"
+}
+
 type ChainOutputItem = MessageFlatItem | MessageChainFoldFlatItem
 
 type FoldBuildContext = {
@@ -301,8 +311,8 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   let dividerEpoch = 0
   for (let idx = 0; idx < items.length; idx += 1) {
     const raw = items[idx]!
-    if (raw.kind === "divider") {
-      if ((raw as { dateLabel?: string }).dateLabel) dividerEpoch += 1
+    if (isDividerFlatItem(raw)) {
+      if (raw.dateLabel) dividerEpoch += 1
       continue
     }
     if (raw.kind !== "message") continue
@@ -346,7 +356,6 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   if (foldByAnchorIdx.size === 0) return items
 
   const activeExpandedGroupId = resolveSingleExpandedGroupId(foldByAnchorIdx.values(), options?.expandedGroups, options?.revealMessageId)
-  type DividerItem = { kind: "divider"; dateLabel?: string; newDivider?: boolean }
   const output: TItem[] = []
   for (let idx = 0; idx < items.length; idx += 1) {
     if (omittedIndices.has(idx)) continue
@@ -358,17 +367,14 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
     const item = items[idx]!
     const prev = output[output.length - 1]
     if (
-      item.kind === "divider"
-      && prev?.kind === "divider"
-      && Boolean((prev as unknown as DividerItem).dateLabel)
-      && !(prev as unknown as DividerItem).newDivider
-      && Boolean((item as unknown as DividerItem).newDivider)
-      && !(item as unknown as DividerItem).dateLabel
+      isDividerFlatItem(item)
+      && isDividerFlatItem(prev)
+      && Boolean(prev.dateLabel)
+      && !prev.newDivider
+      && Boolean(item.newDivider)
+      && !item.dateLabel
     ) {
-      output[output.length - 1] = {
-        ...item,
-        dateLabel: (prev as unknown as DividerItem).dateLabel,
-      }
+      output[output.length - 1] = { ...item, dateLabel: prev.dateLabel } as unknown as TItem
       continue
     }
     output.push(item)
