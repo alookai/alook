@@ -30,7 +30,9 @@ async function seedSession() {
   return { id, token }
 }
 
-function authEnvironment(statements: string[]): Env {
+function authEnvironment(
+  statements: string[],
+): WebDbRuntimeEnv & { BETTER_AUTH_SECRET: string } {
   const DB = new Proxy(runtimeEnv.DB, {
     get(target, property) {
       if (property === "prepare") {

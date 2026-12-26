@@ -4,7 +4,7 @@ import { webviewEditableSize, webviewPlatformApi } from "./webview-rules.mjs"
 
 RuleTester.describe = describe
 RuleTester.it = it
-RuleTester.afterAll = afterAll
+;(RuleTester as typeof RuleTester & { afterAll?: typeof afterAll }).afterAll = afterAll
 
 const ruleTester = new RuleTester({
   languageOptions: {

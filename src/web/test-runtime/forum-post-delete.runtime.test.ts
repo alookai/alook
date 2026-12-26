@@ -528,7 +528,7 @@ describe("deleteForumPost real D1 batch", () => {
     const racedDb = new Proxy(baseDb, {
       get(target, property, receiver) {
         if (property === "batch") {
-          return async (statements: unknown[]) => {
+          return async (statements: Parameters<typeof target.batch>[0]) => {
             if (injectBeforeFirstBatch) {
               injectBeforeFirstBatch = false;
               await run(
@@ -547,7 +547,7 @@ describe("deleteForumPost real D1 batch", () => {
                 lateReader,
               )).toEqual({ isBot: 0, lastReadMessageId: id.opener });
             }
-            return target.batch(statements as never[]);
+            return target.batch(statements);
           };
         }
         return Reflect.get(target, property, receiver);
@@ -591,8 +591,8 @@ describe("deleteForumPost real D1 batch", () => {
     const interleavedDb = new Proxy(baseDb, {
       get(target, property, receiver) {
         if (property === "batch") {
-          return async (statements: unknown[]) => {
-            const committedResults = await target.batch(statements as never[]);
+          return async (statements: Parameters<typeof target.batch>[0]) => {
+            const committedResults = await target.batch(statements);
             if (interleaveAfterFirstBatch) {
               interleaveAfterFirstBatch = false;
               await runtimeEnv.DB.batch([

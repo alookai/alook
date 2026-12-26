@@ -13,7 +13,7 @@ const blogAppDir = path.join(blogSrcRoot, "app")
 const req = createRequire(import.meta.url)
 
 type ScannerCtor = new (opts: {
-  sources: Array<{ base: string; pattern: string; negated: boolean }>
+  sources: Array<{ base: string; pattern: string; negated?: boolean }>
 }) => { scan: () => string[] }
 
 const { Scanner } = req(
@@ -111,7 +111,7 @@ async function compileEntryStylesheet(cssPath: string, scanRoot: string) {
     base: path.dirname(cssPath),
     onDependency() {},
   })
-  const sources: Array<{ base: string; pattern: string; negated: boolean }> = []
+  const sources: Array<{ base: string; pattern: string; negated?: boolean }> = []
   if (compiler.root !== "none") {
     sources.push(compiler.root ?? { base: scanRoot, pattern: "**/*", negated: false })
   }

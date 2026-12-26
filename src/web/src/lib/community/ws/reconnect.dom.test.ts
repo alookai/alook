@@ -136,7 +136,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     capturedQueryClient.setQueryData(communityKeys.bots(), { bots: [] })
     const originalInvalidate = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
     vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) => {
-      if (filters.predicate) return Promise.reject(new Error("identity cache unavailable"))
+      if (filters?.predicate) return Promise.reject(new Error("identity cache unavailable"))
       return originalInvalidate(filters, options)
     })
 
@@ -504,15 +504,15 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
         expect(capturedQueryClient.getQueryState(queryKey)?.isInvalidated).toBe(true)
       }
     }
-    expect(calls.some(({ queryKey }) => queryKey?.includes("__none__"))).toBe(false)
-    expect(calls.some(({ queryKey }) => queryKey?.includes("__pending__"))).toBe(false)
-    expect(calls.some(({ queryKey }) => queryKey?.includes("channel-ref-directory"))).toBe(true)
-    expect(calls.some(({ queryKey }) => queryKey?.includes("srv_ghost"))).toBe(false)
+    expect(calls.some((call) => call?.queryKey?.includes("__none__"))).toBe(false)
+    expect(calls.some((call) => call?.queryKey?.includes("__pending__"))).toBe(false)
+    expect(calls.some((call) => call?.queryKey?.includes("channel-ref-directory"))).toBe(true)
+    expect(calls.some((call) => call?.queryKey?.includes("srv_ghost"))).toBe(false)
     for (const queryKey of invalidDerivedTuples) {
       expect(capturedQueryClient.getQueryData(queryKey)).toEqual({ sentinel: true })
     }
-    expect(calls.filter(({ queryKey, exact }) => (
-      exact === true && JSON.stringify(queryKey) === JSON.stringify(communityKeys.servers())
+    expect(calls.filter((call) => (
+      call?.exact === true && JSON.stringify(call?.queryKey) === JSON.stringify(communityKeys.servers())
     ))).toHaveLength(1)
     unsubscribeDirectory()
   })
@@ -523,7 +523,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     capturedQueryClient.setQueryData(communityKeys.server("srv_b"), { id: "srv_b" })
     const original = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) => {
-      if (JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.members("srv_a"))) {
+      if (JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.members("srv_a"))) {
         return Promise.reject(new Error("private backend detail"))
       }
       return original(filters, options)
@@ -584,7 +584,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
     const originalInvalidate = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
     const invalidate = vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) =>
-      JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.friends())
+      JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.friends())
         ? Promise.reject(new Error("private sync detail")) : originalInvalidate(filters, options))
     const summary = await reconcileCommunityWsReconnect(capturedQueryClient, 10)
     invalidate.mockRestore()
@@ -602,7 +602,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       excludePolicies: ["inbox-dms"],
     })
 
-    const keys = spy.mock.calls.map(([filters]) => JSON.stringify(filters.queryKey))
+    const keys = spy.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey))
     expect(keys).not.toContain(JSON.stringify(communityKeys.inboxMarked()))
     expect(keys).not.toContain(JSON.stringify(communityKeys.dms()))
     expect(keys).toContain(JSON.stringify(communityKeys.friends()))
@@ -676,7 +676,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const started: string[] = []
     const originalInvalidate = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
     vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) => {
-      const key = JSON.stringify(filters.queryKey)
+      const key = JSON.stringify(filters?.queryKey)
       started.push(key)
       if (key === JSON.stringify(communityKeys.channelMembers("ch_priority"))) return members
       if (key === JSON.stringify(communityKeys.channelAddableMembers("ch_priority"))) return addable
@@ -699,8 +699,8 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const gates = new Map<string, { promise: Promise<void>; resolve: () => void }>()
     const started: string[] = []
     vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters) => {
-      if (filters.predicate) return Promise.resolve()
-      const key = JSON.stringify(filters.queryKey)
+      if (filters?.predicate) return Promise.resolve()
+      const key = JSON.stringify(filters?.queryKey)
       started.push(key)
       let resolve!: () => void
       const promise = new Promise<void>((done) => { resolve = done })
@@ -905,7 +905,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const started: string[] = []
     const originalInvalidate = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
     vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) => {
-      if (filters.queryKey) started.push(JSON.stringify(filters.queryKey))
+      if (filters?.queryKey) started.push(JSON.stringify(filters.queryKey))
       return originalInvalidate(filters, options)
     })
 
@@ -1223,7 +1223,9 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const forbiddenFn = vi.fn().mockRejectedValue(new ApiError("forbidden", 403))
     const rateLimitedFn = vi.fn().mockRejectedValue(new ApiError("too many requests", 429))
     const badRequestFn = vi.fn().mockRejectedValue(new ApiError("bad request", 400))
-    const nonRetryableFn = vi.fn().mockRejectedValue(new CommunityApiError({ code: "invalid", message: "invalid", retryable: false }, 500))
+    const nonRetryableFn = vi.fn().mockRejectedValue(
+      new CommunityApiError({ code: "invalid_input", message: "invalid", retryable: false }, 500),
+    )
     const schemaErrFn = vi.fn().mockRejectedValue(new CommunityResourceError(new Error("parse")))
     const healthyFn = vi.fn().mockResolvedValue({ members: ["u2"] })
     const subs = [

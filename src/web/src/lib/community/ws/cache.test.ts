@@ -31,7 +31,10 @@ describe("community WS canonical publication and ID windows", () => {
     expect(registry.collections.messages.get("m_2")).toBe(other)
   })
   it("adds, deduplicates and removes reactions without mutating the source", () => {
-    const message: Msg = { id: "m_1", reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u_1"] }] }
+    const message: Pick<Msg, "id" | "reactions"> = {
+      id: "m_1",
+      reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u_1"] }],
+    }
     const added = applyMessageReaction(message.reactions, add.emoji, add.userId, true, "u_me")
     const duplicate = applyMessageReaction(added, add.emoji, add.userId, true, "u_me")
     const removed = applyMessageReaction(duplicate, remove.emoji, remove.userId, false, "u_me")

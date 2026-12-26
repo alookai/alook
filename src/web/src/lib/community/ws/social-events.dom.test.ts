@@ -1,5 +1,9 @@
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
-import { currentCommunityEventFixture, dmListRowFixture } from "@/test/community-resource-fixtures"
+import {
+  currentCommunityEventFixture,
+  dmListRowFixture,
+  messageResourceFixture,
+} from "@/test/community-resource-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
@@ -238,10 +242,24 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       id: `dm_${userId}`, userId, name: userId, discriminator: "0001", avatar: "A", avatarVersion: 0,
       status: "offline" as const, preview: "old private preview",
     }, "u_me")) })
-    seedCanonicalMessages("dm_u_a", [{ id: "private", content: "private body" }])
-    seedCanonicalMessages("dm_u_other", [{ id: "other", content: "other body" }])
-    const baseMetadata = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, id: "dm_u_a", serverId: null, name: null, type: "dm", parentChannelId: null,
-      parentMessageId: null, creatorId: null, archived: false, lastMessageAt: null, createdAt: "2026-10-08T00:00:00Z" }, "u_me")
+    seedCanonicalMessages("dm_u_a", [
+      messageResourceFixture({ id: "private", channelId: "dm_u_a", content: "private body" }),
+    ])
+    seedCanonicalMessages("dm_u_other", [
+      messageResourceFixture({ id: "other", channelId: "dm_u_other", content: "other body" }),
+    ])
+    const baseMetadata = conversationEntryFromChannel({
+      id: "dm_u_a",
+      serverId: null,
+      name: null,
+      type: "dm",
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-10-08T00:00:00Z",
+    }, "u_me")
     const metadata = { ...baseMetadata, peer: { ...baseMetadata.peer!, id: "u_a" } }
     const api = getCommunityApiFetchMock()
     const original = api.getMockImplementation()!
@@ -271,7 +289,20 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     expect(registry.collections.channelMemberships.has("dm_u_a:u_a:access")).toBe(true)
     expect(registry.collections.friendships.has("blocked:u_a")).toBe(blockedByViewer)
     expect(getCapturedRuntime().ui.get().subscription.dmConversationId).toBeUndefined()
-    expect(() => publishCommunityMessages(capturedQueryClient, { channelId: "dm_u_a", messages: [{ id: "late", content: "late body", type: "chat", seq: 2 }], proof: { token: proof } })).toThrow("Stale community live snapshot")
+    expect(() =>
+      publishCommunityMessages(capturedQueryClient, {
+        channelId: "dm_u_a",
+        messages: [messageResourceFixture({
+          id: "late",
+          channelId: "dm_u_a",
+          content: "late body",
+          type: "chat",
+          seq: 2,
+        })],
+        profiles: [],
+        proof: { token: proof },
+      }),
+    ).toThrow("Stale community live snapshot")
     capturedOnMessage!(currentCommunityEventFixture(messageCreate("dm_u_a", "late-ws")))
     expect(registry.collections.messages.has("late-ws")).toBe(false)
     await act(async () => { release(metadata); await pending })
@@ -281,7 +312,9 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
   it("does not retire the focused DM for an unrelated block or a retired provider", async () => {
     const registry = getCommunityDbRegistry(capturedQueryClient)!
     ingestDms(registry, { conversations: [dmListRowFixture({ id: "dm_keep", userId: "peer", name: "Peer", discriminator: "0001", avatar: "P", avatarVersion: 0, status: "offline", preview: "keep" }, "u_me")] })
-    seedCanonicalMessages("dm_keep", [{ id: "keep", content: "keep body" }])
+    seedCanonicalMessages("dm_keep", [
+      messageResourceFixture({ id: "keep", channelId: "dm_keep", content: "keep body" }),
+    ])
     await mountHook({ viewerUserId: "u_me" })
     capturedOnMessage!(currentCommunityEventFixture({ type: "community:friend.block", userId: "unrelated" }))
     capturedOnMessage!(currentCommunityEventFixture({ type: "community:friend.block", userId: "u_me" }))

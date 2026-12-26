@@ -44,7 +44,7 @@ import {
   seedCanonicalForumSidebar,
 } from "../../../test/community-ws/test-harness"
 
-const scheduleGapRepairMock = vi.hoisted(() => vi.fn(() => null))
+const scheduleGapRepairMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => null))
 vi.mock("@/lib/community/messages/message-reconcile", async original => ({
   ...await original<typeof import("@/lib/community/messages/message-reconcile")>(),
   scheduleFocusedMessageGapRepair: (...args: unknown[]) => scheduleGapRepairMock(...args),
@@ -100,12 +100,18 @@ function makeMessageCreateEvent(
   overrides: Parameters<typeof messageResourceFixture>[0],
   extra?: Partial<Omit<CommunityMessageCreate, "type" | "channelId" | "message" | "profiles">>,
 ): CommunityMessageCreate {
-  const message = messageResourceFixture({
+  const base = messageResourceFixture({
+    authorName: "Author",
     authorAvatarVersion: 0,
     channelId,
     createdAt: "2026-07-03T00:00:00.000Z",
     ...overrides,
   })
+  const message = {
+    ...base,
+    authorName: base.authorName ?? "Author",
+    authorAvatarVersion: base.authorAvatarVersion ?? 0,
+  }
   return {
     type: "community:message.create",
     channelId,
@@ -223,9 +229,9 @@ describe("useCommunityWs — message.create", () => {
     await mountHook()
     await seedCanonicalForumSidebar("srv_1")
     expect(hasCanonicalChannel("post_live")).toBe(false)
-    getCommunityApiFetchMock().mockImplementation(async (url: string) => {
+    getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
       if (url === "/api/community/channels/post_live/messages?entry=1&window=tail&includeRefs=1") {
-        return conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
+        return conversationEntryFromChannel({
           id: "post_live",
           serverId: "srv_1",
           name: "Live post",
@@ -789,7 +795,9 @@ describe("useCommunityWs — message.create", () => {
 describe("useCommunityWs — reactions", () => {
   it("patches a mounted single-message opener idempotently under actor self-echo", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    seedCanonicalMessages("ch_parent", [{ id: "m_opener", content: "root", reactions: [] }])
+    seedCanonicalMessages("ch_parent", [
+      messageResourceFixture({ id: "m_opener", channelId: "ch_parent", content: "root", reactions: [] }),
+    ])
     capturedQueryClient.setQueryData(communityKeys.message("m_opener"), {
       id: "m_opener",
       content: "root",
@@ -813,7 +821,9 @@ describe("useCommunityWs — reactions", () => {
 
   it("patches the message row's reactions in the channel cache", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    seedCanonicalMessages("ch_1", [{ id: "m_1", content: "x", reactions: [] }])
+    seedCanonicalMessages("ch_1", [
+      messageResourceFixture({ id: "m_1", channelId: "ch_1", content: "x", reactions: [] }),
+    ])
     seedChannelMessagesCache("ch_1", [{ id: "m_1", content: "x", reactions: [] }])
     emitEvent({
       type: "community:reaction.add",
@@ -849,7 +859,10 @@ describe("useCommunityWs — reactions", () => {
 
   it("patches every mounted message-context copy for the reaction channel", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    seedCanonicalMessages("ch_1", [{ id: "m_1", content: "x", reactions: [] }, { id: "m_other", content: "other", reactions: [] }])
+    seedCanonicalMessages("ch_1", [
+      messageResourceFixture({ id: "m_1", channelId: "ch_1", content: "x", reactions: [] }),
+      messageResourceFixture({ id: "m_other", channelId: "ch_1", content: "other", reactions: [] }),
+    ])
     const unresolvedContext = { notFound: true }
     capturedQueryClient.setQueryData(communityKeys.messageContext("channel", "ch_1", 7), {
       anchorId: "m_1",
@@ -887,15 +900,16 @@ describe("useCommunityWs — reactions", () => {
       { kind: "dm", id: "dm_1" },
       {
         type: "wsMessage",
-        message: {
+        message: messageResourceFixture({
           id: "m_dm",
+          channelId: "dm_1",
           seq: 4,
           type: "chat",
           authorId: "u_other",
           authorName: "Other",
           content: "hi",
           reactions: [],
-        },
+        }),
       },
     )
 
@@ -919,15 +933,16 @@ describe("useCommunityWs — reactions", () => {
     const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }
     seedCanonicalStream(scope, {
       type: "wsMessage",
-      message: {
+      message: messageResourceFixture({
         id: "m_channel",
+        channelId: "ch_1",
         seq: 4,
         type: "chat",
         authorId: "u_other",
         authorName: "Other",
         content: "hi",
         reactions: [],
-      },
+      }),
     })
 
     emitEvent({
@@ -956,7 +971,20 @@ describe("useCommunityWs — message.updated", () => {
     ]
     writeCommunityProfilePatches(identities.map(profile => communityUserProfilePatch(profile.id, profileResourceFixture({ id: profile.id, name: profile.name, discriminator: profile.discriminator, avatar: `/known-${profile.id}.png`, avatarVersion: currentVersion }))), registry, { command: true })
     const approval = { friendshipId: "friendship", status: "pending" as const, waitingOn: "you" as const, otherProfile: identities[0]!, botProfile: identities[1]!, waitingOnProfile: null }
-    seedCanonicalStream({ kind: "dm", id: "dm_1" }, { type: "wsMessage", message: { id: "delayed-approval", seq: 4, type: "chat", content: "", approval } })
+    seedCanonicalStream(
+      { kind: "dm", id: "dm_1" },
+      {
+        type: "wsMessage",
+        message: messageResourceFixture({
+          id: "delayed-approval",
+          channelId: "dm_1",
+          seq: 4,
+          type: "chat",
+          content: "",
+          approval,
+        }),
+      },
+    )
     const delayed = currentCommunityEventFixture({ type: "community:message.updated", channelId: "dm_1", messageId: "delayed-approval", approval: { ...approval, status: "denied", waitingOn: null,
       otherProfile: { ...identities[0]!, avatarVersion: 2 }, botProfile: { ...identities[1]!, avatarVersion: 2 } } })
     for (const [index, profile] of identities.entries()) emitEvent({ type: "community:profile.update", userId: profile.id,
@@ -976,7 +1004,21 @@ describe("useCommunityWs — message.updated", () => {
     await mountHook()
     const profile = { id: "friend", name: "Friend", discriminator: "0001", image: null, avatarVersion: 0 }
     const approval = { friendshipId: "friendship", status: "pending" as const, waitingOn: "you" as const, otherProfile: profile, botProfile: { ...profile, id: "bot" }, waitingOnProfile: null }
-    seedCanonicalStream({ kind: "dm", id: "dm_1" }, { type: "wsMessage", message: { id: "gallery-message", seq: 4, type: "chat", content: "", approval, botCreation: botCreationFixture() } })
+    seedCanonicalStream(
+      { kind: "dm", id: "dm_1" },
+      {
+        type: "wsMessage",
+        message: messageResourceFixture({
+          id: "gallery-message",
+          channelId: "dm_1",
+          seq: 4,
+          type: "chat",
+          content: "",
+          approval,
+          botCreation: botCreationFixture(),
+        }),
+      },
+    )
     capturedQueryClient.setQueryData(communityKeys.bots(), { bots: [] })
     const request = botCreationFixture({ status: "approved" })
     request.bots[0]!.createdBot = { id: "new-bot", name: "Researcher", discriminator: "0042", image: null, avatarVersion: 0 }
@@ -996,7 +1038,15 @@ describe("useCommunityWs — message.updated", () => {
       { kind: "dm", id: "dm_1" },
       {
         type: "wsMessage",
-        message: { id: "m_dm", seq: 4, type: "chat", authorId: "raw_author", authorName: "Raw Author", content: "approval" },
+        message: messageResourceFixture({
+          id: "m_dm",
+          channelId: "dm_1",
+          seq: 4,
+          type: "chat",
+          authorId: "raw_author",
+          authorName: "Raw Author",
+          content: "approval",
+        }),
       },
     )
     capturedQueryClient.setQueryData(communityKeys.dmMessages("dm_1"), {
@@ -1040,7 +1090,13 @@ describe("useCommunityWs — message.updated", () => {
     const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }
     seedCanonicalStream(scope, {
       type: "wsMessage",
-      message: { id: "m_channel", seq: 4, type: "chat", content: "approval" },
+      message: messageResourceFixture({
+        id: "m_channel",
+        channelId: "ch_1",
+        seq: 4,
+        type: "chat",
+        content: "approval",
+      }),
     })
     const approval = makeApprovalFixture()
 
@@ -1061,7 +1117,13 @@ describe("useCommunityWs — message.updated", () => {
     const scope = { kind: "channel" as const, id: "ch_parent", serverId: "s1" }
     seedCanonicalStream(scope, {
       type: "wsMessage",
-      message: { id: "m_parent", seq: 4, type: "chat", content: "approval" },
+      message: messageResourceFixture({
+        id: "m_parent",
+        channelId: "ch_parent",
+        seq: 4,
+        type: "chat",
+        content: "approval",
+      }),
     })
     const approval = makeApprovalFixture()
 

@@ -43,6 +43,7 @@ function makeSnapshot(userId: string, profiles: unknown[], extras: PersistedClie
           queryKey: ["community", "db", userId, "profiles"],
           queryHash: JSON.stringify(["community", "db", userId, "profiles"]),
           state: { ...baseState, data: profiles },
+          dehydratedAt: 1_000,
         },
         ...extras,
       ],
@@ -93,17 +94,44 @@ describe("query-persister per-row Zod cache isolation & pre-indexed restore (P1-
       fetchStatus: "idle" as const,
     }
     const snapshot = makeSnapshot(userId, [author], [
-      { queryKey: ["community", "db", userId, "servers"], queryHash: "servers", state: { ...baseState, data: [server] } },
-      { queryKey: ["community", "db", userId, "channels"], queryHash: "channels", state: { ...baseState, data: [channel] } },
-      { queryKey: ["community", "db", userId, "channelMemberships"], queryHash: "mems", state: { ...baseState, data: [membership] } },
-      { queryKey: ["community", "db", userId, "messages"], queryHash: "msgs", state: { ...baseState, data: [msg] } },
+      {
+        queryKey: ["community", "db", userId, "servers"],
+        queryHash: "servers",
+        state: { ...baseState, data: [server] },
+        dehydratedAt: 2_000,
+      },
+      {
+        queryKey: ["community", "db", userId, "channels"],
+        queryHash: "channels",
+        state: { ...baseState, data: [channel] },
+        dehydratedAt: 2_000,
+      },
+      {
+        queryKey: ["community", "db", userId, "channelMemberships"],
+        queryHash: "mems",
+        state: { ...baseState, data: [membership] },
+        dehydratedAt: 2_000,
+      },
+      {
+        queryKey: ["community", "db", userId, "messages"],
+        queryHash: "msgs",
+        state: { ...baseState, data: [msg] },
+        dehydratedAt: 2_000,
+      },
       {
         queryKey: communityKeys.channelMessages("ch_1"),
         queryHash: JSON.stringify(communityKeys.channelMessages("ch_1")),
+        dehydratedAt: 2_000,
         state: {
           ...baseState,
           data: {
-            pages: [{ messages: [{ id: "m_1", seq: 1 }], hasMore: false, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 1 }],
+            pages: [{
+              messages: [{ id: "m_1", seq: 1 }],
+              hasMore: false,
+              hasMoreOlder: false,
+              hasMoreNewer: false,
+              latestSeq: 1,
+            }],
             pageParams: [{ mode: "newest" }],
           },
         },

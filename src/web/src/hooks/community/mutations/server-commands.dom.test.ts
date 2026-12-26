@@ -95,7 +95,11 @@ describe("Native server membership commands", () => {
     expect(view.runtime.ui.get()).toMatchObject({ currentServerId: null, currentChannelId: null })
     expect(view.registry.collections.channels.has("private_child")).toBe(false)
     expect(view.client.getQueryState(communityKeys.server("srv_1"))).toBeUndefined()
-    expect([...view.runtime.messageStream.get().entries.values()].some((entry) => entry.scope.serverId === "srv_1")).toBe(false)
+    expect(
+      [...view.runtime.messageStream.get().entries.values()].some(
+        (entry) => entry.scope.kind === "channel" && entry.scope.serverId === "srv_1",
+      ),
+    ).toBe(false)
     expect(isOwnerServerDeleteRouteProtected(view.client, "srv_1")).toBe(false)
   })
 })

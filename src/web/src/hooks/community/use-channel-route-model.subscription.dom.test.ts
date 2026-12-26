@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
   replace: vi.fn(),
   clearLastChannel: vi.fn(),
-  consumeColdEntryFailure: vi.fn(() => false),
+  consumeColdEntryFailure: vi.fn((..._args: unknown[]) => false),
   lastChannel: null as string | null,
   server: undefined as undefined | Record<string, unknown>,
   metaQuery: {

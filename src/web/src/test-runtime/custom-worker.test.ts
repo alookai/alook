@@ -10,7 +10,7 @@ describe("custom Worker composition", () => {
     const env = { ASSETS: { fetch: assetsFetch } } as unknown as CloudflareEnv
 
     const response = await handler.fetch!(
-      new Request("https://alook.ai/nonexistent"),
+      new Request("https://alook.ai/nonexistent") as Request<unknown, IncomingRequestCfProperties>,
       env,
       {} as ExecutionContext,
     )
@@ -18,6 +18,6 @@ describe("custom Worker composition", () => {
     expect(response.status).toBe(404)
     expect(await response.text()).toContain("404")
     expect("DOQueueHandler" in handler).toBe(false)
-    expect(handler.scheduled).toBeUndefined()
+    expect((handler as ExportedHandler<CloudflareEnv>).scheduled).toBeUndefined()
   })
 })

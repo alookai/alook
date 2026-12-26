@@ -796,8 +796,14 @@ describe("local New boundary derivation and cross-window lookup", () => {
     })
     client.setQueryData(baseOptions.queryKey, resource)
 
+    const readInitial = <T,>(value: T | (() => T) | undefined) =>
+      (typeof value === "function" ? (value as () => T)() : value)
+
     const normalAnchor = conversationEntryOptions(client, { ...target, anchorSeq: 1 })
-    expect(normalAnchor.initialData?.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: "m1" })
+    expect(readInitial(normalAnchor.initialData)?.selection).toEqual({
+      reason: "explicit_anchor",
+      anchorMessageId: "m1",
+    })
 
     // 3. Cached message window with pages missing .messages (undefined, {}, non-message shape)
     //    does not throw and still finds a valid message in later pages (or falls through when absent).
@@ -805,7 +811,7 @@ describe("local New boundary derivation and cross-window lookup", () => {
       pages: [undefined, {}, { posts: [] }, { messages: [{ id: "m1", seq: 1 }] }],
       pageParams: [null, null, null, null],
     })
-    expect(conversationEntryOptions(client, { ...target, anchorSeq: 1 }).initialData?.selection).toEqual({
+    expect(readInitial(conversationEntryOptions(client, { ...target, anchorSeq: 1 }).initialData)?.selection).toEqual({
       reason: "explicit_anchor",
       anchorMessageId: "m1",
     })
@@ -816,7 +822,7 @@ describe("local New boundary derivation and cross-window lookup", () => {
       pages: [{ messages: [undefined, null, { id: "m2", seq: 2 }] }],
       pageParams: [null],
     })
-    expect(conversationEntryOptions(client, { ...target, anchorSeq: 2 }).initialData?.selection).toEqual({
+    expect(readInitial(conversationEntryOptions(client, { ...target, anchorSeq: 2 }).initialData)?.selection).toEqual({
       reason: "explicit_anchor",
       anchorMessageId: "m2",
     })

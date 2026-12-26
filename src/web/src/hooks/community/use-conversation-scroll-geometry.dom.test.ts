@@ -107,7 +107,8 @@ describe("use-conversation-scroll-geometry", () => {
     const span = document.createElement("span")
     button.appendChild(span)
     const plain = document.createElement("p")
-    container.append(button, plain)
+    container.appendChild(button)
+    container.appendChild(plain)
 
     expect(isInteractiveScrollTarget(span)).toBe(true)
     expect(isInteractiveScrollTarget(plain)).toBe(false)
@@ -533,9 +534,9 @@ describe("use-conversation-scroll-geometry", () => {
       hiddenMessageIds: ["old0", "b1", "b2"],
     }
 
-    const foldCollapsedWithReply: FlatItem = {
+    const foldCollapsedWithReply: Extract<FlatItem, { kind: "message_chain_fold" }> = {
       ...foldCollapsed,
-      replyTo: { id: "root-0", authorName: "Human", content: "root prompt" },
+      replyTo: { id: "root-0", authorName: "Human", text: "root prompt" },
     }
     const foldMergedPrepend: FlatItem = {
       ...foldCollapsedWithReply,

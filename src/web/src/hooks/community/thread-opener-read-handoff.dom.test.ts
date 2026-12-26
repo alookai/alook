@@ -16,11 +16,11 @@ const state = vi.hoisted(() => ({
 }))
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
-  register: vi.fn(() => ({ lease: "parent" })),
+  register: vi.fn((..._args: unknown[]) => ({ lease: "parent" })),
   release: vi.fn(),
   confirm: vi.fn(),
   resume: vi.fn(),
-  submit: vi.fn(() => 17),
+  submit: vi.fn((..._args: unknown[]): number | null => 17),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -77,7 +77,10 @@ async function client() {
 function NativeOwner({ children }: React.PropsWithChildren) {
   return React.createElement(CommunityTestProvider, { client: state.queryClient!, registry: getCommunityDbRegistry(state.queryClient!)!, retainOwner: true }, children)
 }
-const rtlRender: typeof renderDom = (node, options) => renderDom(node, { ...options, wrapper: NativeOwner })
+const rtlRender = (
+  node: React.ReactElement,
+  options?: Parameters<typeof renderDom>[1],
+) => renderDom(node, { ...options, wrapper: NativeOwner })
 
 function Claim({ handoff }: {
   handoff: ReturnType<typeof getThreadOpenerReservationHandoff> | undefined

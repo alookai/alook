@@ -102,9 +102,11 @@ describe("measureCommunityVirtualizerElementWithStatus", () => {
 describe("observeCommunityVirtualizerRect", () => {
   it("reports raw 0x0 rects to onRawRect while substituting initialRect fallback for TanStack Virtual", () => {
     let observedRect = { width: 0, height: 0 }
-    let roCb: (() => void) | null = null
+    const ro = { cb: null as (() => void) | null }
     class MockResizeObserver {
-      constructor(cb: () => void) { roCb = cb }
+      constructor(cb: () => void) {
+        ro.cb = cb
+      }
       observe() {}
       unobserve() {}
       disconnect() {}
@@ -141,7 +143,7 @@ describe("observeCommunityVirtualizerRect", () => {
     scrollEl.offsetHeight = 700
     scrollEl.clientWidth = 390
     scrollEl.clientHeight = 700
-    roCb?.()
+    ro.cb?.()
 
     expect(rawCb).toHaveBeenLastCalledWith({ width: 390, height: 700 })
     expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 390, height: 700 })
@@ -149,9 +151,11 @@ describe("observeCommunityVirtualizerRect", () => {
   })
 
   it("seeds initialRect with zero synchronous clientWidth/clientHeight reads in observeCommunityVirtualizerRectFromResizeObserver", () => {
-    let roCb: ((entries: ResizeObserverEntry[]) => void) | null = null
+    const ro = { cb: null as ((entries: ResizeObserverEntry[]) => void) | null }
     class MockRo {
-      constructor(cb: (entries: ResizeObserverEntry[]) => void) { roCb = cb }
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) {
+        ro.cb = cb
+      }
       observe() {}
       disconnect() {}
     }
@@ -172,13 +176,13 @@ describe("observeCommunityVirtualizerRect", () => {
     )
     expect(syncReads).toBe(0)
     expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 240, height: 600 })
-    roCb?.([{ contentRect: { width: 0, height: 0 } } as unknown as ResizeObserverEntry])
+    ro.cb?.([{ contentRect: { width: 0, height: 0 } } as unknown as ResizeObserverEntry])
     expect(rawCb).toHaveBeenLastCalledWith({ width: 0, height: 0 })
     expect(virtualizerCb).toHaveBeenCalledTimes(1)
-    roCb?.([{ contentRect: { width: 280.4, height: 720.2 } } as unknown as ResizeObserverEntry])
+    ro.cb?.([{ contentRect: { width: 280.4, height: 720.2 } } as unknown as ResizeObserverEntry])
     expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 280, height: 720 })
     expect(syncReads).toBe(0)
-    roCb?.([])
+    ro.cb?.([])
     expect(syncReads).toBe(2)
     expect(virtualizerCb).toHaveBeenCalledTimes(2)
     unsub?.()

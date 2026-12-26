@@ -8,7 +8,11 @@ const scriptUrl = `${origin}${path}`
 const body = "postMessage(self.location.href)"
 const headers = { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" }
 
-function request(destination: RequestDestination = "worker", init?: RequestInit, url = `${scriptUrl}#fixture=config`) {
+function request(
+  destination: RequestDestination | "serviceworker" = "worker",
+  init?: RequestInit,
+  url = `${scriptUrl}#fixture=config`,
+) {
   const value = new Request(url, init)
   Object.defineProperty(value, "destination", { value: destination })
   return value
@@ -41,7 +45,13 @@ describe("public Worker script response URL boundary", () => {
       const source = response()
       expect(await respond(request(destination), source)).toBe(source)
     }
-    for (const init of [{ headers: { Authorization: "fixture" } }, { headers: { Cookie: "fixture" } }, { headers: { RSC: "1" } }, { method: "POST" }]) {
+    const sensitiveInits: RequestInit[] = [
+      { headers: { Authorization: "fixture" } },
+      { headers: { Cookie: "fixture" } },
+      { headers: { RSC: "1" } },
+      { method: "POST" },
+    ]
+    for (const init of sensitiveInits) {
       const source = response()
       expect(await respond(request("worker", init), source)).toBe(source)
     }

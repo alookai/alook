@@ -295,7 +295,7 @@ function dispatchForegroundStorm(includeVisibility = false) {
 }
 
 function findSentinelTick(intervalSpy: ReturnType<typeof vi.spyOn>, delayMs: number): () => void {
-  const tick = intervalSpy.mock.calls.find(([, delay]) => delay === delayMs)?.[0]
+  const tick = intervalSpy.mock.calls.find((call: unknown[]) => call[1] === delayMs)?.[0]
   expect(tick).toBeTypeOf("function")
   return tick as () => void
 }
@@ -718,15 +718,38 @@ describe("useUserWs", () => {
     await vi.waitFor(() => expect(received).toEqual([single.envelope, batch]))
   })
 
-  const resourceMessage = {
-    type: "community:message.create", profiles: [{ id: "user-1", name: "User", discriminator: "0042", avatar: null, avatarVersion: 4 }], channelId: "channel-1", serverId: "server-1",
+  const resourceMessage: Extract<CommunityWsEvent, { type: "community:message.create" }> = {
+    type: "community:message.create",
+    profiles: [{ id: "user-1", name: "User", discriminator: "0042", avatar: null, avatarVersion: 4 }],
+    channelId: "channel-1",
+    serverId: "server-1",
     message: {
-      id: "resource-message", channelId: "channel-1", seq: 1, type: "chat", authorId: "user-1", authorName: "User", authorAvatarVersion: 4,
-      createdAt: "2026-10-11T00:00:00Z", content: "actual body", replyToId: null, clientNonce: null,
-      attachments: [{ id: "a1", name: "file", url: "/file", thumbnailUrl: null, contentType: null, sizeBytes: null, width: null, height: null }],
+      id: "resource-message",
+      channelId: "channel-1",
+      seq: 1,
+      type: "chat",
+      authorId: "user-1",
+      authorName: "User",
+      authorAvatarVersion: 4,
+      createdAt: "2026-10-11T00:00:00Z",
+      content: "actual body",
+      replyToId: null,
+      clientNonce: null,
+      attachments: [
+        {
+          id: "a1",
+          name: "file",
+          url: "/file",
+          thumbnailUrl: null,
+          contentType: null,
+          sizeBytes: null,
+          width: null,
+          height: null,
+        },
+      ],
       embeds: [null, { unsupported: true }],
     },
-  } as const
+  }
 
   async function resourceBatch() { return currentBatch([resourceMessage]) }
 
@@ -735,7 +758,7 @@ describe("useUserWs", () => {
     const received: CommunityWsEvent[] = []
     const callback = vi.fn(async (message: CommunityWsEvent, assertCurrent?: () => void, contract?: CommunityContract) => {
       expect(contract).toBe(BUSINESS_SCHEMA_VERSION)
-      if (message.type === communityBrowserEventBatchType()) {
+      if (String(message.type) === communityBrowserEventBatchType()) {
         const admitted = await admitCommunityBrowserEventBatch(message)
         if (!admitted.ok) throw new Error("Invalid current resource batch")
         assertCurrent?.()
@@ -809,7 +832,7 @@ describe("useUserWs", () => {
     const gate = deferred<void>()
     const received: string[] = []
     const { ws } = await mountAuthenticated(undefined, async (message, assertCurrent) => {
-      if (message.type === communityBrowserEventBatchType()) await gate.promise
+      if (String(message.type) === communityBrowserEventBatchType()) await gate.promise
       assertCurrent?.()
       received.push(message.type)
     })
@@ -2396,9 +2419,15 @@ describe("useUserWs", () => {
 
   it("commits auth before callbacks and preserves authenticated → reconnect order", async () => {
     const trace: string[] = []
-    const onMessage = vi.fn(() => trace.push("message"))
-    const onAuthenticated = vi.fn(() => trace.push("authenticated"))
-    const onReconnect = vi.fn(() => trace.push("reconnect"))
+    const onMessage = vi.fn(() => {
+      trace.push("message")
+    })
+    const onAuthenticated = vi.fn(() => {
+      trace.push("authenticated")
+    })
+    const onReconnect = vi.fn(() => {
+      trace.push("reconnect")
+    })
     const { ws: first } = await mountAuthenticated({ onAuthenticated, onReconnect }, onMessage)
     trace.length = 0
     first.simulateClose()
@@ -2817,8 +2846,9 @@ describe("useUserWs", () => {
   })
 
   it("sends clientKind: desktop and reports client.activity lifecycle only on Tauri desktop", async () => {
-    const prevTauri = (mockWindow as Record<string, unknown>).__TAURI__
-    const prevRuntime = (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__
+    const mockWindowRecord = mockWindow as unknown as Record<string, unknown>
+    const prevTauri = mockWindowRecord.__TAURI__
+    const prevRuntime = mockWindowRecord.__ALOOK_NATIVE_RUNTIME__
     const activityFrames = (socket: MockWebSocket) => socket.sent.flatMap((raw) => {
       try {
         const parsed = JSON.parse(raw) as { type?: string; active?: boolean }
@@ -2828,8 +2858,8 @@ describe("useUserWs", () => {
       }
     })
     try {
-      ;(mockWindow as Record<string, unknown>).__TAURI__ = {}
-      ;(mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = { formFactor: "desktop" }
+      mockWindowRecord.__TAURI__ = {}
+      mockWindowRecord.__ALOOK_NATIVE_RUNTIME__ = { formFactor: "desktop" }
       const { ws } = await mountAuthenticated()
       expect(ws.sent).toEqual([
         authFrame("tok-123", BUSINESS_SCHEMA_VERSION, "desktop"),
@@ -2861,10 +2891,10 @@ describe("useUserWs", () => {
       mockWindow.dispatch("pointerdown")
       expect(activityFrames(ws2)).toEqual([true])
     } finally {
-      if (prevTauri === undefined) delete (mockWindow as Record<string, unknown>).__TAURI__
-      else (mockWindow as Record<string, unknown>).__TAURI__ = prevTauri
-      if (prevRuntime === undefined) delete (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__
-      else (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = prevRuntime
+      if (prevTauri === undefined) delete mockWindowRecord.__TAURI__
+      else mockWindowRecord.__TAURI__ = prevTauri
+      if (prevRuntime === undefined) delete mockWindowRecord.__ALOOK_NATIVE_RUNTIME__
+      else mockWindowRecord.__ALOOK_NATIVE_RUNTIME__ = prevRuntime
     }
   })
 
@@ -3108,8 +3138,11 @@ describe("useUserWs", () => {
       await flushPromises()
       goOffline()
       goOnline()
-      effectCleanup?.()
-      effectCleanup = null
+      const cleanupEffect = () => {
+        effectCleanup?.()
+        effectCleanup = null
+      }
+      cleanupEffect()
       expect(wsEvents()).toHaveLength(2)
 
       // 3. Token HTTP 503 error
@@ -3118,7 +3151,7 @@ describe("useUserWs", () => {
       mockFetch.mockResolvedValueOnce({ ok: false, status: 503 } as Response)
       await mountHook(vi.fn(), { viewerUserId: "user-1" })
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "http_503"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       // 4. Token fetch network throw
       trackSpy.mockClear()
@@ -3126,7 +3159,7 @@ describe("useUserWs", () => {
       mockFetch.mockRejectedValueOnce(new Error("dns fail"))
       await mountHook(vi.fn(), { viewerUserId: "user-1" })
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "token_fetch_failed"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       // 5. Token timeout
       trackSpy.mockClear()
@@ -3135,7 +3168,7 @@ describe("useUserWs", () => {
       await mountHook(vi.fn(), { viewerUserId: "user-1" })
       await vi.advanceTimersByTimeAsync(10_000)
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "timeout", "token_timeout"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       // 6. Token viewer mismatch
       trackSpy.mockClear()
@@ -3143,7 +3176,7 @@ describe("useUserWs", () => {
       mockFetch.mockResolvedValueOnce(tokenResponse("wrong-user", "tok-x"))
       await mountHook(vi.fn(), { viewerUserId: "user-1" })
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "viewer_mismatch"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       // 7. Connect timeout + pre-auth close + contract mismatch + WebSocket creation throw
       trackSpy.mockClear()
@@ -3152,7 +3185,7 @@ describe("useUserWs", () => {
       await mountHook(vi.fn(), { viewerUserId: "user-1" })
       await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "timeout", "connect_timeout"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       trackSpy.mockClear()
       resetMockState()
@@ -3160,7 +3193,7 @@ describe("useUserWs", () => {
       await mountHook(vi.fn(), { viewerUserId: "user-1" })
       MockWebSocket.instances[0]!.simulateClose(1006)
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "ws_close_1006"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       trackSpy.mockClear()
       resetMockState()
@@ -3169,7 +3202,7 @@ describe("useUserWs", () => {
       MockWebSocket.instances[0]!.simulateOpen()
       MockWebSocket.instances[0]!.simulateMessage({ type: "auth.error", communityContract: BUSINESS_SCHEMA_VERSION + 1 })
       expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "contract_mismatch"]])
-      effectCleanup?.(); effectCleanup = null
+      cleanupEffect()
 
       trackSpy.mockClear()
       resetMockState()
@@ -3180,7 +3213,7 @@ describe("useUserWs", () => {
         expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "error", "ws_create_failed"]])
       } finally {
         vi.stubGlobal("WebSocket", MockWebSocket)
-        effectCleanup?.(); effectCleanup = null
+        cleanupEffect()
       }
     } finally {
       trackSpy.mockRestore()

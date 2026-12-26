@@ -328,7 +328,7 @@ describe("epoch-ms and relational CHECK constraints", () => {
     ).toThrow(/CHECK constraint failed/i)
   })
 
-  it.each([
+  it.each<readonly [string, Overrides]>([
     ["uploaded fractional", { uploadedAt: CREATED + 0.5, completedAt: CREATED + 0.5, objectExpiresAt: CREATED + 0.5 + 604_800_000 }],
     ["uploaded negative", { uploadedAt: -1, completedAt: -1, objectExpiresAt: 604_799_999 }],
     ["uploaded unsafe", { uploadedAt: Number.MAX_SAFE_INTEGER + 1, completedAt: Number.MAX_SAFE_INTEGER + 1, objectExpiresAt: Number.MAX_SAFE_INTEGER + 1 }],

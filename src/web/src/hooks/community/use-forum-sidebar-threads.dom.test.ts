@@ -367,10 +367,17 @@ describe("forum sidebar canonical projection", () => {
     }), { wrapper })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2))
     const activityAt = new Date(Date.now() - 60_000).toISOString()
-    const metadata = { categoryId: null, topic: "", position: 0, messageCount: 0,
-      id: "post-1", serverId: "server-1", name: "Readable archived post", type: "thread",
-      parentChannelId: "forum-1", parentMessageId: "opener-1", creatorId: "viewer",
-      archived: false, lastMessageAt: activityAt, createdAt: activityAt,
+    const metadata = {
+      id: "post-1",
+      serverId: "server-1",
+      name: "Readable archived post",
+      type: "thread" as const,
+      parentChannelId: "forum-1",
+      parentMessageId: "opener-1",
+      creatorId: "viewer",
+      archived: false,
+      lastMessageAt: activityAt,
+      createdAt: activityAt,
     }
     const negative: SidebarThreadEnvelope = {
       ...envelopeFor(["post-2", "post-3", "post-4", "post-5", "post-6"]),
@@ -581,7 +588,24 @@ describe("forum sidebar canonical projection", () => {
     let retainId: string | null = null
     const sidebar = renderHook(() => useForumSidebarThreads("server-1", retainId), { wrapper })
     await waitFor(() => expect(sidebar.result.current.threads[0]?.title).toBe("Canonical title"))
-    apiFetchMock.mockImplementation((url) => url === "/api/community/channels/post-1/messages?entry=1&window=tail&includeRefs=1" ? Promise.resolve(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, parentChannelId: "forum-1", parentMessageId: "opener-1", creatorId: null, lastMessageAt: null, id: "post-1", serverId: "server-1", type: "thread", name: "Canonical title", archived: false, createdAt: new Date().toISOString() })) : Promise.resolve(envelope()))
+    apiFetchMock.mockImplementation((url) =>
+      url === "/api/community/channels/post-1/messages?entry=1&window=tail&includeRefs=1"
+        ? Promise.resolve(
+            conversationEntryFromChannel({
+              parentChannelId: "forum-1",
+              parentMessageId: "opener-1",
+              creatorId: null,
+              lastMessageAt: null,
+              id: "post-1",
+              serverId: "server-1",
+              type: "thread",
+              name: "Canonical title",
+              archived: false,
+              createdAt: new Date().toISOString(),
+            }),
+          )
+        : Promise.resolve(envelope()),
+    )
     retainId = "post-1"
     sidebar.rerender()
     const route = renderHook(() => {
@@ -647,7 +671,7 @@ describe("forum sidebar canonical projection", () => {
 
   it("rejects incomplete child metadata while normalizing", () => {
     const response = envelope()
-    response.channels[0] = { ...response.channels[0]!, serverId: undefined }
+    response.channels[0] = { ...response.channels[0]!, serverId: undefined as unknown as string }
     expect(() => normalizeForumSidebarEnvelope(response, null, 0)).toThrow()
   })
 
@@ -886,7 +910,7 @@ describe("forum sidebar canonical projection", () => {
     expect(html).toContain(">pending<")
     const host = document.createElement("div")
     host.innerHTML = html
-    document.body.append(host)
+    document.body.appendChild(host)
     const recoverable = vi.fn()
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
     let root: ReturnType<typeof hydrateRoot> | undefined
@@ -1876,9 +1900,23 @@ describe("forum sidebar canonical projection", () => {
       const meta = useChannelMetadata("server-1", targetThreadId)
       const identity = meta.canRead && meta.data?.id === targetThreadId ? meta.data : undefined
       const childMeta = identity?.parentChannelId && identity.parentMessageId
-        ? { ...identity, serverId: "server-1", parentChannelId: identity.parentChannelId, parentMessageId: identity.parentMessageId, activityAt: identity.lastMessageAt ?? identity.createdAt }
+        ? {
+            ...identity,
+            serverId: "server-1",
+            name: identity.name ?? "",
+            parentChannelId: identity.parentChannelId,
+            parentMessageId: identity.parentMessageId,
+            activityAt: identity.lastMessageAt ?? identity.createdAt,
+            verifiedEpoch: 1,
+          }
         : null
-      const model = buildChannelRouteModel(server, childMeta, targetThreadId, { channelId: targetThreadId, settled: meta.canRead }, identity)
+      const model = buildChannelRouteModel(
+        server ?? null,
+        childMeta,
+        targetThreadId,
+        { channelId: targetThreadId, settled: meta.canRead },
+        identity,
+      )
       const headerTitle = resolveChannelDisplayName({
         forumPostTitle: model.isForumPostChild ? "Forum header" : null,
         topLevelName: model.channel?.name,

@@ -16,7 +16,23 @@ const apiFetchMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetchMock(...args) }))
 beforeEach(() => { apiFetchMock.mockReset() })
 
-const message = { id: "message", channelId: "channel", type: "chat", seq: 4, authorId: "peer", authorName: "Peer", authorAvatar: null, authorAvatarVersion: 0, content: "background message", createdAt: "2026-10-24T00:00:00Z", replyToId: null, clientNonce: null, attachments: [], embeds: [], reactions: [] }
+const message = {
+  id: "message",
+  channelId: "channel",
+  type: "chat" as const,
+  seq: 4,
+  authorId: "peer",
+  authorName: "Peer",
+  authorAvatar: null,
+  authorAvatarVersion: 0,
+  content: "background message",
+  createdAt: "2026-10-24T00:00:00Z",
+  replyToId: null,
+  clientNonce: null,
+  attachments: [],
+  embeds: [],
+  reactions: [],
+}
 function snapshot(lastUnreadSeq = 4): AccountAttentionSnapshot {
   return attentionSnapshotScenarioFixture({
     scopes: [{ scopeId: "channel", channelId: "channel", serverId: "server", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq, lastAttentionSeq: null, attentionCount: 0 }],

@@ -210,7 +210,7 @@ describe("apiFetch", () => {
 
 describe("apiFetch — mock network delay", () => {
   afterEach(() => {
-    process.env.NODE_ENV = "test";
+    vi.unstubAllEnvs();
     delete process.env.NEXT_PUBLIC_MOCK_NETWORK;
     delete process.env.NEXT_PUBLIC_MOCK_NETWORK_DELAY_MS;
     vi.useRealTimers();
@@ -219,7 +219,7 @@ describe("apiFetch — mock network delay", () => {
 
   it("delays fetch by default 300ms when NEXT_PUBLIC_MOCK_NETWORK is true", async () => {
     vi.useFakeTimers();
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("NODE_ENV", "development");
     process.env.NEXT_PUBLIC_MOCK_NETWORK = "true";
     vi.resetModules();
 
@@ -257,7 +257,7 @@ describe("apiFetch — mock network delay", () => {
 
   it("uses custom delay from NEXT_PUBLIC_MOCK_NETWORK_DELAY_MS", async () => {
     vi.useFakeTimers();
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("NODE_ENV", "development");
     process.env.NEXT_PUBLIC_MOCK_NETWORK = "true";
     process.env.NEXT_PUBLIC_MOCK_NETWORK_DELAY_MS = "500";
     vi.resetModules();

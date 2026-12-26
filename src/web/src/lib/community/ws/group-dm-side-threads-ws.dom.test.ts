@@ -9,8 +9,12 @@ import type { CommunityWsDispatchContext } from "./handler-context"
 import {
   applyBotFollowUpdateToCache,
   removeFollowingBotFromCache,
-  type SidebarFollowingBotsResponse,
+  type ChannelFollowingBot,
 } from "@/hooks/community/use-channel-following-bots"
+
+type SidebarFollowingBotsResponse = {
+  channels: Record<string, Array<Omit<ChannelFollowingBot, "running"> & { running?: boolean }>>
+}
 
 function makeContext(
   owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>,
@@ -18,13 +22,14 @@ function makeContext(
 ): CommunityWsDispatchContext {
   const runtime = getCommunityRuntime(owner.client)
   return {
+    deliveryMode: "batch",
     queryClient: owner.client,
+    communityStore: runtime.ui,
     wsStore: runtime.ws,
+    sub: runtime.ui.get().subscription,
     viewerUserIdRef: { current: viewerId },
     contract: BUSINESS_SCHEMA_VERSION,
-    getSubscription: () => runtime.ui.get().subscription,
     matchesFocus: () => false,
-    scheduleAttentionReconcile: () => {},
   }
 }
 
@@ -218,7 +223,7 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
       botId: "bot_1",
       state: "following",
       updatedAt: "2026-12-07T00:05:00.000Z",
-      bot: { id: "bot_1", name: "HelperBot", discriminator: "0042", avatar: "" },
+      bot: { name: "HelperBot", discriminator: "0042", avatar: "" },
     })
     expect(owner.client.getQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots())?.channels.th_gdm_bot).toEqual([bot])
 

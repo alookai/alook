@@ -300,7 +300,7 @@ describe("community foreground message reconciliation", () => {
     ] : ["/api/community/channels/dm/messages?includeRefs=1"])
     expect(getCommunityApiFetchMock().mock.calls.some(([path]) => path === "/api/community/users/me/attention")).toBe(true)
     expect(invalidate.mock.calls.some(([filters]) => {
-      const key = filters.queryKey as unknown[] | undefined
+      const key = filters?.queryKey as unknown[] | undefined
       return Array.isArray(key) && key.includes("messages")
     })).toBe(false)
     if (layout === "split") {
@@ -321,11 +321,16 @@ describe("community foreground message reconciliation", () => {
     const key = seed("focused")
     await mountHook()
     flushEffects()
-    let release!: (value: unknown) => void
+    let release: ((value: unknown) => void) | undefined
     getCommunityApiFetchMock().mockImplementation(async (path) => {
       if (path === "/api/community/channels/focused/messages?includeRefs=1") {
-        if (release) throw new Error(`unexpected duplicate snapshot: ${JSON.stringify(getCommunityApiFetchMock().mock.calls.map(([url]) => url))}`)
-        return new Promise((resolve) => { release = resolve })
+        if (release) {
+          const urls = getCommunityApiFetchMock().mock.calls.map(([url]) => url)
+          throw new Error(`unexpected duplicate snapshot: ${JSON.stringify(urls)}`)
+        }
+        return new Promise((resolve) => {
+          release = resolve
+        })
       }
       if (String(path).includes("/messages?since=")) return messageReadPageFixture({
         messages: [message("focused", "missed", 2), message("focused", "live", 3)], latestSeq: 3, hasMoreNewer: false,
@@ -345,11 +350,21 @@ describe("community foreground message reconciliation", () => {
     await act(async () => { capturedOnMessage!(currentCommunityEventFixture(event)) })
     await Promise.resolve()
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/focused/messages?includeRefs=1")).toHaveLength(1)
-    expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toHaveLength(1)
-    await act(async () => { release(page("focused", "snapshot-before-gap")) })
-    await act(async () => { await Promise.all([foreground, duplicate]) })
-    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => String(path).includes("/channels/focused/messages"))).toHaveLength(2)
-    expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toHaveLength(1)
+    expect(
+      cancel.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(key)),
+    ).toHaveLength(1)
+    await act(async () => {
+      release!(page("focused", "snapshot-before-gap"))
+    })
+    await act(async () => {
+      await Promise.all([foreground, duplicate])
+    })
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => String(path).includes("/channels/focused/messages")),
+    ).toHaveLength(2)
+    expect(
+      cancel.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(key)),
+    ).toHaveLength(1)
   })
 
   it("cancels a stale in-flight focused-message repair at handleReconnect without touching unrelated channels and lands post-reconnect msg 101", async () => {
@@ -553,6 +568,8 @@ describe("community foreground message reconciliation", () => {
       getCapturedRuntime().ws.get().channelAccessScopes.set("thread_1", {
         serverId: "srv_forum",
         parentChannelId: "forum_1",
+        generation: 0,
+        revoked: false,
       })
       getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_1" })
     })
@@ -569,7 +586,11 @@ describe("community foreground message reconciliation", () => {
     flushEffects()
     let releaseOld!: (value: unknown) => void
     getCommunityApiFetchMock().mockImplementation(async (path) => {
-      if (path === "/api/community/channels/a/messages?includeRefs=1") return new Promise((resolve) => { releaseOld = resolve })
+      if (path === "/api/community/channels/a/messages?includeRefs=1") {
+        return new Promise((resolve) => {
+          releaseOld = resolve
+        })
+      }
       if (path === "/api/community/channels/b/messages?includeRefs=1") return page("b", "current-b")
       throw new Error(`unexpected fetch: ${String(path)}`)
     })

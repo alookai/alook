@@ -26,7 +26,8 @@ import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import type { MessageInput } from "@/lib/community/models/message"
 import type { MessageStreamScope, MessageOverlayEvent } from "@/lib/community/messages/message-stream"
 
-const communityApiFetch = vi.hoisted(() => vi.fn(async (...args: unknown[]) => {
+const communityApiFetch = vi.hoisted(() =>
+  vi.fn<(...args: unknown[]) => Promise<unknown>>(async (...args: unknown[]) => {
   const url = args[0]
   if (url === "/api/community/users/me/read-state") {
     return { revision: 0, readStates: [] }
@@ -339,7 +340,13 @@ export function hasCanonicalChannelNotify(channelId: string, userId: string) {
     ?? false
 }
 
-export async function seedCanonicalFocusedChannel(metadata: { name: string; parentChannelId?: string | null; parentMessageId?: string | null }) {
+export async function seedCanonicalFocusedChannel(metadata: {
+  id?: string
+  serverId?: string | null
+  name: string
+  parentChannelId?: string | null
+  parentMessageId?: string | null
+}) {
   await act(async () => {
     if (!canonicalRegistry) throw new Error("Community test owner missing")
     const state = canonicalRegistry.runtime.ui.get()

@@ -34,7 +34,10 @@ function NativeFiles({ children }: { children: React.ReactNode }) {
   React.useEffect(() => () => client.clear(), [client])
   return React.createElement(QueryClientProvider, { client }, children)
 }
-const render: typeof renderLeaf = (node, options) => renderLeaf(node, { ...options, wrapper: NativeFiles })
+const render = (
+  node: React.ReactElement,
+  options?: Parameters<typeof renderLeaf>[1],
+) => renderLeaf(node, { ...options, wrapper: NativeFiles })
 const renderHook: typeof renderHookLeaf = (hook, options) => renderHookLeaf(hook, { ...options, wrapper: NativeFiles })
 async function renderCapture(options?: Parameters<typeof useFileAttachments>[0]) {
   const rendered = renderHook(
@@ -556,11 +559,21 @@ describe("useFileAttachments — PendingFile width/height", () => {
 
 
 describe("attachment view retirement", () => {
+  const Activity = React.Activity as React.ComponentType<{
+    mode: "hidden" | "visible"
+    children?: React.ReactNode
+  }>
   it.each([false, true].flatMap(scoped => [false, true].map(thumbnail => ({ scoped, thumbnail }))))("retains a prepared preview through Activity hide/show (scope=$scoped, thumbnail=$thumbnail)", async ({ scoped, thumbnail }) => {
     prepareCommunityImageMock.mockResolvedValue({ blob: thumbnail ? new Blob(["thumbnail"]) : null, width: 10, height: 10 })
     let current!: ReturnType<typeof useFileAttachments>
     function Capture() { const value = useFileAttachments(scoped ? "activity" : undefined); React.useLayoutEffect(() => { current = value }); return null }
-    function App({ hidden }: { hidden: boolean }) { return React.createElement(React.Activity, { mode: hidden ? "hidden" : "visible" }, React.createElement(Capture)) }
+    function App({ hidden }: { hidden: boolean }) {
+      return React.createElement(
+        Activity,
+        { mode: hidden ? "hidden" : "visible" },
+        React.createElement(Capture),
+      )
+    }
     const mounted = render(React.createElement(App, { hidden: false }))
     const file = new File(["file"], "photo.png", { type: "image/png" })
     await act(async () => current.addPendingFiles([file]))
@@ -586,7 +599,12 @@ describe("attachment view retirement", () => {
     vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:activity-${++url}`)
     let current!: ReturnType<typeof useFileAttachments>
     function Capture() { const value = useFileAttachments("activity"); React.useLayoutEffect(() => { current = value }); return null }
-    const node = (hidden: boolean) => React.createElement(React.Activity, { mode: hidden ? "hidden" : "visible" }, React.createElement(Capture))
+    const node = (hidden: boolean) =>
+      React.createElement(
+        Activity,
+        { mode: hidden ? "hidden" : "visible" },
+        React.createElement(Capture),
+      )
     const mounted = render(node(false))
     const completed = new File(["first"], "first.png", { type: "image/png" })
     const pending = new File(["second"], "second.png", { type: "image/png" })
@@ -613,7 +631,13 @@ describe("attachment view retirement", () => {
     prepareCommunityImageMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     let current!: ReturnType<typeof useFileAttachments>
     function Capture() { const value = useFileAttachments(); React.useLayoutEffect(() => { current = value }); return null }
-    function App({ hidden }: { hidden: boolean }) { return React.createElement(React.Activity, { mode: hidden ? "hidden" : "visible" }, React.createElement(Capture)) }
+    function App({ hidden }: { hidden: boolean }) {
+      return React.createElement(
+        Activity,
+        { mode: hidden ? "hidden" : "visible" },
+        React.createElement(Capture),
+      )
+    }
     const mounted = render(React.createElement(App, { hidden: false }))
     let preparation!: Promise<void>
     act(() => { preparation = current.addPendingFiles([new File(["old"], "old.png", { type: "image/png" })]) })

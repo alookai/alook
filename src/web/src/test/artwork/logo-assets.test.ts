@@ -1,8 +1,22 @@
 import { readdir, readFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { resolve } from "node:path"
-import { JSDOM } from "jsdom"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
+
+interface JsdomInstance {
+  window: {
+    document: Document
+    close(): void
+  }
+}
+
+interface JsdomModule {
+  JSDOM: new (html: string, options?: { contentType?: string }) => JsdomInstance
+}
+
+const requireFromTest = createRequire(import.meta.url)
+const { JSDOM } = requireFromTest("jsdom") as JsdomModule
 import {
   androidAdaptiveForegroundSizes,
   androidSplashArtworkSizes,

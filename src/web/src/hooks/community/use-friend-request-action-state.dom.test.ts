@@ -22,7 +22,10 @@ async function fixture() {
   const onReject = (id: string) => commands.result.current.reject.mutateAsync({ friendshipId: id })
   const surfaces = renderHook(() => {
     const rows = useFriendshipRows().filter((row) => row.kind === "incoming" || row.kind === "outgoing")
-    return { friends: useFriendRequestActionState({ rows, onAccept, onReject, surface: "friends" }), inbox: useFriendRequestActionState({ rows, onAccept, onReject, surface: "inbox" }) }
+    return {
+      friends: useFriendRequestActionState({ rows, onAccept, onReject }),
+      inbox: useFriendRequestActionState({ rows, onAccept, onReject }),
+    }
   }, { wrapper })
   return { client, registry, seed, wrapper, commands, surfaces }
 }
@@ -40,7 +43,14 @@ describe("Native friend-request action projection", () => {
   })
   it("keys an actor-less display row by its request id", async () => {
     const { wrapper, commands } = await fixture(); const gate = deferred(); api.mockReturnValue(gate.promise)
-    const surface = renderHook(() => useFriendRequestActionState({ rows: [{ id: "a" }], onAccept: (id) => commands.result.current.accept.mutateAsync({ friendshipId: id }), surface: "inbox" }), { wrapper })
+    const surface = renderHook(
+      () =>
+        useFriendRequestActionState({
+          rows: [{ id: "a" }],
+          onAccept: (id) => commands.result.current.accept.mutateAsync({ friendshipId: id }),
+        }),
+      { wrapper },
+    )
     let request!: Promise<void>
     await act(() => { request = surface.result.current.act(surface.result.current.items[0]!, "accept") })
     await waitFor(() => expect(surface.result.current.items[0]).toMatchObject({ row: { id: "a" }, action: "accept", status: "pending" }))

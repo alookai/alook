@@ -70,11 +70,21 @@ function deferred() {
   return { promise, resolve, reject }
 }
 function payload(id = "post-1") {
-  return { ...conversationEntryFromChannel({
-    categoryId: null, topic: "", position: 0, messageCount: 0, id, serverId: "server-1", name: "post", type: "thread", parentChannelId: "parent-1",
-    parentMessageId: "opener-1", creatorId: "viewer-1", archived: false,
-    lastMessageAt: "2026-08-09T00:00:00.000Z", createdAt: "2026-08-08T00:00:00.000Z",
-  }, "viewer-1"), parent: channelResourceFixture({ id: "parent-1", serverId: "server-1", type: "text" }) }
+  return {
+    ...conversationEntryFromChannel({
+      id,
+      serverId: "server-1",
+      name: "post",
+      type: "thread",
+      parentChannelId: "parent-1",
+      parentMessageId: "opener-1",
+      creatorId: "viewer-1",
+      archived: false,
+      lastMessageAt: "2026-08-09T00:00:00.000Z",
+      createdAt: "2026-08-08T00:00:00.000Z",
+    }, "viewer-1"),
+    parent: channelResourceFixture({ id: "parent-1", serverId: "server-1", type: "text" }),
+  }
 }
 
 beforeEach(async () => {
@@ -129,7 +139,7 @@ describe("unresolved metadata terminal error and retry", () => {
       expect(owner.runtime.ws.actions.isChannelAccessRevoked("post-1", "server-1")).toBe(true)
       const retry = deferred()
       mocks.apiFetch.mockReturnValueOnce(retry.promise)
-      let pending!: Promise<void>
+      let pending!: Promise<unknown>
       await act(async () => { pending = current.retryMetadata(); void current.retryMetadata() })
       await until(() => current.retryingMetadata)
       expect(current.retryingMetadata).toBe(true)
@@ -182,7 +192,7 @@ describe("unresolved metadata terminal error and retry", () => {
     await until(() => current.metadataError)
     const retry = deferred()
     mocks.apiFetch.mockReturnValueOnce(retry.promise)
-    let request!: Promise<void>
+    let request!: Promise<unknown>
     await act(async () => {
       request = current.retryMetadata()
       void current.retryMetadata()
@@ -385,14 +395,14 @@ describe("unresolved metadata terminal error and retry", () => {
     await until(() => current.metadataError)
     const oldRetry = deferred()
     mocks.apiFetch.mockReturnValueOnce(oldRetry.promise)
-    let oldRequest!: Promise<void>
+    let oldRequest!: Promise<unknown>
     await act(async () => { oldRequest = current.retryMetadata() })
     renderer!.rerender(tree({ channelId: "post-2" }))
     await until(() => current.metadataError)
     expect(current.retryingMetadata).toBe(false)
     const newRetry = deferred()
     mocks.apiFetch.mockReturnValueOnce(newRetry.promise)
-    let newRequest!: Promise<void>
+    let newRequest!: Promise<unknown>
     await act(async () => { newRequest = current.retryMetadata() })
     await until(() => current.retryingMetadata)
     await act(async () => { oldRetry.resolve(payload()); await oldRequest })

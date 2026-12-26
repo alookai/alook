@@ -27,6 +27,7 @@ import { registerReadSurface, releaseReadSurface, submitReadIntent } from "./rea
 
 const emptyAttention = { resources: resourceBundleFixture({ viewerId: "u_me" }), scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
 const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))
+
 beforeEach(async () => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
   await resetCommunityWsHarness()
@@ -67,7 +68,13 @@ describe("community read-state lifecycle reconciliation", () => {
       await vi.waitFor(() => expect(attentionCalls()).toHaveLength(1))
       expect(canonicalRegistry!.collections.attentionScopes.get("ch-1")).toBeUndefined()
       expect(capturedQueryClient.getQueryData(communityKeys.accountReadStateSnapshot())).toEqual({ revision: 1 })
-      expect(invalidate.mock.calls.some(([filters]) => [communityKeys.inbox(), communityKeys.dms()].some(key => JSON.stringify(filters.queryKey) === JSON.stringify(key)))).toBe(false)
+      expect(
+        invalidate.mock.calls.some(([filters]) =>
+          [communityKeys.inbox(), communityKeys.dms()].some(
+            (key) => JSON.stringify(filters?.queryKey) === JSON.stringify(key),
+          ),
+        ),
+      ).toBe(false)
     } finally { releaseRead(); releaseReadSurface(lease); await vi.advanceTimersByTimeAsync(0) }
   })
 

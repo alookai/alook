@@ -182,7 +182,10 @@ describe("buildMessageTimeline", () => {
       makeMsg("self", { authorId: "u-me", replyTo: { id: "self", authorId: "u-me", authorName: "Me", text: "" } }),
       makeMsg("failed", { authorId: "u-me", failed: true }),
       makeMsg("sys", { authorId: "u-me", type: "system" }),
-      makeMsg("mem", { authorId: "u-me", botMemoryUpdate: { summary: "Updated" } as Msg["botMemoryUpdate"] }),
+      makeMsg("mem", {
+        authorId: "u-me",
+        botMemoryUpdate: { summary: "Updated" } as unknown as Msg["botMemoryUpdate"],
+      }),
     ]
 
     const model = buildMessageTimeline(messages, { viewerUserId: "u-me" })

@@ -1,5 +1,6 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
+/// <reference path="../../../../../ws-do/src/env.d.ts" />
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
-/// <reference types="../../../../../ws-do/src/env" />
 import { resetCommunityWsHarness, cleanupCommunityWsHarness, mountHook, seedCanonicalThread, capturedOnMessage,
   canonicalRegistry, canonicalMessage, hasCanonicalChannelNotify } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"

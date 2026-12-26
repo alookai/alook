@@ -361,8 +361,12 @@ describe("community DB projections", () => {
       "preview",
       { id: "preview", name: "Preview", discriminator: "0001", avatar: "P", avatarVersion: 1 },
     ]])
+    const PreviewOwner = CommunityPreviewProfileOwner as React.ComponentType<{
+      profiles: typeof preview
+      children?: ReactNode
+    }>
     const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
-      CommunityPreviewProfileOwner,
+      PreviewOwner,
       { profiles: preview },
       children,
     )
@@ -997,7 +1001,7 @@ describe("community DB projections", () => {
     // 5. Inactive lifecycle or mismatched ws profileViewerId must not mutate collections or channelAccessScopes
     const staleItem = makeGroupDmItem(2, [pViewer], "2026-12-03T10:07:00.000Z")
     for (const mode of ["inactive", "viewer-mismatch"] as const) {
-      const stale = await createProjectionHarness("viewer")
+      const stale = await createProjectionHarness({ accountId: "viewer" })
       if (mode === "inactive") stale.registry.runtime.lifecycle.setState((s) => ({ ...s, active: false }))
       else stale.registry.runtime.ws.actions.activateProfileAccount("other-viewer")
       expect(publishCommunityGroupDmCreated(stale.client, staleItem)).toBe("no-registry")
@@ -1103,7 +1107,17 @@ describe("community DB projections", () => {
     await writeCommunityCollectionRows(h.registry, "channels", [
       ...h.registry.collections.channels.values(),
       canonicalChannelRow(channelResourceFixture({ id: "dm-p", serverId: null, type: "dm", name: null, lastMessageAt: "2026-10-08T00:01:00.000Z" })),
-      canonicalChannelRow(channelResourceFixture({ id: "gdm-p", serverId: null, type: "group_dm", name: "Quiet Crew", lastMessageAt: "2026-10-08T00:02:00.000Z", memberCount: 2, memberPreviewIds: ["viewer", "peer-1"] })),
+      {
+        ...canonicalChannelRow(channelResourceFixture({
+          id: "gdm-p",
+          serverId: null,
+          type: "group_dm",
+          name: "Quiet Crew",
+          lastMessageAt: "2026-10-08T00:02:00.000Z",
+        })),
+        memberCount: 2,
+        memberPreviewIds: ["viewer", "peer-1"],
+      },
     ], (row) => row.id)
     await writeCommunityCollectionRows(h.registry, "channelMemberships", [
       ...h.registry.collections.channelMemberships.values(),
@@ -1395,7 +1409,8 @@ describe("community DB projections", () => {
     const origValues = warm.registry.collections.messages.values.bind(warm.registry.collections.messages)
     Object.defineProperty(warm.registry.collections.messages, "status", { configurable: true, get: () => "loading" })
     Object.defineProperty(warm.registry.collections.messages, "size", { configurable: true, get: () => fakeCol.size })
-    warm.registry.collections.messages.values = () => fakeCol.values()
+    warm.registry.collections.messages.values = () =>
+      fakeCol.values() as unknown as ReturnType<typeof origValues>
     cleanups.push(() => {
       warm.registry.collections.messages.values = origValues
       if (origStatus) Object.defineProperty(warm.registry.collections.messages, "status", origStatus)
@@ -1779,8 +1794,6 @@ describe("community DB projections", () => {
         },
       ],
     )
-    restoreCommunityCollections(h.registry, ["attentionScopes"])
-
     const view = h.renderHook(() => useAttentionScopes())
     await waitFor(() => {
       expect(view.result.current.map((s) => s.scopeId).sort()).toEqual(["dm-warm-1", "srv-ch-1"])

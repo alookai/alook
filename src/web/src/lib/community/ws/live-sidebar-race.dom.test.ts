@@ -51,8 +51,28 @@ it.each(["forum", "text"] as const)("retains a promoted %s participant when an o
   act(() => { refetch = capturedQueryClient.invalidateQueries({ queryKey: communityKeys.forumSidebarThreads(serverId), exact: true }) })
   await expect.poll(() => reads).toBe(2)
   const now = new Date(Date.now() + 1000).toISOString()
-  const event: CommunityWsEvent = { profiles: [{ id: "u_me", name: "Me", discriminator: "0042", avatar: null, avatarVersion: 0 }], type: "community:message.create", serverId, channelId: "post_old", parentChannelId: "forum_1",
-    message: messageResourceFixture({ id: "promoting-reply", channelId: "post_old", type: "chat", authorId: "u_me", authorName: "Me", authorAvatarVersion: 0, content: "Live activity lifts the oldest thread", seq: 2, createdAt: now }) }
+  const event: CommunityWsEvent = {
+    profiles: [{ id: "u_me", name: "Me", discriminator: "0042", avatar: null, avatarVersion: 0 }],
+    type: "community:message.create",
+    serverId,
+    channelId: "post_old",
+    parentChannelId: "forum_1",
+    message: {
+      ...messageResourceFixture({
+        id: "promoting-reply",
+        channelId: "post_old",
+        type: "chat",
+        authorId: "u_me",
+        authorName: "Me",
+        authorAvatarVersion: 0,
+        content: "Live activity lifts the oldest thread",
+        seq: 2,
+        createdAt: now,
+      }),
+      authorName: "Me",
+      authorAvatarVersion: 0,
+    },
+  }
   await act(async () => { await capturedOnMessage!(await frame([event], "promotion-race")) })
   await expect.poll(() => sidebar.result.current.threads[0]?.id).toBe("post_old")
   await act(async () => { release(stale); await refetch })

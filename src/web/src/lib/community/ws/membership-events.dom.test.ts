@@ -76,11 +76,21 @@ describe("useCommunityWs — member events", () => {
 
     seedCanonicalStream(
       { kind: "channel", id: "stream-only-child", serverId: "srv_1" },
-      { type: "wsMessage", message: {
-        id: "stream-only-message", seq: 1, authorId: "author", authorName: "Author",
-        authorAvatar: "", authorAvatarVersion: 0, content: "private", type: "chat",
-        createdAt: "2026-09-05T00:00:00.000Z",
-      } },
+      {
+        type: "wsMessage",
+        message: messageResourceFixture({
+          id: "stream-only-message",
+          channelId: "stream-only-child",
+          seq: 1,
+          authorId: "author",
+          authorName: "Author",
+          authorAvatar: "",
+          authorAvatarVersion: 0,
+          content: "private",
+          type: "chat",
+          createdAt: "2026-09-05T00:00:00.000Z",
+        }),
+      },
     )
 
     capturedOnMessage!(currentCommunityEventFixture({
@@ -178,7 +188,8 @@ describe("useCommunityWs — member events", () => {
     const other = { pages: [{ members: [], hasMore: false, limit: 50, total: 0, liveRevision: 0 }], pageParams: [null] }
     capturedQueryClient.setQueryData(otherKey, other)
     const members = await mountCanonicalHook(() => useServerMembers("srv_1"))
-    const read = () => capturedQueryClient.getQueryData<import("@/hooks/community/use-server-members").MembersWindowCache>(key)!
+    type MembersWindowCache = { pages: Array<{ members: Array<{ userId: string }>; total: number }> }
+    const read = () => capturedQueryClient.getQueryData<MembersWindowCache>(key)!
     await capturedOnMessage!(currentCommunityEventFixture(join("c")))
     expect(read().pages.map(page => page.total)).toEqual([total + 1, total + 1])
     expect(read().pages.map(page => page.members.map(member => member.userId))).toEqual(tailHasMore ? [["a"], ["b"]] : [["a"], ["b", "c"]])
@@ -237,9 +248,10 @@ describe("useCommunityWs — member events", () => {
     await mountHook({ viewerUserId: "u_me" })
     const affectedKey = communityKeys.presence("srv_1")
     const otherKey = communityKeys.presence("srv_2")
-    const affectedQuery = vi.fn(async (): Promise<PresenceResponse> => ({ online: [] }))
+    const affectedQuery = vi.fn(async (): Promise<PresenceResponse> => ({ online: [], offline: [] }))
     const otherQuery = vi.fn(async (): Promise<PresenceResponse> => ({
       online: ["u_other"],
+      offline: [],
     }))
 
     await capturedQueryClient.query({ queryKey: affectedKey, queryFn: affectedQuery })
@@ -321,7 +333,7 @@ describe("useCommunityWs — member events", () => {
     spy.mockClear()
     capturedOnMessage!(currentCommunityEventFixture({
       ...event,
-      member: { avatar: null, ...event.member, id: "mem_peer", userId: "u_peer" },
+      member: { ...event.member, avatar: null, id: "mem_peer", userId: "u_peer" },
     }))
     expect(spy).not.toHaveBeenCalledWith({ queryKey: communityKeys.servers(), exact: true })
   })
@@ -362,14 +374,15 @@ describe("useCommunityWs — member events", () => {
       { kind: "dm", id: "dm_overlay" },
       {
         type: "wsMessage",
-        message: {
+        message: messageResourceFixture({
           id: "m_overlay",
+          channelId: "dm_overlay",
           seq: 9,
           type: "chat",
           authorId: "u_renamed",
           authorName: "OldName",
           content: "overlay only",
-        },
+        }),
       },
     )
 
@@ -644,7 +657,18 @@ describe("membership metadata and access lifetime", () => {
     const content = { pages: [{ messages: [{ id: "private" }] }] }
     capturedQueryClient.setQueryData(key, content)
     const api = getCommunityApiFetchMock()
-    api.mockResolvedValue(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, creatorId: null, createdAt: "2026-10-01T00:00:00Z", lastMessageAt: null, id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener", name: "Child", archived: false }, "u_me"))
+    api.mockResolvedValue(conversationEntryFromChannel({
+      creatorId: null,
+      createdAt: "2026-10-01T00:00:00Z",
+      lastMessageAt: null,
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      name: "Child",
+      archived: false,
+    }, "u_me"))
     capturedOnMessage!(currentCommunityEventFixture({ type: "community:channel.membership.change", channelId: "child", serverId: "server", userId: "u_me", relation: "access", present }))
     if (!present) expect(capturedQueryClient.getQueryData(key)).toBeUndefined()
     else expect(capturedQueryClient.getQueryData(key)).toEqual(content)
@@ -719,14 +743,24 @@ describe("membership metadata and access lifetime", () => {
   it("publishes the current notify roster and rejects the retired response without replacing the body", async () => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", "forum", "child")
-    const payload = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener",
-      creatorId: "u_me", name: "Child", archived: false, lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z",
- }, "u_me")
+    const payload = conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
+    }, "u_me")
     const member = { channelId: "child", userId: "u_me", relation: "notify" as const, role: "member", memberId: "member", source: "explicit", isCreator: true }
     const memberResponse = (members: typeof member[]) => ({ contractVersion: BUSINESS_SCHEMA_VERSION, channelId: "child", relation: "notify", members,
       profiles: [{ id: "u_me", name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 }] })
     const api = getCommunityApiFetchMock()
-    api.mockImplementation(async (path: string) => path.endsWith("/members?relation=notify") ? memberResponse([member]) : payload)
+    api.mockImplementation(async (path: unknown) =>
+      String(path).endsWith("/members?relation=notify") ? memberResponse([member]) : payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     const roster = await mountCanonicalHook(() => useChannelMembers("child", true, "server", "notify"))
     await vi.waitFor(() => {
@@ -741,9 +775,10 @@ describe("membership metadata and access lifetime", () => {
     const bodyQuery = capturedQueryClient.getQueryCache().find({ queryKey: key, exact: true })
     const generation = getCapturedRuntime().ws.get().channelAccessScopes.get("child")?.generation
     const reads: Array<{ signal: AbortSignal; resolve: (value: unknown) => void }> = []
-    api.mockImplementation(async (path: string, options: { signal: AbortSignal }) => {
-      if (!path.endsWith("/members?relation=notify")) return payload
-      return await new Promise((resolve) => reads.push({ signal: options.signal, resolve }))
+    api.mockImplementation(async (path: unknown, options?: unknown) => {
+      if (!String(path).endsWith("/members?relation=notify")) return payload
+      const signal = (options as { signal: AbortSignal }).signal
+      return await new Promise((resolve) => reads.push({ signal, resolve }))
     })
     let pending!: ReturnType<typeof roster.result.current.refetch>
     act(() => { pending = roster.result.current.refetch() })
@@ -768,8 +803,18 @@ describe("membership metadata and access lifetime", () => {
   it.each([true, false])("keeps the verified body and access generation for explicit notify present=%s", async (present) => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", "forum", "child")
-    const payload = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener",
-      creatorId: "u_me", name: "Child", archived: false, lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z" }, "u_me")
+    const payload = conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
+    }, "u_me")
     getCommunityApiFetchMock().mockResolvedValue(payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     await vi.waitFor(() => expect(metadata.result.current.isVerified).toBe(true))
@@ -788,10 +833,17 @@ describe("membership metadata and access lifetime", () => {
   it.each(["text", "forum"] as const)("replaces an in-flight %s child metadata read when explicit access refresh changes again", async (parentType) => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", parentType, "child")
-    const payload = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
-      id: "child", serverId: "server", type: "thread", parentChannelId: "parent",
-      parentMessageId: "opener", creatorId: "u_me", name: "Current child", archived: false,
-      lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z",
+    const payload = conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Current child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
     const currentBody = { ...conversationEntryFixture().messages[0]!, id: "m_current", channelId: "child", seq: 2, content: "Current body" }
     const historyBody = { ...currentBody, id: "m_history", seq: 1, content: "History body", createdAt: "2026-09-30T00:00:01.000Z" }
@@ -858,9 +910,17 @@ describe("membership metadata and access lifetime", () => {
   it("hands batched explicit access refreshes to the latest access generation", async () => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", "text", "child")
-    const payload = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
-      id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener",
-      creatorId: "u_me", name: "Child", archived: false, lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z",
+    const payload = conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
     const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
@@ -889,9 +949,17 @@ describe("membership metadata and access lifetime", () => {
   it("settles a failed current-generation read without rebuilding it and recovers on explicit Retry", async () => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", "forum", "child")
-    const payload = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
-      id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener",
-      creatorId: "u_me", name: "Child", archived: false, lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z",
+    const payload = conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
     const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
@@ -915,9 +983,17 @@ describe("membership metadata and access lifetime", () => {
   it.each(["parent", "server", "account", "unmount"] as const)("does not restart participation metadata after %s retirement before handoff", async (race) => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", "forum", "child")
-    const payload = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
-      id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener",
-      creatorId: "u_me", name: "Child", archived: false, lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z",
+    const payload = conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
     const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
@@ -957,10 +1033,17 @@ describe("membership metadata and access lifetime", () => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", parentType, "child")
     act(() => { setCanonicalCommunityChannelMember(capturedQueryClient, "child", "u_me", "notify", true) })
-    getCommunityApiFetchMock().mockResolvedValue(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
-      id: "child", serverId: "server", type: "thread", parentChannelId: "parent",
-      parentMessageId: "opener", creatorId: "u_me", name: "Child", archived: false,
-      lastMessageAt: null, createdAt: "2026-08-01T00:00:00.000Z",
+    getCommunityApiFetchMock().mockResolvedValue(conversationEntryFromChannel({
+      id: "child",
+      serverId: "server",
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      creatorId: "u_me",
+      name: "Child",
+      archived: false,
+      lastMessageAt: null,
+      createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me"))
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     await vi.waitFor(() => expect(metadata.result.current.isVerified).toBe(true))
@@ -982,7 +1065,21 @@ describe("membership metadata and access lifetime", () => {
   it("replaces unqualified transport content after a cold explicit access recheck", async () => {
     await mountHook({ viewerUserId: "u_me" })
     const api = getCommunityApiFetchMock()
-    api.mockResolvedValue({ ...conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, creatorId: null, createdAt: "2026-10-01T00:00:00Z", lastMessageAt: null, id: "child", serverId: "server", type: "thread", parentChannelId: "parent", parentMessageId: "opener", name: "Child", archived: false }, "u_me"), parent: channelResourceFixture({ id: "parent", serverId: "server", type: "text" }) })
+    api.mockResolvedValue({
+      ...conversationEntryFromChannel({
+        creatorId: null,
+        createdAt: "2026-10-01T00:00:00Z",
+        lastMessageAt: null,
+        id: "child",
+        serverId: "server",
+        type: "thread",
+        parentChannelId: "parent",
+        parentMessageId: "opener",
+        name: "Child",
+        archived: false,
+      }, "u_me"),
+      parent: channelResourceFixture({ id: "parent", serverId: "server", type: "text" }),
+    })
     const key = communityKeys.channelMessages("child")
     const content = { pages: [{ messages: [{ id: "m1", content: "readable" }] }] }
     capturedQueryClient.setQueryData(key, content)
@@ -1002,7 +1099,21 @@ describe("membership metadata and access lifetime", () => {
     capturedQueryClient.setQueryData(base, { threads: [], serverNow: "2026-10-01T00:00:00Z", verifiedEpoch: 0, serverClockOffsetMs: 0 })
 
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "child", serverId: "server", parentChannelId: "forum", seq: 1, attentionCount: 1 })
-    api.mockResolvedValue({ ...conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 1, creatorId: "peer", createdAt: "2026-10-01T00:00:00Z", lastMessageAt: "2026-10-01T00:00:01Z", id: "child", serverId: "server", type: "thread", parentChannelId: "forum", parentMessageId: "opener", name: "New post", archived: false }, "u_me"), parent: channelResourceFixture({ id: "forum", serverId: "server", type: "forum" }) })
+    api.mockResolvedValue({
+      ...conversationEntryFromChannel({
+        creatorId: "peer",
+        createdAt: "2026-10-01T00:00:00Z",
+        lastMessageAt: "2026-10-01T00:00:01Z",
+        id: "child",
+        serverId: "server",
+        type: "thread",
+        parentChannelId: "forum",
+        parentMessageId: "opener",
+        name: "New post",
+        archived: false,
+      }, "u_me"),
+      parent: channelResourceFixture({ id: "forum", serverId: "server", type: "forum" }),
+    })
     capturedOnMessage!(currentCommunityEventFixture({ relation: "access", present: true, type: "community:channel.membership.change", channelId: "child", serverId: "server", userId: "u_me" }))
     await vi.waitFor(() => expect(capturedQueryClient.getQueryData(entryKey("server", "child"))).toMatchObject({ channelId: "child", proof: expect.any(Object) }))
     await act(async () => capturedOnMessage!(currentCommunityEventFixture({ type: "community:channel.membership.change", relation: "notify", present: true, channelId: "child", serverId: "server", userId: "u_me" })))
@@ -1035,11 +1146,21 @@ describe("membership metadata and access lifetime", () => {
     api.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
     capturedOnMessage!(currentCommunityEventFixture({ relation: "access", present: false, type: "community:channel.membership.change", channelId: "child", serverId: "server", userId: "u_me" }))
     await vi.waitFor(() => expect(release).toBeTypeOf("function"))
-    const meta = { ...conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, createdAt: "2026-10-01T00:00:00Z",
-      id: "child", serverId: "server", name: "Child", type: "thread",
-      parentChannelId: "parent", parentMessageId: "opener", creatorId: null,
-      archived: false, lastMessageAt: null,
-    }, "u_me"), parent: channelResourceFixture({ id: "parent", serverId: "server", type: "text" }) }
+    const meta = {
+      ...conversationEntryFromChannel({
+        createdAt: "2026-10-01T00:00:00Z",
+        id: "child",
+        serverId: "server",
+        name: "Child",
+        type: "thread",
+        parentChannelId: "parent",
+        parentMessageId: "opener",
+        creatorId: null,
+        archived: false,
+        lastMessageAt: null,
+      }, "u_me"),
+      parent: channelResourceFixture({ id: "parent", serverId: "server", type: "text" }),
+    }
     api.mockResolvedValue(meta)
     capturedOnMessage!(currentCommunityEventFixture({ relation: "access", present: true, type: "community:channel.membership.change", channelId: "child", serverId: "server", userId: "u_me" }))
     await vi.waitFor(() => expect(capturedQueryClient.getQueryData(entryKey("server", "child"))).toMatchObject({ channelId: "child", proof: expect.any(Object) }))

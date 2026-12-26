@@ -6,6 +6,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { getCanonicalCommunityMessages, getCanonicalCommunityChannels, ingestMessages } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelSchema } from "@/lib/community-db/schema"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { materializeThreadsResponse, type ThreadsResponse } from "./use-channel-panels"
 
 const apiFetchMock = vi.fn()
@@ -18,7 +19,12 @@ beforeEach(async () => {
   apiFetchMock.mockReset()
   qc = (await createCommunityQueryOwner()).client
 })
-const project = (data: ThreadsResponse) => materializeThreadsResponse(data, new Map(getCanonicalCommunityMessages(qc).map((row) => [row.id, row])), new Map(getCanonicalCommunityChannels(qc).map((row) => [row.id, row])))
+const project = (data: ThreadsResponse) =>
+  materializeThreadsResponse(
+    data,
+    new Map(getCanonicalCommunityMessages(qc).map((row) => [row.id, presentCanonicalMessage(row)])),
+    new Map(getCanonicalCommunityChannels(qc).map((row) => [row.id, row])),
+  )
 
 function page(channelId = "ch_1", parentType: "text" | "forum" = "forum", threadId = "t_1", openerId = "m1", name = "thread", content = "root", preview?: string) {
   return forumFeedScenarioFixture(channelId, { serverId: "s1", parentType, threads: [{ id: threadId, name, creatorId: "u1", parentMessageId: openerId, messageCount: 1, lastMessageAt: null, createdAt: "now" }],

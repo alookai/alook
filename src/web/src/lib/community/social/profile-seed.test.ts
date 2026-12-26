@@ -48,7 +48,7 @@ describe("communityUserProfilePatch", () => {
       sub: "placeholder biography",
       statusEmoji: null,
       statusText: "Heads down",
-    })
+    } as unknown as Parameters<typeof communityUserProfilePatch>[1])
 
     expect(patch).toEqual({
       id: "u1",
@@ -241,8 +241,17 @@ describe("partial identity facts", () => {
       .toEqual({ id: "peer", identityAbout: { name: "Peer" }, avatar: { avatar: "P", avatarVersion: 4 } })
     expect(communityUserProfilePatch("peer", {})).toEqual({ id: "peer", identityAbout: {} })
     expect(communityUserProfilePatch("peer", { name: "Peer", avatar: "P", avatarVersion: 4 }).avatar).toEqual({ avatar: "P", avatarVersion: 4 })
-    expect(messageProfilePatches([{ thread: { id: "thread", participants: [{ id: "peer", avatar: null, avatarVersion: 4 }] } }]))
-      .toEqual([{ id: "peer", avatar: { avatar: null, avatarVersion: 4 } }])
+    type ThreadParticipant = NonNullable<
+      NonNullable<Parameters<typeof messageProfilePatches>[0][number]["thread"]>["participants"]
+    >[number]
+    const participant = {
+      id: "peer",
+      avatar: null,
+      avatarVersion: 4,
+    } as unknown as ThreadParticipant
+    expect(messageProfilePatches([
+      { thread: { id: "thread", name: null, messageCount: 0, participants: [participant] } },
+    ])).toEqual([{ id: "peer", avatar: { avatar: null, avatarVersion: 4 } }])
   })
 })
 

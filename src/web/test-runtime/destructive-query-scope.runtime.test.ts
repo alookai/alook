@@ -40,8 +40,12 @@ it.each(["forum", "channel", "server"] as const)("keeps %s deletion work indepen
   let captured: { sql: string; params: unknown[] } | undefined
   const targetTable = kind === "server" ? "community_server" : kind === "channel" ? "community_channel" : "community_message"
   const executeBatch = db.batch.bind(db)
-  db.batch = (async statements => {
-    captured = statements.map(statement => statement.toSQL()).find(query => query.sql.startsWith(`delete from "${targetTable}" `))
+  db.batch = (async (statements) => {
+    captured = statements
+      .map((statement) =>
+        (statement as unknown as { toSQL(): { sql: string; params: unknown[] } }).toSQL(),
+      )
+      .find((query) => query.sql.startsWith(`delete from "${targetTable}" `))
     return executeBatch(statements)
   }) as typeof db.batch
   try {

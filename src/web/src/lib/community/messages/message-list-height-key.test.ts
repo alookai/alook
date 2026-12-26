@@ -60,11 +60,29 @@ describe("isFlatItemLayoutEquivalent & computeWarmTailRowLimit", () => {
     const trailing: FlatItem = { kind: "trailing", key: "trailing" }
     expect(isFlatItemLayoutEquivalent(trailing, { kind: "trailing", key: "trailing" })).toBe(true)
 
-    const divider: FlatItem = { kind: "divider", key: "div:1", dateLabel: "Today", newDivider: false }
+    const divider: Extract<FlatItem, { kind: "divider" }> = {
+      kind: "divider",
+      key: "div:1",
+      messageId: "m1",
+      dateLabel: "Today",
+      newDivider: false,
+    }
     expect(isFlatItemLayoutEquivalent(divider, { ...divider })).toBe(true)
     expect(isFlatItemLayoutEquivalent(divider, { ...divider, newDivider: true })).toBe(false)
 
-    const priv: FlatItem = { kind: "private_event", key: "pe:1", m: msg, paddingTop: 2, paddingBottom: 2 }
+    const priv: Extract<FlatItem, { kind: "private_event" }> = {
+      kind: "private_event",
+      key: "pe:1",
+      event: {
+        id: "pe-1",
+        eventKind: "system",
+        source: "bot",
+        summary: "ok",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      paddingTop: 2,
+      paddingBottom: 2,
+    }
     expect(isFlatItemLayoutEquivalent(priv, { ...priv })).toBe(true)
     expect(isFlatItemLayoutEquivalent(priv, { ...priv, paddingBottom: 8 })).toBe(false)
 
@@ -72,7 +90,18 @@ describe("isFlatItemLayoutEquivalent & computeWarmTailRowLimit", () => {
     expect(isFlatItemLayoutEquivalent(privFold, { ...privFold })).toBe(true)
     expect(isFlatItemLayoutEquivalent(privFold, { ...privFold, expanded: true })).toBe(false)
 
-    const errFold: FlatItem = { kind: "bot_error_fold", key: "ef:1", groupId: "e1", count: 2, expanded: false, collapseAll: false, paddingTop: 2, paddingBottom: 2 }
+    const errFold: Extract<FlatItem, { kind: "bot_error_fold" }> = {
+      kind: "bot_error_fold",
+      key: "ef:1",
+      groupId: "e1",
+      count: 2,
+      expanded: false,
+      collapseAll: false,
+      memberIds: ["m1", "m2"],
+      hiddenMessageIds: ["m1"],
+      paddingTop: 2,
+      paddingBottom: 2,
+    }
     expect(isFlatItemLayoutEquivalent(errFold, { ...errFold })).toBe(true)
     expect(isFlatItemLayoutEquivalent(errFold, { ...errFold, collapseAll: true })).toBe(false)
 

@@ -257,7 +257,7 @@ describe("useNativeMobileBack", () => {
     const layer = document.createElement("div")
     layer.dataset.slot = "dialog-content"
     layer.dataset.nativeBackTestLayer = "true"
-    document.body.append(layer)
+    document.body.appendChild(layer)
     const renderer = render(createElement(Harness, {
       dismissShellOverlay,
       parentPath: "/c/me",
@@ -312,7 +312,7 @@ describe("useNativeMobileBack", () => {
       const replacePath = vi.fn()
       const input = document.createElement("input")
       input.dataset.nativeBackTestLayer = "true"
-      document.body.append(input)
+      document.body.appendChild(input)
       const renderer = render(createElement(Harness, {
         dismissShellOverlay: () => false,
         parentPath: "/c/me",

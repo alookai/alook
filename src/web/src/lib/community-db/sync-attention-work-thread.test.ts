@@ -9,7 +9,6 @@ import {
   ingestAttentionSnapshot,
   ingestMessages,
   ingestReadStateSnapshot,
-  restoreCommunityCollections,
 } from "./sync"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 
@@ -35,7 +34,8 @@ describe("work_thread attention sync invariants", () => {
         },
       ],
     )
-    restoreCommunityCollections(registry, ["attentionScopes"])
+    await registry.collections.attentionScopes.preload()
+    expect(registry.collections.attentionScopes.get("wt-legacy")).toBeDefined()
     ingestReadStateSnapshot(registry, { revision: 1, readStates: [] })
     expect(registry.collections.attentionScopes.get("wt-legacy")).toBeUndefined()
 

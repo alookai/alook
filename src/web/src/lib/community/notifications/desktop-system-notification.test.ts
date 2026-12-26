@@ -32,8 +32,10 @@ const create: CommunityMessageCreate = {
   type: "community:message.create",
   channelId: "channel_1",
   serverId: "server_1",
+  profiles: [],
   message: {
     id: "message_1",
+    channelId: "channel_1",
     seq: 7,
     authorId: "author_1",
     authorName: "  Ada  ",
@@ -41,6 +43,9 @@ const create: CommunityMessageCreate = {
     content: "**Hello**\n   there",
     type: "chat",
     createdAt: "2026-09-12T00:00:00.000Z",
+    replyToId: null,
+    clientNonce: null,
+    attachments: [],
   },
 }
 const bump: UnreadBump = {
@@ -250,7 +255,7 @@ describe("desktop system notification candidates", () => {
   it("resolves a cold channel name before formatting the desktop copy", async () => {
     const queryClient = await createClient()
     await seedCanonicalDirectory(queryClient, { channels: false })
-    channelMetadataMocks.fetch.mockResolvedValue(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
+    channelMetadataMocks.fetch.mockResolvedValue(conversationEntryFromChannel({
       id: "channel_1",
       serverId: "server_1",
       name: "general",
@@ -276,7 +281,7 @@ describe("desktop system notification candidates", () => {
 
   it("uses the default empty snapshot while resolving cold channel metadata", async () => {
     const queryClient = await createClient()
-    channelMetadataMocks.fetch.mockResolvedValue(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
+    channelMetadataMocks.fetch.mockResolvedValue(conversationEntryFromChannel({
       id: "channel_1",
       serverId: "server_1",
       name: "general",
@@ -304,7 +309,7 @@ describe("desktop system notification candidates", () => {
   it("resolves cold thread and parent channel names before formatting the desktop copy", async () => {
     const queryClient = await createClient()
     await seedCanonicalDirectory(queryClient, { channels: false })
-    channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
+    channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel({
       id: "thread_1",
       serverId: "server_1",
       name: "Release notes",
@@ -315,7 +320,7 @@ describe("desktop system notification candidates", () => {
       archived: false,
       lastMessageAt: null,
       createdAt: "2026-09-12T00:00:00.000Z",
-    }, "viewer_1")).mockResolvedValueOnce(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
+    }, "viewer_1")).mockResolvedValueOnce(conversationEntryFromChannel({
       id: "channel_1",
       serverId: "server_1",
       name: "general",
@@ -400,7 +405,16 @@ describe("desktop system notification candidates", () => {
       message: {
         ...create.message,
         content: "",
-        attachments: [{ id: "a", filename: "file", url: "/file", contentType }],
+        attachments: [{
+          id: "a",
+          name: "",
+          url: "/file",
+          thumbnailUrl: null,
+          contentType,
+          sizeBytes: null,
+          width: null,
+          height: null,
+        }],
       },
     }, bump, "viewer_1")
     expect(candidate?.body).toBe(`Ada: ${expected}`)
@@ -409,14 +423,14 @@ describe("desktop system notification candidates", () => {
   it("uses the generic fallback and derives a DM target", () => {
     expect(buildDesktopSystemNotificationCandidate({
       ...create,
-      serverId: null,
+      serverId: undefined,
       message: {
         ...create.message,
         authorName: " ",
         content: "",
         attachments: [],
       },
-    }, { ...bump, serverId: null }, "viewer_1")).toEqual({
+    }, { ...bump, serverId: undefined }, "viewer_1")).toEqual({
       viewerUserId: "viewer_1",
       title: "Alook",
       body: "New message",
@@ -567,6 +581,7 @@ describe("desktop system notification activation bridge", () => {
     const groupCreate: CommunityMessageCreate = {
       type: "community:message.create",
       channelId: "grp12345",
+      profiles: [],
       message: create.message,
     }
     const groupBump: UnreadBump = {
@@ -641,6 +656,7 @@ describe("desktop system notification activation bridge", () => {
       type: "community:message.create",
       channelId: "th_grp_1",
       parentChannelId: "grp12345",
+      profiles: [],
       message: create.message,
     }
     const threadBump: UnreadBump = {
@@ -711,7 +727,13 @@ describe("desktop system notification activation bridge", () => {
       else channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel(dmParent, "viewer_1"))
     }
     const candidate = await resolveDesktopSystemNotificationCandidate(
-      { type: "community:message.create", channelId: "th_dm_1", parentChannelId: "dm_bot_1", message: create.message },
+      {
+        type: "community:message.create",
+        channelId: "th_dm_1",
+        parentChannelId: "dm_bot_1",
+        profiles: [],
+        message: create.message,
+      },
       { type: "community:unread.bump", userId: "viewer_1", channelId: "th_dm_1" },
       "viewer_1",
       queryClient,

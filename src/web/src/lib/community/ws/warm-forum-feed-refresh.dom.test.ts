@@ -152,14 +152,17 @@ describe("Warm Forum feed WS background refresh", () => {
       type: "community:channel.child_create",
       parentChannelId: "forum_1",
       parentMessageId: "opener_post_2",
-      channel: channelResourceFixture({
-        id: "post_2",
-        serverId: "s1",
-        parentChannelId: "forum_1",
-        parentMessageId: "opener_post_2",
-        name: "post_2",
-        type: "thread",
-      }),
+      channel: {
+        ...channelResourceFixture({
+          id: "post_2",
+          serverId: "s1",
+          parentChannelId: "forum_1",
+          parentMessageId: "opener_post_2",
+          name: "post_2",
+          type: "thread",
+        }),
+        type: "thread" as const,
+      },
     }
     const updateEvent: CommunityChildChannelUpdate = {
       type: "community:channel.child_update",
@@ -202,14 +205,17 @@ describe("Warm Forum feed WS background refresh", () => {
         type: "community:channel.child_create",
         parentChannelId: "forum_unvisited",
         parentMessageId: "opener_new",
-        channel: channelResourceFixture({
-          id: "post_new",
-          serverId: "s1",
-          parentChannelId: "forum_unvisited",
-          parentMessageId: "opener_new",
-          name: "post_new",
-          type: "thread",
-        }),
+        channel: {
+          ...channelResourceFixture({
+            id: "post_new",
+            serverId: "s1",
+            parentChannelId: "forum_unvisited",
+            parentMessageId: "opener_new",
+            name: "post_new",
+            type: "thread",
+          }),
+          type: "thread" as const,
+        },
       } satisfies CommunityChildChannelCreate))
       await vi.advanceTimersByTimeAsync(WARM_FORUM_FEED_REFRESH_DEBOUNCE_MS + 50)
     })

@@ -864,6 +864,7 @@ describe("exact Inbox channel check", () => {
     const m120 = {
       id: "m120",
       seq: 120,
+      type: "chat" as const,
       authorId: "u_alice",
       authorName: "Alice",
       content: "Second ping @viewer",
@@ -874,6 +875,7 @@ describe("exact Inbox channel check", () => {
     const m80 = {
       id: "m80",
       seq: 80,
+      type: "chat" as const,
       authorId: "u_bob",
       authorName: "Bob",
       content: "First ping @viewer",
@@ -924,6 +926,7 @@ describe("exact Inbox channel check", () => {
     const forumOpener = {
       id: "m_opener",
       seq: 12,
+      type: "chat" as const,
       authorId: "u_alice",
       authorName: "Alice",
       content: "Launch plan @viewer",
@@ -933,13 +936,25 @@ describe("exact Inbox channel check", () => {
     const todoMsg = {
       id: "m_todo",
       seq: 20,
+      type: "question" as const,
       authorId: "u_alice",
       authorName: "Alice",
       content: "Pick option @viewer",
       createdAt: "2026-10-01T00:00:20.000Z",
       decisionCard: {
+        kind: "decision_card" as const,
+        version: 1 as const,
+        assignees: [],
         summary: "Approve release?",
-        questions: [{ id: "q1", question: "Ship?", options: [{ id: "yes", label: "Yes" }] }],
+        questions: [
+          {
+            id: "q1",
+            question: "Ship?",
+            multiSelect: false,
+            allowOther: false,
+            options: [{ id: "yes", label: "Yes" }],
+          },
+        ],
         respondedUserIds: [],
       },
     }

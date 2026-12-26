@@ -17,7 +17,7 @@ function makeIndexedWrapper(index: number, top: number, bottom: number, child?: 
   const wrapper = document.createElement("div")
   wrapper.setAttribute(MESSAGE_ROW_INDEX_ATTR, String(index))
   wrapper.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: top, width: 300, height: bottom - top })
-  if (child) wrapper.append(child)
+  if (child) wrapper.appendChild(child)
   return wrapper
 }
 
@@ -32,9 +32,9 @@ describe("conversation DOM contract helpers", () => {
     row.dataset.messageRowKey = 'msg:"quoted"'
     const body = document.createElement("div")
     body.setAttribute(MESSAGE_ID_ATTR, 'm:"1"\\x')
-    row.append(body)
+    row.appendChild(body)
 
-    root.append(row)
+    root.appendChild(row)
 
     expect(queryMessageBodyById(root, 'm:"1"\\x')).toBe(body)
     expect(queryRowByKey(root, 'msg:"quoted"')).toBe(row)
@@ -51,8 +51,8 @@ describe("conversation DOM contract helpers", () => {
     const content = document.createElement("div")
     const rows = document.createElement("div")
     rows.setAttribute(MESSAGE_ROWS_ATTR, "")
-    content.append(rows)
-    root.append(content)
+    content.appendChild(rows)
+    root.appendChild(content)
     expect(findMessageRowsContainer(root)).toBe(rows)
 
     const nestedRoot = document.createElement("div")
@@ -60,9 +60,9 @@ describe("conversation DOM contract helpers", () => {
     const inner = document.createElement("div")
     const nestedRows = document.createElement("div")
     nestedRows.setAttribute(MESSAGE_ROWS_ATTR, "")
-    inner.append(nestedRows)
-    wrapper.append(inner)
-    nestedRoot.append(wrapper)
+    inner.appendChild(nestedRows)
+    wrapper.appendChild(inner)
+    nestedRoot.appendChild(wrapper)
     expect(findMessageRowsContainer(nestedRoot)).toBe(nestedRows)
   })
 
@@ -72,15 +72,15 @@ describe("conversation DOM contract helpers", () => {
     msgRow.dataset.messageRowKey = "msg:m1"
     const msgBody = document.createElement("div")
     msgBody.setAttribute(MESSAGE_ID_ATTR, "m1")
-    msgRow.append(msgBody)
-    msgWrapper.append(msgRow)
+    msgRow.appendChild(msgBody)
+    msgWrapper.appendChild(msgRow)
     expect(rowMessageBody(msgWrapper)).toBe(msgBody)
 
     for (const prefix of ["rail:leading", "date:2026-11-29", "new:m2", "divider:m2", "pe:ev1", "private-event-fold:g1", "bot-error-fold:e1"]) {
       const nonMsgWrapper = document.createElement("div")
       const nonMsgRow = document.createElement("div")
       nonMsgRow.dataset.messageRowKey = prefix
-      nonMsgWrapper.append(nonMsgRow)
+      nonMsgWrapper.appendChild(nonMsgRow)
       const spy = vi.spyOn(nonMsgWrapper, "querySelector")
       expect(rowMessageBody(nonMsgWrapper)).toBeNull()
       expect(spy).not.toHaveBeenCalled()
@@ -95,7 +95,7 @@ describe("conversation DOM contract helpers", () => {
     const r2 = makeIndexedWrapper(2, 80, 180)
     const r3 = makeIndexedWrapper(3, 180, 280)
     const tailSpacer = document.createElement("div")
-    rows.append(leadingSpacer, r0, r1, r2, r3, tailSpacer)
+    for (const node of [leadingSpacer, r0, r1, r2, r3, tailSpacer]) rows.appendChild(node)
 
     const range = findIndexedRowRange(rows.children)
     expect(range).toEqual({ firstIdx: 1, lastIdx: 4 })
@@ -104,7 +104,7 @@ describe("conversation DOM contract helpers", () => {
     expect(findLastIndexedRowAbove(rows.children, range!.firstIdx, range!.lastIdx, -200)).toBe(0)
 
     const emptyRows = document.createElement("div")
-    emptyRows.append(document.createElement("div"))
+    emptyRows.appendChild(document.createElement("div"))
     expect(findIndexedRowRange(emptyRows.children)).toBeNull()
   })
 })

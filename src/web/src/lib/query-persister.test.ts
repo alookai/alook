@@ -237,6 +237,7 @@ describe("createIdbPersister — serialize filter", () => {
             queryKey: communityKeys.channelMessages("ch_1"),
             queryHash: JSON.stringify(communityKeys.channelMessages("ch_1")),
             state: qc.getQueryState(communityKeys.channelMessages("ch_1"))!,
+            dehydratedAt: Date.now(),
           },
         ],
       },
@@ -278,6 +279,7 @@ describe("createIdbPersister — serialize filter", () => {
             queryKey: communityKeys.dmMessages("dm_1"),
             queryHash: JSON.stringify(communityKeys.dmMessages("dm_1")),
             state: qc.getQueryState(communityKeys.dmMessages("dm_1"))!,
+            dehydratedAt: Date.now(),
           },
         ],
       },
@@ -315,6 +317,7 @@ describe("createIdbPersister — serialize filter", () => {
           queryKey,
           queryHash: JSON.stringify(queryKey),
           state: qc.getQueryState(queryKey)!,
+          dehydratedAt: Date.now(),
         })),
       },
     })
@@ -339,7 +342,19 @@ describe("createIdbPersister — serialize filter", () => {
       return key
     })
     const owner = createIdbPersister("u_1")
-    await owner.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: { mutations: [], queries: keys.map((queryKey) => ({ queryKey, queryHash: JSON.stringify(queryKey), state: qc.getQueryState(queryKey)! })) } })
+    await owner.persistClient({
+      timestamp: Date.now(),
+      buster: PERSIST_BUSTER,
+      clientState: {
+        mutations: [],
+        queries: keys.map((queryKey) => ({
+          queryKey,
+          queryHash: JSON.stringify(queryKey),
+          state: qc.getQueryState(queryKey)!,
+          dehydratedAt: Date.now(),
+        })),
+      },
+    })
     const raw = JSON.parse((await get<string>(`${PERSIST_CACHE_PREFIX}:u_1:client`))!)
     expect(raw.version).toBe(PERSIST_VERSION)
     const restored = await createIdbPersister("u_1").restoreClient()
@@ -389,7 +404,9 @@ describe("createIdbPersister — serialize filter", () => {
         ...(scopeIndex === MAX_PERSISTED_MESSAGE_SCOPES + 1
           && messageIndex === MAX_PERSISTED_MESSAGES_PER_SCOPE ? {
           approval: {
-            friendshipId: "friendship", status: "pending", waitingOn: "you",
+            friendshipId: "friendship",
+            status: "pending" as const,
+            waitingOn: "you" as const,
             otherProfile: { id: "approval_other", name: "Other", discriminator: "0001", image: null, avatarVersion: 0 },
             botProfile: { id: "approval_bot", name: "Bot", discriminator: "0001", image: null, avatarVersion: 0 },
             waitingOnProfile: { id: "approval_waiting", name: "Owner", discriminator: "0001", image: null, avatarVersion: 0 },
@@ -520,6 +537,7 @@ describe("createIdbPersister — serialize filter", () => {
           queryKey,
           queryHash: JSON.stringify(queryKey),
           state: qc.getQueryState(queryKey)!,
+          dehydratedAt: Date.now(),
         })),
       },
     })
@@ -601,6 +619,7 @@ describe("createIdbPersister — serialize filter", () => {
           queryKey,
           queryHash: JSON.stringify(queryKey),
           state: qc.getQueryState(queryKey)!,
+          dehydratedAt: Date.now(),
         })),
       },
     }
@@ -662,6 +681,7 @@ describe("createIdbPersister — serialize filter", () => {
           queryKey,
           queryHash: JSON.stringify(queryKey),
           state: qc.getQueryState(queryKey)!,
+          dehydratedAt: Date.now(),
         }],
       },
     }
@@ -860,6 +880,7 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
         queryKey,
         queryHash: JSON.stringify(queryKey),
         state: qc.getQueryState(queryKey)!,
+        dehydratedAt: timestamp,
       }))
       return { timestamp, buster: PERSIST_BUSTER, clientState: { mutations: [], queries } }
     }
@@ -974,7 +995,21 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
         queries: [{
           queryKey: ["community", "db", userId, "profiles"],
           queryHash: JSON.stringify(["community", "db", userId, "profiles"]),
-          state: { data, dataUpdateCount: 1, dataUpdatedAt: ts, error: null, errorUpdateCount: 0, errorUpdatedAt: 0, fetchFailureCount: 0, fetchFailureReason: null, fetchMeta: null, isInvalidated: false, status: "success", fetchStatus: "idle" },
+          dehydratedAt: ts,
+          state: {
+            data,
+            dataUpdateCount: 1,
+            dataUpdatedAt: ts,
+            error: null,
+            errorUpdateCount: 0,
+            errorUpdatedAt: 0,
+            fetchFailureCount: 0,
+            fetchFailureReason: null,
+            fetchMeta: null,
+            isInvalidated: false,
+            status: "success",
+            fetchStatus: "idle",
+          },
         }],
       },
     })

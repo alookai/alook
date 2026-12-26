@@ -11,7 +11,7 @@ const bindings = env as unknown as WebDbRuntimeEnv
 let uploader: string
 const files: string[] = []
 const keys = new Set<string>()
-const request = (name: string, bytes: Uint8Array, type = "application/pdf") => {
+const request = (name: string, bytes: Uint8Array<ArrayBuffer>, type = "application/pdf") => {
   const form = new FormData()
   form.set("file", new File([bytes], name, { type }))
   return new Request("https://example.test/upload", { method: "POST", body: form })
@@ -55,7 +55,7 @@ describe("file content storage on real D1/R2 bindings", () => {
   })
 
   it("rejects a client hash and keeps different content separate despite equal filenames", async () => {
-    const upload = (bytes: Uint8Array) => {
+    const upload = (bytes: Uint8Array<ArrayBuffer>) => {
       const form = new FormData()
       form.set("file", new File([bytes], "same.pdf", { type: "application/pdf" }))
       return handleAttachmentUpload(new Request("https://example.test/upload", { method: "POST", body: form }), bindings.COMMUNITY_MEDIA)
@@ -81,7 +81,12 @@ describe("file content storage on real D1/R2 bindings", () => {
     const make = (width: number) => {
       const form = new FormData()
       form.set("file", new File([original], "picture.png", { type: "image/png" }))
-      form.set("thumbnail", new File([structuredJpegFixture(width, 10)], "thumbnail.jpg", { type: "image/jpeg" }))
+      form.set(
+        "thumbnail",
+        new File([Uint8Array.from(structuredJpegFixture(width, 10))], "thumbnail.jpg", {
+          type: "image/jpeg",
+        }),
+      )
       return new Request("https://example.test/upload", { method: "POST", body: form })
     }
     const a = await handleAttachmentUpload(make(10), bindings.COMMUNITY_MEDIA)

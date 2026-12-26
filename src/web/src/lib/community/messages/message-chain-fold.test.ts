@@ -33,7 +33,7 @@ function foldItems(
   } = {},
 ): FlatItem[] {
   return flattenMessageItems(
-    messages, opts.newDividerBefore, false, false, false, VIEWER_ID, undefined, undefined, false, undefined,
+    [...messages], opts.newDividerBefore, false, false, false, VIEWER_ID, undefined, undefined, false, undefined,
     opts.pinnedOrTaskIds, false,
     { enabled: true, viewerUserId: VIEWER_ID, expandedGroups: opts.expandedGroups, unfoldableIds: opts.unfoldableIds },
     opts.pinnedOrTaskIds,

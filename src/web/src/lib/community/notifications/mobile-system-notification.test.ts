@@ -78,8 +78,8 @@ function registrationDeps(
   overrides: Partial<MobileSystemNotificationRegistrationDeps> = {},
 ): MobileSystemNotificationRegistrationDeps {
   return {
-    checkPermission: vi.fn(async () => "granted"),
-    requestPermission: vi.fn(async () => "granted"),
+    checkPermission: vi.fn(async () => "granted" as const),
+    requestPermission: vi.fn(async () => "granted" as const),
     snapshot: vi.fn(async () => snapshot()),
     register: vi.fn(async () => undefined),
     acknowledge: vi.fn(async () => undefined),
@@ -356,7 +356,8 @@ describe("mobile notification HTTP adapter", () => {
   })
 
   it("posts the exact registration with same-origin cookies", async () => {
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ device: {} }), { status: 200 }))
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ device: {} }), { status: 200 }))
     await postMobileSystemNotificationRegistration(snapshot({ previousProviderToken: token1 }), fetchImpl, { accountId: "user-a" })
     expect(fetchImpl).toHaveBeenCalledOnce()
     const [url, init] = fetchImpl.mock.calls[0]
@@ -399,7 +400,7 @@ describe("mobile notification HTTP adapter", () => {
 
   it("orders logout deletion after an active POST and suppresses later registration", async () => {
     const calls: string[] = []
-    let releasePost = () => undefined
+    let releasePost: () => void = () => {}
     const blockedPost = new Promise<void>((resolve) => { releasePost = resolve })
     const post = postMobileSystemNotificationRegistration(snapshot(), async () => {
       calls.push("post:start")
@@ -432,8 +433,14 @@ describe("mobile notification registration controller", () => {
   it("requests permission once, posts, then acknowledges the exact sent token", async () => {
     const calls: string[] = []
     const deps = registrationDeps({
-      checkPermission: vi.fn(async () => { calls.push("check"); return "prompt" }),
-      requestPermission: vi.fn(async () => { calls.push("request"); return "granted" }),
+      checkPermission: vi.fn(async () => {
+        calls.push("check")
+        return "prompt" as const
+      }),
+      requestPermission: vi.fn(async () => {
+        calls.push("request")
+        return "granted" as const
+      }),
       snapshot: vi.fn(async () => { calls.push("snapshot"); return snapshot() }),
       register: vi.fn(async () => { calls.push("post") }),
       acknowledge: vi.fn(async (token) => { calls.push(`ack:${token}`) }),
@@ -445,7 +452,7 @@ describe("mobile notification registration controller", () => {
 
   it("disables a denied installation with token proof and waits for a native signal when no token exists", async () => {
     const denied = registrationDeps({
-      checkPermission: vi.fn(async () => "denied"),
+      checkPermission: vi.fn(async () => "denied" as const),
     })
     await createMobileSystemNotificationRegistrationController(denied).sync(true)
     expect(denied.unregister).toHaveBeenCalledWith(installationId, { providerToken: token0 })
@@ -472,7 +479,10 @@ describe("mobile notification registration controller", () => {
 
     const calls: string[] = []
     const deps = registrationDeps({
-      checkPermission: vi.fn(async () => { calls.push("check"); return "prompt" }),
+      checkPermission: vi.fn(async () => {
+        calls.push("check")
+        return "prompt" as const
+      }),
       snapshot: vi.fn(async () => { calls.push("snapshot"); return snapshot({ previousProviderToken: token1 }) }),
       unregister: vi.fn(async (_id, proof) => { calls.push(`unregister:${proof?.providerToken}:${proof?.previousProviderToken}`) }),
       readPendingUnregistration: readPendingMobileSystemNotificationUnregistration,
@@ -485,7 +495,7 @@ describe("mobile notification registration controller", () => {
   })
 
   it("serializes concurrent signals and coalesces them into one rerun", async () => {
-    let release = () => undefined
+    let release: () => void = () => {}
     const blocked = new Promise<void>((resolve) => { release = resolve })
     let concurrent = 0
     let peak = 0
@@ -571,7 +581,7 @@ describe("mobile notification registration controller", () => {
   })
 
   it("preserves an interactive prompt when an active run fails before its rerun", async () => {
-    let rejectFirst = (_error: Error) => undefined
+    let rejectFirst: (error: Error) => void = () => {}
     const firstCheck = new Promise<never>((_resolve, reject) => { rejectFirst = reject })
     const deps = registrationDeps({
       checkPermission: vi.fn()

@@ -89,7 +89,7 @@ describe("rankChannelRefItems", () => {
   })
 
   it("exits suggestion via allow() once a query contains a second slash (Unix/API paths)", () => {
-    const ext = buildCommunityChannelRefExtension({
+    const ext = buildChannelRef({
       editorRef: { current: editor as never },
       canSuggest: () => true,
       candidatesRef: { current: [] },
@@ -118,9 +118,9 @@ function getItemsCallback(
   const opts = config.addOptions?.() ?? (ext as unknown as { options?: { suggestion?: { items?: unknown; allowToIncludeChar?: boolean } } }).options
   const suggestion = opts?.suggestion
   expect(suggestion?.allowToIncludeChar).toBe(true)
-  const items = suggestion?.items
+  const items = suggestion?.items as ((props: unknown) => ChannelRefCandidate[]) | undefined
   if (!items) throw new Error("suggestion.items not found")
-  return (props) => items({ ...props, editor } as never)
+  return (props) => items({ ...props, editor })
 }
 
 type RenderNodeProps = {
@@ -131,6 +131,7 @@ type RenderNodeProps = {
       id?: string | null
       serverId?: string | null
       serverName?: string | null
+      serverDiscriminator?: string | null
     }
   }
 }
@@ -171,9 +172,9 @@ function getExitCallback(
   const opts = config.addOptions?.() ?? (ext as unknown as { options?: { suggestion?: { render?: unknown } } }).options
   const render = (opts?.suggestion as { render?: () => { onExit?: unknown } } | undefined)?.render
   if (!render) throw new Error("suggestion.render not found")
-  const onExit = render().onExit as (() => void) | undefined
+  const onExit = render().onExit as ((props: unknown) => void) | undefined
   if (!onExit) throw new Error("suggestion.onExit not found")
-  return () => onExit({ editor } as never)
+  return () => onExit({ editor })
 }
 
 function getPopupLifecycleCallbacks(
@@ -439,7 +440,7 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
       items,
       selectedIndex: 0,
       command: vi.fn(),
-      rect: null,
+      getRect: null,
     })
     const onKeyDown = getKeyDownCallback(ext)
 
@@ -481,7 +482,7 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
 
   it("IME composition bails (returns false) even with the popup open", () => {
     const items = [candidate("c1", "a")]
-    const { ext } = build(items, { items, selectedIndex: 0, command: vi.fn(), rect: null })
+    const { ext } = build(items, { items, selectedIndex: 0, command: vi.fn(), getRect: null })
     const onKeyDown = getKeyDownCallback(ext)
     const enter = { key: "Enter", preventDefault: vi.fn(), isComposing: true } as unknown as KeyboardEvent
     expect(onKeyDown({ event: enter })).toBe(false)
@@ -490,7 +491,7 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
   it("selecting a candidate via Enter preserves the discriminator via toChannelRefCommandProps", () => {
     const command = vi.fn()
     const items = [candidate("chn_1", "general", "srv_1", "Studio")]
-    const { ext, setPopup } = build(items, { items, selectedIndex: 0, command, rect: null })
+    const { ext, setPopup } = build(items, { items, selectedIndex: 0, command, getRect: null })
     const onKeyDown = getKeyDownCallback(ext)
     const enter = { key: "Enter", preventDefault: vi.fn(), isComposing: false } as unknown as KeyboardEvent
     expect(onKeyDown({ event: enter })).toBe(true)
@@ -505,7 +506,7 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
   it("Tab also selects the highlighted candidate", () => {
     const command = vi.fn()
     const items = [candidate("chn_1", "general", "srv_1", "Studio")]
-    const { ext } = build(items, { items, selectedIndex: 0, command, rect: null })
+    const { ext } = build(items, { items, selectedIndex: 0, command, getRect: null })
     const onKeyDown = getKeyDownCallback(ext)
     const tab = { key: "Tab", preventDefault: vi.fn(), isComposing: false } as unknown as KeyboardEvent
     expect(onKeyDown({ event: tab })).toBe(true)

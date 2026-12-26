@@ -144,7 +144,7 @@ describe("useForwardPicker", () => {
     id: "srv-1",
     name: "Alook",
     discriminator: "5620",
-    description: null,
+    description: "",
     icon: null,
     ownerId: "u-owner",
     categories: [

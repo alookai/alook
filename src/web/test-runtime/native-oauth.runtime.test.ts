@@ -7,6 +7,10 @@ import { describe, expect, it } from "vitest"
 
 const runtimeEnv = env as unknown as WebDbRuntimeEnv
 
+function createSessionDb(session: D1DatabaseSession) {
+  return createDb(session as unknown as Parameters<typeof createDb>[0])
+}
+
 function registration(id: string, instanceKeyHash: string) {
   return {
     id,
@@ -25,8 +29,8 @@ describe("native OAuth CAS in real workerd D1", () => {
     const firstId = `native_parallel_a_${suffix}`
     const secondId = `native_parallel_b_${suffix}`
     const instanceKeyHash = suffix.padEnd(64, "a")
-    const firstDb = createDb(runtimeEnv.DB.withSession("first-primary"))
-    const secondDb = createDb(runtimeEnv.DB.withSession("first-primary"))
+    const firstDb = createSessionDb(runtimeEnv.DB.withSession("first-primary"))
+    const secondDb = createSessionDb(runtimeEnv.DB.withSession("first-primary"))
 
     try {
       const settled = await Promise.allSettled([
@@ -70,9 +74,9 @@ describe("native OAuth CAS in real workerd D1", () => {
       pkceChallenge: "c".repeat(43),
       handoffCodeHash: codeHash,
     }
-    const setupDb = createDb(runtimeEnv.DB.withSession("first-primary"))
-    const firstDb = createDb(runtimeEnv.DB.withSession("first-primary"))
-    const secondDb = createDb(runtimeEnv.DB.withSession("first-primary"))
+    const setupDb = createSessionDb(runtimeEnv.DB.withSession("first-primary"))
+    const firstDb = createSessionDb(runtimeEnv.DB.withSession("first-primary"))
+    const secondDb = createSessionDb(runtimeEnv.DB.withSession("first-primary"))
     const now = 1_788_531_200_000
 
     try {
@@ -128,7 +132,7 @@ describe("native OAuth CAS in real workerd D1", () => {
     const instanceKeyHash = suffix.padEnd(64, "a")
     const codeHash = "d".repeat(64)
     const now = 1_788_531_200_000
-    const db = createDb(runtimeEnv.DB.withSession("first-primary"))
+    const db = createSessionDb(runtimeEnv.DB.withSession("first-primary"))
 
     try {
       await queries.nativeOauth.registerAttempt(

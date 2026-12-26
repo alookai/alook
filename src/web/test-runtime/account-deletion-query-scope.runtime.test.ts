@@ -15,7 +15,12 @@ it("bounds account snapshots and deletion as unrelated live accounts and read st
   const mutationDb = createDb(raw)
   let mutations: { sql: string; params: unknown[] }[] = []
   const execute = mutationDb.batch.bind(mutationDb)
-  mutationDb.batch = (async statements => { mutations = statements.map(s => s.toSQL()); return execute(statements) }) as typeof mutationDb.batch
+  mutationDb.batch = (async (statements) => {
+    mutations = statements.map((s) =>
+      (s as unknown as { toSQL(): { sql: string; params: unknown[] } }).toSQL(),
+    )
+    return execute(statements)
+  }) as typeof mutationDb.batch
   await raw.batch([
     raw.prepare("INSERT INTO user(id,name,email,discriminator) VALUES(?,?,?,'0001')").bind(reader, reader, `${reader}@test.example`),
     raw.prepare("INSERT INTO community_channel(id,type,created_at) VALUES(?,'dm','2026-01-01')").bind(channel),

@@ -13,10 +13,11 @@ import { CONVERSATION_READ_TIMEOUT_MS } from "@/lib/community/navigation/convers
 import { communityKeys } from "@/lib/query-keys"
 import { forumConversationEntryFixture } from "@/test/conversation-entry-fixtures"
 import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 
 const apiFetchMock = vi.fn()
-const useForumTagsMock = vi.fn(() => ({
+const useForumTagsMock = vi.fn((..._args: unknown[]) => ({
   data: { tags: ["bug"] },
   isSuccess: true,
 }))
@@ -42,7 +43,12 @@ async function projectPages(pages: ForumFeedTransportPage[], canonical?: Readonl
   for (const page of pages) apiFetchMock.mockResolvedValueOnce(page)
   const data = await client.infiniteQuery({ queryKey: communityKeys.forumFeed("forum_1", null), queryFn: forumFeedPageQueryFn("forum_1", null, client), initialPageParam: null as string | null, getNextPageParam: (last) => last.hasMore ? last.nextCursor : undefined, pages: pages.length })
   const registry = getCommunityDbRegistry(client)!
-  return mapForumFeedPages(data.pages, canonical ?? new Map(getCanonicalCommunityMessages(client).map((row) => [row.id, row])), new Map(getCanonicalCommunityChannels(client).map((row) => [row.id, row])), new Map([...registry.collections.profiles.values()].map((row) => [row.id, row])))
+  return mapForumFeedPages(
+    data.pages,
+    canonical ?? new Map(getCanonicalCommunityMessages(client).map((row) => [row.id, presentCanonicalMessage(row)])),
+    new Map(getCanonicalCommunityChannels(client).map((row) => [row.id, row])),
+    new Map([...registry.collections.profiles.values()].map((row) => [row.id, row])),
+  )
 }
 
 const emptyIncluded = {
@@ -180,7 +186,15 @@ describe("forumFeedPageQueryFn", () => {
   it("seeds opener and participant profiles while returning only the ID window", async () => {
     const page = forumFeedScenarioFixture("forum_one", {
       serverId: "server_1", parentType: "forum",
-      threads: [{ id: "thread_1", name: "post", creatorId: "author_1", messageCount: 1, parentMessageId: "m1", lastMessageAt: null, createdAt: "", activityAt: "" }],
+      threads: [{
+        id: "thread_1",
+        name: "post",
+        creatorId: "author_1",
+        messageCount: 1,
+        parentMessageId: "m1",
+        lastMessageAt: null,
+        createdAt: "",
+      }],
       included: {
         parentMessages: [{
           id: "m1",
@@ -218,7 +232,15 @@ describe("mapForumFeedPages", () => {
     const preview = "preview".repeat(30)
     const result = await projectPages([forumFeedScenarioFixture("forum_1", {
       serverId: "server_1", parentType: "forum", hasMore: false,
-      threads: [{ id: "post", name: "Fallback", creatorId: "u1", messageCount: 0, parentMessageId: "opener", lastMessageAt: null, createdAt: "created", activityAt: "created" }],
+      threads: [{
+        id: "post",
+        name: "Fallback",
+        creatorId: "u1",
+        messageCount: 0,
+        parentMessageId: "opener",
+        lastMessageAt: null,
+        createdAt: "created",
+      }],
       included: { ...emptyIncluded, parentMessages: [{ id: "opener", channelId: "forum_1", seq: 0, content: "   ", authorId: "u1", authorName: "A", authorImage: null, authorAvatarVersion: 0 }], firstMessages: [{ channelId: "post", content: preview }] },
     })])
     expect(result).toHaveLength(1)
@@ -227,14 +249,32 @@ describe("mapForumFeedPages", () => {
     const firstId = getCommunityDbRegistry(client)!.collections.channels.get("post")!.firstMessageId!
     patchCanonicalCommunityMessage(client, firstId, (row) => ({ ...row, content: updatedPreview }))
     const registry = getCommunityDbRegistry(client)!
-    const projected = mapForumFeedPages([{ serverId: "server_1", parentType: "forum", threads: [{ id: "post", openerMessageId: "opener", participantIds: [] }], hasMore: false }], new Map(getCanonicalCommunityMessages(client).map((row) => [row.id, row])), new Map(getCanonicalCommunityChannels(client).map((row) => [row.id, row])), new Map([...registry.collections.profiles.values()].map((row) => [row.id, row])))
+    const projected = mapForumFeedPages(
+      [{
+        serverId: "server_1",
+        parentType: "forum",
+        threads: [{ id: "post", openerMessageId: "opener", participantIds: [] }],
+        hasMore: false,
+      }],
+      new Map(getCanonicalCommunityMessages(client).map((row) => [row.id, presentCanonicalMessage(row)])),
+      new Map(getCanonicalCommunityChannels(client).map((row) => [row.id, row])),
+      new Map([...registry.collections.profiles.values()].map((row) => [row.id, row])),
+    )
     expect(projected[0]).toMatchObject({ lastMessageAt: "", parent: { text: updatedPreview }, preview: updatedPreview, parentSeq: 0 })
   })
   it("keeps one operation baseline across pages and excludes duplicate profile publications", async () => {
     const registry = getCommunityDbRegistry(client)!
     const page = (id: string, name: string, more: boolean): ForumFeedTransportPage => (forumFeedScenarioFixture("forum_1", {
       serverId: "server_1", parentType: "forum", hasMore: more, ...(more ? { nextCursor: "next" } : {}),
-      threads: [{ id, name: id, creatorId: "author", messageCount: 1, parentMessageId: `opener_${id}`, createdAt: "2026-08-08T00:00:00.000Z", lastMessageAt: null, activityAt: "2026-08-08T00:00:00.000Z" }],
+      threads: [{
+        id,
+        name: id,
+        creatorId: "author",
+        messageCount: 1,
+        parentMessageId: `opener_${id}`,
+        createdAt: "2026-08-08T00:00:00.000Z",
+        lastMessageAt: null,
+      }],
       included: { parentMessages: [{ id: `opener_${id}`, channelId: "forum_1", seq: 1, content: id, authorId: "author", authorName: name, authorImage: null, authorAvatarVersion: 0 }], firstMessages: [], tags: [], participants: [{ channelId: id, userId: "author", userName: name, userImage: null, userAvatarVersion: 0 }] },
     }))
     let release!: (value: ForumFeedTransportPage) => void
@@ -308,7 +348,6 @@ describe("mapForumFeedPages", () => {
             parentMessageId: "m2",
             lastMessageAt: "2026-08-08T02:00:00.000Z",
             createdAt: "2026-08-08T00:00:00.000Z",
-            activityAt: "2026-08-08T02:00:00.000Z",
           },
           {
             id: "t1",
@@ -318,7 +357,6 @@ describe("mapForumFeedPages", () => {
             parentMessageId: "m1",
             lastMessageAt: null,
             createdAt: "2026-08-08T01:00:00.000Z",
-            activityAt: "2026-08-08T01:00:00.000Z",
           },
         ],
         included: {
@@ -348,7 +386,6 @@ describe("mapForumFeedPages", () => {
             parentMessageId: "m2",
             lastMessageAt: null,
             createdAt: "2026-08-07T00:00:00.000Z",
-            activityAt: "2026-08-07T00:00:00.000Z",
           },
         ],
         included: { ...emptyIncluded,
@@ -397,7 +434,6 @@ describe("mapForumFeedPages", () => {
         parentMessageId: "opener-1",
         lastMessageAt: null,
         createdAt: "2026-08-08T00:00:00.000Z",
-        activityAt: "2026-08-08T00:00:00.000Z",
       }],
       included: {
         parentMessages: [{
@@ -553,7 +589,6 @@ describe("useForumFeed", () => {
           parentMessageId: openerId,
           lastMessageAt: createdAt,
           createdAt,
-          activityAt: createdAt,
           ...(pageIndex === 0 ? { pinnedAt: "2026-08-10T00:00:00.000Z" } : {}),
         }],
         included: {

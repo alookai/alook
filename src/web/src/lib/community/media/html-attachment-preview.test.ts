@@ -1,5 +1,20 @@
-import { JSDOM } from "jsdom"
+import { createRequire } from "node:module"
 import { describe, expect, it, vi } from "vitest"
+
+type JsdomWindow = Window & typeof globalThis
+interface JsdomOptions {
+  url?: string
+  runScripts?: "dangerously" | "outside-only"
+  pretendToBeVisual?: boolean
+  beforeParse?: (window: JsdomWindow) => void
+}
+interface JsdomInstance {
+  window: JsdomWindow
+}
+interface JsdomConstructor {
+  new (html?: string, options?: JsdomOptions): JsdomInstance
+}
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: JsdomConstructor }
 import {
   buildHtmlPreviewCsp,
   HTML_PREVIEW_CSP,

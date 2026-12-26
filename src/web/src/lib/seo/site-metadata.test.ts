@@ -62,7 +62,7 @@ describe("canonical site metadata", () => {
     expect(layoutSource).toContain("webviewGestureContainmentBootstrapScript")
 
     const runGesture = (pathname: string, nativeTop: boolean) => {
-      let listener: ((event: { preventDefault: () => void }) => void) | null = null
+      const listeners: Array<(event: { preventDefault: () => void }) => void> = []
       const win: Record<string, unknown> = nativeTop
         ? { __ALOOK_NATIVE_RUNTIME__: { platform: "ios", formFactor: "mobile" } }
         : {}
@@ -72,12 +72,12 @@ describe("canonical site metadata", () => {
         location: { pathname },
         document: {
           addEventListener: (name: string, fn: (event: { preventDefault: () => void }) => void) => {
-            if (name === "gesturestart") listener = fn
+            if (name === "gesturestart") listeners.push(fn)
           },
         },
       })
       let prevented = false
-      listener?.({ preventDefault: () => { prevented = true } })
+      listeners.at(-1)?.({ preventDefault: () => { prevented = true } })
       return prevented
     }
 

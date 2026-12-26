@@ -164,7 +164,9 @@ describe("flattenMessageItems", () => {
     const anchor = msg({ id: "anchor", createdAt: "2026-01-01T12:01:00.000Z" })
     const original = flattenMessageItems([anchor], "anchor").find(item => item.kind === "message")!
     const next = flattenMessageItems([msg({ id: "older", createdAt: "2026-01-01T12:00:00.000Z" }), anchor], undefined)
-      .find(item => item.kind === "message" && item.m.id === "anchor")!
+      .find((item): item is Extract<typeof original, { kind: "message" }> =>
+        item.kind === "message" && item.m.id === "anchor",
+      )!
     expect(next.key).toBe(original.key)
     expect(next).not.toHaveProperty("dateLabel")
     expect(next).not.toHaveProperty("newDivider")
@@ -769,7 +771,7 @@ describe("stabilizeFirstRowGrouping", () => {
         createdAt: "2026-01-01T10:01:30.000Z",
         content: "",
         deletedAt: "2026-01-01T10:02:00.000Z",
-        thread: { id: "th_4", messageCount: 2, lastReplyAt: "2026-01-01T10:01:45.000Z" },
+        thread: { id: "th_4", name: null, messageCount: 2, lastReplyAt: "2026-01-01T10:01:45.000Z" },
       }),
       msg({ id: "m5", createdAt: "2026-01-01T10:02:00.000Z" }),
     ], undefined).filter((item) => item.kind === "message")

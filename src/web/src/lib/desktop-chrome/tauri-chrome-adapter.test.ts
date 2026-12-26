@@ -8,7 +8,7 @@ import {
 const modeMocks = vi.hoisted(() => ({
   tauri: true,
   desktop: true,
-  invoke: vi.fn(async () => ({ registrationId: 7 })),
+  invoke: vi.fn(async (..._args: unknown[]) => ({ registrationId: 7 })),
 }))
 
 vi.mock("@alook/shared/mode", () => ({

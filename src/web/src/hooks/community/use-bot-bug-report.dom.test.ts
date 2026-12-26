@@ -188,7 +188,7 @@ describe("bug-report client state", () => {
       terminal: true,
       clientNonce: "nonce-old",
       reportId: "dbr_old",
-      errorCode: "offline",
+      errorCode: "offline" as const,
     }
     const randomUUID = vi.fn(() => "nonce-new")
     const next = startBugReportAttempt(failed, randomUUID)

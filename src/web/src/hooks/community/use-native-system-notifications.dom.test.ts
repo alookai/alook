@@ -23,7 +23,7 @@ const hookMocks = vi.hoisted(() => ({
   ack: vi.fn(async () => undefined),
   clearViewer: vi.fn(async () => undefined),
   dismiss: vi.fn(async () => undefined),
-  dismissConversation: vi.fn(async () => undefined),
+  dismissConversation: vi.fn(async (): Promise<void> => undefined),
   revalidate: vi.fn(),
   mobileListen: vi.fn(),
   mobileCheck: vi.fn(),
@@ -100,13 +100,36 @@ const activation: DesktopSystemNotificationActivation = {
 const target = { kind: "server" as const, serverId: "server_1", channelId: "channel_1" }
 const consumer = { current: null as NativeNotificationConversationConsumer | null }
 let intentRevision = 0
-let route: { frame: ReturnType<typeof normalizeCommunityHref> & {revision:number}; navigation: CommunityNavigationController; breakpoint: "desktop"; notificationConsumer: typeof consumer }
+let route: {
+  frame: ReturnType<typeof normalizeCommunityHref> & { revision: number }
+  navigation: CommunityNavigationController
+  breakpoint: "desktop"
+  notificationConsumer: typeof consumer
+  ownerDeleteRouteScope: undefined
+}
 function setRoute(href: string, pending = false) {
-  route = { breakpoint:"desktop", notificationConsumer:consumer, frame:{...normalizeCommunityHref(href),revision:intentRevision}, navigation:{
-    publishedHref:href, navigationPending:pending, pendingHref:pending ? href : null,
-    captureIntent:()=>{const revision=intentRevision;return ()=>revision===intentRevision},
-    push:vi.fn(), pushImmediate:vi.fn(()=>{intentRevision++}), replace:vi.fn(), resolveAndPush:vi.fn(), cancelPendingNavigation:vi.fn(),
-  }}
+  route = {
+    breakpoint: "desktop",
+    notificationConsumer: consumer,
+    ownerDeleteRouteScope: undefined,
+    frame: { ...normalizeCommunityHref(href), revision: intentRevision },
+    navigation: {
+      publishedHref: href,
+      navigationPending: pending,
+      pendingHref: pending ? href : null,
+      captureIntent: () => {
+        const revision = intentRevision
+        return () => revision === intentRevision
+      },
+      push: vi.fn(),
+      pushImmediate: vi.fn(() => {
+        intentRevision++
+      }),
+      replace: vi.fn(),
+      resolveAndPush: vi.fn(),
+      cancelPendingNavigation: vi.fn(),
+    },
+  }
 }
 const wrapper = ({children}:PropsWithChildren) => createElement(CommunityRouteContext,{value:route},children)
 function useNotifications() { return useNativeSystemNotifications("viewer", route.frame, route.navigation, consumer) }

@@ -2,7 +2,8 @@ import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { channelResourceFixture, messageResourceFixture, forumFeedScenarioFixture } from "@/test/community-resource-fixtures"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it } from "vitest"
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityMessageResource, CommunityWsEvent } from "@alook/shared"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import {
   createCommunityDbRegistry,
   registerCommunityDbRegistry,
@@ -78,7 +79,6 @@ describe("embedded message surface ownership", () => {
         parentMessageId: "m1",
         lastMessageAt: transport.createdAt!,
         createdAt: transport.createdAt!,
-        activityAt: transport.createdAt!,
       }],
       included: {
         parentMessages: [{
@@ -108,7 +108,7 @@ describe("embedded message surface ownership", () => {
       parentChannelId: "c1",
     }
     const canonical = () => new Map(
-      getCanonicalCommunityMessages(queryClient).map((message) => [message.id, message as Msg]),
+      getCanonicalCommunityMessages(queryClient).map((message) => [message.id, presentCanonicalMessage(message)]),
     )
     const channels = () => new Map(getCanonicalCommunityChannels(queryClient).map((row) => [row.id, row]))
     const projectEverySurface = () => ({
@@ -163,7 +163,7 @@ describe("embedded message surface ownership", () => {
       seq: 1,
       content: "legacy embedded payload",
       createdAt: "2026-09-26T00:00:00.000Z",
-    } as Msg
+    } as unknown as CommunityMessageResource
 
     expect(() => publishCommunityEmbeddedMessages(queryClient, {
       entries: [{ channelId: "c1", message: transport }],

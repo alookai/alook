@@ -286,7 +286,7 @@ describe("useSendMessage — happy path", () => {
         localUploads: [{ file: new File(["local"], "notes.txt", { type: "text/plain" }), previewObjectUrl: "blob:owned" }],
       })
       runtime.messageStream.actions.dispatch(scope, { type: "uploadSettled", nonce: "n1", attachments: [remoteAttachment] })
-      let release!: (value: { message: ReturnType<typeof postedMessage> }) => void
+      let release!: (value: unknown) => void
       apiFetchMock.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
       const mod = await loadMod()
       mountHook(() => mod.useSendMessage())
@@ -372,7 +372,7 @@ describe("useSendMessage — happy path", () => {
     mountHook(() => mod.useSendMessage()) // populate capturedConfig
     await runMutation(makeSendArgs("ch_1", "hi", "n1"))
 
-    const cache = capturedQc.getQueryData<{ pages: { messages: Msg[] }[] }>(
+    const cache = capturedQc.getQueryData<{ pages: { ids: string[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
@@ -451,7 +451,7 @@ describe("useSendMessage — rollback", () => {
     )
     mountHook(() => mod.useSendMessage())
     await runMutation(makeSendArgs("ch_1", "hi", "n1")).catch(() => { })
-    const cache = capturedQc.getQueryData<{ pages: { messages: { id: string; failed?: boolean }[] }[] }>(
+    const cache = capturedQc.getQueryData<{ pages: { ids: string[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
@@ -654,7 +654,7 @@ describe("useSendMessage — 429 rate limit fires a toast + marks failed", () =>
       { nonce: "n1", tempId: "temp_n1", message: { type: "chat", content: "hi" }, localUploads: [] },
     )
     await runMutation(makeSendArgs("ch_1", "hi", "n1")).catch(() => { })
-    const cache = capturedQc.getQueryData<{ pages: { messages: { failed?: boolean }[] }[] }>(
+    const cache = capturedQc.getQueryData<{ pages: { ids: string[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
@@ -690,7 +690,7 @@ describe("useSendMessage — no blocked branch on channel path", () => {
       { nonce: "n1", tempId: "temp_n1", message: { type: "chat", content: "hi" }, localUploads: [] },
     )
     await runMutation(makeSendArgs("ch_1", "hi", "n1")).catch(() => { })
-    const cache = capturedQc.getQueryData<{ pages: { messages: { failed?: boolean }[] }[] }>(
+    const cache = capturedQc.getQueryData<{ pages: { ids: string[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
@@ -1569,7 +1569,10 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
         type: "community:message.create",
         channelId: "ch_1",
         profiles: messageProfilesFixture([peerReply]),
-        message: peerReply,
+        message: peerReply as unknown as Extract<
+          Parameters<typeof projectCommunityWsEventToDb>[1],
+          { type: "community:message.create" }
+        >["message"],
       })
     })
     expect(
@@ -2002,7 +2005,7 @@ describe("useReplyInboxChannel", () => {
       content: "See attached",
       nonce: "nonce-att",
       replyToId: "m_orig",
-      mentionType: "user",
+      mentionType: "everyone",
       attachments: [{ file }],
     })
 
@@ -2021,7 +2024,7 @@ describe("useReplyInboxChannel", () => {
           content: "See attached",
           nonce: "nonce-att",
           replyToId: "m_orig",
-          mentionType: "user",
+          mentionType: "everyone",
           attachments: ["att_1"],
         }),
       }),

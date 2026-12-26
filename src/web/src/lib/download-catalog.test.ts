@@ -80,10 +80,13 @@ describe("public installer selection", () => {
     { size: "1000" },
     { state: "new" },
   ])("rejects an unqualified installer without publishing it: %j", (patch) => {
-    const candidate = release("1.0.0")
-    candidate.assets = candidate.assets.map((item) =>
-      item.name.endsWith("_aarch64.dmg") ? { ...item, ...patch } : item,
-    )
+    const base = release("1.0.0")
+    const candidate = {
+      ...base,
+      assets: base.assets.map((item) =>
+        item.name.endsWith("_aarch64.dmg") ? { ...item, ...patch } : item,
+      ),
+    }
     expect(selectDownloadInstallers([candidate]).some((item) => item.id === "mac-arm")).toBe(false)
   })
 

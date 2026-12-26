@@ -67,13 +67,17 @@ describe("owner-delete scope eviction", () => {
     expect(observeOwnerServerDeleteRouteCommit(queryClient, "/c/me")).toEqual([deletedServerId])
     expect(flushOwnerServerDeleteRouteCommit(queryClient)).toEqual([deletedServerId])
     expect(queryClient.getQueryState(communityKeys.server(deletedServerId))).toBeUndefined()
-    expect(removeQueries.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)))).toHaveLength(1)
+    expect(removeQueries.mock.calls.filter(([filters]) =>
+      JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)),
+    )).toHaveLength(1)
     expect(isOwnerServerDeleteRouteProtected(queryClient, deletedServerId)).toBe(false)
     expect(isOwnerServerDeleteRouteProtected(queryClient, deletedServerId, token)).toBe(true)
 
     expect(evictServerChannelScopes(queryClient, deletedServerId)).toBe(false)
     expect(flushOwnerServerDeleteRouteCommit(queryClient)).toEqual([])
-    expect(removeQueries.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)))).toHaveLength(1)
+    expect(removeQueries.mock.calls.filter(([filters]) =>
+      JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)),
+    )).toHaveLength(1)
   })
 
   it("keeps unrelated Servers immediate and releases a cancelled attempt", () => {
@@ -115,10 +119,14 @@ describe("owner-delete scope eviction", () => {
     expect(flushOwnerServerDeleteAfterSuccess(queryClient, deletedServerId)).toBe(true)
 
     expect(queryClient.getQueryState(communityKeys.server(deletedServerId))).toBeUndefined()
-    expect(removeQueries.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)))).toHaveLength(1)
+    expect(removeQueries.mock.calls.filter(([filters]) =>
+      JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)),
+    )).toHaveLength(1)
     expect(flushOwnerServerDeleteAfterSuccess(queryClient, deletedServerId)).toBe(false)
     expect(flushOwnerServerDeleteRouteCommit(queryClient)).toEqual([])
-    expect(removeQueries.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)))).toHaveLength(1)
+    expect(removeQueries.mock.calls.filter(([filters]) =>
+      JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)),
+    )).toHaveLength(1)
   })
 
   it("uses the latest committed route fact at DELETE success", () => {
@@ -142,6 +150,8 @@ describe("owner-delete scope eviction", () => {
 
     expect(observeOwnerServerDeleteRouteCommit(queryClient, "/c/me")).toEqual([deletedServerId])
     expect(flushOwnerServerDeleteRouteCommit(queryClient)).toEqual([deletedServerId])
-    expect(removeQueries.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)))).toHaveLength(1)
+    expect(removeQueries.mock.calls.filter(([filters]) =>
+      JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.server(deletedServerId)),
+    )).toHaveLength(1)
   })
 })

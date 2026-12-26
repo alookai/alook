@@ -73,6 +73,11 @@ function makeSizedMessages(count: number, prefix: string, height = 184, startInd
   return items
 }
 
+function sizedMessage(id: string, height: number) {
+  scrollFixture.bodyHeights.set(id, height)
+  return message(id)
+}
+
 function mockNoReducedMotion(preserveOtherQueries = false) {
   const original = window.matchMedia.bind(window)
   const fallback = createMatchMediaMock(false)
@@ -715,7 +720,7 @@ describe("useConversationScroll", () => {
     recording = true
 
     const initialBeforeHeight = scrollFixture.height
-    const tallSent1 = message("local-mobile-kb-close", 120)
+    const tallSent1 = sizedMessage("local-mobile-kb-close", 120)
     h.update({ items: [...h.input.items, tallSent1], localSubmitVersion: 1 })
     expect(smooth.smoothCalls).toHaveLength(0)
     expect(h.root.scrollTop).toBe(maxScrollOf(h.root))
@@ -735,7 +740,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(Math.abs(h.root.scrollTop - maxAfterKbClose)).toBeLessThanOrEqual(1)
 
-    const tallSent2 = message("local-mobile-kb-open", 120)
+    const tallSent2 = sizedMessage("local-mobile-kb-open", 120)
     h.update({ items: [...h.input.items, tallSent2], localSubmitVersion: 2 })
     expect(smooth.smoothCalls).toHaveLength(0)
     expect(h.root.scrollTop).toBe(maxScrollOf(h.root))
@@ -746,7 +751,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    const tallSent3 = message("local-mobile-tail-pad", 120)
+    const tallSent3 = sizedMessage("local-mobile-tail-pad", 120)
     h.update({ items: [...h.input.items, tallSent3], localSubmitVersion: 3 })
     h.update({ tailPaddingEnd: 64 })
     resize()
@@ -755,7 +760,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    const tallSent4 = message("local-mobile-clamp-scroll", 120)
+    const tallSent4 = sizedMessage("local-mobile-clamp-scroll", 120)
     h.update({ items: [...h.input.items, tallSent4], localSubmitVersion: 4 })
     scrollFixture.height = initialBeforeHeight + 280
     setScrollAndDispatch(h.root, Math.max(0, maxScrollOf(h.root)))
@@ -779,7 +784,7 @@ describe("useConversationScroll", () => {
     onReadingMessage.mockClear()
 
     smooth.clear()
-    h.update({ items: [...h.input.items, message("history-resize-1", 120)], localSubmitVersion: 1 })
+    h.update({ items: [...h.input.items, sizedMessage("history-resize-1", 120)], localSubmitVersion: 1 })
     expect(scrollFixture.latest.belowCount).toBe(0)
     expect(smooth.targets().at(-1)).toBe(maxScrollOf(h.root))
 
@@ -802,7 +807,7 @@ describe("useConversationScroll", () => {
 
     h.move(maxScrollOf(h.root) - 160)
     expect(scrollFixture.latest.followingTail).toBe(false)
-    h.update({ items: [...h.input.items, message("history-resize-clamp", 120)], localSubmitVersion: 2 })
+    h.update({ items: [...h.input.items, sizedMessage("history-resize-clamp", 120)], localSubmitVersion: 2 })
     expect(scrollFixture.latest.belowCount).toBe(0)
 
     scrollFixture.height = baseHeight + 240
@@ -870,7 +875,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(true)
     const btn = document.createElement("button")
     btn.textContent = "React"
-    h.root.querySelector<HTMLElement>('[data-msg-id="m13"]')?.append(btn)
+    h.root.querySelector<HTMLElement>('[data-msg-id="m13"]')?.appendChild(btn)
 
     // Mouse click while pinned at rest: zero takeover, zero unpin, zero re-render.
     const rendersBeforeClick = renders
@@ -904,7 +909,7 @@ describe("useConversationScroll", () => {
     const btn = document.createElement("button")
     btn.textContent = "Action"
     const row = h.root.querySelector<HTMLElement>('[data-msg-id="m13"]')!
-    row.append(btn)
+    row.appendChild(btn)
 
     // Touch tap + slight move on interactive button does not trigger takeover.
     fireEvent.pointerDown(btn, { pointerId: 21, pointerType: "touch", clientY: 300 })
@@ -982,14 +987,16 @@ describe("useConversationScroll", () => {
     editable.setAttribute("contenteditable", "true")
     const inlineParagraph = document.createElement("p")
     inlineParagraph.textContent = "hello"
-    editable.append(inlineParagraph)
+    editable.appendChild(inlineParagraph)
     const nestedToolbar = document.createElement("div")
-    composerContent.append(editable)
-    clipWrapper.append(composerContent)
-    composerBase.append(clipWrapper, nestedToolbar)
-    heightSlot.append(composerBase)
-    composerHost.append(heightSlot)
-    footer.append(accessorySlot, composerHost)
+    composerContent.appendChild(editable)
+    clipWrapper.appendChild(composerContent)
+    composerBase.appendChild(clipWrapper)
+    composerBase.appendChild(nestedToolbar)
+    heightSlot.appendChild(composerBase)
+    composerHost.appendChild(heightSlot)
+    footer.appendChild(accessorySlot)
+    footer.appendChild(composerHost)
     await act(async () => {
       await Promise.resolve()
       await Promise.resolve()
@@ -1005,13 +1012,13 @@ describe("useConversationScroll", () => {
     await act(async () => {
       const typingChip = document.createElement("span")
       typingChip.textContent = "Alice is typing"
-      accessorySlot.append(typingChip)
+      accessorySlot.appendChild(typingChip)
       const tooltip = document.createElement("span")
       tooltip.textContent = "Format"
-      nestedToolbar.append(tooltip)
+      nestedToolbar.appendChild(tooltip)
       const mark = document.createElement("strong")
       mark.textContent = "!"
-      inlineParagraph.append(mark)
+      inlineParagraph.appendChild(mark)
       await Promise.resolve()
       await Promise.resolve()
     })
@@ -1027,7 +1034,7 @@ describe("useConversationScroll", () => {
     const replyBar = document.createElement("div")
     replyBar.setAttribute("data-slot", "composer-reply-bar")
     await act(async () => {
-      composerContent.prepend(replyBar)
+      composerContent.insertBefore(replyBar, composerContent.firstChild)
       await Promise.resolve()
       await Promise.resolve()
     })
@@ -1066,7 +1073,7 @@ describe("useConversationScroll", () => {
       for (let i = 0; i < 8; i += 1) {
         const line = document.createElement("p")
         line.textContent = `line ${i}`
-        editable.append(line)
+        editable.appendChild(line)
       }
       fireEvent.input(editable)
       await Promise.resolve()
@@ -1390,7 +1397,8 @@ describe("useConversationScroll", () => {
     const input = document.createElement("input")
     const listbox = document.createElement("div")
     listbox.setAttribute("role", "listbox")
-    h.root.append(input, listbox)
+    h.root.appendChild(input)
+    h.root.appendChild(listbox)
     fireEvent.keyDown(input, { key: "ArrowUp" })
     fireEvent.keyDown(listbox, { key: "ArrowUp" })
     expect(scrollFixture.latest.followingTail).toBe(true)
@@ -1416,7 +1424,7 @@ describe("useConversationScroll", () => {
 
     // Submit message while composer simultaneously shrinks back (+120px viewport growth).
     scrollFixture.height = baseHeight
-    h.update({ items: [...h.input.items, message("multi-line-sent", 140)], localSubmitVersion: 1 })
+    h.update({ items: [...h.input.items, sizedMessage("multi-line-sent", 140)], localSubmitVersion: 1 })
     expectAtBottom(h.root)
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.belowCount).toBe(0)

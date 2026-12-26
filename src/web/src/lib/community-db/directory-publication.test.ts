@@ -25,13 +25,31 @@ async function setup() {
   })
   return db
 }
-function directoryWrites(spy: ReturnType<typeof vi.spyOn>) {
-  return spy.mock.calls.filter(([key]) => Array.isArray(key) && key.length === 3 && key[0] === "community" && key[1] === "servers").map(([key]) => (key as unknown[])[2])
+function directoryWrites(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls
+    .filter(([key]) => Array.isArray(key) && key.length === 3 && key[0] === "community" && key[1] === "servers")
+    .map(([key]) => (key as unknown[])[2])
 }
 
 it("batches repeated thread facts once and retains sequential optional fields without touching directories", async () => {
   const db = await setup()
-  for (const id of ["a", "b"]) projectCommunityWsEventToDb(db.queryClient, { type: "community:channel.create", serverId: "s1", channel: channelResourceFixture({ id, serverId: "s1", type: "thread", parentChannelId: "s1-parent", parentMessageId: `opener-${id}` }) })
+  for (const id of ["a", "b"]) {
+    projectCommunityWsEventToDb(db.queryClient, {
+      type: "community:channel.child_create",
+      parentChannelId: "s1-parent",
+      parentMessageId: `opener-${id}`,
+      channel: {
+        ...channelResourceFixture({
+          id,
+          serverId: "s1",
+          type: "thread",
+          parentChannelId: "s1-parent",
+          parentMessageId: `opener-${id}`,
+        }),
+        type: "thread" as const,
+      },
+    })
+  }
   const writes = vi.spyOn(db.collections.channels.utils, "writeBatch")
   const cache = vi.spyOn(db.queryClient, "setQueryData")
   const rows = [
@@ -51,7 +69,21 @@ it("batches repeated thread facts once and retains sequential optional fields wi
 
 it("retains accepted thread fields through an unrelated optimistic overlay", async () => {
   const db = await setup()
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:channel.create", serverId: "s1", channel: channelResourceFixture({ id: "thread", serverId: "s1", type: "thread", parentChannelId: "s1-parent", parentMessageId: "opener" }) })
+  projectCommunityWsEventToDb(db.queryClient, {
+    type: "community:channel.child_create",
+    parentChannelId: "s1-parent",
+    parentMessageId: "opener",
+    channel: {
+      ...channelResourceFixture({
+        id: "thread",
+        serverId: "s1",
+        type: "thread",
+        parentChannelId: "s1-parent",
+        parentMessageId: "opener",
+      }),
+      type: "thread" as const,
+    },
+  })
   await writeCommunityCollectionChanges(db, "channels", [{ ...readCommunityCollectionRow(db, "channels", "thread"), tags: ["accepted"] }])
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
@@ -75,7 +107,11 @@ it("does not republish an unchanged ID window and preserves the existing window 
 it("only publishes the directory whose top-level membership changes", async () => {
   const db = await setup()
   const cache = vi.spyOn(db.queryClient, "setQueryData")
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:channel.create", serverId: "s1", channel: channelResourceFixture({ id: "new", serverId: "s1" }) })
+  projectCommunityWsEventToDb(db.queryClient, {
+    type: "community:channel.create",
+    serverId: "s1",
+    channel: { ...channelResourceFixture({ id: "new", serverId: "s1" }), type: "text" as const },
+  })
   expect(directoryWrites(cache)).toEqual(["s1"])
   expect(db.queryClient.getQueryData(communityKeys.server("s1"))).toMatchObject({ channelIds: ["s1-parent", "new"] })
   cache.mockClear()

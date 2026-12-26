@@ -11,7 +11,7 @@ import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { useMessage } from "./use-message"
 import { takeMessageIdsForAccessScope } from "@/lib/community-db/message-access-scope"
 
-const apiFetchMock = vi.fn(() => new Promise(() => {}))
+const apiFetchMock = vi.fn<(...args: unknown[]) => Promise<unknown>>(() => new Promise(() => {}))
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetchMock(...args) }))
 let client: QueryClient, registry: CommunityDbRegistry
 beforeEach(async () => {

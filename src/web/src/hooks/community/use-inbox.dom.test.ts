@@ -421,6 +421,10 @@ async function createHarness({
     return React.createElement(Probe)
   }
   const probe = React.createElement(owner ? OwnerProbe : Probe)
+  const PreviewOwner = CommunityPreviewProfileOwner as React.ComponentType<{
+    profiles: NonNullable<typeof previewProfiles>
+    children?: React.ReactNode
+  }>
   const rendered = render(
     React.createElement(
       QueryClientProvider,
@@ -429,7 +433,7 @@ async function createHarness({
         CommunityDbProvider,
         { registry },
         previewProfiles
-          ? React.createElement(CommunityPreviewProfileOwner, { profiles: previewProfiles }, probe)
+          ? React.createElement(PreviewOwner, { profiles: previewProfiles }, probe)
           : probe,
       ),
     ),
@@ -1145,7 +1149,10 @@ describe("useInboxAttention", () => {
 
       // Empty [] offline persistence without a real readStateClock row must NOT falsely show "All caught up"
       act(() => {
-        registry.captureRestoredCollections({ attentionScopes: { rows: [] }, readStateClock: { rows: [] } })
+        registry.captureRestoredCollections({
+          attentionScopes: { rows: [], updatedAt: Date.now() },
+          readStateClock: { rows: [], updatedAt: Date.now() },
+        })
       })
       expect(view.result.current.isLoading).toBe(true)
 
@@ -1182,9 +1189,18 @@ describe("useInboxAttention", () => {
         ...dmWithMention.scopes,
         ...serverBase.scopes,
         {
-          scopeId: "wt-ignored", channelId: "wt-ignored", kind: "work_thread", serverId: null, parentChannelId: null,
-          ordinaryUnread: true, needsInput: true, lastUnreadSeq: 4, unreadCount: 2, lastAttentionSeq: null, attentionCount: 0,
-        },
+          scopeId: "wt-ignored",
+          channelId: "wt-ignored",
+          kind: "work_thread",
+          serverId: null,
+          parentChannelId: null,
+          ordinaryUnread: true,
+          needsInput: true,
+          lastUnreadSeq: 4,
+          unreadCount: 2,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        } as unknown as AccountAttentionSnapshot["scopes"][number],
       ],
       items: [
         ...dmWithMention.items,

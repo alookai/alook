@@ -152,7 +152,18 @@ it.each(["retired owner", "newer identity"] as const)("preserves the originating
       other = await createCommunityQueryOwner("other")
       other.registry.collections.profiles.utils.writeUpsert({ ...creator, name: "Other owner" })
     }
-    else projectCommunityWsEventToDb(owner.client, { type: "community:profile.update", userId: "creator", name: "Newer" })
+    else {
+      projectCommunityWsEventToDb(owner.client, {
+        type: "community:profile.update",
+        userId: "creator",
+        name: "Newer",
+        discriminator: creator.discriminator,
+        aboutMe: "",
+        bannerColor: null,
+        kind: "human",
+        ownerUserId: null,
+      })
+    }
     release(invitesReadFixture("s1", [item], [creator]))
     const outcome = await result
     if (variant === "retired owner") { expect(outcome).toBeInstanceOf(CancelledError); expect(originalSignal?.aborted).toBe(true); expect(other!.registry.collections.profiles.get("creator")?.name).toBe("Other owner") }

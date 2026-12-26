@@ -35,7 +35,7 @@ async function fixture() {
 
 beforeEach(() => {
   apiFetchMock.mockReset()
-  apiFetchMock.mockResolvedValue(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0,
+  apiFetchMock.mockResolvedValue(conversationEntryFromChannel({
     id: "post-1",
     serverId: "server-1",
     name: "post",

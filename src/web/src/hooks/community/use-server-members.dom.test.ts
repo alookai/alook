@@ -148,6 +148,7 @@ describe("membersPageQueryFn", () => {
       queryKey: key,
       queryFn: membersPageQueryFn("srv_1"),
       initialPageParam: null as string | null,
+      getNextPageParam: (last: MemberWindow) => (last.hasMore ? (last.cursor ?? null) : undefined),
     })
     expect(qc.getQueryData(key)).toBeDefined()
     await qc.invalidateQueries({ queryKey: communityKeys.server("srv_1") })

@@ -106,7 +106,9 @@ describe("Native member command canonical publication", () => {
       await waitFor(() => expect(view.rendered.result.current.roster.total).toBe(1))
       expect(view.rendered.result.current.roster.members.map(member => member.id)).toEqual(["mem_1"])
       expect(view.registry.collections.serverMemberships.has(view.ghostKey)).toBe(false)
-      const window = view.client.getQueryData<import("../use-server-members").MembersWindowCache>(communityKeys.members("srv_1"))!
+      const window = view.client.getQueryData<
+        import("@/lib/community/directory-window-persistence").MembersWindowCache
+      >(communityKeys.members("srv_1"))!
       expect(window.pages[0].total).toBe(1)
       expect(window.pages[0].members).toEqual([{ id: "mem_1", userId: "u_1" }])
     } finally { await act(async () => { view.releaseRefetch() }) }

@@ -203,7 +203,9 @@ describe("page lists through actual IDB and new canonical owners", () => {
 
   it.each(["complete", "missing-reply", "wrong-reply-scope", "missing-reply-profile"])("keeps a %s Marked reply graph beyond ordinary trimming", async mode => {
     const owner = await seed()
-    const messages = [...owner.registry.collections.messages.values()].map(row => row.id === "marked"
+    const messages: Array<ReturnType<typeof messageResourceFixture>> = [
+      ...owner.registry.collections.messages.values(),
+    ].map(row => row.id === "marked"
       ? messageResourceFixture({ id: row.id, channelId: row.channelId, authorId: row.authorId, content: row.content, seq: 2, replyToId: "reply", replyTo: { id: "reply", authorId: "reply-author", authorName: "Reply author" } }) : row)
     if (mode !== "missing-reply") messages.push(messageResourceFixture({ id: "reply", channelId: mode === "wrong-reply-scope" ? "forum" : "dm", authorId: "reply-author", seq: 1, content: "Quoted body" }))
     for (let seq = 3; seq <= 80; seq++) messages.push(messageResourceFixture({ id: `dm-recent-${seq}`, channelId: "dm", authorId: "peer", seq }))
@@ -259,7 +261,9 @@ describe("page lists through actual IDB and new canonical owners", () => {
   it("retains the exact Forum opener/first-body and Marked target beyond the ordinary message bounds", async () => {
     const owner = await seed()
     const channels = [...owner.registry.collections.channels.values()]
-    const messages = [...owner.registry.collections.messages.values()]
+    const messages: Array<ReturnType<typeof messageResourceFixture>> = [
+      ...owner.registry.collections.messages.values(),
+    ]
     for (let index = 0; index < 22; index++) {
       const id = `recent-${index}`
       channels.push({ ...channels.find(row => row.id === "dm")!, id })

@@ -34,13 +34,17 @@ const proof = {
 }
 
 function makeDeps() {
-  return {
-    isNativeTauri: vi.fn(() => true),
-    invoke: vi.fn(async (command: string) => {
+  const invoke = vi.fn(
+    async (command: string, _args?: Record<string, unknown>): Promise<unknown> => {
       if (command === "native_oauth_snapshot") return snapshot
       if (command === "native_oauth_cancel") return proof
       throw new Error(`unexpected command: ${command}`)
-    }),
+    },
+  )
+  return {
+    isNativeTauri: vi.fn(() => true),
+    invoke: invoke as typeof invoke &
+      (<T>(command: string, args?: Record<string, unknown>) => Promise<T>),
     postCancel: vi.fn(async () => new Response(null, { status: 204 })),
   }
 }

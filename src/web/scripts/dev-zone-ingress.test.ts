@@ -42,6 +42,29 @@ import {
 
 const closers: Array<() => Promise<void>> = []
 
+type ZoneBackendInput = {
+  hostname: "127.0.0.1"
+  port: number
+  headers?: Record<string, string>
+}
+
+type ZoneBackendsInput = {
+  main: ZoneBackendInput
+  blog: ZoneBackendInput
+  api?: ZoneBackendInput
+}
+
+type TestZoneIngressOptions = {
+  hostname?: string
+  port?: number
+  backends?: ZoneBackendsInput
+  qaFaultControlDir?: string
+}
+
+const createTestZoneIngress = createZoneIngress as (
+  options?: TestZoneIngressOptions,
+) => ReturnType<typeof createZoneIngress>
+
 afterEach(async () => {
   fsHooks.onExistsSync = undefined
   fsHooks.onReadFileSync = undefined
@@ -136,7 +159,7 @@ describe("development zone selection", () => {
 
     const mainPort = await listen(makeBackend("main"))
     const blogPort = await listen(makeBackend("blog"))
-    const ingress = createZoneIngress({
+    const ingress = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: mainPort },
@@ -180,7 +203,7 @@ describe("development zone selection", () => {
     })
     const mainPort = await listen(main)
     const blogPort = await listen(http.createServer())
-    const ingress = createZoneIngress({
+    const ingress = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: mainPort },
@@ -241,7 +264,7 @@ describe("development zone selection", () => {
     expect(apiRes.headers.get("x-owner")).toBe("api")
     await expect(apiRes.json()).resolves.toEqual({ status: "ok" })
 
-    const withoutApi = createZoneIngress({
+    const withoutApi = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: mainPort },
@@ -349,7 +372,7 @@ describe("development zone selection", () => {
 
     const sharedPort = await listen(shared)
     const blogPort = await listen(http.createServer())
-    const ingress = createZoneIngress({
+    const ingress = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: sharedPort },
@@ -419,7 +442,7 @@ describe("QA upgrade delay fault injection", () => {
       }),
     )
     const blogPort = await listen(http.createServer())
-    const ingress = createZoneIngress({
+    const ingress = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: mainPort },
@@ -499,7 +522,7 @@ describe("QA upgrade delay fault injection", () => {
       }),
     )
     const blogPort = await listen(http.createServer())
-    const ingress = createZoneIngress({
+    const ingress = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: mainPort },
@@ -565,7 +588,7 @@ describe("QA upgrade delay fault injection", () => {
       }),
     )
     const blogPort = await listen(http.createServer())
-    const ingress = createZoneIngress({
+    const ingress = createTestZoneIngress({
       port: 0,
       backends: {
         main: { hostname: "127.0.0.1", port: mainPort },

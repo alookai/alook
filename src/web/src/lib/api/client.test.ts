@@ -97,7 +97,9 @@ describe("apiFetch account-qualified authentication effects", () => {
     const { createApplicationOwner, retireApplicationOwner, runApplicationRequest } = await import("@/lib/application-owner")
     const { apiFetch } = await import("./client")
     let release!: (response: Response) => void
-    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { release = resolve }))
+    const fetchMock = vi.fn<typeof fetch>(
+      () => new Promise<Response>((resolve) => { release = resolve }),
+    )
     const assign = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
     vi.stubGlobal("window", { location: { origin: "https://alook.test", assign } })
@@ -266,7 +268,7 @@ describe("safe-read skew retry on server < client", () => {
     const { apiFetch } = await import("./client")
 
     const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
-    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const cancelSpy = vi.fn(async () => undefined)
     let calls = 0
 
@@ -336,7 +338,7 @@ describe("safe-read skew retry on server < client", () => {
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
 
-    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const fetchMock = vi.fn(async () =>
       Response.json({ ok: true }, {
         status: 200,
@@ -369,7 +371,7 @@ describe("safe-read skew retry on server < client", () => {
     // Advance past SW update cooldown from earlier tests.
     vi.setSystemTime(Date.now() + 120_000)
     const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
-    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const fetchMock = vi.fn(async () =>
       Response.json({ ok: true }, {
         status: 200,
@@ -402,7 +404,7 @@ describe("safe-read skew retry on server < client", () => {
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
 
-    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const fetchMock = vi.fn(async () =>
       Response.json({ ok: true }, {
         status: 200,
@@ -437,7 +439,7 @@ describe("safe-read skew retry on server < client", () => {
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
 
-    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const fetchMock = vi.fn(async () =>
       Response.json({ ok: true }, {
         status: 200,
@@ -476,7 +478,7 @@ describe("safe-read skew retry on server < client", () => {
     const { apiFetch } = await import("./client")
 
     const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
-    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const assign = vi.fn()
     vi.stubGlobal("window", { location: { origin: "https://alook.test", assign } })
     const lower = String(COMMUNITY_CONTRACT_VERSION - 1)

@@ -13,7 +13,7 @@ import {
 function stubMotionEnvironment(reduced: boolean) {
   const cancel = vi.fn()
   const listeners = new Map<string, Set<() => void>>()
-  const animate = vi.fn(() => ({
+  const animate = vi.fn((..._args: Parameters<HTMLElement["animate"]>) => ({
     cancel,
     addEventListener: vi.fn((type: string, cb: () => void) => {
       const set = listeners.get(type) ?? new Set<() => void>()

@@ -729,7 +729,7 @@ describe("desktop-runtime-boot store", () => {
   })
 
   it("reads shellVersion synchronously from __ALOOK_NATIVE_RUNTIME__, falls back once to __TAURI__.app.getVersion(), and merges it into boot telemetry", async () => {
-    const sendBeacon = vi.fn(() => true)
+    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
     vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
 
     // 1) Sync injected descriptor path
@@ -790,7 +790,7 @@ describe("desktop-runtime-boot store", () => {
     expect(classifyBootIpcError(new Error("IPC request timed out"))).toBe("ipc_timeout")
     expect(classifyBootIpcError(new Error("Transport broke at /Users/alice/secret token=cmt_123456"))).toBe("ipc_unknown")
 
-    const sendBeacon = vi.fn(() => true)
+    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
     vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
     vi.stubGlobal("window", {
       location: { hostname: "alook.ai", pathname: "/c" },
@@ -987,7 +987,7 @@ describe("desktop-runtime-boot store", () => {
 
   it("distinguishes ipc_watchdog_timeout vs ipc_poll_timeout (N-1 safe ipcFailureReason) and resets poll inactivity timer on byte progress up to 1260s cap", async () => {
     vi.useFakeTimers()
-    const sendBeacon = vi.fn(() => true)
+    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
     try {
       // 1) Channel watchdog timeout emits ipc_watchdog_timeout + stallStage=boot_watchdog + elapsedMs while keeping ipcFailureReason=ipc_timeout.
       resetDesktopRuntimeBootForTest()

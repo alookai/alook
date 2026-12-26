@@ -18,7 +18,12 @@ it("keeps single-owner plan changes independent of other-plan live resources", a
   ])
   let captured: { sql: string; params: unknown[] }[] = []
   const executeBatch = db.batch.bind(db)
-  db.batch = (async statements => { captured = statements.map(statement => statement.toSQL()); return executeBatch(statements) }) as typeof db.batch
+  db.batch = (async (statements) => {
+    captured = statements.map((statement) =>
+      (statement as unknown as { toSQL(): { sql: string; params: unknown[] } }).toSQL(),
+    )
+    return executeBatch(statements)
+  }) as typeof db.batch
   try {
     expect(await queries.productPlan.assignUserPlan(db, owner, targetPlan)).toEqual({ plan: { id: targetPlan, displayName: targetPlan }, limit: 0, deactivatedBotIds: [bot], disconnectedMachines: [{ machineId: machine, userId: owner, doName: null }] })
     expect(captured).toHaveLength(6)

@@ -40,14 +40,27 @@ function setup(options?: { readSessionId?: () => Promise<string | null> }) {
     }
     throw new Error("unexpected command")
   })
-  const post = vi.fn(async (endpoint: string): Promise<{ ok: boolean; data: unknown }> => {
-    events.push(endpoint)
-    if (endpoint === "attempt") return { ok: true, data: { startUrl: `https://alook.ai/auth/native/start?attempt=${snapshot!.attemptId}` } }
-    if (endpoint === "exchange") return { ok: true, data: { redirectPath: "/c/me" } }
-    if (endpoint === "status") return { ok: true, data: { status: "opened" } }
-    return { ok: true, data: { status: "cancelled" } }
-  })
-  const listen = vi.fn(async (callback: (reason?: NativeOauthWakeReason) => void) => { events.push("listen"); ready = callback; return stop })
+  const post = vi.fn(
+    async (endpoint: string, _body?: unknown): Promise<{ ok: boolean; data: unknown }> => {
+      events.push(endpoint)
+      if (endpoint === "attempt") {
+        return {
+          ok: true,
+          data: { startUrl: `https://alook.ai/auth/native/start?attempt=${snapshot!.attemptId}` },
+        }
+      }
+      if (endpoint === "exchange") return { ok: true, data: { redirectPath: "/c/me" } }
+      if (endpoint === "status") return { ok: true, data: { status: "opened" } }
+      return { ok: true, data: { status: "cancelled" } }
+    },
+  )
+  const listen = vi.fn(
+    async (callback: (reason?: NativeOauthWakeReason) => void): Promise<() => void> => {
+      events.push("listen")
+      ready = callback
+      return stop
+    },
+  )
   const hasSession = vi.fn(async () => false)
   const navigate = vi.fn()
   const deps: NativeOauthDeps = {

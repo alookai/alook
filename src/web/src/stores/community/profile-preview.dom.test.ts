@@ -1,4 +1,4 @@
-import { createElement } from "react"
+import { createElement, type ComponentType, type ReactNode } from "react"
 import { describe, expect, it } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -16,9 +16,13 @@ function ProfileProbe({ userId }: { userId: string }) {
 
 function renderProbe(userId: string, previewProfiles?: ReadonlyMap<string, CommunityProfile>) {
   const probe = createElement(ProfileProbe, { userId })
+  const PreviewOwner = CommunityPreviewProfileOwner as ComponentType<{
+    profiles: ReadonlyMap<string, CommunityProfile>
+    children?: ReactNode
+  }>
   const rendered = render(
     previewProfiles
-      ? createElement(CommunityPreviewProfileOwner, { profiles: previewProfiles }, probe)
+      ? createElement(PreviewOwner, { profiles: previewProfiles }, probe)
       : probe,
   )
   return rendered.container.querySelector("output")!

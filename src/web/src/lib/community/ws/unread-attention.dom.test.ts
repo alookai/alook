@@ -16,8 +16,26 @@ import { communityKeys } from "@/lib/query-keys"
 
 const at = "2026-10-27T00:00:00.000Z"
 function attention(seq: number, kind: "text" | "dm" | "child" = "text") {
-  const parent = { id: "parent", serverId: "s1", name: "Parent", type: "forum", parentChannelId: null, parentMessageId: null, creatorId: "peer", archived: false, lastMessageAt: at }
-  const channel = { ...parent, id: "c1", name: "Channel", type: kind === "child" ? "thread" : "text", parentChannelId: kind === "child" ? "parent" : null, parentMessageId: kind === "child" ? "opener" : null, ...(kind === "child" ? { openerSeq: 1, openerUnread: false } : {}) }
+  const parent = {
+    id: "parent",
+    serverId: "s1",
+    name: "Parent",
+    type: "forum" as const,
+    parentChannelId: null,
+    parentMessageId: null,
+    creatorId: "peer",
+    archived: false,
+    lastMessageAt: at,
+  }
+  const channel = {
+    ...parent,
+    id: "c1",
+    name: "Channel",
+    type: kind === "child" ? ("thread" as const) : ("text" as const),
+    parentChannelId: kind === "child" ? "parent" : null,
+    parentMessageId: kind === "child" ? "opener" : null,
+    ...(kind === "child" ? { openerSeq: 1, openerUnread: false } : {}),
+  }
   return attentionSnapshotScenarioFixture({
     scopes: [{ scopeId: "c1", channelId: "c1", serverId: kind === "dm" ? null : "s1", parentChannelId: kind === "child" ? "parent" : null, ordinaryUnread: true, lastUnreadSeq: seq, attentionCount: 0, lastAttentionSeq: null, ...(kind === "dm" ? { unreadCount: seq } : {}) }],
     items: [], limit: 100, truncated: false,
@@ -113,12 +131,13 @@ it("coalesces a rapid burst of unread.bump events without aborting in-flight att
   await mountHook({ viewerUserId: "u_me" })
   let starts = 0
   let aborts = 0
-  getCommunityApiFetchMock().mockImplementation(async (path: unknown, options?: { signal?: AbortSignal }) => {
+  getCommunityApiFetchMock().mockImplementation(async (path: unknown, options?: unknown) => {
+    const signal = (options as { signal?: AbortSignal } | undefined)?.signal
     if (path === "/api/community/users/me/attention") {
       starts += 1
       return await new Promise((resolve, reject) => {
         const timer = setTimeout(() => resolve(attention(5)), 40)
-        options?.signal?.addEventListener("abort", () => {
+        signal?.addEventListener("abort", () => {
           clearTimeout(timer)
           aborts += 1
           reject(new DOMException("Aborted", "AbortError"))
