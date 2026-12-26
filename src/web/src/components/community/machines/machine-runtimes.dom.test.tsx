@@ -275,7 +275,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
   })
 
   it("uses natural remote and fallback machine phrasing in unhealthy runtime popover", async () => {
-    const unhealthy = [{ id: "claude", status: "unhealthy" as const, version: null }]
+    const unhealthy = [{ id: "claude", status: "unhealthy" as const }]
     const namedView = render(<MachineRuntimes machineId="m1" machineName="Studio Mac" runtimes={unhealthy} />)
     fireEvent.click(namedView.getByRole("button", { name: /Claude unavailable/i }))
     expect(
