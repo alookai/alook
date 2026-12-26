@@ -1794,8 +1794,6 @@ describe("community DB projections", () => {
         },
       ],
     )
-    await restoreCommunityCollections(h.registry, {})
-
     const view = h.renderHook(() => useAttentionScopes())
     await waitFor(() => {
       expect(view.result.current.map((s) => s.scopeId).sort()).toEqual(["dm-warm-1", "srv-ch-1"])

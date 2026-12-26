@@ -2,7 +2,7 @@ import { forumSidebarEnvelopeFixture, messageResourceFixture } from "@/test/comm
 import { capturedOnMessage, capturedQueryClient, cleanupCommunityWsHarness, getCommunityApiFetchMock, hasCanonicalChannelNotify,
   mountCanonicalHook, mountHook, resetCommunityWsHarness, seedCanonicalForumSidebar } from "../../../test/community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
-import { afterEach, beforeEach, expect, it, type Mock } from "vitest"
+import { afterEach, beforeEach, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatchForContract, prepareCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"
 import { patchCanonicalCommunityChannel } from "@/lib/community-db/sync"
 import { useForumSidebarThreads, type SidebarThreadEnvelope } from "@/hooks/community/use-forum-sidebar-threads"
@@ -29,7 +29,7 @@ it.each(["forum", "text"] as const)("retains a promoted %s participant when an o
   const visible = ["post_7", "post_6", "post_5", "post_4", "post_3"]
   await seedCanonicalForumSidebar(serverId, [...visible, "post_old"])
   act(() => { patchCanonicalCommunityChannel(capturedQueryClient, "post_old", row => ({ ...row, lastMessageAt: new Date(Date.now() - 60_000).toISOString() })) })
-  const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
+  const api = getCommunityApiFetchMock()
   const original = api.getMockImplementation()!
   let reads = 0
   let release!: (value: SidebarThreadEnvelope) => void

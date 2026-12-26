@@ -49,12 +49,8 @@ function attention(seq: number, kind: "text" | "dm" | "child" = "text") {
   }, "u_me")
 }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
-type AnyApiFetchMock = ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>
-function apiFetchMock() {
-  return getCommunityApiFetchMock() as unknown as AnyApiFetchMock
-}
 function transport(read: () => Promise<ReturnType<typeof attention>>) {
-  apiFetchMock().mockImplementation(async (path: unknown) => {
+  getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
     if (path === "/api/community/users/me/attention") return read()
     if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
     if (String(path).includes("/messages")) return { messages: [], hasMore: false }
@@ -135,7 +131,7 @@ it("coalesces a rapid burst of unread.bump events without aborting in-flight att
   await mountHook({ viewerUserId: "u_me" })
   let starts = 0
   let aborts = 0
-  apiFetchMock().mockImplementation(async (path: unknown, options?: unknown) => {
+  getCommunityApiFetchMock().mockImplementation(async (path: unknown, options?: unknown) => {
     const signal = (options as { signal?: AbortSignal } | undefined)?.signal
     if (path === "/api/community/users/me/attention") {
       starts += 1

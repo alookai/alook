@@ -17,12 +17,7 @@ import { useServerRailProjection, useServerTreeProjection } from "@/lib/communit
 import { mapForumFeedPages } from "@/hooks/community/use-forum-feed"
 import { normalizeThreadResources, forumFeedWindow } from "@/lib/community/channels/forum-feed-window"
 import { publishCommunityChannelMetadata, publishCommunityForumFeed, captureCommunityLiveSnapshotToken, setCanonicalCommunityChannelMembership } from "@/lib/community-db/sync"
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
-
-type ApiFetchMock = Mock<(...args: unknown[]) => Promise<unknown>>
-function apiFetchMock(): ApiFetchMock {
-  return getCommunityApiFetchMock() as unknown as ApiFetchMock
-}
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"
 import type {
   CommunityCategoryCreate,
@@ -1070,7 +1065,7 @@ describe("useCommunityWs — channel.delete refreshes the parent forum feed", ()
     await seedKnownThread("srv_1", "forum_1", "forum", "post_1", "opener_1")
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "forum_1", serverId: "srv_1", seq: 1 })
     const emptyAttention = makeEmptyAttentionFixture()
-    apiFetchMock().mockImplementation(async (path: unknown) => {
+    getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
       if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return emptyAttention
       if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
       return { messages: [], hasMore: false }
@@ -1139,7 +1134,7 @@ describe("useCommunityWs — forum archive/unarchive attention reconcile", () =>
       },
     }, "u_me")
     let attentionResponse = emptyAttention
-    apiFetchMock().mockImplementation(async (path: unknown) => {
+    getCommunityApiFetchMock().mockImplementation(async (path: unknown) => {
       if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) return attentionResponse
       if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
       return { messages: [], hasMore: false }

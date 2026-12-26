@@ -1,14 +1,5 @@
-declare global {
-  interface Env {
-    DB: D1Database
-    WS_DO: DurableObjectNamespace
-    RATE_LIMIT_DO: DurableObjectNamespace
-    OWNER_SCHEDULE_DO: DurableObjectNamespace
-    ANALYTICS?: AnalyticsEngineDataset
-    ALOOK_INTERNAL_TOKEN?: string
-    CF_VERSION_METADATA?: WorkerVersionMetadata
-  }
-}
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
+/// <reference path="../../../../../ws-do/src/env.d.ts" />
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { resetCommunityWsHarness, cleanupCommunityWsHarness, mountHook, seedCanonicalThread, capturedOnMessage,
   canonicalRegistry, canonicalMessage, hasCanonicalChannelNotify } from "../../../test/community-ws/test-harness"

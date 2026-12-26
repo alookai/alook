@@ -5,12 +5,7 @@ import {
   messageResourceFixture,
 } from "@/test/community-resource-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
-
-type ApiFetchMock = Mock<(...args: unknown[]) => Promise<unknown>>
-function apiFetchMock(): ApiFetchMock {
-  return getCommunityApiFetchMock() as unknown as ApiFetchMock
-}
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityFriendBlock,
   CommunityMentionCreate,
@@ -266,7 +261,7 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       createdAt: "2026-10-08T00:00:00Z",
     }, "u_me")
     const metadata = { ...baseMetadata, peer: { ...baseMetadata.peer!, id: "u_a" } }
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     const original = api.getMockImplementation()!
     api.mockImplementation((...args: unknown[]) => args[0] === "/api/community/channels/dm_u_a/messages?entry=1&window=tail&includeRefs=1" ? Promise.resolve(metadata) : original(...args))
     await capturedQueryClient.query(channelMetadataOptions(capturedQueryClient, null, "dm_u_a"))
@@ -389,7 +384,7 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     ingestDms(registry, {
       conversations: [dmListRowFixture({ id: "dm_sync", userId: "u_peer", name: "Sync Peer" }, "u_me")],
     })
-    const fetchMock = apiFetchMock()
+    const fetchMock = getCommunityApiFetchMock()
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((...args: unknown[]) => {
       if (args[0] === "/api/community/users/me/read-state") {

@@ -2,7 +2,7 @@ import { forumSidebarEnvelopeFixture, channelResourceFixture, messageResourceFix
 import { canonicalRegistry, capturedOnMessage, capturedQueryClient, cleanupCommunityWsHarness, getCommunityApiFetchMock, hasCanonicalChannelNotify,
   mountCanonicalHook, mountHook, resetCommunityWsHarness, seedCanonicalForumSidebar } from "../../../test/community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
-import { afterEach, beforeEach, describe, expect, it, type Mock } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatchForContract, prepareCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"
 import { captureCommunityLiveSnapshotToken, getCanonicalCommunityChannels, getCanonicalCommunityMessages, publishCommunityChannelMetadata } from "@/lib/community-db/sync"
 import { useForumSidebarThreads, type SidebarThreadEnvelope } from "@/hooks/community/use-forum-sidebar-threads"
@@ -33,7 +33,7 @@ describe("live forum window participation convergence", () => {
   ])("confirms $signal participation through the same window resource (eligible=$participates, retired=$retires)", async ({ signal, participates, retires }) => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalForumSidebar(serverId)
-    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
+    const api = getCommunityApiFetchMock()
     const original = api.getMockImplementation()!
     let reads = 0
     let release!: (value: SidebarThreadEnvelope) => void

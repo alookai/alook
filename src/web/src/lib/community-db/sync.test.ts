@@ -2971,12 +2971,17 @@ describe("forum archive channel semantics", () => {
     await publishCommunityChannelMetadata(db.queryClient, { metadata: channelResourceFixture({ id: "post", serverId: "s1", type: "thread", parentChannelId: "forum", parentMessageId: "opener" }), proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) } })
     ingestMessages(db, "forum", [message])
     expect(db.collections.channels.get("post")).toMatchObject({ archived: false, tags: ["archived"] })
-    publishCommunityChannelFields(
-      db.queryClient,
-      "post",
-      { archived: true } as unknown as Parameters<typeof publishCommunityChannelFields>[2],
-      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-    )
+    await publishCommunityChannelMetadata(db.queryClient, {
+      metadata: channelResourceFixture({
+        id: "post",
+        serverId: "s1",
+        type: "thread",
+        parentChannelId: "forum",
+        parentMessageId: "opener",
+        archived: true,
+      }),
+      proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    })
     ingestMessages(db, "forum", [{ ...message, thread: { ...message.thread!, tags: [] } }])
     expect(db.collections.channels.get("post")).toMatchObject({ archived: true, tags: [] })
   })
@@ -3667,12 +3672,15 @@ describe("revision tracking and typing membership lookup", () => {
       expect(channelWrites).toHaveLength(0)
 
       // Racing older HTTP channel metadata with stale lastMessageAt must NOT overwrite the fenced timestamp.
-      publishCommunityChannelFields(
-        db.queryClient,
-        "ch-batch",
-        { lastMessageAt: staleAt } as unknown as Parameters<typeof publishCommunityChannelFields>[2],
-        { token: olderSnapshotToken },
-      )
+      await publishCommunityChannelMetadata(db.queryClient, {
+        metadata: channelResourceFixture({
+          id: "ch-batch",
+          serverId: "s-batch",
+          name: "batch",
+          lastMessageAt: staleAt,
+        }),
+        proof: { token: olderSnapshotToken },
+      })
       expect(db.collections.channels.get("ch-batch")?.lastMessageAt).toBe(createdAt)
     } finally {
       chSub.unsubscribe()

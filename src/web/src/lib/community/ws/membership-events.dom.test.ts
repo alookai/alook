@@ -10,12 +10,7 @@ import { readCurrentCommunityChannelMeta } from "@/stores/community/runtime"
 import { act } from "@/test/react-dom-harness"
 import { seedCanonicalFocusedChannel } from "../../../test/community-ws/test-harness"
 import { getCapturedRuntime, seedCanonicalStream, mountCanonicalHook } from "../../../test/community-ws/test-harness"
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
-
-type ApiFetchMock = Mock<(...args: unknown[]) => Promise<unknown>>
-function apiFetchMock(): ApiFetchMock {
-  return getCommunityApiFetchMock() as unknown as ApiFetchMock
-}
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"
 import { ApiError } from "@/lib/errors"
 import { channelMetadataOptions, isChannelMetadataTokenCurrent } from "@/lib/community/channels/channel-metadata"
@@ -661,7 +656,7 @@ describe("membership metadata and access lifetime", () => {
     const key = communityKeys.channelMessages("child")
     const content = { pages: [{ messages: [{ id: "private" }] }] }
     capturedQueryClient.setQueryData(key, content)
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockResolvedValue(conversationEntryFromChannel({
       creatorId: null,
       createdAt: "2026-10-01T00:00:00Z",
@@ -763,7 +758,7 @@ describe("membership metadata and access lifetime", () => {
     const member = { channelId: "child", userId: "u_me", relation: "notify" as const, role: "member", memberId: "member", source: "explicit", isCreator: true }
     const memberResponse = (members: typeof member[]) => ({ contractVersion: BUSINESS_SCHEMA_VERSION, channelId: "child", relation: "notify", members,
       profiles: [{ id: "u_me", name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 }] })
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockImplementation(async (path: unknown) =>
       String(path).endsWith("/members?relation=notify") ? memberResponse([member]) : payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
@@ -820,7 +815,7 @@ describe("membership metadata and access lifetime", () => {
       lastMessageAt: null,
       createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
-    apiFetchMock().mockResolvedValue(payload)
+    getCommunityApiFetchMock().mockResolvedValue(payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     await vi.waitFor(() => expect(metadata.result.current.isVerified).toBe(true))
     const proof = metadata.result.current.data!.identityProof
@@ -855,7 +850,7 @@ describe("membership metadata and access lifetime", () => {
     payload.messages = [historyBody, currentBody]
     payload.profiles = messageProfilesFixture(payload.messages)
     payload.page = { olderCursor: `${historyBody.createdAt}|${historyBody.id}`, newerCursor: null, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 2 }
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     await vi.waitFor(() => expect(metadata.result.current.isVerified).toBe(true))
@@ -927,7 +922,7 @@ describe("membership metadata and access lifetime", () => {
       lastMessageAt: null,
       createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     await vi.waitFor(() => expect(metadata.result.current.isVerified).toBe(true))
@@ -966,7 +961,7 @@ describe("membership metadata and access lifetime", () => {
       lastMessageAt: null,
       createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
     const metaKey = entryKey("server", "child")
     capturedQueryClient.setQueryDefaults(communityKeys.conversationEntries("child"), { retryDelay: 0 })
@@ -1000,7 +995,7 @@ describe("membership metadata and access lifetime", () => {
       lastMessageAt: null,
       createdAt: "2026-08-01T00:00:00.000Z",
     }, "u_me")
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockResolvedValue(payload)
     const metadata = await mountCanonicalHook(() => useChannelMetadata("server", "child"))
     await vi.waitFor(() => expect(metadata.result.current.isVerified).toBe(true))
@@ -1038,7 +1033,7 @@ describe("membership metadata and access lifetime", () => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalThread("server", "parent", parentType, "child")
     act(() => { setCanonicalCommunityChannelMember(capturedQueryClient, "child", "u_me", "notify", true) })
-    apiFetchMock().mockResolvedValue(conversationEntryFromChannel({
+    getCommunityApiFetchMock().mockResolvedValue(conversationEntryFromChannel({
       id: "child",
       serverId: "server",
       type: "thread",
@@ -1069,7 +1064,7 @@ describe("membership metadata and access lifetime", () => {
 
   it("replaces unqualified transport content after a cold explicit access recheck", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockResolvedValue({
       ...conversationEntryFromChannel({
         creatorId: null,
@@ -1099,7 +1094,7 @@ describe("membership metadata and access lifetime", () => {
 
   it("restores a newly mentioned forum participant and refreshes the mounted sidebar after complete metadata recovery", async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     const base = communityKeys.forumSidebarThreads("server")
     capturedQueryClient.setQueryData(base, { threads: [], serverNow: "2026-10-01T00:00:00Z", verifiedEpoch: 0, serverClockOffsetMs: 0 })
 
@@ -1147,7 +1142,7 @@ describe("membership metadata and access lifetime", () => {
     await mountHook({ viewerUserId: "u_me" })
     const { useCommunityWsStore } = await import("@/stores/community/ws")
     let release!: (value: unknown) => void
-    const api = apiFetchMock()
+    const api = getCommunityApiFetchMock()
     api.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
     capturedOnMessage!(currentCommunityEventFixture({ relation: "access", present: false, type: "community:channel.membership.change", channelId: "child", serverId: "server", userId: "u_me" }))
     await vi.waitFor(() => expect(release).toBeTypeOf("function"))

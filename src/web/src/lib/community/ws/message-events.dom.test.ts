@@ -6,12 +6,7 @@ import { botCreationFixture } from "@/test/bot-creation-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import { act } from "@/test/react-dom-harness"
 import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonicalMessage } from "../../../test/community-ws/test-harness"
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
-
-type ApiFetchMock = Mock<(...args: unknown[]) => Promise<unknown>>
-function apiFetchMock(): ApiFetchMock {
-  return getCommunityApiFetchMock() as unknown as ApiFetchMock
-}
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityMessageCreate,
   CommunityPinAdd,
@@ -234,7 +229,7 @@ describe("useCommunityWs — message.create", () => {
     await mountHook()
     await seedCanonicalForumSidebar("srv_1")
     expect(hasCanonicalChannel("post_live")).toBe(false)
-    apiFetchMock().mockImplementation(async (url: unknown) => {
+    getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
       if (url === "/api/community/channels/post_live/messages?entry=1&window=tail&includeRefs=1") {
         return conversationEntryFromChannel({
           id: "post_live",
@@ -436,11 +431,7 @@ describe("useCommunityWs — message.create", () => {
     })
 
     getCapturedRuntime().ui.actions.releaseSecondaryChannel(splitOwner)
-    await seedCanonicalFocusedChannel({
-      id: "ch_canonical_server",
-      serverId: "srv_canonical",
-      name: "canonical",
-    } as unknown as Parameters<typeof seedCanonicalFocusedChannel>[0])
+    await seedCanonicalFocusedChannel({ id: "ch_canonical_server", serverId: "srv_canonical", name: "canonical" })
     await mountFocused({ serverId: null, channelId: "ch_canonical_server" })
 
     const canonicalFallback = messageCreate("ch_canonical_server", "m_canon")
@@ -745,7 +736,7 @@ describe("useCommunityWs — message.create", () => {
       const order: string[] = []
       let releaseRead!: (response: unknown) => void
       const pendingRead = new Promise((resolve) => { releaseRead = resolve })
-      apiFetchMock().mockImplementation(async (url: unknown) => {
+      getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
         if (typeof url === "string" && url.endsWith("/read")) {
           order.push("read-put")
           return pendingRead

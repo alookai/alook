@@ -4,12 +4,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ingestMessages, ingestServerDetail } from "@/lib/community-db/sync"
 import { ApiError, CommunityApiError, CommunityResourceError } from "@/lib/errors"
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
-
-type ApiFetchMock = Mock<(...args: unknown[]) => Promise<unknown>>
-function apiFetchMock(): ApiFetchMock {
-  return getCommunityApiFetchMock() as unknown as ApiFetchMock
-}
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -77,7 +72,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   })
 
   it("re-reads the authoritative self identity after a reconnect gap", async () => {
-    const apiFetch = apiFetchMock()
+    const apiFetch = getCommunityApiFetchMock()
     apiFetch.mockImplementation(async (url: unknown) => {
       if (url === "/api/community/users/me/read-state") {
         return { revision: 0, readStates: [] }
@@ -559,7 +554,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     getCapturedRuntime().ui.actions.setCurrentServerId("srv_notify")
     capturedQueryClient.setQueryData(communityKeys.server("srv_notify"), { id: "srv_notify" })
     let rejectSidebar!: (error: Error) => void
-    apiFetchMock().mockImplementation(async (url: unknown) => {
+    getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
       if (url === "/api/community/users/me/read-state") {
         return { revision: 0, readStates: [] }
       }
@@ -779,7 +774,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
 
   it("refetches only active server A and makes inactive forever-fresh server B fetch on mount", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
-    const apiFetch = apiFetchMock()
+    const apiFetch = getCommunityApiFetchMock()
     apiFetch.mockImplementation(async (url: unknown) => {
       if (url === "/api/community/users/me/read-state") {
         return { revision: 0, readStates: [] }
@@ -860,7 +855,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   it("applies reconnect jitter and marks multiple cached inactive servers stale with refetchType none", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
     const forumChannelCalls: string[] = []
-    apiFetchMock().mockImplementation(async (url: unknown) => {
+    getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
       const s = String(url)
       if (s === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
       if (s === "/api/community/users/me/notifications") return []
@@ -956,7 +951,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   it("reconciles notification settings, non-active serverFollowingBots, searched server members, standalone thread parent access roster, forum tags, invitable friends, and status overlays on reconnect", async () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
     const { publishCommunityLiveSnapshot, captureCommunityLiveSnapshotToken } = await import("@/lib/community-db/sync")
-    const apiFetch = apiFetchMock()
+    const apiFetch = getCommunityApiFetchMock()
     apiFetch.mockImplementation(async (url: unknown) => {
       const s = String(url)
       if (s === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
