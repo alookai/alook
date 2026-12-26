@@ -496,12 +496,12 @@ function MachineAccountsDialogBody({
           <Tabs className="w-full min-w-0" value={activeRuntimeId} onValueChange={(v) => { if (typeof v === "string") onSelectRuntimeId?.(v) }}>
             <div
               ref={providerScrollerRef}
-              className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1"
+              className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 scrollbar-none py-2 -my-2"
             >
               <TabsList
                 aria-label="AI agents"
                 onKeyDown={onProviderRailKeyDown}
-                className="flex-nowrap"
+                className="w-max max-w-none flex-nowrap"
               >
                 {supportedRuntimeIds.map((runtimeId) => {
                   const count = getPool?.(runtimeId)?.accounts.length ?? 1

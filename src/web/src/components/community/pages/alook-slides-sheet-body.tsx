@@ -252,9 +252,9 @@ export function AlookSlidesSheetSurface({
                     </div>
                   </div>
                   <div>
-                    <p id="slides-font-label" className="mb-1.5 text-xs font-medium text-foreground">Font</p>
+                    <p id={`${scopeId}-font-label`} className="mb-1.5 text-xs font-medium text-foreground">Font</p>
                     <Tabs value={deck.font} onValueChange={(v) => { if (SLIDE_FONTS.includes(v as (typeof SLIDE_FONTS)[number])) commitDeck((p) => ({ ...p, font: v as (typeof SLIDE_FONTS)[number] })) }}>
-                      <TabsList size="sm" aria-labelledby="slides-font-label" className="grid w-full grid-cols-3">
+                      <TabsList size="sm" aria-labelledby={`${scopeId}-font-label`} className="grid w-full grid-cols-3">
                         {SLIDE_FONTS.map((f) => <TabsTrigger key={f} value={f} className="capitalize">{f}</TabsTrigger>)}
                       </TabsList>
                     </Tabs>
@@ -270,9 +270,9 @@ export function AlookSlidesSheetSurface({
                     </div>
                   </div>
                   <div>
-                    <p id="slides-tone-label" className="mb-1.5 text-xs font-medium text-foreground">Slide tone</p>
+                    <p id={`${scopeId}-tone-label`} className="mb-1.5 text-xs font-medium text-foreground">Slide tone</p>
                     <Tabs value={currentSlide.tone} onValueChange={(v) => { if (SLIDE_TONES.includes(v as (typeof SLIDE_TONES)[number])) updateCurrentSlide({ tone: v as (typeof SLIDE_TONES)[number] }) }}>
-                      <TabsList size="sm" aria-labelledby="slides-tone-label" className="grid w-full grid-cols-3">
+                      <TabsList size="sm" aria-labelledby={`${scopeId}-tone-label`} className="grid w-full grid-cols-3">
                         {SLIDE_TONES.map((tone) => <TabsTrigger key={tone} value={tone} className="capitalize">{tone}</TabsTrigger>)}
                       </TabsList>
                     </Tabs>

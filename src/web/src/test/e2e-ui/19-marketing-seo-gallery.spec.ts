@@ -40,7 +40,24 @@ test("landing gallery preserves order, responsive geometry, and keyboard selecti
       await expect(tab).toHaveAttribute("aria-selected", "true")
       await expect(page.locator("#product").getByRole("tabpanel")).toHaveCount(1)
       const bounds = await tab.boundingBox()
-      expectMinTouchTarget(bounds!.height)
+      if (width < 640) {
+        const hitMetrics = await tab.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          const afterHeight = parseFloat(getComputedStyle(el, "::after").height)
+          const hitX = rect.left + rect.width / 2
+          return {
+            afterHeight,
+            hitAbove: document.elementFromPoint(hitX, rect.top - 6)?.closest('[role="tab"]') === el,
+            hitBelow: document.elementFromPoint(hitX, rect.bottom + 6)?.closest('[role="tab"]') === el,
+          }
+        })
+        expectMinTouchTarget(hitMetrics.afterHeight)
+        expect(hitMetrics.hitAbove).toBe(true)
+        expect(hitMetrics.hitBelow).toBe(true)
+      } else {
+        expect(bounds!.height).toBeGreaterThanOrEqual(24)
+        expect(bounds!.height).toBeLessThanOrEqual(34)
+      }
       expect(bounds!.x).toBeGreaterThanOrEqual(0)
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -170,26 +187,30 @@ test("landing gallery reveals offscreen tabs with mouse drag and wheel", async (
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.goto("/")
   const tabs = page.getByRole("tablist", { name: "Features" })
-  await tabs.scrollIntoViewIfNeeded()
-  const box = (await tabs.boundingBox())!
+  const scroller = tabs.locator("..")
+  await scroller.scrollIntoViewIfNeeded()
+  const box = (await scroller.boundingBox())!
+  const tabsBox = (await tabs.boundingBox())!
+  const scrollerWidth = await scroller.evaluate(element => element.scrollWidth)
+  expect(tabsBox.width).toBeGreaterThanOrEqual(scrollerWidth - 1)
   await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2)
   await page.mouse.down()
   await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 10 })
   await page.mouse.up()
-  expect(await tabs.evaluate(element => element.scrollLeft)).toBeGreaterThan(100)
+  expect(await scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(100)
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Collaboration")
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.wheel(0, 1200)
-  await expect.poll(() => tabs.evaluate(element => element.scrollLeft + element.clientWidth >= element.scrollWidth - 1)).toBe(true)
+  await expect.poll(() => scroller.evaluate(element => element.scrollLeft + element.clientWidth >= element.scrollWidth - 1)).toBe(true)
   await tabs.getByRole("tab", { name: "Slack & Telegram", exact: true }).click()
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Slack & Telegram")
   await page.mouse.wheel(0, -1200)
-  await expect.poll(() => tabs.evaluate(element => element.scrollLeft)).toBe(0)
+  await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBe(0)
   await tabs.getByRole("tab", { name: "Collaboration", exact: true }).click()
   await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Collaboration")
   await page.locator("#product").evaluate(element => element.scrollIntoView({ block: "start" }))
   const stage = page.locator("#product").getByRole("tabpanel").locator(":scope > div").last()
-  for (const element of [tabs, page.locator("#product").getByRole("tabpanel").getByRole("heading"), page.locator("#product").getByRole("tabpanel").locator(`[data-testid^="${tid.landingSectionCta("")}"]`), stage]) {
+  for (const element of [scroller, page.locator("#product").getByRole("tabpanel").getByRole("heading"), page.locator("#product").getByRole("tabpanel").locator(`[data-testid^="${tid.landingSectionCta("")}"]`), stage]) {
     const rect = await element.boundingBox()
     expect(rect!.y).toBeGreaterThanOrEqual(0)
     expect(rect!.y + rect!.height).toBeLessThanOrEqual(844)

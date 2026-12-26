@@ -296,11 +296,20 @@ export const MobileLightManageAccountsSheet: Story = {
     const tabRect = firstTab!.getBoundingClientRect()
     await expect(tabRect.height).toBeLessThan(44)
     await expect(tabList!.getBoundingClientRect().height).toBeLessThanOrEqual(34)
+    const scroller = tabList!.parentElement!
+    await expect(tabList!.getBoundingClientRect().width).toBeGreaterThanOrEqual(scroller.scrollWidth - 1)
     const afterHeight = parseFloat(getComputedStyle(firstTab!, "::after").height)
     await expect(afterHeight).toBeGreaterThanOrEqual(44)
     const hitX = tabRect.left + tabRect.width / 2
     await expect(document.elementFromPoint(hitX, tabRect.top - 6)?.closest('[role="tab"]')).toBe(firstTab)
     await expect(document.elementFromPoint(hitX, tabRect.bottom + 6)?.closest('[role="tab"]')).toBe(firstTab)
+    const tabs = Array.from(sheet.querySelectorAll<HTMLElement>('[role="tab"]'))
+    const lastTab = tabs[tabs.length - 1]!
+    scroller.scrollLeft = scroller.scrollWidth
+    const lastRect = lastTab.getBoundingClientRect()
+    const lastHitX = lastRect.left + lastRect.width / 2
+    await expect(document.elementFromPoint(lastHitX, lastRect.top - 6)?.closest('[role="tab"]')).toBe(lastTab)
+    await expect(document.elementFromPoint(lastHitX, lastRect.bottom + 6)?.closest('[role="tab"]')).toBe(lastTab)
   },
 }
 

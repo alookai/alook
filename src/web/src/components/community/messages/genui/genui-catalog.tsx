@@ -322,8 +322,8 @@ export function renderGenUiNode(
       const isControlled = isSeg || (props.value !== undefined && props.value !== null)
       return (
         <Tabs key={key} value={isControlled ? asString(props.value, firstVal) : undefined} defaultValue={isControlled ? undefined : asString(props.defaultValue, firstVal)} onValueChange={strHandler(props.onChange)} className="max-w-full min-w-0">
-          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1">
-            <TabsList className="flex-nowrap">
+          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2">
+            <TabsList className="w-max max-w-none flex-nowrap">
               {items.map((opt) => <TabsTrigger key={opt.value} value={opt.value}>{opt.label}</TabsTrigger>)}
             </TabsList>
           </div>

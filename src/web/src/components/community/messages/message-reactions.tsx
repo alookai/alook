@@ -408,12 +408,12 @@ export function ReactionDetailsDialog({
           <div
             ref={reactionScrollerRef}
             data-testid={tid.reactionScroller(messageId)}
-            className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1"
+            className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scrollbar-none py-2 -my-2"
           >
             <TabsList
               aria-label="Reaction types"
               onKeyDown={onReactionRailKeyDown}
-              className="flex-nowrap"
+              className="w-max max-w-none flex-nowrap"
             >
               {reactions.map((reaction) => (
                 <TabsTrigger

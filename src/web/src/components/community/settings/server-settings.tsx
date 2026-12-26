@@ -922,10 +922,7 @@ export function SettingsNotifications({
     <div className="w-full space-y-2">
       {(showDescription || botId) && (
         <div className="mb-3 text-sm text-muted-foreground">
-          {serverNotificationActorDescription({
-            serverName,
-            botName: botId ? botDisplayName : null,
-          })}
+          {serverNotificationActorDescription({ serverName, botName: botId ? botDisplayName : null })}
         </div>
       )}
       {bots.length > 0 && prefsQuery.isError && !prefsQuery.data && (
@@ -937,17 +934,11 @@ export function SettingsNotifications({
         </div>
       )}
       {serverBots.length > 0 && (
-        <Tabs
-          value={botId ?? "__self__"}
-          onValueChange={(value) => setSelectedBotId(value === "__self__" ? null : value)}
-          className="mb-4 max-w-full"
-        >
-          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1">
-            <TabsList size="sm" aria-label="Notification actor">
+        <Tabs value={botId ?? "__self__"} onValueChange={(v) => setSelectedBotId(v === "__self__" ? null : v)} className="mb-4 max-w-full">
+          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2">
+            <TabsList size="sm" aria-label="Notification actor" className="w-max max-w-none flex-nowrap">
               <TabsTrigger value="__self__">You</TabsTrigger>
-              {serverBots.map((bot) => (
-                <TabsTrigger key={bot.id} value={bot.id}>{bot.name}</TabsTrigger>
-              ))}
+              {serverBots.map((bot) => <TabsTrigger key={bot.id} value={bot.id}>{bot.name}</TabsTrigger>)}
             </TabsList>
           </div>
         </Tabs>

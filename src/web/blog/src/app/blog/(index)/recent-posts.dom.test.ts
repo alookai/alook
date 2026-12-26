@@ -200,8 +200,9 @@ describe("RecentPosts", () => {
     const topicList = within(scroller).getByRole("tablist", {
       name: "Filter recent posts",
     });
-    expect(topicList).toHaveAttribute("data-variant", "default");
-    expect(topicList).toHaveClass("overflow-visible");
+    expect(topicList).toHaveAttribute("data-size", "default");
+    expect(topicList).not.toHaveAttribute("data-variant");
+    expect(topicList).toHaveClass("overflow-visible", "w-max", "max-w-none");
     expect(topicList).not.toHaveClass("lg:flex-wrap", "lg:rounded-2xl!");
 
     const tabsRoot = topicList.closest('[data-slot="tabs"]');

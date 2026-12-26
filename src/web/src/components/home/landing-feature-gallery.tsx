@@ -198,7 +198,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
               suppressClick.current = false
             }
           }}>
-          <TabsList deferIndicator={!nearViewport} className="flex-nowrap" aria-label="Features"
+          <TabsList deferIndicator={!nearViewport} className="w-max max-w-none flex-nowrap" aria-label="Features"
             // Arrow keys, Home and End select the tab they move focus to (DESIGN.md). Not
             // activateOnFocus: a mouse press that starts a tray drag must not change the tab.
             onKeyDown={event => { keyboardMove.current = ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) }}>

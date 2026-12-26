@@ -60,8 +60,8 @@ export const SizesAndScrollRail: Story = {
       <div className="flex flex-col gap-2">
         <span className="text-xs font-medium text-muted-foreground">Scrollable rail (vertical-breathing wrapper)</span>
         <Tabs defaultValue="tab-1" className="max-w-full">
-          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1">
-            <TabsList aria-label="Scrollable sections" className="flex-nowrap">
+          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2">
+            <TabsList aria-label="Scrollable sections" className="w-max max-w-none flex-nowrap">
               <TabsTrigger value="tab-1">Collaboration</TabsTrigger>
               <TabsTrigger value="tab-2">Free and local</TabsTrigger>
               <TabsTrigger value="tab-3">Remote control</TabsTrigger>
