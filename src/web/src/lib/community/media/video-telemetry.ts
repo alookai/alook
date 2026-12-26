@@ -27,7 +27,7 @@ export function useVideoAutoPlay(
 ): void {
   const triggered = useRef(false)
   const latest = useRef(onAutoPlay)
-  useEffect(() => { latest.current = onAutoPlay }, [onAutoPlay])
+  useLayoutEffect(() => { latest.current = onAutoPlay }, [onAutoPlay])
   useLayoutEffect(() => {
     if (!video || !autoPlay || triggered.current) return
     triggered.current = true

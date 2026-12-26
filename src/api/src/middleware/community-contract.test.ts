@@ -525,7 +525,6 @@ describe("community contract and Zod v4 validation middleware", () => {
 
 const MEDIA_READ_HELPERS = new Set([
   "getConditionalMediaResponse",
-  "getConditionalR2Object",
   "readPageAssetFromR2",
   "servePageAssetResponse",
   "fetchExternalAvatarImage",

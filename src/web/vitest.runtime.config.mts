@@ -13,6 +13,9 @@ export default defineProject({
       main: "./custom-worker.ts",
       wrangler: { configPath: "./wrangler.toml" },
       miniflare: {
+        bindings: {
+          MEDIA_SIGNING_SECRET: "test-media-signing-secret-32-bytes-01",
+        },
         assets: {
           binding: "ASSETS",
           directory: path.resolve(import.meta.dirname, "test-runtime/assets"),

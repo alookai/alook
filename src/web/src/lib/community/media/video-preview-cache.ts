@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
+import { canonicalMediaAttachmentUrl, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
 import { promisifyRequest } from "idb-keyval"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { cacheTransaction } from "@/lib/query-cache-store"
@@ -33,12 +33,12 @@ export function invalidateVideoMemoryDimensionsCache(): void {
 registerAccountStorageResetListener(invalidateVideoMemoryDimensionsCache)
 
 export function readVideoMemoryDimensions(scope: object | null | undefined, url: string): VideoDimensions | null {
-  return scope ? (videoMemoryCache.read(scope, url) ?? null) : null
+  return scope ? (videoMemoryCache.read(scope, canonicalMediaAttachmentUrl(url)) ?? null) : null
 }
 
 export function writeVideoMemoryDimensions(scope: object | null | undefined, url: string, dims: VideoDimensions): void {
   if (!scope || !dimensions(dims)) return
-  videoMemoryCache.write(scope, url, { width: dims.width, height: dims.height })
+  videoMemoryCache.write(scope, canonicalMediaAttachmentUrl(url), { width: dims.width, height: dims.height })
 }
 
 export type VideoPreviewOwner = PersistedPreviewOwner
@@ -68,7 +68,8 @@ async function eligible(store: IDBObjectStore, owner: VideoPreviewOwner, url: st
 }
 
 export const captureVideoPreviewOwner = capturePersistedPreviewOwner
-export async function readVideoPreview(owner: VideoPreviewOwner, url: string): Promise<VideoPreview | null> {
+export async function readVideoPreview(owner: VideoPreviewOwner, rawUrl: string): Promise<VideoPreview | null> {
+  const url = canonicalMediaAttachmentUrl(rawUrl)
   try {
     let deleteStaleKey: string | null = null
     const found = await cacheTransaction("readonly", async store => {
@@ -88,8 +89,9 @@ export async function readVideoPreview(owner: VideoPreviewOwner, url: string): P
     return found
   } catch { return null }
 }
-export async function saveVideoPreview(owner: VideoPreviewOwner, url: string, preview: VideoPreview): Promise<boolean> {
+export async function saveVideoPreview(owner: VideoPreviewOwner, rawUrl: string, preview: VideoPreview): Promise<boolean> {
   if (!dimensions(preview) || !posterValid(preview.poster)) return false
+  const url = canonicalMediaAttachmentUrl(rawUrl)
   try {
     return await cacheTransaction("readwrite", async store => {
       if (!await eligible(store, owner, url)) return false

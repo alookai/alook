@@ -831,4 +831,104 @@ describe("video attachment", () => {
     await waitFor(() => expect(document.querySelector("video")).not.toBeNull())
     expect(play).not.toHaveBeenCalled()
   })
+
+  it("syncs idle rollover without detach and swaps 403 in-place without leaking signed URLs", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+    const urlA = "/media/v1/c/c1/a/v-signed/file/eyJlIjoxMDAwfQ.sigA"
+    const urlB = "/media/v1/c/c1/a/v-signed/file/eyJlIjoyMDAwfQ.sigB"
+    const view = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlA }} />)
+    mounted.push(view)
+    const sameVideo = view.container.querySelector("video")!
+    const removeAttrSpy = vi.spyOn(sameVideo, "removeAttribute")
+    view.rerender(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlB }} />)
+    expect(sameVideo.getAttribute("src")).toBe(urlB)
+    expect(removeAttrSpy).not.toHaveBeenCalledWith("src")
+
+    play.mockRejectedValueOnce(new DOMException("403", "NotSupportedError"))
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video signed-clip.mp4" })))
+    await waitFor(() => expect(sameVideo.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v-signed"))
+    expect(view.container.querySelector("video")).toBe(sameVideo)
+    expect(play).toHaveBeenCalledTimes(2)
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(trackSpy.mock.calls.filter(([e]) => e.outcome === "error")).toHaveLength(0)
+
+    await act(async () => {
+      fireEvent.error(sameVideo)
+    })
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn’t play this file")
+    expect(JSON.stringify(trackSpy.mock.calls) + JSON.stringify(errSpy.mock.calls)).not.toContain("/media/v1/")
+  })
+
+  it("keeps active playback pinned across bucket rollover and thumbnailUrl updates", async () => {
+    const urlA = "/media/v1/c/c1/a/v-signed/file/eyJlIjoxMDAwfQ.sigA"
+    const urlB = "/media/v1/c/c1/a/v-signed/file/eyJlIjoyMDAwfQ.sigB"
+    const thumbA = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoxMDAwfQ.sigA"
+    const thumbB = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoyMDAwfQ.sigB"
+    const baseCard = { ...attachment, name: "rollover.mp4", width: 1280, height: 720 }
+    const cardView = render(<AttachmentCard attachment={{ ...baseCard, url: urlA, thumbnailUrl: thumbA }} />)
+    mounted.push(cardView)
+    await act(async () => fireEvent.click(cardView.getByRole("button", { name: "Play video rollover.mp4" })))
+    await waitFor(() => expect(cardView.container.querySelector("video")).not.toBeNull())
+    const playingVideo = cardView.container.querySelector("video")!
+    cardView.rerender(<AttachmentCard attachment={{ ...baseCard, url: urlB, thumbnailUrl: thumbB }} />)
+    expect(cardView.container.querySelector("video")).toBe(playingVideo)
+    expect(playingVideo.getAttribute("src")).toBe(urlA)
+  })
+
+  it("ignores stale play rejection when onError already swapped to canonical fallback", async () => {
+    const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+    const urlA = "/media/v1/c/c1/a/v-signed/file/eyJlIjoxMDAwfQ.sigA"
+    let rejectFirstPlay!: (reason?: unknown) => void
+    play.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirstPlay = reject }))
+    const raceView = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "race.mp4", url: urlA }} />)
+    mounted.push(raceView)
+    const raceVideo = raceView.container.querySelector("video")!
+    await act(async () => fireEvent.click(raceView.getByRole("button", { name: "Play video race.mp4" })))
+    await act(async () => {
+      fireEvent.error(raceVideo)
+    })
+    expect(raceVideo.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v-signed")
+    errSpy.mockClear()
+    await act(async () => {
+      rejectFirstPlay(new DOMException("403", "NotSupportedError"))
+      await Promise.resolve()
+    })
+    expect(raceView.container.querySelector('[role="alert"]')).toBeNull()
+    expect(errSpy).not.toHaveBeenCalled()
+  })
+
+  it("pins expanded Open playback across bucket rollover", async () => {
+    const urlA = "/media/v1/c/c1/a/v-open/file/eyJlIjoxMDAwfQ.sigA"
+    const urlB = "/media/v1/c/c1/a/v-open/file/eyJlIjoyMDAwfQ.sigB"
+    const openView = render(
+      <VideoAttachmentBlock attachment={{ ...attachment, name: "open.mp4", url: urlA }} initialExpanded />,
+    )
+    mounted.push(openView)
+    const openVideo = document.querySelector<HTMLVideoElement>('video[data-testid="community-media-player-open.mp4"]')!
+    await act(async () => {
+      fireEvent.play(openVideo)
+    })
+    openView.rerender(
+      <VideoAttachmentBlock attachment={{ ...attachment, name: "open.mp4", url: urlB }} initialExpanded />,
+    )
+    expect(openVideo.getAttribute("src")).toBe(urlA)
+  })
+
+  it("restores canonical URL directly after idle probe 403 detach", async () => {
+    const urlA = "/media/v1/c/c1/a/v-open/file/eyJlIjoxMDAwfQ.sigA"
+    const canonical = "/api/community/channels/c1/attachments/v-open"
+    const idleView = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "idle.mp4", url: urlA }} />)
+    mounted.push(idleView)
+    const idleVideo = idleView.container.querySelector("video")!
+    await act(async () => {
+      fireEvent.error(idleVideo)
+    })
+    expect(idleVideo.getAttribute("src")).toBe(canonical)
+    idleVideo.removeAttribute("src")
+    await act(async () => {
+      fireEvent.click(idleView.getByRole("button", { name: "Play video idle.mp4" }))
+    })
+    expect(idleVideo.getAttribute("src")).toBe(canonical)
+  })
 })

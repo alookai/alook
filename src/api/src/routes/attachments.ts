@@ -1,5 +1,12 @@
 import { queries, withD1Retry } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
+import {
+  fetchR2MediaObject,
+  normalizeMediaContentType,
+  resolveMediaContentType,
+  SAFE_THUMBNAIL_MEDIA_EDGE_TYPES,
+  type ParsedMediaByteRange,
+} from "@alook/shared/media-edge"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
 import { handleRouteInternalError } from "../middleware/error-handler"
@@ -11,10 +18,6 @@ import {
   createAbortableStream,
   isInlineAttachmentContentType,
   isStoredMediaAttachment,
-  matchesIfNoneMatch,
-  matchesIfRangeEtag,
-  parseByteRange,
-  resolveMediaContentType,
 } from "../services/attachment-media"
 import { ATTACHMENT_REUPLOAD_HINT } from "../services/attachment-upload"
 import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
@@ -23,7 +26,6 @@ import {
   mintHtmlPreviewTarget,
   validatePreviewableHtmlAttachment,
 } from "../services/html-preview-token"
-import { getConditionalR2Object } from "../services/r2-conditional-media"
 import { withR2Retry } from "../services/r2-retry"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
@@ -31,18 +33,19 @@ import { rateLimitExceededResponse } from "./route-helpers"
 
 const downloadLog = createLogger({ service: "community-attachments-download" })
 const thumbnailLog = createLogger({ service: "community-attachment-thumbnail-download" })
-const ALLOWED_THUMBNAIL_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"])
 
 type AttachmentLoadResult =
   | { kind: "missing" }
+  | { kind: "range-invalid"; totalSize: number }
   | { kind: "not-modified"; etag: string | null }
   | { kind: "aborted" }
   | {
       kind: "body"
-      obj: R2ObjectBody
+      obj: R2Object | R2ObjectBody
       buffer: ArrayBuffer | null
       etag: string | null
-      rangeApplied: boolean
+      activeRange: ParsedMediaByteRange | null
+      totalSize: number
     }
 
 type ThumbnailLoadResult =
@@ -109,107 +112,43 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       const isStoredMedia = isStoredMediaAttachment(row.filename, row.contentType)
       const requestedRange =
         actor.kind === "human" && isStoredMedia ? c.req.header("range") ?? null : null
-      const ifNoneMatchHeader = c.req.header("if-none-match") ?? null
-      const ifRangeHeader = requestedRange ? c.req.header("if-range") ?? null : null
-
-      let knownSize = row.size
-      const needsHeadSize =
-        Boolean(requestedRange) && (!Number.isSafeInteger(knownSize) || (knownSize ?? -1) < 0)
-      if (needsHeadSize) {
-        const metadata = await withR2Retry(() => c.env.COMMUNITY_MEDIA.head(row.r2Key), {
-          op: "head",
-          retryNetworkLoss: true,
-          signal,
-        })
-        if (!metadata) {
-          return c.json({ error: "attachment storage unavailable" }, 502)
-        }
-        knownSize = metadata.size
-      }
-
-      // Per RFC 9110 §13.1.5, weak If-Range validators never match; skip Range directly in 1 R2 call.
-      const weakIfRange = ifRangeHeader !== null && ifRangeHeader.trim().startsWith("W/")
-      const effectiveRange = weakIfRange ? null : requestedRange
-      const parsedRange =
-        effectiveRange && knownSize !== null ? parseByteRange(effectiveRange, knownSize) : null
-      if (effectiveRange && !parsedRange) {
-        return new Response(null, {
-          status: 416,
-          headers: {
-            "Accept-Ranges": "bytes",
-            "Content-Range": `bytes */${knownSize ?? 0}`,
-          },
-        })
-      }
-
-      if (signal?.aborted) {
-        return new Response(null, { status: 499 })
-      }
-
       const loaded = await withR2Retry<AttachmentLoadResult>(
         async () => {
-          let obj: R2ObjectBody | null
-          let etag: string | null = null
-          let rangeApplied = false
-          if (parsedRange) {
-            obj = await c.env.COMMUNITY_MEDIA.get(row.r2Key, {
-              range: { offset: parsedRange.offset, length: parsedRange.length },
-            })
-            etag = obj?.httpEtag ?? null
-            if (!obj) return { kind: "missing" }
-            // RFC 9110 §13.2.2: evaluate If-None-Match before Range / If-Range.
-            if (ifNoneMatchHeader !== null && matchesIfNoneMatch(ifNoneMatchHeader, etag)) {
-              await obj.body?.cancel?.().catch(() => undefined)
-              return { kind: "not-modified", etag }
-            }
-            if (ifRangeHeader !== null && !matchesIfRangeEtag(ifRangeHeader, etag)) {
-              await obj.body?.cancel?.().catch(() => undefined)
-              obj = await c.env.COMMUNITY_MEDIA.get(row.r2Key)
-              etag = obj?.httpEtag ?? null
-            } else {
-              rangeApplied = true
-            }
-          } else {
-            const conditional = await getConditionalR2Object(
-              c.env.COMMUNITY_MEDIA,
-              row.r2Key,
-              c.req.raw.headers,
-              { maxRetries: 0, signal },
-            )
-            if (conditional.kind === "missing") return { kind: "missing" }
-            if (conditional.kind === "not-modified") {
-              return { kind: "not-modified", etag: conditional.etag }
-            }
-            obj = conditional.object
-            etag = conditional.etag
-          }
-
-          if (!obj) return { kind: "missing" }
+          const fetched = await fetchR2MediaObject(c.env.COMMUNITY_MEDIA, row.r2Key, {
+            isHead,
+            knownSize: row.size,
+            rangeHeader: requestedRange,
+            ifNoneMatch: c.req.header("if-none-match") ?? null,
+            ifRange: requestedRange ? c.req.header("if-range") ?? null : null,
+          })
+          if (fetched.kind !== "ok") return fetched
+          const { obj, etag, activeRange, totalSize } = fetched
+          const objBody = "body" in obj ? obj.body : null
           if (signal?.aborted) {
-            await obj.body?.cancel?.().catch(() => undefined)
+            if (!isHead && objBody) await objBody.cancel().catch(() => undefined)
             return { kind: "aborted" }
           }
-          if (isHead) {
-            await obj.body?.cancel?.().catch(() => undefined)
-            return { kind: "body", obj, buffer: null, etag, rangeApplied }
-          }
-          const expectedLength = (rangeApplied ? parsedRange?.length : null) ?? knownSize ?? row.size ?? obj.size
+          if (isHead) return { kind: "body", obj, buffer: null, etag, activeRange, totalSize }
+          const expectedLength = activeRange?.length ?? totalSize
           // Never buffer 206 byte ranges into Worker RAM; stream directly from R2 for instant TTFB.
           const shouldBuffer =
-            !rangeApplied
-            && typeof expectedLength === "number"
+            !activeRange
+            && "arrayBuffer" in obj
             && expectedLength <= API_BUFFERED_ATTACHMENT_MAX_BYTES
-          if (shouldBuffer) {
-            const buffer = await obj.arrayBuffer()
-            return { kind: "body", obj, buffer, etag, rangeApplied }
-          }
-          return { kind: "body", obj, buffer: null, etag, rangeApplied }
+          const buffer = shouldBuffer ? await obj.arrayBuffer() : null
+          return { kind: "body", obj, buffer, etag, activeRange, totalSize }
         },
         { op: "get", retryNetworkLoss: true, signal },
       )
 
       if (loaded.kind === "missing") {
         return c.json({ error: "attachment storage unavailable" }, 502)
+      }
+      if (loaded.kind === "range-invalid") {
+        return new Response(null, {
+          status: 416,
+          headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes */${loaded.totalSize}` },
+        })
       }
       if (loaded.kind === "not-modified") {
         const headers: Record<string, string> = {
@@ -224,20 +163,28 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 304, headers })
       }
       if (loaded.kind === "aborted" || signal?.aborted) {
-        if (loaded.kind === "body" && loaded.buffer === null) {
+        if (loaded.kind === "body" && loaded.buffer === null && "body" in loaded.obj) {
           await loaded.obj.body?.cancel?.().catch(() => undefined)
         }
         return new Response(null, { status: 499 })
       }
 
-      const { obj, buffer, etag, rangeApplied } = loaded
-      const activeRange = rangeApplied ? parsedRange : null
+      const { obj, buffer, etag, activeRange, totalSize } = loaded
+      const objStream = "body" in obj ? obj.body : null
       const storedContentType =
         row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
       const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
+      const sendMedia = async (headers: Record<string, string>, status = 200): Promise<Response> => {
+        if (isHead) return new Response(null, { status, headers })
+        if (buffer !== null) return new Response(buffer, { status, headers })
+        if (signal?.aborted) {
+          await objStream?.cancel?.().catch(() => undefined)
+          return new Response(null, { status: 499 })
+        }
+        return new Response(objStream ? createAbortableStream(objStream, signal) : null, { status, headers })
+      }
 
       if (actor.kind === "bot") {
-        const size = row.size ?? obj.size
         const headers: Record<string, string> = {
           "Content-Type": contentType,
           "X-Content-Type-Options": "nosniff",
@@ -247,25 +194,13 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         if (row.displayMode === "sticker") {
           headers["Cache-Control"] = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
         }
-        if (typeof size === "number") headers["Content-Length"] = String(size)
+        if (typeof totalSize === "number") headers["Content-Length"] = String(totalSize)
         if (etag) headers.ETag = etag
-        if (isHead) {
-          return new Response(null, { headers })
-        }
-        if (buffer !== null) {
-          return new Response(buffer, { headers })
-        }
-        if (signal?.aborted) {
-          await obj.body?.cancel?.().catch(() => undefined)
-          return new Response(null, { status: 499 })
-        }
-        const body = obj.body ? createAbortableStream(obj.body, signal) : null
-        return new Response(body, { headers })
+        return sendMedia(headers)
       }
 
       const isImage = isInlineAttachmentContentType(contentType)
       const isMedia = contentType.startsWith("audio/") || contentType.startsWith("video/")
-      const size = knownSize ?? row.size ?? obj.size
       const headers: Record<string, string> = {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
@@ -273,37 +208,16 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         "Content-Disposition":
           isImage || isMedia ? "inline" : contentDisposition("attachment", row.filename),
         "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
-        "Content-Length": String(activeRange?.length ?? size),
+        "Content-Length": String(activeRange?.length ?? totalSize),
       }
       if (isMedia) headers["Accept-Ranges"] = "bytes"
       if (activeRange) {
-        headers["Content-Range"] = `bytes ${activeRange.offset}-${activeRange.end}/${size}`
+        headers["Content-Range"] = `bytes ${activeRange.offset}-${activeRange.end}/${totalSize}`
       }
       if (etag) {
         headers.ETag = etag
       }
-
-      if (isHead) {
-        return new Response(null, {
-          status: activeRange ? 206 : 200,
-          headers,
-        })
-      }
-      if (buffer !== null) {
-        return new Response(buffer, {
-          status: activeRange ? 206 : 200,
-          headers,
-        })
-      }
-      if (signal?.aborted) {
-        await obj.body?.cancel?.().catch(() => undefined)
-        return new Response(null, { status: 499 })
-      }
-      const body = obj.body ? createAbortableStream(obj.body, signal) : null
-      return new Response(body, {
-        status: activeRange ? 206 : 200,
-        headers,
-      })
+      return sendMedia(headers, activeRange ? 206 : 200)
     } catch (err) {
       if (signal?.aborted) {
         return new Response(null, { status: 499 })
@@ -336,27 +250,23 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       const thumbnailR2Key = authz.row.thumbnailR2Key
       const fetched = await withR2Retry<ThumbnailLoadResult>(
         async () => {
-          const conditional = await getConditionalR2Object(
-            c.env.COMMUNITY_MEDIA,
-            thumbnailR2Key,
-            c.req.raw.headers,
-            { maxRetries: 0, signal },
-          )
-          if (conditional.kind === "missing") return { kind: "missing" }
-          if (conditional.kind === "not-modified") {
-            return { kind: "not-modified", etag: conditional.etag }
-          }
+          const result = await fetchR2MediaObject(c.env.COMMUNITY_MEDIA, thumbnailR2Key, {
+            isHead,
+            ifNoneMatch: c.req.header("if-none-match") ?? null,
+          })
+          if (result.kind === "missing" || result.kind === "range-invalid") return { kind: "missing" }
+          if (result.kind === "not-modified") return { kind: "not-modified", etag: result.etag }
+          const body = "body" in result.obj ? result.obj.body : null
           if (signal?.aborted) {
-            await conditional.object.body?.cancel?.().catch(() => undefined)
+            if (!isHead && body) await body.cancel().catch(() => undefined)
             return { kind: "aborted" }
           }
-          const thumbContentType = conditional.object.httpMetadata?.contentType ?? null
-          if (isHead) {
-            await conditional.object.body?.cancel?.().catch(() => undefined)
-            return { kind: "body", buffer: null, etag: conditional.etag, contentType: thumbContentType }
+          const contentType = result.obj.httpMetadata?.contentType ?? null
+          if (isHead || !("arrayBuffer" in result.obj)) {
+            return { kind: "body", buffer: null, etag: result.etag, contentType }
           }
-          const buffer = await conditional.object.arrayBuffer()
-          return { kind: "body", buffer, etag: conditional.etag, contentType: thumbContentType }
+          const buffer = await result.obj.arrayBuffer()
+          return { kind: "body", buffer, etag: result.etag, contentType }
         },
         { op: "get", retryNetworkLoss: true, signal },
       )
@@ -376,8 +286,8 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 499 })
       }
 
-      const normalizedThumbType = fetched.contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-      const safeThumbContentType = ALLOWED_THUMBNAIL_CONTENT_TYPES.has(normalizedThumbType)
+      const normalizedThumbType = normalizeMediaContentType(fetched.contentType)
+      const safeThumbContentType = SAFE_THUMBNAIL_MEDIA_EDGE_TYPES.has(normalizedThumbType)
         ? normalizedThumbType
         : "image/jpeg"
 

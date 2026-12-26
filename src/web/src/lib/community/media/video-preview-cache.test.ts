@@ -235,4 +235,20 @@ describe("derived video preview persistence", () => {
     expect(stored?.savedAt).toBe(1_059)
     persister.stopPersisting()
   })
+
+  it("keys IDB preview and memory dimensions by canonical attachment URL across /media/v1/* bucket rollovers", async () => {
+    const { owner, persister } = await qualified()
+    const bucketA = `/media/v1/c/${channel}/a/vid-rollover/file/eyJlIjoxMDAwfQ.sigA`
+    const bucketB = `/media/v1/c/${channel}/a/vid-rollover/file/eyJlIjoyMDAwfQ.sigB`
+    const canonical = `/api/community/channels/${channel}/attachments/vid-rollover`
+    const edgeOwner = await captureVideoPreviewOwner(account, bucketA)
+    expect(await saveVideoPreview(edgeOwner!, bucketA, { width: 1920, height: 1080, poster: poster() })).toBe(true)
+    expect(await readVideoPreview(owner, bucketB)).toMatchObject({ width: 1920, height: 1080 })
+    expect(await readVideoPreview(owner, canonical)).toMatchObject({ width: 1920, height: 1080 })
+    const scope = {}
+    writeVideoMemoryDimensions(scope, bucketA, { width: 1920, height: 1080 })
+    expect(readVideoMemoryDimensions(scope, bucketB)).toEqual({ width: 1920, height: 1080 })
+    expect(readVideoMemoryDimensions(scope, canonical)).toEqual({ width: 1920, height: 1080 })
+    persister.stopPersisting()
+  })
 })

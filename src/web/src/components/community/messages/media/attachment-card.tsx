@@ -1,5 +1,6 @@
 "use client"
 
+import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
@@ -65,12 +66,16 @@ const VIDEO_FRAME_CLASS =
 function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: FileAttachment; contextMenuDisabled?: boolean }) {
   const [intent, setIntent] = useState<{ mode: "play" | "expand"; clickedAt: number } | null>(null)
   const [mountedAt] = useState(analyticsNowMs)
-  const [failedPosterUrl, setFailedPosterUrl] = useState<string | null>(null)
+  const [posterStep, setPosterStep] = useState<{ raw: string; step: "fallback" | "failed" } | null>(null)
   const reportedRef = useRef(false)
   const hoverCapable = useHoverCapable()
+  const canonicalUrl = canonicalMediaAttachmentUrl(attachment.url)
   const download = useFileDownload(attachment)
-  const posterUrl = attachment.thumbnailUrl?.trim() || undefined
-  const posterFailed = Boolean(posterUrl && failedPosterUrl === posterUrl)
+  const rawPosterUrl = attachment.thumbnailUrl?.trim() || undefined
+  const fallbackPosterUrl = mediaEdgeFallbackUrl(rawPosterUrl)
+  const step = rawPosterUrl && posterStep?.raw === rawPosterUrl ? posterStep.step : null
+  const posterUrl = step === "fallback" && fallbackPosterUrl ? fallbackPosterUrl : rawPosterUrl
+  const posterFailed = step === "failed"
   const preload = () => { if (!isDataSaverEnabled()) void videoAttachmentLazy.preload().catch(() => undefined) }
   const renderFrame = (body: ReactNode, extra?: string, posterCard?: boolean) => (
     <article
@@ -101,7 +106,14 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
         {!posterFailed && (
           <img src={posterUrl} alt={attachment.name} loading="lazy" decoding="async" className="alook-video-element"
             onLoad={(event) => reportPoster(true, event.currentTarget.currentSrc)}
-            onError={() => { setFailedPosterUrl(posterUrl ?? null); reportPoster(false) }} />
+            onError={() => {
+              if (rawPosterUrl && fallbackPosterUrl && step !== "fallback") {
+                setPosterStep({ raw: rawPosterUrl, step: "fallback" })
+                return
+              }
+              if (rawPosterUrl) setPosterStep({ raw: rawPosterUrl, step: "failed" })
+              reportPoster(false)
+            }} />
         )}
         {hoverCapable
           ? <Tooltip><TooltipTrigger render={startButton} /><TooltipContent>Play video</TooltipContent></Tooltip>
@@ -125,9 +137,12 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   }
 
   const fallbackClass = "relative flex flex-col items-center justify-center bg-muted/40"
+  const activeAttachment = posterUrl && posterUrl !== rawPosterUrl
+    ? { ...attachment, thumbnailUrl: posterUrl }
+    : attachment
   return (
     <LazyVideoAttachmentBlock
-      key={attachment.url} attachment={attachment} contextMenuDisabled={contextMenuDisabled}
+      key={canonicalUrl} attachment={activeAttachment} contextMenuDisabled={contextMenuDisabled}
       autoPlay={intent?.mode === "play"} initialExpanded={intent?.mode === "expand"}
       playStartMs={intent?.mode === "play" ? intent.clickedAt : undefined}
       loadControl={{
@@ -152,7 +167,8 @@ export function AttachmentCard({ attachment, onPreview, contextMenuDisabled }: {
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const hasUrl = attachment.url.trim().length > 0
   if (hasUrl && presentation.category === "video") {
-    return <VideoAttachmentCard key={attachment.url} attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
+    const key = canonicalMediaAttachmentUrl(attachment.url)
+    return <VideoAttachmentCard key={key} attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
   }
   if (hasUrl && presentation.category === "audio") {
     return <MediaAttachmentBlock attachment={attachment} mediaKind="audio" contextMenuDisabled={contextMenuDisabled} />

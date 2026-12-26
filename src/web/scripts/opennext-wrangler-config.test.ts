@@ -120,6 +120,8 @@ describe("Wrangler and Workers configuration", () => {
     expect(webProdToml).toContain('new_sqlite_classes = ["DOQueueHandler"]')
     expect(webProdToml).toContain('deleted_classes = ["DOQueueHandler"]')
     expect(webProdToml).toContain('binding = "BLOG_WORKER"')
+    expect(webProdToml).toContain('binding = "COMMUNITY_MEDIA"')
+    expect(webProdToml).toContain('bucket_name = "alook-community-media"')
     for (const removed of [
       "NEXT_CACHE_DO_QUEUE",
       "NEXT_TAG_CACHE_D1",
@@ -132,7 +134,6 @@ describe("Wrangler and Workers configuration", () => {
       "TASK_QUEUE",
       "CACHE_KV",
       "EMAIL_BUCKET",
-      "COMMUNITY_MEDIA",
       "BUG_REPORTS",
       "d1_databases",
     ]) {
@@ -396,6 +397,9 @@ describe("Wrangler and Workers configuration", () => {
         },
       ])
       expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([])
+      expect(readTableEntries(staging, "[[env.staging.r2_buckets]]")).toEqual([
+        { binding: '"COMMUNITY_MEDIA"', bucket_name: '"alook-community-media-staging"' },
+      ])
       for (const omitted of ["BLOG_WORKER", "EMAIL_WORKER", "ALOOK_PAGE_HOST", "DB", "CACHE_KV", "NEXT_CACHE_DO_QUEUE"]) {
         expect(staging).not.toContain(omitted)
       }

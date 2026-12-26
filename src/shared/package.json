@@ -21,6 +21,7 @@
     "./community-profile-reads": "./src/community/profile-reads.ts",
     "./community-resources": "./src/community/resources.ts",
     "./community-meme": "./src/community/meme.ts",
+    "./media-edge": "./src/community/media-edge.ts",
     "./mp4-faststart": "./src/community/mp4-faststart.ts",
     "./lib/sqlite-binary": "./src/lib/sqlite-binary.ts",
     "./schemas": "./src/schemas.ts",

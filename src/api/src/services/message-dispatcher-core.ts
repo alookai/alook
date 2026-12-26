@@ -12,7 +12,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
-import { groupAttachments } from "./member-dto"
+import { groupAttachments, runWithRequestMediaEdge } from "./member-dto"
 import { loadApiMessageContext, mapMessageForWs } from "./message-payload"
 import { fetchServerOnlineUserIds } from "./presence"
 import type { ApiWsDoEnv } from "./ws-do-client"
@@ -533,6 +533,7 @@ export async function hydrateBrowserMessage(
   db: Database,
   core: ApiCommittedMessageCore,
   contract: CommunityContract,
+  mediaSigningSecret?: string,
 ): Promise<{
   operationId: CommunityDeliveryOperationId
   messageEvent: MessageDeliveryBatch["messageEvent"]
@@ -567,15 +568,22 @@ export async function hydrateBrowserMessage(
       deriveCommunityDeliveryOperationId(message.id),
     ])
 
-  const relatedContext = (
-    await loadApiMessageContext(
-      db,
-      message.authorId,
-      [],
-      () => Promise.resolve(replyTarget ? [replyTarget] : []),
-      { skipEmpty: true },
-    )
-  )(message.channelId)
+  const { relatedContext, resourceAttachments } = await runWithRequestMediaEdge(
+    mediaSigningSecret,
+    async () => ({
+      relatedContext: (
+        await loadApiMessageContext(
+          db,
+          message.authorId,
+          [],
+          () => Promise.resolve(replyTarget ? [replyTarget] : []),
+          { skipEmpty: true },
+        )
+      )(message.channelId),
+      resourceAttachments: groupAttachments(attachments)[message.id] ?? [],
+    }),
+    [channel.id, { channel, isPrivate: core.channelIsPrivate }],
+  )
   const messageInput = {
     type: WS_EVENTS.MESSAGE_CREATE,
     channelId: message.channelId,
@@ -590,7 +598,7 @@ export async function hydrateBrowserMessage(
         serverSetup: serverSetupRequest,
         botTrigger: botTriggerRequest,
         clientNonce: clientNonce ?? undefined,
-        resourceAttachments: groupAttachments(attachments)[message.id] ?? [],
+        resourceAttachments,
       },
       contract,
       message.channelId,

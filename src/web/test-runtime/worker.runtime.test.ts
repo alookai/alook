@@ -1,7 +1,8 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
 import { env, exports } from "cloudflare:workers"
-import { describe, expect, it } from "vitest"
+import { mediaEdgeCacheNamespace, signMediaEdgeUrl } from "@alook/shared/media-edge"
+import { describe, expect, it, vi } from "vitest"
 
 const runtimeEnv = env as unknown as CloudflareEnv
 const worker = (exports as unknown as {
@@ -106,5 +107,97 @@ describe("Web thin edge Worker workerd runtime", () => {
     const postRes = await worker.fetch(new Request("http://localhost:3000/api/health", { method: "POST" }))
     expect(postRes.status).toBe(405)
     expect(postRes.headers.get("Allow")).toBe("GET, HEAD")
+  })
+
+  it("blocks direct external requests to /__media-edge-cache paths with 404 no-store", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const r2Key = `attachments/sha256/${"c".repeat(64)}`
+    const cacheUrl = `https://alook.ai/__media-edge-cache/v1/${mediaEdgeCacheNamespace(secret)}/${r2Key}`
+    for (const blockedUrl of ["https://alook.ai/__media-edge-cache", cacheUrl]) {
+      const blocked = await worker.fetch(new Request(blockedUrl))
+      expect(blocked.status).toBe(404)
+      expect(blocked.headers.get("Cache-Control")).toBe("no-store")
+    }
+  })
+
+  it("serves /media/v1/* via same-zone 7d PoP cache HIT for 206 Range, HEAD, 304, and If-Range", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const r2Key = `attachments/sha256/${"c".repeat(64)}`
+    const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
+    await runtimeEnv.COMMUNITY_MEDIA!.put(r2Key, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const cacheUrl = `https://alook.ai/__media-edge-cache/v1/${mediaEdgeCacheNamespace(secret)}/${r2Key}`
+
+    const nowSec = Math.floor(Date.now() / 1000)
+    const fetchEdge = (p: string, init?: RequestInit) => worker.fetch(new Request(`https://alook.ai${p}`, init))
+    const signedPath = signMediaEdgeUrl({
+      channelId: "ch-rt", attachmentId: "att-rt", kind: "file",
+      r2Key, contentType: "video/mp4", size: bytes.byteLength, tier: "public",
+    }, secret, nowSec)!
+    const full = await fetchEdge(signedPath)
+    expect(full.status).toBe(200)
+    expect(full.headers.get("Server-Timing")).toBe("edge-cache;desc=miss")
+    expect(full.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
+    expect(full.headers.get("Cache-Control")).toMatch(/^private, max-age=\d+, immutable$/)
+    expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes)
+    const etag = full.headers.get("ETag")!
+
+    await vi.waitFor(async () => {
+      const cached = await caches.default.match(new Request(cacheUrl))
+      expect(cached?.headers.get("Cache-Control")).toBe("public, max-age=604800, immutable")
+      await cached?.body?.cancel()
+    })
+    await runtimeEnv.COMMUNITY_MEDIA!.delete(r2Key)
+
+    const hitCases = [
+      [{ headers: { Range: "bytes=8-15", "If-Range": etag } }, 206, 8, "bytes 8-15/64"],
+      [{ method: "HEAD" }, 200, 0, null],
+      [{ headers: { Range: "bytes=8-15", "If-None-Match": etag } }, 304, 0, null],
+      [{ headers: { Range: "bytes=8-15", "If-Range": '"stale"' } }, 200, 64, null],
+    ] as const
+    for (const [init, status, expectedLen, expectedRange] of hitCases) {
+      const res = await fetchEdge(signedPath, init)
+      expect(res.status).toBe(status)
+      expect(res.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
+      expect(res.headers.get("Content-Range")).toBe(expectedRange)
+      expect((await res.arrayBuffer()).byteLength).toBe(expectedLen)
+    }
+  })
+
+  it("resolves size=0 Range via R2.head() on /media/v1/*", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const zeroKey = `attachments/sha256/${"d".repeat(64)}`
+    const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
+    await runtimeEnv.COMMUNITY_MEDIA!.put(zeroKey, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const zeroSigned = signMediaEdgeUrl(
+      { channelId: "ch-rt", attachmentId: "att-0", kind: "file", r2Key: zeroKey, contentType: "video/mp4", size: 0, tier: "public" },
+      secret,
+      Math.floor(Date.now() / 1000),
+    )!
+    const zeroRange = await worker.fetch(new Request(`https://alook.ai${zeroSigned}`, { headers: { Range: "bytes=0-7" } }))
+    expect(zeroRange.status).toBe(206)
+    expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-7/64")
+    await zeroRange.body?.cancel()
+  })
+
+  it("rejects tampered 403 and non-GET 405 on /media/v1/*", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const signed = signMediaEdgeUrl(
+      {
+        channelId: "ch-rt",
+        attachmentId: "att-0",
+        kind: "file",
+        r2Key: `attachments/sha256/${"e".repeat(64)}`,
+        contentType: "video/mp4",
+        size: 64,
+        tier: "public",
+      },
+      secret,
+      Math.floor(Date.now() / 1000),
+    )!
+    const tampered = `${signed.slice(0, -10)}${signed.at(-10) === "A" ? "B" : "A"}${signed.slice(-9)}`
+    const forbidden = await worker.fetch(new Request(`https://alook.ai${tampered}`))
+    expect(forbidden.status).toBe(403)
+    expect(forbidden.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
+    expect((await worker.fetch(new Request(`https://alook.ai${signed}`, { method: "POST" }))).status).toBe(405)
   })
 })

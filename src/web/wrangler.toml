@@ -39,6 +39,10 @@ run_worker_first = false
 binding = "BLOG_WORKER"
 service = "alook-blog"
 
+[[r2_buckets]]
+binding = "COMMUNITY_MEDIA"
+bucket_name = "alook-community-media"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["DOQueueHandler"]
@@ -71,6 +75,10 @@ binding = "ASSETS"
 html_handling = "drop-trailing-slash"
 not_found_handling = "none"
 run_worker_first = false
+
+[[env.staging.r2_buckets]]
+binding = "COMMUNITY_MEDIA"
+bucket_name = "alook-community-media-staging"
 
 [env.staging.vars]
 BLOG_DISCOVERY_REQUIRED = "false"

@@ -212,3 +212,33 @@ export type MentionKind = typeof MENTION_KIND[keyof typeof MENTION_KIND]
 // may paint cached bytes immediately, then revalidate the R2 ETag in the
 // background and replace its cache only when the object changed.
 export const CACHE_REVALIDATE = "private, max-age=0, stale-while-revalidate=31536000"
+
+export const MEDIA_EDGE_PATH_PREFIX = "/media/v1/"
+export type MediaEdgeKind = "file" | "thumb"
+const MEDIA_EDGE_PATH_RE =
+  /^\/media\/v1\/c\/([A-Za-z0-9_-]{1,64})\/a\/([A-Za-z0-9_-]{1,64})\/(file|thumb)\/([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/
+
+export function parseMediaEdgePath(input: string | null | undefined) {
+  if (!input?.startsWith(MEDIA_EDGE_PATH_PREFIX)) return null
+  const m = MEDIA_EDGE_PATH_RE.exec(input)
+  if (!m) return null
+  return {
+    channelId: m[1]!,
+    attachmentId: m[2]!,
+    kind: m[3] as MediaEdgeKind,
+    payloadB64: m[4]!,
+    sigB64: m[5]!,
+  }
+}
+
+export function mediaEdgeFallbackUrl(url: string | null | undefined): string | null {
+  const p = parseMediaEdgePath(url)
+  if (!p) return null
+  const base = `/api/community/channels/${p.channelId}/attachments/${p.attachmentId}`
+  return p.kind === "thumb" ? `${base}/thumbnail` : base
+}
+
+export function canonicalMediaAttachmentUrl(url: string): string {
+  const p = parseMediaEdgePath(url)
+  return p ? `/api/community/channels/${p.channelId}/attachments/${p.attachmentId}` : url
+}

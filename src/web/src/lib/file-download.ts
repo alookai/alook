@@ -1,5 +1,6 @@
 "use client"
 
+import { canonicalMediaAttachmentUrl } from "@alook/shared/constants/community"
 import { useCallback } from "react"
 import { useApplicationViewSource } from "@/hooks/use-application-view-source"
 import { QueryObserver, queryOptions, useQuery, CancelledError, type QueryKey } from "@tanstack/react-query"
@@ -11,7 +12,9 @@ type FileDownloadTarget = { name: string; url: string }
 export type FileDownloadState = { status: "idle" } | { status: "downloading" } | FileSaveResult
 const idle: FileDownloadState = { status: "idle" }
 
-export function fileDownloadKey(owner: ApplicationOwner, target: FileDownloadTarget) { return applicationKey(owner, "file-download", target.url, target.name) }
+export function fileDownloadKey(owner: ApplicationOwner, target: FileDownloadTarget) {
+  return applicationKey(owner, "file-download", canonicalMediaAttachmentUrl(target.url), target.name)
+}
 export function readFileDownloadState(owner: ApplicationOwner, key: QueryKey): FileDownloadState {
   const query = owner.queryClient.getQueryState<FileSaveResult>(key)
   return query?.fetchStatus === "fetching" ? { status: "downloading" } : query?.data ?? idle
@@ -21,13 +24,18 @@ export function fileDownloadStatusText(state: FileDownloadState): string | null 
   return state.status === "idle" ? null : fileSaveMessage(state)
 }
 function downloadOptions(owner: ApplicationOwner, target: FileDownloadTarget) {
-  return queryOptions({ queryKey: fileDownloadKey(owner, target), staleTime: 0, gcTime: 60_000, retry: false,
+  const url = canonicalMediaAttachmentUrl(target.url)
+  return queryOptions({
+    queryKey: fileDownloadKey(owner, target),
+    staleTime: 0,
+    gcTime: 60_000,
+    retry: false,
     queryFn: async ({ signal }) => {
       const token = captureApplicationOwner(owner)
       const assertActive = () => assertApplicationOwner(token, signal)
       assertActive()
       try {
-        const receipt = await downloadUrl(target.url, target.name, {
+        const receipt = await downloadUrl(url, target.name, {
           signal,
           assertActive,
           authenticationAccount: owner.userId,
@@ -78,7 +86,8 @@ export async function startFileDownload(owner: ApplicationOwner, target: FileDow
 }
 
 export function useFileDownload(target: FileDownloadTarget) {
-  const view = useApplicationViewSource(JSON.stringify(["file-download", target.url, target.name]))
+  const canonicalUrl = canonicalMediaAttachmentUrl(target.url)
+  const view = useApplicationViewSource(JSON.stringify(["file-download", canonicalUrl, target.name]))
   const { owner } = view
   const query = useQuery({ ...downloadOptions(owner, target), enabled: false }, owner.queryClient)
   const state: FileDownloadState = query.isFetching ? { status: "downloading" } : query.data ?? idle

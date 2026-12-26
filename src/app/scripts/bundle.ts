@@ -18,6 +18,7 @@ const bundledDir = join(appRoot, "bundled");
 
 const WEB_WORKER_RUNTIME_FILES = [
   "src/lib/worker-runtime.ts",
+  "src/lib/media-edge.ts",
   "src/lib/blog-worker-client.ts",
   "src/lib/blog-discovery-manifest.ts",
   "src/lib/root-sitemap.ts",
@@ -33,6 +34,11 @@ const WEB_WORKER_RUNTIME_FILES = [
   "src/lib/discord-invite.ts",
   "src/lib/community/navigation/application-route.ts",
   "src/lib/community/navigation/community-route.ts",
+] as const;
+
+const WEB_SHARED_RUNTIME = [
+  ["@alook/shared/constants/community", "src/constants/community.ts"],
+  ["@alook/shared/media-edge", "src/community/media-edge.ts"],
 ] as const;
 
 function run(cmd: string, cwd: string) {
@@ -67,6 +73,14 @@ for (const runtimeFile of WEB_WORKER_RUNTIME_FILES) {
   mkdirSync(dirname(target), { recursive: true });
   cpSync(join(webSrc, runtimeFile), target);
 }
+const sharedPaths: Record<string, string[]> = {};
+for (const [specifier, rel] of WEB_SHARED_RUNTIME) {
+  const target = join(webDest, "shared-runtime", rel);
+  mkdirSync(dirname(target), { recursive: true });
+  cpSync(join(monoRoot, "src", "shared", rel), target);
+  sharedPaths[specifier] = [`./shared-runtime/${rel}`];
+}
+writeFileSync(join(webDest, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: sharedPaths } }, null, 2) + "\n");
 
 for (const service of SELF_HOSTED_SERVICES) {
   if (service.key === "web") continue;
