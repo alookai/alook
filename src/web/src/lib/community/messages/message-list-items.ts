@@ -684,7 +684,7 @@ export function flattenMessageItems(
   if ((messages.length > 0 || scopedEvents.length > 0) && showNewerLoading) {
     items.push({ kind: "trailing", key: "rail:trailing" })
   }
-  return foldMergeableMessageChains(messages, items, messageChainFold, unfoldableMessageIds, newDividerBefore, {
+  return foldMergeableMessageChains(messages, items, messageChainFold, {
     groupWindowMs: MESSAGE_GROUP_WINDOW_MS,
     rowVerticalPaddingPx: MESSAGE_ROW_VERTICAL_PADDING_PX,
     groupedRowPaddingPx: MESSAGE_GROUPED_ROW_PADDING_PX,

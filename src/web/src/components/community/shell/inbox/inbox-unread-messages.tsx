@@ -112,10 +112,11 @@ export function InboxUnreadMessages({
             enabled: true,
             viewerUserId,
             expandedGroups: expandedChainGroups,
+            unfoldableIds: unfoldableMessageIds,
           }
         : undefined
     ),
-    [expandedChainGroups, isForumChannel, mentionsOnly, viewerUserId],
+    [expandedChainGroups, isForumChannel, mentionsOnly, unfoldableMessageIds, viewerUserId],
   )
   const flattened = useMemo(
     () => messages.length > 0

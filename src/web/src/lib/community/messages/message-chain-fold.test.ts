@@ -255,7 +255,7 @@ describe("viewer-centric message chain folding", () => {
     })
     expect(crossDayItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
 
-    // newDividerBefore boundary: steps before unread divider NEVER pull into post-unread conclusion.
+    // Same-day newDividerBefore does NOT split a reply chain; the fold pill and latest reply land below the New divider.
     const crossUnread: Msg[] = [
       msg({ id: "cu-root", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
       msg({ id: "cu-1", seq: 2, authorId: "member-a", replyTo: { id: "cu-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
@@ -267,7 +267,40 @@ describe("viewer-centric message chain folding", () => {
       enabled: true,
       viewerUserId: VIEWER_ID,
     })
-    expect(crossUnreadItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    assertMonotonicOrder(crossUnread, crossUnreadItems)
+    const cuDividerIdx = crossUnreadItems.findIndex((i) => i.kind === "divider" && i.newDivider)
+    const cuFoldIdx = crossUnreadItems.findIndex((i) => i.kind === "message_chain_fold")
+    const cuLastIdx = crossUnreadItems.findIndex((i) => i.kind === "message" && i.m.id === "cu-3")
+    expect(cuDividerIdx).toBeGreaterThan(-1)
+    expect(cuFoldIdx).toBeGreaterThan(cuDividerIdx)
+    expect(cuLastIdx).toBe(cuFoldIdx + 1)
+    expect(crossUnreadItems[cuFoldIdx]).toMatchObject({
+      groupId: "cu-1",
+      count: 2,
+      hiddenMessageIds: ["cu-1", "cu-2"],
+    })
+
+    // First unread message inside the reply chain itself (newDividerBefore === first reply) also folds cleanly under New.
+    const unreadStartsInChain: Msg[] = [
+      msg({ id: "uc-root", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
+      msg({ id: "uc-1", seq: 2, authorId: "member-a", replyTo: { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
+      msg({ id: "uc-2", seq: 3, authorId: "member-a", replyTo: { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(20) }),
+      msg({ id: "uc-3", seq: 4, authorId: "member-a", replyTo: { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(30) }),
+    ]
+    const ucItems = flattenMessageItems(unreadStartsInChain, "uc-1", false, false, false, VIEWER_ID, undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      viewerUserId: VIEWER_ID,
+    })
+    assertMonotonicOrder(unreadStartsInChain, ucItems)
+    const ucDividerIdx = ucItems.findIndex((i) => i.kind === "divider" && i.newDivider)
+    const ucFoldIdx = ucItems.findIndex((i) => i.kind === "message_chain_fold")
+    expect(ucDividerIdx).toBeGreaterThan(-1)
+    expect(ucFoldIdx).toBe(ucDividerIdx + 1)
+    expect(ucItems[ucFoldIdx]).toMatchObject({
+      groupId: "uc-1",
+      count: 2,
+      hiddenMessageIds: ["uc-1", "uc-2"],
+    })
 
     // Other-initiated chain with only 2 replies (below >= 2 hidden steps threshold) stays unfolded.
     const shortOtherChain: Msg[] = [
@@ -432,17 +465,53 @@ describe("viewer-centric message chain folding", () => {
       hiddenMessageIds: ["er-1", "er-2"],
     })
 
-    const protectedMiddleVariants: Array<{ label: string; override: Partial<Msg>; unfoldable?: boolean; newDivider?: boolean }> = [
-      { label: "pinned or botTask or @you", override: {}, unfoldable: true },
+    const foldableRichMiddleVariants: Array<{ label: string; override: Partial<Msg>; pinnedOrTaskId?: string; newDivider?: boolean }> = [
+      { label: "attachments", override: { attachments: [{ kind: "file", name: "report.md", url: "/report.md", size: "1 KB" }] } },
+      { label: "image attachments", override: { attachments: [{ kind: "image", name: "shot.png", url: "/shot.png" }] } },
+      { label: "pages", override: { pages: [{ id: "pg-1", title: "Spec", kind: "doc", url: "/p/1" }] as unknown as Msg["pages"] } },
+      { label: "thread", override: { thread: { id: "th-1", name: "Details", messageCount: 2 } } },
+      { label: "pinned or botTask", override: {}, pinnedOrTaskId: "m2" },
+      { label: "newDivider", override: {}, newDivider: true },
+    ]
+
+    for (const variant of foldableRichMiddleVariants) {
+      const chain: Msg[] = [
+        msg({ id: "m0", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
+        msg({ id: "m1", seq: 2, authorId: "member-a", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
+        msg({ id: "m2", seq: 3, authorId: "member-b", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(20), ...variant.override }),
+        msg({ id: "m3", seq: 4, authorId: "member-a", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(30) }),
+      ]
+      const items = flattenMessageItems(
+        chain,
+        variant.newDivider ? "m2" : undefined,
+        false,
+        false,
+        false,
+        VIEWER_ID,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        variant.pinnedOrTaskId ? new Set([variant.pinnedOrTaskId]) : undefined,
+        false,
+        { enabled: true, viewerUserId: VIEWER_ID },
+        variant.pinnedOrTaskId ? new Set([variant.pinnedOrTaskId]) : undefined,
+      )
+      expect(items.find((i) => i.kind === "message_chain_fold"), `foldable variant: ${variant.label}`).toMatchObject({
+        groupId: "m1",
+        count: 2,
+        hiddenMessageIds: ["m1", "m2"],
+      })
+      expect(items.filter((i) => i.kind === "message").map((i) => i.m.id), `visible ids for ${variant.label}`).toEqual(["m0", "m3"])
+    }
+
+    const protectedMiddleVariants: Array<{ label: string; override: Partial<Msg>; unfoldable?: boolean }> = [
+      { label: "inbox @you unfoldableIds", override: {}, unfoldable: true },
       { label: "decisionCard", override: { decisionCard: { kind: "question", requestId: "req-1", questions: [] } as unknown as Msg["decisionCard"] } },
       { label: "approval", override: { approval: { id: "ap-1" } as unknown as Msg["approval"] } },
       { label: "botTrigger approval card", override: { botTrigger: { requestId: "bt-1", botId: "member-a", requesterId: VIEWER_ID, ownerUserId: VIEWER_ID } as unknown as Msg["botTrigger"] } },
-      { label: "pages", override: { pages: [{ id: "pg-1", title: "Spec", kind: "doc", url: "/p/1" }] as unknown as Msg["pages"] } },
-      { label: "attachments", override: { attachments: [{ kind: "file", name: "a.txt", url: "/a.txt", size: "1 KB" }] } },
       { label: "forwarded", override: { forwarded: { sourceChannelName: "general", items: [] } as unknown as Msg["forwarded"] } },
-      { label: "thread", override: { thread: { id: "th-1", name: "Details", messageCount: 2 } } },
       { label: "everyone mention", override: { mentionType: "everyone" } },
-      { label: "newDivider", override: {}, newDivider: true },
       { label: "failed", override: { failed: true } },
       { label: "optimistic", override: { seq: undefined } },
     ]
@@ -456,7 +525,7 @@ describe("viewer-centric message chain folding", () => {
       ]
       const items = flattenMessageItems(
         chain,
-        variant.newDivider ? "m2" : undefined,
+        undefined,
         false,
         false,
         false,
@@ -465,9 +534,9 @@ describe("viewer-centric message chain folding", () => {
         undefined,
         false,
         undefined,
-        variant.unfoldable ? new Set(["m2"]) : undefined,
+        undefined,
         false,
-        { enabled: true, viewerUserId: VIEWER_ID },
+        { enabled: true, viewerUserId: VIEWER_ID, ...(variant.unfoldable ? { unfoldableIds: new Set(["m2"]) } : {}) },
       )
       const visibleIds = items.filter((i) => i.kind === "message").map((i) => i.m.id)
       expect(visibleIds, `protected variant: ${variant.label}`).toContain("m2")
