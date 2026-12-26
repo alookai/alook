@@ -148,7 +148,7 @@ export function renderBotListView(
                 <BotActiveSummary onViewPlan={controller.viewPlan} summary={controller.planSummary} isFounder={controller.planSummary?.isFounder} />
               ) : null}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {helpButton}
               <div data-onboarding-target="create-bot" className="w-fit">
                 <Button

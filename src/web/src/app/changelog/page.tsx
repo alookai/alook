@@ -6,10 +6,10 @@ import { LandingFooter } from "@/components/home/landing-footer";
 import { PublicSiteHeader } from "@/components/home/public-site-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { parseSlideInline } from "@alook/shared/slide-markdown";
 import {
   CHANGELOG_ENTRIES,
   formatChangelogDate,
-  parseChangelogInlineCode,
 } from "@/lib/changelog";
 import { buildBreadcrumbSchema, serializeJsonLd } from "@/lib/seo/json-ld";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
@@ -43,16 +43,20 @@ const CHANGELOG_SCHEMA_JSON = serializeJsonLd({
 });
 
 function ChangelogInlineText({ text }: { text: string }) {
-  const segments = parseChangelogInlineCode(text);
+  const tokens = parseSlideInline(text);
   return (
     <>
-      {segments.map((segment, index) =>
-        segment.code ? (
+      {tokens.map((token, index) =>
+        token.type === "code" ? (
           <code key={index} className={styles.inlineCode}>
-            {segment.text}
+            {token.text}
           </code>
+        ) : token.type === "bold" ? (
+          <strong key={index} className="font-semibold text-foreground">
+            {token.text}
+          </strong>
         ) : (
-          <Fragment key={index}>{segment.text}</Fragment>
+          <Fragment key={index}>{token.text}</Fragment>
         ),
       )}
     </>

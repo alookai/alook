@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
-import { InboxUnreadIndicator } from "./inbox-unread-indicator"
+import { InboxDeckCardScrollPreview, InboxUnreadIndicator } from "./inbox-unread-indicator"
 
 vi.mock("@/components/ui/number-ticker", () => ({ NumberTicker: ({ value }: { value: number }) => createElement("span", { "data-testid": "count" }, value) }))
 
@@ -40,5 +40,19 @@ describe("Inbox unread indicator", () => {
     view.rerender(createElement(InboxUnreadIndicator, { count: 12, open: false }))
     expect(ellipsis()).toBeNull()
     expect(view.getByTestId("count")).toHaveTextContent("12")
+  })
+
+  it("applies scroll-fade-y scroll-fade-4 and bottom padding to the active deck preview viewport", () => {
+    const view = render(
+      createElement(
+        InboxDeckCardScrollPreview,
+        { isActive: true, isPreviewOnly: false, contentClassName: "px-3.5" },
+        createElement("div", null, "Preview body"),
+      ),
+    )
+    const viewport = view.container.querySelector('[data-slot="scroll-area-viewport"]')!
+    const content = view.container.querySelector('[data-slot="scroll-area-content"]')!
+    expect(viewport).toHaveClass("scroll-fade-y", "scroll-fade-4")
+    expect(content).toHaveClass("px-3.5", "pb-4")
   })
 })

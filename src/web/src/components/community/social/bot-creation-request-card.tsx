@@ -102,7 +102,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
       <div className="shrink-0 rounded-full ring-[5px] ring-popover">
         <ProfileAvatar label={name} seed={seed} src={avatar} size={56} />
       </div>
-      <div title={runtimeLabel(bot.backendId)} className="flex min-w-0 max-w-32 translate-y-1 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-[13px] text-secondary-foreground shadow-(--e1)">
+      <div title={runtimeLabel(bot.backendId)} className="flex min-w-0 max-w-32 translate-y-1 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-[0.8125rem] leading-snug text-secondary-foreground shadow-(--e1)">
         <ProviderLogo provider={bot.backendId} className="size-3.5 shrink-0" />
         <span className="truncate">{runtimeLabel(bot.backendId)}</span>
       </div>

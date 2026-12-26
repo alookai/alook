@@ -99,4 +99,13 @@ describe("Machine capacity", () => {
     document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
     resetAnalyticsFoundationForTests()
   })
+
+  it("hides machine unit and plan name below sm while keeping compact ratio and full aria-label", () => {
+    const view = render(<MachineCapacityUsage summary={{ ...summary, ownedCount: 2, limit: 3 }} onViewPlan={vi.fn()} />)
+    const trigger = view.getByRole("button", { name: "Online machines: 1 of 3 allowed, 2 owned, Free plan" })
+    expect(trigger).toHaveClass("max-w-full", "min-w-0")
+    expect(trigger.textContent).toContain("2/3")
+    expect(view.getByText("machines")).toHaveClass("hidden", "sm:inline")
+    expect(view.getByText("· Free")).toHaveClass("hidden", "sm:inline")
+  })
 })

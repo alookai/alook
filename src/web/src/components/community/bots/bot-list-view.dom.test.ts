@@ -194,9 +194,10 @@ describe("renderBotListView", () => {
     expect(renderer.container.querySelector('[data-slot="scroll-area-content"]')).toHaveClass("flex", "flex-col", "gap-6", "p-6")
     expect(withExactClass(renderer.container,
       "flex items-center justify-between gap-4")).toHaveLength(1)
+    expect(renderer.container.querySelector("header")).not.toHaveClass("flex-wrap")
     expect(renderer.getByText("My Bots")).toHaveClass("text-xl", "font-medium", "text-foreground")
     expect(renderer.getByRole("button", { name: "Active Bots loading" })).toBeDisabled()
-    expect(withExactClass(renderer.container, "flex items-center gap-1")).toHaveLength(1)
+    expect(withExactClass(renderer.container, "flex shrink-0 items-center gap-1")).toHaveLength(1)
     expect(withExactClass(renderer.container, "flex flex-col gap-6")).toHaveLength(1)
     fireEvent.click(renderer.getByRole("button", { name: "How bots work" }))
     expect(setHelpOpen).toHaveBeenCalledWith(true)

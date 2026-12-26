@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@/test/react-dom-harness";
-import { CHANGELOG_ENTRIES, parseChangelogInlineCode } from "@/lib/changelog";
+import { CHANGELOG_ENTRIES } from "@/lib/changelog";
 import ChangelogPage, { metadata } from "./page";
 
 vi.mock("./changelog.module.css", () => ({
@@ -62,25 +62,10 @@ describe("ChangelogPage", () => {
     expect(codeNodes.length).toBeGreaterThan(0);
     for (const li of Array.from(container.querySelectorAll("ul.highlights li"))) {
       expect(li.textContent).not.toMatch(/`[^`]+`/);
+      expect(li.textContent).not.toContain("**");
     }
-  });
-
-  it("parses inline backtick code spans without regex and preserves unmatched or empty backticks safely", () => {
-    expect(parseChangelogInlineCode("Plain text")).toEqual([{ text: "Plain text", code: false }]);
-    expect(parseChangelogInlineCode("Moved `/c/work` to `/c/me/bots` cleanly.")).toEqual([
-      { text: "Moved ", code: false },
-      { text: "/c/work", code: true },
-      { text: " to ", code: false },
-      { text: "/c/me/bots", code: true },
-      { text: " cleanly.", code: false },
-    ]);
-    expect(parseChangelogInlineCode("Unmatched `backtick stays plain")).toEqual([
-      { text: "Unmatched `backtick stays plain", code: false },
-    ]);
-    expect(parseChangelogInlineCode("Empty `` pair stays plain and `ok` parses")).toEqual([
-      { text: "Empty `` pair stays plain and ", code: false },
-      { text: "ok", code: true },
-      { text: " parses", code: false },
-    ]);
+    const strongNodes = Array.from(container.querySelectorAll("ul.highlights strong")).map((el) => el.textContent);
+    expect(strongNodes.length).toBeGreaterThan(0);
+    expect(container.querySelector("ul.highlights em")).toBeNull();
   });
 });
