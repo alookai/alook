@@ -130,7 +130,7 @@ Self-hosted [OpenHands](https://github.com/OpenHands/OpenHands) (MIT, 95k+ GitHu
 
 [Threadlines](https://threadlines.dev/) (MIT, forked from T3 Code) gives solo developers parallel branches on a local desktop app. Every task gets an isolated Git worktree across macOS, Windows, and Linux, with an optional Docker image for a home box. Because your machine already holds local dependencies, most old Jules VM bootstrap scripts aren't needed anymore.
 
-You plug in existing Claude Code, Codex, OpenCode, or Cursor CLI logins with zero software markup. From there you inspect file diffs and commit graphs, open GitHub pull requests, and wire up issue or webhook triggers while keeping rules as plain local files. It stays a single-developer desktop tool, though, with no multi-user channels for collaborating outside Git.
+You plug in existing Claude Code, Codex, OpenCode, or Grok Build (formerly Cursor) CLI logins with zero software markup. From there you inspect file diffs and commit graphs, open GitHub pull requests, and wire up issue or webhook triggers while keeping rules as plain local files. It stays a single-developer desktop tool, though, with no multi-user channels for collaborating outside Git.
 
 ### 6. Alook: Shared team chat with webhook-triggered local agents
 
@@ -162,7 +162,7 @@ Turn the memories and repo rules from your Jules export into a plain `AGENTS.md`
 
 ![Alook offline AGENTS.md generator showing structured repo instructions and setup rules exported to plain Markdown](/blog/google-jules-alternatives/agents-md-tool.webp)
 
-Keep `.env` secrets on your own machine or inside your CI secrets vault instead of pasting them into a vendor's cloud sandbox again. If your team works with local agents over chat, turn on [local privacy filters](/security) so outgoing messages block API keys, passwords, emails, and phone numbers before they leave the computer.
+Keep `.env` secrets on your own machine or inside your CI secrets vault instead of pasting them into a vendor's cloud sandbox again. If your team works with local agents over chat, turn on [local privacy filters](/security) so outgoing messages block API keys, emails, ID numbers, phone numbers, and bank cards before they leave the computer.
 
 ![Alook Privacy Filters panel showing local rules blocking API keys, emails, ID numbers, phone numbers, and bank cards before messages leave the computer](/blog/google-jules-alternatives/privacy-filters.webp)
 

@@ -52,7 +52,7 @@ export const jsonLd = [
         name: "Which Claude Dispatch alternatives support non-Anthropic models and recurring local schedules?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Both OpenClaw (MIT, via its built-in cron and heartbeat scheduler bridged to Telegram or WhatsApp) and Alook (Apache 2.0, Free $0/month for 3 bots on 1 machine) support non-Anthropic models and recurring local schedules. Denker offers multi-CLI desktop dispatch on demand (Free €0 or €19/month Pro) without built-in recurring schedules, and RunPane focuses on interactive mobile approvals instead of scheduled runs.",
+          text: "Four tools in this list support non-Anthropic models and recurring local tasks: OpenClaw (MIT, cron and heartbeat scheduler over Telegram or WhatsApp), RunPane (AGPL-3.0, cron-based Session repeating triggers across local CLIs), Denker (Free €0 or €19/month Pro, built-in chat timers and recurring tasks on macOS and Windows), and Alook (Apache 2.0, Free $0/month for 3 bots on 1 machine, recurring schedules plus shared team channels at $0 per human seat).",
         },
       },
       {
@@ -104,7 +104,7 @@ Not every Dispatch job needed a local hard drive. If you mainly ran research bri
 
 ### 3. RunPane (Pane): Terminal approval queue on phone, watch, and glasses
 
-[RunPane](https://runpane.com/) (AGPL-3.0) treats mobile control as a fast approval inbox instead of a chat thread. It wraps local Claude Code, Codex, and other CLIs on macOS, Windows, and Linux, showing only the panes waiting for your OK. Free iOS and Android apps (plus Apple Watch and smart-glasses support) let you approve a shell command or unblock a stuck build while walking to coffee, with zero software fee or model markup. RunPane focuses on quick yes/no terminal prompts, so it skips recurring schedules and offers no shared channels for non-engineering teammates.
+[RunPane](https://runpane.com/) (AGPL-3.0) treats mobile control as a fast approval inbox instead of a chat thread. It wraps local Claude Code, Codex, and other CLIs on macOS, Windows, and Linux, showing only the panes waiting for your OK. Free iOS and Android apps (plus Apple Watch and smart-glasses support) let you approve a shell command or unblock a stuck build while walking to coffee, with zero software fee or model markup. RunPane also includes built-in cron-based Session repeating triggers (formerly Pane Loops) that run local CLIs in fresh Git worktrees, though it stays a single-developer terminal tool with no shared chat channels for non-engineering teammates.
 
 ### 4. OpenClaw: Personal bot bridged into Telegram or WhatsApp
 
@@ -114,9 +114,9 @@ Not every Dispatch job needed a local hard drive. If you mainly ran research bri
 
 ### 5. Denker: Desktop automation and CLI dispatch for Mac, Windows, and iPhone
 
-[Denker](https://denker.ai/) is built for solo users who liked Dispatch's mix of desktop-app automation and CLI tasks. It runs on macOS and Windows with a beta iPhone companion app, sending on-demand tasks to local Claude Code, Codex, and OpenCode installs alongside on-screen automation and dictation.
+[Denker](https://denker.ai/) is built for solo users who liked Dispatch's mix of desktop-app automation and CLI tasks. It runs on macOS and Windows with a beta iPhone companion app, sending on-demand and timed tasks to local Claude Code, Codex, and OpenCode installs alongside on-screen automation and dictation.
 
-Denker charges for the app itself: **Free (€0/month)** covers 25 on-screen requests across 2 projects and 5 tools, which goes fast on a busy afternoon. **Pro (€19/month or €199/year)** removes request caps and adds knowledge-graph memory. Model spend stays on your own provider subscriptions. Denker handles on-demand desktop dispatch only, with no built-in recurring schedules, no native Linux client, and no shared team channels.
+Denker charges for the app itself: **Free (€0/month)** covers 25 on-screen requests across 2 projects and 5 tools, which goes fast on a busy afternoon. **Pro (€19/month or €199/year)** removes request caps and adds knowledge-graph memory. Model spend stays on your own provider subscriptions. Denker added built-in chat timers and recurring tasks on macOS and Windows, though it still charges a paid Pro tier for heavy use, lacks a native Linux client, and offers no shared channels for teammates.
 
 ### 6. Alook: Phone-to-PC local agents, built-in schedules, and shared rooms
 
@@ -172,7 +172,7 @@ For a solo developer using only Anthropic models, Claude Code Remote Control ste
 
 ### Which Claude Dispatch alternatives support non-Anthropic models and recurring local schedules?
 
-Both OpenClaw (MIT, via its built-in cron and heartbeat scheduler bridged to Telegram or WhatsApp) and Alook (Apache 2.0, Free $0/month for 3 bots on 1 machine) support non-Anthropic models and recurring local schedules. Denker offers multi-CLI desktop dispatch on demand (Free €0 or €19/month Pro) without built-in recurring schedules, and RunPane focuses on interactive mobile approvals instead of scheduled runs.
+Four tools in this list support non-Anthropic models and recurring local tasks: OpenClaw (MIT, cron and heartbeat scheduler over Telegram or WhatsApp), RunPane (AGPL-3.0, cron-based Session repeating triggers across local CLIs), Denker (Free €0 or €19/month Pro, built-in chat timers and recurring tasks on macOS and Windows), and Alook (Apache 2.0, Free $0/month for 3 bots on 1 machine, recurring schedules plus shared team channels at $0 per human seat).
 
 ### Can teammates share the same phone-to-local-computer room in Alook?
 

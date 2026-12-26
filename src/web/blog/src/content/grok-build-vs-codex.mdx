@@ -1,7 +1,7 @@
 export const metadata = {
   slug: "grok-build-vs-codex",
   title: "Grok Build vs Codex (2026): Local Execution, Sandboxes & Pricing",
-  seoTitle: "Grok Build vs Codex (2026): Local Execution & Pricing",
+  seoTitle: "Grok Build vs Codex: Sandboxes, Worktrees & Team Cost",
   date: "2026-12-26",
   author: "Alook Team",
   excerpt:
@@ -28,7 +28,7 @@ export const jsonLd = [
         name: "How does Grok Build pricing compare to OpenAI Codex in December 2026?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month and sharing one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for the desktop app only (GPT-6 Luna), while full web, CLI, IDE, and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business ($20/user/month annual or $25 monthly), or direct OpenAI API keys.",
+          text: "Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month, local-only at fixed medium effort and 256k context, excluding Cloud Agents), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month; Premium and higher share one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for the desktop app only (GPT-6 Luna), while full web, CLI, IDE, and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business Standard ($20/user/month annual or $25 monthly), or direct OpenAI API keys.",
         },
       },
       {
@@ -74,7 +74,7 @@ After Cursor became [Grok Build](https://docs.grok.com/build/overview), comparin
 | **Primary surfaces** | AI-native IDE, Agents Window, `grok` TUI, Cloud | Apache 2.0 CLI, Desktop app, IDE ext., Cloud |
 | **Core models** | Grok 4.7 (256k std / 500k max), Composer 2.5 + 3rd-party | GPT-6.3 Astra (272k / 1.05M max), GPT-6.2 Sol, GPT-6 Luna |
 | **Local isolation** | Isolated worktrees (`~/.grok/worktrees/`) + approvals | Native OS workspace-write sandbox + read-only `.git` |
-| **Pricing (Dec 2026)** | X Sub $0/$8/$30/$100/$200; Teams $30-$200/seat | Free/$8 Go (desktop only); Plus $20, Pro $100-$500, Biz $20-$25/seat, API |
+| **Pricing (Dec 2026)** | X Sub $0/$8/$30/$100/$200; Teams $30-$200/seat | Free/$8 Go (desktop only); Plus $20, Pro $100-$500, Biz Std $20-$25/seat, API |
 
 ## Local execution: Git worktrees in Grok Build vs. an OS sandbox in Codex
 
@@ -96,9 +96,9 @@ Codex favors longer hands-off runs and clean patch review. **GPT-6.3 Astra** (27
 
 Subscription pricing looks similar on paper, but quota pools behave very differently once you code all week:
 
-- **Grok Build's shared X weekly pool:** Per [Grok Build's models and pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing) and [The X Subscription](https://grok.com/pricing), Plus ($8/month, fixed medium effort), Premium ($30/month), Super ($100/month), and Ultra ($200/month) all draw from one weekly pool shared across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. Heavy Grok Bot runs or chat sessions eat into your coding quota too.
+- **Grok Build's shared X weekly pool:** Per [Grok Build's models and pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing) and [The X Subscription](https://grok.com/pricing), Plus ($8/month) stays local-only at fixed medium effort and 256k context (excluding Cloud Agents, Automations, Auto, and third-party models). Premium ($30/month), Super ($100/month), and Ultra ($200/month) unlock Cloud Agents and Automations and draw from one weekly pool shared across Grok Build, Grok Chat, Cloud Agents, and Grok Bot, so heavy Grok Bot runs or chat sessions eat into your coding quota too.
 - **Third-party models and BYOK surcharge on Grok Build:** Calling Claude or GPT inside Grok Build sits outside the weekly pool on Premium and above, billed to prepaid API credits on the first request. On Teams ($30, $100, or $200/seat/month; no $8 Plus seat tier) and Enterprise, eligible third-party and BYOK calls add a **$0.25 per million token Grok Build Token Rate** across input, output, and cached tokens (waived when Grok's budget-capped Cost mode is active or on models with cheap cache reads). See [Grok Build alternatives](/blog/grok-build-alternatives) if that double-billing is pushing you off X.
-- **Codex's decoupled billing:** Free ($0) and Go ($8/month) limit Codex to the desktop app only (GPT-6 Luna). **ChatGPT Plus ($20/month)** unlocks the [`codex` CLI](https://github.com/openai/codex), web, desktop app, IDE extension, and Codex Cloud under rolling 5-hour and weekly caps. **ChatGPT Pro ($100, $200, or $500/month)** removes the 5-hour throttle, **ChatGPT Business** runs $20/user/month annual ($25 monthly), and direct OpenAI API billing skips subscription caps with zero wrapper markup.
+- **Codex's decoupled billing:** Free ($0) and Go ($8/month) limit Codex to the desktop app only (GPT-6 Luna). **ChatGPT Plus ($20/month)** unlocks the [`codex` CLI](https://github.com/openai/codex), web, desktop app, IDE extension, and Codex Cloud under rolling 5-hour and weekly caps. **ChatGPT Pro ($100, $200, or $500/month)** removes the 5-hour throttle, **ChatGPT Business Standard** runs $20/user/month annual ($25 monthly), and direct OpenAI API billing skips subscription caps with zero wrapper markup.
 
 Monitoring spend across mixed plans gets messy fast once engineers mix subscriptions and API keys. Local usage dashboards that read each CLI's own logs help catch quota burn before mid-week lockouts.
 
@@ -106,7 +106,7 @@ Monitoring spend across mixed plans gets messy fast once engineers mix subscript
 
 ## Running Grok Build and Codex on the same team
 
-Most engineering teams split down the middle. Half prefer Grok Build's inline Tab workflow and parallel editor worktrees; the other half prefer Codex's OS sandbox, 1.05M max context on GPT-6.3 Astra, and `/goal` loops. Buying Grok Build Teams ($30-$200/seat) or ChatGPT Business ($20-$25/seat) for everyone forces half the team off their favorite tool and still leaves PMs and designers outside the room unless you pay developer seats for them too.
+Most engineering teams split down the middle. Half prefer Grok Build's inline Tab workflow and parallel editor worktrees; the other half prefer Codex's OS sandbox, 1.05M max context on GPT-6.3 Astra, and `/goal` loops. Buying Grok Build Teams ($30-$200/seat) or ChatGPT Business Standard ($20-$25/seat) for everyone forces half the team off their favorite tool and still leaves PMs and designers outside the room unless you pay developer seats for them too.
 
 One way around single-vendor lock-in is connecting both local tools into a shared team room. In [Alook](https://github.com/alookai/alook) (Apache 2.0, **$0 per human seat**), Engineer A pairs local [Grok](/agents/grok) and Engineer B pairs local [Codex](/agents/codex) on their own computers. Engineer A mentions their Grok bot in a channel thread to map a failing cross-repo trace; Engineer B's Codex bot reads that exact thread context, applies the fix inside its local OS sandbox, runs the test suite, and posts the diff back to the thread. Neither repo uploads to a third-party cloud runner, and local privacy filters block API keys, passwords, and phone numbers before replies leave either laptop. See the full setup in our [Grok and Codex team tutorial](/tutorials/grok-and-codex).
 
@@ -123,15 +123,15 @@ Take six people: two engineers on Grok Build Premium ($30/month each = $60/month
 | Team setup | Monthly math (all 6 people) | Mixed CLIs & non-coders | Monthly total |
 |---|---|---|---|
 | **Grok Build Teams (6 Premium seats)** | 6 × $30/seat (replaces 4 solo CLIs) | Forces Codex off; 3rd-party adds BYOK fee | $180/mo (+ prepaid API) |
-| **ChatGPT Business (6 seats)** | 6 × $20 yr or 6 × $25 mo (replaces 4 CLIs) | Forces Grok Build off | $120/mo yr; $150/mo mo |
+| **ChatGPT Business Standard (6 seats)** | 6 × $20 yr or 6 × $25 mo (replaces 4 CLIs) | Forces Grok Build off | $120/mo yr; $150/mo mo |
 | **Solo CLIs + Slack** | $100 CLIs + $0 Slack Free (or 6 × $7.25 yr / $8.75 mo Pro) | Keeps both CLIs; manual copy-paste | $100/mo Free; $143.50-$152.50/mo Pro |
 | **Alook (4 personal Free or 1 Studio)** | $100 CLIs + $0 (4 Free, 1 PC each) or + $20 (Studio) | Keeps Grok + Codex; unlimited humans ($0/seat) | $100/mo Free; $120/mo Studio |
 
-*(Notice that on annual billing, 6 ChatGPT Business seats match Alook Studio at $120/month, so the real trade-off is standardizing on OpenAI-only vs. keeping both Grok Build and Codex plus unlimited free members.)*
+*(Notice that on annual billing, 6 ChatGPT Business Standard seats match Alook Studio at $120/month, so the real trade-off is standardizing on OpenAI-only vs. keeping both Grok Build and Codex plus unlimited free members.)*
 
 ## Picking by budget and workflow
 
-- **Tight solo budget ($8/month vs. $20/month):** Grok Build Plus ($8/month) is the cheapest entry if you want full IDE + CLI coding on medium effort; Codex's $8 Go tier stays desktop app only (GPT-6 Luna), so full `codex` CLI, web, and cloud work starts at $20/month on ChatGPT Plus.
+- **Tight solo budget ($8/month vs. $20/month):** Grok Build Plus ($8/month) is the cheapest entry if you want local-only IDE + CLI coding on medium effort (256k context, no Cloud Agents); Codex's $8 Go tier stays desktop app only (GPT-6 Luna), so full `codex` CLI, web, and cloud work starts at $20/month on ChatGPT Plus.
 - **Security-sensitive repos vs. editor speed:** Pick Codex when default no-network OS sandboxing, read-only `.git`, or 1.05M max context on GPT-6.3 Astra matters most. Pick Grok Build when inline Tab editing, Composer 2.5 speed, and multi-worktree IDE workflows save more hours.
 - **Mixed teams:** Pair both local CLIs in one shared workspace instead of forcing a single vendor. You can [download Alook](/download) free and connect your first local agent at $0 per human seat.
 
@@ -143,7 +143,7 @@ Both tools run file edits, compilers, and tests on your local machine while call
 
 ### How does Grok Build pricing compare to OpenAI Codex in December 2026?
 
-Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month and sharing one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for the desktop app only (GPT-6 Luna), while full web, CLI, IDE, and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business ($20/user/month annual or $25 monthly), or direct OpenAI API keys.
+Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month, local-only at fixed medium effort and 256k context, excluding Cloud Agents), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month; Premium and higher share one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for the desktop app only (GPT-6 Luna), while full web, CLI, IDE, and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business Standard ($20/user/month annual or $25 monthly), or direct OpenAI API keys.
 
 ### Can you use third-party models or BYOK API keys in Grok Build vs Codex?
 
