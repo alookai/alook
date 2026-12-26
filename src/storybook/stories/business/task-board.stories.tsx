@@ -6,8 +6,6 @@ import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { RailLowerMenuView, RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
-import { ActiveSessionsPopoverBody } from "@/components/community/shell/rail/active-sessions-popover-content"
-import { BotTasksOverview } from "@/components/community/tasks/bot-tasks-overview"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
@@ -48,40 +46,12 @@ const MEMBERS: Member[] = DEMO_USERS.map((p) => ({
 }))
 
 const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 4,
+  total: 2,
   tier: "warm",
   botGroups: [
     {
       botId: "tb-alli", name: "Alli", avatar: "avatar:beam:Alli", isWorking: true, modelProvider: "agy", modelLabel: "gemini-4-neon",
       tasks: [{ id: "clone-alli-1", purpose: "Audit dark-mode hairline contrast across 390px and 1440px", status: "working", createdAt: ago(12), workingSince: ago(8), backend: "agy", model: "gemini-4-neon" }],
-    },
-    {
-      botId: "tb-alex",
-      name: "Claudette",
-      avatar: "avatar:beam:Alex",
-      isWorking: true,
-      modelProvider: "claude",
-      modelLabel: "claude-opus-4-6",
-      tasks: [
-        {
-          id: "clone-alex-1",
-          purpose: "Optimize media player startup cache and range prefetch",
-          status: "working",
-          createdAt: ago(24),
-          workingSince: ago(20),
-          backend: "claude",
-          model: "claude-opus-4-6",
-        },
-      ],
-    },
-    {
-      botId: "tb-sam",
-      name: "Cecilia",
-      avatar: "avatar:beam:Sam",
-      isWorking: false,
-      modelProvider: "codex",
-      modelLabel: "gpt-5.4",
-      tasks: [],
     },
   ],
 }
@@ -115,6 +85,7 @@ const CHANNEL_MESSAGES: Msg[] = [
 const BLOCKER_VIEWER = { id: "demo-gus", name: "Lin", avatar: "/landing/people/lin.webp" }
 const BLOCKER_JORDAN = { id: "tb-jordan", name: "Jordan", avatar: "avatar:beam:Jordan" }
 const BLOCKER_MAYA = { id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya" }
+const BLOCKER_CECILIA = { id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam" }
 
 const ALL_BOTS_TASKS: BotTask[] = [
   {
@@ -150,28 +121,19 @@ const ALL_BOTS_TASKS: BotTask[] = [
     title: "优化视频播放器首帧加载与缓存策略，确保弱网环境下流畅拖动进度条",
     status: "blocked",
     latestNote: "Media range cache track green and ready for review",
-    blockedBy: [{ id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam" }],
+    blockedBy: [BLOCKER_CECILIA],
     createdAt: ago(42),
     updatedAt: ago(24),
     participants: [
       {
-        botId: "tb-alex",
-        botName: "Claudette",
-        botAvatar: "avatar:beam:Alex",
-        status: "blocked",
-        latestNote: "Media range cache track green and ready for review",
-        blockedBy: [{ id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam" }],
-        createdAt: ago(42),
-        updatedAt: ago(24),
+        botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex",
+        status: "blocked", latestNote: "Media range cache track green and ready for review",
+        blockedBy: [BLOCKER_CECILIA], createdAt: ago(42), updatedAt: ago(24),
       },
       {
-        botId: "tb-sam",
-        botName: "Cecilia",
-        botAvatar: "avatar:beam:Sam",
-        status: "running",
-        latestNote: "Auditing range cache headers",
-        createdAt: ago(40),
-        updatedAt: ago(18),
+        botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam",
+        status: "running", latestNote: "Auditing range cache headers",
+        createdAt: ago(40), updatedAt: ago(18),
       },
     ],
   },
@@ -196,17 +158,10 @@ const ALL_BOTS_TASKS: BotTask[] = [
     latestNote: null,
     createdAt: ago(32),
     updatedAt: ago(9),
-    participants: [
-      {
-        botId: "tb-alli",
-        botName: "Alli",
-        botAvatar: "avatar:beam:Alli",
-        status: "running",
-        latestNote: null,
-        createdAt: ago(32),
-        updatedAt: ago(9),
-      },
-    ],
+    participants: [{
+      botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira",
+      status: "running", latestNote: null, createdAt: ago(32), updatedAt: ago(9),
+    }],
   },
   {
     id: "msg-hold-billing", messageId: "msg-hold-billing", channelId: "demo-design-review", channelName: "billing",
@@ -544,72 +499,52 @@ export const MobileTasksCardLight: Story = {
   render: (args) => <TaskBoardScene {...args} />,
 }
 export const MobileTasksCardDark: Story = {
-  globals: { theme: "dark" },
-  args: {
-    breakpoint: "mobile",
-    themeMode: "dark",
-    initialComboOpen: false,
-    initialTasksOpen: true,
-    initialTaskId: null,
-  },
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
+  args: { breakpoint: "mobile", themeMode: "dark", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
-}
-
-function LiveAndTasksSideBySide({ themeMode }: { themeMode: "light" | "dark" }) {
-  return (
-    <CommunityPreviewProfileOwner profiles={PROFILES}>
-      <div
-        data-tn-mode={themeMode}
-        className={
-          themeMode === "dark"
-            ? "alook-tn dark flex min-h-screen w-screen items-center justify-center bg-background p-10 text-foreground"
-            : "alook-tn flex min-h-screen w-screen items-center justify-center bg-background p-10 text-foreground"
-        }
-      >
-        <div className="flex flex-wrap items-start justify-center gap-8">
-          <div
-            data-slot="popover-content"
-            className="flex max-h-136 w-80 flex-col overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground shadow-md"
-          >
-            <ActiveSessionsPopoverBody
-              snapshot={LIVE_SNAPSHOT}
-              showClose
-              onClose={fn()}
-              onOpenBot={fn()}
-              onOpenSidechat={fn()}
-            />
-          </div>
-          <div
-            data-slot="popover-content"
-            className="flex max-h-136 w-80 flex-col overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground shadow-md"
-          >
-            <BotTasksOverview
-              tasks={ALL_BOTS_TASKS}
-              viewerUserId={BLOCKER_VIEWER.id}
-              showClose
-              onClose={fn()}
-              onSelectTask={fn()}
-            />
-          </div>
-        </div>
-      </div>
-    </CommunityPreviewProfileOwner>
-  )
-}
-
-export const DesktopLiveAndTasksSideBySideLight: Story = {
-  render: () => <LiveAndTasksSideBySide themeMode="light" />,
-}
-export const DesktopLiveAndTasksSideBySideDark: Story = {
-  globals: { theme: "dark" },
-  render: () => <LiveAndTasksSideBySide themeMode="dark" />,
   play: async ({ canvasElement }) => {
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
+      if (!el?.querySelector('[data-slot="overview-task-row"]')) throw new Error("Waiting for mobile Tasks")
+      if (el.hasAttribute("data-starting-style")) throw new Error("Waiting for popover mount")
+      if (getComputedStyle(el).transform !== "none") throw new Error("Waiting for popover entrance")
+      return el
+    })
+    await expect(window.innerWidth).toBeLessThan(640)
+    await expect(
+      document.documentElement.classList.contains("dark")
+      || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
+    ).toBe(true)
+
+    const byYou = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked_by_you"]')!
+    const blocked = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked"]')!
+    const firstRow = popover.querySelector<HTMLElement>('[data-slot="overview-task-row"]')!
+    const byYouRect = byYou.getBoundingClientRect()
+    const rowRect = firstRow.getBoundingClientRect()
+    await expect(byYouRect.height).toBeGreaterThanOrEqual(44)
+    await expect(byYouRect.bottom).toBeLessThanOrEqual(rowRect.top + 0.5)
+    const rowTopHit = document.elementFromPoint(rowRect.left + 24, rowRect.top + 2)
+    await expect(rowTopHit?.closest('[data-slot="overview-task-row"]')).toBe(firstRow)
+
+    // Adjacent collapsed headers must keep >=44px non-overlapping hit boxes
+    byYou.click()
+    blocked.click()
     await waitFor(async () => {
-      await expect(
-        document.documentElement.classList.contains("dark")
-        || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
-      ).toBe(true)
-      await expect(document.querySelector('[data-slot="bot-tasks-overview"]')).not.toBeNull()
+      await expect(byYou.getAttribute("aria-expanded")).toBe("false")
+      await expect(blocked.getAttribute("aria-expanded")).toBe("false")
+    })
+    const c1 = byYou.getBoundingClientRect()
+    const c2 = blocked.getBoundingClientRect()
+    await expect(c1.height).toBeGreaterThanOrEqual(44)
+    await expect(c2.height).toBeGreaterThanOrEqual(44)
+    await expect(c2.top).toBeGreaterThanOrEqual(c1.bottom - 0.5)
+    await expect(document.elementFromPoint(c1.left + 24, c1.bottom - 2)?.closest("button")).toBe(byYou)
+    await expect(document.elementFromPoint(c2.left + 24, c2.top + 2)?.closest("button")).toBe(blocked)
+
+    byYou.click()
+    blocked.click()
+    await waitFor(async () => {
+      await expect(byYou.getAttribute("aria-expanded")).toBe("true")
     })
   },
 }

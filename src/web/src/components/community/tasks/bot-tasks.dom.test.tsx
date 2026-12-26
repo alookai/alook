@@ -557,98 +557,64 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(holdOnly.getByTestId("overview-task-row-h_hold_1")).toBeTruthy()
       holdOnly.unmount()
 
-      // Compact 2-line TaskRow: leading 32px avatar + secondary badge, empty-participant fallback,
-      // full tooltip context, inline Line 2 status/waiting + location, and Sentence-case headings
-      const multiBotBlockedByYou = makeTask({
-        id: "r2_you_no_note",
-        status: "blocked",
-        title: "Approve release checklist",
-        latestNote: null,
-        channelName: "release-ops",
-        serverName: "Studio",
-        blockedBy: [{ id: "owner_1", name: "Owner" }],
-        participants: [
-          {
-            botId: "b_primary",
-            botName: "Mira",
-            botAvatar: "avatar:beam:Mira",
-            status: "blocked",
-            updatedAt: "2026-12-24T10:08:00.000Z",
-            createdAt: "2026-12-24T10:00:00.000Z",
-          },
-          {
-            botId: "b_secondary",
-            botName: "Sam",
-            status: "running",
-            updatedAt: "2026-12-24T10:07:00.000Z",
-            createdAt: "2026-12-24T10:00:00.000Z",
-          },
-        ],
-        updatedAt: "2026-12-24T10:08:00.000Z",
+      // Compact 2-line TaskRow: 32px avatar + badge/fallback, full plainTitle tooltip,
+      // accessible bot+status aria-label, empty-blocker guard, and Sentence-case headings
+      const bot = (botId: string, botName: string, status: BotTask["status"], botAvatar?: string) => ({
+        botId, botName, botAvatar, status,
+        updatedAt: "2026-12-24T10:08:00.000Z", createdAt: "2026-12-24T10:00:00.000Z",
       })
-      const unattributedBlocked = makeTask({
-        id: "r2_blk_empty_bots",
-        status: "blocked",
-        title: "Verify staging webhook secret",
-        latestNote: null,
-        channelName: "ops-alerts",
-        serverName: "Studio",
-        blockedBy: [],
-        participants: [],
-        updatedAt: "2026-12-24T10:06:00.000Z",
-      })
-      const runningWithNote = makeTask({
-        id: "r2_run_note",
-        status: "running",
-        title: "Refresh cache headers",
-        latestNote: "Benchmarking **edge** latency",
-        channelName: "media-perf",
-        serverName: "Studio",
-        participants: [
-          {
-            botId: "b_solo",
-            botName: "Alex",
-            status: "running",
-            updatedAt: "2026-12-24T10:05:00.000Z",
-            createdAt: "2026-12-24T10:00:00.000Z",
-          },
-        ],
-        updatedAt: "2026-12-24T10:05:00.000Z",
-      })
+      const compactCases = [
+        {
+          task: makeTask({
+            id: "r2_you_no_note", status: "blocked", title: "Approve **release** checklist",
+            latestNote: null, channelName: "release-ops", serverName: "Studio",
+            blockedBy: [{ id: "owner_1", name: "Owner" }],
+            participants: [bot("b1", "Mira", "blocked", "avatar:beam:Mira"), bot("b2", "Sam", "running")],
+          }),
+          title: "Approve release checklist · Mira +1 · Studio / release-ops",
+          aria: "Mira +1, Approve release checklist, Waiting on you, Studio / release-ops",
+          text: ["Waiting on you", "Studio / release-ops"], avatars: 2, fallbackGlyph: false,
+        },
+        {
+          task: makeTask({
+            id: "r2_blk_empty_bots", status: "blocked", title: "Verify staging webhook secret",
+            latestNote: null, channelName: "ops-alerts", serverName: "Studio",
+            blockedBy: [{ id: "u_empty", name: "" }], participants: [],
+          }),
+          title: "Verify staging webhook secret · Studio / ops-alerts",
+          aria: "Verify staging webhook secret, Blocked, Studio / ops-alerts",
+          text: ["Blocked", "Studio / ops-alerts"], avatars: 0, fallbackGlyph: true,
+        },
+        {
+          task: makeTask({
+            id: "r2_run_note", status: "running", title: "Refresh cache headers",
+            latestNote: "Benchmarking **edge** latency", channelName: "media-perf", serverName: "Studio",
+          }),
+          title: "Refresh cache headers · Alex · Studio / media-perf · Benchmarking edge latency",
+          aria: "Alex, Refresh cache headers, Running, Benchmarking edge latency, Studio / media-perf",
+          text: ["Benchmarking edge latency", "Studio / media-perf"], avatars: 1, fallbackGlyph: false,
+        },
+      ]
       const compactView = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview
-            tasks={[multiBotBlockedByYou, unattributedBlocked, runningWithNote, hold1]}
-            onSelectTask={vi.fn()}
-          />
+          <BotTasksOverview tasks={[...compactCases.map((c) => c.task), hold1]} onSelectTask={vi.fn()} />
         </CurrentUserProvider>,
       )
       const headings = [...compactView.container.querySelectorAll('[data-slot="overview-group-heading"]')]
         .map((el) => el.textContent)
       expect(headings).toEqual(["Blocked by you", "Blocked", "Running", "On hold"])
-
-      const multiRow = compactView.getByTestId("overview-task-row-r2_you_no_note")
-      expect(multiRow.getAttribute("title")).toBe("Mira +1 · Studio / release-ops")
-      expect(multiRow.textContent).toContain("Waiting on you")
-      expect(multiRow.textContent).toContain("Studio / release-ops")
-      const multiAvatar = multiRow.querySelector('[data-slot="overview-task-avatar"]')!
-      expect(multiAvatar.querySelectorAll('[data-slot="avatar"]')).toHaveLength(2)
-
-      const fallbackRow = compactView.getByTestId("overview-task-row-r2_blk_empty_bots")
-      expect(fallbackRow.getAttribute("title")).toBe("Studio / ops-alerts")
-      expect(fallbackRow.textContent).toContain("Blocked")
-      expect(fallbackRow.textContent).toContain("Studio / ops-alerts")
-      const fallbackAvatar = fallbackRow.querySelector('[data-slot="overview-task-avatar"]')!
-      expect(fallbackAvatar.querySelectorAll('[data-slot="avatar"]')).toHaveLength(0)
-      expect(fallbackAvatar.querySelector('[data-task-status-glyph="blocked"]')).not.toBeNull()
-
-      const runNoteRow = compactView.getByTestId("overview-task-row-r2_run_note")
-      expect(runNoteRow.getAttribute("title")).toBe("Alex · Studio / media-perf · Benchmarking edge latency")
-      expect(runNoteRow.textContent).toContain("Benchmarking edge latency")
-      expect(runNoteRow.textContent).toContain("Studio / media-perf")
-      expect(
-        runNoteRow.querySelector('[data-slot="overview-task-avatar"]')!.querySelectorAll('[data-slot="avatar"]'),
-      ).toHaveLength(1)
+      for (const c of compactCases) {
+        const row = compactView.getByTestId(`overview-task-row-${c.task.id}`)
+        expect(row.getAttribute("title")).toBe(c.title)
+        expect(row.getAttribute("aria-label")).toBe(c.aria)
+        for (const snippet of c.text) {
+          expect(row.textContent).toContain(snippet)
+        }
+        expect(row.querySelector('[data-slot="overview-task-waiting-on"]')).toBeNull()
+        const av = row.querySelector('[data-slot="overview-task-avatar"]')!
+        expect(av.querySelectorAll('[data-slot="avatar"]')).toHaveLength(c.avatars)
+        expect(Boolean(av.querySelector('[data-task-status-glyph="blocked"]'))).toBe(c.fallbackGlyph)
+      }
       compactView.unmount()
 
       // MessageTaskPill renders On hold · Name with Pause glyph and Held by tooltip / aria-label

@@ -14477,18 +14477,6 @@
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
-      "id": "web-business-task-board--desktop-live-and-tasks-side-by-side-light",
-      "title": "Web/Business/Task board",
-      "name": "Desktop Live And Tasks Side By Side Light",
-      "source": "src/storybook/stories/business/task-board.stories.tsx"
-    },
-    {
-      "id": "web-business-task-board--desktop-live-and-tasks-side-by-side-dark",
-      "title": "Web/Business/Task board",
-      "name": "Desktop Live And Tasks Side By Side Dark",
-      "source": "src/storybook/stories/business/task-board.stories.tsx"
-    },
-    {
       "id": "web-business-task-board--desktop-overflowing-rail-light",
       "title": "Web/Business/Task board",
       "name": "Desktop Overflowing Rail Light",
