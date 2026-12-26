@@ -100,6 +100,19 @@ describe("verify-release-upgrade-gate", () => {
       "Update N to N+1 dual-build gate (chromium)",
       "Update N to N+1 dual-build gate (webkit)",
     ])
+
+    const legacyCombinedApple = [
+      ...makeAllPassingRuns().filter(
+        (run) => run.name !== "Desktop Rust (macos-latest)" && run.name !== "Desktop iOS (macos-latest)",
+      ),
+      ghRun({ id: 901, name: "Desktop Rust & iOS (macos-latest)", status: "completed", conclusion: "success" }),
+    ]
+    const legacyAppleResult = evaluateCheckRuns(legacyCombinedApple, REQUIRED_RELEASE_UPGRADE_CHECKS, SHA)
+    expect(legacyAppleResult.outcome).toBe("missing")
+    expect(legacyAppleResult.missing.map((item) => item.name)).toEqual([
+      "Desktop Rust (macos-latest)",
+      "Desktop iOS (macos-latest)",
+    ])
   })
 
   it("fails closed immediately when any required check is skipped", async () => {

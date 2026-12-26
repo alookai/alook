@@ -795,7 +795,8 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-web-bundles", "desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
+      "e2e", "desktop-web-bundles", "desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-ios",
+      "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -1127,15 +1128,20 @@ describe("CI dependency setup", () => {
     expectContainsAll(desktopBundles, [
       "if: needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true'",
       "CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_rust == 'true' && 'run_rust' || 'run_update_gate' }}",
+      "path: .ci/prev-release-web",
       "key: prev-release-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.prev-tag.outputs.tag }}-${{ steps.prev-tag.outputs.sha }}",
       "build-update-qa-releases.ts",
       "--web-only",
-      "--prev-out .ci/prev-release-web",
+      '--prev-out "$GITHUB_WORKSPACE/.ci/prev-release-web"',
       `printf 'artifact_name=desktop-web-bundles-%s\\n' "\${{ github.run_id }}"`,
       "overwrite: true",
       "retention-days: 1",
     ])
-    expectContainsNone(desktopBundles, ["actions/cache/save", "cache: pnpm"])
+    expectContainsNone(desktopBundles, [
+      "actions/cache/save",
+      "cache: pnpm",
+      "--prev-out .ci/prev-release-web",
+    ])
 
     const desktopRustLinux = ciJob("desktop-rust-linux")
     expectContainsAll(desktopRustLinux, [
@@ -1165,14 +1171,34 @@ describe("CI dependency setup", () => {
   it("checks macOS, unsigned iOS, and unsigned Android under run_rust without secrets and gates them in CI Gate", () => {
     const desktopApple = ciJob("desktop-apple")
     expectContainsAll(desktopApple, [
+      "name: Desktop Rust (macos-latest)",
       "needs: [scope, desktop-web-bundles]",
       "runs-on: macos-latest",
       "if: needs.scope.outputs.run_rust == 'true'",
       "CI_PROJECTION_NAME: run_rust",
-      "targets: aarch64-apple-ios",
+      "key: macos-pr",
       "run: cargo test --locked",
       "cargo build --locked --bin alook-desktop",
       'node ../scripts/smoke-cache-reset.mjs --bundles "$RUNNER_TEMP/desktop-web-bundles"',
+    ])
+    expectContainsNone(desktopApple, [
+      "secrets.",
+      "altool",
+      "tauri-action",
+      "aarch64-apple-ios",
+      "pnpm tauri ios",
+    ])
+
+    const desktopIos = ciJob("desktop-ios")
+    expectContainsAll(desktopIos, [
+      "name: Desktop iOS (macos-latest)",
+      "needs: scope\n",
+      "runs-on: macos-latest",
+      "if: needs.scope.outputs.run_rust == 'true'",
+      "CI_PROJECTION_NAME: run_rust",
+      "targets: aarch64-apple-ios",
+      "components: llvm-tools",
+      "key: ios-pr-aarch64",
       "pnpm tauri ios init --ci --skip-targets-install",
       "pnpm tauri ios build",
       "--no-sign",
@@ -1181,7 +1207,12 @@ describe("CI dependency setup", () => {
       "python3 scripts/ci/release/verify-ios-unsigned-build.py",
       "git diff --exit-code -- src-tauri/Cargo.lock",
     ])
-    expectContainsNone(desktopApple, ["secrets.", "altool", "tauri-action"])
+    expectContainsNone(desktopIos, [
+      "desktop-web-bundles",
+      "secrets.",
+      "altool",
+      "tauri-action",
+    ])
 
     const desktopAndroid = ciJob("desktop-android")
     expectContainsAll(desktopAndroid, [
@@ -1202,7 +1233,14 @@ describe("CI dependency setup", () => {
     expect(gate).toContain(
       `{"name":"desktop-web-bundles","expected":\${{ needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true' }},"result":"\${{ needs.desktop-web-bundles.result }}"}`,
     )
-    for (const job of ["desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-android"]) {
+    const desktopGateJobs = [
+      "desktop-rust-linux",
+      "desktop-rust",
+      "desktop-apple",
+      "desktop-ios",
+      "desktop-android",
+    ]
+    for (const job of desktopGateJobs) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(
         `{"name":"${job}","expected":\${{ needs.scope.outputs.run_rust == 'true' }},"result":"\${{ needs.${job}.result }}"}`,
@@ -1449,15 +1487,28 @@ describe("Turbo CI execution", () => {
       "if: github.ref == 'refs/heads/main' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog') && steps.next-e2e-blog-cache.outputs.cache-hit != 'true'",
     )
     expect(buildJob).not.toContain("next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-\n")
-    for (const rustJob of ["desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-android"]) {
+    const rustJobs = [
+      "desktop-rust-linux",
+      "desktop-rust",
+      "desktop-apple",
+      "desktop-ios",
+      "desktop-android",
+    ]
+    for (const rustJob of rustJobs) {
       const def = ciJob(rustJob)
       expect(def, rustJob).toContain("uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0")
       expect(def, rustJob).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}")
     }
     expect(ciJob("desktop-rust-linux")).toContain("shared-key: desktop-rust")
     expect(ciWorkflow).not.toContain('node-version: "22.23.4"')
-    expect(ciJob("desktop-apple")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
+    expect(ciJob("desktop-apple")).toContain("key: macos-pr")
+    expect(ciJob("desktop-apple")).not.toContain("pnpm install")
     expect(ciJob("desktop-apple")).not.toContain("cache: pnpm")
+    expect(ciJob("desktop-ios")).toContain("key: ios-pr-aarch64")
+    expect(ciJob("desktop-ios")).toContain(
+      "pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts",
+    )
+    expect(ciJob("desktop-ios")).not.toContain("cache: pnpm")
     expect(ciJob("desktop-android")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
     expect(ciJob("desktop-android")).not.toContain("cache: pnpm")
     const appPacked = ciJob("app-packed-artifact")
@@ -1510,9 +1561,18 @@ describe("Turbo CI execution", () => {
     const cleanupWorkflow = normalizeWorkflow(readFileSync(cleanupPath, "utf8"))
     expect(cleanupWorkflow).toMatch(/^  pull_request:\n    types: \[closed\]/m)
     expect(cleanupWorkflow).toMatch(
-      /^  workflow_run:\n    workflows: \["CI"\]\n    types: \[completed\]\n    branches: \[main\]\n  schedule:\n    - cron: "0 \*\/2 \* \* \*"/m,
+      new RegExp(
+        [
+          '^  workflow_run:',
+          '    workflows: \\["CI", "CodeQL"\\]',
+          '    types: \\[completed\\]',
+          '    branches: \\[main\\]',
+          '  schedule:',
+          '    - cron: "0 \\*\\/2 \\* \\* \\*"',
+        ].join("\\n"),
+        "m",
+      ),
     )
-    expect(cleanupWorkflow).not.toContain('"CodeQL"')
     expect(cleanupWorkflow).toContain(
       "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')",
     )
@@ -1576,6 +1636,11 @@ describe("Turbo CI execution", () => {
         [29, 381, "18:00:00", "playwright-chromium-webkit-Linux-X64-1.65.1"],
         [30, 15, "18:00:00", `prev-release-web-v1-Linux-X64-v0.1.109-${shaOld}`],
         [31, 15, "19:00:00", `prev-release-web-v1-Linux-X64-v0.1.110-${shaNew}`],
+        [42, 1096, "17:00:00", "v0-rust-macos-ios-pr-desktop-apple-Darwin-arm64-4fcb4bae-d3770ac6"],
+        [43, 620, "18:00:00", "v0-rust-macos-pr-desktop-apple-Darwin-arm64-4fcb4bae-aaaa1111"],
+        [44, 625, "19:00:00", "v0-rust-macos-pr-desktop-apple-Darwin-arm64-4fcb4bae-bbbb2222"],
+        [45, 510, "18:00:00", "v0-rust-ios-pr-aarch64-desktop-ios-Darwin-arm64-4fcb4bae-cccc3333"],
+        [46, 515, "19:00:00", "v0-rust-ios-pr-aarch64-desktop-ios-Darwin-arm64-4fcb4bae-dddd4444"],
       ] as const).map(([id, size_in_bytes, time, key]) => ({
         id, size_in_bytes, created_at: `2026-12-16T${time}Z`, key,
       })),
@@ -1589,7 +1654,9 @@ describe("Turbo CI execution", () => {
       .filter(Boolean)
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
-    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40])
+    expect(prunedIds).toEqual([
+      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40, 42, 43, 45,
+    ])
   })
 
   it("keeps staging-*.yml workflows strictly workflow_dispatch-only using real YAML parsing", () => {
