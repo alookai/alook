@@ -1,4 +1,4 @@
-import { AgentInterruptRequestSchema } from "@alook/shared"
+import { AgentInterruptRequestSchema, SDK_WS_SESSION_PREFIX } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { setBoundedMapEntry } from "./bounded-map"
 import type { UserConnectionState, WsDurableContext } from "./internal"
@@ -41,6 +41,7 @@ export async function handleUserAgentInterrupt(
   ws?: WebSocket,
 ): Promise<boolean> {
   if (!parsed || typeof parsed !== "object" || (parsed as { type?: unknown }).type !== "agent:interrupt") return false
+  if (state.sdkReadOnly || state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) return true
   const request = AgentInterruptRequestSchema.safeParse(parsed)
   if (!request.success) return true
   if (!allowAgentInterrupt(ws, request.data.agentId)) return true

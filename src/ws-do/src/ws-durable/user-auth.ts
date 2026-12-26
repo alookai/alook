@@ -70,7 +70,12 @@ const MAX_AUTH_USER_FRAME_BYTES = 65_536
 const SDK_BLOCKED_WS_EVENTS = new Set<string>([
   WS_EVENTS.BOT_AUDIT_EVENT,
   WS_EVENTS.BOT_PII,
+  WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
+  WS_EVENTS.BOT_RUNTIME_UPDATE,
   WS_EVENTS.MACHINE_ACCOUNTS,
+  WS_EVENTS.MACHINE_QUOTA_UPDATED,
+  WS_EVENTS.MACHINE_UPDATE_STATUS,
+  WS_EVENTS.RUNTIME_MODELS,
   WS_EVENTS.BOT_IM_STATUS,
   WS_EVENTS.INVITE_CREATE,
 ])
@@ -589,8 +594,8 @@ export async function handleWebSocketMessage(
     ws.close(1008, "Unsupported community contract")
     return
   }
-  if (state.type === "user" && !state.sdkReadOnly && await handleUserAgentInterrupt(context, state, parsed, ws)) return
   if (state.type === "user") {
+    if (await handleUserAgentInterrupt(context, state, parsed, ws)) return
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
       retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))
       return
