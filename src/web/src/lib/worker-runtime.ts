@@ -208,6 +208,10 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         })
       }
 
+      if (url.pathname.startsWith("/__media-edge-cache/")) {
+        return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } })
+      }
+
       if (url.pathname.startsWith("/media/v1/")) {
         return await handleMediaEdgeRequest(sanitized, env, ctx)
       }

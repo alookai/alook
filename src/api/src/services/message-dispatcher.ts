@@ -42,7 +42,7 @@ import type { ApiWsDoEnv } from "./ws-do-client"
 const log = createLogger({ service: "api-committed-message-dispatcher" })
 const DIRECT_WAKE_MACHINE_CONCURRENCY = 6
 
-export interface ApiDispatchEnv extends ApiWsDoEnv, ApiQueueEnv {}
+export interface ApiDispatchEnv extends ApiWsDoEnv, ApiQueueEnv { MEDIA_SIGNING_SECRET?: string }
 
 export interface ApiDispatchDeps {
   db: Database
@@ -341,7 +341,7 @@ async function runCommittedMessageDispatch(
   const contract = BUSINESS_SCHEMA_VERSION
   const { messageId, corePromise, audiencePromise, sharedChannelRefPromise } = handle
   const core = await corePromise
-  const browserHydrationPromise = hydrateBrowserMessage(deps.db, core, contract)
+  const browserHydrationPromise = hydrateBrowserMessage(deps.db, core, contract, deps.env.MEDIA_SIGNING_SECRET)
   const resolvedSharedChannelRefPromise: Promise<SharedChannelRefOutcome | null> | null =
     !isPerRecipientNoticeChannel(core.channel) && core.notificationUserIds.length > 0
       ? sharedChannelRefPromise.then((outcome) => outcome ?? { ok: true, ref: null })

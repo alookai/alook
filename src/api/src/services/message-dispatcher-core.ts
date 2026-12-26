@@ -12,7 +12,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
-import { groupAttachments } from "./member-dto"
+import { groupAttachments, resolveMediaEdgeContext } from "./member-dto"
 import { loadApiMessageContext, mapMessageForWs } from "./message-payload"
 import { fetchServerOnlineUserIds } from "./presence"
 import type { ApiWsDoEnv } from "./ws-do-client"
@@ -533,11 +533,15 @@ export async function hydrateBrowserMessage(
   db: Database,
   core: ApiCommittedMessageCore,
   contract: CommunityContract,
+  mediaSigningSecret?: string,
 ): Promise<{
   operationId: CommunityDeliveryOperationId
   messageEvent: MessageDeliveryBatch["messageEvent"]
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
+  const mediaEdge = resolveMediaEdgeContext(
+    mediaSigningSecret, { kind: "human" }, { channel, isPrivate: core.channelIsPrivate },
+  )
   const canHaveApprovalCards = channel.type === "dm" || (channel.type === "thread" && !channel.serverId)
   const creationRequestPromise =
     canHaveApprovalCards && message.type === "bot_creation_request"
@@ -573,7 +577,7 @@ export async function hydrateBrowserMessage(
       message.authorId,
       [],
       () => Promise.resolve(replyTarget ? [replyTarget] : []),
-      { skipEmpty: true },
+      { skipEmpty: true, mediaEdge },
     )
   )(message.channelId)
   const messageInput = {
@@ -590,7 +594,7 @@ export async function hydrateBrowserMessage(
         serverSetup: serverSetupRequest,
         botTrigger: botTriggerRequest,
         clientNonce: clientNonce ?? undefined,
-        resourceAttachments: groupAttachments(attachments)[message.id] ?? [],
+        resourceAttachments: groupAttachments(attachments, mediaEdge)[message.id] ?? [],
       },
       contract,
       message.channelId,

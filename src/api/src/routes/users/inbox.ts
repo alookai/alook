@@ -22,7 +22,7 @@ import {
 import { applyBotAckCursors, mergeAckCursorResults } from "../../services/bot-inbox-ack"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
-import { parseBoundedInt } from "../../services/member-dto"
+import { parseBoundedInt, resolveMediaEdgeContext } from "../../services/member-dto"
 import { parseSinceRevision } from "../../services/read-state"
 import type { AppEnv } from "../../types"
 import {
@@ -112,6 +112,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
               ? { preloadedAccessMemberships: result.accessMemberships }
               : {}),
             readState: result.readState,
+            mediaEdge: resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, { kind: "human" }, { surface: "dm" }),
           },
         )
       },
@@ -297,6 +298,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       messageIds: rows.map((row) => row.message.id),
       includeCategories: includeContext,
       includeDmPeers: includeContext,
+      mediaEdge: resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, { kind: "human" }, { surface: "dm" }),
       ...(canPrefetchChannels ? { prefetchedChannels: channels } : {}),
       ...(prefetchedMessages ? { prefetchedMessages } : {}),
     })

@@ -237,6 +237,7 @@ async function readEntryWindow(
         },
         { hasMore: page.hasMore, nextCursor: page.nextCursor ?? null },
         COMMUNITY_RESOURCE_CONTRACT_VERSION,
+        input.mediaEdge,
       ),
     )
     return {

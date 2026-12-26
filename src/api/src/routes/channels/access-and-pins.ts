@@ -7,6 +7,7 @@ import {
   readCommunityResourceBundle,
   type ApiPrefetchedBundleChannel,
 } from "../../services/attention-resources"
+import { resolveMediaEdgeContext } from "../../services/member-dto"
 import { requirePinnableSurface } from "../../services/channel-write-guard"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
@@ -364,6 +365,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       ...(channelRow?.serverId ? { serverIds: [channelRow.serverId] } : {}),
       alwaysHideNonFriendBots: !channelRow?.serverId,
       messageIds: pins.map((row) => row.id),
+      mediaEdge: resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, { kind: "human" }, auth.value),
       ...(prefetchedChannels ? { prefetchedChannels } : {}),
       ...(prefetchedMessages ? { prefetchedMessages } : {}),
     })

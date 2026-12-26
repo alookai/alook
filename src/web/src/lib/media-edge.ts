@@ -1,5 +1,5 @@
 import { MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared/constants/community"
-import { verifyMediaEdgePathname, type VerifyMediaEdgeResult } from "@alook/shared/media-edge-token"
+import { mediaEdgeCacheNamespace, verifyMediaEdgePathname, type VerifyMediaEdgeResult } from "@alook/shared/media-edge-token"
 import {
   matchesHttpIfNoneMatch, matchesHttpIfRangeEtag, normalizeMediaContentType,
   parseMediaByteRange, SAFE_THUMBNAIL_MEDIA_EDGE_TYPES,
@@ -9,7 +9,8 @@ export type MediaEdgeEnv = { COMMUNITY_MEDIA?: R2Bucket, MEDIA_SIGNING_SECRET?: 
 export type MediaEdgeDeps = { cache?: Cache | null, nowSec?: () => number }
 type VerifiedEdgeToken = Extract<VerifyMediaEdgeResult, { ok: true }>
 
-const EDGE_CACHE_ORIGIN = "https://media-edge.internal/v1/"
+const POP_CACHE_CONTROL = "public, max-age=604800, immutable"
+const TEE_CACHE_MAX_BYTES = 4 * 1024 * 1024
 const CLIENT_CSP = "sandbox; default-src 'none'; media-src 'self'; img-src 'self'"
 const SEC_HDRS = { "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer" }
 const inFlightEdgeFills = new Set<string>()
@@ -19,11 +20,13 @@ const cancelR2 = (o: R2Object | R2ObjectBody): Promise<void> | undefined =>
   ("body" in o ? o.body?.cancel().catch(() => undefined) : undefined)
 
 function clientHeaders(
-  remainingSec: number, etag: string | null,
+  remainingSec: number, etag: string | null, cacheState: "hit" | "miss",
   body?: { contentType: string, contentLength: number | null, contentRange: string | null },
 ): Headers {
   return new Headers({
-    "Cache-Control": `private, max-age=${remainingSec}, immutable`, ...SEC_HDRS, ...(etag ? { ETag: etag } : {}),
+    "Cache-Control": `private, max-age=${remainingSec}, immutable`,
+    "Server-Timing": `edge-cache;desc=${cacheState}`,
+    ...SEC_HDRS, ...(etag ? { ETag: etag } : {}),
     ...(body ? {
       "Content-Type": body.contentType, "Content-Disposition": "inline",
       "Content-Security-Policy": CLIENT_CSP, "Accept-Ranges": "bytes",
@@ -33,8 +36,12 @@ function clientHeaders(
   })
 }
 
-const notModified = (remainingSec: number, etag: string | null): Response =>
-  new Response(null, { status: 304, headers: clientHeaders(remainingSec, etag) })
+const popCacheHeaders = (contentType: string, size: number, etag: string | null): Headers => new Headers({
+  "Content-Type": contentType, "Content-Length": String(size), "Accept-Ranges": "bytes",
+  "Cache-Control": POP_CACHE_CONTROL, ...(etag ? { ETag: etag } : {}),
+})
+const notModified = (remainingSec: number, etag: string | null, cacheState: "hit" | "miss"): Response =>
+  new Response(null, { status: 304, headers: clientHeaders(remainingSec, etag, cacheState) })
 const resolveServedMime = (verified: VerifiedEdgeToken, rawMime: string | null | undefined): string => {
   const norm = normalizeMediaContentType(rawMime)
   return verified.kind === "thumb" && SAFE_THUMBNAIL_MEDIA_EDGE_TYPES.has(norm) ? norm : verified.contentType
@@ -54,12 +61,8 @@ function scheduleBackgroundFill(
         await full.body.cancel().catch(() => undefined)
         return
       }
-      const cacheHeaders = new Headers({
-        "Content-Type": resolveServedMime(verified, full.httpMetadata?.contentType ?? contentType),
-        "Content-Length": String(full.size), "Accept-Ranges": "bytes",
-        "Cache-Control": `public, max-age=${verified.ttlSec}`, ...(full.httpEtag ? { ETag: full.httpEtag } : {}),
-      })
-      const edgeRes = new Response(full.body, { status: 200, headers: cacheHeaders })
+      const ct = resolveServedMime(verified, full.httpMetadata?.contentType ?? contentType)
+      const edgeRes = new Response(full.body, { status: 200, headers: popCacheHeaders(ct, full.size, full.httpEtag ?? null) })
       await cache.put(cacheKey, edgeRes).catch(async () => { await edgeRes.body?.cancel().catch(() => undefined) })
     } catch {
       // Best-effort PoP cache warming must never fail the live request.
@@ -76,9 +79,10 @@ export async function handleMediaEdgeRequest(
   if (method !== "GET" && method !== "HEAD") return noStoreError(405, { Allow: "GET, HEAD" })
   if (!env.COMMUNITY_MEDIA || !env.MEDIA_SIGNING_SECRET) return noStoreError(404)
 
+  const reqUrl = new URL(request.url)
   const nowSec = (deps.nowSec ?? (() => Math.floor(Date.now() / 1000)))()
   // Always verify HMAC, expiry, r2Key prefix, and inline MIME BEFORE touching caches.default.
-  const verified = verifyMediaEdgePathname(new URL(request.url).pathname, env.MEDIA_SIGNING_SECRET, nowSec)
+  const verified = verifyMediaEdgePathname(reqUrl.pathname, env.MEDIA_SIGNING_SECRET, nowSec)
   if (!verified.ok) return noStoreError(verified.status)
 
   const isHead = method === "HEAD"
@@ -86,7 +90,7 @@ export async function handleMediaEdgeRequest(
   const ifNoneMatch = request.headers.get("if-none-match")
   const ifRange = rangeHeader ? request.headers.get("if-range") : null
   const cache = deps.cache !== undefined ? deps.cache : ((globalThis as { caches?: { default?: Cache } }).caches?.default ?? null)
-  const canonicalUrl = `${EDGE_CACHE_ORIGIN}${verified.r2Key}`
+  const canonicalUrl = `${reqUrl.origin}/__media-edge-cache/v1/${mediaEdgeCacheNamespace(env.MEDIA_SIGNING_SECRET)}/${verified.r2Key}`
 
   if (cache) {
     const matchHeaders = new Headers()
@@ -102,13 +106,13 @@ export async function handleMediaEdgeRequest(
       const hitEtag = hit.headers.get("etag")
       if (hit.status === 304 || matchesHttpIfNoneMatch(ifNoneMatch, hitEtag)) {
         await hit.body?.cancel().catch(() => undefined)
-        return notModified(verified.remainingSec, hitEtag)
+        return notModified(verified.remainingSec, hitEtag, "hit")
       }
       const allowFullOnIfRangeMismatch = hit.status === 200 && Boolean(ifRange && !matchesHttpIfRangeEtag(ifRange, hitEtag))
       if (hit.status === 206 || (hit.status === 200 && (!cacheRange || allowFullOnIfRangeMismatch))) {
         const lenRaw = hit.headers.get("content-length")
         const len = lenRaw !== null && Number.isFinite(Number(lenRaw)) ? Number(lenRaw) : null
-        const headers = clientHeaders(verified.remainingSec, hitEtag, {
+        const headers = clientHeaders(verified.remainingSec, hitEtag, "hit", {
           contentType: resolveServedMime(verified, hit.headers.get("content-type")),
           contentLength: len,
           contentRange: hit.status === 206 ? hit.headers.get("content-range") : null,
@@ -124,7 +128,7 @@ export async function handleMediaEdgeRequest(
   }
   let knownSize = verified.size
   let headObj: R2Object | null = null
-  if (rangeHeader && (knownSize === null || !Number.isSafeInteger(knownSize) || knownSize < 0)) {
+  if (rangeHeader && (knownSize === null || !Number.isSafeInteger(knownSize) || knownSize <= 0)) {
     headObj = await env.COMMUNITY_MEDIA.head(verified.r2Key)
     if (!headObj) return noStoreError(404)
     knownSize = headObj.size
@@ -142,7 +146,7 @@ export async function handleMediaEdgeRequest(
   if (!obj) return noStoreError(404)
   if (matchesHttpIfNoneMatch(ifNoneMatch, obj.httpEtag ?? null)) {
     await cancelR2(obj)
-    return notModified(verified.remainingSec, obj.httpEtag ?? null)
+    return notModified(verified.remainingSec, obj.httpEtag ?? null, "miss")
   }
   let activeRange = parsedRange
   if (parsedRange && ifRange && !matchesHttpIfRangeEtag(ifRange, obj.httpEtag ?? null)) {
@@ -153,16 +157,28 @@ export async function handleMediaEdgeRequest(
       if (!obj) return noStoreError(404)
     }
   }
-  const totalSize = knownSize ?? obj.size
+  const totalSize = knownSize && knownSize > 0 ? knownSize : obj.size
   const resolvedCt = resolveServedMime(verified, obj.httpMetadata?.contentType)
-  const headers = clientHeaders(verified.remainingSec, obj.httpEtag ?? null, {
+  const headers = clientHeaders(verified.remainingSec, obj.httpEtag ?? null, "miss", {
     contentType: resolvedCt, contentLength: activeRange ? activeRange.length : totalSize,
     contentRange: activeRange ? `bytes ${activeRange.offset}-${activeRange.end}/${totalSize}` : null,
   })
   const status = activeRange ? 206 : 200
   if (isHead || !("body" in obj)) return new Response(null, { status, headers })
   if (cache && ctx && totalSize > 0 && totalSize <= MAX_ATTACHMENT_SIZE_BYTES) {
-    scheduleBackgroundFill(env.COMMUNITY_MEDIA, cache, new Request(canonicalUrl, { method: "GET" }), verified, resolvedCt, ctx)
+    const cacheKey = new Request(canonicalUrl, { method: "GET" })
+    if (status === 200 && totalSize <= TEE_CACHE_MAX_BYTES && !inFlightEdgeFills.has(verified.r2Key)) {
+      const [clientBody, cacheBody] = obj.body.tee()
+      inFlightEdgeFills.add(verified.r2Key)
+      const edgeRes = new Response(cacheBody, { status: 200, headers: popCacheHeaders(resolvedCt, totalSize, obj.httpEtag ?? null) })
+      ctx.waitUntil(
+        cache.put(cacheKey, edgeRes)
+          .catch(async () => { await edgeRes.body?.cancel().catch(() => undefined) })
+          .finally(() => { inFlightEdgeFills.delete(verified.r2Key) }),
+      )
+      return new Response(clientBody, { status, headers })
+    }
+    scheduleBackgroundFill(env.COMMUNITY_MEDIA, cache, cacheKey, verified, resolvedCt, ctx)
   }
   return new Response(obj.body, { status, headers })
 }

@@ -322,7 +322,7 @@ export async function mapPostedMessageForApi(
   channelId: string,
   row: ApiMessagePayloadRow,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
-  options?: { hasAttachments?: boolean; profileScope?: ActorVisibilityScope },
+  options?: { hasAttachments?: boolean; profileScope?: ActorVisibilityScope; mediaEdge?: ApiMediaEdgeContext },
 ) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
   if (options?.hasAttachments === false && canMapPostedMessageWithoutHydration(row)) {
@@ -339,6 +339,7 @@ export async function mapPostedMessageForApi(
   }
   return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, {
     rootReactions: false,
+    mediaEdge: options?.mediaEdge,
     ...(options?.hasAttachments === false ? { skipRootAttachments: true } : {}),
     ...(row.replyToId ? { includeReplyMedia: true, includeReplyAuthorProfiles: Boolean(options?.profileScope) } : {}),
     ...(options?.profileScope

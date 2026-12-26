@@ -832,7 +832,7 @@ describe("video attachment", () => {
     expect(play).not.toHaveBeenCalled()
   })
 
-  it("falls back once on expired /media/v1/* with 0 false WAE errors and survives bucket rollover", async () => {
+  it("syncs idle bucket rollover, falls back in-place on 403 without remounting, and keeps active playback pinned", async () => {
     const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
     const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
     const urlA = "/media/v1/c/c1/a/v-signed/file/eyJlIjoxMDAwfQ.sigA"
@@ -840,27 +840,28 @@ describe("video attachment", () => {
     const thumbA = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoxMDAwfQ.sigA"
     const thumbB = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoyMDAwfQ.sigB"
 
-    // 1) play() rejecting NotSupportedError on expired signed URL falls back cleanly with 0 error reports
-    play.mockRejectedValueOnce(new DOMException("403", "NotSupportedError"))
+    // 1) Idle urlA -> urlB syncs fresh bucket before Play; 403 swaps src IN-PLACE on the exact same <video> node!
     const view = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlA }} />)
     mounted.push(view)
+    view.rerender(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlB }} />)
+    const sameVideo = view.container.querySelector("video")!
+    expect(sameVideo.getAttribute("src")).toBe(urlB)
+
+    play.mockRejectedValueOnce(new DOMException("403", "NotSupportedError"))
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video signed-clip.mp4" })))
-    await waitFor(() =>
-      expect(view.container.querySelector("video")?.getAttribute("src")).toBe(
-        "/api/community/channels/c1/attachments/v-signed",
-      ),
-    )
+    await waitFor(() => expect(sameVideo.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v-signed"))
+    expect(view.container.querySelector("video")).toBe(sameVideo)
     expect(play).toHaveBeenCalledTimes(2)
     expect(errSpy).not.toHaveBeenCalled()
     expect(trackSpy.mock.calls.filter(([e]) => e.outcome === "error")).toHaveLength(0)
 
     // Second error on canonical URL surfaces UI error without looping or leaking signed URL
-    await act(async () => { fireEvent.error(view.container.querySelector("video")!) })
+    await act(async () => { fireEvent.error(sameVideo) })
     expect(view.getByRole("alert")).toHaveTextContent("Couldn’t play this file")
     expect(JSON.stringify(trackSpy.mock.calls)).not.toContain("/media/v1/")
     expect(JSON.stringify(errSpy.mock.calls)).not.toContain("/media/v1/")
 
-    // 2) Signed URL bucket rollover + thumbnailUrl update while playing preserves the exact <video> DOM node
+    // 2) Active playback stays locked to urlA across bucket rollover + thumbnailUrl updates without detaching
     const cardView = render(
       <AttachmentCard attachment={{ ...attachment, name: "rollover.mp4", url: urlA, thumbnailUrl: thumbA, width: 1280, height: 720 }} />,
     )

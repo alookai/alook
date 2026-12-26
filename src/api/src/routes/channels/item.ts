@@ -19,7 +19,7 @@ import {
 } from "../../services/fanout"
 import { parseGroupDmName, postGroupDmSystemMessage } from "../../services/group-dm"
 import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
-import { parseBoundedInt } from "../../services/member-dto"
+import { parseBoundedInt, resolveMediaEdgeContext } from "../../services/member-dto"
 import { parseForumCreatedAtCursor } from "../../services/message-window"
 import {
   canCommunicateInServerChannel,
@@ -639,6 +639,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: access.error }, access.status)
     const channel = access.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
+    const mediaEdge = resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, { kind: "human" }, access.value)
     const isOwnedBotDm = channel.type === "dm" && access.value.surface === "dm"
       && Boolean(await queries.communityBot?.getBotOwnedBy?.(db, access.value.dm.otherUserId, userId))
     if (channel.type === "dm" && !isOwnedBotDm) {
@@ -713,6 +714,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
           },
           { hasMore: page.hasMore, nextCursor: page.nextCursor ?? null },
           contract,
+          mediaEdge,
         ),
         contract,
       )
@@ -824,6 +826,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
         { messages: [...parentMessages, ...firstMessages], tags, participants },
         { hasMore, nextCursor: nextCursor ?? null },
         contract,
+        mediaEdge,
       ),
       contract,
     )

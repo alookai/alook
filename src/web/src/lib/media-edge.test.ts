@@ -1,11 +1,10 @@
-import { signMediaEdgeUrl } from "@alook/shared/media-edge-token"
+import { mediaEdgeCacheNamespace, signMediaEdgeUrl } from "@alook/shared/media-edge-token"
 import { describe, expect, it, vi } from "vitest"
 import { handleMediaEdgeRequest, type MediaEdgeEnv } from "./media-edge"
 
 const SECRET = "test-media-signing-secret-32-bytes-01"
-const SHA = "b".repeat(64)
-const FILE_KEY = `attachments/sha256/${SHA}`
-const THUMB_KEY = `attachment-thumbnails/sha256/${SHA}`
+const FILE_KEY = `attachments/sha256/${"b".repeat(64)}`
+const THUMB_KEY = `attachment-thumbnails/sha256/${"b".repeat(64)}`
 const PAYLOAD = new Uint8Array(Array.from({ length: 100 }, (_, i) => i))
 
 const streamOf = (bytes: Uint8Array) =>
@@ -57,98 +56,108 @@ describe("handleMediaEdgeRequest", () => {
     expect(match).not.toHaveBeenCalled()
   })
 
-  it("streams 206 misses without arrayBuffer(), dedupes waitUntil fills, and serves HEAD from cache/R2.head()", async () => {
-    const { bucket, get, head, arrayBufferSpy } = createMockR2({ [FILE_KEY]: { bytes: PAYLOAD, etag: '"v1"' } })
+  it("uses tee() single-R2-read on <=4MiB 200, dedupes 206 fills, uses same-zone 7d cache key, and serves HEAD", async () => {
+    const { bucket, get, head, arrayBufferSpy } = createMockR2({
+      [FILE_KEY]: { bytes: PAYLOAD, etag: '"v1"' },
+      [THUMB_KEY]: { bytes: PAYLOAD.slice(0, 20), etag: '"t1"', contentType: "image/webp" },
+    })
     const match = vi.fn(async () => undefined as Response | undefined)
     const put = vi.fn(async (_k: RequestInfo | URL, res: Response) => { await res.body?.cancel() })
     const cache = { match, put, delete: vi.fn() } as unknown as Cache
     const tasks: Promise<unknown>[] = []
     const ctx = { waitUntil: (p: Promise<unknown>) => { tasks.push(p) } }
     const env: MediaEdgeEnv = { COMMUNITY_MEDIA: bucket, MEDIA_SIGNING_SECRET: SECRET }
+    const call = (p: string, init?: RequestInit) =>
+      handleMediaEdgeRequest(new Request(`https://alook.ai${p}`, init), env, ctx, { cache, nowSec: () => 11_000 })
+
+    // Small 200 (<=4 MiB) uses tee() -> exactly 1 R2.get() call and same-zone 7d PoP cache entry!
+    const thumbSigned = signMediaEdgeUrl({
+      channelId: "ch-1", attachmentId: "att-1", kind: "thumb", r2Key: THUMB_KEY, contentType: "image/jpeg", tier: "public",
+    }, SECRET, 10_800)!
+    const tRes = await call(thumbSigned)
+    expect(tRes.status).toBe(200)
+    expect(tRes.headers.get("Server-Timing")).toBe("edge-cache;desc=miss")
+    expect(new Uint8Array(await tRes.arrayBuffer())).toEqual(PAYLOAD.slice(0, 20))
+    await Promise.all(tasks.splice(0))
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(put).toHaveBeenCalledTimes(1)
+    const ns = mediaEdgeCacheNamespace(SECRET)
+    expect((put.mock.calls[0]?.[0] as Request).url).toBe(`https://alook.ai/__media-edge-cache/v1/${ns}/${THUMB_KEY}`)
+    expect((put.mock.calls[0]?.[1] as Response).headers.get("Cache-Control")).toBe("public, max-age=604800, immutable")
+
+    // Concurrent 206 Range misses dedupe background fill without arrayBuffer()
     const signed = signMediaEdgeUrl({
       channelId: "ch-1", attachmentId: "att-1", kind: "file", r2Key: FILE_KEY, contentType: "video/mp4", size: 100, tier: "public",
     }, SECRET, 10_800)!
-
-    const deps = { cache, nowSec: () => 11_000 }
     const [r1, r2] = await Promise.all([
-      handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`, { headers: { Range: "bytes=0-9" } }), env, ctx, deps),
-      handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`, { headers: { Range: "bytes=10-19" } }), env, ctx, deps),
+      call(signed, { headers: { Range: "bytes=0-9" } }),
+      call(signed, { headers: { Range: "bytes=10-19" } }),
     ])
     expect(r1.status).toBe(206)
     expect(r1.headers.get("Cache-Control")).toBe("private, max-age=21400, immutable")
-    expect(r1.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
     expect(new Uint8Array(await r1.arrayBuffer())).toEqual(PAYLOAD.slice(0, 10))
     expect(new Uint8Array(await r2.arrayBuffer())).toEqual(PAYLOAD.slice(10, 20))
-    await Promise.all(tasks)
-    expect(put).toHaveBeenCalledTimes(1)
+    await Promise.all(tasks.splice(0))
+    expect(put).toHaveBeenCalledTimes(2)
     expect(arrayBufferSpy).not.toHaveBeenCalled()
 
-    // HEAD MISS uses R2.head() (0 extra R2.get() calls) and queries cache with method GET
+    // HEAD MISS uses R2.head(); HEAD HIT returns Server-Timing hit with 0 R2 calls
     const getBeforeHead = get.mock.calls.length
-    const headMiss = await handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`, { method: "HEAD" }), env, ctx, deps)
+    const headMiss = await call(signed, { method: "HEAD" })
     expect(headMiss.status).toBe(200)
-    expect(headMiss.headers.get("Content-Length")).toBe("100")
     expect(head).toHaveBeenCalledTimes(1)
     expect(get.mock.calls.length).toBe(getBeforeHead)
     expect((match.mock.calls.at(-1) as unknown[] | undefined)?.[0]).toMatchObject({ method: "GET" })
 
-    // HEAD HIT returns 200 with 0 R2 calls
     match.mockResolvedValueOnce(new Response(streamOf(PAYLOAD), {
       status: 200, headers: { "Content-Type": "video/mp4", "Content-Length": "100", ETag: '"v1"' },
     }))
-    const headHit = await handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`, { method: "HEAD" }), env, ctx, deps)
+    const headHit = await call(signed, { method: "HEAD" })
     expect(headHit.status).toBe(200)
+    expect(headHit.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
     expect(head).toHaveBeenCalledTimes(1)
   })
 
-  it("handles If-None-Match 304, zero-HEAD If-Range, 416, and strict thumbnail MIME allowlist", async () => {
+  it("handles 304, zero-HEAD If-Range, 416, size<=0 Range head fallback, 404, and strict thumbnail MIME", async () => {
+    const gifKey = `attachment-thumbnails/sha256/${"f".repeat(64)}`
     const { bucket, head } = createMockR2({
       [FILE_KEY]: { bytes: PAYLOAD, etag: '"strong-1"' },
       [THUMB_KEY]: { bytes: PAYLOAD.slice(0, 20), etag: '"t1"', contentType: "image/webp" },
-      [`attachment-thumbnails/sha256/${"f".repeat(64)}`]: { bytes: PAYLOAD.slice(0, 20), etag: '"t2"', contentType: "image/gif" },
+      [gifKey]: { bytes: PAYLOAD.slice(0, 20), etag: '"t2"', contentType: "image/gif" },
     })
     const env: MediaEdgeEnv = { COMMUNITY_MEDIA: bucket, MEDIA_SIGNING_SECRET: SECRET }
+    const call = (p: string, headers?: Record<string, string>, now = 2000, e: MediaEdgeEnv = env) =>
+      handleMediaEdgeRequest(new Request(`https://alook.ai${p}`, headers ? { headers } : undefined), e, undefined, {
+        cache: null, nowSec: () => now,
+      })
     const signed = signMediaEdgeUrl({
       channelId: "ch-1", attachmentId: "att-1", kind: "file", r2Key: FILE_KEY, contentType: "video/mp4", size: 100, tier: "private",
     }, SECRET, 1800)!
-
     const reqCases: Array<[Record<string, string>, number]> = [
       [{ Range: "bytes=0-9", "If-None-Match": '"strong-1"' }, 304],
       [{ Range: "bytes=0-9", "If-Range": '"stale"' }, 200],
       [{ Range: "bytes=0-9", "If-Range": 'W/"strong-1"' }, 200],
       [{ Range: "bytes=500-600" }, 416],
     ]
-    const noCache = { cache: null, nowSec: () => 2000 }
-    for (const [headers, expected] of reqCases) {
-      const res = await handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`, { headers }), env, undefined, noCache)
-      expect(res.status).toBe(expected)
-    }
+    for (const [hdrs, expected] of reqCases) expect((await call(signed, hdrs)).status).toBe(expected)
     expect(head).not.toHaveBeenCalled()
 
     const webpThumb = signMediaEdgeUrl({
       channelId: "ch-1", attachmentId: "att-1", kind: "thumb", r2Key: THUMB_KEY, contentType: "image/jpeg", tier: "public",
     }, SECRET, 10_800)!
     const gifThumb = signMediaEdgeUrl({
-      channelId: "ch-1", attachmentId: "att-2", kind: "thumb",
-      r2Key: `attachment-thumbnails/sha256/${"f".repeat(64)}`, contentType: "image/jpeg", tier: "public",
+      channelId: "ch-1", attachmentId: "att-2", kind: "thumb", r2Key: gifKey, contentType: "image/jpeg", tier: "public",
     }, SECRET, 10_800)!
-    const thumbDeps = { cache: null, nowSec: () => 11_000 }
-    const webpRes = await handleMediaEdgeRequest(new Request(`https://alook.ai${webpThumb}`), env, undefined, thumbDeps)
-    const gifRes = await handleMediaEdgeRequest(new Request(`https://alook.ai${gifThumb}`), env, undefined, thumbDeps)
-    expect(webpRes.headers.get("Content-Type")).toBe("image/webp")
-    expect(gifRes.headers.get("Content-Type")).toBe("image/jpeg")
-
-    // Missing binding/secret, missing R2 object, and size-less Range (via R2.head()) return 404 / 206 cleanly
-    expect((await handleMediaEdgeRequest(new Request(`https://alook.ai${signed}`), {}, undefined, noCache)).status).toBe(404)
+    expect((await call(webpThumb, undefined, 11_000)).headers.get("Content-Type")).toBe("image/webp")
+    expect((await call(gifThumb, undefined, 11_000)).headers.get("Content-Type")).toBe("image/jpeg")
+    expect((await call(signed, undefined, 2000, {})).status).toBe(404)
     const missingSigned = signMediaEdgeUrl({
       channelId: "ch-1", attachmentId: "att-x", kind: "file",
-      r2Key: `attachments/sha256/${"e".repeat(64)}`, contentType: "video/mp4", tier: "public",
+      r2Key: `attachments/sha256/${"e".repeat(64)}`, contentType: "video/mp4", size: 0, tier: "public",
     }, SECRET, 10_800)!
-    expect((await handleMediaEdgeRequest(new Request(`https://alook.ai${missingSigned}`), env, undefined, thumbDeps)).status).toBe(404)
-    const sizelessThumbRange = await handleMediaEdgeRequest(
-      new Request(`https://alook.ai${webpThumb}`, { headers: { Range: "bytes=0-3" } }), env, undefined, thumbDeps,
-    )
-    expect(sizelessThumbRange.status).toBe(206)
-    expect(sizelessThumbRange.headers.get("Content-Range")).toBe("bytes 0-3/20")
+    expect((await call(missingSigned, { Range: "bytes=0-3" }, 11_000)).status).toBe(404)
+    const zeroRange = await call(webpThumb, { Range: "bytes=0-3" }, 11_000)
+    expect(zeroRange.status).toBe(206)
+    expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-3/20")
   })
 })

@@ -6,6 +6,7 @@ import {
 } from "./media-edge-url"
 
 const TOKEN_DOMAIN = "alook:media-edge:v1:"
+const CACHE_NS_DOMAIN = "alook:media-edge-cache-ns:v1:"
 const MIN_SECRET_LEN = 16
 const MAX_PAYLOAD_B64_LEN = 512
 const SIG_BYTES = 32
@@ -28,6 +29,10 @@ const INVALID: VerifyMediaEdgeResult = { ok: false, status: 403, reason: "invali
 function hmacDigest(secret: string, channelId: string, attachmentId: string, kind: MediaEdgeKind, payloadB64: string): Buffer {
   const key = createHash("sha256").update(`${TOKEN_DOMAIN}${secret.trim()}`).digest()
   return createHmac("sha256", key).update(`v1|${channelId}|${attachmentId}|${kind}|${payloadB64}`).digest()
+}
+
+export function mediaEdgeCacheNamespace(secret: string): string {
+  return createHash("sha256").update(`${CACHE_NS_DOMAIN}${secret.trim()}`).digest("hex").slice(0, 16)
 }
 
 export function computeMediaEdgeBucketExpiry(tier: MediaEdgeTier, nowSec: number): number {

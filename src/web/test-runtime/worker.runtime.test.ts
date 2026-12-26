@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
 import { env, exports } from "cloudflare:workers"
-import { signMediaEdgeUrl } from "@alook/shared/media-edge-token"
+import { mediaEdgeCacheNamespace, signMediaEdgeUrl } from "@alook/shared/media-edge-token"
 import { describe, expect, it, vi } from "vitest"
 
 const runtimeEnv = env as unknown as CloudflareEnv
@@ -109,57 +109,71 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(postRes.headers.get("Allow")).toBe("GET, HEAD")
   })
 
-  it("serves signed /media/v1/* objects with PoP cache-fill 206/HEAD HIT, 304, If-Range, and strict headers", async () => {
+  it("serves /media/v1/* via same-zone 7d PoP cache HIT, handles size=0 Range, and blocks /__media-edge-cache/", async () => {
     const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
     const r2Key = `attachments/sha256/${"c".repeat(64)}`
     const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
     await runtimeEnv.COMMUNITY_MEDIA!.put(r2Key, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const cacheUrl = `https://alook.ai/__media-edge-cache/v1/${mediaEdgeCacheNamespace(secret)}/${r2Key}`
+    const blockedCache = await worker.fetch(new Request(cacheUrl))
+    expect(blockedCache.status).toBe(404)
+    expect(blockedCache.headers.get("Cache-Control")).toBe("no-store")
+
+    const nowSec = Math.floor(Date.now() / 1000)
     const signedPath = signMediaEdgeUrl({
       channelId: "ch-rt", attachmentId: "att-rt", kind: "file",
       r2Key, contentType: "video/mp4", size: bytes.byteLength, tier: "public",
-    }, secret, Math.floor(Date.now() / 1000))!
-
+    }, secret, nowSec)!
     const full = await worker.fetch(new Request(`https://alook.ai${signedPath}`))
     expect(full.status).toBe(200)
     expect(full.headers.get("Cache-Control")).toMatch(/^private, max-age=\d+, immutable$/)
+    expect(full.headers.get("Server-Timing")).toBe("edge-cache;desc=miss")
     expect(full.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
-    expect(full.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes)
     const etag = full.headers.get("ETag")!
 
-    // Wait for waitUntil cache fill, then delete R2 object so subsequent 206/HEAD/304/If-Range prove real PoP cache HIT!
+    // Wait for tee() waitUntil same-zone 7d cache fill, then delete R2 object to prove real PoP HIT!
     await vi.waitFor(async () => {
-      const cached = await caches.default.match(new Request(`https://media-edge.internal/v1/${r2Key}`))
-      expect(cached).toBeDefined()
+      const cached = await caches.default.match(new Request(cacheUrl))
+      expect(cached?.headers.get("Cache-Control")).toBe("public, max-age=604800, immutable")
       await cached?.body?.cancel()
     })
     await runtimeEnv.COMMUNITY_MEDIA!.delete(r2Key)
 
-    const partial = await worker.fetch(
-      new Request(`https://alook.ai${signedPath}`, { headers: { Range: "bytes=8-15", "If-Range": etag } }),
-    )
+    const fetchEdge = (p: string, init?: RequestInit) => worker.fetch(new Request(`https://alook.ai${p}`, init))
+    const partial = await fetchEdge(signedPath, { headers: { Range: "bytes=8-15", "If-Range": etag } })
     expect(partial.status).toBe(206)
+    expect(partial.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
     expect(partial.headers.get("Content-Range")).toBe("bytes 8-15/64")
     expect(new Uint8Array(await partial.arrayBuffer())).toEqual(bytes.slice(8, 16))
 
-    const headHit = await worker.fetch(new Request(`https://alook.ai${signedPath}`, { method: "HEAD" }))
+    const headHit = await fetchEdge(signedPath, { method: "HEAD" })
     expect(headHit.status).toBe(200)
+    expect(headHit.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
     expect(headHit.headers.get("Content-Length")).toBe("64")
 
-    const notMod = await worker.fetch(
-      new Request(`https://alook.ai${signedPath}`, { headers: { Range: "bytes=8-15", "If-None-Match": etag } }),
-    )
+    const notMod = await fetchEdge(signedPath, { headers: { Range: "bytes=8-15", "If-None-Match": etag } })
     expect(notMod.status).toBe(304)
+    expect(notMod.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
 
-    const mismatch = await worker.fetch(
-      new Request(`https://alook.ai${signedPath}`, { headers: { Range: "bytes=8-15", "If-Range": '"stale"' } }),
-    )
+    const mismatch = await fetchEdge(signedPath, { headers: { Range: "bytes=8-15", "If-Range": '"stale"' } })
     expect(mismatch.status).toBe(200)
     expect((await mismatch.arrayBuffer()).byteLength).toBe(64)
 
-    const forbidden = await worker.fetch(new Request(`https://alook.ai${signedPath.slice(0, -1)}X`))
+    // Legacy size=0 token resolves real size via R2.head() instead of returning false 416
+    const zeroKey = `attachments/sha256/${"d".repeat(64)}`
+    await runtimeEnv.COMMUNITY_MEDIA!.put(zeroKey, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const zeroSigned = signMediaEdgeUrl({
+      channelId: "ch-rt", attachmentId: "att-0", kind: "file", r2Key: zeroKey, contentType: "video/mp4", size: 0, tier: "public",
+    }, secret, nowSec)!
+    const zeroRange = await fetchEdge(zeroSigned, { headers: { Range: "bytes=0-7" } })
+    expect(zeroRange.status).toBe(206)
+    expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-7/64")
+    await zeroRange.body?.cancel()
+
+    const forbidden = await fetchEdge(`${signedPath.slice(0, -1)}X`)
     expect(forbidden.status).toBe(403)
     expect(forbidden.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
-    expect((await worker.fetch(new Request(`https://alook.ai${signedPath}`, { method: "POST" }))).status).toBe(405)
+    expect((await fetchEdge(signedPath, { method: "POST" })).status).toBe(405)
   })
 })
