@@ -99,30 +99,18 @@ function SlidesFallbackSvg() {
   )
 }
 
-function DashboardFallbackSvg() {
-  return (
-    <svg viewBox="0 0 320 200" fill="none" aria-hidden="true" data-fallback-kind="dashboard" className={styles.fallbackSvg}>
-      {[20, 166].map((x, idx) => (
-        <g key={x}>
-          <rect x={x} y="18" width="134" height="54" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
-          <rect x={x + 12} y="32" width="56" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
-          <rect x={x + 12} y="46" width="72" height="12" rx="3" fill={idx === 0 ? "var(--oa-svg-ink)" : "var(--tn-sage)"} />
-        </g>
-      ))}
-      <rect x="20" y="84" width="280" height="96" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
-      {[32, 48, 38, 58, 50, 66].map((h, i) => (
-        <rect
-          key={i} x={44 + i * 38} y={166 - h} width="24" height={h} rx="4"
-          fill={i % 3 === 1 ? "var(--tn-sage)" : i === 4 ? "var(--tn-amber)" : "var(--tn-blue)"}
-        />
-      ))}
-    </svg>
-  )
-}
-
-function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
+function DashboardCardPreview({ title, excerpt }: { title: string; excerpt?: string }) {
   const kpis = parseDashboardCardExcerpt(excerpt)
-  if (!kpis.length) return <DashboardFallbackSvg />
+  if (!kpis.length) {
+    return (
+      <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
+        <span className={styles.docPreviewTitle}>{title}</span>
+        <span className={styles.docPreviewRule} />
+        <span className={styles.docPreviewExcerpt}>{excerpt ?? "Dashboard"}</span>
+        <span className={styles.docPreviewFade} />
+      </span>
+    )
+  }
   const wrapCls = cn(
     "relative z-1 flex size-full flex-col justify-center overflow-hidden text-left text-foreground",
     styles.dashPreview, tn.grid,
@@ -240,7 +228,7 @@ export function OpenArtifactCard({
         <span className={styles.viewportWrap} aria-hidden="true">
           <span className={styles.viewport}>
             {isDashboard ? (
-              <DashboardCardPreview excerpt={page.excerpt} />
+              <DashboardCardPreview title={page.title} excerpt={page.excerpt} />
             ) : isNativeMarkdown ? (
               page.excerpt ? (
                 <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>

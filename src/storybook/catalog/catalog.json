@@ -812,6 +812,39 @@
       "reason": "Static shell wrapper delegates visual output to the original InviteAcceptClient via InviteShellClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
     },
     {
+      "source": "src/web/src/app/(public-community)/d/dashboard-shell-client.tsx",
+      "application": "Web",
+      "candidates": [
+        "DashboardShellClient",
+        "PublicDashboardHttpError",
+        "PublicDashboardInner",
+        "PublicDashboardPayloadSchema"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Public /d/:token dashboard shell mounting AlookDashboardView with 10s ETag polling"
+        }
+      ],
+      "reason": "Public route wrapper extracts the share token from /d/:token and renders AlookDashboardView directly."
+    },
+    {
+      "source": "src/web/src/app/(public-community)/d/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicDashboardPage"
+      ],
+      "kind": "nonvisual",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Static shell wrapper for DashboardShellClient; no new visual markup"
+        }
+      ],
+      "reason": "Static Next.js page shell delegating visual output to DashboardShellClient -> AlookDashboardView."
+    },
+    {
       "source": "src/web/src/app/_og/render-og-image.tsx",
       "application": "Web",
       "candidates": [
@@ -5200,7 +5233,6 @@
       "application": "Web",
       "candidates": [
         "DashboardCardPreview",
-        "DashboardFallbackSvg",
         "DocFallbackSvg",
         "Icon",
         "MessageOpenArtifactCard",
@@ -5835,24 +5867,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/pages/alook-dashboard-charts.tsx",
-      "application": "Web",
-      "candidates": [
-        "DashboardChartBody",
-        "DashboardProgressList",
-        "DashboardProvenance",
-        "PieDonutChart"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-live-dashboard--product-pulse",
-          "region": "Bar, Area, Donut Pie, Progress targets, and provenance footer inside AlookDashboardView"
-        }
-      ],
-      "reason": "DashboardChartBody, DashboardProgressList, and DashboardProvenance compose official shadcn ChartContainer and Progress primitives inside AlookDashboardView."
-    },
-    {
       "source": "src/web/src/components/community/pages/alook-dashboard-sheet-body.tsx",
       "application": "Web",
       "candidates": [
@@ -5888,8 +5902,12 @@
       "candidates": [
         "AlookDashboardView",
         "DashboardBody",
+        "DashboardChartBody",
+        "DashboardProgressList",
+        "DashboardProvenance",
         "Icon",
         "MetricCard",
+        "PieDonutChart",
         "SortIcon",
         "TableCardBody"
       ],

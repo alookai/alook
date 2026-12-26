@@ -40,6 +40,7 @@
     "src/web/src/hooks/community/use-invitable-friends.ts": 1,
     "src/web/src/hooks/community/use-memes.ts": 4,
     "src/web/src/hooks/community/use-message.ts": 2,
+    "src/web/src/hooks/community/use-page-interactive-bridge.ts": 3,
     "src/web/src/hooks/community/use-reaction-details.ts": 1,
     "src/web/src/hooks/community/use-server-admin-channels.ts": 1,
     "src/web/src/hooks/community/use-server-members.ts": 1,

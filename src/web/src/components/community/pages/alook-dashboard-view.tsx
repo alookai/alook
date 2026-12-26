@@ -1,52 +1,253 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import {
-  ChevronDown, ChevronUpIcon, ListChevronsUpDown, MinusIcon,
-  RefreshCw, Search, TrendingDown, TrendingUp,
-} from "@/components/icons/lucide"
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Label, Line, LineChart, Pie, PieChart, XAxis, YAxis } from "recharts"
+import { ChevronDown, ChevronUpIcon, ListChevronsUpDown, MinusIcon, Search, TrendingDown, TrendingUp } from "@/components/icons/lucide"
 import tn from "@/components/brand/technostalgia-community"
+import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { Input } from "@/components/ui/input"
+import { Progress, ProgressLabel } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   DASHBOARD_FILTER_ALL, computeChartWidget, computeMetricWidget, computeProgressWidget, computeTableWidget,
   defaultDashboardWidgetSpan, filterDashboardDatasets, formatDashboardValue, getDashboardFilterOptions,
-  initialDashboardFilters, isNumericDashboardColumn,
-  type CellValue, type DashboardContent, type DashboardDataset,
-  type DashboardMetricWidget, type DashboardTableWidget, type DashboardWidget,
+  initialDashboardFilters, isNumericDashboardColumn, safeHttpUrl,
+  type CellValue, type ComputedChartData, type ComputedProgressItem, type DashboardChartWidget,
+  type DashboardContent, type DashboardDataset, type DashboardMetricWidget, type DashboardSource,
+  type DashboardSpan, type DashboardTableWidget, type DashboardWidget,
 } from "@alook/shared/dashboard"
 import { cn } from "@/lib/utils"
-import { DashboardChartBody, DashboardProgressList, DashboardProvenance } from "./alook-dashboard-charts"
 
-const WIDE_SPANS = [
-  "", "@3xl:col-span-1", "@3xl:col-span-2", "@3xl:col-span-3", "@3xl:col-span-4", "@3xl:col-span-5",
-  "@3xl:col-span-6", "@3xl:col-span-7", "@3xl:col-span-8", "@3xl:col-span-9", "@3xl:col-span-10",
-  "@3xl:col-span-11", "@3xl:col-span-12",
-] as const
+const SPAN_CLASS: Record<DashboardSpan, string> = {
+  3: "@3xl:col-span-3",
+  4: "@3xl:col-span-4",
+  6: "@3xl:col-span-6",
+  12: "@3xl:col-span-12",
+}
+const TOKENS = ["var(--tn-blue)", "var(--tn-sage)", "var(--tn-amber)", "var(--tn-rose)", "var(--tn-muted)"] as const
+const colorAt = (i: number) => TOKENS[i % TOKENS.length]!
+const MAX_CLIENT_TABLE_CELLS = 10_000
+const KICKERS: Record<string, string> = {
+  bar: "Bar · Chart", area: "Area · Trend", line: "Line · Trend",
+  pie: "Donut · Share", progress: "Progress · Targets", table: "Table · Sortable", text: "Note",
+}
 
 function spanFor(w: DashboardWidget): string {
-  const base = w.type === "metric" ? "col-span-6" : "col-span-12"
-  return `${base} ${WIDE_SPANS[defaultDashboardWidgetSpan(w)] ?? "@3xl:col-span-12"}`
-}
-
-const KICKERS: Record<string, string> = {
-  area: "Area · Trend", line: "Line · Trend", pie: "Donut · Share",
-  progress: "Progress · Targets", table: "Table · Sortable", text: "Note",
-}
-
-function widgetKicker(w: DashboardWidget): string {
-  if (w.type === "bar") return w.stacked ? "Bar · Stacked" : w.horizontal ? "Bar · Ranked" : "Bar · Grouped"
-  return KICKERS[w.type] ?? "Note"
+  return `${w.type === "metric" ? "col-span-6" : "col-span-12"} ${SPAN_CLASS[defaultDashboardWidgetSpan(w)]}`
 }
 
 function splitAccentTitle(title: string): [string, string] {
   const parts = title.trim().split(/\s+/)
   return parts.length <= 1 ? ["", title] : [`${parts.slice(0, -1).join(" ")} `, parts[parts.length - 1]!]
+}
+
+const tooltipRow = (label: string, formatted: string) => (
+  <div className="flex flex-1 items-center justify-between gap-3">
+    <span className="text-muted-foreground">{label}</span>
+    <span className="font-mono font-semibold tabular-nums text-foreground">{formatted}</span>
+  </div>
+)
+
+function DashboardProvenance({ sources, asOf }: { sources?: readonly DashboardSource[]; asOf?: string }) {
+  if (!sources?.length && !asOf) return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground">
+      {sources?.length ? (
+        <span>
+          <span>Source: </span>
+          {sources.map((src, i) => {
+            const href = safeHttpUrl(src.url)
+            return (
+              <span key={`${src.label}-${i}`}>
+                {i > 0 ? <span>, </span> : null}
+                {href ? (
+                  <MessageExternalLink
+                    href={href} target="_blank" rel="noopener noreferrer"
+                    className="underline decoration-border underline-offset-2 hover:text-foreground"
+                  >
+                    {src.label}
+                  </MessageExternalLink>
+                ) : <span>{src.label}</span>}
+              </span>
+            )
+          })}
+        </span>
+      ) : null}
+      {sources?.length && asOf ? <span aria-hidden="true">·</span> : null}
+      {asOf ? <span>As of {asOf}</span> : null}
+    </div>
+  )
+}
+
+function PieDonutChart({ data }: { data: ComputedChartData }) {
+  const { slices, total, config } = useMemo(() => {
+    const vals = data.series[0]?.values ?? []
+    const items = data.categories.map((name, i) => {
+      const raw = vals[i] ?? 0
+      return { key: `p${i}`, name, value: Number.isFinite(raw) && raw > 0 ? raw : 0, fill: colorAt(i) }
+    })
+    let sum = 0
+    for (const s of items) sum += s.value
+    const cfg: ChartConfig = {}
+    for (const s of items) cfg[s.key] = { label: s.name, color: s.fill }
+    return { slices: items, total: Number.isFinite(sum) ? sum : 0, config: cfg }
+  }, [data])
+  const fmt = (v: number) => formatDashboardValue(v, { ...data.format, compact: true })
+  return (
+    <div className="flex flex-col items-center gap-4 sm:flex-row">
+      <ChartContainer config={config} className="mx-auto aspect-square size-49 shrink-0">
+        <PieChart>
+          <ChartTooltip
+            cursor={false}
+            content={<ChartTooltipContent hideLabel formatter={(v, n) => tooltipRow(String(n), fmt(Number(v)))} />}
+          />
+          <Pie
+            data={slices} dataKey="value" nameKey="name" innerRadius={56} outerRadius={80}
+            paddingAngle={3} cornerRadius={4} strokeWidth={0} isAnimationActive={false}
+          >
+            <Label content={({ viewBox }) => (!viewBox || !("cx" in viewBox) || !("cy" in viewBox) ? null : (
+              <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
+                <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) - 4} className="fill-foreground font-mono text-lg font-bold tabular-nums">
+                  {fmt(total)}
+                </tspan>
+                <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 14} className="fill-muted-foreground text-xs">Total</tspan>
+              </text>
+            ))} />
+          </Pie>
+        </PieChart>
+      </ChartContainer>
+      <ul className="grid w-full min-w-0 flex-1 gap-2.5">
+        {slices.map((s) => {
+          const rawPct = total > 0 ? (s.value / total) * 100 : 0
+          const pct = Number.isFinite(rawPct) ? Math.round(rawPct) : 0
+          return (
+            <li key={s.key} className="flex min-w-0 items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.fill }} aria-hidden="true" />
+                <span className="truncate font-medium text-foreground">{s.name}</span>
+              </span>
+              <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                <span className="text-foreground">{fmt(s.value)}</span>
+                <span> · {pct}%</span>
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function DashboardChartBody({ widget, data }: { widget: DashboardChartWidget; data: ComputedChartData }) {
+  const { rows, config, seriesKeys } = useMemo(() => {
+    const keys = data.series.map((s, i) => ({ safe: `s${i}`, label: s.label, color: colorAt(i) }))
+    const list = data.categories.map((category, ci) => {
+      const row: Record<string, string | number> = { category }
+      for (let si = 0; si < data.series.length; si += 1) {
+        const raw = data.series[si]!.values[ci]
+        row[`s${si}`] = typeof raw === "number" && Number.isFinite(raw) ? raw : 0
+      }
+      return row
+    })
+    const cfg: ChartConfig = {}
+    for (const k of keys) cfg[k.safe] = { label: k.label, color: k.color }
+    return { rows: list, config: cfg, seriesKeys: keys }
+  }, [data])
+  if (!data.categories.length) {
+    return <p className="py-10 text-center font-mono text-xs text-muted-foreground">No matching data</p>
+  }
+  if (widget.type === "pie") return <PieDonutChart data={data} />
+
+  const fmtTick = (v: unknown) => formatDashboardValue(Number(v), { ...data.format, compact: true })
+  const sharedAxes = (
+    <>
+      <CartesianGrid vertical={false} strokeDasharray="3 3" />
+      <XAxis dataKey="category" tickLine={false} axisLine={false} tickMargin={8} />
+      <YAxis tickLine={false} axisLine={false} width={52} tickFormatter={fmtTick} />
+      <ChartTooltip
+        content={<ChartTooltipContent formatter={(v, n) => tooltipRow(String(config[String(n)]?.label ?? n), fmtTick(v))} />}
+      />
+    </>
+  )
+  const strokeProps = (safe: string, color: string) => ({
+    type: "monotone" as const, dataKey: safe, stroke: color, strokeWidth: 2.25,
+    dot: { r: 3.5, fill: color, stroke: "var(--tn-surface)", strokeWidth: 1.5 }, activeDot: { r: 5 }, isAnimationActive: false,
+  })
+  const margin = { top: 8, right: 10, left: 0, bottom: 0 }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <ChartContainer config={config} className="h-59 w-full font-mono">
+        {widget.type === "bar" ? (
+          <BarChart data={rows} margin={margin}>
+            {sharedAxes}
+            {seriesKeys.map((s, si) => (
+              <Bar
+                key={s.safe} dataKey={s.safe} fill={s.color} stackId={widget.stacked ? "a" : undefined}
+                radius={!widget.stacked || si === seriesKeys.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
+                maxBarSize={42} isAnimationActive={false}
+              />
+            ))}
+          </BarChart>
+        ) : widget.type === "area" ? (
+          <AreaChart data={rows} margin={margin}>
+            {sharedAxes}
+            {seriesKeys.map((s) => (
+              <Area
+                key={s.safe} {...strokeProps(s.safe, s.color)}
+                stackId={widget.stacked ? "a" : undefined} fill={s.color} fillOpacity={0.2}
+              />
+            ))}
+          </AreaChart>
+        ) : (
+          <LineChart data={rows} margin={margin}>
+            {sharedAxes}
+            {seriesKeys.map((s) => <Line key={s.safe} {...strokeProps(s.safe, s.color)} />)}
+          </LineChart>
+        )}
+      </ChartContainer>
+      {seriesKeys.length > 1 ? (
+        <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+          {seriesKeys.map((s) => (
+            <li key={s.safe} className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <span className="size-2 shrink-0 rounded-xs" style={{ backgroundColor: s.color }} aria-hidden="true" />
+              <span>{s.label}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+function DashboardProgressList({ items }: { items: readonly ComputedProgressItem[] }) {
+  if (!items.length) return <p className="py-8 text-center font-mono text-xs text-muted-foreground">No matching data</p>
+  return (
+    <div className="flex flex-col gap-4">
+      {items.map((item) => {
+        const pct = Math.round(item.ratio * 100)
+        const met = item.ratio >= 1
+        return (
+          <Progress key={item.label} value={Math.min(pct, 100)} indicatorClassName={met ? "bg-(--tn-sage)" : "bg-(--tn-blue)"}>
+            <ProgressLabel className="truncate text-xs font-semibold text-foreground">{item.label}</ProgressLabel>
+            <div className="ml-auto flex items-center gap-2">
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                <span className="text-foreground">{item.formattedValue}</span>
+                <span> / {item.formattedTarget}</span>
+              </span>
+              <Badge variant={met ? "default" : "secondary"} className="font-mono text-xs tabular-nums">{pct}%</Badge>
+            </div>
+          </Progress>
+        )
+      })}
+    </div>
+  )
 }
 
 function MetricCard({
@@ -87,8 +288,6 @@ function MetricCard({
     </Card>
   )
 }
-
-const MAX_CLIENT_TABLE_CELLS = 10_000
 
 function TableCardBody({
   widget,
@@ -158,7 +357,9 @@ function TableCardBody({
                   key={`${col.key}-${colIdx}`}
                   className={cn("px-3 py-2.5", isNumericDashboardColumn(col.type) && "text-right font-mono tabular-nums")}
                 >
-                  {formatDashboardValue(row[col.index], { format: col.type, currency: col.currency, unit: col.unit })}
+                  {formatDashboardValue(row[col.index], {
+                    format: col.type, currency: col.currency, decimals: col.decimals, unit: col.unit,
+                  })}
                 </TableCell>
               ))}
             </TableRow>
@@ -178,36 +379,17 @@ interface DashboardViewProps {
   title: string
   content: DashboardContent
   schemaKey?: string
-  liveUpdatedLabel?: string
-  refreshing?: boolean
-  onRefresh?: () => void
+  updatedLabel?: string
   onFilterChange?: (kind: DashboardFilterChangeKind) => void
 }
 
-function takeTableMaxRows(
-  widget: DashboardTableWidget,
-  ds: DashboardDataset,
-  rowCount: number,
-  budget: { tableCells: number },
-): number {
-  const keys = widget.columns?.length
-    ? [...new Set(widget.columns)].filter((k) => ds.columns.some((c) => c.key === k))
-    : ds.columns.map((c) => c.key)
-  const colCount = Math.max(1, keys.length)
-  const allowed = Math.min(widget.limit ?? 200, 500, rowCount, Math.floor(budget.tableCells / colCount))
-  budget.tableCells = Math.max(0, budget.tableCells - allowed * colCount)
-  return allowed
-}
-
-function DashboardBody({
-  title, content, liveUpdatedLabel, refreshing, onRefresh, onFilterChange,
-}: Omit<DashboardViewProps, "schemaKey">) {
+function DashboardBody({ title, content, updatedLabel, onFilterChange }: Omit<DashboardViewProps, "schemaKey">) {
   const defaults = useMemo(() => initialDashboardFilters(content.filters), [content.filters])
   const [filterState, setFilterState] = useState<Record<string, string>>(defaults)
   const filterOptions = useMemo(() => {
     const map = new Map<string, string[]>()
     for (const f of content.filters ?? []) {
-      if (f.type !== "search") map.set(f.id, getDashboardFilterOptions(content.datasets, f.field))
+      if (f.type !== "search" && f.field) map.set(f.id, getDashboardFilterOptions(content.datasets, f.field))
     }
     return map
   }, [content.datasets, content.filters])
@@ -215,12 +397,8 @@ function DashboardBody({
     () => filterDashboardDatasets(content.datasets, content.filters, filterState),
     [content.datasets, content.filters, filterState],
   )
-  const hasActiveFilters = (content.filters ?? []).some((f) => {
-    const cur = Object.hasOwn(filterState, f.id) ? filterState[f.id]! : ""
-    const def = Object.hasOwn(defaults, f.id) ? defaults[f.id]! : ""
-    return cur !== def
-  })
-  const freshness = liveUpdatedLabel ?? Object.values(content.datasets).find((d) => d.asOf)?.asOf
+  const hasActiveFilters = (content.filters ?? []).some((f) => (filterState[f.id] ?? "") !== (defaults[f.id] ?? ""))
+  const freshness = updatedLabel ?? Object.values(content.datasets).find((d) => d.asOf)?.asOf
   const [titleLead, titleAccent] = splitAccentTitle(title)
   const updateFilter = (id: string, val: string, kind: DashboardFilterChangeKind) => {
     setFilterState((prev) => ({ ...prev, [id]: val }))
@@ -230,40 +408,43 @@ function DashboardBody({
     setFilterState(defaults)
     onFilterChange?.("clear")
   }
-  const cellBudget = { tableCells: MAX_CLIENT_TABLE_CELLS }
+  const tableRowLimits = useMemo(() => {
+    const limits = new Map<string, number>()
+    let remaining = MAX_CLIENT_TABLE_CELLS
+    for (const w of content.widgets) {
+      if (w.type !== "table" || !Object.hasOwn(content.datasets, w.dataset)) continue
+      const ds = content.datasets[w.dataset]!
+      const rowCount = Object.hasOwn(filteredDatasets, w.dataset) ? filteredDatasets[w.dataset]!.length : ds.rows.length
+      const colCount = Math.max(1, w.columns?.length ? w.columns.length : ds.columns.length)
+      const allowed = Math.min(100, rowCount, Math.floor(remaining / colCount))
+      limits.set(w.id, allowed)
+      remaining = Math.max(0, remaining - allowed * colCount)
+    }
+    return limits
+  }, [content.datasets, content.widgets, filteredDatasets])
 
   return (
     <div className={cn("@container w-full min-w-0 text-foreground", tn.grid)}>
       <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-6 px-4 py-6 sm:gap-7 sm:px-8 sm:py-9">
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex min-w-0 flex-col items-start gap-2.5">
-            {freshness ? (
-              <Badge variant="default" className="font-mono text-xs tabular-nums">
-                <span className="size-1.5 shrink-0 rounded-full bg-(--status-online)" aria-hidden="true" />
-                <span>Live · {freshness}</span>
-              </Badge>
-            ) : null}
-            <h1 className="font-heading text-3xl font-extrabold leading-none tracking-tight text-foreground sm:text-4xl">
-              {titleLead ? <span>{titleLead}</span> : null}
-              <span className="font-brand text-4xl font-bold tracking-normal text-primary sm:text-5xl">{titleAccent}</span>
-            </h1>
-            {content.description ? (
-              <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground sm:text-base">{content.description}</p>
-            ) : null}
-          </div>
-          {content.refresh && onRefresh ? (
-            <Button type="button" variant="default" size="sm" disabled={refreshing} onClick={onRefresh} className="h-11 shrink-0 sm:h-9">
-              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
-              <span>{content.refresh.label ?? "Refresh"}</span>
-            </Button>
+        <header className="flex min-w-0 flex-col items-start gap-2.5">
+          {freshness ? (
+            <Badge variant="default" className="font-mono text-xs tabular-nums">
+              <span className="size-1.5 shrink-0 rounded-full bg-(--status-online)" aria-hidden="true" />
+              <span>Updated · {freshness}</span>
+            </Badge>
+          ) : null}
+          <h1 className="font-heading text-3xl font-extrabold leading-none tracking-tight text-foreground sm:text-4xl">
+            {titleLead ? <span>{titleLead}</span> : null}
+            <span className="font-brand text-4xl font-bold tracking-normal text-primary sm:text-5xl">{titleAccent}</span>
+          </h1>
+          {content.description ? (
+            <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground sm:text-base">{content.description}</p>
           ) : null}
         </header>
         {content.filters?.length ? (
           <div className="flex flex-wrap items-center gap-3" role="search" aria-label="Dashboard filters">
             {content.filters.map((f) => {
-              const val = Object.hasOwn(filterState, f.id)
-                ? filterState[f.id]!
-                : (f.type === "search" ? "" : DASHBOARD_FILTER_ALL)
+              const val = filterState[f.id] ?? (f.type === "search" ? "" : DASHBOARD_FILTER_ALL)
               if (f.type === "search") {
                 return (
                   <div key={f.id} className="relative min-w-0 flex-1 basis-48 sm:max-w-64">
@@ -331,17 +512,16 @@ function DashboardBody({
             if (widget.type === "metric") {
               return <div key={widget.id} className={cls}><MetricCard widget={widget} dataset={ds} rows={rows} /></div>
             }
-            const tableMaxRows = widget.type === "table" ? takeTableMaxRows(widget, ds, rows.length, cellBudget) : 0
             const body = widget.type === "progress"
               ? <DashboardProgressList items={computeProgressWidget(widget, ds, rows)} />
               : widget.type === "table"
-                ? <TableCardBody widget={widget} dataset={ds} rows={rows} maxRows={tableMaxRows} />
+                ? <TableCardBody widget={widget} dataset={ds} rows={rows} maxRows={tableRowLimits.get(widget.id) ?? 0} />
                 : <DashboardChartBody widget={widget} data={computeChartWidget(widget, ds, rows)} />
             return (
               <div key={widget.id} className={cls}>
                 <Card className="h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
                   <CardHeader className="px-5">
-                    <p className="font-mono text-xs text-muted-foreground">{widgetKicker(widget)}</p>
+                    <p className="font-mono text-xs text-muted-foreground">{KICKERS[widget.type] ?? "Note"}</p>
                     {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     {widget.caption ? <CardDescription className="text-xs">{widget.caption}</CardDescription> : null}
                   </CardHeader>
@@ -363,6 +543,6 @@ function DashboardBody({
 
 export function AlookDashboardView({ schemaKey, ...rest }: DashboardViewProps) {
   const key = schemaKey ?? (rest.content.filters ?? [])
-    .map((f) => `${f.id}:${f.field}:${f.type ?? "select"}:${f.default ?? ""}`).join("|")
+    .map((f) => `${f.id}:${f.field ?? ""}:${f.type ?? "select"}:${f.default ?? ""}`).join("|")
   return <DashboardBody key={key} {...rest} />
 }

@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { useState } from "react"
 import { encodeDashboardCardExcerpt, type DashboardContent, type DashboardMetricWidget } from "@alook/shared/dashboard"
 import { AlookDashboardView } from "@/components/community/pages/alook-dashboard-view"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
@@ -7,16 +6,15 @@ import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import { AccountFixtures } from "../../preview/business-fixtures"
 
 const kpi = (id: string, title: string, value: string, extra?: Partial<DashboardMetricWidget>): DashboardMetricWidget => ({
-  id, type: "metric", title, dataset: "quarterly", value, compare: "previous", compareField: "quarter", ...extra,
+  id, type: "metric", title, dataset: "quarterly", value, compareBy: "quarter", ...extra,
 })
 
 const Q4_PRODUCT_PULSE: DashboardContent = {
   description: "Weekly revenue, team retention, and regional pipeline health across core markets.",
   filters: [
     { id: "region", label: "Region", field: "region", type: "select" },
-    { id: "search", label: "Search regions…", field: "*", type: "search" },
+    { id: "search", label: "Search regions…", type: "search" },
   ],
-  refresh: { label: "Refresh", prompt: "Pull latest Q4 revenue and active team metrics." },
   datasets: {
     quarterly: {
       asOf: "Dec 26 · 13:15 UTC",
@@ -47,7 +45,7 @@ const Q4_PRODUCT_PULSE: DashboardContent = {
     { id: "chart-goals", type: "progress", title: "Q4 Goal Attainment", dataset: "quarterly", x: "region", value: "mrr", target: "target" },
     { id: "chart-mix", type: "pie", title: "MRR Share by Region", dataset: "quarterly", x: "region", y: ["mrr"] },
     { id: "table-rev", type: "table", title: "Regional Breakdown", dataset: "quarterly", sortBy: { key: "mrr", direction: "desc" } },
-    { id: "note-exec", type: "text", title: "Executive Note", text: "North America cleared Q4 target early; focus shifts to APAC." },
+    { id: "note-exec", type: "text", title: "Executive Note", text: "North America cleared Q4 target early; focus shifts to Europe." },
   ],
 }
 
@@ -58,24 +56,6 @@ const CHAT_CARDS: AlookPageEmbed[] = [
   },
   { kind: "alook_page", id: "storybook-dashboard-fallback", type: "dashboard", title: "Ops Overview", excerpt: "Weekly warehouse rollup." },
 ]
-
-function InteractiveDashboardStory() {
-  const [refreshing, setRefreshing] = useState(false)
-  const [updatedLabel, setUpdatedLabel] = useState("Updated just now")
-  const handleRefresh = () => {
-    setRefreshing(true)
-    window.setTimeout(() => {
-      setRefreshing(false)
-      setUpdatedLabel("Updated 1s ago")
-    }, 600)
-  }
-  return (
-    <AlookDashboardView
-      title="Q4 Product Pulse" content={Q4_PRODUCT_PULSE}
-      liveUpdatedLabel={updatedLabel} refreshing={refreshing} onRefresh={handleRefresh}
-    />
-  )
-}
 
 function CardThemeColumn({ mode }: { mode: "light" | "dark" }) {
   return (
@@ -100,7 +80,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const ProductPulse: Story = { render: () => <InteractiveDashboardStory /> }
+export const ProductPulse: Story = {
+  render: () => <AlookDashboardView title="Q4 Product Pulse" content={Q4_PRODUCT_PULSE} updatedLabel="Dec 26, 13:15 UTC" />,
+}
 export const ChatKpiCardLightAndDark: Story = {
   parameters: { isolatedThemeSurface: true },
   render: () => (

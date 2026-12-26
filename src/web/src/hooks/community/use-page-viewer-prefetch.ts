@@ -286,6 +286,7 @@ export function useAlookDocQuery(
   pageId: string | null,
   sourceMessageId: string | undefined,
   open: boolean,
+  options?: { refetchInterval?: number | false },
 ) {
   const owner = useApplicationOwner()
   const { initialData, consumeInFlightPrefetch } = useConsumePrefetchedDoc(pageId, sourceMessageId, open)
@@ -296,6 +297,8 @@ export function useAlookDocQuery(
     staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
     gcTime: DOC_CONTENT_GC_TIME_MS,
     retry: false,
+    refetchInterval: options?.refetchInterval ?? false,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchOnMount: true,

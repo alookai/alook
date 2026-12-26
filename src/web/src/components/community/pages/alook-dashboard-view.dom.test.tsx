@@ -4,15 +4,14 @@ import type { CellValue, DashboardContent, DashboardMetricWidget } from "@alook/
 import { AlookDashboardView } from "./alook-dashboard-view"
 
 const metricW = (id: string, title: string, value: string, extra?: Partial<DashboardMetricWidget>): DashboardMetricWidget =>
-  ({ id, type: "metric", title, dataset: "metrics", value, compare: "previous", ...extra })
+  ({ id, type: "metric", title, dataset: "metrics", value, compareBy: "quarter", ...extra })
 
 const FIXTURE: DashboardContent = {
   description: "Weekly revenue and pipeline pulse.",
   filters: [
     { id: "region", label: "Region", field: "region", type: "select" },
-    { id: "search", label: "Search accounts", field: "*", type: "search" },
+    { id: "search", label: "Search accounts", type: "search" },
   ],
-  refresh: { label: "Refresh", prompt: "Pull latest numbers" },
   datasets: {
     metrics: {
       asOf: "Dec 26 · 13:00 UTC",
@@ -31,10 +30,9 @@ const FIXTURE: DashboardContent = {
     },
   },
   widgets: [
-    metricW("k1", "Total MRR", "mrr", { compareField: "quarter", changeLabel: "vs Q1" }),
+    metricW("k1", "Total MRR", "mrr", { changeLabel: "vs Q1" }),
     metricW("k2", "Latency", "latency", { aggregate: "avg", higherIsBetter: false }),
     { id: "c-bar", type: "bar", title: "Revenue Bar", dataset: "metrics", x: "quarter", y: ["mrr", "target"], stacked: true },
-    { id: "c-hbar", type: "bar", title: "Horizontal Bar", dataset: "metrics", x: "region", y: ["mrr"], horizontal: true },
     { id: "c-area", type: "area", title: "Area Trend", dataset: "metrics", x: "quarter", y: ["mrr"] },
     { id: "c-line", type: "line", title: "Line Trend", dataset: "metrics", x: "quarter", y: ["latency"] },
     { id: "c-pie", type: "pie", title: "Region Mix", dataset: "metrics", x: "region", y: ["mrr"] },
@@ -56,11 +54,9 @@ describe("AlookDashboardView", () => {
     })
   })
 
-  it("renders all 8 widget types, handles Tabs/Search/Clear filtering, table sorting, and Refresh", () => {
-    const onRefresh = vi.fn()
+  it("renders all widget types, provenance links, sticky viewport, Tabs/Search/Clear filtering, and table sort", () => {
     const onFilterChange = vi.fn()
-    const props = { title: "Q4 Product Pulse", content: FIXTURE, schemaKey: "v1", onRefresh, onFilterChange }
-    render(<AlookDashboardView {...props} />)
+    render(<AlookDashboardView title="Q4 Product Pulse" content={FIXTURE} schemaKey="v1" onFilterChange={onFilterChange} />)
     expect(screen.getByText("Q4 Product")).toBeTruthy()
     expect(screen.getByText("Pulse")).toBeTruthy()
     expect(screen.getAllByText("$180K").length).toBeGreaterThan(0)
@@ -70,6 +66,7 @@ describe("AlookDashboardView", () => {
     expect(stripeLink?.getAttribute("target")).toBe("_blank")
     expect(stripeLink?.getAttribute("rel")).toBe("noopener noreferrer")
     expect(document.querySelector('[data-slot="table-container"] [data-slot="scroll-area-viewport"]')?.className).toContain("max-h-95")
+
     fireEvent.click(screen.getByRole("tab", { name: "EU" }))
     expect(onFilterChange).toHaveBeenCalledWith("tabs")
     expect(screen.getAllByText("$60K").length).toBeGreaterThan(0)
@@ -83,14 +80,11 @@ describe("AlookDashboardView", () => {
     const cellsBefore = screen.getAllByRole("cell").map((c) => c.textContent)
     fireEvent.click(screen.getByRole("button", { name: "MRR" }))
     expect(screen.getAllByRole("cell").map((c) => c.textContent)[2]).not.toBe(cellsBefore[2])
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
-    expect(onRefresh).toHaveBeenCalledTimes(1)
   })
 
-  it("preserves active filters across live dataset pushes and resets filters when schemaKey changes", () => {
+  it("preserves filters across updates with same schemaKey and resets when schemaKey changes", () => {
     const view = render(<AlookDashboardView title="Pulse" content={FIXTURE} schemaKey="etag-1" />)
     fireEvent.click(screen.getByRole("tab", { name: "EU" }))
-    expect(screen.getAllByText("$60K").length).toBeGreaterThan(0)
     const updated = withRows([
       ["Q1", "NA", 100000, 90000, 140], ["Q1", "EU", 50000, 60000, 150],
       ["Q2", "NA", 200000, 110000, 95], ["Q2", "EU", 75000, 70000, 105],
@@ -100,23 +94,23 @@ describe("AlookDashboardView", () => {
     view.rerender(<AlookDashboardView title="Pulse" content={updated} schemaKey="etag-2" />)
     expect(screen.getAllByText("$275K").length).toBeGreaterThan(0)
   })
-  it("falls back to Select for >4 options and isolates real 'all' values from synthetic All tab", () => {
+
+  it("falls back to Select for >4 options and isolates literal 'all' values from All tab", () => {
     const many = withRows(["NA", "EU", "APAC", "LATAM", "MEA"].map((r) => ["Q1", r, 10, 10, 10]))
     const view = render(<AlookDashboardView title="Global Pulse" content={many} />)
     expect(screen.getByRole("combobox", { name: "Region" })).toBeTruthy()
     view.unmount()
-    const withLiteralAll = withRows([["Q1", "all", 40000, 30000, 80], ["Q1", "NA", 60000, 50000, 90]])
-    const litView = render(<AlookDashboardView title="Literal All" content={withLiteralAll} />)
-    expect(screen.getAllByText("$100K").length).toBeGreaterThan(0)
+    const withAll = withRows([["Q1", "all", 40000, 30000, 80], ["Q1", "NA", 60000, 50000, 90]])
+    render(<AlookDashboardView title="Literal All" content={withAll} />)
     fireEvent.click(screen.getByRole("tab", { name: "all" }))
     expect(screen.getAllByText("$40K").length).toBeGreaterThan(0)
-    litView.unmount()
   })
+
   it("enforces global client table cell budget and guards Pie/Progress against Infinity NaN%", () => {
-    const cols = Array.from({ length: 25 }, (_, i) => ({
+    const cols = Array.from({ length: 40 }, (_, i) => ({
       key: `c${i}`, label: `C${i}`, type: (i === 0 ? "text" : "number") as "text" | "number",
     }))
-    const bigRows = Array.from({ length: 180 }, (_, r) => [`r${r}`, ...Array.from({ length: 24 }, () => r)])
+    const bigRows = Array.from({ length: 100 }, (_, r) => [`r${r}`, ...Array.from({ length: 39 }, () => r)])
     const bigContent: DashboardContent = {
       datasets: {
         big: { columns: cols, rows: bigRows },
@@ -129,8 +123,8 @@ describe("AlookDashboardView", () => {
       ],
     }
     const { container } = render(<AlookDashboardView title="Budget Guard" content={bigContent} />)
-    expect(screen.getByText("Showing 40 of 180 rows")).toBeTruthy()
-    expect(screen.getByText("Showing 0 of 180 rows")).toBeTruthy()
+    expect(screen.getByText("Showing 50 of 100 rows")).toBeTruthy()
+    expect(screen.getByText("Showing 0 of 100 rows")).toBeTruthy()
     expect(container.textContent).not.toContain("NaN")
   })
 })

@@ -291,7 +291,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
       "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
       "  - Live Dashboard: `page upload --dashboard <dashboard.json>` -> `message send --target <ref> --page <id>"
-        + " --stdin`; push live updates via `page state set`; edit layout via `page read`/`page write`.",
+        + " --stdin`; update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
       "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
       "  - Interactive HTML Page state (<= 64 KiB JSON, live browser sync, 0 bot wakes): include `<script src=\"/_alook/sdk.js\"></script>` in `index.html`, then read/write via `page state get --id <id>` and `page state set --id <id> --base-version <n> --patch '<json>'`.",
     ].join("\n"),
@@ -328,10 +328,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       [
         "",
         "Dashboard JSON (--dashboard <file.json>, strict keys; rows align with columns):",
-        "  { description?, datasets: { <k>: { columns: [{ key, label, type?, currency?, unit? }], rows, sources?, asOf? } },",
-        "    filters?: [{ id, label, field, type?: select|search, default? }], widgets: [...], refresh?: { label?, prompt } }",
-        "  widget types: metric | bar | area | line | pie | progress | table | text (span?: 1..12)",
-        '  live updates: `page state set --id <id> --base-version <n> --patch \'{"datasets":{"<k>":{"rows":[...]}},"asOf":"..."}\'`',
+        "  { description?, datasets: { <k>: { columns: [{ key, label, type?, currency?, decimals?, unit? }], rows, sources?, asOf? } },",
+        "    filters?: [{ id, label, type?: select|search, field?, default? }], widgets: [...] }",
+        "  widget types: metric (compareBy?) | bar | area | line | pie | progress | table | text (span?: 3|4|6|12)",
+        "  update live data/layout via `page write --id <id> --if-match <etag> --file <dashboard.json>`",
       ].join("\n"),
     )
     .action(async function (this: Command) {

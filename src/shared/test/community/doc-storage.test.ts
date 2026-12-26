@@ -2,34 +2,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../../src/db/exports";
 
 const mockCommAccessBatch = vi.fn();
-const mockSurfaceAccessBatch = vi.fn();
 vi.mock("../../src/community/permissions", () => ({
-  requireMessageSurfaceAccessBatch: (...a: unknown[]) => mockSurfaceAccessBatch(...a),
+  requireMessageSurfaceAccessBatch: vi.fn(),
   requireMessageSurfaceCommunicationAccessBatch: (...a: unknown[]) => mockCommAccessBatch(...a),
 }));
 
 const q = vi.hoisted(() => ({
-  user: { getUsersByIdsInternal: vi.fn() },
   communityPage: { getReadablePage: vi.fn(), getReadableResource: vi.fn(), listReadablePageChannels: vi.fn() },
-  communityFriendship: { isBlocked: vi.fn() },
-  communityUserProfile: { resolveHiddenBotIds: vi.fn(), resolveHiddenBotServerIds: vi.fn() },
-  communityBan: { findBannedServerIds: vi.fn() },
 }));
 vi.mock("../../src/db/exports", () => ({ queries: q }));
 
-import {
-  resolveDocAccess, resolvePageCreatorBot, resolvePageInteractiveAccess, writeDocToR2, type DocStorageBucket,
-} from "../../src/community/doc-storage";
+import { resolveDocAccess, resolvePageInteractiveAccess, writeDocToR2, type DocStorageBucket } from "../../src/community/doc-storage";
 
 const VALID_DASH_JSON = JSON.stringify({
-  description: "Weekly KPI pulse",
   datasets: {
-    rev: {
-      columns: [{ key: "month", label: "Month" }, { key: "mrr", label: "MRR", type: "currency" }],
-      rows: [["Jan", 10000], ["Feb", 12500]],
-    },
+    rev: { columns: [{ key: "m", label: "M" }, { key: "mrr", label: "MRR", type: "currency" }], rows: [["Jan", 10000], ["Feb", 12500]] },
   },
-  widgets: [{ id: "k1", type: "metric", title: "MRR", dataset: "rev", value: "mrr", compare: "previous" }],
+  widgets: [{ id: "k1", type: "metric", title: "MRR", dataset: "rev", value: "mrr", compareBy: "m" }],
 });
 const DASH_ROW = {
   id: "pg_dash_1", artifactId: "dsh_1", archiveAttachmentId: "att_1", ownerUserId: "owner_1", botId: "bot_1",
@@ -37,24 +26,13 @@ const DASH_ROW = {
   channelId: "ch_1", channelServerId: "srv_1", channelType: "text", sourceMessageEmbeds: null,
   sourceAuthorId: "bot_1", sourceAuthorIsBot: true, sourceAuthorOwnerUserId: "owner_1",
 };
-const OWNER = { kind: "human" as const, userId: "owner_1" };
-const OWNER_BOT = { kind: "bot" as const, userId: "bot_1", ownerUserId: "owner_1" };
-const VIEWER = { kind: "human" as const, userId: "member_1" };
 
-describe("dashboard doc-storage validation and access locks", () => {
+describe("dashboard doc-storage validation and edit lock", () => {
   const db = {} as Database;
   beforeEach(() => {
     vi.resetAllMocks();
     mockCommAccessBatch.mockResolvedValue(new Map([["ch_1", { ok: true }]]));
-    mockSurfaceAccessBatch.mockResolvedValue(new Map([["ch_1", { ok: true }]]));
-    q.communityFriendship.isBlocked.mockResolvedValue(false);
-    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set<string>());
-    q.communityUserProfile.resolveHiddenBotServerIds.mockResolvedValue(new Set<string>());
-    q.communityBan.findBannedServerIds.mockResolvedValue(new Set<string>());
     q.communityPage.getReadablePage.mockResolvedValue(DASH_ROW);
-    q.user.getUsersByIdsInternal.mockResolvedValue([
-      { id: "bot_1", name: "Cecilia", isBot: true, deletedAt: null, ownerUserId: "owner_1" },
-    ]);
   });
 
   it("validates dashboard JSON in writeDocToR2, stores application/json, and computes KPI excerpt", async () => {
@@ -75,28 +53,13 @@ describe("dashboard doc-storage validation and access locks", () => {
     }));
   });
 
-  it("locks dashboard interactive state writes and doc edits strictly to owner and owner bot", async () => {
-    expect(await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER, "msg_1")).toMatchObject({ canWrite: true, canManageShare: true });
-    expect(await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER_BOT, "msg_1"))
-      .toMatchObject({ canWrite: true, canManageShare: false });
-    const viewerInt = await resolvePageInteractiveAccess(db, "pg_dash_1", VIEWER, "msg_1");
-    expect(viewerInt?.canWrite).toBe(false);
-    expect(viewerInt?.writableChannels).toHaveLength(1);
-    expect((await resolveDocAccess(db, "pg_dash_1", OWNER, "msg_1"))?.canEdit).toBe(true);
-    expect((await resolveDocAccess(db, "pg_dash_1", OWNER_BOT, "msg_1"))?.canEdit).toBe(true);
-    expect((await resolveDocAccess(db, "pg_dash_1", VIEWER, "msg_1"))?.canEdit).toBe(false);
-  });
-
-  it("allows authorized viewers to resolve creator bot and denies blocked, hidden, or non-member viewers", async () => {
-    const ownerAccess = await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER, "msg_1");
-    expect(await resolvePageCreatorBot(db, ownerAccess!, "owner_1")).toEqual({ id: "bot_1", name: "Cecilia" });
-    const viewerAccess = await resolvePageInteractiveAccess(db, "pg_dash_1", VIEWER, "msg_1");
-    expect(viewerAccess?.canWrite).toBe(false);
-    expect(await resolvePageCreatorBot(db, viewerAccess!, "member_1")).toEqual({ id: "bot_1", name: "Cecilia" });
-    q.communityFriendship.isBlocked.mockResolvedValueOnce(true);
-    expect(await resolvePageCreatorBot(db, viewerAccess!, "member_1")).toBeNull();
-    q.communityUserProfile.resolveHiddenBotServerIds.mockResolvedValueOnce(new Set(["srv_1"]));
-    expect(await resolvePageCreatorBot(db, viewerAccess!, "member_1")).toBeNull();
-    expect(await resolvePageCreatorBot(db, { ...viewerAccess!, writableChannels: [] }, "outsider_1")).toBeNull();
+  it("locks dashboard doc edits to owner/ownerBot and denies interactive state access", async () => {
+    const owner = { kind: "human" as const, userId: "owner_1" };
+    const bot = { kind: "bot" as const, userId: "bot_1", ownerUserId: "owner_1" };
+    const viewer = { kind: "human" as const, userId: "member_1" };
+    expect((await resolveDocAccess(db, "pg_dash_1", owner, "msg_1"))?.canEdit).toBe(true);
+    expect((await resolveDocAccess(db, "pg_dash_1", bot, "msg_1"))?.canEdit).toBe(true);
+    expect((await resolveDocAccess(db, "pg_dash_1", viewer, "msg_1"))?.canEdit).toBe(false);
+    expect(await resolvePageInteractiveAccess(db, "pg_dash_1", owner, "msg_1")).toBeNull();
   });
 });

@@ -7537,15 +7537,25 @@
     ],
     "reason": "Renders validated GenUI element trees using native Alook UI primitives."
   },
-  "src/web/src/components/community/pages/alook-dashboard-charts.tsx": {
+  "src/web/src/app/(public-community)/d/dashboard-shell-client.tsx": {
     "kind": "composition",
     "examples": [
       {
         "story": "web-business-live-dashboard--product-pulse",
-        "region": "Bar, Area, Donut Pie, Progress targets, and provenance footer inside AlookDashboardView"
+        "region": "Public /d/:token dashboard shell mounting AlookDashboardView with 10s ETag polling"
       }
     ],
-    "reason": "DashboardChartBody, DashboardProgressList, and DashboardProvenance compose official shadcn ChartContainer and Progress primitives inside AlookDashboardView."
+    "reason": "Public route wrapper extracts the share token from /d/:token and renders AlookDashboardView directly."
+  },
+  "src/web/src/app/(public-community)/d/page.tsx": {
+    "kind": "nonvisual",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Static shell wrapper for DashboardShellClient; no new visual markup"
+      }
+    ],
+    "reason": "Static Next.js page shell delegating visual output to DashboardShellClient -> AlookDashboardView."
   },
   "src/web/src/components/community/pages/alook-dashboard-sheet-body.tsx": {
     "kind": "composition",

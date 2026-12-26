@@ -930,7 +930,7 @@ describe("OpenArtifactSheet", () => {
       datasets: {
         k: { columns: [{ key: "q", label: "Q" }, { key: "mrr", label: "MRR", type: "currency" }], rows: [["Q1", 100000], ["Q2", 145000]] },
       },
-      widgets: [{ id: "m1", type: "metric", title: "Total MRR", dataset: "k", value: "mrr", compare: "previous" }],
+      widgets: [{ id: "m1", type: "metric", title: "Total MRR", dataset: "k", value: "mrr", compareBy: "q" }],
     })
     vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
       if (String(url).includes("/doc")) {
@@ -939,7 +939,6 @@ describe("OpenArtifactSheet", () => {
           etag: "dash-etag-1", updatedAt: "2026-12-26T12:00:00.000Z", canEdit: false, canManageShare: false,
         }
       }
-      if (String(url).includes("/state")) return { version: 0, updatedAt: null, state: {} }
       throw new Error(`Unexpected apiFetch: ${String(url)}`)
     })
     const dashPage = { kind: "alook_page" as const, id: "pg_dash_sheet", type: "dashboard", title: "Live Pulse" }

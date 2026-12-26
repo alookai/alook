@@ -1,26 +1,17 @@
 "use client"
 
 import { useCallback, useMemo } from "react"
-import { parseDashboardContent, resolveDashboardLiveContent } from "@alook/shared/dashboard"
+import { formatDashboardUpdated, parseDashboardContent } from "@alook/shared/dashboard"
 import { ArtifactCornerActions, ArtifactErrorState, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
-import { useDashboardLiveState } from "@/hooks/community/use-dashboard-live-state"
 import { useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { classifyPageViewerError, type AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import { tid } from "@/lib/community/testids"
 import { AlookDashboardView, type DashboardFilterChangeKind } from "./alook-dashboard-view"
 
-function formatLiveUpdated(updatedAt?: string | null): string | undefined {
-  if (!updatedAt) return undefined
-  const ms = Date.parse(updatedAt)
-  if (!Number.isFinite(ms)) return updatedAt
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC",
-  })
-  return `${fmt.format(new Date(ms))} UTC`
-}
+const DASHBOARD_POLL_MS = 10_000
 
 export function AlookDashboardSheetSurface({
   page, sourceMessageId, open, fullscreen, onToggleFullscreen, onClose, titleSlot, shareTrigger,
@@ -34,7 +25,7 @@ export function AlookDashboardSheetSurface({
   titleSlot: (title: string) => React.ReactNode
   shareTrigger: (pageId: string) => React.ReactNode
 }) {
-  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open)
+  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, { refetchInterval: DASHBOARD_POLL_MS })
   const doc = docQuery.data ?? null
   const displayTitle = doc?.title ?? page?.title ?? "Dashboard"
   const parsed = useMemo(() => (doc ? parseDashboardContent(doc.markdown) : null), [doc])
@@ -43,15 +34,6 @@ export function AlookDashboardSheetSurface({
   useFinishAnalyticsTimerOnPaint("page.open", open && Boolean(parseError), page?.id ?? undefined, {
     outcome: "error", errorCode: "dashboard_parse_failed",
   })
-  const { liveState, refreshing, triggerRefresh } = useDashboardLiveState({
-    pageId: page?.id ?? null, sourceMessageId, enabled: open && Boolean(parsed?.ok),
-  })
-  const resolved = useMemo(
-    () => (parsed?.ok ? resolveDashboardLiveContent(parsed.data, liveState, doc?.updatedAt) : null),
-    [doc?.updatedAt, liveState, parsed],
-  )
-  const refreshPrompt = resolved?.content.refresh?.prompt
-  const handleRefresh = useCallback(() => { if (refreshPrompt) void triggerRefresh(refreshPrompt) }, [refreshPrompt, triggerRefresh])
   const handleFilterChange = useCallback((kind: DashboardFilterChangeKind) => {
     trackAnalyticsEvent({ kind: "interaction", name: "dashboard.filter", surface: "dashboard", target: kind })
   }, [])
@@ -68,12 +50,11 @@ export function AlookDashboardSheetSurface({
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {docQuery.isPending && !doc ? <PageLoadingOverlay compact label="Opening Dashboard…" testId={tid.openArtifactStatus} /> : null}
         {activeError ? <ArtifactErrorState error={activeError} onRetry={() => { void docQuery.refetch() }} onClose={onClose} /> : null}
-        {resolved && doc ? (
+        {parsed?.ok && doc ? (
           <ScrollArea className="min-h-0 flex-1">
             <AlookDashboardView
-              title={displayTitle} content={resolved.content} schemaKey={doc.etag}
-              liveUpdatedLabel={formatLiveUpdated(resolved.updatedAt)} refreshing={refreshing}
-              onRefresh={refreshPrompt ? handleRefresh : undefined} onFilterChange={handleFilterChange}
+              title={displayTitle} content={parsed.data} schemaKey={doc.etag}
+              updatedLabel={formatDashboardUpdated(doc.updatedAt)} onFilterChange={handleFilterChange}
             />
           </ScrollArea>
         ) : null}

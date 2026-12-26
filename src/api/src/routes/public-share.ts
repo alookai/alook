@@ -1,11 +1,9 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
-import { parseDashboardContent, resolveDashboardLiveContent } from "@alook/shared/dashboard"
 import { queries } from "@alook/shared/db"
 import {
   buildSlideCompositeEtag,
   headDocMetadataFromR2,
   headPageThemeCssFromR2,
-  isDocBackedPageType,
   matchesIfNoneMatch,
   matchPublicDocEdgeCache,
   matchPublicSlideAssetEdgeCache,
@@ -20,7 +18,6 @@ import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
 import { isLoopbackHostname, stripTrailingDots } from "../services/html-preview-token"
-import { renderPublicDashboardResponse } from "../services/public-dashboard-html"
 import { renderPublicDocResponse } from "../services/public-doc-html"
 import { renderPublicSlidesResponse } from "../services/public-slides-html"
 import {
@@ -32,7 +29,6 @@ import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { servePageAssetResponse } from "./pages"
-import { parseStoredPageState } from "./pages-interactive"
 import { tryGetExecutionCtx } from "./route-helpers"
 
 const PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS = {
@@ -106,26 +102,28 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
   if (!page || !page.publicShareToken) return renderPublicPageUnavailableResponse(404)
 
-  if (isDocBackedPageType(page.type)) {
+  if (page.type === "dashboard") {
+    const reqUrl = new URL(c.req.url)
+    const appOrigin = pageHostOrigin(c.env.ALOOK_PUBLIC_URL)
+      ?? pageHostOrigin(c.env.BETTER_AUTH_URL)
+      ?? (isLoopbackHostname(reqUrl.hostname) ? reqUrl.origin : null)
+    if (!appOrigin) return renderPublicPageUnavailableResponse(503)
+    return publicShareRedirectResponse(`${appOrigin}/d/${parsed.data}`)
+  }
+
+  if (page.type === "docs" || page.type === "slides") {
     if (!c.env.COMMUNITY_MEDIA) return renderPublicPageUnavailableResponse(503)
-    const [head, themeHead, stateRow] = await Promise.all([
+    const [head, themeHead] = await Promise.all([
       headDocMetadataFromR2(c.env, page.id),
       page.type === "slides" ? headPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
-      page.type === "dashboard" ? queries.communityPage.getPageState(db, page.id) : Promise.resolve(null),
     ])
     if (!head) return renderPublicPageUnavailableResponse(404)
-    const stateVer = stateRow?.version ?? 0
-    const buildEtag = (base: string) =>
-      page.type === "slides"
-        ? buildSlideCompositeEtag(base, themeHead?.sha256)
-        : page.type === "dashboard" ? `${base}:v${stateVer}` : base
-    const compositeEtag = buildEtag(head.etag)
+    const compositeEtag = page.type === "slides" ? buildSlideCompositeEtag(head.etag, themeHead?.sha256) : head.etag
     if (matchesIfNoneMatch(c.req.header("if-none-match"), compositeEtag)) {
       return new Response(null, {
         status: 304,
         headers: {
           "Cache-Control": "private, no-cache",
-          ...(page.type === "dashboard" ? { "Referrer-Policy": "no-referrer" } : {}),
           ETag: `"${compositeEtag}"`,
         },
       })
@@ -138,42 +136,21 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
       themeHead ? readPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
     ])
     if (!stored) return renderPublicPageUnavailableResponse(404)
-    const storedEtag = buildEtag(stored.etag)
-    let response: Response
-    if (page.type === "dashboard") {
-      const parsedDash = parseDashboardContent(stored.markdown)
-      if (!parsedDash.ok) return renderPublicPageUnavailableResponse(503)
-      const docUpdatedAt = stored.updatedAt ?? page.createdAt
-      const liveEnv = stateRow
-        ? {
-            state: parseStoredPageState(stateRow.stateJson),
-            version: stateRow.version,
-            updatedAt: stateRow.updatedAt ?? null,
-          }
-        : null
-      const resolved = resolveDashboardLiveContent(parsedDash.data, liveEnv, docUpdatedAt)
-      response = renderPublicDashboardResponse({
-        title: page.title,
-        content: resolved.content,
-        updatedAt: resolved.updatedAt,
-        etag: storedEtag,
-      })
-    } else {
-      response = page.type === "slides"
-        ? renderPublicSlidesResponse({
-            token: parsed.data,
-            title: page.title,
-            markdown: stored.markdown,
-            ...(themeCss ? { themeCss } : {}),
-            etag: storedEtag,
-          })
-        : renderPublicDocResponse({
-            title: page.title,
-            markdown: stored.markdown,
-            updatedAt: stored.updatedAt ?? page.createdAt,
-            etag: stored.etag,
-          })
-    }
+    const storedEtag = page.type === "slides" ? buildSlideCompositeEtag(stored.etag, themeHead?.sha256) : stored.etag
+    const response = page.type === "slides"
+      ? renderPublicSlidesResponse({
+          token: parsed.data,
+          title: page.title,
+          markdown: stored.markdown,
+          ...(themeCss ? { themeCss } : {}),
+          etag: storedEtag,
+        })
+      : renderPublicDocResponse({
+          title: page.title,
+          markdown: stored.markdown,
+          updatedAt: stored.updatedAt ?? page.createdAt,
+          etag: stored.etag,
+        })
     await putPublicDocEdgeCache(parsed.data, response, `${page.type}:${storedEtag}:${page.title}`)
     return response
   }

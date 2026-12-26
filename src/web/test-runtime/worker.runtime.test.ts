@@ -39,6 +39,15 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(await response.text()).toContain("invite-shell-fixture")
   })
 
+  it("serves /d/:token from /d with no-referrer and noindex headers", async () => {
+    const response = await worker.fetch(new Request(`https://alook.ai/d/${"A".repeat(43)}`))
+    expect(response.status).toBe(200)
+    expect(response.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await response.text()).toContain("dashboard-shell-fixture")
+  })
+
   it.each(["/c/demo", "/c/demo/"])("rewrites %s to /demo with private no-store and noindex headers", async (pathname) => {
     const response = await worker.fetch(new Request(`https://alook.ai${pathname}`))
     expect(response.status).toBe(200)

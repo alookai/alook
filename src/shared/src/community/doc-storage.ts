@@ -23,10 +23,6 @@ import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
 export const SLIDES_MAX_ASSETS = 200
 
-function isStatefulPageType(type: string): type is "page" | "dashboard" {
-  return type === "page" || type === "dashboard"
-}
-
 export function isDocBackedPageType(type: string): type is AlookDocPageKind {
   return type === "docs" || type === "slides" || type === "dashboard"
 }
@@ -617,15 +613,13 @@ export async function resolvePageCreatorBot(
 ): Promise<{ id: string; name: string } | null> {
   if (
     !access.page.botId
-    || (access.page.type !== undefined && !isStatefulPageType(access.page.type))
+    || (access.page.type !== undefined && access.page.type !== "page")
+    || !access.canWrite
   ) {
     return null
   }
   const isOwner = viewerId === access.page.ownerUserId
   const channels = access.writableChannels ?? []
-  if (access.page.type !== "dashboard" && !access.canWrite) {
-    return null
-  }
   if (!isOwner && channels.length === 0) return null
 
   const [[bot], blocked] = await Promise.all([
@@ -693,12 +687,8 @@ export async function resolvePageInteractiveAccess(
   fallbackDb?: Database,
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
-  if (!resolved || !isStatefulPageType(resolved.page.type)) return null
-  const access = await resolvePageDelegation(db, resolved.page, resolved.linked, actor)
-  if (resolved.page.type === "dashboard") {
-    return { ...access, canWrite: resolved.isHousehold }
-  }
-  return access
+  if (!resolved || resolved.page.type !== "page") return null
+  return resolvePageDelegation(db, resolved.page, resolved.linked, actor)
 }
 
 export async function resolveDocAccess(

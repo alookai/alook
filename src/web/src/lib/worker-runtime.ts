@@ -29,6 +29,7 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
 }
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[A-Za-z0-9_-]{6,64}\/?$/
+const PUBLIC_DASHBOARD_PATH_PATTERN = /^\/d\/[A-Za-z0-9_-]{32,64}\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
 const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/", "/_att/"] as const
 
@@ -269,6 +270,15 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
           "X-Robots-Tag": "noindex, nofollow",
         })
         if (inviteShell) return inviteShell
+      }
+
+      if (PUBLIC_DASHBOARD_PATH_PATTERN.test(url.pathname) && env.ASSETS) {
+        const dashboardShell = await fetchHtmlAsset(sanitized, env.ASSETS, "/d", 200, {
+          "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
+          "Referrer-Policy": "no-referrer",
+          "X-Robots-Tag": "noindex, nofollow",
+        })
+        if (dashboardShell) return dashboardShell
       }
 
       const normalizedPath = url.pathname.length > 1
