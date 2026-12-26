@@ -1,4 +1,20 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, DESKTOP_ACTIVE_TTL_MS, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsClientActivityFrame, isUserWsClientKind, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+  type CommunityContract,
+  DESKTOP_ACTIVE_TTL_MS,
+  SDK_WS_SESSION_PREFIX,
+  SDK_WS_TICKET_PREFIX,
+  WS_EVENTS,
+  encodeCommunityBrowserEvent,
+  encodeCommunityBrowserEventBatchForContract,
+  isUserWsClientActivityFrame,
+  isUserWsClientKind,
+  isUserWsConnectionPing,
+  isValidCommunityUserTarget,
+  utf8ByteLength,
+  verifySdkWsTicket,
+} from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { recordWsAuthAnalytics } from "./analytics"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
@@ -39,6 +55,7 @@ import { clearPendingTunnels } from "./machine-control"
 import { hasLiveMachineSocket } from "./machine-lifecycle"
 import {
   USER_SESSION_CHECK_INTERVAL_MS,
+  loadActiveSdkAccessCode,
   refreshSockets,
 } from "./user-session-refresh"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -50,6 +67,13 @@ const MAX_UNAUTHENTICATED_PER_IP = 4
 const USER_AUTH_TIMEOUT_MS = 10_000
 const MAX_UNAUTH_USER_FRAME_BYTES = 4_096
 const MAX_AUTH_USER_FRAME_BYTES = 65_536
+const SDK_BLOCKED_WS_EVENTS = new Set<string>([
+  WS_EVENTS.BOT_AUDIT_EVENT,
+  WS_EVENTS.BOT_PII,
+  WS_EVENTS.MACHINE_ACCOUNTS,
+  WS_EVENTS.BOT_IM_STATUS,
+  WS_EVENTS.INVITE_CREATE,
+])
 
 function retainBackground(context: WsDurableContext, promise: Promise<unknown>): void {
   const safe = promise.catch(() => { })
@@ -431,7 +455,7 @@ export async function handleWebSocketMessage(
 
   if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(context, ws, originalState)) return
   if (originalState?.type === "user" && originalState.authenticated && isUserWsClientActivityFrame(parsed)) {
-    if (originalState.clientKind === "desktop") {
+    if (originalState.clientKind === "desktop" && !originalState.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) {
       const nextState: ConnectionState = { ...originalState }
       if (parsed.active) nextState.desktopActiveUntil = Date.now() + DESKTOP_ACTIVE_TTL_MS
       else delete nextState.desktopActiveUntil
@@ -516,7 +540,8 @@ export async function handleWebSocketMessage(
       return
     }
     const communityContract = BUSINESS_SCHEMA_VERSION
-    const clientKind = isUserWsClientKind(msg.clientKind) ? msg.clientKind : undefined
+    const isSdkSocket = identity.sessionId.startsWith(SDK_WS_SESSION_PREFIX)
+    const clientKind = !isSdkSocket && isUserWsClientKind(msg.clientKind) ? msg.clientKind : undefined
     recordWsAuthAnalytics(context.env, "ok", { actorId: userId, target: clientKind ?? "web", durationMs: Date.now() - authStartedAt })
     ws.serializeAttachment({
       type: "user",
@@ -524,11 +549,12 @@ export async function handleWebSocketMessage(
       targetUserId,
       authenticated: true,
       sessionId: identity.sessionId,
-      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, Date.parse(identity.expiresAt)),
+      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, identity.expiresAtMs),
       name,
       discriminator,
       communityContract,
       focusRenewedAt: now,
+      ...(identity.sdkReadOnly ? { sdkReadOnly: true } : {}),
       ...(clientKind ? { clientKind } : {}),
     } as ConnectionState)
     context.log.debug("websocket authenticated", { userId })
@@ -563,7 +589,7 @@ export async function handleWebSocketMessage(
     ws.close(1008, "Unsupported community contract")
     return
   }
-  if (state.type === "user" && await handleUserAgentInterrupt(context, state, parsed, ws)) return
+  if (state.type === "user" && !state.sdkReadOnly && await handleUserAgentInterrupt(context, state, parsed, ws)) return
   if (state.type === "user") {
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
       retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))
@@ -574,6 +600,7 @@ export async function handleWebSocketMessage(
       await focusSet
       return
     }
+    if (state.sdkReadOnly) return
     const typingStart = handleClientTypingStart(context, state, parsed)
     if (typingStart) {
       await typingStart
@@ -645,6 +672,7 @@ function broadcast(
     const state = ws.deserializeAttachment() as ConnectionState
     if (!state?.authenticated) continue
     if (state.type === "user") {
+      if (state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
       if (!targetUserId || state.userId !== targetUserId) {
         invalidateMismatchedUserSocket(context, ws, state, targetUserId, "broadcast")
         continue
@@ -667,10 +695,12 @@ function broadcastCommunity(
   sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION,
   preEncodedBody?: string,
 ) {
+  const blockSdk = SDK_BLOCKED_WS_EVENTS.has(event.type)
   const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
+    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
     if (!isCurrentBusinessSocket(context, ws, state)) continue
     targetSockets.push(ws)
   }
@@ -728,6 +758,7 @@ async function deliverCommunityBundle(
   bundle: ValidCommunityBundle,
   targetUserId: string,
 ): Promise<Response> {
+  const blockSdk = bundle.prepared.events.some((event) => SDK_BLOCKED_WS_EVENTS.has(event.type))
   const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
@@ -738,6 +769,7 @@ async function deliverCommunityBundle(
       }
       continue
     }
+    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
     if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push(ws)
   }
 
@@ -848,13 +880,24 @@ function hasOtherAuthenticatedUserConnection(
   })
 }
 
-async function validateToken(
-  context: WsDurableContext,
-  token: string,
-): ReturnType<typeof queries.session.getValidSessionWithIdentity> {
-  const db = createDb(context.env.DB)
-  return withD1Retry(
-    () => queries.session.getValidSessionWithIdentity(db, token),
+async function validateToken(context: WsDurableContext, token: string) {
+  if (token.startsWith(SDK_WS_TICKET_PREFIX)) {
+    const claims = await verifySdkWsTicket(token, context.env.ALOOK_INTERNAL_TOKEN)
+    if (!claims) return null
+    const active = await loadActiveSdkAccessCode(context, claims.codeId, claims.userId, "ws-do:user-auth-sdk")
+    if (!active || (claims.canWrite && !active.canWrite)) return null
+    return {
+      userId: active.userId,
+      name: active.name,
+      discriminator: active.discriminator,
+      sessionId: `${SDK_WS_SESSION_PREFIX}${active.codeId}`,
+      expiresAtMs: active.expiresAtMs,
+      sdkReadOnly: !claims.canWrite,
+    }
+  }
+  const session = await withD1Retry(
+    () => queries.session.getValidSessionWithIdentity(createDb(context.env.DB), token),
     { route: "ws-do:user-auth-session" },
   )
+  return session ? { ...session, expiresAtMs: Date.parse(session.expiresAt), sdkReadOnly: false } : null
 }

@@ -89,6 +89,7 @@ vi.mock("cloudflare:workers", () => ({
 // Mock @alook/shared
 export const mockGetValidSession = vi.fn<(db: unknown, token: string) => Promise<string | null>>()
 export const mockGetValidSessionByIdForUser = vi.fn().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
+export const mockGetActiveSdkAccessCode = vi.fn().mockResolvedValue(null)
 export const mockGetValidSessionWithIdentity = vi.fn<(db: unknown, token: string) => Promise<{ userId: string; name: string; discriminator: string } | null>>()
 export const mockCreateDb = vi.fn().mockReturnValue({})
 export const mockHashCredential = vi.fn(async (bearer: string) => `hash:${bearer}`)
@@ -340,6 +341,9 @@ vi.mock("@alook/shared/db", async () => {
         },
         getValidSessionByIdForUser: (...args: unknown[]) => mockGetValidSessionByIdForUser(...args),
       },
+      automation: {
+        getActiveSdkAccessCode: (...args: unknown[]) => mockGetActiveSdkAccessCode(...args),
+      },
       communityMachine: {
         hashCredential: (bearer: string) => mockHashCredential(bearer),
         findCredentialByHash: (...a: any[]) => mockFindCredentialByHash(...a),
@@ -579,6 +583,7 @@ export function resetHarness() {
     rateLimitWindows.clear()
     mockRateLimitFetch.mockReset().mockImplementation(defaultRateLimitCheck)
     mockGetValidSessionByIdForUser.mockReset().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
+    mockGetActiveSdkAccessCode.mockReset().mockResolvedValue(null)
     mockD1WithSession.mockReturnValue({})
     mockAssertMachineCapacity.mockReset().mockResolvedValue(undefined)
     mockGetMachineByIdForUser.mockResolvedValue({ id: "cm_1", status: "online", availableRuntimes: [] })

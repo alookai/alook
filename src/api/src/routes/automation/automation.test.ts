@@ -1,5 +1,5 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, OnboardingSdkPermissionError } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 import {
@@ -210,7 +210,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       {
         method: "PATCH",
         headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Renamed" }),
+        body: JSON.stringify({ name: "Renamed", expiresIn: "7d" }),
       },
       env,
     )
@@ -224,7 +224,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     expect(delRes.status).toBe(200)
     await expect(delRes.json()).resolves.toEqual({ deleted: true })
 
-    q.automation.expireAccessCode.mockResolvedValueOnce(true)
+    q.automation.expireAccessCode.mockResolvedValueOnce({ id: "code_1", ownerId: "u_owner" })
     const expireRes = await app.request(
       "https://alook.ai/api/community/automation/expire",
       { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
@@ -232,6 +232,79 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     )
     expect(expireRes.status).toBe(200)
     await expect(expireRes.json()).resolves.toEqual({ expired: true })
+  })
+
+  it("revokes aac:<codeId> WS sessions on scope/expiry PATCH, DELETE, and POST /expire", async () => {
+    const env = makeEnv()
+    q.automation.updateAccessCode.mockResolvedValueOnce({
+      id: "code_1",
+      name: "SDK",
+      createdAt: "2026-10-30T00:00:00.000Z",
+      expiresAt: null,
+      permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
+    })
+    q.automation.deleteAccessCode.mockResolvedValueOnce(true)
+    q.automation.expireAccessCode.mockResolvedValueOnce({ id: "code_1", ownerId: "u_owner" })
+
+    expect(
+      (await app.request(
+        "https://alook.ai/api/community/automation/access-codes/code_1",
+        {
+          method: "PATCH",
+          headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
+          body: JSON.stringify({ expiresIn: "1h" }),
+        },
+        env,
+      )).status,
+    ).toBe(200)
+    expect(
+      (await app.request(
+        "https://alook.ai/api/community/automation/access-codes/code_1",
+        { method: "DELETE", headers: HUMAN_HEADERS },
+        env,
+      )).status,
+    ).toBe(200)
+    expect(
+      (await app.request(
+        "https://alook.ai/api/community/automation/expire",
+        { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
+        env,
+      )).status,
+    ).toBe(200)
+
+    const wsFetchMock = env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>
+    const revokeCalls = wsFetchMock.mock.calls.filter(([url]) => String(url).includes("/user/u_owner/revoke-session"))
+    expect(revokeCalls).toHaveLength(3)
+    for (const [, init] of revokeCalls) {
+      expect(JSON.parse(String((init as RequestInit)?.body))).toEqual({ sessionId: "aac:code_1" })
+    }
+  })
+
+  it("maps OnboardingSdkPermissionError on PATCH /access-codes/:codeId to 400 and rethrows unexpected errors", async () => {
+    const env = makeEnv()
+    q.automation.updateAccessCode.mockRejectedValueOnce(new OnboardingSdkPermissionError())
+    const onboardingSdkPatch = await app.request(
+      "https://alook.ai/api/community/automation/access-codes/code_1",
+      {
+        method: "PATCH",
+        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }] }),
+      },
+      env,
+    )
+    expect(onboardingSdkPatch.status).toBe(400)
+
+    q.automation.updateAccessCode.mockRejectedValueOnce(new Error("d1 blip"))
+    const unexpectedErr = await app.request(
+      "https://alook.ai/api/community/automation/access-codes/code_1",
+      {
+        method: "PATCH",
+        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "X" }),
+      },
+      env,
+    )
+    expect(unexpectedErr.status).toBe(500)
   })
 
   it("handles reads (machines, friends, servers, members) and discover-models", async () => {
@@ -738,7 +811,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       hint: expect.any(String),
     })
 
-    q.automation.expireAccessCode.mockResolvedValueOnce(false)
+    q.automation.expireAccessCode.mockResolvedValueOnce(null)
     const expireUnauthorized = await app.request(
       "https://alook.ai/api/community/automation/expire",
       {

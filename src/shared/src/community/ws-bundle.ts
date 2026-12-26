@@ -1,3 +1,4 @@
+import { toBase64Url } from "../lib/base64url"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   decodeCommunityBrowserEvent,
@@ -129,22 +130,6 @@ function bytesToHex(bytes: Uint8Array): string {
   return value
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-  let value = ""
-  for (let index = 0; index < bytes.length; index += 3) {
-    const first = bytes[index] ?? 0
-    const second = bytes[index + 1] ?? 0
-    const third = bytes[index + 2] ?? 0
-    const combined = (first << 16) | (second << 8) | third
-    value += alphabet[(combined >>> 18) & 63]
-    value += alphabet[(combined >>> 12) & 63]
-    if (index + 1 < bytes.length) value += alphabet[(combined >>> 6) & 63]
-    if (index + 2 < bytes.length) value += alphabet[combined & 63]
-  }
-  return value
-}
-
 async function sha256(value: Uint8Array): Promise<Uint8Array> {
   const input = new Uint8Array(value.byteLength)
   input.set(value)
@@ -172,7 +157,7 @@ export async function deriveCommunityDeliveryOperationId(
     throw new Error("invalid community delivery message id")
   }
   const digest = await sha256(textEncoder.encode(messageId))
-  const operationId = `${COMMUNITY_DELIVERY_OPERATION_ID_PREFIX}${bytesToBase64Url(digest)}`
+  const operationId = `${COMMUNITY_DELIVERY_OPERATION_ID_PREFIX}${toBase64Url(digest)}`
   if (!isCommunityDeliveryOperationId(operationId)) {
     throw new Error("invalid derived community delivery operation id")
   }

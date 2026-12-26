@@ -1,11 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { fromBase64Url, toBase64Url } from "../src/lib/base64url"
 import { readFileSync } from "node:fs"
 import { getTableName } from "drizzle-orm"
 import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { communityWriteDb } from "./helpers/community-write-db"
 import * as queries from "../src/db/queries/automation"
 import { automationAccessCode, automationAccessPermission } from "../src/db/automation-schema"
-import { AutomationAccessCodeCreateSchema, AutomationAccessCodeUpdateSchema, automationExpiresAt, AutomationPermissionSchema, AutomationMessageSendSchema } from "../src/automation/automation"
+import {
+  AutomationAccessCodeCreateSchema,
+  AutomationAccessCodeUpdateSchema,
+  AutomationMessageSendSchema,
+  AutomationPermissionSchema,
+  OnboardingSdkPermissionError,
+  SDK_WS_TICKET_TTL_SEC,
+  automationExpiresAt,
+  signSdkWsTicket,
+  verifySdkWsTicket,
+} from "../src/automation/automation"
 
 const databases: ReturnType<typeof communityWriteDb>[] = []
 function fixture() {
@@ -107,9 +118,9 @@ describe("Automation access codes", () => {
     const peer = await queries.createAccessCode(db, "peer", input(), "peer-digest")
     sqlite.prepare("DELETE FROM automation_access_permission WHERE code_id = ?").run(code.id)
     const now = "2026-10-30T04:00:00.000Z"
-    expect(await queries.expireAccessCode(db, "unknown", now)).toBe(false)
-    expect(await queries.expireAccessCode(db, "self-digest", now)).toBe(true)
-    expect(await queries.expireAccessCode(db, "self-digest", now)).toBe(false)
+    expect(await queries.expireAccessCode(db, "unknown", now)).toBeNull()
+    expect(await queries.expireAccessCode(db, "self-digest", now)).toEqual({ id: code.id, ownerId: "author" })
+    expect(await queries.expireAccessCode(db, "self-digest", now)).toBeNull()
     expect(await queries.getAccessCode(db, "author", code.id)).toMatchObject({ expiresAt: now })
     expect(await queries.getAccessCode(db, "peer", peer.id)).toEqual(peer)
     expect(await queries.listAccessCodes(db, "author", now)).toEqual([])
@@ -120,11 +131,11 @@ describe("Automation access codes", () => {
   it("does not self-expire codes that are expired or owned by retired humans or bots", async () => {
     const { db, sqlite } = fixture()
     const code = await queries.createAccessCode(db, "author", input(), "self-digest")
-    expect(await queries.expireAccessCode(db, "self-digest", code.expiresAt!)).toBe(false)
+    expect(await queries.expireAccessCode(db, "self-digest", code.expiresAt!)).toBeNull()
     sqlite.prepare("UPDATE user SET deletedAt = 'deleted' WHERE id = 'author'").run()
-    expect(await queries.expireAccessCode(db, "self-digest")).toBe(false)
+    expect(await queries.expireAccessCode(db, "self-digest")).toBeNull()
     sqlite.prepare("UPDATE user SET deletedAt = NULL, isBot = 1 WHERE id = 'author'").run()
-    expect(await queries.expireAccessCode(db, "self-digest")).toBe(false)
+    expect(await queries.expireAccessCode(db, "self-digest")).toBeNull()
     expect(await queries.getAccessCode(db, "author", code.id)).toEqual(code)
   })
 
@@ -251,13 +262,16 @@ describe("Automation access codes", () => {
   })
 })
 
-it("supports seven independent grants and scopes bot identity resolution in SQL", async () => {
-  const all = AutomationAccessCodeCreateSchema.parse({ name: "all", permissions: AutomationPermissionSchema.options.map((permission) => ({ permission, limit: 1, period: "hour" })) })
-  expect(all.permissions).toHaveLength(7)
+it("supports nine independent grants and scopes bot identity resolution in SQL", async () => {
+  const all = AutomationAccessCodeCreateSchema.parse({
+    name: "all",
+    permissions: AutomationPermissionSchema.options.map((permission) => ({ permission, limit: 1, period: "hour" })),
+  })
+  expect(all.permissions).toHaveLength(9)
   const { db, sqlite } = fixture()
   const code = await queries.createAccessCode(db, "author", all, "send-digest")
   expect(await queries.authenticateAccessCode(db, "send-digest", "message.send")).toMatchObject({ ownerId: "author", permission: "message.send" })
-  expect(code.permissions).toHaveLength(7)
+  expect(code.permissions).toHaveLength(9)
   sqlite.exec(`ALTER TABLE user ADD COLUMN name TEXT NOT NULL DEFAULT ''; ALTER TABLE user ADD COLUMN discriminator TEXT NOT NULL DEFAULT '0001';
     INSERT INTO user (id,name,isBot,ownerUserId) VALUES ('ownbot','Helper',1,'author'), ('otherbot','Other',1,'peer'), ('deletedbot','Deleted',1,'author');
     UPDATE user SET deletedAt='deleted' WHERE id='deletedbot'; UPDATE user SET name=id WHERE id IN ('author','peer');`)
@@ -266,6 +280,123 @@ it("supports seven independent grants and scopes bot identity resolution in SQL"
     expect(await queries.getOwnedBotByHandle(db, "author", handle)).toBeNull()
   }
   expect(await queries.getOwnedBotByHandle(db, "peer", "Helper#0001")).toBeNull()
+})
+
+it("authenticates SDK scopes and rejects expired or non-SDK codes", async () => {
+  const { db, sqlite } = fixture()
+  sqlite.exec(
+    `ALTER TABLE user ADD COLUMN email TEXT NOT NULL DEFAULT 'author@example.test';
+     ALTER TABLE user ADD COLUMN name TEXT NOT NULL DEFAULT 'Author';
+     ALTER TABLE user ADD COLUMN discriminator TEXT NOT NULL DEFAULT '0001';`,
+  )
+  const makeSdk = (name: string, perms: Array<"sdk.read" | "sdk.write">, hash: string, expiresIn: "24h" | "forever") =>
+    queries.createAccessCode(
+      db,
+      "author",
+      AutomationAccessCodeCreateSchema.parse({
+        name,
+        expiresIn,
+        permissions: perms.map((permission) => ({ permission, limit: 64, period: "hour" })),
+      }),
+      hash,
+    )
+  const readOnly = await makeSdk("sdk-ro", ["sdk.read"], "sdk-ro-hash", "24h")
+  const readWrite = await makeSdk("sdk-rw", ["sdk.read", "sdk.write"], "sdk-rw-hash", "forever")
+  await queries.createAccessCode(db, "author", input(), "non-sdk-hash")
+
+  expect(await queries.authenticateSdkAccessCode(db, "non-sdk-hash")).toBeNull()
+  expect(await queries.authenticateSdkAccessCode(db, "sdk-ro-hash")).toMatchObject({
+    codeId: readOnly.id,
+    userId: "author",
+    email: "author@example.test",
+    canRead: true,
+    canWrite: false,
+  })
+  expect(await queries.getActiveSdkAccessCode(db, readWrite.id, "author")).toMatchObject({
+    codeId: readWrite.id,
+    userId: "author",
+    canRead: true,
+    canWrite: true,
+  })
+  expect(await queries.getActiveSdkAccessCode(db, readWrite.id, "peer")).toBeNull()
+  expect(await queries.expireAccessCode(db, "sdk-ro-hash")).toEqual({ id: readOnly.id, ownerId: "author" })
+  expect(await queries.authenticateSdkAccessCode(db, "sdk-ro-hash")).toBeNull()
+})
+
+it("blocks SDK scopes on onboarding codes across schema create, updateAccessCode, and SQL auth", async () => {
+  expect(
+    AutomationAccessCodeCreateSchema.safeParse({
+      name: "bad-onboarding",
+      purpose: "onboarding",
+      permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
+    }).success,
+  ).toBe(false)
+
+  const { db, sqlite } = fixture()
+  sqlite.exec(
+    `ALTER TABLE user ADD COLUMN email TEXT NOT NULL DEFAULT 'author@example.test';
+     ALTER TABLE user ADD COLUMN name TEXT NOT NULL DEFAULT 'Author';
+     ALTER TABLE user ADD COLUMN discriminator TEXT NOT NULL DEFAULT '0001';`,
+  )
+  const onboarding = await queries.createAccessCode(
+    db,
+    "author",
+    { ...input(), purpose: "onboarding" },
+    "onboarding-hash",
+  )
+  await expect(
+    queries.updateAccessCode(db, "author", onboarding.id, {
+      permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
+    }),
+  ).rejects.toBeInstanceOf(OnboardingSdkPermissionError)
+  sqlite
+    .prepare("INSERT INTO automation_access_permission (code_id, permission, request_limit, period) VALUES (?, 'sdk.read', 64, 'hour')")
+    .run(onboarding.id)
+  expect(await queries.authenticateSdkAccessCode(db, "onboarding-hash")).toBeNull()
+})
+
+it("signs and verifies canonical wst1. SDK WS tickets and rejects tampered, expired, or non-JSON payloads", async () => {
+  const nowMs = 1_750_000_000_000
+  expect(await signSdkWsTicket({ userId: "author", codeId: "c1", canWrite: true }, "   ", nowMs)).toBeNull()
+  const ticket = await signSdkWsTicket({ userId: "author", codeId: "c1", canWrite: true }, "shared-secret", nowMs)
+  expect(ticket).toMatch(/^wst1\./)
+  expect(await verifySdkWsTicket(ticket!, "shared-secret", nowMs)).toEqual({
+    userId: "author",
+    codeId: "c1",
+    canWrite: true,
+  })
+  expect(await verifySdkWsTicket(ticket!, undefined, nowMs)).toBeNull()
+  expect(await verifySdkWsTicket(ticket!, "wrong-secret", nowMs)).toBeNull()
+  expect(await verifySdkWsTicket(ticket!, "shared-secret", nowMs + (SDK_WS_TICKET_TTL_SEC + 1) * 1000)).toBeNull()
+  expect(await verifySdkWsTicket(ticket!, "shared-secret", nowMs - 10_000)).toBeNull()
+  const b64url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+  const forged = ticket!.slice(0, -1) + b64url[b64url.indexOf(ticket!.at(-1)!) ^ 1]!
+  expect(await verifySdkWsTicket(forged, "shared-secret", nowMs)).toBeNull()
+  expect(await verifySdkWsTicket(`wst1.a.${"A".repeat(43)}`, "shared-secret", nowMs)).toBeNull()
+  expect(await verifySdkWsTicket("wst1.bad", "shared-secret", nowMs)).toBeNull()
+
+  // Signed non-JSON payload returns null cleanly without throwing
+  const encoder = new TextEncoder()
+  const badPayload = "bm90LWpzb24" // "not-json"
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode("alook-sdk-ws-ticket-v1:shared-secret"),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )
+  const rawSig = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(`wst1.${badPayload}`)))
+  const sigB64 = Buffer.from(rawSig).toString("base64url")
+  expect(await verifySdkWsTicket(`wst1.${badPayload}.${sigB64}`, "shared-secret", nowMs)).toBeNull()
+})
+
+it("encodes and strictly decodes canonical base64url payloads", () => {
+  for (const bytes of [new Uint8Array([]), new Uint8Array([1]), new Uint8Array([1, 2]), new Uint8Array([1, 2, 3])]) {
+    expect(fromBase64Url(toBase64Url(bytes))).toEqual(bytes)
+  }
+  for (const bad of ["a", "!a", "aa!a", "\u0100a", "aa\u0100", "aaa\u0100", "ab=="]) {
+    expect(fromBase64Url(bad)).toBeNull()
+  }
 })
 
 it("validates file-send requests without accepting extra authority fields", () => {
