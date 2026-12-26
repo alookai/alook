@@ -189,3 +189,14 @@
     margin-top: 16px;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .secondaryLink,
+  .runtimeBadgeLink {
+    transition: none;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .runtimeBadgeLink:hover {
+    transform: none;
+  }
+}

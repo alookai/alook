@@ -31,7 +31,6 @@ const LEGACY_UNCOVERED_CSS_ANIMATIONS = [
   'src/app/globals.css :: [data-slot="sheet-content"][data-side="top"][data-open]',
   "src/app/pricing/pricing.module.css :: .studioPlan:focus-within .ticketBot",
   "src/app/pricing/pricing.module.css :: .studioPlan:hover .ticketBot",
-  "src/components/brand/shipmas.module.css :: .snowFlake",
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-1"]',
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-2"]',
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-3"]',
@@ -208,7 +207,14 @@ function readSelectorToken(text: string, i: number): SelectorToken {
         inner = text.slice(end + 1, closeEnd - 1)
         end = closeEnd
       }
-      return { kind: "pseudo-class", name: m[1]!.toLowerCase(), inner, raw: text.slice(i, end).replace(/\s+/g, " ").toLowerCase(), end }
+      const raw = text
+        .slice(i, end)
+        .replace(/\s+/g, " ")
+        .replace(/\(\s+/g, "(")
+        .replace(/\s+\)/g, ")")
+        .replace(/\s*,\s*/g, ", ")
+        .toLowerCase()
+      return { kind: "pseudo-class", name: m[1]!.toLowerCase(), inner, raw, end }
     }
   } else if (/[a-zA-Z*]/.test(ch)) {
     const m = /^[a-zA-Z*][a-zA-Z0-9-]*/.exec(text.slice(i))
@@ -486,7 +492,9 @@ function classifyBaseMotion(prop: string, val: string): BaseMotionKind | null {
 function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   animatedRuleCount: number
   transitionOverrideCount: number
+  missingReduceBlock: boolean
   uncovered: string[]
+  uncoveredTransitions: string[]
   losingTransitions: string[]
 } {
   const rules: ParsedCssRule[] = []
@@ -570,10 +578,28 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
     if (loses) (entry.kind.startsWith("animation") ? uncoveredSet : losingTransitionSet).add(`${fileLabel} :: ${entry.selector}`)
   }
 
+  const uncoveredTransitionSet = new Set(
+    motionEntries
+      .filter((e) => e.kind === "transition")
+      .filter((entry) =>
+        !entry.expandedChains.every((targetChain) =>
+          overrides.some(
+            (ov) =>
+              overrideNeutralizesBase(ov, entry)
+              && ov.expandedChains.some((overrideChain) => chainSubsumes(overrideChain, targetChain)),
+          ),
+        ),
+      )
+      .map((entry) => `${fileLabel} :: ${entry.selector}`)
+      .filter((key) => !losingTransitionSet.has(key)),
+  )
+
   return {
     animatedRuleCount: animatedEntries.length,
     transitionOverrideCount: overrides.filter((ov) => ov.kind.startsWith("transition")).length,
+    missingReduceBlock: motionEntries.length > 0 && overrides.length === 0,
     uncovered: [...uncoveredSet],
+    uncoveredTransitions: [...uncoveredTransitionSet],
     losingTransitions: [...losingTransitionSet],
   }
 }
@@ -765,5 +791,65 @@ describe("Reduced-motion CSS static contract", () => {
     `)
     expect(good.losingTransitions).toEqual([])
     expect(good.uncovered).toEqual([])
+  })
+
+  it("enforces brand transition parity and reduce blocks across all motion CSS", () => {
+    const cssFiles = listCssFiles(SRC_ROOT)
+    const missingReduceFiles: string[] = []
+    const uncoveredBrandTransitions: string[] = []
+    for (const filePath of cssFiles) {
+      const rel = relFromSrc(filePath)
+      const res = collectUncoveredCssAnimations(rel, readFileSync(filePath, "utf8"))
+      if (res.missingReduceBlock) missingReduceFiles.push(rel)
+      if (rel.startsWith("src/components/brand/")) {
+        uncoveredBrandTransitions.push(...res.uncoveredTransitions)
+      }
+    }
+    expect(missingReduceFiles).toEqual([])
+    expect(uncoveredBrandTransitions).toEqual([])
+
+    const badCss = `
+      .alook-tn [data-slot="switch"] { transition: background-color 160ms ease-out; }
+      .alook-tn [data-slot="switch-thumb"] { transition: transform 150ms ease; }
+      @media (prefers-reduced-motion: reduce) {
+        .alook-tn [data-slot="switch-thumb"] { transition: none; }
+      }
+    `
+    expect(collectUncoveredCssAnimations("brand.css", badCss).uncoveredTransitions).toEqual([
+      'brand.css :: .alook-tn [data-slot="switch"]',
+    ])
+    expect(
+      collectUncoveredCssAnimations("bad.css", ".link { transition: opacity 150ms ease; }")
+        .missingReduceBlock,
+    ).toBe(true)
+    expect(
+      collectUncoveredCssAnimations(
+        "opt-in.css",
+        "@media (prefers-reduced-motion: no-preference) { .card { animation: sway 300ms ease; } }",
+      ).missingReduceBlock,
+    ).toBe(false)
+    expect(
+      collectUncoveredCssAnimations(
+        "multiline.css",
+        `
+          .scope :is(button, a):not([data-a], [data-b]) { transition-property: opacity, transform; }
+          @media (prefers-reduced-motion: reduce) {
+            .scope :is(button, a):not(
+              [data-a],
+              [data-b]
+            ) { transition: none; }
+          }
+        `,
+      ).uncoveredTransitions,
+    ).toEqual([])
+    expect(
+      collectUncoveredCssAnimations(
+        "good.css",
+        `
+          .link { transition: opacity 150ms ease; }
+          @media (prefers-reduced-motion: reduce) { .link { transition: none; } }
+        `,
+      ).missingReduceBlock,
+    ).toBe(false)
   })
 })

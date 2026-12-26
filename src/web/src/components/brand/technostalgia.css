@@ -844,8 +844,18 @@ body[data-landing-page] {
 
 @media (prefers-reduced-motion: reduce) {
   .alook-tn :is(button, a)[data-variant],
+  .alook-tn :is(button, [role="button"], a[href], summary):not(
+    [data-variant],
+    [data-slot="empty-state-icon"],
+    [data-channel-header-icon]
+  ),
+  .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]),
+  .alook-tn [data-slot="input-otp-slot"],
+  .alook-tn :is(input, textarea)[class~="border-0"]::placeholder,
   .alook-tn :is([data-slot="tabs-trigger"], [data-slot="tabs-indicator"], [data-slot="kbd"]),
-  .alook-tn [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]) {
+  .alook-tn [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]),
+  .alook-tn :is(button, a, [role="button"]):has(> [data-slot="avatar"]),
+  .alook-tn [data-slot="avatar"][role="button"] {
     transition: none;
   }
 
