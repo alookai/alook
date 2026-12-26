@@ -59,7 +59,7 @@ describe("AlookDashboardView", () => {
       <AlookDashboardView title="Q4 Product Pulse" content={FIXTURE} dashboardId="dash-1" onFilterChange={onFilterChange} />,
     )
     expect(screen.getAllByText("$180K").length).toBeGreaterThan(0)
-    expect(screen.getByText("105ms")).toBeTruthy()
+    expect(screen.getByText("105 ms").textContent).toBe("105\u00A0ms")
     expect(screen.getByText("NA beat target cleanly.")).toBeTruthy()
     expect(document.querySelector('[data-slot="table-container"] [data-slot="scroll-area-viewport"]')?.className).toContain("max-h-95")
     const pieFills = Array.from(document.querySelectorAll(".recharts-pie-sector path, path.recharts-pie-sector"))
@@ -115,5 +115,31 @@ describe("AlookDashboardView", () => {
     const { container } = render(<AlookDashboardView title="Budget Guard" content={bigContent} />)
     expect(screen.getByText("Showing 0 of 50 rows")).toBeTruthy()
     expect(container.textContent).not.toContain("NaN")
+  })
+
+  it("reserves top clearance only when hasCornerActions is enabled and scales KPIs with @container queries", () => {
+    const publicView = render(
+      <AlookDashboardView title="Public Pulse" content={FIXTURE} updatedLabel="Dec 26, 12:27 UTC" />,
+    )
+    const publicInner = publicView.container.querySelector("header")!.parentElement!
+    expect(publicInner).toHaveClass("pt-6", "@xl:pt-9", "pb-6", "@xl:pb-9")
+    expect(publicInner).not.toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18")
+    const badge = screen.getByText("Updated · Dec 26, 12:27 UTC")
+    expect(badge).toHaveClass("truncate", "leading-snug")
+    expect(badge.closest('[data-slot="badge"]')).toHaveClass("max-w-full", "min-w-0")
+    const metricVal = screen.getByText("105 ms")
+    expect(metricVal.textContent).toBe("105\u00A0ms")
+    expect(metricVal).toHaveClass("text-xl", "@3xs:text-2xl", "@2xs:text-3xl")
+    expect(metricVal).not.toHaveClass("sm:text-3xl")
+    expect(metricVal.closest('[data-slot="card"]')).toHaveClass("@container")
+    expect(screen.getByText("Region Mix").closest('[data-slot="card"]')).toHaveClass("@container")
+    publicView.unmount()
+
+    const sheetView = render(
+      <AlookDashboardView title="Sheet Pulse" content={FIXTURE} updatedLabel="Dec 26, 12:27 UTC" hasCornerActions />,
+    )
+    const sheetInner = sheetView.container.querySelector("header")!.parentElement!
+    expect(sheetInner).toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18", "pb-6", "@xl:pb-9")
+    expect(sheetInner).not.toHaveClass("pt-6", "@xl:pt-9")
   })
 })

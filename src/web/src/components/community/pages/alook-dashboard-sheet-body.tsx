@@ -52,6 +52,7 @@ export function AlookDashboardSheetSurface({
           fetchError={fetchError}
           data={doc}
           dashboardId={page?.id}
+          hasCornerActions
           onFilterChange={handleFilterChange}
           onRetry={() => { void docQuery.refetch() }}
           onClose={onClose}

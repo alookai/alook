@@ -94,7 +94,16 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     expect(formatDashboardValue(180000, { type: "currency", currency: "USD" }, true)).toBe("$180K");
     expect(formatDashboardValue(1234, { type: "currency", currency: "$$$" })).toBe("1234");
     expect(formatDashboardValue(2.4, { type: "percent" })).toBe("2.4%");
-    expect(formatDashboardValue(106, { type: "number", unit: "ms" })).toBe("106ms");
+    expect(formatDashboardValue(106, { type: "number", unit: "ms" })).toBe("106\u00A0ms");
+    expect(formatDashboardValue(49, { type: "number", unit: "deals" })).toBe("49\u00A0deals");
+    expect(formatDashboardValue(1.2, { type: "number", unit: "GB" })).toBe("1.2\u00A0GB");
+    expect(formatDashboardValue(98, { type: "number", unit: "%" })).toBe("98%");
+    expect(formatDashboardValue(37, { type: "number", unit: "°C" })).toBe("37°C");
+    expect(formatDashboardValue(49, { type: "currency", currency: "USD", unit: "/mo" })).toBe("$49/mo");
+    expect(formatDashboardValue(2.5, { type: "number", unit: "×" })).toBe("2.5×");
+    expect(formatDashboardValue(3, { type: "number", unit: "x" })).toBe("3x");
+    expect(formatDashboardValue(3, { type: "number", unit: "X" })).toBe("3X");
+    expect(formatDashboardValue(49, { type: "number", unit: " deals" })).toBe("49 deals");
     expect(formatDashboardUpdated("2026-12-26T13:15:00Z")).toContain("UTC");
     expect(formatDashboardUpdated("not-a-date")).toBe("not-a-date");
     expect(formatDashboardUpdated(null)).toBeUndefined();
@@ -173,7 +182,7 @@ describe("dashboard computations and 0ms chat card excerpt", () => {
     expect(parseDashboardCardExcerpt(excerpt)).toEqual([
       { label: "Total MRR", formattedValue: "$180K", deltaText: "+20.0%", deltaDirection: "up", positive: true },
       { label: "Churn Rate", formattedValue: "1.9%", deltaText: "-0.4pp", deltaDirection: "down", positive: true },
-      { label: "P95 Latency", formattedValue: "115ms", deltaText: "-23.3%", deltaDirection: "down", positive: true },
+      { label: "P95 Latency", formattedValue: "115\u00A0ms", deltaText: "-23.3%", deltaDirection: "down", positive: true },
     ]);
     expect(parseDashboardCardExcerpt("Latency: 210ms △+25.0% · Revenue: $90K ▼-10.0% · NPS: 62 •0.0% · Plain: 42")).toEqual([
       { label: "Latency", formattedValue: "210ms", deltaText: "+25.0%", deltaDirection: "up", positive: false },

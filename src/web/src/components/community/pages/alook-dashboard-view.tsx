@@ -66,7 +66,7 @@ function PieDonutChart({ data }: { data: ComputedChartData }) {
   }, [data])
   const fmt = (v: number) => formatDashboardValue(v, data.col, true)
   return (
-    <div className="flex flex-col items-center gap-4 sm:flex-row">
+    <div className="flex flex-col items-center gap-4 @md:flex-row">
       <ChartContainer config={config} className="mx-auto aspect-square size-49 shrink-0">
         <PieChart>
           <ChartTooltip
@@ -182,12 +182,15 @@ function MetricCard({ widget, dataset, rows }: { widget: DashboardMetricWidget; 
   const tone = m.positive === true ? "text-(--approval-pass)" : m.positive === false ? "text-destructive" : "text-muted-foreground"
   const Icon = m.direction === "up" ? TrendingUp : m.direction === "down" ? TrendingDown : MinusIcon
   return (
-    <Card size="sm" className="h-full justify-between gap-3 py-4">
+    <Card size="sm" className="@container h-full justify-between gap-3 py-4">
       <CardHeader className="px-4">
         <p className="truncate font-mono text-xs text-muted-foreground">{widget.title ?? widget.value}</p>
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5 px-4">
-        <span className="truncate font-mono text-2xl font-bold leading-none tracking-tight tabular-nums text-foreground sm:text-3xl">
+        <span className={cn(
+          "truncate font-mono text-xl font-bold leading-snug tracking-tight",
+          "tabular-nums text-foreground @3xs:text-2xl @2xs:text-3xl",
+        )}>
           {m.formattedValue}
         </span>
         {m.deltaText ? (
@@ -291,10 +294,17 @@ interface DashboardViewProps {
   content: DashboardContent
   dashboardId?: string
   updatedLabel?: string
+  hasCornerActions?: boolean
   onFilterChange?: (kind: DashboardFilterChangeKind) => void
 }
 
-function DashboardBody({ title, content, updatedLabel, onFilterChange }: Omit<DashboardViewProps, "dashboardId">) {
+function DashboardBody({
+  title,
+  content,
+  updatedLabel,
+  hasCornerActions = false,
+  onFilterChange,
+}: Omit<DashboardViewProps, "dashboardId">) {
   const [filterState, setFilterState] = useState<Record<string, string>>({})
   const filterOptions = useMemo(() => new Map(
     (content.filters ?? [])
@@ -330,20 +340,33 @@ function DashboardBody({ title, content, updatedLabel, onFilterChange }: Omit<Da
 
   return (
     <div className={cn("@container w-full min-w-0 text-foreground", tn.grid)}>
-      <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-6 px-4 py-6 sm:gap-7 sm:px-8 sm:py-9">
+      <div
+        className={cn(
+          "mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-6 px-4 pb-6 @xl:gap-7 @xl:px-8 @xl:pb-9",
+          hasCornerActions ? "pt-20 sm:pt-18 @xl:pt-18" : "pt-6 @xl:pt-9",
+        )}
+      >
         <header className="flex min-w-0 flex-col items-start gap-2.5">
           {freshness ? (
-            <Badge variant="default" className="font-mono text-xs tabular-nums">
+            <Badge variant="default" className="max-w-full min-w-0 font-mono text-xs tabular-nums">
               <span className="size-1.5 shrink-0 rounded-full bg-(--status-online)" aria-hidden="true" />
-              <span>Updated · {freshness}</span>
+              <span className="truncate leading-snug">Updated · {freshness}</span>
             </Badge>
           ) : null}
-          <h1 className="font-heading text-3xl font-extrabold leading-none tracking-tight text-foreground sm:text-4xl">
+          <h1 className={cn(
+            "font-heading text-2xl font-extrabold leading-tight tracking-tight text-foreground",
+            "@md:text-3xl @xl:text-4xl",
+          )}>
             {titleLead ? <span>{titleLead}</span> : null}
-            <span className="font-brand text-4xl font-bold tracking-normal text-primary sm:text-5xl">{titleAccent}</span>
+            <span className={cn(
+              "font-brand text-3xl font-bold tracking-normal text-primary",
+              "@md:text-4xl @xl:text-5xl",
+            )}>
+              {titleAccent}
+            </span>
           </h1>
           {content.description ? (
-            <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground sm:text-base">{content.description}</p>
+            <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground @xl:text-base">{content.description}</p>
           ) : null}
         </header>
         {content.filters?.length ? (
@@ -401,7 +424,7 @@ function DashboardBody({ title, content, updatedLabel, onFilterChange }: Omit<Da
             ) : null}
           </div>
         ) : null}
-        <div className="grid grid-cols-12 gap-4 sm:gap-5">
+        <div className="grid grid-cols-12 gap-4 @xl:gap-5">
           {content.widgets.map((widget) => {
             const span = SPAN_CLASS[defaultDashboardWidgetSpan(widget)]
             const cls = cn("min-w-0", widget.type === "metric" ? "col-span-6" : "col-span-12", span)
@@ -458,7 +481,7 @@ function DashboardBody({ title, content, updatedLabel, onFilterChange }: Omit<Da
             )
             return (
               <div key={widget.id} className={cls}>
-                <Card className="h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
+                <Card className="@container h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
                   <CardHeader className="px-5">
                     <p className="font-mono text-xs text-muted-foreground">{KICKERS[widget.type] ?? "Note"}</p>
                     {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
@@ -486,13 +509,14 @@ export function AlookDashboardView({ dashboardId, ...rest }: DashboardViewProps)
 }
 
 export function DashboardSurfaceState({
-  loading, loadingTestId, fetchError, data, dashboardId, onFilterChange, onRetry, onClose, renderView,
+  loading, loadingTestId, fetchError, data, dashboardId, hasCornerActions = false, onFilterChange, onRetry, onClose, renderView,
 }: {
   loading: boolean
   loadingTestId?: string
   fetchError: Parameters<typeof ArtifactErrorState>[0]["error"] | null
   data: { title: string; markdown: string; updatedAt?: string } | null
   dashboardId?: string
+  hasCornerActions?: boolean
   onFilterChange?: (kind: DashboardFilterChangeKind) => void
   onRetry: () => void
   onClose?: () => void
@@ -513,7 +537,8 @@ export function DashboardSurfaceState({
   const view = (
     <AlookDashboardView
       title={data.title} content={parsed.data} dashboardId={dashboardId}
-      updatedLabel={formatDashboardUpdated(data.updatedAt)} onFilterChange={onFilterChange}
+      updatedLabel={formatDashboardUpdated(data.updatedAt)}
+      hasCornerActions={hasCornerActions} onFilterChange={onFilterChange}
     />
   )
   return renderView ? renderView(view) : view

@@ -163,6 +163,12 @@
   background: var(--oa-viewport-bg);
 }
 
+.viewportDashboard {
+  display: grid;
+  aspect-ratio: auto;
+  min-height: 10.25rem;
+}
+
 .viewport::after {
   content: "";
   position: absolute;
