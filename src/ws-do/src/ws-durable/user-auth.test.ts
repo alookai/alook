@@ -2115,6 +2115,92 @@ describe("current socket frame version admission", () => {
       expect(browserWs.send).toHaveBeenCalledTimes(2)
       expect(sdkWs.send).not.toHaveBeenCalled()
     })
+
+    it("blocks agent:interrupt on sdk.write aac:* sockets and prevents machine DO pushes", async () => {
+      const stubFetch = vi.fn(async () => new Response(null, { status: 200 }))
+      const { durable, getWebSockets } = createDO({
+        WS_DO: {
+          idFromName: (name: string) => name,
+          get: () => ({ fetch: stubFetch }),
+        } as unknown as WsDoEnv["WS_DO"],
+      })
+      const sdkWriteWs = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        sessionId: "aac:code_rw",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+      getWebSockets.mockReturnValue([sdkWriteWs])
+
+      await sendWsJson(durable, sdkWriteWs, { type: "agent:interrupt", agentId: "bot-owned-1" })
+      expect(stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("withholds owned-bot runtime snapshots and live updates from aac:* SDK sockets", async () => {
+      const { durable, getWebSockets } = createDO({ ALOOK_INTERNAL_TOKEN: "ws-ticket-secret" })
+      const browserWs = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        sessionId: "sess-browser",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+      const sdkUnauthWs = createUnauthSocket("user-42")
+      getWebSockets.mockReturnValue([browserWs, sdkUnauthWs])
+      const sentContains = (ws: { send: ReturnType<typeof vi.fn> }, needle: string) =>
+        ws.send.mock.calls.some(([raw]) => String(raw).includes(needle))
+
+      const clone = (id: string, purpose: string) => ({
+        id,
+        purpose,
+        status: "working" as const,
+        createdAt: "2026-12-26T10:00:00.000Z",
+      })
+      expect((await postOwnedBotRuntime(durable, {
+        op: "upsert_bot",
+        botId: "bot-1",
+        machineId: "cm_owner_1",
+        online: true,
+        state: "working",
+        clones: [clone("c_1", "PRIVATE_CLONE_SECRET")],
+      }, "user-42")).status).toBe(200)
+
+      mockGetActiveSdkAccessCode.mockResolvedValue({
+        codeId: "code_ro",
+        userId: "user-42",
+        name: "Ana",
+        discriminator: "0001",
+        expiresAt: null,
+        canRead: true,
+        canWrite: false,
+      })
+      const ticket = await signSdkWsTicket(
+        { userId: "user-42", codeId: "code_ro", canWrite: false },
+        "ws-ticket-secret",
+      )
+      await sendAuth(durable, sdkUnauthWs, { token: ticket })
+      await flushAsyncWork()
+      await sendWsJson(durable, sdkUnauthWs, { type: "community:bot_runtime.resync" })
+      await flushAsyncWork()
+      expect(sentContains(sdkUnauthWs, "PRIVATE_CLONE_SECRET")).toBe(false)
+
+      const liveRes = await postOwnedBotRuntime(durable, {
+        op: "upsert_bot",
+        botId: "bot-1",
+        machineId: "cm_owner_1",
+        online: true,
+        state: "working",
+        clones: [clone("c_2", "LIVE_PRIVATE_CLONE_SECRET")],
+      }, "user-42")
+      expect(liveRes.status).toBe(200)
+      expect(sentContains(sdkUnauthWs, "LIVE_PRIVATE_CLONE_SECRET")).toBe(false)
+      expect(sentContains(browserWs, "LIVE_PRIVATE_CLONE_SECRET")).toBe(true)
+
+      const modelRes = await postCommunityBroadcast(durable, "user-42", {
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: "bot-1",
+        runtimeConfigRevision: 1,
+      })
+      expect(modelRes.status).toBe(200)
+      expect(await modelRes.json()).toEqual({ sent: 1 })
+    })
   })
 
   describe("desktop clientKind & client.activity tracking", () => {

@@ -1,6 +1,7 @@
 import {
   BUSINESS_SCHEMA_VERSION,
   OwnedBotRuntimeEntrySchema,
+  SDK_WS_SESSION_PREFIX,
   WS_EVENTS,
   encodeCommunityBrowserEvent,
   isValidCommunityUserTarget,
@@ -135,8 +136,13 @@ function sendBodiesToUserSockets(
   for (const ws of context.ctx.getWebSockets()) {
     if (unverifiedSockets?.has(ws)) continue
     const attachment = ws.deserializeAttachment() as ConnectionState | null | undefined
-    if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== targetUserId
-      || attachment.communityContract !== BUSINESS_SCHEMA_VERSION) continue
+    if (
+      attachment?.type !== "user"
+      || !attachment.authenticated
+      || attachment.userId !== targetUserId
+      || attachment.communityContract !== BUSINESS_SCHEMA_VERSION
+      || attachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)
+    ) continue
     let deliveredAny = false
     for (const body of bodies) {
       try { ws.send(body); deliveredAny = true } catch { break }
