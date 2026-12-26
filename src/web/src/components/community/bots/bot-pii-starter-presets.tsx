@@ -2,6 +2,7 @@
 
 import { ChevronRight, CreditCard, KeyRound, LockKeyhole, Mail, Shield } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 
 const PII_STARTER_PRESETS = [
   {
@@ -49,7 +50,7 @@ export function BotPiiStarterPresets({
 }) {
   return (
     <div data-slot="pii-starter-presets" className="flex flex-col gap-4">
-      <div className="flex items-start gap-3 rounded-xl border border-border/50 bg-muted/30 p-4">
+      <div className={`flex items-start gap-3 ${SURFACE_TONAL_CLASS} p-4`}>
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
           <Shield aria-hidden="true" className="size-4" />
         </span>
@@ -72,7 +73,7 @@ export function BotPiiStarterPresets({
               disabled={disabled || !onSelectPreset}
               data-testid={`pii-preset-${preset.id}`}
               onClick={() => onSelectPreset?.(preset.prompt)}
-              className="h-auto min-h-11 w-full items-start justify-start gap-3 rounded-lg border border-border/50 bg-card/40 p-3 text-left font-normal whitespace-normal hover:border-foreground/20 hover:bg-accent/40"
+              className="h-auto min-h-11 w-full items-start justify-start gap-3 rounded-xl bg-muted/25 p-3 text-left font-normal whitespace-normal hover:bg-accent/50"
             >
               <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
                 <Icon aria-hidden="true" className="size-3.5" />

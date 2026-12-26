@@ -13,7 +13,6 @@ import { Switch } from "@/components/ui/switch"
 import { Input } from "@/components/ui/input"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAutomation } from "@/hooks/community/use-automation"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -208,8 +207,8 @@ export function AutomationSettings({ userId }: { userId: string }) {
       {list.isError ? <ConversationResolutionErrorFrame as="div" title="Could not load access codes." source="automation_codes" error={list.error} retrying={list.isFetching} onRetry={() => { void list.refetch() }} /> : null}
       {list.isPending && !list.data ? <div aria-label="Loading access codes" role="status" className="space-y-4">{[0, 1].map((i) => <div key={i} className="space-y-2 py-4"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-64 max-w-full" /><Skeleton className="h-4 w-48" /></div>)}</div>
         : !list.data ? null : !list.data.accessCodes.length ? <EmptyState icon={KeyRound} label="No access codes yet" description="Create one to allow a script to act on your behalf." />
-        : <ul className="divide-y divide-border">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-4 py-4 first:pt-0">
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2">
+        : <ul className="space-y-6">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1">
             <h2 className="flex min-h-11 min-w-0 items-center gap-2 text-base leading-6 font-medium sm:min-h-8"><span className="min-w-0 wrap-break-word">{code.name}</span>{code.purpose === "onboarding" ? <Badge variant="secondary">Onboarding</Badge> : null}</h2>
             <div className="flex items-center gap-2">
               <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Edit" aria-label={`Edit ${code.name}`} onClick={() => { setError(null); setEditing(code) }}><Pencil className="size-4" /></IconButton>
@@ -220,8 +219,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
           <div className="flex flex-wrap gap-2">{(["Read", "Write"] as const).flatMap((group) => permissionOptions.filter((option) => option.group === group && code.permissions.some((policy) => policy.permission === option.permission)).map(({ permission, label }) => <Badge key={permission} variant="secondary" className={group === "Write" ? "automation-write-color" : tagColorClassName} style={permissionColors[group]} aria-label={`${group}: ${label}`} title={group}>{label}</Badge>))}</div>
         </li>)}</ul>}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      <div className="space-y-3 pt-2">
-        <Separator />
+      <div className="pt-2">
         <AutomationSetupPrompt />
       </div>
     </>}

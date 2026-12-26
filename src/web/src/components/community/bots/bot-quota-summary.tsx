@@ -379,7 +379,7 @@ export function MachineQuotaCard({
     return (
       <section
         data-quota-backend={backendId}
-        className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/60 bg-secondary/35 p-3"
+        className="flex min-w-0 flex-col gap-2 rounded-xl bg-secondary/35 p-3"
       >
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -424,7 +424,7 @@ export function MachineQuotaCard({
   return (
     <section
       data-quota-backend={backendId}
-      className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border/60 bg-secondary/35 p-3"
+      className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-secondary/35 p-3"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <div className="flex min-w-0 items-center justify-between gap-2">

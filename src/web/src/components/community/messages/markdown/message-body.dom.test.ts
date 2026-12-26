@@ -87,16 +87,27 @@ describe("MessageBody — plain URL rendering", () => {
 })
 
 describe("MessageBody — theme contrast", () => {
-  it("pins body copy to the semantic foreground token", () => {
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(MessageBody, { text: "Readable in both themes" }),
-      )
-    })
+  it("pins body copy to the semantic foreground token and rem-scaled text-base sizing", () => {
+    const richView = render(
+      React.createElement(MessageBody, { text: "## Heading\n\nReadable in both themes" }),
+    )
+    const richBody = richView.container.querySelector<HTMLElement>("div.markdown-chat")!
+    expect(richBody.className).toContain("text-foreground")
+    expect(richBody.className).toContain("text-base")
+    expect(richBody.className).not.toContain("text-[15px]")
+    const richBlocks = richView.container.querySelector<HTMLElement>(".message-markdown-blocks")!
+    expect(richBlocks.className).toContain("space-y-0")
+    expect(richBlocks.className).not.toContain("flow-root")
+    richView.unmount()
 
-    const body = renderer!.container.querySelector<HTMLElement>("div.markdown-chat")!
-    expect(body.className).toContain("text-foreground")
+    const plainView = render(
+      React.createElement(RealMessageBody, { text: "Plain chat message" }),
+    )
+    const plainBody = plainView.container.querySelector<HTMLElement>("[data-community-message-body]")!
+    expect(plainBody.className).toContain("text-base")
+    expect(plainBody.className).not.toContain("text-[15px]")
+    const plainBlocks = plainView.container.querySelector<HTMLElement>(".message-markdown-blocks")!
+    expect(plainBlocks.className).not.toContain("flow-root")
   })
 })
 

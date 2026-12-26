@@ -177,10 +177,10 @@ describe("resolveAttachmentPresentation", () => {
 })
 
 describe("formatAttachmentSize", () => {
-  it("formats bytes with stable binary units", () => {
-    expect(formatAttachmentSize(0)).toBe("0 B")
-    expect(formatAttachmentSize(1536)).toBe("1.5 KB")
-    expect(formatAttachmentSize(2 * 1024 * 1024)).toBe("2.0 MB")
+  it("formats bytes with stable binary units and non-breaking spaces", () => {
+    expect(formatAttachmentSize(0)).toBe("0\u00A0B")
+    expect(formatAttachmentSize(1536)).toBe("1.5\u00A0KB")
+    expect(formatAttachmentSize(2 * 1024 * 1024)).toBe("2.0\u00A0MB")
   })
 })
 
@@ -223,8 +223,23 @@ describe("resolveCodeFenceLanguage and formatCodeLanguageLabel", () => {
 describe("HTML preview attachment identity", () => {
   it("keeps a canonical attachment ID in the display projection", async () => {
     const { presentMessageAttachment } = await import("./attachment-presentation")
-    expect(presentMessageAttachment({ id: "html-id", name: "page.html", url: "/attachment/html-id", contentType: "text/html", sizeBytes: 1024, thumbnailUrl: null, width: null, height: null })).toEqual({
-      id: "html-id", kind: "file", name: "page.html", url: "/attachment/html-id", contentType: "text/html", sizeBytes: 1024, size: "1.0 KB",
+    expect(presentMessageAttachment({
+      id: "html-id",
+      name: "page.html",
+      url: "/attachment/html-id",
+      contentType: "text/html",
+      sizeBytes: 1024,
+      thumbnailUrl: null,
+      width: null,
+      height: null,
+    })).toEqual({
+      id: "html-id",
+      kind: "file",
+      name: "page.html",
+      url: "/attachment/html-id",
+      contentType: "text/html",
+      sizeBytes: 1024,
+      size: "1.0\u00A0KB",
     })
   })
 
@@ -247,7 +262,7 @@ describe("HTML preview attachment identity", () => {
       url: "/api/community/channels/c1/attachments/vid-1",
       contentType: "application/octet-stream",
       sizeBytes: 2048,
-      size: "2.0 KB",
+      size: "2.0\u00A0KB",
       thumbnailUrl: "/api/community/channels/c1/attachments/vid-1/thumbnail",
       width: 1280,
       height: 720,

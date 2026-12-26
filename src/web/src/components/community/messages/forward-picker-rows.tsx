@@ -153,7 +153,7 @@ export function QuickPickRow({
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-tight font-medium text-foreground">
+          <span className="min-w-0 truncate text-sm leading-snug font-medium text-foreground">
             {target.label}
           </span>
           {target.pinnedAt && (
@@ -231,7 +231,7 @@ export function DmPickerRow({
 
       <div className="min-w-0 flex-1 text-left">
         <div className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-tight text-foreground">
+          <span className="min-w-0 truncate text-sm leading-snug text-foreground">
             {target.label}
           </span>
           {isGroup && target.memberCount != null && (
@@ -244,7 +244,7 @@ export function DmPickerRow({
           )}
         </div>
         {target.subtitle && (
-          <div className="truncate text-xs leading-tight text-muted-foreground">
+          <div className="truncate text-xs leading-snug text-muted-foreground">
             {target.subtitle}
           </div>
         )}

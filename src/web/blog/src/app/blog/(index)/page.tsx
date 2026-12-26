@@ -104,10 +104,10 @@ export default async function BlogPage() {
                       {formatBlogPostDate(featured.date)}
                     </time>
                   </span>
-                  <h2 className="font-sans text-xl font-semibold leading-snug tracking-tight text-pretty sm:text-2xl">
+                  <h2 className="font-sans text-xl font-semibold leading-snug tracking-tight sm:text-2xl">
                     {featured.title}
                   </h2>
-                  <span className="line-clamp-2 font-sans text-sm leading-relaxed text-foreground/70">
+                  <span className="line-clamp-2 font-sans text-sm leading-relaxed text-pretty text-foreground/70">
                     {featured.excerpt}
                   </span>
                 </span>

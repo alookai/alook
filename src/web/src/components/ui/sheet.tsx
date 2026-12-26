@@ -149,7 +149,7 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex flex-col gap-1 border-b px-4 sm:px-6 py-4", className)}
+      className={cn("flex flex-col gap-1 px-4 sm:px-6 pt-5 pb-3", className)}
       {...props}
     />
   )
@@ -197,7 +197,7 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="sheet-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 border-t bg-muted/50 px-4 sm:px-6 py-4 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 px-4 sm:px-6 py-4 sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -210,7 +210,7 @@ function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
     <SheetPrimitive.Title
       data-slot="sheet-title"
       className={cn(
-        "font-heading text-lg leading-tight font-semibold",
+        "font-heading text-lg leading-snug font-semibold text-balance",
         className
       )}
       {...props}

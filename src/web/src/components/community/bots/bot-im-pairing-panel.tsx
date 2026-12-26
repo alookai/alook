@@ -4,7 +4,6 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookSummary } from "@alook/shared"
 import { CircleCheck } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
@@ -44,7 +43,7 @@ export function ImPairingSection({
     return (
       <div
         data-testid={tid.botImPairingPanel}
-        className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-muted/40 p-3.5"
+        className="flex items-start gap-2.5 rounded-xl bg-muted/40 p-3.5"
       >
         <CircleCheck className="mt-0.5 size-4 shrink-0 text-status-online" aria-hidden />
         <div className="min-w-0 flex-1 space-y-0.5">
@@ -58,8 +57,7 @@ export function ImPairingSection({
   }
 
   return (
-    <div data-testid={tid.botImPairingPanel} className="space-y-3">
-      <Separator />
+    <div data-testid={tid.botImPairingPanel} className="pt-2">
       <ImPairingCodeWell
         sourceKey={`im-pair:${webhook.id}`}
         provider={webhook.provider}

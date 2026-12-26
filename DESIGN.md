@@ -105,12 +105,10 @@ Rules:
 
 | Family | Token | Use |
 | --- | --- | --- |
-| DM Sans | `font-sans`, `font-heading` | UI, body, and headings — the default for nearly everything. |
-| Instrument Serif | `font-display` | Editorial display headlines on marketing and brand surfaces. |
+| DM Sans | `font-sans`, `font-heading` | UI, body, and display headings — the default for nearly everything. |
 | DM Mono | `font-mono` | Code, IDs, tabular data, terminal/CLI surfaces (400 & 500 weights bundled). |
-| Literata | `font-news` | Long-form editorial / blog reading. |
+| Literata | `--font-literata` | Long-form editorial / `/c` serif reading and Slides serif themes. |
 | Caveat | `font-brand` | Sparingly — handwritten brand moments only. |
-| VT323 | `font-crt` | Landing-page CRT nostalgia only. Never in the app. |
 
 - **Base body** is `--text-base` (15px) at line-height 1.6. Body copy caps at ~65ch for readability.
 - **Headings** tighten letter-spacing to -0.015em and ride shorter line-heights (h1 1.15 → h4 1.3). Size builds hierarchy; weight stays restrained (600, not 800).
@@ -322,6 +320,6 @@ Use one term per concept across navigation, headings, dialogs, and empty states:
 
 ### Landing feature gallery
 
-The public landing keeps Hero → interactive workspace → use cases → testimonials → value sections → feature gallery → FAQ → closing CTA. The workspace invitation uses the existing VT323 display scale: “Try it. Imagine your team and friends here.”
+The public landing keeps Hero → interactive workspace → use cases → testimonials → value sections → feature gallery → FAQ → closing CTA. The workspace invitation reads: “Try it. Imagine your team and friends here.”
 
-The gallery preserves the green landing tokens, DM Sans tabs, VT323 short titles and original feature animations. Five single-line text tabs that support native touch/trackpad scrolling, mouse drag and wheel scrolling have a 44px minimum target, an active underline and edge fades when more options exist. Each panel shows one short title, one or two sentences about a user scenario, one CTA and one complete scene; mobile keeps these within one screen. Original camera, cursor and timelines scale together as a complete canvas. Remote control scales the laptop and phone together, with content filling both screens. Identity shows only the profile card; setup retains its dark surface. The selected scene loads on entering view and remains mounted offscreen. Rotation waits at least 15 seconds and a complete scene cycle; hover, focus, manual selection, hidden document and reduced motion pause it. There is no playback button. Arrow keys, Home and End navigate and reveal the selected tab. Tabs and copy stack below 640px.
+The gallery preserves the green landing tokens, DM Sans tabs, bold display short titles and original feature animations. Five single-line text tabs that support native touch/trackpad scrolling, mouse drag and wheel scrolling have a 44px minimum target, an active underline and edge fades when more options exist. Each panel shows one short title, one or two sentences about a user scenario, one CTA and one complete scene; mobile keeps these within one screen. Original camera, cursor and timelines scale together as a complete canvas. Remote control scales the laptop and phone together, with content filling both screens. Identity shows only the profile card; setup retains its dark surface. The selected scene loads on entering view and remains mounted offscreen. Rotation waits at least 15 seconds and a complete scene cycle; hover, focus, manual selection, hidden document and reduced motion pause it. There is no playback button. Arrow keys, Home and End navigate and reveal the selected tab. Tabs and copy stack below 640px.

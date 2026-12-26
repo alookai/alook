@@ -202,10 +202,10 @@ export function LeaderboardRowButton({
         {icon}
         <span className="flex min-w-0 flex-col gap-0.5">
           {typeof title === "string"
-            ? <span title={title} className="truncate text-sm font-medium leading-tight text-foreground">{title}</span>
+            ? <span title={title} className="truncate text-sm font-medium leading-snug text-foreground">{title}</span>
             : title}
           {subtitle && (
-            <span className="truncate text-xs leading-tight text-muted-foreground">
+            <span className="truncate text-xs leading-snug text-muted-foreground">
               {subtitle}
             </span>
           )}

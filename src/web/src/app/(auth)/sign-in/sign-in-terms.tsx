@@ -8,7 +8,7 @@ export function SignInTermsNotice() {
 
   return (
     <p
-      className="border-t border-border/60 pt-2 text-left text-xs leading-relaxed text-muted-foreground sm:pt-4 [@media(min-height:740px)]:pt-4"
+      className="mt-4 text-left text-xs leading-relaxed text-muted-foreground"
       data-testid="sign-in-terms"
     >
       By continuing, you agree to our{" "}

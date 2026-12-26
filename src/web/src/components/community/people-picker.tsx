@@ -60,14 +60,14 @@ export function PeoplePickerHeader({
       <div className="flex items-center justify-between gap-3">
         <h2
           data-slot="dialog-title"
-          className="min-w-0 truncate font-heading text-[22px] leading-[1.2] font-bold tracking-[-0.02em]"
+          className="min-w-0 truncate font-heading text-[1.375rem] leading-snug font-bold tracking-[-0.02em]"
         >
           {title}
         </h2>
         {trailing}
       </div>
       {subtitle ? (
-        <p className="mt-1.5 text-[13.5px] leading-snug text-muted-foreground">{subtitle}</p>
+        <p className="mt-1.5 text-sm leading-snug text-muted-foreground">{subtitle}</p>
       ) : null}
     </header>
   )

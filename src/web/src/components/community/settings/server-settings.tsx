@@ -16,7 +16,6 @@ import {
   USE_SERVER_DEFAULT,
   type CommunityRole as Role,
   type ServerDefaultNotificationLevel,
-  type ServerPolicyScope,
 } from "@alook/shared"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
@@ -25,7 +24,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
 import { Tabs, TabsContent, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { formatExpiryTime, formatRelativeTime } from "@/lib/community/format-time"
+import { formatInviteExpiry, formatRelativeTime } from "@/lib/community/format-time"
 import { Input } from "@/components/ui/input"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
 import { Badge } from "@/components/ui/badge"
@@ -43,7 +42,11 @@ import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { tid } from "@/lib/community/testids"
 import { useInvites, useServerBans } from "@/hooks/community/use-server-panels"
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
-import { serverNotificationActorDescription, type SettingsSection } from "@/components/community/settings/settings-types"
+import {
+  serverNotificationActorDescription,
+  type ServerSettingsProps,
+  type SettingsSection,
+} from "@/components/community/settings/settings-types"
 import type { Member, InviteRow, ServerBanRow } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "./settings-shell"
@@ -81,58 +84,7 @@ export function ServerSettings({
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
   onOpenProfile,
   onKickMember, onBanMember, onUnbanMember, onSetRole, onRevokeInvite, onCopyInvite, onDeleteServer, onUploadIcon, editor, captureSaveFeedback,
-}: {
-  section: SettingsSection
-  setSection: (s: SettingsSection) => void
-  onClose: () => void
-  guardClose?: boolean
-  serverId: string
-  serverName: string
-  serverIcon?: string | null
-  serverTheme?: string | null
-  isAdmin?: boolean
-  isOwner?: boolean
-  myRole?: Role
-  currentUserId?: string
-  invitePolicy?: ServerPolicyScope
-  privateChannelCreatePolicy?: ServerPolicyScope
-  defaultNotificationLevel?: ServerDefaultNotificationLevel
-  notificationLevel?: string
-  hasServerNotificationOverride?: boolean
-  onSetNotificationLevel?: (level: string) => void
-  savingPolicy?: boolean
-  savingTheme?: boolean
-  transferPending?: boolean
-  onUpdatePolicies?: (patch: {
-    invitePolicy?: ServerPolicyScope
-    privateChannelCreatePolicy?: ServerPolicyScope
-    defaultNotificationLevel?: ServerDefaultNotificationLevel
-  }) => void
-  onUpdateTheme?: (theme: string | null) => void
-  onTransferOwnership?: (targetUserId: string, targetName: string) => void
-  members: Member[]
-  membersLoading?: boolean
-  membersKnown?: boolean
-  membersFailed?: boolean
-  membersRefreshing?: boolean
-  onRetryMembers?: () => void
-  membersLoadingMore?: boolean
-  membersHasMore?: boolean
-  membersTotal?: number
-  onLoadMoreMembers?: () => void
-  onSearchMembers?: (q: string) => void
-  onOpenProfile?: OpenProfile
-  onKickMember?: (memberId: string) => void
-  onBanMember?: (memberId: string, userId: string, reason?: string) => void
-  onUnbanMember?: (userId: string) => void
-  onSetRole?: (memberId: string, role: Role) => void
-  onRevokeInvite?: (code: string) => void
-  onCopyInvite?: (code: string) => void
-  onDeleteServer?: () => void
-  onUploadIcon?: () => void
-  editor: ServerSettingsEditor
-  captureSaveFeedback: () => () => void
-}) {
+}: ServerSettingsProps) {
   const [confirmDelete, setConfirmDelete] = useAtom(useCreateAtom(false))
   const standaloneCloseGuard = useUnsavedCloseGuard({
     dirty: isAdmin && editor.dirty,
@@ -534,7 +486,7 @@ export function SettingsMembers({
           />
         </div>
       )}
-      <div className="mb-4 shrink-0 text-sm text-muted-foreground">
+      <div className="mb-4 shrink-0 text-sm tabular-nums text-muted-foreground">
         {known ? query ? `${members.length} matches` : `${shownCount} members` : "Members unavailable"}
       </div>
       <ScrollArea className="min-h-0 flex-1" viewportRef={scrollRef}>
@@ -804,7 +756,12 @@ export function SettingsMembers({
   )
 }
 
-function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
+function SettingsInvites({
+  invites,
+  loading,
+  onRevokeInvite,
+  onCopyInvite,
+}: {
   invites: InviteRow[]
   loading?: boolean
   onRevokeInvite?: (code: string) => void
@@ -815,14 +772,20 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
   return (
     <div className="flex w-full flex-1 flex-col gap-2">
       {invites.length === 0 && (
-        <EmptyState icon={Link2} label="No active invites" description="Use the invite icon in the sidebar header to share this server." />
+        <EmptyState
+          icon={Link2}
+          label="No active invites"
+          description="Use the invite icon in the sidebar header to share this server."
+        />
       )}
       {invites.map((iv) => (
         <div key={iv.code} className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-accent/40">
           <Link2 className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div data-testid={tid.inviteToken} className="truncate font-mono text-sm">{iv.code}</div>
-            <div className="text-xs text-muted-foreground" suppressHydrationWarning>{`by ${iv.by} · ${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · ${iv.expiresAt ? (formatExpiryTime(iv.expiresAt) === "expired" ? "expired" : `expires ${formatExpiryTime(iv.expiresAt)}`) : "never expires"}`}</div>
+            <div className="text-xs tabular-nums text-muted-foreground" suppressHydrationWarning>
+              {`by ${iv.by} · ${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · ${formatInviteExpiry(iv.expiresAt)}`}
+            </div>
           </div>
           <Button disabled={!onCopyInvite} variant="secondary" size="sm" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
           <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
@@ -953,8 +916,9 @@ export function SettingsNotifications({
       {levels.map((l) => (
         <FieldLabel
           key={l.value}
+          variant="option"
           data-selected={selectedLevel === l.value || undefined}
-          className="flex min-h-11 w-full items-center gap-3 rounded-lg border p-2 text-left cursor-pointer has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
+          className="min-h-11 items-center gap-3 p-2"
         >
             <RadioGroupItem value={l.value} disabled={Boolean(botId && (!botSetting.confirmed || setBotSetting.isPending))} />
           <div className="min-w-0 flex-1">

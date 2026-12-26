@@ -72,15 +72,15 @@ export function buildCapacityLimitCopy(props: Omit<CapacityLimitDialogProps, "op
 export function PlanUpgradeTierList({ kind, tiers }: { kind: PlanCapacityKind; tiers: readonly PlanUpgradeTier[] }) {
   if (tiers.length === 0) return null
   return (
-    <div data-slot="plan-upgrade-tiers" className="divide-y divide-border rounded-lg border border-border bg-muted/40">
+    <div data-slot="plan-upgrade-tiers" className="space-y-1 rounded-xl bg-muted/40 p-2">
       {tiers.map((tier) => {
         const botText = unit(tier.botLimit, "bot")
         const machineText = unit(tier.machineLimit, "machine")
         return (
-          <div key={tier.id} className="flex items-center justify-between gap-4 px-4 py-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div key={tier.id} className="flex items-center justify-between gap-4 rounded-lg px-2.5 py-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex flex-wrap items-baseline gap-2">
-                <span className="font-brand text-xl leading-none font-bold text-foreground">{tier.displayName}</span>
+                <span className="font-brand text-xl leading-snug font-bold text-foreground">{tier.displayName}</span>
                 {tier.priceLabel && <span className="text-xs font-medium text-muted-foreground tabular-nums">{tier.priceLabel}</span>}
               </div>
               <p className="text-xs text-muted-foreground tabular-nums">

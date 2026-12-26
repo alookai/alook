@@ -40,7 +40,7 @@
 
 .brandTitle {
   font-family: var(--font-heading, var(--font-sans));
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: -0.01em;
@@ -58,8 +58,8 @@
 
 .countStamp {
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 0.6875rem;
+  line-height: 1.45;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -127,8 +127,8 @@
 .noteTime {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 0.6875rem;
+  line-height: 1.45;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -136,14 +136,14 @@
 .markNote {
   min-width: 0;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
   color: var(--log-ink);
   user-select: text;
 }
 
 .markNote :global(p) {
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
 }
 
@@ -159,8 +159,8 @@
 }
 
 .emptyNote {
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 0.75rem;
+  line-height: 1.5;
   font-style: italic;
   color: var(--log-muted);
 }
@@ -168,8 +168,8 @@
 .toggleNote {
   margin-top: 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 0.6875rem;
+  line-height: 1.45;
   color: var(--log-accent);
 }
 
@@ -210,18 +210,18 @@
 .sourceMeta :global([data-message-author-line]) {
   align-items: baseline;
   gap: 4px;
-  line-height: 16px;
+  line-height: 1.45;
   color: var(--log-muted);
 }
 
 .sourceMeta :global([data-message-author-line] > span:first-child) {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   color: color-mix(in oklab, var(--log-ink) 78%, var(--log-muted));
 }
 
 .sourceMeta :global([data-message-author-line] time) {
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .sourceLocation {
@@ -231,16 +231,16 @@
   align-items: center;
   gap: 3px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 0.6875rem;
+  line-height: 1.45;
   color: var(--log-muted);
 }
 
 .markedBody {
   min-width: 0;
   margin-top: 3px;
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 0.75rem;
+  line-height: 1.42;
   color: var(--log-muted);
   user-select: text;
 }
@@ -257,8 +257,8 @@
 }
 
 .markedBody :global(p) {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 0.75rem;
+  line-height: 1.42;
 }
 
 .markedBody :global(pre) {
@@ -301,8 +301,8 @@
 }
 
 .stateSub {
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 0.75rem;
+  line-height: 1.5;
   color: var(--log-muted);
 }
 

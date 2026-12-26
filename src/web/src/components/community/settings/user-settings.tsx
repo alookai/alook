@@ -339,9 +339,9 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>Cancel</Button>
                 <Button onClick={handleSave} disabled={!dirty || save.isPending}>Save changes</Button>
               </div>
-              {/* Danger zone: kept apart from the profile's primary actions (QA #21). */}
-              <div data-slot="settings-danger-zone" className="flex items-center justify-between gap-4 border-t border-border/40 pt-6">
-                <div className="min-w-0">
+              {/* Danger zone: kept apart from the profile's primary actions via generous whitespace. */}
+              <div data-slot="settings-danger-zone" className="flex items-center justify-between gap-4 pt-4">
+                <div className="min-w-0 space-y-1">
                   <div className="text-sm font-medium">Delete account</div>
                   <p className="text-xs text-muted-foreground">Permanently remove your account and its data.</p>
                 </div>

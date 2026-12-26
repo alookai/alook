@@ -410,14 +410,14 @@ export function DecisionCard({
   }
 
   const optionRowClass =
-    "flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
+    "min-h-11 items-start gap-3 px-2.5 py-2 has-data-disabled:opacity-60 sm:min-h-9"
 
   const renderOptionLabel = (option: DecisionCardNormalizedQuestion["options"][number]) => (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       <span className="flex flex-wrap items-center gap-2 text-sm font-medium leading-snug text-foreground">
         <span className="wrap-anywhere">{option.label}</span>
         {option.recommended && (
-          <Badge variant="secondary" className="text-[11px] font-medium">
+          <Badge variant="secondary" className="text-2xs font-medium">
             Recommended
           </Badge>
         )}
@@ -462,8 +462,9 @@ export function DecisionCard({
       </div>
     ) : (
       <FieldLabel
+        variant="option"
         data-testid={tid.decisionCardOtherToggle(question.id)}
-        className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
+        className="min-h-11 items-center gap-3 px-2.5 py-2 has-data-disabled:opacity-60 sm:min-h-9"
       >
         {control}
         <span className="text-sm font-medium leading-snug text-foreground">Other</span>
@@ -486,6 +487,7 @@ export function DecisionCard({
           return (
             <FieldLabel
               key={option.id}
+              variant="option"
               data-selected={selected || undefined}
               data-testid={tid.decisionCardOption(question.id, option.id)}
               className={optionRowClass}
@@ -567,22 +569,22 @@ export function DecisionCard({
 
   const collapsedTitle = card.summary ?? card.questions[0]?.question ?? "Decision card"
   const statusBadge = viewerHasResponded ? (
-    <Badge variant="secondary" className="shrink-0 gap-1 text-[11px] font-medium">
+    <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
       <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
       <span>Answered</span>
     </Badge>
   ) : viewerDismissed ? (
-    <Badge variant="secondary" className="shrink-0 text-[11px] font-medium text-muted-foreground">
+    <Badge variant="secondary" className="shrink-0 text-2xs font-medium text-muted-foreground">
       Dismissed
     </Badge>
   ) : viewerNotMentioned ? (
     hasAssignees && respondedAssigneeCount === card.assignees.length ? (
-      <Badge variant="secondary" className="shrink-0 gap-1 text-[11px] font-medium">
+      <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
         <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
         <span>Answered</span>
       </Badge>
     ) : (
-      <Badge variant="secondary" className="shrink-0 text-[11px] font-medium text-muted-foreground">
+      <Badge variant="secondary" className="shrink-0 text-2xs font-medium tabular-nums text-muted-foreground">
         {card.questions.length === 1 ? "Question" : `${card.questions.length} questions`}
       </Badge>
     )
@@ -601,13 +603,13 @@ export function DecisionCard({
           onOpenProfile={onOpenProfile}
         />
       ))}
-      <span>
+      <span className="tabular-nums">
         {respondedAssigneeCount}/{card.assignees.length} responded
       </span>
     </div>
   ) : (
     respondedUserIds.size > 0 && (
-      <p data-testid={tid.decisionCardResponders} className="text-xs text-muted-foreground">
+      <p data-testid={tid.decisionCardResponders} className="text-xs tabular-nums text-muted-foreground">
         {respondedUserIds.size === 1
           ? "1 person responded"
           : `${respondedUserIds.size} people responded`}
@@ -655,7 +657,7 @@ export function DecisionCard({
     return wrapCardFrame(
       <>
         {header && (
-          <div className="border-b border-border/60 pb-3">
+          <div className="pb-1">
             {header}
           </div>
         )}
@@ -687,7 +689,7 @@ export function DecisionCard({
   const expandedBody = (
     <>
       {header && (
-        <div className="border-b border-border/60 pb-2.5">
+        <div className="pb-0.5">
           {header}
         </div>
       )}

@@ -142,15 +142,15 @@ function ScheduleOverflowRail({
       </PopoverTrigger>
 
       <PopoverContent align="start" side="right" sideOffset={6} className="w-72 overflow-hidden p-0">
-        <div className="flex items-center justify-between gap-2 border-b border-border/55 bg-muted/35 px-3 py-2">
+        <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
           <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
             {slotTime}
           </span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs tabular-nums text-muted-foreground">
             {overflow.items.length} overlapping tasks
           </span>
         </div>
-        <ScrollArea className="max-h-72" contentClassName="divide-y divide-border/45">
+        <ScrollArea className="max-h-72" contentClassName="flex flex-col gap-1 p-1.5">
           {overflow.items.map((item) => {
             const { event } = item
             const runStatus = item.runStatus ?? event.lastExecution?.status ?? null
@@ -167,7 +167,7 @@ function ScheduleOverflowRail({
                   onSelectOccurrence(item)
                 }}
                 className={cn(
-                  "flex w-full cursor-pointer flex-col gap-1 px-3 py-2 text-left transition-colors hover:bg-muted/55 focus-visible:bg-muted/65 focus-visible:outline-none",
+                  "flex w-full cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/55 focus-visible:bg-muted/65 focus-visible:outline-none",
                   degraded && "bg-warning/6 hover:bg-warning/12",
                   isSelected && "bg-muted/70",
                 )}
@@ -248,7 +248,7 @@ function MobileDayPane({
       <EmptyState icon={CalendarDays} label="No scheduled tasks for this day." />
     </div>
   ) : (
-    <div className="flex flex-col divide-y divide-border/45 pb-6">
+    <div className="flex flex-col gap-3 px-2 pt-2 pb-6">
       {items.map((occurrence) => {
         const { event } = occurrence
         const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
@@ -268,7 +268,7 @@ function MobileDayPane({
             } : undefined}
             className={cn(
               styles.ledgerRow,
-              "flex min-h-11 w-full cursor-pointer flex-col gap-2 px-4 py-3.5 text-left hover:bg-muted/45 active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+              "flex min-h-11 w-full cursor-pointer flex-col gap-2 rounded-xl px-3 py-3 text-left hover:bg-muted/45 active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
               degraded && "bg-warning/6 hover:bg-warning/10",
               interactive && selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/60",
             )}
@@ -908,7 +908,7 @@ export function ScheduleWeekView({
                             {singleLine ? (
                               <>
                                 <ScheduleBotDot actorId={event.creator.id} size="sm" />
-                                <span className="min-w-0 flex-1 truncate text-xs leading-none font-medium text-foreground">
+                                <span className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-foreground">
                                   {event.title}
                                 </span>
                                 {!isNarrow ? (
@@ -928,7 +928,7 @@ export function ScheduleWeekView({
                                   <ScheduleBotDot actorId={event.creator.id} size="sm" />
                                   <span
                                     className={cn(
-                                      "min-w-0 flex-1 truncate leading-tight font-medium text-foreground",
+                                      "min-w-0 flex-1 truncate leading-snug font-medium text-foreground",
                                       isNarrow ? styles.compactText : "text-xs",
                                     )}
                                   >
@@ -948,7 +948,7 @@ export function ScheduleWeekView({
                                   ) : null}
                                 </div>
                                 {!block.compactHeader ? (
-                                  <div className={cn(styles.microText, "min-w-0 truncate whitespace-nowrap font-mono leading-tight tabular-nums text-muted-foreground")}>
+                                  <div className={cn(styles.microText, "min-w-0 truncate whitespace-nowrap font-mono leading-snug tabular-nums text-muted-foreground")}>
                                     {inlineTimeLabel}
                                   </div>
                                 ) : null}

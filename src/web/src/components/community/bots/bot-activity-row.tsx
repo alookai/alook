@@ -34,7 +34,7 @@ export function BotActivityRow({ event }: { event: AuditEvent }) {
       <time
         dateTime={event.createdAt}
         title={new Date(event.createdAt).toLocaleString()}
-        className="font-mono text-[11px] tabular-nums text-muted-foreground/70"
+        className="font-mono text-2xs tabular-nums text-muted-foreground/70"
       >
         {formatClock(event.createdAt)}
       </time>
@@ -50,7 +50,7 @@ function KindTag({ kind }: { kind: AuditKind }) {
   const { label, tone } = kindMeta(kind)
   return (
     <span
-      className={`select-none font-mono text-[10px] font-medium uppercase tracking-wider ${tone}`}
+      className={`select-none font-mono text-2xs font-medium uppercase tracking-wider ${tone}`}
       aria-label={label}
     >
       {label}
@@ -166,7 +166,7 @@ function RowBody({ event }: { event: AuditEvent }) {
       >
         <span className="text-destructive">{message}</span>{" "}
         <span className="text-muted-foreground/60">·</span>{" "}
-        <span className="text-[11px] text-muted-foreground/70">{detail}</span>
+        <span className="text-2xs text-muted-foreground/70">{detail}</span>
       </TruncatedAuditLog>
     )
   }
@@ -294,14 +294,14 @@ function RowBody({ event }: { event: AuditEvent }) {
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="bot-activity-event-text">
         <TruncatedAuditLog fullText={fullText}>{text || "Text unavailable"}</TruncatedAuditLog>
-        {truncated && <span className="shrink-0 text-[11px] text-muted-foreground">Truncated</span>}
+        {truncated && <span className="shrink-0 text-2xs text-muted-foreground">Truncated</span>}
       </div>
     )
   }
   return (
     <TruncatedAuditLog
       fullText={fullText}
-      className="text-[12.5px] text-muted-foreground"
+      className="text-13 text-muted-foreground"
     >
       {text}
     </TruncatedAuditLog>
@@ -327,7 +327,7 @@ function TruncatedAuditLog({
       className="block min-h-11 w-full min-w-0 cursor-default rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 sm:min-h-0"
     >
       <span
-        className={`block truncate font-mono text-[13px] text-foreground ${className}`}
+        className={`block truncate font-mono text-13 leading-snug text-foreground ${className}`}
         {...props}
       >
         {children}
@@ -356,7 +356,7 @@ function TruncatedAuditLog({
         role="tooltip"
         side="bottom"
         align="start"
-        className="max-w-[min(32rem,calc(var(--app-safe-width)-2rem))] overflow-hidden p-0 font-mono text-[12px] leading-relaxed"
+        className="max-w-[min(32rem,calc(var(--app-safe-width)-2rem))] overflow-hidden p-0 font-mono text-xs leading-relaxed"
       >
         <ScrollArea
           viewportClassName="max-h-[min(24rem,calc(var(--app-overlay-safe-height)-2rem))] select-text whitespace-pre-wrap wrap-break-word"

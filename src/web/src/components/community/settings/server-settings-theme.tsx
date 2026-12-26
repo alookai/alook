@@ -11,8 +11,8 @@ import {
 } from "react"
 import { parseServerThemeConfig } from "@alook/shared/server-theme"
 import { Check, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
-import { Card, CardContent } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
 import {
   DEFAULT_THEME_PACK_ID,
@@ -145,7 +145,7 @@ function SplitPreviewPaneContent({ serverName }: { serverName: string }) {
       </div>
       <div className={styles.previewMain} aria-hidden="true">
         <div className={styles.previewMsg}>
-          <span className="truncate text-xs font-semibold leading-tight text-foreground">
+          <span className="truncate text-xs font-semibold leading-snug text-foreground">
             {serverName || "Server"}
           </span>
           <span className="text-xs leading-tight text-muted-foreground">Live preview</span>
@@ -391,73 +391,67 @@ export function ServerSettingsPersonalAppearance({
   const darkOptedIn = modeOverride === "dark"
 
   return (
-    <div className="space-y-4">
-      <Card size="sm">
-        <CardContent className="flex items-start justify-between gap-4">
+    <div className="space-y-6">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <div className="text-sm font-medium text-foreground">
+            Show this server&apos;s custom theme
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {globalPersonalOnly
+              ? <span>Your global Server themes setting is Personal only. Switch it in User Settings → Appearance to view server themes.</span>
+              : <span>Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.</span>}
+          </p>
+        </div>
+        <Switch
+          aria-label="Show this server's custom theme"
+          checked={!globalPersonalOnly && !optedOut}
+          disabled={globalPersonalOnly}
+          onCheckedChange={(checked) => setServerThemeOptOut(serverId, !checked)}
+          className="mt-0.5 shrink-0"
+        />
+      </div>
+
+      {showDarkOptIn && (
+        <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="text-sm font-medium text-foreground">
-              Show this server&apos;s custom theme
+              Experience {serverPack.label}&apos;s full dark theme
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {globalPersonalOnly
-                ? <span>Your global Server themes setting is Personal only. Switch it in User Settings → Appearance to view server themes.</span>
-                : <span>Only affects how <span className="font-medium text-foreground">{serverName}</span> looks on this device. Turn off to always use your personal Alook theme here.</span>}
+              {darkOptedIn
+                ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your light rail and account bar.`
+                : `Light-safe accent active — keeps your light canvas with ${serverPack.label} accents.`}
             </p>
           </div>
           <Switch
-            aria-label="Show this server's custom theme"
-            checked={!globalPersonalOnly && !optedOut}
-            disabled={globalPersonalOnly}
-            onCheckedChange={(checked) => setServerThemeOptOut(serverId, !checked)}
-            className="mt-0.5"
+            data-testid={tid.serverThemeDarkOptIn}
+            aria-label={`Experience ${serverPack.label}'s full dark theme`}
+            checked={darkOptedIn}
+            onCheckedChange={(checked) =>
+              setServerThemeModeOverride(serverId, checked ? "dark" : "inherit")
+            }
+            className="mt-0.5 shrink-0"
           />
-        </CardContent>
-      </Card>
-
-      {showDarkOptIn && (
-        <Card size="sm">
-          <CardContent className="flex items-start justify-between gap-4">
-            <div className="min-w-0 space-y-1">
-              <div className="text-sm font-medium text-foreground">
-                Experience {serverPack.label}&apos;s full dark theme
-              </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {darkOptedIn
-                  ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your light rail and account bar.`
-                  : `Light-safe accent active — keeps your light canvas with ${serverPack.label} accents.`}
-              </p>
-            </div>
-            <Switch
-              data-testid={tid.serverThemeDarkOptIn}
-              aria-label={`Experience ${serverPack.label}'s full dark theme`}
-              checked={darkOptedIn}
-              onCheckedChange={(checked) =>
-                setServerThemeModeOverride(serverId, checked ? "dark" : "inherit")
-              }
-              className="mt-0.5"
-            />
-          </CardContent>
-        </Card>
+        </div>
       )}
 
-      <Card size="sm" className="bg-muted/35">
-        <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
-          <Eye className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            {globalPersonalOnly
-              ? `Global Personal only mode is active — viewing ${serverName} in your personal Alook theme.`
-              : hasCustomServerTheme
-                ? optedOut
-                  ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
-                  : globalAccentOnly
-                    ? `Global Accent only mode is active — keeping your personal canvas with ${serverPack.label} accents.`
-                    : showDarkOptIn && !darkOptedIn
-                      ? `${serverName} uses the dark-only ${serverPack.label} theme. Light-safe accent mode keeps your light canvas until you opt in to full dark above.`
-                      : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
-                : `${serverName} currently uses the default Alook theme. If an admin enables a custom theme later, this switch controls whether you see it.`}
-          </span>
-        </CardContent>
-      </Card>
+      <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
+        <Eye className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          {globalPersonalOnly
+            ? `Global Personal only mode is active — viewing ${serverName} in your personal Alook theme.`
+            : hasCustomServerTheme
+              ? optedOut
+                ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
+                : globalAccentOnly
+                  ? `Global Accent only mode is active — keeping your personal canvas with ${serverPack.label} accents.`
+                  : showDarkOptIn && !darkOptedIn
+                    ? `${serverName} uses the dark-only ${serverPack.label} theme. Light-safe accent mode keeps your light canvas until you opt in to full dark above.`
+                    : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch back to your personal Alook theme.`
+              : `${serverName} currently uses the default Alook theme. If an admin enables a custom theme later, this switch controls whether you see it.`}
+        </span>
+      </div>
     </div>
   )
 }

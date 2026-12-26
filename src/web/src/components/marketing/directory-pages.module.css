@@ -101,15 +101,12 @@
   background-color: color-mix(in oklab, var(--tn-plastic, #d0c0a5) 20%, var(--tn-paper, #faf6ee));
   background-image: radial-gradient(circle, color-mix(in oklab, var(--landing-text) 8%, transparent) 1px, transparent 1.25px);
   background-size: 10px 10px;
-  border-top: 1px solid var(--tn-line, var(--landing-border));
-  border-bottom: 1px solid var(--tn-line, var(--landing-border));
 }
 
 :global(.dark) .bandMuted,
 [data-tn-mode="dark"] .bandMuted {
   background-color: #0a0a0d;
   background-image: radial-gradient(circle, rgb(140 160 200 / 10%) 1px, transparent 1.25px);
-  border-color: rgb(140 160 200 / 14%);
 }
 
 .sectionIntro {
@@ -174,7 +171,6 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--tn-line, var(--landing-border));
   border-radius: 12px;
   background: var(--tn-paper, var(--landing-bg));
   color: var(--landing-text);
@@ -183,7 +179,6 @@
 :global(.dark) .iconTile,
 [data-tn-mode="dark"] .iconTile {
   background: #141418;
-  border-color: rgb(140 160 200 / 20%);
 }
 
 .directoryCard h2,
@@ -274,13 +269,9 @@
 .faqCard {
   max-width: 860px;
   margin-inline: auto;
-  padding: 8px 24px;
+  padding: 12px 24px;
   border-radius: 18px;
-  gap: 0;
-}
-
-.faqItem + .faqItem {
-  border-top: 1px solid var(--tn-line, var(--landing-border));
+  gap: 8px;
 }
 
 .faqItem summary {
@@ -337,11 +328,11 @@
 }
 
 .faqAnswer {
-  padding-bottom: 18px;
+  padding-bottom: 14px;
   color: var(--landing-text-muted);
   font-size: 0.9375rem;
   line-height: 1.65;
-  max-width: 68ch;
+  max-width: 65ch;
   overflow-wrap: anywhere;
 }
 

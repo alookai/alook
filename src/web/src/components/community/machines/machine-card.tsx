@@ -199,7 +199,7 @@ function MachineCardBody({
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-[15px] font-medium text-foreground">
+              <span className="truncate text-base font-medium leading-snug text-foreground">
                 {machineName(machine)}
               </span>
               <PresenceStatus online={isOnline} known={machine.status !== undefined} label={machine.status === undefined ? "Checking…" : isOnline ? "Online" : "Offline"} />

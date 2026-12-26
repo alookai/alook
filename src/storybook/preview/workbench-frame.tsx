@@ -4,9 +4,9 @@ import { ThemeProvider } from "../../web/src/components/theme/theme-provider"
 import { TooltipProvider } from "../../web/src/components/ui/tooltip"
 import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, THEME_PACK_ATTR } from "../../web/src/lib/theme/registry"
 import theme from "../../web/src/components/brand/technostalgia-community"
-import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "../../web/src/app/fonts"
+import { caveat, dmMono, dmSans, literata } from "../../web/src/app/fonts"
 
-const fonts = [dmSans, dmMono, instrumentSerif, caveat, vt323, literata].map((font) => font.variable)
+const fonts = [dmSans, dmMono, caveat, literata].map((font) => font.variable)
 const blogScopes = new Set<symbol>()
 const isolatedThemeScopes = new Set<symbol>()
 let appearanceActive = false

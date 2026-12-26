@@ -26,7 +26,7 @@ function ToolLocalFreeStamp({ compact, className }: { compact?: boolean; classNa
       <div className="flex flex-col items-center rounded-xs border border-dashed border-current/70 px-2.5 py-1 text-center">
         <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
         <Separator className="my-1 bg-current/35" />
-        <span className="font-mono text-xs leading-none font-medium tracking-tight whitespace-nowrap opacity-85">IN BROWSER · ZERO UPLOAD</span>
+        <span className="font-mono text-xs leading-none font-medium tracking-wider whitespace-nowrap opacity-85">IN BROWSER · ZERO UPLOAD</span>
       </div>
     </div>
   )
@@ -62,9 +62,9 @@ export function ToolHeroHeader({ breadcrumbLabel, eyebrow, heading, subtitle }: 
 
 function GuideBand({ headingId, eyebrow, heading, intro, children }: { headingId: string; eyebrow: string; heading: string; intro?: string; children: ReactNode }) {
   return (
-    <section className="border-t border-border py-14" aria-labelledby={headingId}>
+    <section className="py-16" aria-labelledby={headingId}>
       <div className={TOOL_CONTAINER_CLASS}>
-        <div className="mb-7 max-w-180">
+        <div className="mb-8 max-w-[65ch]">
           <p className="m-0 font-mono text-xs font-medium text-muted-foreground">{eyebrow}</p>
           <h2 id={headingId} className="mt-2 font-heading text-2xl font-semibold tracking-tight leading-tight sm:text-3xl">{heading}</h2>
           {intro ? <p className="mt-3 text-base leading-relaxed wrap-anywhere text-muted-foreground">{intro}</p> : null}
@@ -112,7 +112,7 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
         guide={
           <>
             <GuideBand headingId={comparison.headingId} eyebrow={comparison.eyebrow} heading={comparison.heading} intro={comparison.intro}>
-              <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-xs">
+              <Card className="gap-0 overflow-hidden rounded-2xl bg-card p-0 shadow-xs">
                 <table className={`block w-full border-collapse text-left text-sm leading-relaxed sm:table ${comparison.monoMiddle ? "sm:table-fixed" : ""}`}>
                   <thead className="hidden sm:table-header-group">
                     <tr className="border-b border-border bg-muted/40 font-mono text-xs text-muted-foreground">
@@ -138,32 +138,32 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
                   </tbody>
                 </table>
               </Card>
-              {comparison.footnote ? <p className="mt-4 max-w-[72ch] text-sm leading-relaxed wrap-anywhere text-muted-foreground [&_code]:wrap-anywhere">{comparison.footnote}</p> : null}
+              {comparison.footnote ? <p className="mt-4 max-w-[65ch] text-sm leading-relaxed wrap-anywhere text-muted-foreground [&_code]:font-mono [&_code]:text-sm [&_code]:wrap-anywhere">{comparison.footnote}</p> : null}
             </GuideBand>
 
             <GuideBand headingId={twoColumn.headingId} eyebrow={twoColumn.eyebrow} heading={twoColumn.heading} intro={twoColumn.intro}>
-              <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+              <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-2 lg:gap-14">
                 {([[twoColumn.leftTitle, twoColumn.leftItems], [twoColumn.rightTitle, twoColumn.rightItems]] as const).map(([colTitle, items]) => (
-                  <Card key={colTitle} className="min-w-0 gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
-                    <h3 className="m-0 font-heading text-lg font-semibold">{colTitle}</h3>
-                    <ul className="m-0 flex list-none flex-col gap-4 p-0">
+                  <div key={colTitle} className="min-w-0 space-y-5">
+                    <h3 className="m-0 font-heading text-lg font-semibold text-foreground">{colTitle}</h3>
+                    <ul className="m-0 flex list-none flex-col gap-5 p-0">
                       {items.map((item) => (
                         <li key={item.title} className="min-w-0">
                           <h4 className="m-0 text-base font-semibold wrap-anywhere text-foreground">{item.title}</h4>
-                          <p className="mt-1 mb-0 text-sm leading-relaxed wrap-anywhere text-muted-foreground">{item.body}</p>
+                          <p className="mt-1 mb-0 max-w-[65ch] text-sm leading-relaxed wrap-anywhere text-muted-foreground">{item.body}</p>
                         </li>
                       ))}
                     </ul>
-                  </Card>
+                  </div>
                 ))}
               </div>
             </GuideBand>
 
             <GuideBand headingId={editorial.headingId} eyebrow={editorial.eyebrow} heading={editorial.heading}>
-              <div className="flex max-w-[72ch] flex-col gap-4 text-base leading-relaxed wrap-anywhere text-muted-foreground [&_code]:wrap-anywhere">
+              <div className="flex max-w-[65ch] flex-col gap-4 text-base leading-relaxed wrap-anywhere text-muted-foreground [&_code]:font-mono [&_code]:text-sm [&_code]:wrap-anywhere">
                 {editorial.paragraphs.map((p, i) => <p key={i} className="m-0">{p}</p>)}
               </div>
-              <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-5 text-sm text-muted-foreground">
+              <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
                 <span>Explore more tools &amp; guides:</span>
                 <Link href="/tools" prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>All free tools</Link>
                 {getOtherTools(props.slug).map((tool) => (

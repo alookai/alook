@@ -338,7 +338,7 @@ export function WebMobileWelcomeDialog({
               <Bot className="size-5" />
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-sm font-medium leading-tight text-foreground">
+              <span className="truncate text-sm font-medium leading-snug text-foreground">
                 I want to have bots
               </span>
               <span className="truncate text-xs leading-snug text-muted-foreground">
@@ -364,7 +364,7 @@ export function WebMobileWelcomeDialog({
               <MessageSquare className="size-5" />
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-sm font-medium leading-tight text-foreground">
+              <span className="truncate text-sm font-medium leading-snug text-foreground">
                 I just want to chat
               </span>
               <span className="truncate text-xs leading-snug text-muted-foreground">

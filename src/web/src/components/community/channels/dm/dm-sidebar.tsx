@@ -245,7 +245,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         )}
         <div className="ml-3 min-w-0 flex-1 text-left">
           <div className="flex items-center">
-            <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
+            <span className="min-w-0 truncate -my-0.5 py-0.5 text-sm leading-tight text-foreground">{dm.name}</span>
           </div>
           {showBotWorkingBadge && dm.userId ? (
             <div data-slot="dm-sidebar-subtitle" className={cn(styles.subtitle, "flex items-center leading-3.75")}>

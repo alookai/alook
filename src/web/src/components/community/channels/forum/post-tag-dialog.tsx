@@ -58,8 +58,8 @@ function PostTagEditorBody({
   const atTagLimit = ordinaryTagCount >= MAX_FORUM_TAGS_PER_POST
   const content = (
     <>
-      <div className="space-y-1">
-        <p className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground">TAGS</p>
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-muted-foreground">Tags</p>
 
         <div
           className="flex flex-wrap items-center gap-1.5"
@@ -109,7 +109,7 @@ function PostTagEditorBody({
                 className="h-11 border-0 bg-transparent px-1 pr-16 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
                 disabled={busy || atTagLimit}
               />
-              <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center text-[11px] text-muted-foreground">
+              <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center text-2xs text-muted-foreground">
                 {busy ? "Saving…" : atTagLimit ? `${MAX_FORUM_TAGS_PER_POST} tags max` : "Add"}
               </span>
             </div>
@@ -132,7 +132,7 @@ function PostTagEditorBody({
             disabled={busy || atTagLimit}
           />
 
-          <p className="text-right text-[11px] text-muted-foreground">
+          <p className="text-right text-2xs text-muted-foreground">
             {busy ? "Saving…" : "↵ to add · saves on close"}
           </p>
         </>

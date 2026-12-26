@@ -759,7 +759,6 @@ body[data-landing-page] {
   --landing-crt-bg: #1f1c18;
   --landing-phosphor: #f1e3c2;
   --tw-blob-theme: #e9dfcb;
-  --font-crt: var(--font-sans);
   background-color: var(--landing-bg) !important;
   background-image: var(--tn-paper-grid-image) !important;
   background-size: var(--tn-paper-grid-size) !important;
@@ -801,7 +800,7 @@ body[data-landing-page] {
 @media (max-width: 639px) {
   .alook-tn .landing .hero-section :where(h1) {
     font-size: clamp(30px, 8.6vw, 38px) !important;
-    line-height: 1.02 !important;
+    line-height: 1.1 !important;
   }
 
   .alook-tn .landing [data-slot="landing-closing"] h2 {

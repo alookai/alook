@@ -309,7 +309,7 @@ export function CreateGroupDmDialog({
           </PeoplePickerBody>
         </ScrollArea>
 
-        <DialogFooter className="shrink-0 border-t border-border px-5 py-3">
+        <DialogFooter className="shrink-0 px-5 py-3">
           <Button variant="outline" onClick={resetAndClose} disabled={submitting}>
             Cancel
           </Button>

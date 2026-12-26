@@ -29,8 +29,11 @@ describe("App Store capture document and poster entry", () => {
     const document = documentFor(<CaptureLayout><main>Capture content</main></CaptureLayout>)
     expect(document.documentElement.lang).toBe("en")
     expect([...document.documentElement.classList]).toEqual([
-      "--font-dm-sans", "--font-dm-mono", "--font-instrument-serif", "--font-caveat",
-      "--font-vt323", "--font-literata", "antialiased",
+      "--font-dm-sans",
+      "--font-dm-mono",
+      "--font-caveat",
+      "--font-literata",
+      "antialiased",
     ])
     expect(document.body.querySelector("main")?.textContent).toBe("Capture content")
   })

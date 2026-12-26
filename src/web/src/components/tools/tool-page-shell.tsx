@@ -93,7 +93,7 @@ export function ToolWorkbenchSection({ ariaLabel, mode, onModeChange, modeAriaLa
 }
 
 export function ToolSteps({ children, className }: { children: ReactNode; className?: string }) {
-  return <ol className={`m-0 flex min-w-0 list-none flex-col divide-y divide-border p-0 ${className ?? ""}`}>{children}</ol>
+  return <ol className={`m-0 flex min-w-0 list-none flex-col gap-2 px-0 py-1 ${className ?? ""}`}>{children}</ol>
 }
 
 export function ToolStep({ step, title, hint, status = "active", action, children }: { step: number; title: string; hint?: string; status?: "active" | "done" | "idle"; action?: ReactNode; children: ReactNode }) {
@@ -125,7 +125,7 @@ export function ToolAdvancedDisclosure({ label, summary, defaultOpen, children }
         </span>
         <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
-      <div className="flex flex-col gap-3.5 border-t border-border/60 bg-muted/15 px-4 py-3.5 sm:px-5">{children}</div>
+      <div className="flex flex-col gap-3.5 bg-muted/20 px-4 py-3.5 sm:px-5">{children}</div>
     </details>
   )
 }
@@ -231,7 +231,7 @@ export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: 
         <span className="inline-flex items-center gap-2"><Code2Icon className="size-3.5" aria-hidden="true" /><span>{label}</span></span>
         <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
-      <div className="flex flex-col gap-2.5 border-t border-border/60 bg-muted/15 px-4 py-3">
+      <div className="flex flex-col gap-2.5 bg-muted/20 px-4 py-3">
         <pre className="m-0 rounded-lg bg-muted px-3 py-2.5 font-mono text-xs leading-normal wrap-break-word whitespace-pre-wrap" data-testid={testId}><code>{snippet}</code></pre>
         <div>
           <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={onCopy}>
@@ -376,11 +376,11 @@ export function ToolAuditScoreCard({ score, grade, scoreLabel, progressLabel, su
       {sorted.length === 0 ? (
         <div className="p-5 text-sm text-muted-foreground">{emptyHint}</div>
       ) : (
-        <ul className="m-0 flex list-none flex-col divide-y divide-border p-0" data-testid="audit-diagnostics">
+        <ul className="m-0 flex list-none flex-col gap-2 px-0 py-2" data-testid="audit-diagnostics">
           {sorted.map((item) => {
             const meta = STATUS_META[item.status]
             return (
-              <li key={item.id} className="flex flex-col gap-1 px-4 py-3 sm:px-5">
+              <li key={item.id} className="flex flex-col gap-1 px-4 py-2 sm:px-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-sm font-semibold">
                     {item.status === "error" ? <AlertCircle className="size-4 text-destructive" aria-hidden="true" /> : item.status === "warning" ? <TriangleAlertIcon className="size-4 text-warning" aria-hidden="true" /> : <Check className="size-4 text-primary" aria-hidden="true" />}

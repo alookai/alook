@@ -17,10 +17,10 @@ import {
 import { cn } from "@/lib/utils"
 
 const ESTIMATED_DESKTOP_INSTALLER_SIZE = {
-  macos: "~10 MB",
-  windows: "~5 MB",
+  macos: "~10\u00A0MB",
+  windows: "~5\u00A0MB",
   linux: undefined,
-  default: "~10 MB",
+  default: "~10\u00A0MB",
 } as const
 
 export { ESTIMATED_DESKTOP_INSTALLER_SIZE }
@@ -39,7 +39,7 @@ export function formatInstallerSizeLabel(bytes?: number): string | undefined {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return undefined
   const mb = bytes / 1_000_000
   if (mb < 0.1) return undefined
-  return mb < 9.95 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`
+  return mb < 9.95 ? `${mb.toFixed(1)}\u00A0MB` : `${Math.round(mb)}\u00A0MB`
 }
 
 export function InstallerSizeBadge({

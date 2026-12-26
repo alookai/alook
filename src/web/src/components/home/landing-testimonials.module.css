@@ -17,10 +17,10 @@
 
 .intro h2 {
   max-width: 760px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(3rem, 4.6vw, 5rem);
   font-weight: 400;
-  line-height: 0.98;
+  line-height: 1.1;
   letter-spacing: -0.025em;
   text-wrap: balance;
 }

@@ -29,7 +29,7 @@ export function BlogEndCta({
               {copy.headlineLead}
               <HandAccent>{copy.headlineAccent}</HandAccent>
             </h2>
-            <p className="mt-2 max-w-xl text-sm sm:text-[15px] leading-relaxed text-muted-foreground">
+            <p className="mt-2 max-w-xl text-sm sm:text-base leading-relaxed text-muted-foreground">
               {copy.description}
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">

@@ -50,7 +50,7 @@ const HTML_ALIASES: Record<string, { tag: string; className: string }> = {
   ul: { tag: "ul", className: "m-0 list-disc space-y-1 pl-5 text-sm text-foreground" },
   ol: { tag: "ol", className: "m-0 list-decimal space-y-1 pl-5 text-sm text-foreground" },
   li: { tag: "li", className: "leading-relaxed" },
-  code: { tag: "code", className: "rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground" },
+  code: { tag: "code", className: "rounded bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground" },
 }
 const SVG_URL_ID_RE = /url\(\s*['"]?#([A-Za-z_][A-Za-z0-9_.:-]*)['"]?\s*\)/gi
 
@@ -221,7 +221,7 @@ export function renderGenUiNode(
     }
     case "Code":
       return props.inline
-        ? <code key={key} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{renderKids()}</code>
+        ? <code key={key} className={HTML_ALIASES.code.className}>{renderKids()}</code>
         : <pre key={key} className="m-0 max-w-full overflow-x-auto scrollbar-none rounded-xl border border-border px-3.5 py-3 font-mono text-xs leading-relaxed text-foreground" style={{ background: "var(--surface-recessed)" }}><code>{renderKids()}</code></pre>
     case "Details":
       return (

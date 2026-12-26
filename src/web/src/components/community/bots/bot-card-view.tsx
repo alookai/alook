@@ -147,7 +147,7 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
               {bot.lastRefreshContextAt && (
                 <>
                   <span aria-hidden className={cn("shrink-0", different && "@max-md:order-2")}>·</span>
-                  <span className={cn("shrink-0", different && "@max-md:order-2")}>
+                  <span className={cn("shrink-0 tabular-nums", different && "@max-md:order-2")}>
                     {formatAwakeDuration(bot.lastRefreshContextAt)}
                   </span>
                 </>

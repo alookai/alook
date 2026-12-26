@@ -13,6 +13,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { COMPARE_PAGES } from "@/lib/compare"
 import { cn } from "@/lib/utils"
 import { CompetitorMark } from "./competitor-mark"
+import editorial from "@/styles/public-editorial.module.css"
 import styles from "./compare-pages.module.css"
 
 const HUB_SCHEMA_JSON = serializeJsonLd({
@@ -53,7 +54,7 @@ export function CompareHubView() {
     <DirectoryPageShell currentPath="/compare" schemaJson={HUB_SCHEMA_JSON}>
       <div className={styles.heroBand}>
         <section className={`${styles.inner} ${styles.hubHero}`} aria-labelledby="compare-hub-heading">
-          <p className={styles.eyebrow}>Compare · Honest fit guide</p>
+          <p className={editorial.eyebrow}>Compare · Honest fit guide</p>
           <h1 id="compare-hub-heading">
             <HandAccent>Alook</HandAccent> vs other agent workspaces
           </h1>
@@ -63,13 +64,13 @@ export function CompareHubView() {
         </section>
       </div>
 
-      <div className={styles.editorialBody}>
+      <div className={editorial.editorialBody}>
         <div className={styles.bodyInner}>
-          <section className={styles.section} aria-label="Interactive workspace preview">
-            <div className={styles.sectionHeader}>
-              <p className={styles.eyebrow}>Interactive preview</p>
-              <h2>One shared room for teammates, clients, and local AI</h2>
-              <p className={styles.sectionLead}>
+          <section className={editorial.section} aria-label="Interactive workspace preview">
+            <div className={editorial.sectionHeader}>
+              <p className={editorial.eyebrow}>Interactive preview</p>
+              <h2 className={styles.sectionHeadingSpaced}>One shared room for teammates, clients, and local AI</h2>
+              <p className={editorial.sectionLead}>
                 Try the live workspace below — click channels, inspect Alli&apos;s profile and Bot log, or message the room directly.
               </p>
             </div>
@@ -80,11 +81,11 @@ export function CompareHubView() {
             />
           </section>
 
-          <section className={styles.section} aria-labelledby="compare-index-heading">
-            <div className={styles.sectionHeader}>
-              <p className={styles.eyebrow}>Side-by-side guides</p>
-              <h2 id="compare-index-heading">Pick a comparison</h2>
-              <p className={styles.sectionLead}>
+          <section className={editorial.section} aria-labelledby="compare-index-heading">
+            <div className={editorial.sectionHeader}>
+              <p className={editorial.eyebrow}>Side-by-side guides</p>
+              <h2 id="compare-index-heading" className={styles.sectionHeadingSpaced}>Pick a comparison</h2>
+              <p className={editorial.sectionLead}>
                 Every guide breaks down where agents run, who holds your keys, how teammates join, and when another tool is the better fit.
               </p>
             </div>
@@ -124,9 +125,9 @@ export function CompareHubView() {
             </nav>
           </section>
 
-          <section className={`${styles.section} ${styles.closingSection}`} aria-label="Get started with Alook">
+          <section className={`${editorial.section} ${styles.closingSection}`} aria-label="Get started with Alook">
             <div className={styles.closingCopy}>
-              <p className={styles.eyebrow}>Local-first · Open source</p>
+              <p className={editorial.eyebrow}>Local-first · Open source</p>
               <h2>
                 Bring the agents you already run into one <HandAccent>room</HandAccent>
               </h2>

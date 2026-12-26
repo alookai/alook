@@ -105,8 +105,8 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
   position: relative;
   display: inline-grid;
   align-items: center;
-  padding-block: 0.08em;
-  margin-block: -0.08em;
+  padding-block: 0.16em;
+  margin-block: -0.16em;
   overflow: hidden;
 }
 
@@ -312,7 +312,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 }
 
 .sectionMuted {
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(1.35rem, 2.2vw, 2rem);
   font-weight: 400;
   letter-spacing: -0.015em;
@@ -326,11 +326,11 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 .hero h1 {
   max-width: 740px;
   margin-top: 16px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(4rem, 4.8vw, 6.5rem);
   font-weight: 400;
   letter-spacing: -0.035em;
-  line-height: 0.86;
+  line-height: 1.08;
 }
 
 .hero h1 span {
@@ -371,11 +371,11 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 .closingCta h2 {
   max-width: 760px;
   margin-top: 16px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(3rem, 5.8vw, 5.7rem);
   font-weight: 400;
   letter-spacing: -0.025em;
-  line-height: 0.92;
+  line-height: 1.1;
 }
 
 .sectionIntro > p {
@@ -545,11 +545,11 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 
 .faqIntro h2 {
   margin-top: 16px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(3rem, 4.6vw, 5rem);
   font-weight: 400;
   letter-spacing: -0.025em;
-  line-height: 0.92;
+  line-height: 1.1;
   text-wrap: balance;
 }
 
@@ -561,14 +561,10 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
   line-height: 1.7;
 }
 
-/* The questions sit in one shared machine-case Card; rows are split by hairlines inside it. */
+/* The questions sit in one shared machine-case Card; spacing carries row rhythm without doubled hairlines. */
 .faqList {
-  gap: 0;
-  padding: 0 24px;
-}
-
-.faqItem + .faqItem {
-  border-top: 1px solid var(--landing-border);
+  gap: 6px;
+  padding: 12px 24px;
 }
 
 /* The theme resets landing <p> to the sans; the kicker is a label, so it keeps the mono face. */
@@ -1105,7 +1101,7 @@ main.page > .footer {
 
   .hero h1 {
     font-size: clamp(3.6rem, 14vw, 4.4rem);
-    line-height: 0.88;
+    line-height: 1.08;
   }
 
   .heroActions {

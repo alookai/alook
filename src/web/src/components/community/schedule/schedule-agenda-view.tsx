@@ -75,7 +75,7 @@ export function ScheduleLedgerEventBody({
         <div
           data-schedule-ack-result="preview"
           className={cn(
-            "flex items-start gap-1.5 rounded-md border border-border/55 bg-muted/40 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5",
+            "flex items-start gap-1.5 rounded-r-md border-l-2 border-approval-pass/60 bg-muted/35 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5",
             constrainCopy && "max-w-2xl",
           )}
         >
@@ -156,7 +156,7 @@ export function ScheduleAgendaView({
         <div
           key={rangeKey ?? "agenda"}
           data-testid={tid.scheduleAgenda}
-          className={cn("flex flex-col divide-y divide-border/70 pb-6", rangeMotionClass)}
+          className={cn("flex flex-col gap-8 pt-2 pb-6", rangeMotionClass)}
         >
           {groups.map((group) => {
             const heading = formatAgendaDayLabel(group.date, now)
@@ -164,7 +164,7 @@ export function ScheduleAgendaView({
               <section
                 key={group.dayKey}
                 aria-label={`${heading.primary} ${heading.secondary}`}
-                className="grid min-w-0 gap-2 px-4 py-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-6 sm:px-6 sm:py-5"
+                className="grid min-w-0 gap-3 px-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-6 sm:px-6"
               >
                 <div className="flex items-center gap-3 sm:items-start sm:pt-2.5">
                   <div
@@ -180,7 +180,7 @@ export function ScheduleAgendaView({
                   <div className="flex min-w-0 flex-col">
                     <h2
                       className={cn(
-                        "text-sm leading-tight font-semibold tabular-nums",
+                        "text-sm leading-snug font-semibold tabular-nums",
                         heading.isToday ? "text-primary" : "text-foreground",
                       )}
                     >
@@ -192,13 +192,13 @@ export function ScheduleAgendaView({
                   </div>
                 </div>
 
-                <div className="flex min-w-0 flex-col divide-y divide-border/40">
+                <div className="flex min-w-0 flex-col gap-3">
                   {group.items.map((occurrence) => {
                     const { event } = occurrence
                     const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
                     const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
                     return (
-                      <div key={occurrence.occurrenceKey} className="py-1 first:pt-0 last:pb-0">
+                      <div key={occurrence.occurrenceKey}>
                         <div
                           role="button"
                           tabIndex={0}

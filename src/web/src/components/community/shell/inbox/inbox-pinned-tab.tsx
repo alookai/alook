@@ -139,10 +139,10 @@ function InboxPinnedSkeleton() {
           styles.deckCard,
         )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/35 px-4 pt-3.5 pb-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-2">
           <div className="flex min-w-0 items-center gap-2">
             <Pin aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-semibold leading-none tracking-tight text-foreground">Pinned</span>
+            <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">Pinned</span>
           </div>
           <Skeleton className="h-3 w-12 rounded" />
         </div>
@@ -224,10 +224,10 @@ export function InboxPinnedTab({
               styles.deckCard,
             )}
           >
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/35 px-4 pt-3.5 pb-2.5">
+            <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-2">
               <div className="flex min-w-0 items-center gap-2">
                 <Pin aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate text-sm font-semibold leading-none tracking-tight text-foreground">
+                <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
                   Pinned
                 </span>
               </div>
@@ -274,7 +274,7 @@ export function InboxPinnedTab({
                             <div className="flex items-center gap-1.5">
                               <span
                                 className={cn(
-                                  "min-w-0 truncate text-sm leading-tight",
+                                  "min-w-0 truncate text-sm leading-snug",
                                   item.unread ? "font-semibold text-foreground" : "font-medium text-foreground/90",
                                 )}
                               >
@@ -291,7 +291,7 @@ export function InboxPinnedTab({
                                     data-slot="inbox-pinned-unread-count"
                                     className={cn(
                                       styles.pinnedUnreadBadge,
-                                      "grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-primary px-1 font-bold text-primary-foreground",
+                                      "grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-primary px-1 font-bold tabular-nums text-primary-foreground",
                                     )}
                                   >
                                     {item.unreadCount > 99 ? "99+" : item.unreadCount}

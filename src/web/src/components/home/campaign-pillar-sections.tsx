@@ -73,20 +73,18 @@ export function CampaignPillarSections({ pillar }: { pillar: CampaignPillarConte
     <div
       id="guide"
       data-testid="campaign-pillar-sections"
-      className="border-t border-(--landing-border) bg-(--landing-bg) text-(--landing-text)"
+      className="bg-(--landing-bg) text-(--landing-text)"
     >
-      <div className={cn(styles.siteContainer, "divide-y divide-(--landing-border)")}>
+      <div className={cn(styles.siteContainer)}>
         <PillarSection
           id="pillar-opener-heading"
           eyebrow={pillar.opener.eyebrow}
           heading={pillar.opener.heading}
         >
-          <div className="mt-5 max-w-3xl space-y-5">
-            <Card className="p-5 sm:p-6">
-              <p className="text-base font-medium leading-relaxed text-(--landing-text) sm:text-lg">
-                {pillar.opener.directAnswer}
-              </p>
-            </Card>
+          <div className="mt-6 max-w-[65ch] space-y-5">
+            <p className="border-l-2 border-(--landing-accent) pl-5 text-base font-medium leading-relaxed text-(--landing-text) sm:text-lg">
+              {pillar.opener.directAnswer}
+            </p>
             <div className="space-y-4 text-base leading-relaxed text-(--landing-text-muted)">
               {pillar.opener.paragraphs.map((paragraph) => (
                 <p key={paragraph}>{paragraph}</p>
@@ -197,9 +195,9 @@ export function CampaignPillarSections({ pillar }: { pillar: CampaignPillarConte
             </div>
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
               {pillar.setupSteps.notes.map((note) => (
-                <Card key={note} className="p-5">
-                  <p className="text-sm leading-relaxed text-(--landing-text-muted)">{note}</p>
-                </Card>
+                <p key={note} className="rounded-xl bg-muted/40 p-4 text-sm leading-relaxed text-(--landing-text-muted)">
+                  {note}
+                </p>
               ))}
             </div>
           </PillarSection>

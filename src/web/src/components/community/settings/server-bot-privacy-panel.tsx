@@ -3,10 +3,10 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { toast } from "sonner"
 import { MessageSquareLock } from "@/components/icons/lucide"
-import { Card, CardContent } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { toastApiError } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
@@ -31,61 +31,55 @@ export function ServerBotPrivacyView({
   onToggleAllowWithoutOwner: (checked: boolean) => void
 }) {
   return (
-    <div className="space-y-4">
-      <Card size="sm">
-        <CardContent className="flex items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <div className="text-sm font-medium text-foreground">
-              Hide my bots
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              On by default. Your bots appear like regular members in this server. You still see their details on their profile.
-            </p>
+    <div className="space-y-6">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <div className="text-sm font-medium text-foreground">
+            Hide my bots
           </div>
-          <Switch
-            data-testid={tid.serverHideMyBotsSwitch}
-            aria-label="Hide my bots"
-            checked={hideMyBots}
-            disabled={disabled}
-            onCheckedChange={onToggleHideMyBots}
-            className="mt-0.5"
-          />
-        </CardContent>
-      </Card>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            On by default. Your bots appear like regular members in this server. You still see their details on their profile.
+          </p>
+        </div>
+        <Switch
+          data-testid={tid.serverHideMyBotsSwitch}
+          aria-label="Hide my bots"
+          checked={hideMyBots}
+          disabled={disabled}
+          onCheckedChange={onToggleHideMyBots}
+          className="mt-0.5 shrink-0"
+        />
+      </div>
 
-      <Card size="sm">
-        <CardContent className="flex items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <div className="text-sm font-medium text-foreground">
-              Let others add my bots to private channels I&apos;m not in
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Off by default. When off, someone can only invite your bots into a private channel after you are already in it, and leaving removes your bots too.
-            </p>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <div className="text-sm font-medium text-foreground">
+            Let others add my bots to private channels I&apos;m not in
           </div>
-          <Switch
-            data-testid={tid.serverBotPrivacySwitch}
-            aria-label="Let others add my bots to private channels I'm not in"
-            checked={allowWithoutOwner}
-            disabled={disabled}
-            onCheckedChange={onToggleAllowWithoutOwner}
-            className="mt-0.5"
-          />
-        </CardContent>
-      </Card>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Off by default. When off, someone can only invite your bots into a private channel after you are already in it, and leaving removes your bots too.
+          </p>
+        </div>
+        <Switch
+          data-testid={tid.serverBotPrivacySwitch}
+          aria-label="Let others add my bots to private channels I'm not in"
+          checked={allowWithoutOwner}
+          disabled={disabled}
+          onCheckedChange={onToggleAllowWithoutOwner}
+          className="mt-0.5 shrink-0"
+        />
+      </div>
 
-      <Card size="sm" className="bg-muted/35">
-        <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
-          <MessageSquareLock className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            {allowWithoutOwner
-              ? unattendedChannelCount > 0
-                ? `Your bots are currently in ${unattendedChannelCount} private ${unattendedChannelCount === 1 ? "channel" : "channels"} without you. Turning this off will add you to those channels.`
-                : "Others in this server can invite your bots into private channels even if you are not a member."
-              : "Your bots only join private channels you belong to in this server."}
-          </span>
-        </CardContent>
-      </Card>
+      <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
+        <MessageSquareLock className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          {allowWithoutOwner
+            ? unattendedChannelCount > 0
+              ? `Your bots are currently in ${unattendedChannelCount} private ${unattendedChannelCount === 1 ? "channel" : "channels"} without you. Turning this off will add you to those channels.`
+              : "Others in this server can invite your bots into private channels even if you are not a member."
+            : "Your bots only join private channels you belong to in this server."}
+        </span>
+      </div>
     </div>
   )
 }

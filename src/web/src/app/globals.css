@@ -3,6 +3,12 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "../components/brand/technostalgia.css";
 
+@supports (width: 1ic) {
+  :root {
+    --measure-prose: min(65ch, 40ic);
+  }
+}
+
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
     --ease-spring-snappy: linear(
@@ -21,9 +27,8 @@
   --font-sans: var(--font-dm-sans);
   --font-mono: var(--font-dm-mono);
   --font-heading: var(--font-dm-sans);
-  --font-display: var(--font-instrument-serif);
-  --font-news: var(--font-literata);
   --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
+  --measure-prose: 65ch;
   --radius-xs: 0.125rem;
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -268,7 +273,6 @@
   --landing-border: oklch(0.15 0.01 55 / 12%);
   --landing-crt-bg: oklch(0.08 0.008 55);
   --landing-phosphor: oklch(0.75 0.18 80);
-  --font-crt: var(--font-vt323);
 
   /* 3D typewriter tokens */
   --tw-body: oklch(0.25 0.01 60);
@@ -1135,6 +1139,7 @@
   h6 {
     @apply font-heading;
     letter-spacing: -0.015em;
+    text-wrap: balance;
   }
 
   h1 {
@@ -1159,70 +1164,94 @@
 
   p {
     line-height: 1.6;
+    text-wrap: pretty;
   }
 }
 
 /* Markdown content styles */
 .markdown {
-  line-height: 1.7;
+  line-height: 1.6;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-.markdown>*:first-child {
+.markdown > :first-child,
+.message-markdown-blocks > :first-child {
   margin-top: 0;
 }
 
-.markdown>*:last-child {
+.markdown > :last-child,
+.message-markdown-blocks > :last-child {
   margin-bottom: 0;
 }
 
 .markdown h1,
 .markdown h2,
 .markdown h3,
-.markdown h4 {
+.markdown h4,
+.markdown h5,
+.markdown h6 {
   font-weight: 600;
-  letter-spacing: -0.015em;
-  margin-bottom: 0.5em;
+  max-width: 65ch;
 }
 
 .markdown h1 {
   font-size: 1.5em;
   line-height: 1.2;
-  margin-top: 1.5em;
+  letter-spacing: -0.02em;
+  margin: 1.5em 0 0.45em;
 }
 
 .markdown h2 {
   font-size: 1.25em;
   line-height: 1.25;
-  margin-top: 1.35em;
+  letter-spacing: -0.015em;
+  margin: 1.5em 0 0.4em;
 }
 
 .markdown h3 {
   font-size: 1.1em;
   line-height: 1.3;
-  margin-top: 1.25em;
+  letter-spacing: -0.015em;
+  margin: 1.35em 0 0.35em;
 }
 
 .markdown h4 {
   font-size: 1em;
-  line-height: 1.3;
-  margin-top: 1.15em;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin: 1.2em 0 0.3em;
+}
+
+.markdown h5 {
+  font-size: 0.9375em;
+  line-height: 1.35;
+  letter-spacing: 0;
+  margin: 1.1em 0 0.25em;
+}
+
+.markdown h6 {
+  font-size: 0.875em;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--muted-foreground);
+  margin: 1em 0 0.25em;
 }
 
 .markdown p,
 .markdown [data-md-p] {
-  margin-top: 0.5em;
-  margin-bottom: 0.5em;
+  margin-top: 0;
+  margin-bottom: 0.6em;
   max-width: 65ch;
   overflow-wrap: anywhere;
 }
 
 .markdown ul,
 .markdown ol {
-  margin-top: 0.5em;
-  margin-bottom: 0.5em;
-  padding-left: 1em;
+  margin-top: 0;
+  margin-bottom: 0.6em;
+  padding-left: 1.1em;
+  max-width: 65ch;
 }
 
 .markdown ul {
@@ -1231,6 +1260,10 @@
 
 .markdown ol {
   list-style-type: decimal;
+}
+
+.markdown ol > li::marker {
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown li {
@@ -1251,7 +1284,7 @@
 
 .markdown code:not(pre code) {
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: 0.875em;
   padding: 0.15em 0.35em;
   border-radius: 0.3em;
   background: var(--muted);
@@ -1263,7 +1296,7 @@
   margin-bottom: 0.75em;
   border-radius: 0.5em;
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.85em;
   line-height: 1.6;
   max-width: 100%;
@@ -1272,7 +1305,7 @@
 
 .markdown pre code {
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: inherit;
   line-height: inherit;
 }
@@ -1283,8 +1316,9 @@
 }
 
 .markdown blockquote {
-  margin-top: 0.5em;
-  margin-bottom: 0.5em;
+  margin-top: 0;
+  margin-bottom: 0.6em;
+  max-width: 65ch;
   padding-left: 0.75em;
   border-left: 2px solid var(--border);
   color: var(--muted-foreground);

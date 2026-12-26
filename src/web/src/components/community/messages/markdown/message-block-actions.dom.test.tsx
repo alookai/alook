@@ -1438,14 +1438,15 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(actionBar).not.toBeNull()
     const expandBtn = longBqView.getByRole("button", { name: "Expand quote" })
     expect(expandBtn).toHaveAttribute("aria-pressed", "false")
-    expect(bqContent.className).toContain("max-h-10")
+    expect(bqContent.className).toContain("line-clamp-2")
+    expect(bqContent.className).not.toContain("max-h-10")
 
     fireEvent.click(expandBtn)
     expect(jumpToSeq).not.toHaveBeenCalled()
     const collapseBtn = longBqView.getByRole("button", { name: "Collapse quote" })
     expect(collapseBtn).toHaveAttribute("aria-pressed", "true")
     expect(bq).toHaveAttribute("data-expanded", "true")
-    expect(bqContent.className).not.toContain("max-h-10")
+    expect(bqContent.className).not.toContain("line-clamp-2")
 
     fireEvent.click(collapseBtn)
     expect(jumpToSeq).not.toHaveBeenCalled()

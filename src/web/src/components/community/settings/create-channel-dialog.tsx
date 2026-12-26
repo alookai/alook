@@ -273,11 +273,9 @@ export function CreateChannelDialog({
                 {options.map((o) => (
                   <FieldLabel
                     key={o.value}
+                    variant="option"
                     data-selected={type === o.value || undefined}
-                    className={[
-                      "flex w-full items-center gap-3 rounded-lg border p-2 text-left cursor-pointer transition-colors",
-                      type === o.value ? "bg-accent" : "hover:bg-accent/40",
-                    ].join(" ")}
+                    className="items-center gap-3 p-2"
                   >
                     <RadioGroupItem value={o.value} />
                     <EntityIcon kind={o.value} className="size-4 shrink-0 text-muted-foreground" />
@@ -322,7 +320,7 @@ export function CreateChannelDialog({
                 {advancedOpen && (
                   <div
                     id={advancedPanelId}
-                    className="mt-2.5 space-y-3 rounded-lg border border-border/60 bg-muted/25 p-3"
+                    className="mt-2.5 space-y-3 rounded-xl bg-muted/30 p-3"
                   >
                     {permissionFields}
                   </div>

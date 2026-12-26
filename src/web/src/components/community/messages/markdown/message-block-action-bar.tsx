@@ -113,7 +113,7 @@ export function MessageBlockActionBar({
           {(hasLeading || isCode) && (
             <div
               className={cn(
-                "min-w-0 flex-1 truncate select-none text-xs leading-none",
+                "min-w-0 flex-1 truncate select-none text-xs leading-snug",
                 isCode ? "font-mono tracking-wide" : "tabular-nums text-muted-foreground/70",
               )}
             >

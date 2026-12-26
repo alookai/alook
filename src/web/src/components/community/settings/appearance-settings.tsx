@@ -7,7 +7,6 @@ import { useTheme } from "next-themes"
 import { Card } from "@/components/ui/card"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
-import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTextScale } from "@/hooks/use-text-scale"
@@ -219,9 +218,9 @@ export function AppearanceSettings() {
         </div>
       </FieldSet>
 
-      {/* 3. Settings Form — reused @/components/ui Card, Separator, Label, Tabs */}
-      <Card className="gap-0 bg-card/40 py-0" data-slot="appearance-settings-group">
-        <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
+      {/* 3. Settings Form — grouped Technostalgia panel without internal hairlines */}
+      <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-3 py-2 sm:px-4">
           <Label id="appearance-text-size-label">Text size</Label>
           <Tabs
             value={activeScaleId}
@@ -246,9 +245,7 @@ export function AppearanceSettings() {
           </Tabs>
         </div>
 
-        <Separator />
-
-        <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-3 py-2 sm:px-4">
           <Label id="appearance-style-label">Style</Label>
           <Tabs
             value={activeStyle}

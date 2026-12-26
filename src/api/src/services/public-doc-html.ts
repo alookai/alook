@@ -85,7 +85,10 @@ body {
   min-height: 100%;
   background: var(--paper);
   color: var(--ink);
-  font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  text-autospace: normal;
   -webkit-font-smoothing: antialiased;
 }
 .doc-shell {
@@ -98,7 +101,8 @@ body {
 }
 .doc-article {
   width: 100%;
-  max-width: 68ch;
+  max-width: 65ch;
+  max-width: min(65ch, 40ic);
   margin: 0 auto;
 }
 .doc-title {
@@ -108,12 +112,12 @@ body {
   letter-spacing: -0.025em;
   line-height: 1.18;
   color: var(--ink);
+  text-wrap: balance;
 }
 .doc-meta {
-  margin: 0 0 28px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--line);
+  margin: 0 0 32px;
   font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 .doc-prose {
@@ -126,16 +130,18 @@ body {
 }
 .doc-prose > :first-child { margin-top: 0; }
 .doc-prose p, .doc-prose ul, .doc-prose ol, .doc-prose blockquote, .doc-prose aside, .doc-prose figure { margin-block: 1rem; }
+.doc-prose p { text-wrap: pretty; }
 .doc-prose h1, .doc-prose h2, .doc-prose h3, .doc-prose h4 {
   font-weight: 600;
   letter-spacing: -0.02em;
-  line-height: 1.28;
-  margin: 2.25rem 0 0.75rem;
   scroll-margin-top: 2rem;
+  text-wrap: balance;
 }
-.doc-prose h1 { font-size: 1.625rem; }
-.doc-prose h2 { font-size: 1.375rem; }
-.doc-prose h3 { font-size: 1.125rem; margin-top: 1.75rem; }
+.doc-prose h1 { font-size: 1.625rem; line-height: 1.2; margin: 2.25rem 0 0.65rem; }
+.doc-prose h2 { font-size: 1.375rem; line-height: 1.25; margin: 2.25rem 0 0.55rem; }
+.doc-prose h3 { font-size: 1.125rem; line-height: 1.3; margin: 1.75rem 0 0.45rem; }
+.doc-prose h4 { font-size: 1rem; line-height: 1.35; letter-spacing: -0.01em; margin: 1.5rem 0 0.35rem; }
+.doc-prose :is(h1, h2, h3, h4) + :is(p, ul, ol, blockquote) { margin-top: 0; }
 .doc-prose a {
   color: var(--blue-side);
   text-decoration: underline;
@@ -159,8 +165,9 @@ body {
 .doc-prose ol > li { margin-block: 0.45rem; }
 .doc-prose ol > li::marker {
   color: var(--muted);
-  font-family: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.875em;
+  font-variant-numeric: tabular-nums;
 }
 .doc-prose .doc-task-list { padding-left: 0; }
 .doc-prose .doc-task-list > li { display: flex; align-items: flex-start; gap: 0.6rem; margin-block: 0.45rem; }
@@ -183,7 +190,7 @@ body {
 .doc-prose blockquote {
   margin-inline: 0;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--line);
+  border: 0;
   border-left: 3px solid var(--blue);
   border-radius: 0 12px 12px 0;
   background: var(--well);
@@ -221,8 +228,8 @@ body {
 .doc-prose .doc-callout-body > :first-child { margin-top: 0; }
 .doc-prose .doc-callout-body > :last-child { margin-bottom: 0; }
 .doc-prose :not(pre) > code {
-  font-family: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.86em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875em;
   background: var(--well);
   border-radius: 4px;
   padding: 0.12rem 0.32rem;
@@ -275,7 +282,7 @@ body {
   padding: 0.9rem 1rem;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  font-family: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.85rem;
   line-height: 1.65;
 }
@@ -289,8 +296,7 @@ body {
   background: var(--paper-raised);
 }
 .doc-prose table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-.doc-prose th, .doc-prose td { padding: 0.55rem 0.85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); overflow-wrap: break-word; word-break: normal; }
-.doc-prose tr > :last-child { border-right: 0; }
+.doc-prose th, .doc-prose td { padding: 0.55rem 0.85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; word-break: normal; }
 .doc-prose tbody tr:last-child td { border-bottom: 0; }
 .doc-prose th { background: var(--well); font-weight: 600; white-space: nowrap; }
 .doc-prose td { max-width: 24rem; }
@@ -300,7 +306,8 @@ body {
 .doc-toc { display: none; }
 @media (min-width: 1024px) {
   .doc-shell[data-has-toc="true"] {
-    grid-template-columns: minmax(0, 68ch) 210px;
+    grid-template-columns: minmax(0, 65ch) 210px;
+    grid-template-columns: minmax(0, min(65ch, 40ic)) 210px;
     justify-content: center;
   }
   .doc-shell[data-has-toc="true"] .doc-article { margin: 0; }

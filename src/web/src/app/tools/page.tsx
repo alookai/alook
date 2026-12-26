@@ -7,7 +7,6 @@ import landing from "@/components/home/landing-page.module.css"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { ToolHeroHeader } from "@/components/tools/tool-guide-sections"
 import { buttonVariants } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import { buildBreadcrumbSchema, serializeJsonLd } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import { TOOL_CONTAINER_CLASS } from "@/lib/tools/tool-shared"
@@ -63,10 +62,10 @@ export default function ToolsHubPage() {
                 const items = group.slugs.map((s) => TOOLS_BY_SLUG.get(s)).filter((t): t is ToolCatalogEntry => Boolean(t))
                 return (
                   <div key={group.num} className="flex flex-col gap-3">
-                    <h2 className="m-0 font-mono text-xs font-semibold text-muted-foreground">{group.num} · {group.title}</h2>
-                    <div className={`grid grid-cols-1 gap-x-6 gap-y-2 ${items.length === 4 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
+                    <h2 className="m-0 font-mono text-xs font-semibold tabular-nums text-muted-foreground">{group.num} · {group.title}</h2>
+                    <div className={`grid grid-cols-1 gap-x-8 gap-y-5 ${items.length === 4 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
                       {items.map((tool) => (
-                        <Link key={tool.slug} href={tool.href} className="group flex flex-col justify-between gap-2.5 border-t border-border py-4 transition-colors hover:border-foreground/50">
+                        <Link key={tool.slug} href={tool.href} className="group -mx-3 flex flex-col justify-between gap-2.5 rounded-xl p-3 transition-colors hover:bg-foreground/4">
                           <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-mono text-xs text-muted-foreground">{tool.category}</span>
@@ -85,9 +84,9 @@ export default function ToolsHubPage() {
             </div>
           </section>
 
-          <section className="border-t border-border py-12" aria-labelledby="tools-alook-cta-heading">
+          <section className="py-12" aria-labelledby="tools-alook-cta-heading">
             <div className={TOOL_CONTAINER_CLASS}>
-              <Card className="flex flex-col gap-4 rounded-2xl border border-primary/25 bg-primary/8 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+              <div className="flex flex-col gap-4 rounded-2xl bg-primary/8 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-7">
                 <div className="flex max-w-[64ch] flex-col gap-1.5">
                   <p className="m-0 font-mono text-xs font-medium text-muted-foreground">Live rooms for humans and local agents</p>
                   <h2 id="tools-alook-cta-heading" className="m-0 font-heading text-xl font-semibold tracking-tight leading-snug sm:text-2xl">
@@ -101,7 +100,7 @@ export default function ToolsHubPage() {
                   <Link href="/download" className={buttonVariants({ size: "lg", className: "px-4" })}>Download Alook<ArrowRight className="size-4" aria-hidden="true" /></Link>
                   <Link href="/pricing" className={buttonVariants({ variant: "outline", size: "lg", className: "px-4" })}>View pricing</Link>
                 </div>
-              </Card>
+              </div>
             </div>
           </section>
         </main>

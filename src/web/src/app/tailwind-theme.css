@@ -11,6 +11,10 @@
 );
 
 @theme inline {
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1.4;
+  --text-13: 0.8125rem;
+  --text-13--line-height: 1.45;
   --text-base: 0.9375rem;
   --text-base--line-height: 1.6;
   --color-background: var(--background);
@@ -18,8 +22,6 @@
   --font-sans: var(--font-dm-sans);
   --font-mono: var(--font-dm-mono);
   --font-heading: var(--font-dm-sans);
-  --font-display: var(--font-instrument-serif);
-  --font-news: var(--font-literata);
   --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);

@@ -42,7 +42,7 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
       </span>
     </header>
     <div className="blog-content blog-prose"><Content /></div>
-    <section className={`${technostalgia.theme} mt-16 flex flex-wrap items-center gap-6 border-t border-border pt-8`} aria-label="Continue in Alook">
+    <section className={`${technostalgia.theme} mt-16 flex flex-wrap items-center gap-6`} aria-label="Continue in Alook">
       <ZoneLink href="/c" zone="blog" data-variant="default" data-size="lg" className={cn(buttonVariants({ size: "lg" }), "h-11 gap-4 px-6")}>Open Alook<ArrowRight size={16} /></ZoneLink>
       <ZoneLink href="/usecases" zone="blog" className="text-sm text-muted-foreground hover:text-foreground">More use cases</ZoneLink>
     </section>

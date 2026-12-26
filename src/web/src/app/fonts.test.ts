@@ -14,7 +14,7 @@ vi.mock("next/font/local", () => ({ default: localFont }))
 describe("local font configuration", () => {
   it("loads every design font from committed assets", async () => {
     vi.resetModules()
-    const { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } = await import("./fonts")
+    const { caveat, dmMono, dmSans, literata } = await import("./fonts")
     expect(localFont.mock.calls.map(([options]) => options)).toEqual([
       {
         src: "./fonts/dm-sans-latin.woff2",
@@ -23,6 +23,7 @@ describe("local font configuration", () => {
         style: "normal",
         display: "swap",
         preload: true,
+        adjustFontFallback: "Arial",
       },
       {
         src: [
@@ -40,23 +41,15 @@ describe("local font configuration", () => {
         variable: "--font-dm-mono",
         display: "swap",
         preload: true,
-      },
-      {
-        src: [
-          {
-            path: "./fonts/instrument-serif-latin-400.woff2",
-            weight: "400",
-            style: "normal",
-          },
-          {
-            path: "./fonts/instrument-serif-latin-400-italic.woff2",
-            weight: "400",
-            style: "italic",
-          },
+        adjustFontFallback: false,
+        fallback: [
+          "ui-monospace",
+          "SFMono-Regular",
+          "Menlo",
+          "Monaco",
+          "Consolas",
+          "monospace",
         ],
-        variable: "--font-instrument-serif",
-        display: "swap",
-        preload: false,
       },
       {
         src: "./fonts/caveat-latin.woff2",
@@ -65,14 +58,7 @@ describe("local font configuration", () => {
         style: "normal",
         display: "swap",
         preload: false,
-      },
-      {
-        src: "./fonts/vt323-latin-400.woff2",
-        variable: "--font-vt323",
-        weight: "400",
-        style: "normal",
-        display: "swap",
-        preload: false,
+        adjustFontFallback: false,
       },
       {
         src: "./fonts/literata-latin.woff2",
@@ -81,14 +67,13 @@ describe("local font configuration", () => {
         style: "normal",
         display: "swap",
         preload: false,
+        adjustFontFallback: "Times New Roman",
       },
     ])
-    expect([dmSans, dmMono, instrumentSerif, caveat, vt323, literata].map(font => font.variable)).toEqual([
+    expect([dmSans, dmMono, caveat, literata].map(font => font.variable)).toEqual([
       "--font-dm-sans",
       "--font-dm-mono",
-      "--font-instrument-serif",
       "--font-caveat",
-      "--font-vt323",
       "--font-literata",
     ])
   })

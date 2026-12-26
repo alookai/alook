@@ -147,7 +147,7 @@ export function ServerSetupRequestCard({
           </p>
         </OverlayScrollArea>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex min-w-0 items-center gap-2">
             <div
               role="group"
@@ -159,14 +159,14 @@ export function ServerSetupRequestCard({
               ))}
               {overflowCount > 0 && (
                 <span
-                  className="relative grid size-6 place-items-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground ring-2 ring-card"
+                  className="relative grid size-6 place-items-center rounded-full bg-secondary text-xs font-semibold tabular-nums text-secondary-foreground ring-2 ring-card"
                   title={`${overflowCount} more`}
                 >
                   +{overflowCount}
                 </span>
               )}
             </div>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs tabular-nums text-muted-foreground">
               {request.members.length} {request.members.length === 1 ? "member" : "members"}
             </span>
           </div>

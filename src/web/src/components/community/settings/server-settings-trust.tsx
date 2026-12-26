@@ -8,13 +8,13 @@ import type {
 } from "@alook/shared"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import { Avatar } from "../community-avatar"
@@ -84,8 +84,9 @@ function PolicyRadioSection<T extends string>({
         {options.map((option) => (
           <FieldLabel
             key={option.value}
+            variant="option"
             data-selected={value === option.value || undefined}
-            className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
+            className="min-h-11 items-center gap-3 p-3"
           >
             <RadioGroupItem value={option.value} disabled={disabled} />
             <div className="min-w-0 flex-1">
@@ -208,17 +209,15 @@ export function ServerSettingsTrust({
             }}
           />
 
-          <Card size="sm" className="bg-muted/35">
-            <CardContent className="flex items-start gap-3">
-              <MessageSquareLock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-medium text-foreground">Private channels stay private</div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  Even admins and the server owner cannot read messages in a private channel unless someone invites them in.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+          <div className={`flex items-start gap-3 ${SURFACE_TONAL_CLASS} px-3.5 py-3`}>
+            <MessageSquareLock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 space-y-1">
+              <div className="text-sm font-medium text-foreground">Private channels stay private</div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Even admins and the server owner cannot read messages in a private channel unless someone invites them in.
+              </p>
+            </div>
+          </div>
         </TabsContent>
 
         <TabsContent value="notifications" className="space-y-6 outline-none">
@@ -233,45 +232,41 @@ export function ServerSettingsTrust({
             }}
           />
 
-          <Card size="sm" className="bg-muted/35">
-            <CardContent className="text-xs leading-relaxed text-muted-foreground">
-              Applies to both members and bots without a personal override. When set to Only @mentions, bots only receive messages and wake up when @mentioned or replied to. Override anytime under Server Settings → Notifications.
-            </CardContent>
-          </Card>
+          <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-3 text-xs leading-relaxed text-muted-foreground`}>
+            Applies to both members and bots without a personal override. When set to Only @mentions, bots only receive messages and wake up when @mentioned or replied to. Override anytime under Server Settings → Notifications.
+          </p>
         </TabsContent>
 
         <TabsContent value="ownership" className="space-y-6 outline-none">
           <section className="space-y-3">
             <h3 className="text-sm font-medium text-foreground">Current owner</h3>
-            <Card size="sm">
-              <CardContent className="flex items-center gap-3">
-                {currentOwner ? (
-                  <>
-                    <Avatar
-                      label={currentOwner.avatar}
-                      seed={currentOwner.userId}
-                      size={32}
-                      ringColor="var(--card)"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-foreground">
-                        {currentOwner.name}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        Full control of this server
-                      </div>
+            <div className={`flex items-center gap-3 ${SURFACE_TONAL_CLASS} px-3.5 py-3`}>
+              {currentOwner ? (
+                <>
+                  <Avatar
+                    label={currentOwner.avatar}
+                    seed={currentOwner.userId}
+                    size={32}
+                    ringColor="var(--muted)"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium leading-snug text-foreground">
+                      {currentOwner.name}
                     </div>
-                  </>
-                ) : (
-                  <div className="min-w-0 flex-1 text-sm text-muted-foreground">
-                    Server owner
+                    <div className="text-xs text-muted-foreground">
+                      Full control of this server
+                    </div>
                   </div>
-                )}
-                <Badge variant="secondary" className="shrink-0 gap-1">
-                  <KeyRound className="size-3" /> Owner
-                </Badge>
-              </CardContent>
-            </Card>
+                </>
+              ) : (
+                <div className="min-w-0 flex-1 text-sm text-muted-foreground">
+                  Server owner
+                </div>
+              )}
+              <Badge variant="secondary" className="shrink-0 gap-1">
+                <KeyRound className="size-3" /> Owner
+              </Badge>
+            </div>
           </section>
 
           {isOwner ? (
@@ -344,11 +339,9 @@ export function ServerSettingsTrust({
               </ScrollArea>
             </section>
           ) : (
-            <Card size="sm" className="bg-muted/35">
-              <CardContent className="text-xs leading-relaxed text-muted-foreground">
-                Only the server owner can transfer ownership or delete this server.
-              </CardContent>
-            </Card>
+            <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
+              Only the server owner can transfer ownership or delete this server.
+            </p>
           )}
         </TabsContent>
       </Tabs>

@@ -832,13 +832,13 @@ describe("all-account persisted cache management", () => {
 
 describe("formatBytes", () => {
   it.each([
-    [0, "0 B"],
-    [1023, "1023 B"],
-    [1024, "1 KB"],
-    [1536, "1.5 KB"],
-    [1024 * 1024, "1 MB"],
-    [Math.round(12.4 * 1024 * 1024), "12.4 MB"],
-  ])("formats %i bytes as %s", (bytes, expected) => {
+    [0, "0\u00A0B"],
+    [1023, "1023\u00A0B"],
+    [1024, "1\u00A0KB"],
+    [1536, "1.5\u00A0KB"],
+    [1024 * 1024, "1\u00A0MB"],
+    [Math.round(12.4 * 1024 * 1024), "12.4\u00A0MB"],
+  ])("formats %i bytes as %s with a non-breaking space", (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected)
   })
 })
