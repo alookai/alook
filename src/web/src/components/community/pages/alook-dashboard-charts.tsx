@@ -122,7 +122,10 @@ export function DashboardChartBody({ widget, data }: { widget: DashboardChartWid
     const list: Array<Record<string, string | number>> = []
     for (let ci = 0; ci < data.categories.length; ci += 1) {
       const row: Record<string, string | number> = { category: data.categories[ci]! }
-      for (let si = 0; si < data.series.length; si += 1) row[`s${si}`] = data.series[si]!.values[ci] ?? 0
+      for (let si = 0; si < data.series.length; si += 1) {
+        const raw = data.series[si]!.values[ci]
+        row[`s${si}`] = typeof raw === "number" && Number.isFinite(raw) ? raw : 0
+      }
       list.push(row)
     }
     const cfg: ChartConfig = {}

@@ -4,10 +4,19 @@ import { createPageZip } from "./page-zip";
 import {
   registerDocBackedAttachment,
   registerPageArchive,
-  registerSlidesAttachment,
   updatePageArchive,
   type PagePublishMediaBucket,
 } from "./page-publish";
+
+const registerSlidesAttachment = (
+  db: Parameters<typeof registerDocBackedAttachment>[0],
+  env: Parameters<typeof registerDocBackedAttachment>[1],
+  ownerUserId: string,
+  botId: string,
+  attachmentId: string,
+  title?: string,
+  options?: Parameters<typeof registerDocBackedAttachment>[7],
+) => registerDocBackedAttachment(db, env, ownerUserId, botId, attachmentId, "slides", title, options);
 
 const PNG_1X1 = new Uint8Array(
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64"),

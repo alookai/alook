@@ -47,7 +47,7 @@ const DashboardDatasetSchema = z.strictObject({
   columns: z.array(z.strictObject({
     key: keyStr, label: labelStr, type: ColType.optional(), currency: ccy, unit: unitStr.optional(),
   })).min(1).max(LIMITS.cols),
-  rows: z.array(z.array(CellValueSchema)).max(LIMITS.rows),
+  rows: z.array(z.array(CellValueSchema).max(LIMITS.cols)).max(LIMITS.rows),
   sources: z.array(z.strictObject({ label: labelStr, url: httpUrl.optional() })).max(LIMITS.sources).optional(),
   asOf: str(100).optional(),
 }).superRefine((ds, ctx) => {

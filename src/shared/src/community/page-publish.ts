@@ -673,18 +673,6 @@ export async function registerDocBackedAttachment(
   return { ok: true as const, page: embed.data, etag: written.etag }
 }
 
-export function registerSlidesAttachment(
-  db: Database,
-  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
-  ownerUserId: string,
-  botId: string,
-  attachmentId: string,
-  title?: string,
-  options?: { requiredUploadScope?: PagePublishUploadScope },
-) {
-  return registerDocBackedAttachment(db, env, ownerUserId, botId, attachmentId, "slides", title, options)
-}
-
 export async function preparePagePublication(
   db: Database,
   botId: string,
