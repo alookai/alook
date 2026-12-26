@@ -12,6 +12,7 @@ concurrency:
 jobs:
   publish:
     name: Publish @alook/app to npm
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -29,13 +30,9 @@ jobs:
 
       - name: Check if version already published
         id: check
-        run: |
-          if npm view "@alook/app@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::@alook/app@${{ steps.version.outputs.version }} already on npm — skipping"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/ci/release/check-npm-published.mjs --package @alook/app --version "$VERSION"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.check.outputs.skip == 'false'

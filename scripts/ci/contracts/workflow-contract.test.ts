@@ -2688,7 +2688,9 @@ describe("Push-on-release manifest sync contract", () => {
       mobileReleaseWorkflow.indexOf("\n  sync-release-manifest:\n"),
     )
     expect(mobileSyncJob).toContain("needs: build-android")
-    expect(mobileSyncJob).toContain("if: github.event_name == 'push' || inputs.publish_release == true")
+    expect(mobileSyncJob).toContain(
+      "if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)",
+    )
     expect(mobileSyncJob).toContain("contents: read")
     expect(mobileSyncJob).toContain("id-token: write")
     expect(mobileSyncJob).toContain("uses: ./.github/workflows/sync-releases.yml")
@@ -3814,9 +3816,11 @@ describe("Release external-boundary idempotent retry contract", () => {
 
     expect(parsedPublishSdk.jobs.publish.if).toContain("github.ref == 'refs/heads/main'")
     expect(parsedPublishSdk.jobs.publish.permissions?.["id-token"]).toBe("write")
-    const sdkCheckStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes('npm view "@alook/sdk"'))
-    expect(sdkCheckStep?.run).toContain("E404|404 Not Found")
-    expect(sdkCheckStep?.run).toContain("exit 1")
+    const sdkCheckStep = parsedPublishSdk.jobs.publish.steps.find((step) =>
+      step.run?.includes("scripts/ci/release/check-npm-published.mjs"),
+    )
+    expect(sdkCheckStep?.run).toContain("--package @alook/sdk")
+    expect(sdkCheckStep?.run).toContain("--allow-unregistered-on-push")
     const sdkPackStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes("verify-packed.mjs"))
     expect(sdkPackStep?.env?.ALOOK_SDK_SKIP_PREPACK).toBe("1")
     const sdkNpmStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))
@@ -3835,5 +3839,212 @@ describe("Release external-boundary idempotent retry contract", () => {
     expect(daemonReleaseStep?.run).toContain('--check gh release view "$TAG"')
     expect(daemonReleaseStep?.run).toContain('gh release upload "$TAG" --clobber')
     expect(parsedPublishDaemon.jobs["sync-release-host"]["timeout-minutes"]).toBe(10)
+  })
+
+  it("enforces main-branch OIDC guards and fail-closed npm/release pre-checks across all workflows", () => {
+    const splitTopLevel = (expr: string, op: "&&" | "||"): string[] => {
+      const parts: string[] = []
+      let depth = 0
+      let quote: "'" | '"' | null = null
+      let start = 0
+      for (let i = 0; i < expr.length; i += 1) {
+        const ch = expr[i]
+        if (quote) {
+          if (ch === quote) quote = null
+          continue
+        }
+        if (ch === "'" || ch === '"') quote = ch
+        else if (ch === "(") depth += 1
+        else if (ch === ")") depth -= 1
+        else if (depth === 0 && expr.slice(i, i + 2) === op) {
+          parts.push(expr.slice(start, i).trim())
+          start = i + 2
+          i += 1
+        }
+      }
+      parts.push(expr.slice(start).trim())
+      return parts
+    }
+
+    const unwrapParens = (raw: string): string => {
+      let text = raw.trim()
+      if (text.startsWith("${{") && text.endsWith("}}")) {
+        text = text.slice(3, -2).trim()
+      }
+      while (text.startsWith("(") && text.endsWith(")")) {
+        let depth = 0
+        let balanced = true
+        let quote: "'" | '"' | null = null
+        for (let i = 0; i < text.length; i += 1) {
+          const ch = text[i]
+          if (quote) {
+            if (ch === quote) quote = null
+            continue
+          }
+          if (ch === "'" || ch === '"') quote = ch
+          else if (ch === "(") depth += 1
+          else if (ch === ")") {
+            depth -= 1
+            if (depth === 0 && i < text.length - 1) {
+              balanced = false
+              break
+            }
+          }
+        }
+        if (!balanced) break
+        text = text.slice(1, -1).trim()
+      }
+      return text
+    }
+
+    const hasMainBranchRefGuard = (ifExpr: unknown): boolean => {
+      if (typeof ifExpr !== "string" || ifExpr.trim().length === 0) return false
+      const normalized = unwrapParens(ifExpr)
+      if (splitTopLevel(normalized, "||").length > 1) return false
+      const conjuncts = splitTopLevel(normalized, "&&")
+      return conjuncts.some((term) => {
+        const inner = unwrapParens(term)
+        if (
+          /^github\.ref\s*==\s*['"]refs\/heads\/main['"]$/.test(inner) ||
+          /^['"]refs\/heads\/main['"]\s*==\s*github\.ref$/.test(inner)
+        ) {
+          return true
+        }
+        return conjuncts.length > 1 && hasMainBranchRefGuard(inner)
+      })
+    }
+
+    const grantsIdTokenWrite = (perms: Record<string, string> | string | undefined): boolean =>
+      perms === "write-all" || (typeof perms === "object" && perms !== null && perms["id-token"] === "write")
+
+    expect(hasMainBranchRefGuard("github.ref == 'refs/heads/main'")).toBe(true)
+    expect(hasMainBranchRefGuard("'refs/heads/main' == github.ref")).toBe(true)
+    expect(
+      hasMainBranchRefGuard(
+        "github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)",
+      ),
+    ).toBe(true)
+    expect(
+      hasMainBranchRefGuard(
+        "${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success' }}",
+      ),
+    ).toBe(true)
+    expect(hasMainBranchRefGuard("((github.ref == 'refs/heads/main') && needs.a.result == 'success') && true")).toBe(
+      true,
+    )
+    expect(hasMainBranchRefGuard("github.ref == 'refs/heads/main' || inputs.force == true")).toBe(false)
+    expect(hasMainBranchRefGuard("(github.ref == 'refs/heads/main' || true) && inputs.force == true")).toBe(false)
+    expect(hasMainBranchRefGuard("github.ref != 'refs/heads/main'")).toBe(false)
+    expect(hasMainBranchRefGuard("github.event_name == 'push'")).toBe(false)
+    expect(hasMainBranchRefGuard(undefined)).toBe(false)
+    expect(grantsIdTokenWrite("write-all")).toBe(true)
+    expect(grantsIdTokenWrite({ "id-token": "write" })).toBe(true)
+    expect(grantsIdTokenWrite({ contents: "read" })).toBe(false)
+
+    type ParsedWorkflow = {
+      on?: Record<string, unknown> | string | string[]
+      permissions?: Record<string, string> | string
+      jobs?: Record<
+        string,
+        {
+          if?: string
+          permissions?: Record<string, string> | string
+          steps?: Array<{ name?: string; run?: string }>
+        }
+      >
+    }
+
+    const workflowFiles = readdirSync(workflowRoot)
+      .filter((name) => /\.ya?ml$/.test(name))
+      .sort()
+    expect(workflowFiles.length).toBeGreaterThanOrEqual(10)
+
+    const verifiedOidcJobs: string[] = []
+    const verifiedPublishFiles: string[] = []
+
+    for (const filename of workflowFiles) {
+      const source = normalizeWorkflow(readFileSync(resolve(workflowRoot, filename), "utf8"))
+      const parsed = sharedYaml.parse(source, { uniqueKeys: true }) as ParsedWorkflow
+      const onObj =
+        parsed.on && typeof parsed.on === "object" && !Array.isArray(parsed.on)
+          ? parsed.on
+          : Array.isArray(parsed.on)
+            ? Object.fromEntries(parsed.on.map((key) => [key, {}]))
+            : typeof parsed.on === "string"
+              ? { [parsed.on]: {} }
+              : {}
+      const triggerNames = Object.keys(onObj)
+      const pushTrigger = onObj.push as
+        | { branches?: unknown; "branches-ignore"?: unknown; tags?: unknown; "tags-ignore"?: unknown }
+        | null
+        | undefined
+      const pushAllowsNonMain =
+        triggerNames.includes("push") &&
+        (!Array.isArray(pushTrigger?.branches) ||
+          pushTrigger.branches.length !== 1 ||
+          pushTrigger.branches[0] !== "main" ||
+          pushTrigger["branches-ignore"] != null ||
+          pushTrigger.tags != null ||
+          pushTrigger["tags-ignore"] != null)
+      const requiresMainOidcGuard =
+        /^publish-.*\.ya?ml$/.test(filename) ||
+        triggerNames.some((t) => t !== "push") ||
+        pushAllowsNonMain
+
+      const jobs = parsed.jobs ?? {}
+      const isPublishWorkflow = /^publish-.*\.ya?ml$/.test(filename)
+      let foundHelperInPublish = false
+
+      for (const [jobName, job] of Object.entries(jobs)) {
+        const effectivePerms = job.permissions !== undefined ? job.permissions : parsed.permissions
+        if (grantsIdTokenWrite(effectivePerms) && requiresMainOidcGuard) {
+          expect(
+            hasMainBranchRefGuard(job.if),
+            `${filename}:${jobName} grants id-token: write without a main-branch ref guard`,
+          ).toBe(true)
+          verifiedOidcJobs.push(`${filename}:${jobName}`)
+        }
+
+        for (const step of job.steps ?? []) {
+          const run = step.run ?? ""
+          if (isPublishWorkflow && run.includes("scripts/ci/release/check-npm-published.mjs")) {
+            expect(run, `${filename}:${jobName}`).toContain("--package")
+            expect(run, `${filename}:${jobName}`).toContain("--version")
+            foundHelperInPublish = true
+          }
+          const sanitizedRun = run.includes("scripts/ci/release/release-retry.mjs")
+            ? run.replaceAll(/--check\s+npm\s+view\b/g, "")
+            : run
+          expect(
+            /\bnpm\s+(?:view|info|show|v)\b/.test(sanitizedRun),
+            `${filename}:${jobName} must use scripts/ci/release/check-npm-published.mjs instead of raw npm view`,
+          ).toBe(false)
+        }
+      }
+
+      if (isPublishWorkflow) {
+        expect(foundHelperInPublish, `${filename} must run check-npm-published.mjs`).toBe(true)
+        verifiedPublishFiles.push(filename)
+      }
+    }
+
+    expect(verifiedOidcJobs).toEqual(
+      expect.arrayContaining([
+        "mobile-release.yml:build-android",
+        "mobile-release.yml:sync-release-manifest",
+        "publish-app.yml:publish",
+        "publish-daemon.yml:publish",
+        "publish-daemon.yml:sync-release-host",
+        "publish-sdk.yml:publish",
+        "sync-releases.yml:sync",
+      ]),
+    )
+    expect(verifiedPublishFiles).toEqual(["publish-app.yml", "publish-daemon.yml", "publish-sdk.yml"])
+
+    const daemonCheckJob = (sharedYaml.parse(publishDaemonWorkflow) as ParsedWorkflow).jobs?.check
+    const daemonReleaseCheckStep = daemonCheckJob?.steps?.find((step) => step.run?.includes("gh release view"))
+    expect(daemonReleaseCheckStep?.run).toContain("release not found|HTTP 404")
+    expect(daemonReleaseCheckStep?.run).toContain("exit 1")
+    expect(daemonReleaseCheckStep?.run).not.toContain("2>/dev/null")
   })
 })

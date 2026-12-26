@@ -22,7 +22,7 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
       channel: ${{ steps.version.outputs.channel }}
       manifest_filename: ${{ steps.version.outputs.manifest_filename }}
-      skip_npm: ${{ steps.check.outputs.skip_npm }}
+      skip_npm: ${{ steps.npm_check.outputs.skip_npm }}
       skip_release: ${{ steps.check.outputs.skip_release }}
       needs_build: ${{ steps.check.outputs.needs_build }}
     steps:
@@ -48,20 +48,24 @@ jobs:
             echo "manifest_filename=$MANIFEST_FILE"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Check npm and GitHub Release publication state
+      - name: Check @alook/daemon npm publication state
+        id: npm_check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: >-
+          node scripts/ci/release/check-npm-published.mjs
+          --package @alook/daemon
+          --version "$VERSION"
+          --output-key skip_npm
+
+      - name: Check GitHub Release publication state
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
           MANIFEST_FILE: ${{ steps.version.outputs.manifest_filename }}
+          SKIP_NPM: ${{ steps.npm_check.outputs.skip_npm }}
         run: |
-          if npm view "@alook/daemon@${VERSION}" version >/dev/null 2>&1; then
-            SKIP_NPM="true"
-            echo "::notice::@alook/daemon@${VERSION} already on npm — skipping npm publish"
-          else
-            SKIP_NPM="false"
-          fi
-
           TAG="daemon-v${VERSION}"
           REQUIRED_ASSETS=(
             "alook-daemon-${VERSION}.tar.gz"
@@ -70,7 +74,11 @@ jobs:
             "${MANIFEST_FILE}.minisig"
           )
           SKIP_RELEASE="false"
-          if ASSETS_JSON=$(gh release view "$TAG" --json assets --jq '[.assets[].name]' 2>/dev/null); then
+          set +e
+          ASSETS_JSON=$(gh release view "$TAG" --json assets --jq '[.assets[].name]' 2>&1)
+          REL_RC=$?
+          set -e
+          if [ "$REL_RC" -eq 0 ]; then
             ALL_PRESENT="true"
             for asset in "${REQUIRED_ASSETS[@]}"; do
               if ! printf '%s\n' "$ASSETS_JSON" | grep -Fq "\"${asset}\""; then
@@ -82,6 +90,11 @@ jobs:
               SKIP_RELEASE="true"
               echo "::notice::GitHub Release ${TAG} already has all required signed daemon assets — skipping managed release"
             fi
+          elif printf '%s' "$ASSETS_JSON" | grep -qiE 'release not found|HTTP 404'; then
+            SKIP_RELEASE="false"
+          else
+            echo "::error::Failed to query GitHub Release ${TAG}: $ASSETS_JSON" >&2
+            exit 1
           fi
 
           if [ "$SKIP_NPM" = "true" ] && [ "$SKIP_RELEASE" = "true" ]; then
@@ -90,7 +103,6 @@ jobs:
             NEEDS_BUILD="true"
           fi
           {
-            echo "skip_npm=$SKIP_NPM"
             echo "skip_release=$SKIP_RELEASE"
             echo "needs_build=$NEEDS_BUILD"
           } >> "$GITHUB_OUTPUT"
