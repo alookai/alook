@@ -282,12 +282,18 @@ export async function resolveHiddenBotIdsForViewer(
     if (nonFriendBotIdSet.has(row.userId)) {
       if (!row.hideMyBots) {
         let s = botVisibleServers.get(row.userId);
-        if (!s) { s = new Set(); botVisibleServers.set(row.userId, s); }
+        if (!s) {
+          s = new Set();
+          botVisibleServers.set(row.userId, s);
+        }
         s.add(row.serverId);
       }
     } else {
       let s = ownerServers.get(row.userId);
-      if (!s) { s = new Set(); ownerServers.set(row.userId, s); }
+      if (!s) {
+        s = new Set();
+        ownerServers.set(row.userId, s);
+      }
       s.add(row.serverId);
     }
   }

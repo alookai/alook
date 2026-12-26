@@ -9,7 +9,13 @@ import type { Member } from "@/lib/community/models/people"
 
 vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
 vi.mock("@/hooks/community/use-bots", () => ({
-  useBots: () => ({ bots: [{ id: "bot_1", name: "HelperBot", image: null }], isPending: false, profilesPending: false, isError: false, refetch: vi.fn() }),
+  useBots: () => ({
+    bots: [{ id: "bot_1", name: "HelperBot", image: null }],
+    isPending: false,
+    profilesPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }))
 vi.mock("@/hooks/community/use-server-panels", () => ({
   useInvites: () => ({ invites: [], loading: false, isFetching: false, refetch: vi.fn(), data: [], failed: false, refreshFailed: false, observed: true, isCurrentRead: () => true }),

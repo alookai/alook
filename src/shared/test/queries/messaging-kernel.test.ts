@@ -131,7 +131,15 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     await db.insert(communityServerMember).values([
       { id: "sm_owner", serverId: "srv_main", userId: "u_owner", role: "owner", joinedAt: t0, hideMyBots: false, allowBotInPrivateWithoutOwner: false },
       { id: "sm_peer", serverId: "srv_main", userId: "u_peer", role: "member", joinedAt: t0, hideMyBots: true, allowBotInPrivateWithoutOwner: false },
-      { id: "sm_b_owner", serverId: "srv_main", userId: "b_owner", role: "member", joinedAt: t0, hideMyBots: false, allowBotInPrivateWithoutOwner: false },
+      {
+        id: "sm_b_owner",
+        serverId: "srv_main",
+        userId: "b_owner",
+        role: "member",
+        joinedAt: t0,
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: false,
+      },
       { id: "sm_b_peer", serverId: "srv_main", userId: "b_peer", role: "member", joinedAt: t0, hideMyBots: true, allowBotInPrivateWithoutOwner: false },
     ]).run();
 
