@@ -844,6 +844,11 @@ body[data-landing-page] {
 
 @media (prefers-reduced-motion: reduce) {
   .alook-tn :is(button, a)[data-variant],
+  .alook-tn :is(button, [role="button"], a[href], summary):not(
+    [data-variant],
+    [data-slot="empty-state-icon"],
+    [data-channel-header-icon]
+  ),
   .alook-tn :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]),
   .alook-tn [data-slot="input-otp-slot"],
   .alook-tn :is(input, textarea)[class~="border-0"]::placeholder,
