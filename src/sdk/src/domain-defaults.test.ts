@@ -1,4 +1,4 @@
-import type { CommunityConversationEntryRead, CommunityInvitesRead } from "@alook/shared"
+import type { CommunityCategoryResource, CommunityConversationEntryRead, CommunityInvitesRead } from "@alook/shared"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
 import { describe, expect, expectTypeOf, it } from "vitest"
@@ -39,6 +39,9 @@ const serverRow: AlookServerRecord = {
   invitePolicy: "everyone", privateChannelCreatePolicy: "everyone",
   defaultNotificationLevel: "all", theme: null,
 }
+const categoryResource: CommunityCategoryResource = {
+  id: "cat1", serverId: "s1", name: "General", position: 0, private: false, creatorId: "u1",
+}
 const catRow: AlookCategoryRecord = {
   id: "cat1", serverId: "s1", name: "General", position: 0, private: 0, creatorId: "u1",
 }
@@ -52,7 +55,8 @@ describe("@alook/sdk default return generics match real wire & decoded payloads"
     const queue = [
       okJson({ server: serverRow }),
       okJson(serverRow),
-      okJson({ category: catRow }),
+      okJson({ category: categoryResource }),
+      okJson(catRow),
       okJson({ invite: inviteRow }),
       okJson({ contractVersion: BUSINESS_SCHEMA_VERSION, serverId: "s1", invites: [], resources: {} }),
       okJson({ viewerId: "u1", serverId: "s1", members: [], hasMore: false, limit: 50, total: 0 }),
@@ -66,8 +70,11 @@ describe("@alook/sdk default return generics match real wire & decoded payloads"
     expectTypeOf(updated).toEqualTypeOf<AlookServerRecord>()
     expect(updated.ownerId).toBe("u1")
     const category = await servers.createCategory("s1", { name: "General" })
-    expectTypeOf(category).toEqualTypeOf<{ category: AlookCategoryRecord }>()
-    expect(category.category.id).toBe("cat1")
+    expectTypeOf(category).toEqualTypeOf<{ category: CommunityCategoryResource }>()
+    expect(category.category.private).toBe(false)
+    const updatedCategory = await servers.updateCategory("s1", "cat1", { name: "General" })
+    expectTypeOf(updatedCategory).toEqualTypeOf<AlookCategoryRecord>()
+    expect(updatedCategory.private).toBe(0)
     const invite = await servers.createInvite("s1", { maxUses: 5 })
     expectTypeOf(invite).toEqualTypeOf<{ invite: AlookServerInviteRecord }>()
     expect(invite.invite.token).toBe("tok1")

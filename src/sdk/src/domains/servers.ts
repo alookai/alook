@@ -1,5 +1,6 @@
 import type {
   ChannelCategoryMove,
+  CommunityCategoryResource,
   CommunityInvitesRead,
   CommunityPresenceRead,
   CommunityRole,
@@ -95,7 +96,7 @@ export function createServersDomain(t: AlookTransport) {
       t.post<T>(`${server(id)}/icon`, body, opts),
 
     listCategories: <T = unknown>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/categories`, opts),
-    createCategory: <T = { category: AlookCategoryRecord }>(
+    createCategory: <T = { category: CommunityCategoryResource }>(
       id: string,
       input: { name: string; private?: boolean },
       opts?: Opts,
