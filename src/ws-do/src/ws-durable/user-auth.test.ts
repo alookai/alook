@@ -2116,27 +2116,9 @@ describe("current socket frame version admission", () => {
       expect(sdkWs.send).not.toHaveBeenCalled()
     })
 
-    it("blocks agent:interrupt on sdk.write aac:* sockets and prevents machine DO pushes", async () => {
-      const stubFetch = vi.fn(async () => new Response(null, { status: 200 }))
-      const { durable, getWebSockets } = createDO({
-        WS_DO: {
-          idFromName: (name: string) => name,
-          get: () => ({ fetch: stubFetch }),
-        } as unknown as WsDoEnv["WS_DO"],
-      })
-      const sdkWriteWs = createAuthUserSocket("user-42", {
-        targetUserId: "user-42",
-        sessionId: "aac:code_rw",
-        sessionValidUntil: Date.now() + 60_000,
-      })
-      getWebSockets.mockReturnValue([sdkWriteWs])
-
-      await sendWsJson(durable, sdkWriteWs, { type: "agent:interrupt", agentId: "bot-owned-1" })
-      expect(stubFetch).not.toHaveBeenCalled()
-    })
-
-    it("withholds owned-bot runtime snapshots and live updates from aac:* SDK sockets", async () => {
-      const { durable, getWebSockets } = createDO({ ALOOK_INTERNAL_TOKEN: "ws-ticket-secret" })
+    it("withholds owned-bot runtime snapshots and machine telemetry from authenticated aac:* sockets", async () => {
+      const { durable, getWebSockets, env } = createDO()
+      env.ALOOK_INTERNAL_TOKEN = "ws-ticket-secret"
       const browserWs = createAuthUserSocket("user-42", {
         targetUserId: "user-42",
         sessionId: "sess-browser",
@@ -2162,25 +2144,34 @@ describe("current socket frame version admission", () => {
         clones: [clone("c_1", "PRIVATE_CLONE_SECRET")],
       }, "user-42")).status).toBe(200)
 
-      mockGetActiveSdkAccessCode.mockResolvedValue({
-        codeId: "code_ro",
-        userId: "user-42",
-        name: "Ana",
-        discriminator: "0001",
-        expiresAt: null,
-        canRead: true,
-        canWrite: false,
-      })
+      mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_ro", false))
       const ticket = await signSdkWsTicket(
         { userId: "user-42", codeId: "code_ro", canWrite: false },
         "ws-ticket-secret",
       )
-      await sendAuth(durable, sdkUnauthWs, { token: ticket })
+      await sendAuth(durable, sdkUnauthWs, { token: ticket! })
       await flushAsyncWork()
-      await sendWsJson(durable, sdkUnauthWs, { type: "community:bot_runtime.resync" })
-      await flushAsyncWork()
+      expect(sdkUnauthWs.close).not.toHaveBeenCalled()
+      expect(sdkUnauthWs.deserializeAttachment()).toMatchObject({
+        authenticated: true,
+        sessionId: "aac:code_ro",
+      })
+      expect(readSentFrames(sdkUnauthWs).some((f) => f.type === "auth.ok")).toBe(true)
       expect(sentContains(sdkUnauthWs, "PRIVATE_CLONE_SECRET")).toBe(false)
 
+      // Resync snapshot delivers to browser socket but is withheld from authenticated SDK socket
+      const resyncFrame = {
+        type: "community:bot.runtime_resync",
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }
+      await sendWsJson(durable, browserWs, resyncFrame)
+      await sendWsJson(durable, sdkUnauthWs, resyncFrame)
+      await flushAsyncWork()
+      expect(sdkUnauthWs.close).not.toHaveBeenCalled()
+      expect(sentContains(browserWs, "PRIVATE_CLONE_SECRET")).toBe(true)
+      expect(sentContains(sdkUnauthWs, "PRIVATE_CLONE_SECRET")).toBe(false)
+
+      // Live clone update delivers to browser socket only
       const liveRes = await postOwnedBotRuntime(durable, {
         op: "upsert_bot",
         botId: "bot-1",
@@ -2190,16 +2181,53 @@ describe("current socket frame version admission", () => {
         clones: [clone("c_2", "LIVE_PRIVATE_CLONE_SECRET")],
       }, "user-42")
       expect(liveRes.status).toBe(200)
-      expect(sentContains(sdkUnauthWs, "LIVE_PRIVATE_CLONE_SECRET")).toBe(false)
       expect(sentContains(browserWs, "LIVE_PRIVATE_CLONE_SECRET")).toBe(true)
+      expect(sentContains(sdkUnauthWs, "LIVE_PRIVATE_CLONE_SECRET")).toBe(false)
 
-      const modelRes = await postCommunityBroadcast(durable, "user-42", {
+      // Machine telemetry & runtime models blocked on SDK socket; BOT_MODEL_CHANGED allowed for SDK state
+      const quotaRes = await postCommunityBroadcast(durable, "user-42", {
+        type: WS_EVENTS.MACHINE_QUOTA_UPDATED,
+        machineId: "cm_owner_1",
+        observedAt: "2026-12-26T10:00:00.000Z",
+        quota: {
+          agentBackendId: "claude",
+          observation: {
+            status: "error",
+            sourceEpoch: "AAAAAAAAAAAAAAAAAAAAAA",
+            code: "unavailable",
+            retryable: true,
+          },
+        },
+      })
+      expect(quotaRes.status).toBe(200)
+      expect(await quotaRes.json()).toEqual({ sent: 1 })
+
+      const updateRes = await postCommunityBroadcast(durable, "user-42", {
+        type: WS_EVENTS.MACHINE_UPDATE_STATUS,
+        machineId: "cm_owner_1",
+        phase: "started",
+        code: "helper_started",
+      })
+      expect(updateRes.status).toBe(200)
+      expect(await updateRes.json()).toEqual({ sent: 1 })
+
+      const modelsRes = await postCommunityBroadcast(durable, "user-42", {
+        type: WS_EVENTS.RUNTIME_MODELS,
+        requestId: "req-1",
+        machineId: "cm_owner_1",
+        runtimeId: "codex",
+        result: { status: "complete", catalog: null },
+      })
+      expect(modelsRes.status).toBe(200)
+      expect(await modelsRes.json()).toEqual({ sent: 1 })
+
+      const modelChangedRes = await postCommunityBroadcast(durable, "user-42", {
         type: WS_EVENTS.BOT_MODEL_CHANGED,
         botId: "bot-1",
         runtimeConfigRevision: 1,
       })
-      expect(modelRes.status).toBe(200)
-      expect(await modelRes.json()).toEqual({ sent: 1 })
+      expect(modelChangedRes.status).toBe(200)
+      expect(await modelChangedRes.json()).toEqual({ sent: 2 })
     })
   })
 

@@ -367,6 +367,13 @@ export async function sendOwnedBotRuntimeSnapshot(
   userId: string,
   options?: { source?: "auth" | "resync" },
 ): Promise<void> {
+  const initialAttachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
+  if (
+    initialAttachment?.type === "user"
+    && initialAttachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)
+  ) {
+    return
+  }
   let socketState = socketSnapshotStates.get(ws)
   if (!socketState) {
     socketState = { seq: 0, lastResyncAt: -Infinity, inFlight: false }
@@ -391,7 +398,14 @@ export async function sendOwnedBotRuntimeSnapshot(
     if (socketState.seq !== mySeq) return
     if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
     const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
-    if (attachment?.type !== "user" || !attachment.authenticated || attachment.userId !== userId) return
+    if (
+      attachment?.type !== "user"
+      || !attachment.authenticated
+      || attachment.userId !== userId
+      || attachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)
+    ) {
+      return
+    }
 
     const bots: OwnedBotRuntimeEntry[] = runtimeState
       ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))

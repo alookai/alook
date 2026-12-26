@@ -72,10 +72,10 @@ const SDK_BLOCKED_WS_EVENTS = new Set<string>([
   WS_EVENTS.BOT_PII,
   WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
   WS_EVENTS.BOT_RUNTIME_UPDATE,
-  WS_EVENTS.BOT_MODEL_CHANGED,
   WS_EVENTS.MACHINE_ACCOUNTS,
   WS_EVENTS.MACHINE_QUOTA_UPDATED,
   WS_EVENTS.MACHINE_UPDATE_STATUS,
+  WS_EVENTS.RUNTIME_MODELS,
   WS_EVENTS.BOT_IM_STATUS,
   WS_EVENTS.INVITE_CREATE,
 ])
@@ -578,9 +578,7 @@ export async function handleWebSocketMessage(
       retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws, sharedDirectPeersPromise))
     }
     retainBackground(context, sendPresenceSnapshot(context, ws, userId, sharedDirectPeersPromise))
-    if (!isSdkSocket) {
-      retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
-    }
+    retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
     return
   }
 
@@ -599,9 +597,7 @@ export async function handleWebSocketMessage(
   if (state.type === "user") {
     if (await handleUserAgentInterrupt(context, state, parsed, ws)) return
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
-      if (!state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) {
-        retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))
-      }
+      retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))
       return
     }
     const focusSet = handleClientFocusSet(context, ws, state, parsed)

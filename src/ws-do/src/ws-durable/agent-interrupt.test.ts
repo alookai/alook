@@ -148,4 +148,30 @@ describe("agent running-turn interrupt WS routing", () => {
       vi.useRealTimers()
     }
   })
+
+  it("blocks agent:interrupt on sdk.write aac:* sockets while forwarding browser sockets", async () => {
+    const { durable } = createDO()
+    mockGetBotBindingWithOwner.mockResolvedValue({ ...binding, isActive: true })
+    mockGetActiveDoNamesForMachine.mockResolvedValue(["do_1"])
+
+    const sdkWriteWs = createMockWebSocket()
+    sdkWriteWs.serializeAttachment({
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      type: "user",
+      userId: "owner_1",
+      authenticated: true,
+      sessionId: "aac:code_rw",
+      sessionValidUntil: Date.now() + 60_000,
+    })
+
+    await durable.webSocketMessage(sdkWriteWs as unknown as WebSocket, JSON.stringify(request))
+    expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+    expect(mockStubFetch).not.toHaveBeenCalled()
+
+    // Positive control: normal browser session forwards identical frame to machine DO
+    const browserWs = userSocket("owner_1")
+    await durable.webSocketMessage(browserWs as unknown as WebSocket, JSON.stringify(request))
+    expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(1)
+    expect(mockStubFetch).toHaveBeenCalledTimes(1)
+  })
 })
