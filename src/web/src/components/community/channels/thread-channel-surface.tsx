@@ -9,8 +9,10 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
-import { useRenameChannel, useToggleReactionApi } from "@/hooks/community/mutations"
+import { useDeleteChannel, useRenameChannel, useToggleReactionApi } from "@/hooks/community/mutations"
+import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { tid } from "@/lib/community/testids"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { Avatar } from "@/components/community/community-avatar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
@@ -87,10 +89,12 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
   const detectedBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
   const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
-  const openInTab = useOptionalDesktopTabActions()?.openInTab
+  const { openInTab, closeActiveTab } = useOptionalDesktopTabActions() ?? {}
   const { rightPanel, setRightPanel, togglePanel, openPinned } = useChannelRightPanel(channelId)
   const renameChannel = useRenameChannel()
+  const deleteChannel = useDeleteChannel()
   const renameView = useCommunityViewSource(JSON.stringify(["thread-rename", serverId, channelId]))
+  const deleteView = useCommunityViewSource(JSON.stringify(["thread-delete", serverId, channelId]))
   const toggleReactionApi = useToggleReactionApi()
   const toggleOpenerReaction = useCallback((emoji: string) => {
     if (!parentChannelId || !parentMessageId) return
@@ -157,6 +161,27 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       }
     : undefined
 
+  const deleteSidechat = isDmSidechat && parentChannelId
+    ? async () => {
+        const assert = deleteView.capture()
+        markVoluntaryGroupDmExit(channelId)
+        try {
+          assert()
+          await deleteChannel.mutateAsync({ serverId: null, channelId, parentChannelId })
+          assert()
+          if (focusedDesktop && closeActiveTab) closeActiveTab({ force: true })
+          else onNavigateParent()
+        } catch (error) {
+          consumeVoluntaryGroupDmExit(channelId)
+          if (!isAbortError(error)) {
+            assert()
+            toastApiError(error, "Failed to delete chat")
+          }
+          throw error
+        }
+      }
+    : undefined
+
   const opener = parentMessageId && !parentIsForum && !isDmSidechat ? (
     <ThreadOpener
       parentMessageId={parentMessageId}
@@ -210,6 +235,9 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       {...(isDmSidechat ? {
         leadingIcon: sidechatAvatar(24), secondaryTopic: { value: sidechatTopic, placeholder: "Untitled" },
         allowFreeformRename: true, renameValue: sidechatTopic, renameTitle: "Rename chat",
+        onDelete: deleteSidechat, deleteLabel: "Delete chat", deleteTitle: "Delete chat?",
+        deleteDescription: "This permanently deletes this chat and its messages. This action cannot be undone.",
+        deleteTestId: tid.dmBotSidechatHeaderDelete,
       } : {})}
       rightPanel={rightPanel}
       onToggle={togglePanel}

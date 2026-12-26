@@ -518,3 +518,95 @@ describe("ChannelHeader — notification bell state and mentions copy", () => {
     }
   })
 })
+
+describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", () => {
+  it("exposes Delete chat in overflow menu, keeps mobile-only divider, blocks duplicate submits, and retries after error", async () => {
+    const user = setupUser()
+    let resolveDelete!: () => void
+    let rejectDelete!: (err: unknown) => void
+    const onDelete = vi.fn(() => new Promise<void>((resolve, reject) => {
+      resolveDelete = resolve
+      rejectDelete = reject
+    }))
+    const view = render(React.createElement(ChannelHeader, {
+      channel: "Evan You",
+      kind: "thread",
+      rightPanel: null,
+      onToggle: vi.fn(),
+      mobileBack: vi.fn(),
+      tools: { threads: false, pinned: false, members: false },
+      onRename: vi.fn(),
+      renameTitle: "Rename chat",
+      onDelete,
+      deleteLabel: "Delete chat",
+      deleteTitle: "Delete chat?",
+      deleteDescription: "This permanently deletes this chat and its messages. This action cannot be undone.",
+      deleteTestId: tid.dmBotSidechatHeaderDelete,
+    }))
+
+    const trigger = screen.getByRole("button", { name: "More channel options" })
+    expect(trigger).not.toHaveClass("sm:hidden")
+    await user.click(trigger)
+    const deleteItem = await screen.findByTestId(tid.dmBotSidechatHeaderDelete)
+    const separator = document.querySelector('[data-slot="dropdown-menu-separator"]')
+    expect(separator).not.toBeNull()
+    expect(separator).toHaveClass("sm:hidden")
+    expect(deleteItem).toHaveAttribute("data-variant", "destructive")
+    expect(deleteItem).toHaveTextContent("Delete chat")
+
+    await user.click(deleteItem)
+    expect(await screen.findByText("Delete chat?")).toBeVisible()
+    const confirmBtn = screen.getByRole("button", { name: "Delete chat" })
+    fireEvent.click(confirmBtn)
+    fireEvent.click(confirmBtn)
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole("button", { name: "Deleting…" })).toBeDisabled()
+
+    await act(async () => { rejectDelete(new Error("delete failed")) })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete chat" })).toBeEnabled())
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat" }))
+    expect(onDelete).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveDelete() })
+    await waitFor(() => expect(screen.queryByText("Delete chat?")).toBeNull())
+    view.unmount()
+  })
+
+  it("uses fallback delete dialog copy when custom labels are omitted", async () => {
+    const user = setupUser()
+    const onDelete = vi.fn().mockResolvedValue(undefined)
+    const view = renderHeader({ channel: "Scratch", onDelete })
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }))
+    expect(await screen.findByText("Delete Scratch?")).toBeVisible()
+    expect(
+      screen.getByText("This permanently deletes this chat and its messages. This action cannot be undone."),
+    ).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await waitFor(() => expect(screen.queryByText("Delete Scratch?")).toBeNull())
+    expect(onDelete).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+
+  it.each([
+    { interactive: true, tag: "BUTTON" },
+    { interactive: false, tag: "SPAN" },
+  ])("uses flex min-w-0 outer TopicTag with inner min-w-0 truncate span (interactive=$interactive)", ({ interactive, tag }) => {
+    const longTopic = "Fix mobile homepage hero fullscreen height and spacing across iOS Safari viewports"
+    const view = renderHeader({
+      channel: "Evan You",
+      kind: "thread",
+      secondaryTopic: { value: longTopic, placeholder: "Untitled" },
+      ...(interactive ? { onRename: vi.fn() } : {}),
+    })
+    const topicEl = view.container.querySelector('[data-slot="channel-header-topic"]')!
+    expect(topicEl.tagName).toBe(tag)
+    expect(topicEl).toHaveClass("flex", "min-w-0", "max-w-full", "items-center")
+    expect(topicEl).not.toHaveClass("truncate")
+    if (interactive) expect(topicEl).toHaveClass("max-sm:after:-inset-y-2.5")
+    const innerSpan = topicEl.querySelector("span")!
+    expect(innerSpan).toHaveClass("min-w-0", "truncate")
+    expect(innerSpan).toHaveTextContent(longTopic)
+    view.unmount()
+  })
+})

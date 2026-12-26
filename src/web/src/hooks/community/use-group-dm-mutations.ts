@@ -16,7 +16,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 
 const voluntaryGroupDmExits = new Set<string>()
 
-function markVoluntaryGroupDmExit(channelId: string) {
+export function markVoluntaryGroupDmExit(channelId: string) {
   voluntaryGroupDmExits.add(channelId)
 }
 

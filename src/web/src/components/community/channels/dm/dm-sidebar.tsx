@@ -5,26 +5,41 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
+import { useSelector } from "@tanstack/react-store"
+import { createStore } from "@tanstack/store"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import type { BotCloneSummary } from "@alook/shared"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
+import { useDeleteChannel } from "@/hooks/community/mutations/channels"
 import { useCreateThread } from "@/hooks/community/mutations/messages"
 import { useChannelThreadsSync } from "@/hooks/community/use-channel-panels"
+import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
+import { useBreakpoint } from "@/hooks/use-mobile"
 import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
-import { useDmAttentionScopes, useDmChildThreadRows, useRouteChannelProjection } from "@/lib/community-db/projections"
+import {
+  useDmAttentionScopes,
+  useDmChildThreadRows,
+  useOptionalCommunityDbRegistry,
+  useRouteChannelProjection,
+} from "@/lib/community-db/projections"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { PinOff, type LucideIcon } from "lucide-react";
 import { Users, UserPlus, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus, ChevronRight } from "@/components/icons/lucide";
-import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { OpenInNewTabMenuItem, useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { BotWorkingBadgeView } from "../../social/bot-working-badge"
-import { DmSidebarBotTasksFolder, type BotSidechatRowItem } from "./dm-sidebar-bot-tasks"
+import {
+  DmSidebarBotTasksFolder,
+  isNavigableSidechatId,
+  type BotSidechatRowItem,
+} from "./dm-sidebar-bot-tasks"
 import { BotTaskSpinner } from "./bot-task-spinner"
 import { useBotWorkingBadgeState, useCachedOwnedBotModelMeta } from "@/hooks/community/use-bot-clones"
 import { cn } from "@/lib/utils"
@@ -59,10 +74,60 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
+const absentChannelAccessStore = createStore({ channelAccessScopes: new Map<string, { revoked?: boolean }>() })
 
-function DmBotSidechatThreadsLoader({ dmChannelId }: { dmChannelId: string }) {
+function DmBotSidechatFolderWithActions({
+  dmChannelId,
+  botId,
+  tasks,
+  fallbackModelProvider,
+  fallbackModelLabel,
+  activeSidechatId,
+  onOpenSidechat,
+  onPickDm,
+}: {
+  dmChannelId: string
+  botId: string
+  tasks: readonly BotSidechatRowItem[]
+  fallbackModelProvider: string | null
+  fallbackModelLabel: string | null
+  activeSidechatId: string | null
+  onOpenSidechat: (id: string) => void
+  onPickDm: (id: string) => void
+}) {
   useChannelThreadsSync(dmChannelId)
-  return null
+  const deleteChannel = useDeleteChannel()
+  const routeFrame = useContext(CommunityRouteContext)
+  const detectedBreakpoint = useBreakpoint()
+  const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
+  const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
+  const closeActiveTab = useOptionalDesktopTabActions()?.closeActiveTab
+  const handleDeleteSidechat = useCallback(async (taskId: string) => {
+    markVoluntaryGroupDmExit(taskId)
+    try {
+      await deleteChannel.mutateAsync({ serverId: null, channelId: taskId, parentChannelId: dmChannelId })
+      if (activeSidechatId === taskId) {
+        if (focusedDesktop && closeActiveTab) closeActiveTab({ force: true })
+        else onPickDm(dmChannelId)
+      }
+    } catch (error) {
+      consumeVoluntaryGroupDmExit(taskId)
+      if (!isAbortError(error)) toastApiError(error, "Failed to delete chat")
+      throw error
+    }
+  }, [activeSidechatId, closeActiveTab, deleteChannel, dmChannelId, focusedDesktop, onPickDm])
+  return (
+    <DmSidebarBotTasksFolder
+      botId={botId}
+      tasks={tasks}
+      expanded
+      fallbackModelProvider={fallbackModelProvider}
+      fallbackModelLabel={fallbackModelLabel}
+      activeSidechatId={activeSidechatId}
+      onOpenSidechat={onOpenSidechat}
+      onDeleteSidechat={handleDeleteSidechat}
+    />
+  )
 }
 
 function NewBotChatMenuItem({ dmId, botId, onOpenSidechat }: {
@@ -113,6 +178,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   onPickDm: (id: string) => void; onOpenSidechat: (id: string) => void; onTogglePinDm?: (dm: DM) => void
 }) {
   const queryClient = useContext(QueryClientContext)
+  const registry = useOptionalCommunityDbRegistry()
   const isGroup = dm.kind === "group_dm"
   const isPinned = Boolean(dm.pinnedAt)
   const [menuActivated, setMenuActivated] = useState(false)
@@ -124,12 +190,23 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const botBadgeState = useBotWorkingBadgeState(botPeerUserId)
   const showBotWorkingBadge = Boolean(botPeerUserId) && botBadgeState.isWorking
   const isOwnedBot = Boolean(botPeerUserId) && botBadgeState.ownedByViewer
+  const watchRevokedTasks = isOwnedBot && botBadgeState.tasks.length > 0 && Boolean(registry)
+  const channelAccessScopes = useSelector(
+    watchRevokedTasks ? registry!.runtime.ws : absentChannelAccessStore,
+    (state) => state.channelAccessScopes,
+  )
+  const liveTasks = useMemo(
+    () => (!watchRevokedTasks
+      ? botBadgeState.tasks
+      : botBadgeState.tasks.filter((task) => !isNavigableSidechatId(task.id) || !channelAccessScopes.get(task.id)?.revoked)),
+    [botBadgeState.tasks, channelAccessScopes, watchRevokedTasks],
+  )
   const activeIsChildOfThisDm = Boolean(
     isOwnedBot && activeDm && activeDm !== dm.id
-    && (activeRouteParentChannelId === dm.id || botBadgeState.tasks.some((task) => task.id === activeDm)),
+    && (activeRouteParentChannelId === dm.id || liveTasks.some((task) => task.id === activeDm)),
   )
   const canExpandTasks = isOwnedBot && (
-    botBadgeState.tasks.length > 0 || Boolean(childThreads?.length) || Boolean(unreadChildIds?.size)
+    liveTasks.length > 0 || Boolean(childThreads?.length) || Boolean(unreadChildIds?.size)
     || activeIsChildOfThisDm || Boolean(dm.hasSidechats)
   )
   const [tasksExpanded, setTasksExpanded] = useState(false)
@@ -251,18 +328,33 @@ const DmSidebarRow = memo(function DmSidebarRow({
 
   const botModelMeta = useCachedOwnedBotModelMeta(isTasksExpanded ? dm.userId : null, botBadgeState.botRuntime)
   const sidechatTasks = useMemo(
-    () => (isTasksExpanded ? mergeDmSidechatTasks(botBadgeState.tasks, childThreads, unreadChildIds) : []),
-    [botBadgeState.tasks, childThreads, isTasksExpanded, unreadChildIds],
+    () => (isTasksExpanded ? mergeDmSidechatTasks(liveTasks, childThreads, unreadChildIds) : []),
+    [liveTasks, childThreads, isTasksExpanded, unreadChildIds],
   )
+  const activeSidechatId = activeDm && activeDm !== dm.id ? activeDm : null
   const tasksFolder = isTasksExpanded && dm.userId ? (
-    <>
-      {queryClient && <DmBotSidechatThreadsLoader dmChannelId={dm.id} />}
-      <DmSidebarBotTasksFolder
-        botId={dm.userId} tasks={sidechatTasks} expanded
-        fallbackModelProvider={botModelMeta.modelProvider} fallbackModelLabel={botModelMeta.modelLabel}
-        activeSidechatId={activeDm && activeDm !== dm.id ? activeDm : null} onOpenSidechat={onOpenSidechat}
+    queryClient ? (
+      <DmBotSidechatFolderWithActions
+        dmChannelId={dm.id}
+        botId={dm.userId}
+        tasks={sidechatTasks}
+        fallbackModelProvider={botModelMeta.modelProvider}
+        fallbackModelLabel={botModelMeta.modelLabel}
+        activeSidechatId={activeSidechatId}
+        onOpenSidechat={onOpenSidechat}
+        onPickDm={onPickDm}
       />
-    </>
+    ) : (
+      <DmSidebarBotTasksFolder
+        botId={dm.userId}
+        tasks={sidechatTasks}
+        expanded
+        fallbackModelProvider={botModelMeta.modelProvider}
+        fallbackModelLabel={botModelMeta.modelLabel}
+        activeSidechatId={activeSidechatId}
+        onOpenSidechat={onOpenSidechat}
+      />
+    )
   ) : null
 
   const openInTab = useOptionalDesktopTabActions()?.openInTab

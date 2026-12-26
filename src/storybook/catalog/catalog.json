@@ -3283,7 +3283,8 @@
       "application": "Web",
       "candidates": [
         "DmSidebarBotTasksFolder",
-        "RowTag"
+        "RowTag",
+        "SidechatRowWithMenu"
       ],
       "kind": "direct",
       "examples": [
@@ -3318,7 +3319,7 @@
       "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
       "application": "Web",
       "candidates": [
-        "DmBotSidechatThreadsLoader",
+        "DmBotSidechatFolderWithActions",
         "DmSidebar",
         "DmSidebarRow",
         "NewBotChatMenuItem"
@@ -12649,6 +12650,12 @@
       "id": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
       "title": "Web/Business/BotWorkingBadge",
       "name": "Badge And Redesigned Bot Log",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--bot-chat-delete-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Bot Chat Delete Showcase",
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
