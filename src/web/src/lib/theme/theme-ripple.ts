@@ -20,7 +20,7 @@ interface ThemeRipplePoint {
   readonly y: number
 }
 
-export type ThemeRippleOrigin = ThemeRippleClickEvent | ThemeRipplePoint
+export type ThemeRippleOrigin = ThemeRippleClickEvent | ThemeRipplePoint | DOMRect
 
 const FALLBACK_RIPPLE_ORIGIN: ThemeRipplePoint = { x: 24, y: 24 }
 const RIPPLE_ORIGIN_SELECTORS = [
@@ -100,10 +100,13 @@ export function syncRootThemeMode(mode: ThemeMode): void {
 }
 
 export function resolveThemeRippleOrigin(origin?: ThemeRippleOrigin): ThemeRipplePoint {
-  if (origin && "x" in origin) {
+  if (origin && "width" in origin) {
+    if (origin.width > 0 || origin.height > 0) {
+      return { x: origin.left + origin.width / 2, y: origin.top + origin.height / 2 }
+    }
+  } else if (origin && "x" in origin) {
     return { x: origin.x, y: origin.y }
-  }
-  if (origin && "clientX" in origin) {
+  } else if (origin && "clientX" in origin) {
     if (origin.clientX !== 0 || origin.clientY !== 0) {
       return { x: origin.clientX, y: origin.clientY }
     }
@@ -209,4 +212,12 @@ export function runThemeRippleTransition({
     .finally(() => {
       if (activeThemeViewTransitionSeq === seq) activeThemeViewTransition = null
     })
+}
+
+export default function runThemeRipple(
+  dark: boolean,
+  apply: () => void,
+  origin?: ThemeRippleOrigin,
+): void {
+  runThemeRippleTransition({ nextMode: dark ? "dark" : "light", apply, origin })
 }

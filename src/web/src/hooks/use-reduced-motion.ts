@@ -2,7 +2,6 @@
 
 import { useEffect, useSyncExternalStore, type MouseEvent } from "react"
 import { useTheme } from "next-themes"
-import type { ThemeMode } from "@/lib/theme/registry-core"
 import type { ThemeRippleOrigin } from "@/lib/theme/theme-ripple"
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
@@ -12,50 +11,52 @@ const CHANGE_EVENT = "change"
 const reducedMotionListeners = new Set<() => void>()
 let activeReducedMotionMql: MediaQueryList | null = null
 
+const queryMedia = (query: string) =>
+  typeof window !== "undefined" ? window.matchMedia?.(query) : undefined
+
 function handleReducedMotionChange() {
   for (const listener of reducedMotionListeners) listener()
 }
 
 function subscribeReducedMotion(listener: () => void): () => void {
-  if (typeof window === "undefined" || !window.matchMedia) return () => {}
+  const mql = activeReducedMotionMql ?? queryMedia(REDUCED_MOTION_QUERY)
+  if (!mql) return () => {}
   if (!reducedMotionListeners.size) {
-    activeReducedMotionMql = window.matchMedia(REDUCED_MOTION_QUERY)
-    activeReducedMotionMql.addEventListener(CHANGE_EVENT, handleReducedMotionChange)
+    activeReducedMotionMql = mql
+    mql.addEventListener(CHANGE_EVENT, handleReducedMotionChange)
   }
   reducedMotionListeners.add(listener)
   return () => {
-    if (reducedMotionListeners.delete(listener) && !reducedMotionListeners.size && activeReducedMotionMql) {
-      activeReducedMotionMql.removeEventListener(CHANGE_EVENT, handleReducedMotionChange)
+    if (reducedMotionListeners.delete(listener) && !reducedMotionListeners.size) {
+      mql.removeEventListener(CHANGE_EVENT, handleReducedMotionChange)
       activeReducedMotionMql = null
     }
   }
 }
 
 function getReducedMotionSnapshot(): boolean {
-  const mql = activeReducedMotionMql ?? (typeof window !== "undefined" ? window.matchMedia?.(REDUCED_MOTION_QUERY) : undefined)
-  return Boolean(mql?.matches)
+  return Boolean((activeReducedMotionMql ?? queryMedia(REDUCED_MOTION_QUERY))?.matches)
 }
 
 export function useReducedMotion() {
   return useSyncExternalStore(subscribeReducedMotion, getReducedMotionSnapshot, () => false)
 }
 
-type ThemeRippleRunner = (typeof import("@/lib/theme/theme-ripple"))["runThemeRippleTransition"]
+type ThemeRippleRunner = (typeof import("@/lib/theme/theme-ripple"))["default"]
 
 let loadedRipple: ThemeRippleRunner | null = null
 let pendingRipple: Promise<ThemeRippleRunner | null> | null = null
 
 export function preloadThemeRipple(): Promise<ThemeRippleRunner | null> {
   return (pendingRipple ??= import("@/lib/theme/theme-ripple").then(
-    (m) => (loadedRipple = m.runThemeRippleTransition),
+    (m) => (loadedRipple = m.default),
     () => (pendingRipple = null),
   ))
 }
 
-function runThemeRipple(nextMode: ThemeMode, apply: () => void, origin?: ThemeRippleOrigin): void {
-  const opts = { nextMode, apply, origin }
-  if (loadedRipple) loadedRipple(opts)
-  else void preloadThemeRipple().then((run) => (run ? run(opts) : apply()))
+function dispatchRipple(dark: boolean, apply: () => void, origin?: ThemeRippleOrigin): void {
+  if (loadedRipple) loadedRipple(dark, apply, origin)
+  else void preloadThemeRipple().then((run) => (run ? run(dark, apply, origin) : apply()))
 }
 
 export function toggleThemeRipple(
@@ -63,19 +64,14 @@ export function toggleThemeRipple(
   setTheme: (theme: string) => void,
   event: MouseEvent<HTMLButtonElement>,
 ): void {
-  const nextMode: ThemeMode = resolvedTheme === "dark" ? "light" : "dark"
-  // Snapshot origin synchronously before async module load; React nulls currentTarget after dispatch.
-  const x = event.clientX
-  const y = event.clientY
-  const rect = x || y ? null : event.currentTarget?.getBoundingClientRect()
-  runThemeRipple(
-    nextMode,
-    () => setTheme(nextMode),
-    x || y
-      ? { x, y }
-      : rect && (rect.width || rect.height)
-        ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-        : undefined,
+  const dark = resolvedTheme !== "dark"
+  const { clientX: x, clientY: y } = event
+  // Snapshot origin synchronously before async chunk load; React nulls currentTarget after dispatch,
+  // while getBoundingClientRect() returns a detached DOMRect resolved to its center in theme-ripple.ts.
+  dispatchRipple(
+    dark,
+    () => setTheme(dark ? "dark" : "light"),
+    x || y ? { x, y } : event.currentTarget?.getBoundingClientRect(),
   )
 }
 
@@ -109,9 +105,7 @@ interface WrappedMediaQueryTarget {
 }
 
 let bridgeCount = 0
-let activeSystemCount = 0
-let origMatchMedia: typeof window.matchMedia | null = null
-let wrappedMatchMedia: typeof window.matchMedia | null = null
+let restoreMatchMedia: (() => void) | null = null
 const wrappedSystemMqls = new WeakSet<MediaQueryList>()
 
 function wrapSystemMql(mql: MediaQueryList): MediaQueryList {
@@ -139,7 +133,7 @@ function wrapSystemMql(mql: MediaQueryList): MediaQueryList {
           ? ((ev: Event) => {
               const e = ev as MediaQueryListEvent
               const call = () => (typeof fn === "function" ? fn.call(mql, e) : fn.handleEvent(e))
-              if (activeSystemCount) runThemeRipple(e.matches ? "dark" : "light", call)
+              if (bridgeCount) dispatchRipple(e.matches, call)
               else call()
             })
           : cb)
@@ -157,37 +151,34 @@ function wrapSystemMql(mql: MediaQueryList): MediaQueryList {
 }
 
 export function SystemThemeRippleBridge() {
-  const { theme, forcedTheme, themes } = useTheme()
-  const enabled = !forcedTheme && themes.includes("system")
-
-  useEffect(() => {
-    if (!enabled || theme !== "system") return
-    activeSystemCount++
-    return () => {
-      activeSystemCount--
-    }
-  }, [enabled, theme])
+  const { theme, forcedTheme, systemTheme } = useTheme()
+  const active = !forcedTheme && theme === "system" && Boolean(systemTheme)
 
   // Child useEffect inside NextThemesProvider runs strictly before NextThemesProvider's
-  // parent useEffect calls window.matchMedia("(prefers-color-scheme: dark)").addListener().
+  // parent useEffect calls window.matchMedia("(prefers-color-scheme: dark)").addListener()
+  // on mount and whenever theme/forcedTheme changes.
   useEffect(() => {
     const win = window
-    if (!enabled || !win.matchMedia) return
+    const base = win.matchMedia
+    if (!active || !base) return
     if (!bridgeCount++) {
-      const base = (origMatchMedia = win.matchMedia)
-      win.matchMedia = wrappedMatchMedia = ((q: string) => {
+      const wrapped: typeof window.matchMedia = (q) => {
         const mql = base.call(win, q)
         return q === SYSTEM_COLOR_SCHEME_QUERY && mql ? wrapSystemMql(mql) : mql
-      }) as typeof window.matchMedia
+      }
+      win.matchMedia = wrapped
+      restoreMatchMedia = () => {
+        if (win.matchMedia === wrapped) win.matchMedia = base
+      }
     }
 
     return () => {
       if (!--bridgeCount) {
-        if (origMatchMedia && win.matchMedia === wrappedMatchMedia) win.matchMedia = origMatchMedia
-        origMatchMedia = wrappedMatchMedia = null
+        restoreMatchMedia?.()
+        restoreMatchMedia = null
       }
     }
-  }, [enabled])
+  }, [active])
 
   return null
 }

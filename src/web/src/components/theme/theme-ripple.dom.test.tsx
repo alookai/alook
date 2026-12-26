@@ -532,10 +532,20 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
 
   it("snapshots keyboard currentTarget center synchronously before async theme-ripple chunk load", async () => {
     vi.resetModules()
-    const runSpy = vi.fn()
-    vi.doMock("@/lib/theme/theme-ripple", () => ({
-      runThemeRippleTransition: runSpy,
-    }))
+    const animateMock = vi.fn()
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      cb()
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    })
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    document.documentElement.classList.add("light")
 
     try {
       const { toggleThemeRipple } = await import("@/hooks/use-reduced-motion")
@@ -564,20 +574,11 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
       syntheticEvent.currentTarget = null
 
       await vi.waitFor(() => {
-        expect(runSpy).toHaveBeenCalledTimes(1)
+        expect(animateMock).toHaveBeenCalledTimes(1)
       })
-      expect(runSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          nextMode: "dark",
-          origin: { x: 100, y: 130 },
-        }),
-      )
-      // Invoking apply forwards to setTheme("dark")
-      const callArg = runSpy.mock.calls[0]?.[0] as { apply: () => void }
-      callArg.apply()
+      expect(animateMock.mock.calls[0]?.[0]?.clipPath?.[0]).toBe("circle(0px at 100px 130px)")
       expect(setTheme).toHaveBeenCalledWith("dark")
     } finally {
-      vi.doUnmock("@/lib/theme/theme-ripple")
       vi.resetModules()
     }
   })
@@ -658,7 +659,7 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
   it("resets pendingRipple after a transient chunk import rejection, falls back to setTheme, and retries cleanly", async () => {
     vi.resetModules()
     let importAttempts = 0
-    const runSpy = vi.fn((opts: { apply: () => void }) => opts.apply())
+    const runSpy = vi.fn((_dark: boolean, apply: () => void) => apply())
 
     vi.doMock("@/lib/theme/theme-ripple", () => {
       importAttempts += 1
@@ -666,7 +667,7 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
         throw new Error("Simulated transient chunk load error")
       }
       return {
-        runThemeRippleTransition: runSpy,
+        default: runSpy,
       }
     })
 
@@ -687,7 +688,7 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
       expect(importAttempts).toBe(1)
       expect(runSpy).not.toHaveBeenCalled()
 
-      // Second attempt retries cleanly and runs runThemeRippleTransition
+      // Second attempt retries cleanly and runs runThemeRipple
       setTheme.mockClear()
       toggleThemeRipple("dark", setTheme, fakeEvent)
       await vi.waitFor(() => {
@@ -700,5 +701,65 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
       vi.doUnmock("@/lib/theme/theme-ripple")
       vi.resetModules()
     }
+  })
+
+  it("activates OS auto-switch ripple cleanly when switching from explicit light to system after mount", async () => {
+    await preloadThemeRipple()
+    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
+    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
+    const baseMatchMedia = vi.fn((query: string) =>
+      query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
+    ) as unknown as typeof window.matchMedia
+    window.matchMedia = baseMatchMedia
+
+    let deferredCallback: (() => void) | null = null
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      deferredCallback = cb
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    })
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+
+    function Switcher() {
+      const { theme, setTheme } = useTheme()
+      return (
+        <div>
+          <span data-testid="mode">{theme}</span>
+          <button type="button" onClick={() => setTheme("system")}>UseSystem</button>
+        </div>
+      )
+    }
+
+    const view = render(
+      <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="light" enableSystem>
+        <Switcher />
+      </ThemeProvider>,
+    )
+
+    // Mounted on explicit "light" -> window.matchMedia is not even patched yet
+    expect(window.matchMedia).toBe(baseMatchMedia)
+
+    // Switch to "system" -> child effect patches matchMedia strictly before NextThemesProvider re-subscribes
+    fireEvent.click(screen.getByRole("button", { name: "UseSystem" }))
+    expect(screen.getByTestId("mode")).toHaveTextContent("system")
+    expect(window.matchMedia).not.toBe(baseMatchMedia)
+
+    act(() => {
+      colorMql.fireChange(true)
+    })
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains("light")).toBe(true)
+    act(() => {
+      deferredCallback?.()
+    })
+    expect(document.documentElement.classList.contains("dark")).toBe(true)
+
+    view.unmount()
+    expect(window.matchMedia).toBe(baseMatchMedia)
   })
 })
