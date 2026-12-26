@@ -1,0 +1,195 @@
+export const metadata = {
+  slug: "google-jules-alternatives",
+  title: "6 Best Google Jules Alternatives After the Dec 31, 2026 Shutdown",
+  seoTitle: "6 Best Google Jules Alternatives + Dec 31 Export Guide",
+  date: "2026-12-26",
+  author: "Alook Team",
+  excerpt:
+    "Google Jules shuts down Dec 31, 2026. Export your logs and env vars safely, then compare 6 active alternatives across Antigravity, Codex, Copilot, and Alook.",
+  readingTime: "9 min read",
+  image: "/blog/google-jules-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "When does Google Jules shut down, and what data gets deleted?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Google published the Jules Turndown notice on October 29, 2026, moved Jules to read-only on November 11, 2026, and shuts down all Jules servers permanently on December 31, 2026. Code, branches, and pull requests already pushed to GitHub stay intact, while internal Jules sessions, memories, setup scripts, scheduled tasks, and environment variables are deleted unless exported before the cutoff.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How do I export my Google Jules history and environment variables before December 31?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Install the CLI with npm install -g @google/jules, sign in with jules login, and verify repo access via jules remote list --repo. Then open a terminal coding agent (such as Antigravity CLI) in your home directory and paste the export prompt from Google's Jules Turndown changelog to download settings, env-variables.json, memories, setup scripts, schedules, and session logs into a local folder. Rotate exposed tokens inside env-variables.json and delete the raw JSON file.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What is Google's official successor to Jules?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Google consolidated its agentic coding work into Google Antigravity, which combines the agy CLI and desktop app (with default OS sandboxing and local schedules) with Google-managed Remote Agents and Cloud Automations starting at $0/month on a personal Google Account ($19.99/month for Google AI Pro and from $99.99/month for Ultra).",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which Google Jules alternatives still open async GitHub pull requests in the cloud?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Google Antigravity Remote Agents (available from $0/month on personal accounts, with Cloud Automations on Google AI Pro, Ultra, and eligible Workspace plans), OpenAI Codex Cloud (included with ChatGPT Plus at $20/month and up), and GitHub Copilot Coding Agent (Copilot Pro at $10/month with $15/month in AI credits, or Business at $19/user/month) all run tasks in remote containers and open GitHub pull requests while your laptop is closed.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How can a team avoid losing memories and schedules the next time a cloud coding agent shuts down?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Commit repo instructions to Git (AGENTS.md), keep secrets in your own environment, and separate schedules and review history from any single model vendor. You can run recurring jobs through GitHub Actions or self-hosted OpenHands, or pair Google Antigravity, Claude Code, Codex, and OpenCode inside shared Alook channels (Apache 2.0, $0 per human seat) so your triggers and history stay yours if a vendor changes plans.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can I keep running Google Jules scheduled tasks after December 31?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Scheduled tasks stopped creating new runs when Jules turned read-only on November 11, and all remaining Jules servers shut down permanently on December 31, 2026. Export your task definitions first, then move recurring repo jobs to Google Antigravity local schedules or Cloud Automations, OpenHands prebuilt automations, GitHub Actions, or webhook and schedule triggers on your own machine.",
+        },
+      },
+    ],
+  },
+];
+
+![Warm ink-and-gouache editorial illustration showing a solitary frosted-glass cloud booth powering down on the left as a small archive box crosses a bridge to a local studio desk where two engineers and three tabletop robot assistants review pull-request blueprints together.](/blog/google-jules-alternatives/hero.webp)
+
+Google shuts down [Google Jules](https://jules.google/docs/changelog/) permanently on **December 31, 2026**. Every session log, memory, setup script, scheduled task, and stored environment variable left inside Jules disappears when the servers go offline. Your pushed branches and pull requests stay intact on GitHub.
+
+Google gave users 63 days total from the October 29 turndown notice to the December 31 cutoff (moving Jules to read-only on November 11), and only days remain. Pull your data out first, then pick a replacement based on whether you want Google's official successor, another cloud PR runner, self-hosted automation, or local agents inside a shared team room.
+
+*Pricing, shutdown dates, and open-source licenses verified December 26, 2026 against official vendor documentation and public GitHub repositories.*
+
+## Export your Google Jules data before December 31
+
+Grab your archive before servers go offline, because Google doesn't migrate Jules memories, setup scripts, or environment variables automatically:
+
+```bash
+npm install -g @google/jules
+jules login
+jules remote list --repo
+```
+
+Two details catch people during export. First, `jules login` stores an OAuth token in your macOS Keychain (`jules-cli` / `default`) or Linux `secret-tool` that expires after about an hour; if API calls return `401`, run `jules login` again. Second, if `jules remote list --repo` returns `401`, reconnect the Jules GitHub app first or your export will skip repo data.
+
+Once authenticated, open a terminal coding agent (such as Google's `agy` CLI) in your home directory and paste the official export prompt from the [Jules Turndown changelog](https://jules.google/docs/changelog/). That prompt runs Google's script against Jules's internal `$rpc` and REST session endpoints. It writes settings, `env-variables.json`, scheduled tasks, connected repos, memories, setup scripts, and every session log into a local folder.
+
+**Rotate exported secrets right away.** `env-variables.json` stores your keys in plaintext. Keep that folder out of Git, move needed values into your password manager or CI secrets vault, rotate high-privilege tokens, and delete `env-variables.json` as soon as you verify the backup.
+
+## The 6 best Google Jules alternatives at a glance
+
+| Tool | Best for | Execution model | Pricing (Dec 2026) |
+|---|---|---|---|
+| **Google Antigravity** | Google's official successor (local + cloud VMs) | Local CLI/desktop + Remote Agents | Free $0; AI Pro $19.99, Ultra $99.99+/mo |
+| **OpenAI Codex Cloud** | Async GitHub PR tasks & remote reviews | Cloud VM + local CLI/desktop | ChatGPT Plus $20, Pro $100+/mo or API |
+| **GitHub Copilot Agent** | Native GitHub issue-to-PR with org budgets | GitHub Actions cloud runner | Pro $10, Pro+ $39, Biz $19/seat/mo |
+| **OpenHands** | Self-hosted multi-agent automation & ACP | Local, Docker, SSH, or Cloud | $0 open-source core (MIT) + API spend |
+| **Threadlines** | Solo parallel Git worktrees & PR diffs | Local desktop (Mac/Win/Linux) | $0 MIT software + your CLI plans |
+| **Alook** | Model-agnostic team chat + webhook local agents | Local machines + shared chat | Free $0, Studio $20, House $40/mo; $0/seat |
+
+## Comparing the 6 Jules replacements by workflow
+
+### 1. Google Antigravity: Google's official successor across local and cloud VMs
+
+Google folded the Jules team into [Google Antigravity](https://antigravity.google/). On your own computer, the `agy` CLI and desktop app run against your real checkout with default OS sandboxing on macOS, Linux, and Windows 11 24H2+. For closed-laptop work, Google also ships **Remote Agents** (isolated Google-managed cloud VMs connected to GitHub repos, opened to Free, Plus, and Pro personal tiers in December 2026) and **Cloud Automations** (`/automation`) for recurring jobs. Copy useful memories from your Jules export into `AGENTS.md` or `.agents/rules/` (note that `/migrate-agent-settings` converts local Claude Code, Codex, Cursor, and Gemini CLI configs, not Jules cloud archives).
+
+Pricing starts at **$0/month** on a personal Google Account (Gemini Helium, Gemini Hydrogen, unlimited Tab completions, local schedules, and Remote Agents). Google AI Pro (**$19.99/month**) and Ultra (from **$99.99/month**) unlock Cloud Automations, Gemini Neon, Gemini Carbon, Orchestrator, and partner Claude Opus 5.5 and Sonnet 5.5 models. See [Claude Code vs Antigravity CLI](/blog/claude-code-vs-antigravity-cli) for a deeper model, sandbox, and pricing comparison. The catch is that Cloud Automations sit behind paid Pro, Ultra, or Workspace plans, rate limits stay tied to Google's account quotas, and sessions remain single-owner rather than shared multi-vendor team channels.
+
+### 2. OpenAI Codex Cloud: Async remote containers on ChatGPT plans
+
+[OpenAI Codex](https://developers.openai.com/codex) ([`openai/codex`](https://github.com/openai/codex), Apache 2.0 CLI) keeps cloud containers running after you close your laptop. Connect a GitHub repo, drop your exported setup commands into the Codex Cloud environment script, and let remote workers run tests and open pull requests with automated PR review and Slack hooks.
+
+One subscription covers Codex Cloud, the desktop app, and the local `codex` CLI. Full access starts on ChatGPT Plus (**$20/month**), scales to Pro (**$100–$500/month**, dropping the 5-hour cap), or moves to ChatGPT Business Standard ($20/user/month billed yearly, $25 monthly). You can also drive the local CLI on OpenAI API keys without the cloud PR hooks. The trade-off is vendor lock-in: Codex Cloud only runs OpenAI models, and Plus enforces rolling 5-hour and weekly caps that heavy async queues can hit mid-afternoon.
+
+### 3. GitHub Copilot Coding Agent: Native issue-to-PR inside GitHub permissions
+
+[GitHub Copilot](https://github.com/features/copilot/plans) fits teams already triaging work inside GitHub Issues. Assign an issue in GitHub, and the agent runs inside GitHub's cloud runner under your existing repository permissions, posting commits, CI checks, and review threads directly on the pull request. Keep your Jules export split cleanly: copy repo conventions and memories into `.github/copilot-instructions.md`, and move shell dependency installs into `.github/workflows/copilot-setup-steps.yml`.
+
+Copilot **Pro ($10/month)** covers unlimited editor completions plus $15/month in AI credits for autonomous runs (Pro+ is $39/month; Max is $100/month). **Copilot Business ($19/user/month)** and **Enterprise ($39/user/month)** add pooled monthly AI credits with admin overage budgets, plus partner coding agents like Claude Code and Codex inside GitHub's billing console. Keep an eye on metered spend: autonomous issue-to-PR runs burn monthly AI credits much faster than inline completions, and everything stays tied to GitHub repos and Actions quotas.
+
+### 4. OpenHands Agent Canvas: Self-hosted open-source automation
+
+Self-hosted [OpenHands](https://github.com/OpenHands/OpenHands) (MIT, 95k+ GitHub stars) puts the whole agent stack on hardware you own so no vendor sunset can wipe it again. OpenHands Agent Canvas runs OpenHands, Claude Code, Codex, Gemini, and other ACP-compatible agents across local Docker containers, remote SSH hosts, or cloud backends. Prebuilt automations cover Jules's recurring maintenance jobs: PR triage digests, nightly security checks, and Slack monitors. The MIT core costs $0 beyond your hosting and model API bills, though it uses a single/shared identity (built-in multi-user RBAC and SSO sit on paid Teams plans) and leaves Docker sandboxes and upgrades on your team to maintain. Compare hosting upkeep in our [OpenHands alternatives guide](/blog/openhands-alternatives).
+
+### 5. Threadlines: Lightweight MIT desktop for parallel local Git worktrees
+
+[Threadlines](https://threadlines.dev/) (MIT, forked from T3 Code) gives solo developers parallel branches on a local desktop app. Every task gets an isolated Git worktree across macOS, Windows, and Linux, with an optional Docker image for a home box. Because your machine already holds local dependencies, most old Jules VM bootstrap scripts aren't needed anymore.
+
+You plug in existing Claude Code, Codex, OpenCode, or Cursor CLI logins with zero software markup. From there you inspect file diffs and commit graphs, open GitHub pull requests, and wire up issue or webhook triggers while keeping rules as plain local files. It stays a single-developer desktop tool, though, with no multi-user channels for collaborating outside Git.
+
+### 6. Alook: Shared team chat with webhook-triggered local agents
+
+[Alook](https://github.com/alookai/alook) (Apache 2.0) connects local coding agents into a shared team workspace at **$0 per human seat**. The macOS, Windows, and Linux desktop app pairs [Google Antigravity](/agents/antigravity), Claude Code, Codex, OpenCode, or Grok Build on your own machine with no model markup.
+
+Incoming webhooks from GitHub, Linear, Sentry, or Vercel and built-in recurring schedules wake the right local agent inside a shared thread so teammates review fixes before merging. Walk through that setup in [GitHub issue to reviewed PR](/usecases/github-issue-to-reviewed-pr) and [triggering local AI agents via webhooks](/usecases/trigger-local-ai-agent-webhook).
+
+![Alook Schedule and Apps trigger view showing weekday PR summaries and a GitHub CI webhook waking a local agent automatically](/blog/google-jules-alternatives/webhook-schedules.webp)
+
+[Hosted plans](/pricing) bill by active bots and machines rather than headcount: **Free ($0/month)** includes 3 bots on 1 machine, **Studio ($20/month)** covers 10 bots on 5 machines, and **House ($40/month)** covers 40 bots on 10 machines. Unlike cloud runners, Alook rents no cloud VMs and adds no OS sandbox beyond your local CLI, so webhook runs queue whenever the host computer is asleep or offline.
+
+## Monthly cost for a 5-person engineering and product team
+
+Assume three engineers already pay for their own local coding tools (Google AI Pro $19.99/month, ChatGPT Plus $20/month, and Claude Pro $20/month = $59.99/month total), working alongside one product manager and one designer.
+
+| Team setup | Monthly math (same CLI baseline) | Non-coding teammates | Monthly total |
+|---|---|---|---|
+| **Antigravity or Threadlines** | $59.99 CLIs + $0 software | Review on GitHub PRs only | $59.99/mo |
+| **GitHub Copilot Business (3 devs)** | $59.99 CLIs + $57 (3 × $19/seat) | Review on GitHub PRs only | $116.99/mo (+ overage credits) |
+| **ChatGPT Business (Codex, 3 devs)** | $39.99 other CLIs + $60 annual ($75 monthly) | Review on GitHub PRs only | $99.99/mo yr; $114.99/mo mo |
+| **ChatGPT Business (Codex, 5 seats)** | $39.99 other CLIs + $100 annual ($125 monthly) | Shared ChatGPT Business access | $139.99/mo yr; $164.99/mo mo |
+| **Alook (3 personal Free or 1 Studio)** | $59.99 CLIs + $0 (3 Free, 1 PC each) or + $20 (Studio) | Unlimited PMs & designers ($0/seat) | $59.99/mo Free; $79.99/mo Studio |
+
+*(ChatGPT Business Standard replaces Engineer #2's $20 ChatGPT Plus plan rather than billing it twice. Copilot Business keeps the three personal CLI subscriptions in place because partner coding agents draw from metered AI credits rather than flat local allowances. Self-hosted OpenHands is omitted from fixed seat rows because costs depend on your server hosting and raw model API usage.)*
+
+## Moving off Jules without rebuilding twice
+
+Turn the memories and repo rules from your Jules export into a plain `AGENTS.md` file committed to Git. Almost every modern coding CLI and cloud runner reads it on day one, so your conventions survive future tool changes. If you want a blank template fast, this free no-login [AGENTS.md generator](/tools/agents-md-generator) builds one locally in your browser.
+
+![Alook offline AGENTS.md generator showing structured repo instructions and setup rules exported to plain Markdown](/blog/google-jules-alternatives/agents-md-tool.webp)
+
+Keep `.env` secrets on your own machine or inside your CI secrets vault instead of pasting them into a vendor's cloud sandbox again. If your team works with local agents over chat, turn on [local privacy filters](/security) so outgoing messages block API keys, passwords, emails, and phone numbers before they leave the computer.
+
+![Alook Privacy Filters panel showing local rules blocking API keys, emails, ID numbers, phone numbers, and bank cards before messages leave the computer](/blog/google-jules-alternatives/privacy-filters.webp)
+
+Match the replacement to where your code actually runs. If you need hosted cloud VMs opening GitHub PRs while your laptop is closed, pick Google Antigravity Remote Agents, Codex Cloud, or Copilot Coding Agent. If you want local agents, webhooks, and shared review rooms not tied to one model vendor, try a [multiplayer AI workspace](/multiplayer-ai) or [download Alook](/download) free at $0 per seat.
+
+## Google Jules alternatives FAQ
+
+### When does Google Jules shut down, and what data gets deleted?
+
+Google published the Jules Turndown notice on October 29, 2026, moved Jules to read-only on November 11, 2026, and shuts down all Jules servers permanently on December 31, 2026. Code, branches, and pull requests already pushed to GitHub stay intact, while internal Jules sessions, memories, setup scripts, scheduled tasks, and environment variables are deleted unless exported before the cutoff.
+
+### How do I export my Google Jules history and environment variables before December 31?
+
+Install the CLI with `npm install -g @google/jules`, sign in with `jules login`, and verify repo access via `jules remote list --repo`. Then open a terminal coding agent (such as Antigravity CLI) in your home directory and paste the export prompt from Google's Jules Turndown changelog to download settings, `env-variables.json`, memories, setup scripts, schedules, and session logs into a local folder. Rotate exposed tokens inside `env-variables.json` and delete the raw JSON file.
+
+### What is Google's official successor to Jules?
+
+Google consolidated its agentic coding work into Google Antigravity, which combines the `agy` CLI and desktop app (with default OS sandboxing and local schedules) with Google-managed Remote Agents and Cloud Automations starting at $0/month on a personal Google Account ($19.99/month for Google AI Pro and from $99.99/month for Ultra).
+
+### Which Google Jules alternatives still open async GitHub pull requests in the cloud?
+
+Google Antigravity Remote Agents (available from $0/month on personal accounts, with Cloud Automations on Google AI Pro, Ultra, and eligible Workspace plans), OpenAI Codex Cloud (included with ChatGPT Plus at $20/month and up), and GitHub Copilot Coding Agent (Copilot Pro at $10/month with $15/month in AI credits, or Business at $19/user/month) all run tasks in remote containers and open GitHub pull requests while your laptop is closed.
+
+### How can a team avoid losing memories and schedules the next time a cloud coding agent shuts down?
+
+Commit repo instructions to Git (`AGENTS.md`), keep secrets in your own environment, and separate schedules and review history from any single model vendor. You can run recurring jobs through GitHub Actions or self-hosted OpenHands, or pair Google Antigravity, Claude Code, Codex, and OpenCode inside shared Alook channels (Apache 2.0, $0 per human seat) so your triggers and history stay yours if a vendor changes plans.
+
+### Can I keep running Google Jules scheduled tasks after December 31?
+
+No. Scheduled tasks stopped creating new runs when Jules turned read-only on November 11, and all remaining Jules servers shut down permanently on December 31, 2026. Export your task definitions first, then move recurring repo jobs to Google Antigravity local schedules or Cloud Automations, OpenHands prebuilt automations, GitHub Actions, or webhook and schedule triggers on your own machine.
