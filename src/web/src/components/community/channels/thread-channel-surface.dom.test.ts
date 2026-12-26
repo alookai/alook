@@ -724,4 +724,66 @@ describe("ThreadChannelSurface DM chat header delete", () => {
     expect(onNavigateParent).not.toHaveBeenCalled()
     view.unmount()
   })
+
+  it("uses idempotent closeTab by slot id and skips double close when DmRoute already closed the tab mid-delete", async () => {
+    const closeTab = vi.fn()
+    const closeActiveTab = vi.fn()
+    const onNavigateParent = vi.fn()
+    let tabOwned = true
+    const ownsTab = vi.fn(() => tabOwned)
+    let resolveDelete!: () => void
+    mocks.deleteChannel.mockImplementation(() => new Promise<void>((res) => { resolveDelete = res }))
+    const bridge = { closeTab, closeActiveTab, ownsTab } as never
+    const view = render(
+      React.createElement(DesktopTabsActionsContext, { value: bridge },
+        React.createElement(DesktopSlotContext, { value: JSON.stringify(["viewer_1", "tab_chat"]) },
+          renderSurface({
+            channelId: "chat_3",
+            serverId: null,
+            serverParam: null,
+            parentChannelId: "dm_1",
+            isDmSidechat: true,
+            sidechatPeer: { userId: "bot_1", name: "Evan You", avatar: "EY", presence: "online" },
+            onNavigateParent,
+          }),
+        ),
+      ),
+    )
+
+    const onDelete = mockedChannelHeader.mock.calls.at(-1)![0].onDelete!
+    let pending!: Promise<void>
+    act(() => { pending = onDelete() })
+    // Simulate WS / DmRoute closing tab_chat before mutateAsync resolves.
+    tabOwned = false
+    await act(async () => {
+      resolveDelete()
+      await pending
+    })
+    expect(closeTab).not.toHaveBeenCalled()
+    expect(closeActiveTab).not.toHaveBeenCalled()
+    expect(onNavigateParent).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
+
+    // When tab_chat is still owned on resolve, closeTab targets tab_chat specifically (never closeActiveTab).
+    tabOwned = true
+    act(() => { pending = onDelete() })
+    await act(async () => {
+      resolveDelete()
+      await pending
+    })
+    expect(closeTab).toHaveBeenCalledExactlyOnceWith("tab_chat", { force: true })
+    expect(closeActiveTab).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
+
+    // If the surface unmounts mid-flight (DmRoute exited before resolve), skip navigation cleanly.
+    act(() => { pending = onDelete() })
+    view.unmount()
+    await act(async () => {
+      resolveDelete()
+      await pending
+    })
+    expect(closeTab).toHaveBeenCalledTimes(1)
+    expect(onNavigateParent).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
+  })
 })

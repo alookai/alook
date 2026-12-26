@@ -22,7 +22,7 @@ const absentRuntimeStore = createStore({
   channelAccessScopes: new Map<string, { revoked?: boolean }>(),
 })
 
-const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
+export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
 
 function filterLiveBotClones(
   clones: readonly BotCloneSummary[],

@@ -76,11 +76,12 @@ export function materializeThreadsResponse(data: ThreadsResponse | undefined, me
   return items.map((entry) => entry.item)
 }
 
-export function useChannelThreadsSync(channelId: string): void {
+export function useChannelThreadsSync(channelId: string, enabled = true): void {
   const queryClient = useQueryClient()
+  const online = useCommunityOnlineAccount()
   useQuery({
     queryKey: communityKeys.threads(channelId), queryFn: threadsQueryFn(channelId, queryClient),
-    enabled: useCommunityOnlineAccount(), subscribed: true, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
+    enabled: enabled && online, subscribed: enabled, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
 }
 

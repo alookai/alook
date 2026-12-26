@@ -33,6 +33,7 @@ import { ServerIcon } from "@/components/community/server-icon"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import { tid } from "@/lib/community/testids"
+import { DELETE_BOT_CHAT_DIALOG_COPY } from "@/lib/community/channels/dm-cache"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "./message-header"
 import { useConversationActivity } from "@/contexts/view-activity"
 
@@ -454,7 +455,7 @@ function ChannelOverflowMenu({
           : confirmMode === "delete"
             ? {
                 title: deleteTitle ?? `Delete ${channel}?`,
-                description: deleteDescription ?? "This permanently deletes this chat and its messages. This action cannot be undone.",
+                description: deleteDescription ?? DELETE_BOT_CHAT_DIALOG_COPY.description,
                 confirmLabel: deleteLabel ?? "Delete",
                 loadingLabel: "Deleting…",
                 disabled: !onDelete,

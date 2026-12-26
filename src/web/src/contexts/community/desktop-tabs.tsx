@@ -15,6 +15,7 @@ export type DesktopTabNavigationBridge = Readonly<{
   ownsTab?: (tabId: string, href: string) => boolean
   selectHome?: () => void
   openInTab: (href: string, options?: { activate?: boolean }) => boolean
+  closeTab?: (tabId: string, options?: { force?: boolean }) => void
   closeActiveTab: (options?: { force?: boolean }) => void
   openNewTab: () => void
   reopenClosedTab: () => void

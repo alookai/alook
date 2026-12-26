@@ -15,7 +15,9 @@ import { useCreateThread } from "@/hooks/community/mutations/messages"
 import { useChannelThreadsSync } from "@/hooks/community/use-channel-panels"
 import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
+import { useLatestRef } from "@/hooks/use-latest-ref"
+import { exitDeletedBotChatTarget, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
+import { readCommunityApplicationPathname } from "@/lib/community/navigation/application-location"
 import {
   useDmAttentionScopes,
   useDmChildThreadRows,
@@ -75,52 +77,69 @@ function DmBotSidechatFolderWithActions({
   dmChannelId,
   botId,
   tasks,
+  expanded,
   fallbackModelProvider,
   fallbackModelLabel,
   activeSidechatId,
   onOpenSidechat,
   onPickDm,
+  onDeleteDialogOpenChange,
 }: {
   dmChannelId: string
   botId: string
   tasks: readonly BotSidechatRowItem[]
+  expanded: boolean
   fallbackModelProvider: string | null
   fallbackModelLabel: string | null
   activeSidechatId: string | null
   onOpenSidechat: (id: string) => void
   onPickDm: (id: string) => void
+  onDeleteDialogOpenChange: (open: boolean) => void
 }) {
-  useChannelThreadsSync(dmChannelId)
+  useChannelThreadsSync(dmChannelId, expanded)
   const deleteChannel = useDeleteChannel()
   const routeFrame = useContext(CommunityRouteContext)
   const detectedBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
-  const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
-  const closeActiveTab = useOptionalDesktopTabActions()?.closeActiveTab
+  const desktopSlot = useDesktopSlotId()
+  const focusedDesktop = desktopSlot !== null && breakpoint === "desktop"
+  const tabActions = useOptionalDesktopTabActions()
+  const activeSidechatIdRef = useLatestRef(activeSidechatId)
+  const tabActionsRef = useLatestRef(tabActions)
   const handleDeleteSidechat = useCallback(async (taskId: string) => {
-    markVoluntaryGroupDmExit(taskId)
+    const wasActive = activeSidechatIdRef.current === taskId
+    const startingPath = readCommunityApplicationPathname()
+    const startingSlot = desktopSlot
+    if (wasActive) markVoluntaryGroupDmExit(taskId)
     try {
       await deleteChannel.mutateAsync({ serverId: null, channelId: taskId, parentChannelId: dmChannelId })
-      if (activeSidechatId === taskId) {
-        if (focusedDesktop && closeActiveTab) closeActiveTab({ force: true })
-        else onPickDm(dmChannelId)
-      }
     } catch (error) {
-      consumeVoluntaryGroupDmExit(taskId)
+      if (wasActive) consumeVoluntaryGroupDmExit(taskId)
       if (!isAbortError(error)) toastApiError(error, "Failed to delete chat")
       throw error
     }
-  }, [activeSidechatId, closeActiveTab, deleteChannel, dmChannelId, focusedDesktop, onPickDm])
+    if (!wasActive) return
+    exitDeletedBotChatTarget({
+      channelId: taskId,
+      focusedDesktop,
+      startingPath,
+      startingSlot,
+      tabActions: tabActionsRef.current,
+      liveActiveDmId: activeSidechatIdRef.current,
+      onFallbackNavigate: () => onPickDm(dmChannelId),
+    })
+  }, [activeSidechatIdRef, deleteChannel, desktopSlot, dmChannelId, focusedDesktop, onPickDm, tabActionsRef])
   return (
     <DmSidebarBotTasksFolder
       botId={botId}
       tasks={tasks}
-      expanded
+      expanded={expanded}
       fallbackModelProvider={fallbackModelProvider}
       fallbackModelLabel={fallbackModelLabel}
       activeSidechatId={activeSidechatId}
       onOpenSidechat={onOpenSidechat}
       onDeleteSidechat={handleDeleteSidechat}
+      onDeleteDialogOpenChange={onDeleteDialogOpenChange}
     />
   )
 }
@@ -194,6 +213,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   )
   const [tasksExpanded, setTasksExpanded] = useState(false)
   const [collapsedForActiveId, setCollapsedForActiveId] = useState<string | null>(null)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const isTasksExpanded = canExpandTasks && (tasksExpanded || (activeIsChildOfThisDm && collapsedForActiveId !== activeDm))
   const collapsedChildUnread = isOwnedBot && !isTasksExpanded
     && Boolean(unreadChildIds && [...unreadChildIds].some((id) => id !== activeDm))
@@ -315,23 +335,25 @@ const DmSidebarRow = memo(function DmSidebarRow({
     [botBadgeState.tasks, childThreads, isTasksExpanded, unreadChildIds],
   )
   const activeSidechatId = activeDm && activeDm !== dm.id ? activeDm : null
-  const tasksFolder = isTasksExpanded && dm.userId ? (
+  const tasksFolder = (isTasksExpanded || deleteDialogOpen) && dm.userId ? (
     queryClient ? (
       <DmBotSidechatFolderWithActions
         dmChannelId={dm.id}
         botId={dm.userId}
         tasks={sidechatTasks}
+        expanded={isTasksExpanded}
         fallbackModelProvider={botModelMeta.modelProvider}
         fallbackModelLabel={botModelMeta.modelLabel}
         activeSidechatId={activeSidechatId}
         onOpenSidechat={onOpenSidechat}
         onPickDm={onPickDm}
+        onDeleteDialogOpenChange={setDeleteDialogOpen}
       />
     ) : (
       <DmSidebarBotTasksFolder
         botId={dm.userId}
         tasks={sidechatTasks}
-        expanded
+        expanded={isTasksExpanded}
         fallbackModelProvider={botModelMeta.modelProvider}
         fallbackModelLabel={botModelMeta.modelLabel}
         activeSidechatId={activeSidechatId}

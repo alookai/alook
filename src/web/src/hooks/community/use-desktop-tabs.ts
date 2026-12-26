@@ -345,9 +345,12 @@ export function useDesktopTabs({
   )
 
   const bridge: DesktopTabNavigationBridge = useMemo(() => ({
-    accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab,
+    accountId, focusedSlots, ownsTab, selectHome, openInTab, closeTab, closeActiveTab, openNewTab, reopenClosedTab,
     peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq,
-  }), [accountId, focusedSlots, ownsTab, selectHome, openInTab, closeActiveTab, openNewTab, reopenClosedTab, peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq])
+  }), [
+    accountId, focusedSlots, ownsTab, selectHome, openInTab, closeTab, closeActiveTab, openNewTab, reopenClosedTab,
+    peekSilentRestoreAnchorSeq, clearSilentRestoreAnchorSeq,
+  ])
 
   const onBridgeChangeRef = useRef(onBridgeChange)
   useLayoutEffect(() => { onBridgeChangeRef.current = onBridgeChange }, [onBridgeChange])

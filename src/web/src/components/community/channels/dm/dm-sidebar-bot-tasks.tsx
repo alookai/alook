@@ -12,6 +12,8 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { isSyntheticCloneId } from "@/hooks/community/use-bot-clones"
+import { DELETE_BOT_CHAT_DIALOG_COPY } from "@/lib/community/channels/dm-cache"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import {
   formatSessionModelLabel,
@@ -25,7 +27,7 @@ import styles from "./dm-sidebar-bot-tasks.module.css"
 
 const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
-export const isNavigableSidechatId = (id: string) => id.trim().length > 0 && !/^c_[0-9a-f]{16}$/.test(id)
+export const isNavigableSidechatId = (id: string) => id.trim().length > 0 && !isSyntheticCloneId(id)
 
 export type BotSidechatRowItem = BotCloneSummary & { unread?: boolean; historical?: boolean }
 
@@ -63,7 +65,7 @@ function SidechatRowWithMenu({
               onClick={() => onRequestDelete(taskId)}
             >
               <Trash2 className="size-4" />
-              <span>Delete chat</span>
+              <span>{DELETE_BOT_CHAT_DIALOG_COPY.label}</span>
             </ContextMenuItem>
           )}
         </ContextMenuContent>
@@ -82,6 +84,7 @@ export function DmSidebarBotTasksFolder({
   activeSidechatId = null,
   onOpenSidechat,
   onDeleteSidechat,
+  onDeleteDialogOpenChange,
   testIds,
   className,
 }: {
@@ -94,6 +97,7 @@ export function DmSidebarBotTasksFolder({
   activeSidechatId?: string | null
   onOpenSidechat?: (channelId: string) => void
   onDeleteSidechat?: (channelId: string) => void | Promise<void>
+  onDeleteDialogOpenChange?: (open: boolean) => void
   testIds?: {
     folder: string
     row: (taskId: string) => string
@@ -106,7 +110,12 @@ export function DmSidebarBotTasksFolder({
   const [deleting, setDeleting] = useState(false)
   const deletingRef = useRef(false)
   const canOpenInTab = Boolean(useOptionalDesktopTabActions()?.openInTab)
-  if (!expanded || tasks.length === 0) return null
+  const setDeleteTarget = useCallback((nextId: string | null) => {
+    setConfirmDeleteId(nextId)
+    onDeleteDialogOpenChange?.(nextId !== null)
+  }, [onDeleteDialogOpenChange])
+  const showFolderList = expanded && tasks.length > 0
+  if (!showFolderList && !confirmDeleteId) return null
 
   const confirmDelete = async () => {
     if (!confirmDeleteId || !onDeleteSidechat || deletingRef.current) return
@@ -114,7 +123,7 @@ export function DmSidebarBotTasksFolder({
     setDeleting(true)
     try {
       await onDeleteSidechat(confirmDeleteId)
-      setConfirmDeleteId(null)
+      setDeleteTarget(null)
     } catch {
       // Caller surfaces toastApiError; keep dialog open so user can retry or cancel.
     } finally {
@@ -122,6 +131,23 @@ export function DmSidebarBotTasksFolder({
       setDeleting(false)
     }
   }
+
+  const deleteDialog = confirmDeleteId ? (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(null) }}
+      title={DELETE_BOT_CHAT_DIALOG_COPY.title}
+      description={DELETE_BOT_CHAT_DIALOG_COPY.description}
+      confirmLabel={DELETE_BOT_CHAT_DIALOG_COPY.label}
+      loadingLabel="Deleting…"
+      loading={deleting}
+      confirmDisabled={!onDeleteSidechat}
+      confirmVariant="destructive"
+      onConfirm={() => { void confirmDelete() }}
+    />
+  ) : null
+
+  if (!showFolderList) return deleteDialog
 
   const folderId = testIds?.folder ?? tid.dmBotTasksFolder(botId)
   const hasOverflow = tasks.length > DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT
@@ -219,7 +245,7 @@ export function DmSidebarBotTasksFolder({
                 <SidechatRowWithMenu
                   taskId={task.id}
                   canOpenInTab={canOpenInTab}
-                  onRequestDelete={onDeleteSidechat ? setConfirmDeleteId : undefined}
+                  onRequestDelete={onDeleteSidechat ? setDeleteTarget : undefined}
                 >
                   {rowEl}
                 </SidechatRowWithMenu>
@@ -242,20 +268,7 @@ export function DmSidebarBotTasksFolder({
           {showAll ? "Show fewer" : "Show more"}
         </button>
       )}
-      {confirmDeleteId && (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => { if (!open && !deleting) setConfirmDeleteId(null) }}
-          title="Delete chat?"
-          description="This permanently deletes this chat and its messages. This action cannot be undone."
-          confirmLabel="Delete chat"
-          loadingLabel="Deleting…"
-          loading={deleting}
-          confirmDisabled={!onDeleteSidechat}
-          confirmVariant="destructive"
-          onConfirm={() => { void confirmDelete() }}
-        />
-      )}
+      {deleteDialog}
     </div>
   )
 }

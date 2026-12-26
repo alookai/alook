@@ -1,5 +1,7 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
+import { useRef } from "react"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 
 import { useCommunityCommandMutation, type CommunityCommandArgs } from "../use-community-command-mutation"
 import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
@@ -263,12 +265,22 @@ export type DeleteChannelArgs = { serverId: string | null; channelId: string; pa
 
 export function useDeleteChannel() {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
+  const settledTokens = useRef(new WeakSet<object>())
+  const settleOnce = (args: CommunityCommandArgs<DeleteChannelArgs>, error: unknown) => {
+    if (settledTokens.current.has(args.original)) return
+    settledTokens.current.add(args.original)
+    settleTree(origin, queryClient, args, error)
+  }
   return useCommunityCommandMutation<void, Error, DeleteChannelArgs>(origin, {
     scope: { id: "community-tree-commands" },
     mutationFn: (args) => persistTreeChange(origin, queryClient, args, (db) => {
       if (db.collections.channels.has(args.channelId)) db.collections.channels.delete(args.channelId)
     }, async (proof, options) => {
-      await apiFetch(`/api/community/channels/${args.channelId}`, { method: "DELETE", ...options })
+      await measureAnalyticsOperation(
+        "channel.delete",
+        () => apiFetch(`/api/community/channels/${args.channelId}`, { method: "DELETE", ...options }),
+        { surface: args.serverId === null ? "dm_sidechat" : "server_channel" },
+      )
       origin.assert(proof.token)
       await completeCommunityPublication(
         origin.registry!,
@@ -277,9 +289,9 @@ export function useDeleteChannel() {
           serverId: args.serverId,
         }),
       )
-      if (args.serverId === null && args.parentChannelId) settleTree(origin, queryClient, args, null)
+      if (args.serverId === null && args.parentChannelId) settleOnce(args, null)
     }),
-    onSettled: (_data, error, args) => settleTree(origin, queryClient, args, error),
+    onSettled: (_data, error, args) => settleOnce(args, error),
   })
 }
 

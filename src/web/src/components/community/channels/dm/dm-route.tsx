@@ -26,6 +26,7 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
+import { closeDesktopSlotTab } from "@/lib/community/channels/dm-cache"
 import {
   useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection, useRouteChannelProjection,
 } from "@/lib/community-db/projections"
@@ -197,8 +198,10 @@ export function DmRoute({
   const routeFrame = useContext(CommunityRouteContext)
   const fallbackBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? fallbackBreakpoint
-  const focusedDesktop = useDesktopSlotId() !== null && breakpoint === "desktop"
-  const { openInTab, closeActiveTab } = useOptionalDesktopTabActions() ?? {}
+  const desktopSlot = useDesktopSlotId()
+  const focusedDesktop = desktopSlot !== null && breakpoint === "desktop"
+  const tabActions = useOptionalDesktopTabActions()
+  const openInTab = tabActions?.openInTab
   const navigation = routeFrame?.navigation ?? null
   const search = targetHref !== undefined
     ? (targetHref.split("?")[1] ?? "")
@@ -250,7 +253,10 @@ export function DmRoute({
         ? "You no longer have access to this conversation."
         : "You no longer have access to this group chat.")
     }
-    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
+    if (focusedDesktop) {
+      closeDesktopSlotTab(desktopSlot, tabActions)
+      return
+    }
     const href = dmHref(dmId)
     const fallback = wasThis?.dmSidechat && wasThis.parentId ? dmHref(wasThis.parentId) : ME_ROOT
     const destination = consumeCommunityColdEntryFailure(currentUser.id, href)
@@ -260,8 +266,8 @@ export function DmRoute({
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     router.replace(destination)
   }, [
-    closeActiveTab, currentUser.id, dmId, focusedDesktop, isDmSidechat, isGroupDm, isGroupDmThread,
-    parentGroupDmId, routeCommitted, router, runtime, verification.status, verification.identityKnown, knownDm, blocked,
+    currentUser.id, desktopSlot, dmId, focusedDesktop, isDmSidechat, isGroupDm, isGroupDmThread,
+    parentGroupDmId, routeCommitted, router, runtime, tabActions, verification.status, verification.identityKnown, knownDm, blocked,
   ])
 
   const enterThread = useCallback((threadId: string) => {
@@ -280,7 +286,10 @@ export function DmRoute({
 
   const navigateParent = useCallback(() => {
     if (!parentGroupDmId) return
-    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
+    if (focusedDesktop) {
+      closeDesktopSlotTab(desktopSlot, tabActions)
+      return
+    }
     if (breakpoint === "mobile") {
       const goBackMobile = runtime.ui.get().uiHandlers.goBackMobile
       if (goBackMobile) return goBackMobile(mobileThreadBackTarget)
@@ -291,14 +300,17 @@ export function DmRoute({
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     ;(navigation?.push ?? router.push)(parentDmPath)
   }, [
-    breakpoint, closeActiveTab, focusedDesktop, mobileThreadBackTarget,
-    navigation, parentDmPath, parentGroupDmId, router, runtime,
+    breakpoint, desktopSlot, focusedDesktop, mobileThreadBackTarget,
+    navigation, parentDmPath, parentGroupDmId, router, runtime, tabActions,
   ])
 
   const exitGroup = useCallback(() => {
-    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
+    if (focusedDesktop) {
+      closeDesktopSlotTab(desktopSlot, tabActions)
+      return
+    }
     router.replace(ME_ROOT)
-  }, [closeActiveTab, focusedDesktop, router])
+  }, [desktopSlot, focusedDesktop, router, tabActions])
 
   const wrapMobilePage = (content: ReactNode, parentPath = ME_ROOT) => (
     routeFrame ? <MobilePage active parentPath={parentPath}>{content}</MobilePage> : content
