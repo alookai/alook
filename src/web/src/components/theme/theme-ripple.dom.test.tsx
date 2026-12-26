@@ -7,6 +7,7 @@ import { ThemeProvider } from "@/components/theme/theme-provider"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { preloadThemeRipple } from "@/hooks/use-reduced-motion"
+import { triggerThemeSwitchTransitionGuard } from "@/lib/theme/personal-appearance"
 import { THEME_MODE_ATTR, THEME_SWITCHING_ATTR } from "@/lib/theme/registry-core"
 import {
   THEME_SYSTEM_MEDIA_QUERY,
@@ -193,8 +194,8 @@ describe("theme ripple core helper", () => {
         ],
       },
       {
-        duration: 420,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        duration: 450,
+        easing: "ease-in",
         pseudoElement: "::view-transition-new(root)",
       },
     )
@@ -350,6 +351,334 @@ describe("theme ripple core helper", () => {
     // Only the latest (second) transition animates at (50, 60)
     expect(animateMock).toHaveBeenCalledTimes(1)
     expect(animateMock.mock.calls[0]?.[0]?.clipPath?.[0]).toBe("circle(0px at 50px 60px)")
+  })
+
+  it("holds data-theme-switching across multiple rAFs while transition.finished is pending and clears on resolve, reject, or sync throw", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+    const flushAllPendingRafs = () => {
+      const pending = [...rafCallbacks.entries()]
+      rafCallbacks.clear()
+      for (const [, cb] of pending) cb(16)
+    }
+
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+
+    // 1. Pre-existing pending double-rAF is cancelled by VT hold; guard stays true across 2+ rAFs and clears on resolve
+    let resolveFinished!: () => void
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        cb()
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: vi.fn(),
+        } as unknown as ViewTransition
+      }),
+    })
+
+    triggerThemeSwitchTransitionGuard()
+    expect(rafCallbacks.size).toBe(1)
+
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    expect(rafCallbacks.size).toBe(0)
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // Flush several frames while transition.finished is still pending
+    flushAllPendingRafs()
+    flushAllPendingRafs()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    resolveFinished()
+    await vi.waitFor(() => {
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    })
+
+    // 2. Clears cleanly when transition.finished rejects (e.g. skipped transition)
+    let rejectFinished!: (reason?: unknown) => void
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        cb()
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>((_resolve, reject) => { rejectFinished = reject }),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: vi.fn(),
+        } as unknown as ViewTransition
+      }),
+    })
+
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() })
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    rejectFinished(new DOMException("Transition skipped", "AbortError"))
+    await vi.waitFor(() => {
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    })
+
+    // 3. Clears cleanly when startViewTransition throws synchronously after running callback
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        cb()
+        throw new Error("startViewTransition post-callback failure")
+      }),
+    })
+    expect(() =>
+      runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() }),
+    ).toThrow("startViewTransition post-callback failure")
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+
+    // 4. Clears cleanly when startViewTransition throws synchronously before running callback
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn(() => {
+        throw new Error("startViewTransition pre-callback failure")
+      }),
+    })
+    expect(() =>
+      runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() }),
+    ).toThrow("startViewTransition pre-callback failure")
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+  })
+
+  it("keeps VT #2 guard intact when interrupted VT #1 finishes or rejects, and clears once VT #2 finishes", async () => {
+    let resolveFirstFinished!: () => void
+    let rejectFirstFinished!: (reason?: unknown) => void
+    let resolveSecondFinished!: () => void
+    const firstSkip = vi.fn()
+    const secondSkip = vi.fn()
+    let callCount = 0
+
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        callCount += 1
+        cb()
+        if (callCount === 1) {
+          return {
+            ready: Promise.resolve(),
+            finished: new Promise<void>((resolve, reject) => {
+              resolveFirstFinished = resolve
+              rejectFirstFinished = reject
+            }),
+            updateCallbackDone: Promise.resolve(),
+            skipTransition: firstSkip,
+          } as unknown as ViewTransition
+        }
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>((resolve) => { resolveSecondFinished = resolve }),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: secondSkip,
+        } as unknown as ViewTransition
+      }),
+    })
+
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // Rapid interrupt: VT #2 bumps seq and skips VT #1
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() })
+    expect(firstSkip).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // Stale VT #1 resolve cannot strip VT #2's guard
+    resolveFirstFinished()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // VT #2 finishes -> guard clears cleanly
+    resolveSecondFinished()
+    await vi.waitFor(() => {
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    })
+
+    // Repeat with stale VT #1 rejection (common when skipTransition rejects finished)
+    callCount = 0
+    firstSkip.mockClear()
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() })
+    expect(firstSkip).toHaveBeenCalledTimes(1)
+    rejectFirstFinished(new DOMException("Skipped", "AbortError"))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    resolveSecondFinished()
+    await vi.waitFor(() => {
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    })
+
+    // Interrupting an active VT when VT #2 startViewTransition throws sync does not leak VT #1's guard
+    callCount = 0
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        callCount += 1
+        if (callCount === 1) {
+          cb()
+          return {
+            ready: Promise.resolve(),
+            finished: new Promise<void>(() => {}),
+            updateCallbackDone: Promise.resolve(),
+            skipTransition: firstSkip,
+          } as unknown as ViewTransition
+        }
+        throw new Error("VT #2 sync throw")
+      }),
+    })
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    expect(() =>
+      runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() }),
+    ).toThrow("VT #2 sync throw")
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+  })
+
+  it("hands off cleanly from an active VT to non-VT fallback double-rAF and ignores stale VT settle", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+    const flushNextRaf = () => {
+      const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
+      if (!entry) return
+      rafCallbacks.delete(entry[0])
+      entry[1](16)
+    }
+
+    let resolveFirstFinished!: () => void
+    const firstSkip = vi.fn()
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        cb()
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>((resolve) => { resolveFirstFinished = resolve }),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: firstSkip,
+        } as unknown as ViewTransition
+      }),
+    })
+
+    // Start VT #1
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // Tab becomes hidden while VT #1 is active -> non-VT fallback skips VT #1 and starts double-rAF
+    mockVisibilityState("hidden")
+    const fallbackApply = vi.fn()
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: fallbackApply })
+    expect(firstSkip).toHaveBeenCalledTimes(1)
+    expect(fallbackApply).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    expect(rafCallbacks.size).toBe(1)
+
+    // Stale VT #1 finish cannot clear fallback double-rAF guard
+    resolveFirstFinished()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // First rAF keeps guard; second rAF clears it cleanly
+    flushNextRaf()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    flushNextRaf()
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+  })
+
+  it("prevents competing double-rAF style switches from stripping an active VT hold and preserves double-rAF on non-VT fallback", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+    const flushNextRaf = () => {
+      const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
+      if (!entry) return
+      rafCallbacks.delete(entry[0])
+      entry[1](16)
+    }
+
+    let resolveFinished!: () => void
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        cb()
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: vi.fn(),
+        } as unknown as ViewTransition
+      }),
+    })
+
+    // Case A: Style/palette double-rAF completes mid-VT -> must NOT strip VT guard
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    triggerThemeSwitchTransitionGuard()
+    flushNextRaf()
+    flushNextRaf()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    resolveFinished()
+    await vi.waitFor(() => {
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    })
+
+    // Case B: VT finishes while a concurrent style/palette double-rAF is still pending -> waits for double-rAF
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() })
+    triggerThemeSwitchTransitionGuard()
+    resolveFinished()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    flushNextRaf()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    flushNextRaf()
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+
+    // Case C: Non-VT fallback (reduced motion) keeps double-rAF guard lifetime
+    window.matchMedia = vi.fn((query: string) =>
+      createControllableMql(query, query === "(prefers-reduced-motion: reduce)"),
+    ) as unknown as typeof window.matchMedia
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    flushNextRaf()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    flushNextRaf()
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
   })
 })
 

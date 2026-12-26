@@ -34,6 +34,10 @@ import {
 } from "./theme-scope"
 import { ThemePackProvider } from "./theme-context"
 import { THEME_PACK_CHANGE_EVENT } from "./registry"
+import {
+  holdThemeSwitchGuardForTransition,
+  releaseThemeSwitchGuardForTransition,
+} from "./theme-switch-guard"
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/brand-visual" }))
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "light", resolvedTheme: "light", systemTheme: "light" }) }))
@@ -375,6 +379,46 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
     } finally {
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
       rafSpy.mockRestore()
+    }
+  })
+
+  it("coordinates style/palette double-rAF guard with active View Transition holds without premature drop", () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+    const flushNextRaf = () => {
+      const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
+      if (!entry) return
+      rafCallbacks.delete(entry[0])
+      entry[1](16)
+    }
+
+    try {
+      // Hold guard for an active View Transition token, then trigger personal appearance update mid-VT
+      holdThemeSwitchGuardForTransition(7)
+      updatePersonalAppearance({ stylePack: "clean-warm", preset: "amber" })
+      expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+      // Flushing double-rAF must not strip the active VT hold
+      flushNextRaf()
+      flushNextRaf()
+      expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+      // Releasing stale token does nothing; releasing active token clears the attribute
+      releaseThemeSwitchGuardForTransition(6)
+      expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+      releaseThemeSwitchGuardForTransition(7)
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
     }
   })
 })

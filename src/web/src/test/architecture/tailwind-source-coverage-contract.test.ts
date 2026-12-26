@@ -487,12 +487,23 @@ describe("Tailwind v4 @source coverage contract", () => {
       path.join(blogRoot, "mdx-components.tsx"),
       ...listTsFiles(path.join(blogAppDir, "blog")),
     ]
-    const fontsConfigPath = path.join(appDir, "fonts.ts")
+    // Non-JSX runtime/config modules whose string literals (next/font "normal", WAAPI "ease-in")
+    // collide with Tailwind utility names without ever declaring className utilities.
+    const nonUtilityBlogReachable = new Set([
+      path.join(appDir, "fonts.ts"),
+      path.join(srcRoot, "lib/theme/theme-ripple.ts"),
+    ])
+    for (const excludedPath of nonUtilityBlogReachable) {
+      expect(
+        readFileSync(excludedPath, "utf8"),
+        `${path.relative(webRoot, excludedPath)} excluded from blog-utilities.css must not declare className utilities`,
+      ).not.toContain("className")
+    }
     const blogReachable = walkReachableSourceFiles(blogEntries)
     await expectZeroUnscannedUtilities(
       blogUtilitiesPath,
       blogCompiled,
-      blogReachable.filter((file) => file !== fontsConfigPath),
+      blogReachable.filter((file) => !nonUtilityBlogReachable.has(file)),
       "blog-utilities.css",
     )
     expectValidExplicitSources(blogUtilitiesPath)

@@ -195,8 +195,8 @@ it("runs circular ripple View Transition on pointer click and button-center fall
         ],
       },
       {
-        duration: 420,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        duration: 450,
+        easing: "ease-in",
         pseudoElement: "::view-transition-new(root)",
       },
     )
@@ -236,8 +236,8 @@ it("runs circular ripple View Transition on pointer click and button-center fall
         ],
       },
       {
-        duration: 420,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        duration: 450,
+        easing: "ease-in",
         pseudoElement: "::view-transition-new(root)",
       },
     )
@@ -324,6 +324,88 @@ it("falls back directly to setTheme when prefers-reduced-motion is active or sta
     expect(animateMock).not.toHaveBeenCalled()
     view.unmount()
   } finally {
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: originalStartViewTransition,
+    })
+    Object.defineProperty(document.documentElement, "animate", {
+      configurable: true,
+      value: originalAnimate,
+    })
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: originalMatchMedia,
+    })
+  }
+})
+
+it("holds data-theme-switching across a palette switch double-rAF while a theme mode ripple is active", async () => {
+  const originalStartViewTransition = document.startViewTransition
+  const originalAnimate = document.documentElement.animate
+  const originalMatchMedia = window.matchMedia
+  const rafCallbacks = new Map<number, FrameRequestCallback>()
+  let nextRafId = 1
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    const id = nextRafId++
+    rafCallbacks.set(id, cb)
+    return id
+  })
+  const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    rafCallbacks.delete(id)
+  })
+  const flushNextRaf = () => {
+    const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
+    if (!entry) return
+    rafCallbacks.delete(entry[0])
+    entry[1](16)
+  }
+
+  let resolveFinished!: () => void
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: vi.fn((cb: () => void) => {
+      cb()
+      return {
+        ready: Promise.resolve(),
+        finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    }),
+  })
+  Object.defineProperty(document.documentElement, "animate", {
+    configurable: true,
+    value: vi.fn(),
+  })
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  })
+
+  try {
+    state.theme = "light"
+    const view = render(<AppearanceSettings />)
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }), { clientX: 180, clientY: 120 })
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    // Competing palette update mid-ripple schedules double-rAF but cannot strip VT guard
+    fireEvent.click(screen.getByTestId(tid.appearancePresetOption("matcha")))
+    flushNextRaf()
+    flushNextRaf()
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+
+    resolveFinished()
+    await vi.waitFor(() => {
+      expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+    })
+    view.unmount()
+  } finally {
+    rafSpy.mockRestore()
+    cancelRafSpy.mockRestore()
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
       value: originalStartViewTransition,

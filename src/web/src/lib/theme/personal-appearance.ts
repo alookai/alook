@@ -14,6 +14,10 @@ import {
   type PersonalPalettePresetId,
   type PersonalStylePack,
 } from "./registry-core"
+import {
+  resetThemeSwitchGuardForTest,
+  triggerThemeSwitchTransitionGuard,
+} from "./theme-switch-guard"
 
 export {
   CLEAN_WARM_STARTUP_BACKGROUND,
@@ -23,6 +27,7 @@ export {
   PERSONAL_PRESET_ATTR,
   PERSONAL_STYLE_ATTR,
   THEME_SWITCHING_ATTR,
+  triggerThemeSwitchTransitionGuard,
   type GlobalServerThemePolicy,
   type PersonalPalettePresetId,
   type PersonalStylePack,
@@ -90,8 +95,6 @@ const CACHE_UNSET = Symbol("unset")
 const listeners = new Set<() => void>()
 let cachedRaw: string | null | typeof CACHE_UNSET = CACHE_UNSET
 let cachedState: PersonalAppearanceState = DEFAULT_PERSONAL_APPEARANCE
-let switchGuardRaf1: number | null = null
-let switchGuardRaf2: number | null = null
 
 function emitChange() {
   for (const listener of listeners) listener()
@@ -194,21 +197,6 @@ function subscribePersonalAppearance(listener: () => void) {
   }
 }
 
-export function triggerThemeSwitchTransitionGuard(): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return
-  const root = document.documentElement
-  root.setAttribute(THEME_SWITCHING_ATTR, "true")
-  if (switchGuardRaf1 !== null) window.cancelAnimationFrame(switchGuardRaf1)
-  if (switchGuardRaf2 !== null) window.cancelAnimationFrame(switchGuardRaf2)
-  switchGuardRaf1 = window.requestAnimationFrame(() => {
-    switchGuardRaf1 = null
-    switchGuardRaf2 = window.requestAnimationFrame(() => {
-      switchGuardRaf2 = null
-      root.removeAttribute(THEME_SWITCHING_ATTR)
-    })
-  })
-}
-
 export function writePersonalAppearance(
   next: PersonalAppearanceState,
   options?: { suppressTransition?: boolean },
@@ -253,9 +241,7 @@ export function writePersonalAppearance(
 export function resetPersonalAppearanceCacheForTest(): void {
   cachedRaw = CACHE_UNSET
   cachedState = DEFAULT_PERSONAL_APPEARANCE
-  if (typeof document !== "undefined") {
-    document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
-  }
+  resetThemeSwitchGuardForTest()
 }
 
 export function usePersonalAppearance(): PersonalAppearanceState {
