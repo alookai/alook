@@ -167,7 +167,7 @@ export function formatDashboardValue(value: CellValue | undefined, col?: Partial
     out = n.toFixed(maxFrac);
   }
   if (!col?.unit) return out;
-  const sep = /^[\s%°'"′″‰℃℉]/.test(col.unit) ? "" : "\u00A0";
+  const sep = /^[\s%°'"′″‰℃℉/×]|^x$/i.test(col.unit) ? "" : "\u00A0";
   return `${out}${sep}${col.unit}`;
 }
 

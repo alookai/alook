@@ -251,6 +251,8 @@ describe("OpenArtifactCard", () => {
     expect(kpiBtn.querySelector("img")).toBeNull()
     const kpiPreview = kpiBtn.querySelector('[data-dashboard-preview="true"]')!
     expect(kpiPreview).not.toBeNull()
+    expect(kpiPreview).toHaveClass("size-full")
+    expect(kpiPreview).not.toHaveClass("min-h-full")
     expect(kpiPreview.parentElement?.className).toMatch(/viewportDashboard/)
     const valueRow = screen.getByText("$225K").parentElement!
     expect(valueRow).toHaveClass("flex-wrap", "items-baseline", "justify-between")

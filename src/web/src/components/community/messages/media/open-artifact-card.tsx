@@ -113,20 +113,15 @@ function DocExcerptPreview({ title, excerpt }: { title: string; excerpt: string 
 type DashboardCardKpi = ReturnType<typeof parseDashboardCardExcerpt>[number]
 
 function DashboardCardPreview({
-  title,
-  excerpt,
   kpis,
 }: {
-  title: string
-  excerpt?: string
   kpis: readonly DashboardCardKpi[]
 }) {
-  if (!kpis.length) return <DocExcerptPreview title={title} excerpt={excerpt ?? "Dashboard"} />
   return (
     <span
       data-dashboard-preview="true"
       className={cn(
-        "relative z-1 flex min-h-full w-full flex-col justify-center p-2 text-left text-foreground",
+        "relative z-1 flex size-full flex-col justify-center p-2 text-left text-foreground",
         tn.grid,
       )}
     >
@@ -250,7 +245,11 @@ export function OpenArtifactCard({
         <span className={styles.viewportWrap} aria-hidden="true">
           <span className={cn(styles.viewport, dashboardKpis.length > 0 && styles.viewportDashboard)}>
             {isDashboard ? (
-              <DashboardCardPreview title={page.title} excerpt={page.excerpt} kpis={dashboardKpis} />
+              dashboardKpis.length > 0 ? (
+                <DashboardCardPreview kpis={dashboardKpis} />
+              ) : (
+                <DocExcerptPreview title={page.title} excerpt={page.excerpt ?? "Dashboard"} />
+              )
             ) : isNativeMarkdown ? (
               page.excerpt ? (
                 <DocExcerptPreview title={page.title} excerpt={page.excerpt} />

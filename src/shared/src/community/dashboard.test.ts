@@ -99,6 +99,10 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     expect(formatDashboardValue(1.2, { type: "number", unit: "GB" })).toBe("1.2\u00A0GB");
     expect(formatDashboardValue(98, { type: "number", unit: "%" })).toBe("98%");
     expect(formatDashboardValue(37, { type: "number", unit: "°C" })).toBe("37°C");
+    expect(formatDashboardValue(49, { type: "currency", currency: "USD", unit: "/mo" })).toBe("$49/mo");
+    expect(formatDashboardValue(2.5, { type: "number", unit: "×" })).toBe("2.5×");
+    expect(formatDashboardValue(3, { type: "number", unit: "x" })).toBe("3x");
+    expect(formatDashboardValue(3, { type: "number", unit: "X" })).toBe("3X");
     expect(formatDashboardValue(49, { type: "number", unit: " deals" })).toBe("49 deals");
     expect(formatDashboardUpdated("2026-12-26T13:15:00Z")).toContain("UTC");
     expect(formatDashboardUpdated("not-a-date")).toBe("not-a-date");

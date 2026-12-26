@@ -182,14 +182,14 @@ function MetricCard({ widget, dataset, rows }: { widget: DashboardMetricWidget; 
   const tone = m.positive === true ? "text-(--approval-pass)" : m.positive === false ? "text-destructive" : "text-muted-foreground"
   const Icon = m.direction === "up" ? TrendingUp : m.direction === "down" ? TrendingDown : MinusIcon
   return (
-    <Card size="sm" className="h-full justify-between gap-3 py-4">
+    <Card size="sm" className="@container h-full justify-between gap-3 py-4">
       <CardHeader className="px-4">
         <p className="truncate font-mono text-xs text-muted-foreground">{widget.title ?? widget.value}</p>
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5 px-4">
         <span className={cn(
           "truncate font-mono text-xl font-bold leading-snug tracking-tight",
-          "tabular-nums text-foreground @md:text-2xl @xl:text-3xl",
+          "tabular-nums text-foreground @3xs:text-2xl @2xs:text-3xl",
         )}>
           {m.formattedValue}
         </span>
@@ -339,11 +339,11 @@ function DashboardBody({
   }, [content.datasets, content.widgets, filteredDatasets])
 
   return (
-    <div className={cn("@container min-h-full w-full min-w-0 text-foreground", tn.grid)}>
+    <div className={cn("@container w-full min-w-0 text-foreground", tn.grid)}>
       <div
         className={cn(
-          "mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-6 px-4 py-6 @xl:gap-7 @xl:px-8 @xl:py-9",
-          hasCornerActions && "pt-20 sm:pt-18 @xl:pt-18",
+          "mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-6 px-4 pb-6 @xl:gap-7 @xl:px-8 @xl:pb-9",
+          hasCornerActions ? "pt-20 sm:pt-18 @xl:pt-18" : "pt-6 @xl:pt-9",
         )}
       >
         <header className="flex min-w-0 flex-col items-start gap-2.5">
@@ -481,7 +481,7 @@ function DashboardBody({
             )
             return (
               <div key={widget.id} className={cls}>
-                <Card className="h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
+                <Card className="@container h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
                   <CardHeader className="px-5">
                     <p className="font-mono text-xs text-muted-foreground">{KICKERS[widget.type] ?? "Note"}</p>
                     {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}

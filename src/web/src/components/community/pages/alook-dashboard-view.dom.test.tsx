@@ -122,20 +122,24 @@ describe("AlookDashboardView", () => {
       <AlookDashboardView title="Public Pulse" content={FIXTURE} updatedLabel="Dec 26, 12:27 UTC" />,
     )
     const publicInner = publicView.container.querySelector("header")!.parentElement!
+    expect(publicInner).toHaveClass("pt-6", "@xl:pt-9", "pb-6", "@xl:pb-9")
     expect(publicInner).not.toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18")
     const badge = screen.getByText("Updated · Dec 26, 12:27 UTC")
     expect(badge).toHaveClass("truncate", "leading-snug")
     expect(badge.closest('[data-slot="badge"]')).toHaveClass("max-w-full", "min-w-0")
     const metricVal = screen.getByText("105 ms")
     expect(metricVal.textContent).toBe("105\u00A0ms")
-    expect(metricVal).toHaveClass("text-xl", "@md:text-2xl", "@xl:text-3xl")
+    expect(metricVal).toHaveClass("text-xl", "@3xs:text-2xl", "@2xs:text-3xl")
     expect(metricVal).not.toHaveClass("sm:text-3xl")
+    expect(metricVal.closest('[data-slot="card"]')).toHaveClass("@container")
+    expect(screen.getByText("Region Mix").closest('[data-slot="card"]')).toHaveClass("@container")
     publicView.unmount()
 
     const sheetView = render(
       <AlookDashboardView title="Sheet Pulse" content={FIXTURE} updatedLabel="Dec 26, 12:27 UTC" hasCornerActions />,
     )
     const sheetInner = sheetView.container.querySelector("header")!.parentElement!
-    expect(sheetInner).toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18")
+    expect(sheetInner).toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18", "pb-6", "@xl:pb-9")
+    expect(sheetInner).not.toHaveClass("pt-6", "@xl:pt-9")
   })
 })
