@@ -6,6 +6,40 @@ export type NativeSystemNotificationConversation =
   | { kind: "server"; serverId: string; channelId: string }
   | { kind: "dm"; channelId: string }
 
+type InboxConversationDismissalRegistry = {
+  accountId: string | null
+  collections: {
+    channels: { get(id: string): { type?: string | null; serverId?: string | null } | undefined }
+    attentionScopes: { get(id: string): { lastUnreadSeq?: number | null; lastAttentionSeq?: number | null } | undefined }
+  }
+}
+
+export function dismissInboxConversationIfCleared(
+  registry: InboxConversationDismissalRegistry,
+  channelId: string,
+  throughSeq: number,
+  dismissConversation?: (viewerUserId: string, target: NativeSystemNotificationConversation) => void,
+  options?: { minUnreadSeqExclusive?: number },
+): boolean {
+  if (!dismissConversation || !registry.accountId || !Number.isSafeInteger(throughSeq) || throughSeq <= 0) {
+    return false
+  }
+  const channel = registry.collections.channels.get(channelId)
+  if (!channel) return false
+  const remaining = registry.collections.attentionScopes.get(channelId)
+  const unreadSeq = Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0)
+  if (unreadSeq > throughSeq) return false
+  if (options?.minUnreadSeqExclusive !== undefined && unreadSeq <= options.minUnreadSeqExclusive) {
+    return false
+  }
+  if (channel.type === "dm" || channel.type === "group_dm" || !channel.serverId) {
+    dismissConversation(registry.accountId, { kind: "dm", channelId })
+    return true
+  }
+  dismissConversation(registry.accountId, { kind: "server", serverId: channel.serverId, channelId })
+  return true
+}
+
 type PendingDismissal = {
   version: 3
   platform: NativeSystemNotificationPlatform

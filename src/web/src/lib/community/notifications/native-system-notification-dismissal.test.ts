@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   createNativeSystemNotificationConversationDismissalQueue,
   createNativeSystemNotificationDismissalQueue,
+  dismissInboxConversationIfCleared,
   type NativeSystemNotificationDismissalDeps,
 } from "./native-system-notification-dismissal"
 
@@ -131,5 +132,66 @@ describe("native notification conversation dismissal revisions", () => {
     expect(values.size).toBe(0)
     const blocked = createNativeSystemNotificationConversationDismissalQueue(deps(values,{setItem:()=>{throw new Error("blocked")}}))
     expect(blocked.queue("mobile", "viewer_1", target)).toBe(false)
+  })
+})
+
+describe("dismissInboxConversationIfCleared", () => {
+  function makeRegistry(options: {
+    accountId?: string | null
+    channels?: Array<[string, { type?: string | null; serverId?: string | null }]>
+    scopes?: Array<[string, { lastUnreadSeq?: number | null; lastAttentionSeq?: number | null }]>
+  } = {}) {
+    return {
+      accountId: options.accountId === undefined ? "viewer_1" : options.accountId,
+      collections: {
+        channels: new Map(options.channels ?? []),
+        attentionScopes: new Map(options.scopes ?? []),
+      },
+    }
+  }
+
+  it("dismisses server, dm, group_dm, and direct side-thread targets when cleared through throughSeq", () => {
+    const dismiss = vi.fn()
+    const registry = makeRegistry({
+      channels: [
+        ["ch_srv", { type: "text", serverId: "s_1" }],
+        ["ch_dm", { type: "dm", serverId: null }],
+        ["ch_gdm", { type: "group_dm", serverId: null }],
+        ["ch_gdm_thread", { type: "thread", serverId: null }],
+      ],
+      scopes: [
+        ["ch_srv", { lastUnreadSeq: 5, lastAttentionSeq: 5 }],
+        ["ch_dm", { lastUnreadSeq: 4, lastAttentionSeq: null }],
+        ["ch_gdm", { lastUnreadSeq: 3, lastAttentionSeq: 3 }],
+        ["ch_gdm_thread", { lastUnreadSeq: 2, lastAttentionSeq: 2 }],
+      ],
+    })
+    expect(dismissInboxConversationIfCleared(registry, "ch_srv", 5, dismiss)).toBe(true)
+    expect(dismissInboxConversationIfCleared(registry, "ch_dm", 4, dismiss)).toBe(true)
+    expect(dismissInboxConversationIfCleared(registry, "ch_gdm", 3, dismiss)).toBe(true)
+    expect(dismissInboxConversationIfCleared(registry, "ch_gdm_thread", 2, dismiss)).toBe(true)
+    expect(dismiss.mock.calls).toEqual([
+      ["viewer_1", { kind: "server", serverId: "s_1", channelId: "ch_srv" }],
+      ["viewer_1", { kind: "dm", channelId: "ch_dm" }],
+      ["viewer_1", { kind: "dm", channelId: "ch_gdm" }],
+      ["viewer_1", { kind: "dm", channelId: "ch_gdm_thread" }],
+    ])
+  })
+
+  it("guards invalid inputs, missing account/channel, newer unreads, and minUnreadSeqExclusive", () => {
+    const dismiss = vi.fn()
+    const registry = makeRegistry({
+      channels: [["ch_1", { type: "text", serverId: "s_1" }]],
+      scopes: [["ch_1", { lastUnreadSeq: 6, lastAttentionSeq: 7 }]],
+    })
+    expect(dismissInboxConversationIfCleared(registry, "ch_1", 0, dismiss)).toBe(false)
+    expect(dismissInboxConversationIfCleared(registry, "ch_1", Number.NaN, dismiss)).toBe(false)
+    expect(dismissInboxConversationIfCleared(registry, "ch_missing", 10, dismiss)).toBe(false)
+    expect(dismissInboxConversationIfCleared(makeRegistry({ accountId: null, channels: [["ch_1", { type: "text", serverId: "s_1" }]] }), "ch_1", 10, dismiss)).toBe(false)
+    expect(dismissInboxConversationIfCleared(registry, "ch_1", 6, dismiss)).toBe(false)
+    expect(dismissInboxConversationIfCleared(registry, "ch_1", 8, dismiss, { minUnreadSeqExclusive: 7 })).toBe(false)
+    expect(dismiss).not.toHaveBeenCalled()
+    expect(dismissInboxConversationIfCleared(registry, "ch_1", 8, dismiss, { minUnreadSeqExclusive: 6 })).toBe(true)
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith("viewer_1", { kind: "server", serverId: "s_1", channelId: "ch_1" })
   })
 })

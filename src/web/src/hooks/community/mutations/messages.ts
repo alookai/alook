@@ -48,6 +48,7 @@ import {
   clearNativeSystemNotificationsForViewer,
   type RequestNativeConversationDismissal,
 } from "@/hooks/community/use-native-system-notifications"
+import { dismissInboxConversationIfCleared } from "@/lib/community/notifications/native-system-notification-dismissal"
 
 import {
   clearAttentionOptimistically,
@@ -528,6 +529,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
       if (!registry) return {}
       const conversationType = resolveMessageConversationType(registry, channelId)
       const attentionSnapshot = beginOptimisticInboxReplyClear(registry, channelId)
+      if (attentionSnapshot) dismissInboxConversationIfCleared(registry, channelId, attentionSnapshot.targetSeq, dismissConversation)
       return { attentionSnapshot, conversationType }
     },
     onSuccess: async (data, { input: { channelId }, original }, context) => {
@@ -544,19 +546,14 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         () => origin.assert(original),
       )
       if (registry) {
+        const clearedThroughSeq = context?.attentionSnapshot?.targetSeq ?? 0
         if (context?.attentionSnapshot) {
           await commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
         }
-        if (data.seq > (context?.attentionSnapshot?.targetSeq ?? 0)) {
+        if (data.seq > clearedThroughSeq) {
+          try { origin.assert(original) } catch { return }
+          dismissInboxConversationIfCleared(registry, channelId, data.seq, dismissConversation, { minUnreadSeqExclusive: clearedThroughSeq })
           await commitConfirmedAttentionScopeRead(registry, channelId, data.seq)
-        }
-        if (data.seq > 0 && dismissConversation && registry.accountId) {
-          const channel = registry.collections.channels.get(channelId)
-          const remaining = registry.collections.attentionScopes.get(channelId)
-          if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= data.seq) {
-            if (channel.type === "dm" || channel.type === "group_dm" || !channel.serverId) dismissConversation(registry.accountId, { kind: "dm", channelId })
-            else if (channel.serverId) dismissConversation(registry.accountId, { kind: "server", serverId: channel.serverId, channelId })
-          }
         }
         void reconcileAccountReadState(queryClient).catch(() => undefined)
         void reconcileAccountAttention(registry).catch(() => undefined)
@@ -569,10 +566,12 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
       if (confirmed) {
         appendContiguousTailMessageToWindow(queryClient, channelId, confirmed)
         if (registry) {
+          const clearedThroughSeq = context?.attentionSnapshot?.targetSeq ?? 0
           if (context?.attentionSnapshot) {
             void commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
           }
-          if (typeof confirmed.seq === "number" && confirmed.seq > (context?.attentionSnapshot?.targetSeq ?? 0)) {
+          if (typeof confirmed.seq === "number" && confirmed.seq > clearedThroughSeq) {
+            dismissInboxConversationIfCleared(registry, channelId, confirmed.seq, dismissConversation, { minUnreadSeqExclusive: clearedThroughSeq })
             void commitConfirmedAttentionScopeRead(registry, channelId, confirmed.seq)
           }
           void reconcileAccountReadState(queryClient).catch(() => undefined)
@@ -738,9 +737,9 @@ export function useMarkAllInboxRead() {
     },
     onMutate: async (token) => {
       const registry = await preloadAttentionCollections(origin, token)
-      return {
-        snapshot: registry ? clearAttentionOptimistically(registry) : undefined,
-      }
+      const snapshot = registry ? clearAttentionOptimistically(registry) : undefined
+      if (registry?.accountId) void clearNativeSystemNotificationsForViewer(registry.accountId)
+      return { snapshot }
     },
     onSuccess: async (results, original, context) => {
       origin.assert(original)
@@ -764,9 +763,6 @@ export function useMarkAllInboxRead() {
         }
       }
       origin.assert(original)
-      if (failedDomains.size === 0 && registry?.accountId) {
-        void clearNativeSystemNotificationsForViewer(registry.accountId)
-      }
       if (firstFailure) toastApiError(firstFailure, "Some inbox items could not be marked read")
       void reconcileAccountReadState(queryClient, {
         targetRevision,
