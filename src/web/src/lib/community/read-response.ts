@@ -3,7 +3,7 @@ import { AlookSchemaMismatchError } from "@alook/sdk/errors"
 import { decodeCommunityReadResponse as decodeSdkCommunityReadResponse } from "@alook/sdk/read-response"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 
-export { communityReadTarget } from "./read-response-target"
+export { communityReadTarget } from "@alook/sdk/read-target"
 
 export function decodeCommunityReadResponse(
   path: string,

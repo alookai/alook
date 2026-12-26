@@ -10,11 +10,7 @@
     "./errors": "./src/errors.ts",
     "./read-target": "./src/read-target.ts",
     "./read-response": "./src/read-response.ts",
-    "./transport": "./src/transport.ts",
-    "./domains/me": "./src/domains/me.ts",
-    "./domains/bots": "./src/domains/bots.ts",
-    "./domains/machines": "./src/domains/machines.ts",
-    "./domains/schedule": "./src/domains/schedule.ts"
+    "./transport": "./src/transport.ts"
   },
   "scripts": {
     "knip": "knip",

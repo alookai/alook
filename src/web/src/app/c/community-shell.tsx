@@ -131,7 +131,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         const measureBoot = !bootMeasuredRef.current
         bootMeasuredRef.current = true
         const loadProfile = () => loadAndSeedProfiles(
-          async origin => parseCommunitySelfProfileRead(await webSdk.me.getProfile<unknown>({ ...origin, signal: timeoutController.signal }), viewerId),
+          async (origin) => parseCommunitySelfProfileRead(
+            await webSdk.me.getProfile<unknown>({ ...origin, signal: timeoutController.signal }),
+            viewerId,
+          ),
           (profile) => [{
             id: profile.id,
             identityAbout: {

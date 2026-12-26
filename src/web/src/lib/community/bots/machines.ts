@@ -86,7 +86,10 @@ export function publishMachines(
 export const machineObservationsOptions = () => queryOptions<MachineObservations>({
   queryKey: [...communityKeys.machines(), "observations"],
   queryFn: ({ client, signal }) =>
-    webSdk.machines.list<MachineObservations>("observations", communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal)),
+    webSdk.machines.list<MachineObservations>(
+      "observations",
+      communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal),
+    ),
   staleTime: 5_000,
 })
 

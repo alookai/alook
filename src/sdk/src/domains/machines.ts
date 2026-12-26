@@ -1,46 +1,55 @@
 import type { MachineAccountsOperation } from "@alook/shared"
-import type { AlookRequestOptions, AlookTransport } from "../transport"
+import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
 const BASE = "/api/community/machines"
 const machine = (id: string) => `${BASE}/${enc(id)}`
 
+type MachinePairResponse = {
+  tokenId: string
+  expiresAt: string
+  wsPort?: number
+  selfHosted?: boolean
+}
+
+type DiscoverModelsResponse = {
+  requestId: string
+  machineId: string
+  backendId: string
+  source: string
+  observedAt: string
+  result: unknown
+}
+
 export function createMachinesDomain(t: AlookTransport) {
   return {
-    list: <T = unknown>(view: "list" | "observations" = "list", opts?: AlookRequestOptions) =>
+    list: <T = unknown>(view: "list" | "observations" = "list", opts?: Opts) =>
       t.get<T>(BASE, { ...opts, query: { view } }),
-    get: <T = unknown>(machineId: string, opts?: AlookRequestOptions) => t.get<T>(machine(machineId), opts),
-    pair: <T = { tokenId: string; expiresAt: string; wsPort?: number; selfHosted?: boolean }>(opts?: AlookRequestOptions) =>
-      t.post<T>(`${BASE}/pair`, undefined, opts),
-    reconnect: <T = { tokenId: string; expiresAt: string; wsPort?: number; selfHosted?: boolean }>(
-      machineId: string,
-      opts?: AlookRequestOptions,
-    ) => t.post<T>(`${machine(machineId)}/reconnect`, undefined, opts),
-    delete: (machineId: string, opts?: AlookRequestOptions) => t.delete<void>(machine(machineId), opts),
-    stop: (machineId: string, opts?: AlookRequestOptions) => t.post<void>(`${machine(machineId)}/stop`, undefined, opts),
-    refresh: (machineId: string, opts?: AlookRequestOptions) => t.post<void>(`${machine(machineId)}/refresh`, undefined, opts),
-    resetAgents: (machineId: string, opts?: AlookRequestOptions) =>
-      t.post<{ dispatched: number }>(`${machine(machineId)}/reset-agents`, undefined, opts),
-    updateDaemon: (machineId: string, opts?: AlookRequestOptions) =>
-      t.post<{ dispatched: true }>(`${machine(machineId)}/update`, undefined, opts),
-    updateRuntime: (machineId: string, runtimeId: string, opts?: AlookRequestOptions) =>
-      t.post<{ readonly dispatched?: boolean }>(`${machine(machineId)}/runtimes/${enc(runtimeId)}/update`, undefined, opts),
-    getLatestRuntimeVersions: <T = unknown>(opts?: AlookRequestOptions) =>
-      t.get<T>("/api/community/runtimes/latest-versions", opts),
-    discoverModels: <
-      T = { requestId: string; machineId: string; backendId: string; source: string; observedAt: string; result: unknown },
-    >(
-      machineId: string,
+    get: <T = unknown>(id: string, opts?: Opts) => t.get<T>(machine(id), opts),
+    pair: <T = MachinePairResponse>(opts?: Opts) => t.post<T>(`${BASE}/pair`, undefined, opts),
+    reconnect: <T = MachinePairResponse>(id: string, opts?: Opts) =>
+      t.post<T>(`${machine(id)}/reconnect`, undefined, opts),
+    delete: (id: string, opts?: Opts) => t.delete<void>(machine(id), opts),
+    stop: (id: string, opts?: Opts) => t.post<void>(`${machine(id)}/stop`, undefined, opts),
+    refresh: (id: string, opts?: Opts) => t.post<void>(`${machine(id)}/refresh`, undefined, opts),
+    resetAgents: (id: string, opts?: Opts) =>
+      t.post<{ dispatched: number }>(`${machine(id)}/reset-agents`, undefined, opts),
+    updateDaemon: (id: string, opts?: Opts) =>
+      t.post<{ dispatched: true }>(`${machine(id)}/update`, undefined, opts),
+    updateRuntime: (id: string, runtimeId: string, opts?: Opts) =>
+      t.post<{ readonly dispatched?: boolean }>(`${machine(id)}/runtimes/${enc(runtimeId)}/update`, undefined, opts),
+    getLatestRuntimeVersions: <T = unknown>(opts?: Opts) => t.get<T>("/api/community/runtimes/latest-versions", opts),
+    discoverModels: <T = DiscoverModelsResponse>(
+      id: string,
       input: { requestId: string; runtimeId: string; refresh?: boolean; wait?: boolean },
-      opts?: AlookRequestOptions,
-    ) =>
-      t.post<T>(
-        `${machine(machineId)}/discover-models`,
-        { requestId: input.requestId, runtimeId: input.runtimeId, ...(input.refresh ? { refresh: true } : {}) },
-        { ...opts, ...(input.wait ? { query: { wait: "1" } } : {}) },
-      ),
-    runAccountsOperation: (machineId: string, requestId: string, operation: MachineAccountsOperation, opts?: AlookRequestOptions) =>
-      t.post<unknown>(`${machine(machineId)}/accounts`, { requestId, operation }, opts),
+      opts?: Opts,
+    ) => t.post<T>(
+      `${machine(id)}/discover-models`,
+      { requestId: input.requestId, runtimeId: input.runtimeId, ...(input.refresh ? { refresh: true } : {}) },
+      { ...opts, ...(input.wait ? { query: { wait: "1" } } : {}) },
+    ),
+    runAccountsOperation: (id: string, requestId: string, operation: MachineAccountsOperation, opts?: Opts) =>
+      t.post<unknown>(`${machine(id)}/accounts`, { requestId, operation }, opts),
   }
 }
 

@@ -46,7 +46,10 @@ export async function loadBotDirectory<T extends object>(
   }
 }
 
-export async function fetchBotDirectory<T extends object>(context: Pick<QueryFunctionContext, "client" | "queryKey" | "signal">, path: string): Promise<T & BotReadProof> {
+export async function fetchBotDirectory<T extends object>(
+  context: Pick<QueryFunctionContext, "client" | "queryKey" | "signal">,
+  path: string,
+): Promise<T & BotReadProof> {
   return loadBotDirectory(context, (options) => apiFetch<T>(path, options))
 }
 

@@ -16,7 +16,7 @@ export type AlookClientOptions = AlookTransportOptions & {
 }
 
 export function createAlookClient(options: AlookClientOptions = {}) {
-  const auth = options.auth ?? (options.token ? tokenAuth(options.token) : cookieAuth())
+  const auth = options.auth ?? (options.token !== undefined ? tokenAuth(options.token) : cookieAuth())
   const transport = options.transport ?? createAlookTransport({
     baseUrl: options.baseUrl,
     auth,

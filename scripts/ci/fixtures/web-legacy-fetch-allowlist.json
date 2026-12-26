@@ -12,6 +12,7 @@
     "src/web/src/hooks/community/mutations/dm.ts": 1,
     "src/web/src/hooks/community/mutations/forum.ts": 5,
     "src/web/src/hooks/community/mutations/forward.ts": 1,
+    "src/web/src/hooks/community/mutations/friends.ts": 8,
     "src/web/src/hooks/community/mutations/invites.ts": 2,
     "src/web/src/hooks/community/mutations/members.ts": 4,
     "src/web/src/hooks/community/mutations/message-memberships.ts": 2,
@@ -45,7 +46,7 @@
     "src/web/src/hooks/community/use-server-members.ts": 1,
     "src/web/src/hooks/community/use-server-panels.ts": 4,
     "src/web/src/hooks/community/use-server-preferences.ts": 2,
-    "src/web/src/hooks/community/use-servers.ts": 1,
+    "src/web/src/hooks/community/use-servers.ts": 3,
     "src/web/src/hooks/community/use-thread-participants.ts": 1,
     "src/web/src/hooks/community/use-user-profile.ts": 1,
     "src/web/src/lib/community/bots/schedule.ts": 2,
@@ -53,6 +54,7 @@
     "src/web/src/lib/community/media/html-preview-policy.ts": 1,
     "src/web/src/lib/community/media/open-artifact.ts": 6,
     "src/web/src/lib/community/navigation/conversation-entry.ts": 1,
+    "src/web/src/lib/community/notifications/mobile-system-notification.ts": 2,
     "src/web/src/lib/community/social/user-search.ts": 1,
     "src/web/src/lib/first-touch-attribution.ts": 2
   }

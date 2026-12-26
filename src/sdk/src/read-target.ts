@@ -1,6 +1,13 @@
 export type CommunityReadTarget =
-  | { resource: "entry" | "metadata" | "messages" | "posted" | "read" | "threads" | "members"; channelId: string }
-  | { resource: "message"; channelId: string; messageId: string }
+  | {
+    resource: "entry" | "metadata" | "messages" | "posted" | "read" | "threads" | "members"
+    channelId: string
+  }
+  | {
+    resource: "message"
+    channelId: string
+    messageId: string
+  }
 
 export function communityReadTarget(path: string, method = "GET"): CommunityReadTarget | null {
   const upper = method.toUpperCase()
@@ -20,8 +27,10 @@ export function communityReadTarget(path: string, method = "GET"): CommunityRead
   const m = /^\/api\/community\/channels\/([^/?]+)(?:\/(messages|members|threads))?(?:\?|$)/.exec(path)
   if (!m) return null
   const resource = (m[2] ?? "metadata") as "metadata" | "messages" | "members" | "threads"
+  const hasEntry = resource === "messages"
+    && new URL(path, "https://alook.invalid").searchParams.has("entry")
   return {
     channelId: decodeURIComponent(m[1]!),
-    resource: resource === "messages" && new URL(path, "https://alook.invalid").searchParams.has("entry") ? "entry" : resource,
+    resource: hasEntry ? "entry" : resource,
   }
 }

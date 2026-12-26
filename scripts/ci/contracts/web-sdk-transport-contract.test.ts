@@ -1,22 +1,28 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  loadWebLegacyFetchAllowlist, MIGRATED_COMMUNITY_DOMAIN_RE, validateWebSdkTransportContract, WEB_SDK_EXEMPT_FILES,
+  loadWebLegacyFetchAllowlist,
+  MIGRATED_COMMUNITY_DOMAIN_RE,
+  validateWebSdkTransportContract,
+  WEB_SDK_EXEMPT_FILES,
 } from "./web-sdk-transport-contract"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
+const has = (list: string[], needle: string) => list.some((v) => v.includes(needle))
 
 describe("web-sdk-transport-contract", () => {
   it("forbids new raw community fetches and locks legacy allowlist counts in src/web/src", () => {
-    const allowlist = loadWebLegacyFetchAllowlist(REPO_ROOT)
-    const report = validateWebSdkTransportContract(REPO_ROOT, allowlist)
+    const report = validateWebSdkTransportContract(REPO_ROOT, loadWebLegacyFetchAllowlist(REPO_ROOT))
     expect(report.scannedFileCount).toBeGreaterThan(200)
     expect(report.violations).toEqual([])
-    expect([...WEB_SDK_EXEMPT_FILES].sort()).toEqual(["src/web/src/lib/alook-sdk.ts", "src/web/src/lib/api/client.ts"])
+    expect([...WEB_SDK_EXEMPT_FILES].sort()).toEqual([
+      "src/web/src/lib/alook-sdk.ts",
+      "src/web/src/lib/api/client.ts",
+    ])
   })
 
-  it("rejects new fetch/apiFetch calls, template literals, migrated domains, and stale/loose caps", () => {
-    const bad = validateWebSdkTransportContract(REPO_ROOT, {
+  it("rejects raw fetches, templates, migrated domains, and stale/loose caps", () => {
+    const { violations } = validateWebSdkTransportContract(REPO_ROOT, {
       schemaVersion: 1,
       policy: "test",
       allowedCountsByFile: {
@@ -32,13 +38,31 @@ describe("web-sdk-transport-contract", () => {
       "src/web/src/lib/alook-sdk.ts": 'export const ok = () => fetch("/api/community/bots")',
       "src/web/src/lib/api/client.ts": 'export const ok = () => fetch("/api/community/users/me/profile")',
     })
-    expect(bad.violations.some((v) => v.includes("new-raw.ts"))).toBe(true)
-    expect(bad.violations.some((v) => v.includes("new-tpl.ts"))).toBe(true)
-    expect(bad.violations.some((v) => v.includes("Stale allowlist entry"))).toBe(true)
-    expect(bad.violations.some((v) => v.includes("can be tightened"))).toBe(true)
-    expect(bad.violations.some((v) => v.includes("Migrated domain raw fetch forbidden"))).toBe(true)
-    expect(bad.violations.some((v) => v.includes("alook-sdk.ts") || v.includes("client.ts"))).toBe(false)
+    for (const msg of ["new-raw.ts", "new-tpl.ts", "Stale allowlist", "can be tightened", "Migrated domain"]) {
+      expect(has(violations, msg), msg).toBe(true)
+    }
+    expect(has(violations, "alook-sdk.ts") || has(violations, "client.ts")).toBe(false)
     expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/users/me/profile")).toBe(true)
+    expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/runtimes/latest-versions")).toBe(true)
+    expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/diagnostics/dbr_1")).toBe(true)
     expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/servers/s1")).toBe(false)
+  })
+
+  it("blocks concise arrows, transport escapes, aliases, Request/URL, and bracket access", () => {
+    const empty = { schemaVersion: 1, policy: "test", allowedCountsByFile: {} }
+    const { violations } = validateWebSdkTransportContract(REPO_ROOT, empty, {
+      "src/web/src/lib/b1.ts": 'const raw = (u: string) => apiFetch(u)\nexport const x = () => raw("/api/community/bots")',
+      "src/web/src/lib/b2.ts": 'export const x = () => webSdk.transport.get("/api/community/diagnostics/dbr_1")',
+      "src/web/src/lib/b3.ts": 'const f = fetch; export const x = () => f(new Request("/api/community/servers"))',
+      "src/web/src/lib/b4.ts": 'export const x = (fn = fetch) => fn(new URL("/api/community/runtimes/latest-versions", "https://a.test"))',
+      "src/web/src/lib/b5.ts": 'export const x = (o: { request: (t: number, u: string) => void }) => o.request(1, "/api/community/servers")',
+      "src/web/src/lib/b6.ts": 'export const x = () => globalThis["fetch"]("/api/community/servers")',
+    })
+    for (const name of ["b1.ts", "b2.ts", "b3.ts", "b4.ts", "b5.ts", "b6.ts"]) {
+      expect(has(violations, name), name).toBe(true)
+    }
+    for (const name of ["b1.ts", "b2.ts", "b4.ts"]) {
+      expect(violations.some((v) => v.includes("Migrated domain") && v.includes(name)), name).toBe(true)
+    }
   })
 })

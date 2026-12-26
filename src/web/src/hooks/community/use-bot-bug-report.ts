@@ -132,24 +132,6 @@ function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 }
 
-export function buildBugReportCreateRequest(agentId: string, clientNonce: string) {
-  return {
-    path: `/api/community/bots/${agentId}/diagnostics`,
-    init: {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientNonce }),
-    },
-  }
-}
-
-export function buildBugReportStatusRequest(reportId: string) {
-  return {
-    path: `/api/community/diagnostics/${reportId}`,
-    init: { method: "GET" },
-  }
-}
-
 export function projectOwnerBugReport(value: unknown): OwnerBugReport | null {
   if (!isRecord(value)) return null
   if (typeof value.reportId !== "string" || !value.reportId.startsWith("dbr_")) return null

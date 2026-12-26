@@ -242,13 +242,21 @@ export function useDeleteBot() {
 
 export type ResetBotSessionResult = { ok: true }
 export function useResetBotSession() {
-  const native = useBotCommand<BotIdInput, ResetBotSessionResult>("reset-command", ({ id }, context) => context.run((options) => webSdk.bots.resetSession(id, options)), botAuditKeys)
+  const native = useBotCommand<BotIdInput, ResetBotSessionResult>(
+    "reset-command",
+    ({ id }, context) => context.run((options) => webSdk.bots.resetSession(id, options)),
+    botAuditKeys,
+  )
   return useBotIdFacade<ResetBotSessionResult>(native)
 }
 
 export type ResetMachineAgentsResult = { dispatched: number }
 export function useResetMachineAgents() {
-  const native = useBotCommand<BotIdInput, ResetMachineAgentsResult>("machine-reset-command", ({ id }, context) => context.run((options) => webSdk.machines.resetAgents(id, options)), noBotKeys)
+  const native = useBotCommand<BotIdInput, ResetMachineAgentsResult>(
+    "machine-reset-command",
+    ({ id }, context) => context.run((options) => webSdk.machines.resetAgents(id, options)),
+    noBotKeys,
+  )
   return useBotIdFacade<ResetMachineAgentsResult>(native)
 }
 

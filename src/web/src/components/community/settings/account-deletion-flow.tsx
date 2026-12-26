@@ -111,14 +111,18 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
     const viewSubscription = view.subscribe(abort), accountSubscription = registry.runtime.lifecycle.subscribe(abort)
     return { registry, accountId: registry.accountId, generation, controller, assertActive, options: communityRequestOptions(queryClient, token, controller.signal, assertActive), release: () => { viewSubscription.unsubscribe(); accountSubscription.unsubscribe() } }
   }
-  const request = useMutation({ mutationFn: async ({ action, otp: code, source }: { action: "code" | "delete"; otp?: string; source: ReturnType<typeof capture> }) => {
-    source.assertActive()
-    const response = action === "code"
-      ? await webSdk.me.requestAccountDeletionCodeRaw({ signal: source.controller.signal })
-      : await webSdk.me.deleteAccountRaw(code ?? "", { signal: source.controller.signal })
-    if (action === "code" || !response.ok) source.assertActive()
-    return response
-  } })
+  const request = useMutation({
+    mutationFn: async (
+      { action, otp: code, source }: { action: "code" | "delete"; otp?: string; source: ReturnType<typeof capture> },
+    ) => {
+      source.assertActive()
+      const response = action === "code"
+        ? await webSdk.me.requestAccountDeletionCodeRaw({ signal: source.controller.signal })
+        : await webSdk.me.deleteAccountRaw(code ?? "", { signal: source.controller.signal })
+      if (action === "code" || !response.ok) source.assertActive()
+      return response
+    },
+  })
   const sending = request.isPending && request.variables?.action === "code"
   const deleting = request.isPending && request.variables?.action === "delete"
   const sendCode = async () => {
