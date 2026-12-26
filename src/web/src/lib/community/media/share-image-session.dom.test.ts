@@ -51,7 +51,7 @@ function imageResponse(
   })
 }
 
-function dataUrlResponse(bytes: Uint8Array) {
+function dataUrlResponse(bytes: Uint8Array<ArrayBuffer>) {
   return {
     ok: true,
     blob: vi.fn().mockResolvedValue(new Blob([bytes], { type: "image/png" })),
@@ -191,7 +191,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren()
-  delete (document as Document & { fonts?: FontFaceSet }).fonts
+  delete (document as unknown as { fonts?: FontFaceSet }).fonts
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -446,7 +446,7 @@ describe("prepareShareImageSession", () => {
 
   it("uses the largest occurrence target for a repeated asset regardless of DOM order", async () => {
     const run = async (order: readonly ["small", "large"] | readonly ["large", "small"]) => {
-      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
         if (!(this instanceof HTMLImageElement)) return new DOMRect(0, 0, 320, 180)
         return this.dataset.size === "large"
           ? new DOMRect(0, 0, 80, 40)
@@ -497,7 +497,7 @@ describe("prepareShareImageSession", () => {
   })
 
   it("derives deferred content image target from CSS max-height and card width instead of broken alt-text rect", async () => {
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
       if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 68, 18)
       return new DOMRect(0, 0, 358, 520)
     })
@@ -563,7 +563,7 @@ describe("prepareShareImageSession", () => {
   })
 
   it("caps summed retained output pixels across unique session assets", async () => {
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
       if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 2_048, 2_048)
       return new DOMRect(0, 0, 320, 180)
     })
@@ -1149,7 +1149,7 @@ describe("prepareShareImageSession", () => {
   })
 
   it("derives deferred image target width from data-share-content-column instead of outer card width", async () => {
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
       if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 20, 16)
       if (this.hasAttribute("data-share-content-column")) return new DOMRect(0, 0, 436, 400)
       return new DOMRect(0, 0, 560, 520)
@@ -1171,7 +1171,7 @@ describe("prepareShareImageSession", () => {
   })
 
   it("reuses a live DOM thumbnail when data-share-image-thumbnail-src already covers target dimensions", async () => {
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
       if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 200, 150)
       return new DOMRect(0, 0, 436, 300)
     })
@@ -1429,7 +1429,7 @@ describe("prepareShareImageSession", () => {
   it("wraps an unexpected post-asset installation error as a freeze failure", async () => {
     const source = sourceCard('<img src="/content.png">')
     const removeAttribute = Element.prototype.removeAttribute
-    vi.spyOn(Element.prototype, "removeAttribute").mockImplementation(function (name) {
+    vi.spyOn(Element.prototype, "removeAttribute").mockImplementation(function (this: Element, name: string) {
       if (this instanceof HTMLImageElement && name === "srcset") {
         throw new Error("install failed")
       }
@@ -1731,10 +1731,11 @@ describe("capturePreparedShareImage", () => {
     vi.mocked(domToForeignObjectSvg).mockResolvedValue(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
 
     try {
-      const fetchAsset = vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), {
-        status: 200,
-        headers: { "Content-Type": "font/woff2" },
-      }))
+      const fetchAsset = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "Content-Type": "font/woff2" },
+        }))
 
       const englishSource = sourceCard("<span>Hello English</span>")
       const englishBrand = englishSource.querySelector<HTMLElement>("[data-share-brand]")!

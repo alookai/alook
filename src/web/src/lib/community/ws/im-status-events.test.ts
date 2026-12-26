@@ -28,6 +28,8 @@ function makeWeChatSummary(overrides: Partial<BotWebhookSummary> = {}): BotWebho
     machineOnline: true,
     daemonLastError: null,
     eventFilter: null,
+    payloadFilter: null,
+    coalesce: null,
     instruction: "",
     enabled: true,
     lastTriggeredAt: null,

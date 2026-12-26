@@ -69,7 +69,10 @@ const apiFetchMock = vi.hoisted(() => vi.fn(async (url: unknown) => {
 
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client")
-  return { ...actual, apiFetch: (...args: unknown[]) => apiFetchMock(...args) }
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => apiFetchMock(...(args as Parameters<typeof apiFetchMock>)),
+  }
 })
 
 type CommunityKeyFactoryName = keyof typeof communityKeys
@@ -103,6 +106,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "billing"
       | "bugReport"
       | "memes"
+      | "runtimeLatestVersions"
     >,
     () => readonly unknown[]
   >
@@ -348,8 +352,7 @@ describe("community WebSocket reconnect coverage contract", () => {
       ])
       registry.runtime.ui.actions.subscribe({
         channelId: "gdm_thread_focus",
-        secondaryChannelId: "gdm_focus",
-        dmConversationId: null,
+        dmConversationId: undefined,
       })
       client.setQueryData(communityKeys.threads("gdm_focus"), {
         threads: [{ id: "gdm_thread_focus" }],
@@ -370,8 +373,7 @@ describe("community WebSocket reconnect coverage contract", () => {
 
       // Also works when focused directly on the parent group_dm via dmConversationId.
       registry.runtime.ui.actions.subscribe({
-        channelId: null,
-        secondaryChannelId: null,
+        channelId: undefined,
         dmConversationId: "gdm_focus",
       })
       client.setQueryData(communityKeys.threads("gdm_focus"), {

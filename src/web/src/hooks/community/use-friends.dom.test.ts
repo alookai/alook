@@ -81,7 +81,19 @@ describe("useFriends / friendsQueryFn", () => {
     }
     apiFetchMock.mockImplementation(async (url: string) => {
       if (!(url in byUrl)) throw new Error(`unexpected url ${url}`)
-      const data = byUrl[url] as { friends?: Array<{ userId: string; name: string; discriminator: string; avatar: string; avatarVersion: number }>; pending?: Array<{ userId: string; name: string; discriminator: string; avatar: string; avatarVersion: number }>; blocked?: Array<{ userId: string; name: string; discriminator: string; avatar: string; avatarVersion: number }> }
+      type BucketEntry = {
+        id: string
+        userId: string
+        name: string
+        discriminator: string
+        avatar: string
+        avatarVersion: number
+      }
+      const data = byUrl[url] as {
+        friends?: BucketEntry[]
+        pending?: BucketEntry[]
+        blocked?: BucketEntry[]
+      }
       const bucket = url.endsWith("/accepted") ? "friends" : url.endsWith("/blocked") ? "blocked" : "pending"
       return friendBucketScenarioFixture(bucket, data[bucket]!)
     })

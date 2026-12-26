@@ -25,7 +25,9 @@ it.each(["community:read_state.advanced", "community:inbox.changed"] as const)("
   await publishCommunityConversationReadState(owner.client, snapshot.readStates[0], 8, { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined })
   expect(owner.registry.collections.readStateClock.get("account")).toBeUndefined()
   apiFetch.mockImplementation(async (path: string) => path.endsWith("/read-state") ? snapshot : emptyAttention)
-  const event = { type, revision: 8, inboxChanged: true, ...(type === "community:inbox.changed" ? { reason: "read_all" as const } : {}) }
+  const event = type === "community:inbox.changed"
+    ? { type, revision: 8, inboxChanged: true as const, reason: "read_all" as const }
+    : { type, revision: 8, inboxChanged: true as const }
   dispatchCommunityWsEvent(event, context())
   await vi.waitFor(() => expect(owner.registry.collections.readStateClock.get("account")?.revision).toBe(8))
   expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(8)

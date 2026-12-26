@@ -12,17 +12,17 @@ let queryClient: Awaited<ReturnType<typeof createCommunityQueryOwner>>["client"]
 const unmounts: Array<() => void> = []
 let activeView: RenderHookResult<void, Parameters<typeof useTimelineReadObserver>[0]> | undefined
 const coordinator = vi.hoisted(() => ({
-  register: vi.fn(() => ({ lease: "timeline" })),
+  register: vi.fn((..._args: unknown[]) => ({ lease: "timeline" })),
   release: vi.fn(),
   confirm: vi.fn(),
   resume: vi.fn(),
-  submit: vi.fn(() => 1),
+  submit: vi.fn((..._args: unknown[]): number | null => 1),
 }))
 const reservation = vi.hoisted(() => ({
-  register: vi.fn(() => ({ lease: "reservation" })),
+  register: vi.fn((..._args: unknown[]): Record<string, unknown> => ({ lease: "reservation" })),
   release: vi.fn(),
   promote: vi.fn(),
-  negative: vi.fn(() => true),
+  negative: vi.fn((..._args: unknown[]) => true),
 }))
 const hookState = vi.hoisted(() => ({
   candidate: null as null | {
@@ -132,8 +132,12 @@ function makeContentBoundary(initiallyReadable = true): ContentBoundary {
 }
 function makeRoot(rows: HTMLElement[], boundary: ContentBoundary | null = makeContentBoundary()) {
   const root = document.createElement("div")
-  if (boundary) { boundary.append(...rows); root.append(boundary) }
-  else root.append(...rows)
+  if (boundary) {
+    for (const row of rows) boundary.appendChild(row)
+    root.appendChild(boundary)
+  } else {
+    for (const row of rows) root.appendChild(row)
+  }
   return root
 }
 function takeUnmounts() { return unmounts.splice(0) }
@@ -170,7 +174,7 @@ function presentationAttributeRecord(
     target: boundary,
     attributeName,
     addedNodes: [] as unknown as NodeList,
-  } as MutationRecord
+  } as unknown as MutationRecord
 }
 
 function setPresentationAttributeReadable(
@@ -272,7 +276,9 @@ describe("useTimelineReadObserver", () => {
     refState.reset()
     vi.clearAllMocks()
     reservation.register.mockImplementation((_client, _channelId, setCandidate) => {
-      if (hookState.candidate) setCandidate(hookState.candidate)
+      if (hookState.candidate && typeof setCandidate === "function") {
+        (setCandidate as (candidate: typeof hookState.candidate) => void)(hookState.candidate)
+      }
       return { lease: "reservation" }
     })
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver)
@@ -297,7 +303,7 @@ describe("useTimelineReadObserver", () => {
     })
     const addWindow = window.addEventListener.bind(window), removeWindow = window.removeEventListener.bind(window)
     vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
-      if (type === "pageshow") pageShowListeners.add(listener as () => void)
+      if (String(type) === "pageshow") pageShowListeners.add(listener as () => void)
       addWindow(type, listener, options)
     })
     vi.spyOn(window, "removeEventListener").mockImplementation((type, listener, options) => {
@@ -317,11 +323,13 @@ describe("useTimelineReadObserver", () => {
     boundary.setReadable(false)
     fireMutation([presentationAttributeRecord(boundary, "aria-hidden")])
     const added = makeRow("message-5")
-    boundary.append(added)
+    boundary.appendChild(added)
     fireMutation([{
-      type: "childList", target: boundary, addedNodes: [added] as unknown as NodeList,
+      type: "childList",
+      target: boundary,
+      addedNodes: [added] as unknown as NodeList,
       removedNodes: [] as unknown as NodeList,
-    } as MutationRecord])
+    } as unknown as MutationRecord])
     expect(retired.disconnected).toBe(true)
     expect(retired.observed.size).toBe(0)
     trigger(retired, row)
@@ -355,7 +363,7 @@ describe("useTimelineReadObserver", () => {
     const row = makeRow("message-4")
     const props: Parameters<typeof useTimelineReadObserver>[0] = {
       channelId,
-      messages: [{ id: "message-4", type: "chat", seq: 4, authorId: "other-1", createdAt: "t4" }],
+      messages: [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }],
       scrollRootEl: makeRoot([row]),
       snapshotStatus: "ready",
       feedStatus: "ready",
@@ -473,7 +481,7 @@ describe("useTimelineReadObserver", () => {
     const parent = document.createElement("section")
     parent.setAttribute("data-thread-parent", "")
     parent.setAttribute(attribute, "")
-    parent.append(root)
+    parent.appendChild(root)
     useTestRender({ scrollRootEl: root })
     takeUnmounts()
     const parentObserve = mutationObserveCalls.find((call) => call.target === parent)
@@ -655,7 +663,7 @@ describe("useTimelineReadObserver", () => {
     const { row, root } = useTestRender()
     const original = observers[0]!
     row.remove()
-    root.append(row)
+    root.appendChild(row)
     fireMutation([{ type: "childList", target: root, removedNodes: [row], addedNodes: [row] } as unknown as MutationRecord])
     trigger(original, row)
     expect(coordinator.submit).not.toHaveBeenCalled()
@@ -669,7 +677,7 @@ describe("useTimelineReadObserver", () => {
     const direct = makeRow("message-4")
     const nested = makeRow("message-4")
     const wrapper = document.createElement("div")
-    wrapper.append(nested)
+    wrapper.appendChild(nested)
 
     fireMutation([
       { addedNodes: [direct as unknown as Node] } as unknown as MutationRecord,
@@ -684,7 +692,9 @@ describe("useTimelineReadObserver", () => {
     const { row, root } = useTestRender()
     const original = observers.at(-1)!
     root.dataset.composerOcclusion = "132"
-    fireMutation([{ type: "attributes", target: root, attributeName: "data-composer-occlusion" } as MutationRecord])
+    fireMutation([
+      { type: "attributes", target: root, attributeName: "data-composer-occlusion" } as unknown as MutationRecord,
+    ])
     const current = observers.at(-1)!
     expect(current.options?.rootMargin).toBe("0px 0px -132px 0px")
     expect(original.disconnected).toBe(true)
@@ -706,7 +716,12 @@ describe("useTimelineReadObserver", () => {
     fireMutation([
       presentationAttributeRecord(boundary, "aria-hidden"),
       presentationAttributeRecord(boundary, "inert"),
-      { type: "attributes", target: root, attributeName: "data-composer-occlusion", addedNodes: [] as unknown as NodeList } as MutationRecord,
+      {
+        type: "attributes",
+        target: root,
+        attributeName: "data-composer-occlusion",
+        addedNodes: [] as unknown as NodeList,
+      } as unknown as MutationRecord,
     ])
     boundary.setReadable(true)
     fireMutation([
@@ -868,7 +883,7 @@ describe("useTimelineReadObserver", () => {
     const root = makeRoot([row])
     const ancestor = document.createElement("div")
     ancestor.setAttribute(attribute, attribute === "inert" ? "" : "true")
-    ancestor.append(root)
+    ancestor.appendChild(root)
     useTestRender({ scrollRootEl: root })
     takeUnmounts()
 
@@ -979,7 +994,7 @@ describe("useTimelineReadObserver", () => {
     const root = makeRoot([row], boundary)
     const parent = document.createElement("section")
     parent.setAttribute("data-thread-parent", "")
-    parent.append(root)
+    parent.appendChild(root)
     useTestRender({ scrollRootEl: null, tailAttached: false })
     const options = reservation.register.mock.calls[0]?.[3] as { isDeferralReadable?: () => boolean } | undefined
     expect(typeof options?.isDeferralReadable).toBe("function")
@@ -1049,7 +1064,7 @@ describe("useTimelineReadObserver", () => {
       expect(pendingFrames.size).toBe(1)
 
       // Commit the appended message and DOM node: post-commit effect cancels pending rAF and sees mounted DOM.
-      boundary.append(makeRow("message-5"))
+      boundary.appendChild(makeRow("message-5"))
       const withFive = [...initialMessages, { id: "message-5", seq: 5, authorId: "other-1", createdAt: "t5" }]
       view.rerender({ messages: withFive, tailAttached: true })
       expect(pendingFrames.size).toBe(0)
@@ -1129,7 +1144,7 @@ describe("useTimelineReadObserver", () => {
   it("defers scrollRootEl atom sync via cancellable microtask so child ref callbacks never evaluate stale messages, double-attach, or leak on unmount", async () => {
     let setCandidate: ((candidate: typeof hookState.candidate) => void) | undefined
     reservation.register.mockImplementation((_client, _channelId, _scope, callbacks) => {
-      setCandidate = callbacks.setCandidate
+      setCandidate = (callbacks as { setCandidate?: typeof setCandidate } | undefined)?.setCandidate
       return { dispose: vi.fn() }
     })
 

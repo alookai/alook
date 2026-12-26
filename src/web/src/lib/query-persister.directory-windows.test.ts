@@ -47,7 +47,12 @@ async function seed(empty: boolean) {
     members: empty ? [] : [{ id: "member-peer", userId: "peer", name: "Saved peer", discriminator: "0042", avatar: "P", avatarVersion: 0,
       role: "member", status: "offline", sub: "", statusEmoji: null, statusText: "" }],
   })
-  await client.infiniteQuery({ queryKey: rosterKey, queryFn: membersPageQueryFn("server"), initialPageParam: null })
+  await client.infiniteQuery({
+    queryKey: rosterKey,
+    queryFn: membersPageQueryFn("server"),
+    initialPageParam: null,
+    getNextPageParam: (last) => (last.hasMore ? last.cursor : undefined),
+  })
   expect(api).toHaveBeenCalledTimes(1)
   return { account, client, registry }
 }
@@ -212,7 +217,16 @@ describe("directory windows through real IDB and new canonical owners", () => {
       expect(second.registry.collections.profiles.get("peer")?.name).toBe("Saved peer")
     }
     api.mockRejectedValue(new Error("Roster refresh unavailable"))
-    await expect(second.client.infiniteQuery({ queryKey: rosterKey, queryFn: membersPageQueryFn("server"), initialPageParam: null, staleTime: 0, retry: false })).rejects.toThrow("Roster refresh unavailable")
+    await expect(
+      second.client.infiniteQuery({
+        queryKey: rosterKey,
+        queryFn: membersPageQueryFn("server"),
+        initialPageParam: null,
+        getNextPageParam: (last) => (last.hasMore ? last.cursor : undefined),
+        staleTime: 0,
+        retry: false,
+      }),
+    ).rejects.toThrow("Roster refresh unavailable")
     expect(api).toHaveBeenCalledTimes(2)
     expect(second.client.getQueryState(rosterKey)).toMatchObject({ status: "error", dataUpdatedAt: timestamp })
     expect(second.client.getQueryData(rosterKey)).toMatchObject(expected)
@@ -244,7 +258,15 @@ describe("optional persistence read qualification", () => {
     return writer
   }
 
-  const refresh = (source: Owner) => source.client.infiniteQuery({ queryKey: rosterKey, queryFn: membersPageQueryFn("server"), initialPageParam: null, staleTime: 0, retry: false })
+  const refresh = (source: Owner) =>
+    source.client.infiniteQuery({
+      queryKey: rosterKey,
+      queryFn: membersPageQueryFn("server"),
+      initialPageParam: null,
+      getNextPageParam: (last) => (last.hasMore ? last.cursor : undefined),
+      staleTime: 0,
+      retry: false,
+    })
   const snapshot = (source: Owner, timestamp: number) => ({ timestamp, buster: PERSIST_BUSTER, clientState: dehydrate(source.client, { shouldDehydrateQuery: shouldDehydrateCommunityQuery }) })
   const savedRoster = async (account: string) => {
     const disk = JSON.parse((await get<string>(blobKeyFor(account), cacheStore))!)

@@ -176,6 +176,7 @@ describe("channelMessagesQueryFn — queryClient integration", () => {
       queryKey: key,
       queryFn: channelMessagesQueryFn("ch_1"),
       initialPageParam: { mode: "newest" } as const,
+      getNextPageParam: () => undefined,
     })
     expect(qc.getQueryData(key)).toBeDefined()
   })
@@ -271,7 +272,20 @@ describe("message hooks — common entry publication", () => {
   it("qualifies mounted Channel and DM windows with one resource each", async () => {
     const { useDmMessages, useMessages } = await loadHook()
     const { client: queryClient } = await createCommunityQueryOwner()
-    apiFetchMock.mockImplementation(async (url: string) => conversationEntryFromChannel({ id: url.includes("ch_receipt") ? "ch_receipt" : "dm_receipt", serverId: url.includes("ch_receipt") ? "server" : null, type: url.includes("ch_receipt") ? "text" : "dm", name: null, archived: false, createdAt: "2026-10-01T00:00:00Z" }))
+    apiFetchMock.mockImplementation(async (url: string) =>
+      conversationEntryFromChannel({
+        id: url.includes("ch_receipt") ? "ch_receipt" : "dm_receipt",
+        serverId: url.includes("ch_receipt") ? "server" : null,
+        type: url.includes("ch_receipt") ? "text" : "dm",
+        name: null,
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: null,
+        lastMessageAt: null,
+        archived: false,
+        createdAt: "2026-10-01T00:00:00Z",
+      }),
+    )
 
     function useReceiptQueries() {
       useMessages("ch_receipt", {
@@ -295,8 +309,8 @@ describe("message hooks — common entry publication", () => {
 describe("messageMatchesTag", () => {
   it("keeps untagged live rows out of tagged forum variants", async () => {
     const { messageMatchesTag } = await loadHook()
-    const untagged = { id: "m1", type: "chat", thread: { tags: [] } } as Msg
-    const tagged = { id: "m2", type: "chat", thread: { tags: ["bug"] } } as Msg
+    const untagged = { id: "m1", type: "chat", thread: { tags: [] } } as unknown as Msg
+    const tagged = { id: "m2", type: "chat", thread: { tags: ["bug"] } } as unknown as Msg
 
     expect(messageMatchesTag(untagged, null)).toBe(true)
     expect(messageMatchesTag(untagged, "bug")).toBe(false)
@@ -387,7 +401,13 @@ describe("bounded messages publication", () => {
     let resolve!: (value: unknown) => void
     apiFetchMock.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
     const key = communityKeys.channelMessages("child")
-    const request = client.infiniteQuery({ queryKey: key, queryFn: channelMessagesQueryFn("child"), initialPageParam: { mode: "newest" }, getNextPageParam: () => undefined, retry: false })
+    const request = client.infiniteQuery({
+      queryKey: key,
+      queryFn: channelMessagesQueryFn("child"),
+      initialPageParam: { mode: "newest" } as const,
+      getNextPageParam: () => undefined,
+      retry: false,
+    })
     const rejected = lineage === "known" ? expect(request).rejects.toBeInstanceOf(CancelledError) : expect(request).rejects.toMatchObject({ name: "AbortError" })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
     retireCommunityChannelReading(registry, "parent", { reason: "read-denied", serverId: "server" })
@@ -399,7 +419,13 @@ describe("bounded messages publication", () => {
     expect(client.getQueryData(key)).toBeUndefined()
     expect(() => assertCommunityLiveSnapshotTokenCurrent(client, sibling, undefined)).not.toThrow()
     apiFetchMock.mockResolvedValueOnce(messageReadPageFixture({ messages: [messageResourceFixture({ channelId: "child", id: "fresh-child-message", type: "chat", seq: 2, authorId: "fresh-author", authorName: "Fresh", content: "fresh" })], hasMore: false, latestSeq: 2 }))
-    await client.infiniteQuery({ queryKey: key, queryFn: channelMessagesQueryFn("child"), initialPageParam: { mode: "newest" }, getNextPageParam: () => undefined, retry: false })
+    await client.infiniteQuery({
+      queryKey: key,
+      queryFn: channelMessagesQueryFn("child"),
+      initialPageParam: { mode: "newest" } as const,
+      getNextPageParam: () => undefined,
+      retry: false,
+    })
     expect(registry.collections.messages.has("fresh-child-message")).toBe(true)
     expect(client.getQueryData(key)).toBeDefined()
   })

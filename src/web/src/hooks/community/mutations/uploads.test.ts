@@ -14,7 +14,7 @@ import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
 // misalign once a failed upload is dropped.
 describe("zipUploadResultsWithDimensions", () => {
   const upload = (name: string): UploadFileResult => ({
-    url: `/media/${name}`,
+    id: `att_${name}`,
     filename: name,
     contentType: "image/png",
     size: 100,

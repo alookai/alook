@@ -14,7 +14,7 @@ import { handleChildChannelCreate } from "@/lib/community/ws/structure-tree-even
 import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
 
 const apiFetchMock = vi.fn()
-const useForumTagsMock = vi.fn(() => ({
+const useForumTagsMock = vi.fn((..._args: unknown[]) => ({
   data: { tags: ["bug"] },
   isSuccess: true,
 }))
@@ -65,7 +65,25 @@ describe("useForumFeed", () => {
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
     await act(async () => {
       await publishCommunityForumFeed(client, "forum_one", normalizeThreadResources("forum_one", page(["new"])), { token: captureCommunityLiveSnapshotToken(client, "forum_one") })
-      runCommunityWsProjectionTransaction(client, (projection) => handleChildChannelCreate({ type: "community:channel.child_create", parentChannelId: "forum_one", channel: { id: "new", name: "new", type: "thread", createdAt: "2026-10-26T00:00:00Z" }, parentMessageId: "opener_new" }, { queryClient: client, projection }))
+      runCommunityWsProjectionTransaction(client, (projection) =>
+        handleChildChannelCreate(
+          {
+            type: "community:channel.child_create",
+            parentChannelId: "forum_one",
+            channel: {
+              ...channelResourceFixture({
+                id: "new",
+                name: "new",
+                type: "thread",
+                createdAt: "2026-10-26T00:00:00Z",
+              }),
+              type: "thread" as const,
+            },
+            parentMessageId: "opener_new",
+          },
+          { queryClient: client, projection },
+        ),
+      )
       release(page(["old"]))
     })
     await waitFor(() => expect(rendered.result.current.posts.map((post) => post.id)).toContain("new"))
@@ -86,7 +104,25 @@ describe("useForumFeed", () => {
     })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
     await act(async () => {
-      runCommunityWsProjectionTransaction(client, (projection) => handleChildChannelCreate({ type: "community:channel.child_create", parentChannelId: "forum_one", channel: { id: "new", name: "new", type: "thread", createdAt: "2026-10-26T00:00:00Z" }, parentMessageId: "opener_new" }, { queryClient: client, projection }))
+      runCommunityWsProjectionTransaction(client, (projection) =>
+        handleChildChannelCreate(
+          {
+            type: "community:channel.child_create",
+            parentChannelId: "forum_one",
+            channel: {
+              ...channelResourceFixture({
+                id: "new",
+                name: "new",
+                type: "thread",
+                createdAt: "2026-10-26T00:00:00Z",
+              }),
+              type: "thread" as const,
+            },
+            parentMessageId: "opener_new",
+          },
+          { queryClient: client, projection },
+        ),
+      )
       rendered.unmount()
       client.removeQueries({ queryKey: communityKeys.threads("forum_one") })
       release(forumFeedScenarioFixture("forum_one", { serverId: "server_one", parentType: "forum", threads: [], included: emptyIncluded, hasMore: false }))

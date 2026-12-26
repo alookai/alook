@@ -33,7 +33,8 @@ describe("use-inbox-outside-dismiss", () => {
     userBar.dataset.testid = tid.userBar
     const userBarButton = document.createElement("button")
     const userBarBlank = document.createElement("div")
-    userBar.append(userBarButton, userBarBlank)
+    userBar.appendChild(userBarButton)
+    userBar.appendChild(userBarBlank)
     expect(isInboxOutsideDismissExempt(userBarButton)).toBe(true)
     expect(isInboxOutsideDismissExempt(userBarBlank)).toBe(false)
 

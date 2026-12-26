@@ -68,7 +68,7 @@ describe("analytics utility", () => {
     trackCommunityOnboardingStarted()
     trackCommunityRuntimeConnected()
     trackFirstAgentReplyPersisted("thread")
-    trackCommunityOnboardingSkipped("complete")
+    trackCommunityOnboardingSkipped("initializing")
 
     expect(mockSendGTMEvent).not.toHaveBeenCalled()
   })

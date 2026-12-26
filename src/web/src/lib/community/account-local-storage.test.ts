@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import {
   bindAccountLocalStorageOwner,

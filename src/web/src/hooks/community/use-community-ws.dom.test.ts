@@ -105,7 +105,9 @@ describe("useCommunityWs — public helper contracts", () => {
     const observer = new QueryObserver(capturedQueryClient, { queryKey: key, queryFn: async () => undefined, staleTime: Infinity })
     const unsubscribe = observer.subscribe(() => undefined)
     const before = capturedQueryClient.getQueryData(key)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as ReturnType<
+      typeof vi.fn<(...args: unknown[]) => Promise<unknown>>
+    >
     const original = api.getMockImplementation()!
     let signal: AbortSignal | undefined
     let release!: (value: unknown) => void

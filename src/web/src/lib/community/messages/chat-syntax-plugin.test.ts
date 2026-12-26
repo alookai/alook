@@ -47,7 +47,9 @@ describe("Alook doc guide ref examples — tokenizer contract", () => {
         .replaceAll("#N", "#37").replaceAll("#M", "#9")
       const children = paragraphChildren(parse(example))
       expect(children, syntax).toHaveLength(1)
-      expect(children[0], syntax).toMatchObject(expected.get(syntax))
+      const want = expected.get(syntax)
+      expect(want, syntax).toBeDefined()
+      expect(children[0], syntax).toMatchObject(want!)
     }
   })
 })

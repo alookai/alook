@@ -96,7 +96,11 @@ describe("complete build shell and worker staging", () => {
       ".next/static/PGQscKRC0WsRFC5mS4zSH/unknown.js",
       ".next/static/private/nested/_buildManifest.js",
     ].map((url, i) => ({ url, revision: `excluded-${i}`, size: i + 1 }))
-    const shell = { url: `out/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
+    const shell = {
+      url: `out/community-shell/${createHash("sha256").update(html).digest("hex")}`,
+      revision: "shell",
+      size: 1,
+    }
     excluded.push({ url: `out/community-shell/${"a".repeat(64)}`, revision: "old-shell", size: 1 })
     excluded.push({ url: `${shell.url}?account=a`, revision: "query-shell", size: 1 })
     const result = await options!.manifestTransforms![0]([...publicEntries, shell, ...excluded])
@@ -197,7 +201,11 @@ describe("complete build shell and worker staging", () => {
     expect(derived).not.toContain("/_next/static/chunks/lazy-mermaid.js")
     expect(derived).not.toContain("/_next/static/chunks/lazy-dialog.js")
 
-    const shell = { url: `out/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
+    const shell = {
+      url: `out/community-shell/${createHash("sha256").update(html).digest("hex")}`,
+      revision: "shell",
+      size: 1,
+    }
     const manifestResult = await options!.manifestTransforms![0]([
       { url: ".next/static/chunks/app-a.js", revision: "w1", size: 10 },
       { url: ".next/static/chunks/wave2-core-a.js", revision: "w2", size: 10 },

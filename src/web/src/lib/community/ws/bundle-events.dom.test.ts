@@ -107,7 +107,7 @@ async function batchFor(messageId: string, events: readonly CommunityWsEvent[]) 
 
 function invalidationCount(queryKey: readonly unknown[]): number {
   return vi.mocked(capturedQueryClient.invalidateQueries).mock.calls.filter(([filters]) =>
-    JSON.stringify(filters.queryKey) === JSON.stringify(queryKey)).length
+    JSON.stringify(filters?.queryKey) === JSON.stringify(queryKey)).length
 }
 
 function attentionReconcileCount(): number {
@@ -298,7 +298,9 @@ describe("useCommunityWs — operation bundles", () => {
     await act(async () => { await capturedOnMessage!(await batchFor("message-fenced-mention", mentionEvents)) })
 
     expect(queryCalls).toBe(1)
-    expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toEqual([])
+    expect(cancel.mock.calls.filter(([filters]) =>
+      JSON.stringify(filters?.queryKey) === JSON.stringify(key),
+    )).toEqual([])
     await capturedQueryClient.cancelQueries({ queryKey: key, exact: true })
     await first
   })
@@ -507,18 +509,38 @@ describe("useCommunityWs — operation bundles", () => {
       type: "wsMessage",
       message: {
         id: "opener-1",
+        channelId: "forum_1",
         seq: 1,
         type: "chat",
         authorId: "author-1",
         authorName: "Alice",
         content: "opener",
         createdAt: "2026-08-20T00:00:00.000Z",
+        replyToId: null,
+        clientNonce: null,
+        attachments: [],
         thread: { id: "ch-1", name: "thread", messageCount: 1 },
       },
     })
     const { captureChannelMetadataToken } = await import("@/lib/community/channels/channel-metadata")
     const verification = captureChannelMetadataToken(capturedQueryClient, "ch-1")
-    await act(async () => { await seedConversationEntry(capturedQueryClient, conversationEntryFromChannel({ id: "ch-1", serverId: "s1", type: "thread", name: "thread", parentChannelId: "forum_1", parentMessageId: "opener-1", creatorId: "viewer-1", archived: false, createdAt: "2026-08-20T00:00:00.000Z" }, verification.viewerId!)) })
+    await act(async () => {
+      await seedConversationEntry(
+        capturedQueryClient,
+        conversationEntryFromChannel({
+          id: "ch-1",
+          serverId: "s1",
+          type: "thread",
+          name: "thread",
+          parentChannelId: "forum_1",
+          parentMessageId: "opener-1",
+          creatorId: "viewer-1",
+          archived: false,
+          createdAt: "2026-08-20T00:00:00.000Z",
+          lastMessageAt: null,
+        }, verification.viewerId!),
+      )
+    })
     vi.spyOn(capturedQueryClient, "invalidateQueries")
     const { useCommunityWsStore } = await import("@/stores/community/ws")
     const originalPublish = canonicalSync.projectCommunityWsEventToDb

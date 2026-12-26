@@ -359,17 +359,27 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("shows Jump to my last message only when viewer's latest message is outside the viewport and hides after click", () => {
-    const renderWithRail = (channelId: string, messages: Msg[], initialPositionMessageId?: string) => React.createElement(
-      ConversationFooterSlotProvider, { reserveAccessorySlot: true },
-      makeMessageListElement({
-        channelId,
-        messages,
-        viewerUserId: "viewer",
-        positionEntry: {},
-        initialPositionMessageId,
-      }),
-      React.createElement(ConversationFooterShell, null, React.createElement("div", null, "composer")),
-    )
+    const FooterSlotProvider = ConversationFooterSlotProvider as React.ComponentType<{
+      reserveAccessorySlot?: boolean
+      children?: React.ReactNode
+    }>
+    const renderWithRail = (channelId: string, messages: Msg[], initialPositionMessageId?: string) =>
+      React.createElement(
+        FooterSlotProvider,
+        { reserveAccessorySlot: true },
+        React.createElement(
+          React.Fragment,
+          null,
+          makeMessageListElement({
+            channelId,
+            messages,
+            viewerUserId: "viewer",
+            positionEntry: {},
+            initialPositionMessageId,
+          }),
+          React.createElement(ConversationFooterShell, null, React.createElement("div", null, "composer")),
+        ),
+      )
 
     // No viewer message in loaded list -> hidden
     const peerOnly = makeMessages(20)
@@ -1296,11 +1306,9 @@ describe("MessageList virtualized scroll integration", () => {
       return Reflect.apply(originalScrollTo, this, [arg])
     })
     try {
-      const onScrollTargetCancelled = vi.fn()
       view.rerender(makeFoldList({
         channelId: "chan-fold-anchor-stability-2",
         channel: "other",
-        onScrollTargetCancelled,
       }))
       runFrames()
       scrollToCalls.length = 0
@@ -1324,7 +1332,6 @@ describe("MessageList virtualized scroll integration", () => {
         channelId: "chan-fold-anchor-stability-3",
         channel: "third",
         scrollToMessageId: "h1",
-        onScrollTargetCancelled,
       }))
       const foldDuringTargetJump = getFoldRow("b1") ?? getFoldRow("a1")
       expect(foldDuringTargetJump).not.toBeNull()

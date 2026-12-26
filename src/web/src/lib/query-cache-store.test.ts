@@ -294,7 +294,7 @@ describe("query-cache-store WebKit background IDB recovery", () => {
 
     // On foreground flush, queued snapshot MUST re-persist because completedVersion was not bumped
     setVisibility("visible")
-    await persister.flushPendingPersist()
+    await persister.flushPendingPersist!()
     const restored = await createIdbPersister(user).restoreClient()
     const messages = restored?.clientState.queries.find((q) => q.queryKey[3] === "messages")?.state.data as Array<{ content: string }>
     expect(messages?.[0]?.content).toBe("Updated Draft")
@@ -319,7 +319,7 @@ describe("query-cache-store WebKit background IDB recovery", () => {
     expect(await reader.isCurrent({ fallbackOnTimeout: true })).toBe(true)
     expect(await reader.getRetirementStatus?.({ fallbackOnTimeout: true })).toBe("current")
     // flushPendingPersist must settle cleanly without unhandled rejection
-    await expect(reader.flushPendingPersist()).resolves.toBeUndefined()
+    await expect(reader.flushPendingPersist!()).resolves.toBeUndefined()
 
     vi.restoreAllMocks()
     setVisibility("visible")

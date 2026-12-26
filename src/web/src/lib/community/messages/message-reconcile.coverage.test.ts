@@ -21,7 +21,7 @@ function row(seq: number) {
     content: `Body ${seq}`, embeds: [], reactions: [],
   }
 }
-function page(messages: ReturnType<typeof row>[], latestSeq: number): MessagesPage {
+function page(messages: ReturnType<typeof row>[], latestSeq: number): MessagesReadPage {
   return messageReadPageFixture({ messages, latestSeq, hasMoreOlder: true, hasMoreNewer: false, olderCursor: "older" })
 }
 function suffix(cursor: number) { return `since=${encodeURIComponent(`${row(cursor).createdAt}|m${cursor}`)}` }
@@ -42,7 +42,11 @@ async function setup(sequences = [98, 99, 100], tag: string | null = null) {
   const resource = await publishConversationEntry(owner.client, target, packet, { token: captureCommunityLiveSnapshotToken(owner.client, "c1") })
   owner.client.setQueryData(options.queryKey, resource)
   const key = resource.windowKey
-  const observer = new QueryObserver(owner.client, { queryKey: key, queryFn: vi.fn(), staleTime: Infinity })
+  const observer = new QueryObserver(owner.client, {
+    queryKey: key,
+    queryFn: vi.fn(async () => undefined),
+    staleTime: Infinity,
+  })
   const unsubscribe = observer.subscribe(() => {})
   const read = () => owner.client.getQueryData<MessageWindowData>(key)!
   const ids = () => read().pages.flatMap(part => part.messages.map(message => message.id))
@@ -81,8 +85,8 @@ describe("complete canonical coverage at the existing repair owner", () => {
       hasMoreOlder: true, hasMoreNewer: true })], pageParams: [{ mode: "newest" }] })
     const fresh = messageReadPageFixture({ messages: [], latestSeq: evidence === "stale" ? 99 : 100,
       hasMoreOlder: evidence === "older-open", hasMoreNewer: evidence === "newer-open" })
-    if (evidence === "older-unknown") delete fresh.hasMoreOlder
-    if (evidence === "newer-unknown") delete fresh.hasMoreNewer
+    if (evidence === "older-unknown") Reflect.deleteProperty(fresh, "hasMoreOlder")
+    if (evidence === "newer-unknown") Reflect.deleteProperty(fresh, "hasMoreNewer")
     if (evidence === "sequence-unknown") Reflect.deleteProperty(fresh, "latestSeq")
     try {
       await reconcileConversationLanding(h.client, { kind: "channel", scopeId: "c1", serverId: "s1" }, h.key,

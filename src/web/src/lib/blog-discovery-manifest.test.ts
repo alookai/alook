@@ -17,7 +17,8 @@ const post = {
 
 describe("Blog discovery manifest", () => {
 	it("creates and validates V1 without Blog-only runtime fields", () => {
-		const value = createBlogDiscoveryManifest([{ ...post, readingTime: "5 min read" }]);
+		const rawPost = { ...post, readingTime: "5 min read" };
+		const value = createBlogDiscoveryManifest([rawPost]);
 
 		expect(parseBlogDiscoveryManifest(value)).toEqual({ version: 1, posts: [post] });
 		expect(value.posts[0]).not.toHaveProperty("readingTime");

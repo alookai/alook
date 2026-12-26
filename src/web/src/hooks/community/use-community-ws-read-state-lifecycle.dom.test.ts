@@ -27,6 +27,11 @@ import { registerReadSurface, releaseReadSurface, submitReadIntent } from "./rea
 
 const emptyAttention = { resources: resourceBundleFixture({ viewerId: "u_me" }), scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
 const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/attention"))
+const apiFetchMock = () =>
+  getCommunityApiFetchMock() as unknown as ReturnType<
+    typeof vi.fn<(...args: unknown[]) => Promise<unknown>>
+  >
+
 beforeEach(async () => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
   await resetCommunityWsHarness()
@@ -42,7 +47,7 @@ describe("community read-state lifecycle reconciliation", () => {
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "ch-1", serverId: "s1", seq: 1 })
     let releaseRead!: () => void
     const readGate = new Promise<void>(resolve => { releaseRead = resolve })
-    getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
+    apiFetchMock().mockImplementation(async (url: unknown) => {
       if (typeof url === "string" && url.endsWith("/read")) { await readGate; return { changed: true, revision: 1, targetSeq: 1 } }
       if (url === "/api/community/users/me/read-state") {
         expect(canonicalRegistry!.collections.readStates.get("ch-1")).toMatchObject({ lastReadMessageId: "message-1", lastReadSeq: 1, observedRevision: 1 })
@@ -67,7 +72,13 @@ describe("community read-state lifecycle reconciliation", () => {
       await vi.waitFor(() => expect(attentionCalls()).toHaveLength(1))
       expect(canonicalRegistry!.collections.attentionScopes.get("ch-1")).toBeUndefined()
       expect(capturedQueryClient.getQueryData(communityKeys.accountReadStateSnapshot())).toEqual({ revision: 1 })
-      expect(invalidate.mock.calls.some(([filters]) => [communityKeys.inbox(), communityKeys.dms()].some(key => JSON.stringify(filters.queryKey) === JSON.stringify(key)))).toBe(false)
+      expect(
+        invalidate.mock.calls.some(([filters]) =>
+          [communityKeys.inbox(), communityKeys.dms()].some(
+            (key) => JSON.stringify(filters?.queryKey) === JSON.stringify(key),
+          ),
+        ),
+      ).toBe(false)
     } finally { releaseRead(); releaseReadSurface(lease); await vi.advanceTimersByTimeAsync(0) }
   })
 
@@ -76,7 +87,7 @@ describe("community read-state lifecycle reconciliation", () => {
     await mountHook({ viewerUserId: "u_me" })
     act(() => getCapturedRuntime().ws.actions.setPresence("u_me", "offline"))
     let releaseSnapshot!: (value: unknown) => void
-    getCommunityApiFetchMock().mockImplementationOnce(() => new Promise(resolve => { releaseSnapshot = resolve }))
+    apiFetchMock().mockImplementationOnce(() => new Promise(resolve => { releaseSnapshot = resolve }))
     let outcome!: Promise<unknown>
     act(() => { outcome = Promise.resolve(capturedUseUserWsOptions!.onAuthenticated!()).then(() => null, error => error) })
     try {
@@ -120,7 +131,7 @@ describe("community read-state lifecycle reconciliation", () => {
 
     // Test harness mounts active useAccountAttention(); align read-state clock to 0 so revisions match.
     let readStateRevision = 0
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       if (typeof path === "string" && path.startsWith("/api/community/users/me/read-state")) {
         return { revision: readStateRevision, readStates: [] }
       }
@@ -145,7 +156,7 @@ describe("community read-state lifecycle reconciliation", () => {
     getCommunityApiFetchMock().mockClear()
     readStateRevision = 2
     let releaseReadState!: (value: unknown) => void
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       if (typeof path === "string" && path.startsWith("/api/community/users/me/read-state")) {
         return new Promise((resolve) => { releaseReadState = resolve })
       }
@@ -172,7 +183,7 @@ describe("community read-state lifecycle reconciliation", () => {
     await mountHook()
     flushEffects()
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "c1", seq: 4 })
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       if (typeof path === "string" && path.startsWith("/api/community/users/me/read-state")) {
         throw new Error("snapshot unavailable")
       }
@@ -218,7 +229,7 @@ describe("community read-state lifecycle reconciliation", () => {
       flushEffects()
 
       let failReadStateOnce = false
-      getCommunityApiFetchMock().mockImplementation(async (path) => {
+      apiFetchMock().mockImplementation(async (path) => {
         const url = String(path)
         if (url.startsWith("/api/community/users/me/read-state")) {
           if (failReadStateOnce) {

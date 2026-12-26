@@ -71,7 +71,7 @@ async function mountWarmEntryRecovery(recover: (fresh: ReturnType<typeof convers
     newBoundary: { afterSeq: 1, target: { id: "m2", seq: 2, channelId: target.channelId, authorId: "peer" } },
   }
   const entries: Array<{ path: string; signal: AbortSignal | undefined }> = []
-  getCommunityApiFetchMock().mockImplementation(async (path, options) => {
+  apiFetchMock().mockImplementation(async (path, options) => {
     if (String(path).includes("entry=1")) {
       entries.push({ path: String(path), signal: (options as { signal?: AbortSignal } | undefined)?.signal })
       if (entries.length === 1) throw new ConversationReadTimeoutError()
@@ -89,6 +89,11 @@ async function mountWarmEntryRecovery(recover: (fresh: ReturnType<typeof convers
   const entryQuery = capturedQueryClient.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId), type: "active" })[0]!
   return { feed, fresh, entries, entryQuery }
 }
+
+const apiFetchMock = () =>
+  getCommunityApiFetchMock() as unknown as ReturnType<
+    typeof vi.fn<(...args: unknown[]) => Promise<unknown>>
+  >
 
 beforeEach(resetCommunityWsHarness)
 afterEach(async () => {
@@ -116,7 +121,7 @@ describe("community foreground message reconciliation", () => {
     }
     const requests: Array<Record<string, unknown>> = []
     let entryRequests = 0
-    getCommunityApiFetchMock().mockImplementation(async (path, options) => {
+    apiFetchMock().mockImplementation(async (path, options) => {
       const request = { order: requests.length + 1, path: String(path),
         observation: (options as { observation?: unknown } | undefined)?.observation,
         account: (options as { authenticationAccount?: string } | undefined)?.authenticationAccount,
@@ -283,7 +288,7 @@ describe("community foreground message reconciliation", () => {
     await mountHook()
     flushEffects()
     await act(async () => { getCapturedRuntime().ws.actions.markAccessDisconnected() })
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       if (path === "/api/community/users/me/attention") {
         return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
       }
@@ -300,7 +305,7 @@ describe("community foreground message reconciliation", () => {
     ] : ["/api/community/channels/dm/messages?includeRefs=1"])
     expect(getCommunityApiFetchMock().mock.calls.some(([path]) => path === "/api/community/users/me/attention")).toBe(true)
     expect(invalidate.mock.calls.some(([filters]) => {
-      const key = filters.queryKey as unknown[] | undefined
+      const key = filters?.queryKey as unknown[] | undefined
       return Array.isArray(key) && key.includes("messages")
     })).toBe(false)
     if (layout === "split") {
@@ -321,11 +326,16 @@ describe("community foreground message reconciliation", () => {
     const key = seed("focused")
     await mountHook()
     flushEffects()
-    let release!: (value: unknown) => void
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    let release: ((value: unknown) => void) | undefined
+    apiFetchMock().mockImplementation(async (path) => {
       if (path === "/api/community/channels/focused/messages?includeRefs=1") {
-        if (release) throw new Error(`unexpected duplicate snapshot: ${JSON.stringify(getCommunityApiFetchMock().mock.calls.map(([url]) => url))}`)
-        return new Promise((resolve) => { release = resolve })
+        if (release) {
+          const urls = getCommunityApiFetchMock().mock.calls.map(([url]) => url)
+          throw new Error(`unexpected duplicate snapshot: ${JSON.stringify(urls)}`)
+        }
+        return new Promise((resolve) => {
+          release = resolve
+        })
       }
       if (String(path).includes("/messages?since=")) return messageReadPageFixture({
         messages: [message("focused", "missed", 2), message("focused", "live", 3)], latestSeq: 3, hasMoreNewer: false,
@@ -345,11 +355,21 @@ describe("community foreground message reconciliation", () => {
     await act(async () => { capturedOnMessage!(currentCommunityEventFixture(event)) })
     await Promise.resolve()
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/focused/messages?includeRefs=1")).toHaveLength(1)
-    expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toHaveLength(1)
-    await act(async () => { release(page("focused", "snapshot-before-gap")) })
-    await act(async () => { await Promise.all([foreground, duplicate]) })
-    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => String(path).includes("/channels/focused/messages"))).toHaveLength(2)
-    expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toHaveLength(1)
+    expect(
+      cancel.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(key)),
+    ).toHaveLength(1)
+    await act(async () => {
+      release!(page("focused", "snapshot-before-gap"))
+    })
+    await act(async () => {
+      await Promise.all([foreground, duplicate])
+    })
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => String(path).includes("/channels/focused/messages")),
+    ).toHaveLength(2)
+    expect(
+      cancel.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(key)),
+    ).toHaveLength(1)
   })
 
   it("cancels a stale in-flight focused-message repair at handleReconnect without touching unrelated channels and lands post-reconnect msg 101", async () => {
@@ -378,7 +398,7 @@ describe("community foreground message reconciliation", () => {
     const releases: Array<{ signal?: AbortSignal; resolve: (value: unknown) => void }> = []
     let unrelatedRelease!: (value: unknown) => void
     let unrelatedSignal: AbortSignal | undefined
-    getCommunityApiFetchMock().mockImplementation(async (path, opts) => {
+    apiFetchMock().mockImplementation(async (path, opts) => {
       const signal = (opts as { signal?: AbortSignal } | undefined)?.signal
       if (path === "/api/community/channels/focused/messages?includeRefs=1") {
         return new Promise((resolve) => { releases.push({ signal, resolve }) })
@@ -445,7 +465,7 @@ describe("community foreground message reconciliation", () => {
 
     const msg100 = message("uncached", "m-100", 100)
     const msg101 = message("uncached", "m-101", 101)
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       if (path === "/api/community/channels/uncached/messages?includeRefs=1") {
         return messageReadPageFixture({ messages: [msg100, msg101], latestSeq: 101, hasMore: false })
       }
@@ -553,6 +573,8 @@ describe("community foreground message reconciliation", () => {
       getCapturedRuntime().ws.get().channelAccessScopes.set("thread_1", {
         serverId: "srv_forum",
         parentChannelId: "forum_1",
+        generation: 0,
+        revoked: false,
       })
       getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_1" })
     })
@@ -568,8 +590,12 @@ describe("community foreground message reconciliation", () => {
     await mountHook()
     flushEffects()
     let releaseOld!: (value: unknown) => void
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
-      if (path === "/api/community/channels/a/messages?includeRefs=1") return new Promise((resolve) => { releaseOld = resolve })
+    apiFetchMock().mockImplementation(async (path) => {
+      if (path === "/api/community/channels/a/messages?includeRefs=1") {
+        return new Promise((resolve) => {
+          releaseOld = resolve
+        })
+      }
       if (path === "/api/community/channels/b/messages?includeRefs=1") return page("b", "current-b")
       throw new Error(`unexpected fetch: ${String(path)}`)
     })
@@ -596,7 +622,7 @@ describe("community foreground message reconciliation", () => {
     await mountHook({ viewerUserId: "b" })
     await old()
     expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       if (path === "/api/community/channels/account-target/messages?includeRefs=1") {
         return page("account-target", "current-account")
       }
@@ -662,7 +688,7 @@ describe("community foreground message reconciliation", () => {
     await mountHook({ viewerUserId: "u_me" })
     flushEffects()
 
-    getCommunityApiFetchMock().mockImplementation(async (path) => {
+    apiFetchMock().mockImplementation(async (path) => {
       const url = String(path)
       if (url === "/api/community/users/me/attention") {
         return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }

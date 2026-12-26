@@ -32,10 +32,30 @@ afterEach(async () => {
 function Owner({ children }: PropsWithChildren) { return createElement(QueryClientProvider, { client }, createElement(CommunityDbProvider, { registry }, children)) }
 const server = { id: "s1", name: "Studio", discriminator: "0042", description: "", icon: null, ownerId: "viewer" }
 const categories: ServerDetail["categories"] = [{ id: "cat_1", name: "General", private: false, channels: [{ id: "c1", name: "general", active: false, unread: false }, { id: "c2", name: "random", active: false, unread: true }] }, { id: "cat_2", name: "Ideas", private: false, channels: [] }]
-async function publish(snapshot: Parameters<typeof publishCommunityLiveSnapshot>[1]["snapshot"]) { await publishCommunityLiveSnapshot(client, { snapshot, proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(client), signal: undefined } }) }
+type StructuralSnapshot = Extract<
+  Parameters<typeof publishCommunityLiveSnapshot>[1],
+  { proof: { kind: "structural" } }
+>["snapshot"]
+async function publish(snapshot: StructuralSnapshot) {
+  await publishCommunityLiveSnapshot(client, {
+    snapshot,
+    proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(client), signal: undefined },
+  })
+}
 async function seed(cats = categories) {
   await publish({ kind: "servers", data: serverRailResponseFixture({ servers: [server, { ...server, id: "s2", name: "Elsewhere" }] }, "viewer") })
-  await publish({ kind: "server-detail", data: serverDirectoryFixture({ ...server, categories: cats.filter(category => category.id !== UNCATEGORIZED_CATEGORY_ID), channels: cats.filter(category => category.id === UNCATEGORIZED_CATEGORY_ID).flatMap(category => category.channels) }) })
+  await publish({
+    kind: "server-detail",
+    data: serverDirectoryFixture({
+      ...server,
+      categories: cats
+        .filter((category) => category.id !== UNCATEGORIZED_CATEGORY_ID)
+        .map(({ private: isPrivate, ...category }) => ({ ...category, private: Boolean(isPrivate) })),
+      channels: cats
+        .filter((category) => category.id === UNCATEGORIZED_CATEGORY_ID)
+        .flatMap((category) => category.channels),
+    }),
+  })
   await publish({ kind: "server-detail", data: serverDirectoryFixture({ ...server, id: "s2", categories: [{ id: "other-cat", name: "Other", channels: [{ id: "c3", name: "other", active: false, unread: false }] }] }) })
   client.setQueryData(communityKeys.channelRefDirectory(), { serverIds: ["s1", "s2"] })
 }
@@ -194,12 +214,26 @@ describe("current create resource admission", () => {
   it.each(["channel", "category"] as const)("rejects incomplete successful %s confirmation without publishing a confirmed row", async kind => {
     await seed()
     api.mockResolvedValueOnce({ [kind]: { id: "partial-real" } })
-    const rendered = mount(kind === "channel" ? commands.useCreateChannel : commands.useCreateCategory)
     let error: unknown
-    await act(async () => {
-      try { await rendered.result.current.command.mutateAsync(kind === "channel" ? create : { serverId: "s1", name: "New Ideas" }) }
-      catch (failure) { error = failure }
-    })
+    if (kind === "channel") {
+      const rendered = mount(commands.useCreateChannel)
+      await act(async () => {
+        try {
+          await rendered.result.current.command.mutateAsync(create)
+        } catch (failure) {
+          error = failure
+        }
+      })
+    } else {
+      const rendered = mount(commands.useCreateCategory)
+      await act(async () => {
+        try {
+          await rendered.result.current.command.mutateAsync({ serverId: "s1", name: "New Ideas" })
+        } catch (failure) {
+          error = failure
+        }
+      })
+    }
     expect(error).toBeInstanceOf(Error)
     expect(registry.collections.channels.has("partial-real")).toBe(false)
     expect(registry.collections.categories.has("partial-real")).toBe(false)

@@ -8,7 +8,7 @@ import {
   markdownToDocJson,
   renderDocJsonToHtml,
 } from "@alook/shared/doc-markdown"
-import { fallbackTextToDocJson } from "@alook/shared/doc-markdown-ast"
+import { fallbackTextToDocJson, type DocNode } from "@alook/shared/doc-markdown-ast"
 
 interface AdversarialUrlFixture {
   previewBypassPaths: string[]
@@ -231,7 +231,7 @@ describe("Alook Docs Markdown engine", () => {
   })
 
   it("escapes backslashes before pipes in serialized markdown table cells", () => {
-    const doc = {
+    const doc: DocNode = {
       type: "doc",
       content: [
         {
@@ -257,7 +257,7 @@ describe("Alook Docs Markdown engine", () => {
   })
 
   it("round-trips inline code backslashes and pipes in markdown table cells without doubling", () => {
-    const doc = {
+    const doc: DocNode = {
       type: "doc",
       content: [
         {

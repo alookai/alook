@@ -34,6 +34,8 @@ const sampleWebhook = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSu
   machineOnline: null,
   daemonLastError: null,
   eventFilter: ["workflow_run", "pull_request"],
+  payloadFilter: null,
+  coalesce: null,
   instruction: "Check failing logs",
   enabled: true,
   lastTriggeredAt: null,

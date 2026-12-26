@@ -140,7 +140,11 @@ describe("frontend product analytics", () => {
   it("reuses the existing public Google tag without loading another document", async () => {
     window.history.replaceState(null, "", "/")
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "get_started" })
-    expect(Array.from(window.dataLayer![0])).toEqual(["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }])
+    expect(Array.from(window.dataLayer![0] as ArrayLike<unknown>)).toEqual([
+      "event",
+      "landing_cta_clicked",
+      { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" },
+    ])
     expect(document.getElementById("alook-product-events")).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -182,7 +186,7 @@ describe("frontend product analytics", () => {
     } as import("react").MouseEvent<HTMLAnchorElement>)
     trackLandingCtaClicked({ cta_name: "get_started" }, "https://example.com/sign-in")
     expect(sessionStorage.length).toBe(0)
-    expect(window.dataLayer?.map(command => Array.from(command))).toEqual([
+    expect(window.dataLayer?.map((command) => Array.from(command as ArrayLike<unknown>))).toEqual([
       ["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }],
       ["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }],
     ])
@@ -203,7 +207,11 @@ describe("frontend product analytics", () => {
       window.history.replaceState(null, "", "/")
       storage.mockImplementationOnce(() => { throw new Error("Storage unavailable") })
       trackLandingCtaClicked({ cta_name: "get_started" }, "/sign-in")
-      expect(Array.from(window.dataLayer![0])).toEqual(["event", "landing_cta_clicked", { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" }])
+      expect(Array.from(window.dataLayer![0] as ArrayLike<unknown>)).toEqual([
+        "event",
+        "landing_cta_clicked",
+        { client_type: "web", cta_name: "get_started", send_to: "G-STBCL8F4ZY" },
+      ])
     } finally {
       storage.mockRestore()
       clock.mockRestore()
@@ -349,7 +357,11 @@ it.each(ONBOARDING_ANALYTICS_STAGES)("sends safe completed and skipped %s stage 
   ])
   window.history.replaceState(null, "", "/")
   await captureProductAnalytics({ event: "community_onboarding_stage_completed", stage })
-  expect(Array.from(window.dataLayer![0])).toEqual(["event", "community_onboarding_stage_completed", { client_type: "web", stage, send_to: "G-STBCL8F4ZY" }])
+  expect(Array.from(window.dataLayer![0] as ArrayLike<unknown>)).toEqual([
+    "event",
+    "community_onboarding_stage_completed",
+    { client_type: "web", stage, send_to: "G-STBCL8F4ZY" },
+  ])
 })
 
 it.each([undefined, "complete", "identity", "bot", "dm", "server", "private@example.test"])("drops unsupported or missing %s stage before either transport", async stage => {
@@ -444,7 +456,7 @@ function loadEventDocument(frame: HTMLIFrameElement) {
   const inert = { cookie: target.document.cookie, createElement: () => ({}), head: { appendChild: (tag: { src: string }) => scripts.push(tag) } }
   runInNewContext(script, { window: target, document: inert, location: new URL(frame.src), URL })
   fireEvent.load(frame)
-  const commands = target.dataLayer!.map(command => Array.from(command))
+  const commands = target.dataLayer!.map((command) => Array.from(command as ArrayLike<unknown>))
   return { events: commands.filter(([name]) => name === "event"), scripts }
 }
 
@@ -719,7 +731,7 @@ describe("Desktop product analytics", () => {
 
   it("mirrors key clicks, pricing views, and auth operations to WAE while enforcing Privacy opt-out", async () => {
     resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn(() => true)
+    const sendBeacon = vi.fn<typeof navigator.sendBeacon>(() => true)
     Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
 
     trackPricingView({ auth_state: "guest", current_plan: "none" })
@@ -727,7 +739,11 @@ describe("Desktop product analytics", () => {
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/" })
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "hero_sign_in", sourcePath: "/12345" })
     await captureProductAnalytics({ event: "desktop_download_clicked", surface: "download_page", platform: "macos", delivery: "direct_installer" })
-    await captureProductAnalytics({ event: "web_desktop_prompt_action", variant: "banner", action: "dismiss" })
+    await captureProductAnalytics({
+      event: "web_desktop_prompt_action",
+      variant: "desktop_download",
+      action: "dismissed",
+    })
     await captureProductAnalytics({ event: "invitation_link_visit", token: "secret-invite-token" })
     await captureProductAnalytics({ event: "sign_in_success", method: "google", entrySource: "web_landing" })
     await captureProductAnalytics({ event: "sign_in_failed", method: "email", failureStage: "verify_code", error: { status: 400, code: "INVALID_OTP" }, entrySource: "web_direct" })
@@ -741,7 +757,7 @@ describe("Desktop product analytics", () => {
       ["interaction", "cta.click", "home", "hero_sign_in", "", ""],
       ["interaction", "cta.click", "page", "hero_sign_in", "", ""],
       ["interaction", "download.click", "download_page", "macos_direct_installer", "", ""],
-      ["interaction", "prompt.action", "banner", "dismiss", "", ""],
+      ["interaction", "prompt.action", "desktop_download", "dismissed", "", ""],
       ["interaction", "invite.visit", "invite", "", "", ""],
       ["operation", "auth.sign_in", "google", "sign_in_success", "ok", ""],
       ["operation", "auth.sign_in", "email", "verify_code", "error", "invalid_otp"],
@@ -761,7 +777,7 @@ describe("Desktop product analytics", () => {
 
   it("attaches elapsed durationMs to auth.sign_in success and failure events", async () => {
     resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn(() => true)
+    const sendBeacon = vi.fn<typeof navigator.sendBeacon>(() => true)
     Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
 
     const nowSpy = vi.spyOn(Date, "now").mockReturnValueOnce(1_000_000).mockReturnValueOnce(1_000_420)

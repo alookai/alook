@@ -18,8 +18,18 @@ const apiFetch = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
 
 const dm = { id: "dm-a", userId: "peer", name: "Peer", discriminator: "0001", avatar: "P", status: "offline" as const, preview: "" }
-const metadata = conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, id: dm.id, serverId: null, type: "dm", name: null, parentChannelId: null,
-  parentMessageId: null, creatorId: null, archived: false, lastMessageAt: null, createdAt: "2026-10-02T00:00:00Z" })
+const metadata = conversationEntryFromChannel({
+  id: dm.id,
+  serverId: null,
+  type: "dm",
+  name: null,
+  parentChannelId: null,
+  parentMessageId: null,
+  creatorId: null,
+  archived: false,
+  lastMessageAt: null,
+  createdAt: "2026-10-02T00:00:00Z",
+})
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })
@@ -171,7 +181,19 @@ it("keeps the actual WS block cause through directory eviction and rejects the o
   const {client,registry,wrapper}=await fixture()
   const {ingestDms,applyCommunityDmBlockAccess}=await import("@/lib/community-db/sync")
   const {dmListRowFixture}=await import("@/test/community-resource-fixtures")
-  ingestDms(registry,{conversations:[dmListRowFixture({id:dm.id,userId:"peer",name:"Peer",discriminator:"0042",avatar:null,avatarVersion:0,status:"offline",preview:"private"})]})
+  ingestDms(registry, {
+    conversations: [
+      dmListRowFixture({
+        id: dm.id,
+        userId: "peer",
+        name: "Peer",
+        discriminator: "0042",
+        avatarVersion: 0,
+        status: "offline",
+        preview: "private",
+      }),
+    ],
+  })
   const pending=deferred<typeof metadata>()
   apiFetch.mockReturnValue(pending.promise)
   const route=renderHook(()=>useChannelMetadata(null,dm.id),{wrapper})

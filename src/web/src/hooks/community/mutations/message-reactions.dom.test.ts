@@ -110,7 +110,17 @@ describe("native reaction intents — original debounce and rollback guarantees"
     const id = kind === "dm" ? "dm_1" : "ch_1"
     await seed(mine, id)
     const scope = kind === "dm" ? { kind, id } : { kind, id, serverId: "s1" }
-    registry.runtime.messageStream.actions.dispatch(scope, { type: "wsMessage", message: { id: "m_1", seq: 1, type: "chat", content: "hello", reactions: mine } })
+    registry.runtime.messageStream.actions.dispatch(scope, {
+      type: "wsMessage",
+      message: messageResourceFixture({
+        id: "m_1",
+        channelId: id,
+        seq: 1,
+        type: "chat",
+        content: "hello",
+        reactions: mine,
+      }),
+    })
     const key = kind === "dm" ? communityKeys.dmMessages(id) : communityKeys.channelMessages(id)
     const base = { pages: [{ ids: [], hasMore: false }], pageParams: [null] }
     client.setQueryData(key, base)

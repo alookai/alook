@@ -151,7 +151,8 @@ describe("Web thin edge Worker workerd runtime", () => {
     const etag = full.headers.get("ETag")!
 
     await vi.waitFor(async () => {
-      const cached = await caches.default.match(new Request(cacheUrl))
+      const defaultCache = (caches as CacheStorage & { default: Cache }).default
+      const cached = await defaultCache.match(new Request(cacheUrl))
       expect(cached?.headers.get("Cache-Control")).toBe("public, max-age=604800, immutable")
       await cached?.body?.cancel()
     })

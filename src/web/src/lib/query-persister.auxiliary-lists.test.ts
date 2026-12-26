@@ -64,8 +64,10 @@ async function seed(empty = false) {
     if (path.endsWith("/forum-counts")) return { serverId: "server", counts: { forum: empty ? 0 : 12 } }
     throw new Error(`Unexpected auxiliary fixture read: ${path}`)
   })
-  const readers = [forumTagsQueryFn("forum", client), pinsQueryFn("text", client), threadsQueryFn("text", client), forumPostCountsQueryFn("server", client)]
-  for (let index = 0; index < keys.length; index++) await client.query({ queryKey: keys[index]!, queryFn: readers[index]! })
+  await client.query({ queryKey: keys[0]!, queryFn: forumTagsQueryFn("forum", client) })
+  await client.query({ queryKey: keys[1]!, queryFn: pinsQueryFn("text", client) })
+  await client.query({ queryKey: keys[2]!, queryFn: threadsQueryFn("text", client) })
+  await client.query({ queryKey: keys[3]!, queryFn: forumPostCountsQueryFn("server", client) })
   return { account, client, registry }
 }
 
@@ -190,7 +192,19 @@ describe("auxiliary reads through actual IDB and new canonical owners", () => {
     api.mockImplementation(() => new Promise(resolve => { release = resolve }))
     const key = kind === "tags" ? keys[0]! : keys[3]!
     const before = source.client.getQueryData(key)
-    const request = source.client.query({ queryKey: key, queryFn: kind === "tags" ? forumTagsQueryFn("forum", source.client) : forumPostCountsQueryFn("server", source.client), staleTime: 0, retry: false })
+    const request = kind === "tags"
+      ? source.client.query({
+          queryKey: keys[0]!,
+          queryFn: forumTagsQueryFn("forum", source.client),
+          staleTime: 0,
+          retry: false,
+        })
+      : source.client.query({
+          queryKey: keys[3]!,
+          queryFn: forumPostCountsQueryFn("server", source.client),
+          staleTime: 0,
+          retry: false,
+        })
     const rejected = expect(request).rejects.toThrow()
     await vi.waitFor(() => expect(release).toBeTypeOf("function"))
     source.registry.runtime.ws.setState(state => ({ ...state, accessEpoch: state.accessEpoch + 1 }))

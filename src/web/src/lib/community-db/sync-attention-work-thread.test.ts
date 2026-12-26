@@ -35,7 +35,7 @@ describe("work_thread attention sync invariants", () => {
         },
       ],
     )
-    restoreCommunityCollections(registry, ["attentionScopes"])
+    await restoreCommunityCollections(registry, {})
     ingestReadStateSnapshot(registry, { revision: 1, readStates: [] })
     expect(registry.collections.attentionScopes.get("wt-legacy")).toBeUndefined()
 

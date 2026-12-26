@@ -382,26 +382,31 @@ describe("focused message reconnect catch-up", () => {
     const key = communityKeys.dmMessages("dm_initial_older")
     let olderCalls = 0
     const olderSignals: AbortSignal[] = []
-    let releaseOlder!: (page: ReturnType<typeof messageReadPageFixture>) => void
     const newest = messageReadPageFixture({
       messages: messageSeedFixture("dm_initial_older", [{ id: "m_2", seq: 2, createdAt: "2026-08-15T00:00:02.000Z" }]),
       latestSeq: 2,
       hasMore: true,
       cursor: "older-2",
     })
-    const observer = new InfiniteQueryObserver(client, {
-      queryKey: key,
-      queryFn: async ({ pageParam, signal }) => {
-        if (pageParam.mode === "newest") return newest
-        olderCalls += 1
-        olderSignals.push(signal)
-        return new Promise<ReturnType<typeof messageReadPageFixture>>((resolve) => {
-          releaseOlder = resolve
-        })
+    type InitialOlderPage = Omit<typeof newest, "cursor"> & { cursor?: string }
+    type InitialOlderParam = { mode: "newest" } | { mode: "older" }
+    let releaseOlder!: (page: InitialOlderPage) => void
+    const observer = new InfiniteQueryObserver<InitialOlderPage, Error, unknown, readonly unknown[], InitialOlderParam>(
+      client,
+      {
+        queryKey: key,
+        queryFn: async ({ pageParam, signal }) => {
+          if (pageParam.mode === "newest") return newest
+          olderCalls += 1
+          olderSignals.push(signal)
+          return new Promise<InitialOlderPage>((resolve) => {
+            releaseOlder = resolve
+          })
+        },
+        initialPageParam: { mode: "newest" },
+        getNextPageParam: (last) => (last.hasMore ? { mode: "older" } : undefined),
       },
-      initialPageParam: { mode: "newest" as const },
-      getNextPageParam: (last) => last.hasMore ? { mode: "older" as const } : undefined,
-    })
+    )
     const unsubscribe = observer.subscribe(() => undefined)
     try {
       await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true))
@@ -618,12 +623,7 @@ describe("focused message reconnect catch-up", () => {
     const { client: queryClient } = await createCommunityQueryOwner("a")
     const queryKey = communityKeys.channelMessages("ch_visible")
     const { unsubscribe } = seedActiveQuery(queryClient, queryKey)
-    let resolveRefresh!: (page: {
-      messages: Array<Record<string, unknown>>
-      hasMore: boolean
-      cursor: string
-      latestSeq: number
-    }) => void
+    let resolveRefresh!: (page: ReturnType<typeof readPage>) => void
     apiFetchMock.mockReturnValueOnce(new Promise((resolve) => {
       resolveRefresh = resolve
     }))
@@ -771,16 +771,15 @@ describe("focused message reconnect catch-up", () => {
   ])("reconciles a newer window while an in-flight $request request is held", async ({ request, calls, ids }) => {
     const { client: queryClient } = await createCommunityQueryOwner("a")
     const queryKey = communityKeys.channelMessages("ch_race")
-    let resolveStaleOlder!: (page: {
-      messages: Array<Record<string, unknown>>
-      hasMore: boolean
-      latestSeq: number
-    }) => void
-    const staleOlder = new Promise<{
-      messages: Array<Record<string, unknown>>
-      hasMore: boolean
-      latestSeq: number
-    }>((resolve) => {
+    type RacePage = {
+      messages: ReturnType<typeof messageSeedFixture>
+      hasMore?: boolean
+      cursor?: string
+      latestSeq?: number
+    }
+    type RaceParam = { mode: "newest" } | { mode: "older"; cursor: string }
+    let resolveStaleOlder!: (page: RacePage) => void
+    const staleOlder = new Promise<RacePage>((resolve) => {
       resolveStaleOlder = resolve
     })
     const olderSignals: AbortSignal[] = []
@@ -789,9 +788,9 @@ describe("focused message reconnect catch-up", () => {
       pageParam,
       signal,
     }: {
-      pageParam: { mode: string }
+      pageParam: RaceParam
       signal: AbortSignal
-    }) => {
+    }): Promise<RacePage> => {
       if (pageParam.mode === "newest") {
         return { messages: messageSeedFixture("ch_race", [msgAt(2)]), hasMore: true, cursor: "older-2", latestSeq: 2 }
       }
@@ -800,13 +799,12 @@ describe("focused message reconnect catch-up", () => {
       if (olderCallCount === 1) return staleOlder
       return { messages: messageSeedFixture("ch_race", [msgAt(1)]), hasMore: false, latestSeq: 3 }
     })
-    const observer = new InfiniteQueryObserver(queryClient, {
+    const observer = new InfiniteQueryObserver<RacePage, Error, unknown, readonly unknown[], RaceParam>(queryClient, {
       queryKey,
       queryFn,
-      initialPageParam: { mode: "newest" } as const,
-      getNextPageParam: (last) => last.hasMore && last.cursor
-        ? { mode: "older" as const, cursor: last.cursor }
-        : undefined,
+      initialPageParam: { mode: "newest" },
+      getNextPageParam: (last) =>
+        last.hasMore && last.cursor ? { mode: "older", cursor: last.cursor } : undefined,
     })
     const unsubscribe = observer.subscribe(() => undefined)
     await vi.waitFor(() => {

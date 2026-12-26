@@ -16,13 +16,16 @@ describe("typingByScope isolation", () => {
   // test env has no DOM, so here we assert the underlying scoped-Map shape that
   // the selector reads — one scope's typers never bleed into another.
   const seed = (entries: Record<string, string[]>) => {
-    nativeStore.setState((state) => ({ ...state, ...{
-      typingByScope: new Map(Object.entries(entries).map(([k, v]) => [k, new Set(v)])),
-    } }))
+    nativeStore.setState((state) => ({
+      ...state,
+      typingByScope: new Map(
+        Object.entries(entries).map(([k, v]) => [k, new Map(v.map((id) => [id, null]))]),
+      ),
+    }))
   }
   const read = (scopeKey: string) => {
-    const set = nativeStore.get().typingByScope.get(scopeKey)
-    return set ? Array.from(set) : []
+    const map = nativeStore.get().typingByScope.get(scopeKey)
+    return map ? Array.from(map.keys()) : []
   }
 
   it("keeps each scope's typers separate; an unrelated scope reads empty", () => {

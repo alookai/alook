@@ -308,10 +308,11 @@ describe("UI E2E service definitions", () => {
   })
 
   it("races a child close that occurs during an in-flight readiness probe", async () => {
-    const proc = Object.assign(new EventEmitter(), {
+    const procState = Object.assign(new EventEmitter(), {
       exitCode: null as number | null,
       signalCode: null as NodeJS.Signals | null,
-    }) as unknown as ChildProcess
+    })
+    const proc = procState as unknown as ChildProcess
     const service = {
       name: "web-ws-do",
       proc,
@@ -329,8 +330,8 @@ describe("UI E2E service definitions", () => {
     )
 
     await Promise.resolve()
-    proc.exitCode = 1
-    proc.emit("close", 1, null)
+    procState.exitCode = 1
+    procState.emit("close", 1, null)
 
     await expect(readiness).rejects.toThrow("web-ws-do exited before readiness (code 1, signal null)")
     expect(probeSignal?.aborted).toBe(true)

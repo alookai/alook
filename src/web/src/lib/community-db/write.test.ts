@@ -158,13 +158,23 @@ describe("canonical collection publication", () => {
     expect(() => ingestMessages(registry, "channel", [{ id: message.id, content: "summary" }])).toThrow()
     expect(registry.queryClient.getQueryData(key)).toBe(before)
     expect(registry.collections.messages.status === "ready").toBe(ready)
-    projectCommunityWsEventToDb(registry.queryClient, { type: "community:message.create", profiles: [profileResourceFixture({ id: "peer", name: "Peer", avatar: "peer-avatar" })],
-      serverId: "server", channelId: "channel", message: { ...message, content: "after" } })
+    projectCommunityWsEventToDb(registry.queryClient, {
+      type: "community:message.create",
+      profiles: [profileResourceFixture({ id: "peer", name: "Peer", avatar: "peer-avatar" })],
+      serverId: "server",
+      channelId: "channel",
+      message: { ...message, authorName: "Peer", authorAvatarVersion: 0, content: "after" },
+    })
     expect(registry.queryClient.getQueryData(key)).toMatchObject([{ ...message, content: "after" }])
     await registry.preload()
     expect(registry.collections.messages.get(message.id)).toMatchObject({ content: "after", attachments, embeds })
-    projectCommunityWsEventToDb(registry.queryClient, { type: "community:message.create", profiles: [profileResourceFixture({ id: "peer", name: "Peer", avatar: "peer-avatar" })],
-      serverId: "server", channelId: "channel", message: { ...message, attachments: [], embeds: [] } })
+    projectCommunityWsEventToDb(registry.queryClient, {
+      type: "community:message.create",
+      profiles: [profileResourceFixture({ id: "peer", name: "Peer", avatar: "peer-avatar" })],
+      serverId: "server",
+      channelId: "channel",
+      message: { ...message, authorName: "Peer", authorAvatarVersion: 0, attachments: [], embeds: [] },
+    })
     expect(registry.collections.messages.get(message.id)).toMatchObject({ attachments: [], embeds: [] })
   })
 

@@ -54,10 +54,12 @@ describe("Native WS-live query options", () => {
       expect(typeof options.refetchOnReconnect).toBe("function")
       const reconnect = options.refetchOnReconnect as (query: typeof resource) => boolean
       expect(reconnect(resource)).toBe(true)
-      expect(reconnect({ state: { status: "error", error: new ApiError("Service Unavailable", 503) } } as typeof resource)).toBe(true)
-      expect(reconnect({ state: { status: "error", error: new ApiError("Forbidden", 403) } } as typeof resource)).toBe(false)
-      expect(reconnect({ state: { status: "error", error: new ApiError("Not Found", 404) } } as typeof resource)).toBe(false)
-      expect(reconnect({ state: { status: "error", error: new DOMException("Aborted", "AbortError") } } as typeof resource)).toBe(false)
+      const asErrorQuery = (error: unknown) =>
+        ({ state: { status: "error", error } }) as unknown as typeof resource
+      expect(reconnect(asErrorQuery(new ApiError("Service Unavailable", 503)))).toBe(true)
+      expect(reconnect(asErrorQuery(new ApiError("Forbidden", 403)))).toBe(false)
+      expect(reconnect(asErrorQuery(new ApiError("Not Found", 404)))).toBe(false)
+      expect(reconnect(asErrorQuery(new DOMException("Aborted", "AbortError")))).toBe(false)
     })
   })
 

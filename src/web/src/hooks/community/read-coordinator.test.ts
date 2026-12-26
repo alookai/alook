@@ -193,7 +193,9 @@ function seedAttention(
   })
 }
 
-function makeInboxTarget(overrides: Partial<InboxRowTarget> = {}): InboxRowTarget {
+function makeInboxTarget(
+  overrides: Partial<Extract<InboxRowTarget, { kind: "channel-direct" }>> = {},
+): InboxRowTarget {
   const serverId = overrides.serverId ?? "server-1"
   const channelId = overrides.channelId ?? "channel-1"
   return {

@@ -68,12 +68,46 @@ async function setup(ids = ["before", "p2", "after"], observeCatalog = false) {
   }, { wrapper })
   async function seed(rows: string[], append = false) {
     const page = wire(rows), token = captureCommunityLiveSnapshotToken(owner.client)
-    await publishCommunityForumSidebar(owner.client, { serverId: "server_1", resources: fullResourceBundleFixture("viewer", [serverResourceFixture({ id: "server_1" })], [page.channel, ...page.threads], page.included.messages, page.included.profiles), channels: page.threads.map((row) => ({ ...row, name: row.name!, unread: false, parentChannelId: "forum_1", type: "thread", archived: false })), openers: page.included.messages.filter(message => message.channelId === "forum_1"), proof: { token, signal: undefined } })
+    await publishCommunityForumSidebar(owner.client, {
+      serverId: "server_1",
+      resources: fullResourceBundleFixture(
+        "viewer",
+        [serverResourceFixture({ id: "server_1" })],
+        [page.channel, ...page.threads],
+        page.included.messages,
+        page.included.profiles,
+      ),
+      channels: page.threads.map((row) => ({
+        ...row,
+        name: row.name!,
+        unread: false,
+        participating: true,
+        activityAt: row.lastMessageAt ?? row.createdAt,
+        parentChannelId: "forum_1",
+        type: "thread" as const,
+        archived: false,
+      })),
+      openers: page.included.messages.filter((message) => message.channelId === "forum_1"),
+      proof: { token, signal: undefined },
+    })
     await publishCommunityForumFeed(owner.client, "forum_1", normalizeThreadResources("forum_1", page), { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined })
     for (const filter of [null, "bug", "archived"]) owner.client.setQueryData<InfiniteData<ForumFeedPage>>(communityKeys.forumFeed("forum_1", filter), (current) => ({ pages: append && current ? [{ ...current.pages[0], threads: [...current.pages[0].threads, ...forumFeedWindow(normalizeThreadResources("forum_1", page)).threads] }] : [forumFeedWindow(normalizeThreadResources("forum_1", page))], pageParams: [null] }))
   }
   await act(async () => {
-    projectCommunityWsEventToDb(owner.client, { type: "community:channel.create", serverId: "server_1", channel: channelResourceFixture({ id: "forum_1", serverId: "server_1", name: "Forum", type: "forum", createdAt: new Date().toISOString() }) })
+    projectCommunityWsEventToDb(owner.client, {
+      type: "community:channel.create",
+      serverId: "server_1",
+      channel: {
+        ...channelResourceFixture({
+          id: "forum_1",
+          serverId: "server_1",
+          name: "Forum",
+          type: "forum",
+          createdAt: new Date().toISOString(),
+        }),
+        type: "forum" as const,
+      },
+    })
     await seed(ids)
     owner.client.setQueryData(communityKeys.channelMessages("forum_1"), { pages: [{ messages: ids.map((id) => ({ id: `opener_${id}` })) }], pageParams: [null] })
     owner.client.setQueryData([...communityKeys.channelMessages("forum_1"), "tag", "bug"], { pages: [], pageParams: [null] })
@@ -399,9 +433,23 @@ describe("Native forum post deletion", () => {
       seedCommunityAttentionScope(view.client, { channelId: "p2", serverId: "server_1", seq: 1 })
       view.runtime.ui.actions.setCurrentServerId("server_1"); view.runtime.ui.actions.setCurrentChannelId("p2")
       view.runtime.ui.actions.registerUiHandlers({ replacePath: view.navigate })
-      const message = { id: "opener_p2", seq: 1, type: "chat" as const, authorId: "u1", authorName: "Alice", content: "Post" }
-      view.runtime.messageStream.actions.dispatch({ kind: "channel", id: "forum_1", serverId: "server_1" }, { type: "wsMessage", message })
-      view.runtime.messageStream.actions.dispatch({ kind: "channel", id: "p2", serverId: "server_1" }, { type: "wsMessage", message: { ...message, id: "reply_1" } })
+      const message = messageResourceFixture({
+        id: "opener_p2",
+        channelId: "forum_1",
+        seq: 1,
+        type: "chat",
+        authorId: "u1",
+        authorName: "Alice",
+        content: "Post",
+      })
+      view.runtime.messageStream.actions.dispatch(
+        { kind: "channel", id: "forum_1", serverId: "server_1" },
+        { type: "wsMessage", message },
+      )
+      view.runtime.messageStream.actions.dispatch(
+        { kind: "channel", id: "p2", serverId: "server_1" },
+        { type: "wsMessage", message: { ...message, id: "reply_1", channelId: "p2" } },
+      )
     })
     const { held, request } = await begin(view, "remove")
     await act(async () => { held.resolve(); await request })
@@ -450,7 +498,13 @@ describe("Native forum partition and transaction controls", () => {
     await act(() => view.client.setQueryData(communityKeys.forumFeed("forum_1", filter), { pages: pages.map((rows) => forumFeedWindow(normalizeThreadResources("forum_1", wire(rows)))), pageParams }))
   }
   async function wsTags(view: View, tags: string[], id = "p2") {
-    await act(() => projectCommunityWsEventToDb(view.client, { type: "community:channel.update", serverId: "server_1", channelId: id, changes: { tags } }))
+    const event = {
+      type: "community:channel.update",
+      serverId: "server_1",
+      channelId: id,
+      changes: { tags },
+    } as unknown as Parameters<typeof projectCommunityWsEventToDb>[1]
+    await act(() => projectCommunityWsEventToDb(view.client, event))
   }
   async function second(view: View, input = { ...tagInput, tags: ["help"] }) {
     const held = deferred(), count = mocks.api.mock.calls.length

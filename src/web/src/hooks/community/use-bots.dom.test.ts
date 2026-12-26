@@ -10,7 +10,7 @@ import { writeCommunityProfilePatches } from "@/lib/community/social/profile-see
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
-function QueryClientProvider({ client, children }: { client: QueryClient; children: React.ReactNode }) {
+function QueryClientProvider({ client, children }: { client: QueryClient; children?: React.ReactNode }) {
   const registry = React.useMemo(() => createCommunityDbRegistry(client, "viewer"), [client])
   React.useLayoutEffect(() => {
     const unregister = registerCommunityDbRegistry(registry)
@@ -128,7 +128,7 @@ describe("bot mutations wire the bot id into invalidateBotSurfaces", () => {
         "data-name": result.bots[0]?.name,
         "data-avatar": result.bots[0]?.image,
         "data-version": result.bots[0]?.avatarVersion,
-        "data-plan": result.data?.plan.displayName,
+        "data-plan": result.data?.plan?.displayName,
         "data-limit": result.data?.limit,
       })
     }
@@ -218,7 +218,7 @@ describe("bot mutations wire the bot id into invalidateBotSurfaces", () => {
     ))
 
     await act(async () => {
-      await mutation.mutateAsync({ name: "Created Bot" })
+      await mutation.mutateAsync({ name: "Created Bot", machineId: "m_1", runtime: "claude" })
     })
 
     expect(apiFetchMock).toHaveBeenCalledWith("/api/community/bots", expect.objectContaining({

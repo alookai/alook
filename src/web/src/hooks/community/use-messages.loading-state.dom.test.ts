@@ -47,7 +47,21 @@ async function renderChannelMessages(
 ) {
   const queryClient = originalClient ?? (await createCommunityQueryOwner()).client
   if (seedTail) {
-    await seedConversationEntry(queryClient, conversationEntryFromChannel({ id: "ch_new", serverId: "s1", type: "text", name: "Channel", archived: false, createdAt: "2026-10-01T00:00:00Z" }))
+    await seedConversationEntry(
+      queryClient,
+      conversationEntryFromChannel({
+        id: "ch_new",
+        serverId: "s1",
+        type: "text",
+        name: "Channel",
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: null,
+        lastMessageAt: null,
+        archived: false,
+        createdAt: "2026-10-01T00:00:00Z",
+      }),
+    )
     await writeCommunityCollectionRows(getCommunityDbRegistry(queryClient)!, "profiles", conversationEntryFixture().profiles, row => row.id)
     seedCommunityMessageWindow(queryClient, communityKeys.channelMessages("ch_new"), {
       pages: [{
@@ -68,7 +82,21 @@ async function renderChannelMessages(
 
 async function renderDmMessages(seedTail: { id: string; seq: number }[], originalClient?: QueryClient) {
   const queryClient = originalClient ?? (await createCommunityQueryOwner()).client
-  await seedConversationEntry(queryClient, conversationEntryFromChannel({ id: "dm_new", serverId: null, type: "dm", name: null, archived: false, createdAt: "2026-10-01T00:00:00Z" }))
+  await seedConversationEntry(
+    queryClient,
+    conversationEntryFromChannel({
+      id: "dm_new",
+      serverId: null,
+      type: "dm",
+      name: null,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      lastMessageAt: null,
+      archived: false,
+      createdAt: "2026-10-01T00:00:00Z",
+    }),
+  )
   await writeCommunityCollectionRows(getCommunityDbRegistry(queryClient)!, "profiles", conversationEntryFixture().profiles, row => row.id)
   seedCommunityMessageWindow(queryClient, communityKeys.dmMessages("dm_new"), {
     pages: [{
@@ -121,7 +149,17 @@ describe("useMessages — instant channel switch", () => {
     ]
     const embeds = [{ title: "Existing embed" }], replyTo = { id: "reply", authorId: "peer", authorName: "Peer" }
     const visibleReply = { ...replyTo, text: "reply" }
-    const message: CanonicalMessage = { id: "rich", seq: 3, type: "chat", authorId: "peer", authorName: "Peer", content: "before", clientNonce: "rich-nonce", createdAt: "2026-08-07T10:00:00.000Z" }
+    const message: CanonicalMessage = messageResourceFixture({
+      id: "rich",
+      channelId: scope.id,
+      seq: 3,
+      type: "chat",
+      authorId: "peer",
+      authorName: "Peer",
+      content: "before",
+      clientNonce: "rich-nonce",
+      createdAt: "2026-08-07T10:00:00.000Z",
+    })
     ingestMessages(registry, scope.id, [messageResourceFixture({ ...message, channelId: scope.id, replyToId: "reply", attachments, embeds, replyTo }), messageResourceFixture({ id: "reply", channelId: scope.id, authorId: "peer", content: "reply" })])
     const rendered = kind === "channel" ? await renderChannelMessages(undefined, [{ id: message.id, seq: message.seq }], client) : await renderDmMessages([{ id: message.id, seq: message.seq }], client)
     expect(rendered.result.current.messages, JSON.stringify(rendered.result.current.messages)).toEqual([expect.objectContaining({ id: message.id, attachments: presentedAttachments, embeds, replyTo: visibleReply })])
@@ -157,15 +195,16 @@ describe("useMessages — instant channel switch", () => {
       { kind: "channel", id: "ch_new", serverId: "s1" },
       {
         type: "wsMessage",
-        message: {
+        message: messageResourceFixture({
           id: "m_live",
+          channelId: "ch_new",
           seq: 99,
           type: "chat",
           authorId: "u1",
           authorName: "Alice",
           content: "live",
           createdAt: "2026-08-06T00:00:00.000Z",
-        },
+        }),
       },
     )
     const rendered = await renderChannelMessages(undefined, [{ id: "m_base", seq: 5 }], queryClient)
@@ -179,19 +218,21 @@ describe("useMessages — instant channel switch", () => {
     const { client: queryClient } = await createCommunityQueryOwner()
     dispatchLive(queryClient, messageScope, {
       type: "wsMessage",
-      message: {
+      message: messageResourceFixture({
         id: "m_live",
+        channelId: "ch_new",
         seq: 9,
         type: "chat",
         authorId: "u1",
         authorName: "Alice",
         content: "live",
         createdAt: "2026-08-06T00:00:00.000Z",
-      },
+      }),
     })
 
     await renderChannelMessages(undefined, [{ id: "m_base", seq: 5 }], queryClient)
-    expect([...getCommunityRuntime(queryClient).messageStream.get().entries.values()][0]?.scope.serverId).toBe("s1")
+    const firstScope = [...getCommunityRuntime(queryClient).messageStream.get().entries.values()][0]?.scope
+    expect(firstScope?.kind === "channel" ? firstScope.serverId : undefined).toBe("s1")
 
     act(() => getCommunityRuntime(queryClient).messageStream.actions.removeServer("s1"))
     expect(getCommunityRuntime(queryClient).messageStream.get().entries.size).toBe(0)
@@ -206,15 +247,16 @@ describe("useDmMessages — base plus overlay", () => {
       { kind: "dm", id: "dm_new" },
       {
         type: "wsMessage",
-        message: {
+        message: messageResourceFixture({
           id: "m_live",
+          channelId: "dm_new",
           seq: 99,
           type: "chat",
           authorId: "u1",
           authorName: "Alice",
           content: "live",
           createdAt: "2026-08-06T00:00:00.000Z",
-        },
+        }),
       },
     )
     const rendered = await renderDmMessages([{ id: "m_base", seq: 5 }], queryClient)

@@ -72,8 +72,11 @@ describe("usePins", () => {
     })?.options.queryFn
     expect(disabledPins).toBeTypeOf("function")
     expect(disabledThreads).toBeTypeOf("function")
-    await expect(disabledPins!({} as never)).rejects.toThrow("disabled")
-    await expect(disabledThreads!({} as never)).rejects.toThrow("disabled")
+    if (typeof disabledPins !== "function" || typeof disabledThreads !== "function") {
+      throw new Error("Expected disabled queryFn functions")
+    }
+    await expect(disabledPins({} as never)).rejects.toThrow("disabled")
+    await expect(disabledThreads({} as never)).rejects.toThrow("disabled")
     rendered.unmount()
   })
 

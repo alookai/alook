@@ -14,8 +14,10 @@ function makeAssets(pages: Record<string, string>) {
 
 describe("thin edge Worker runtime", () => {
   const handler = createWebWorkerHandler()
+  const incomingRequest = (url: string, init?: RequestInit) =>
+    new Request(url, init) as Request<unknown, IncomingRequestCfProperties>
   const runFetch = (url: string, env: WebWorkerEnv, init?: RequestInit) =>
-    handler.fetch!(new Request(url, init), env, {} as ExecutionContext)
+    handler.fetch!(incomingRequest(url, init), env, {} as ExecutionContext)
 
   it("strips X-Alook-Internal before forwarding to BLOG_WORKER", async () => {
     let seenHeader: string | null = "uncalled"
@@ -27,7 +29,7 @@ describe("thin edge Worker runtime", () => {
       BLOG_WORKER: { fetch: blogFetch } as unknown as Fetcher,
     }
     const response = await handler.fetch!(
-      new Request("https://alook.ai/blog/post", { headers: { "X-Alook-Internal": "1" } }),
+      incomingRequest("https://alook.ai/blog/post", { headers: { "X-Alook-Internal": "1" } }),
       env,
       {} as ExecutionContext,
     )
@@ -38,7 +40,7 @@ describe("thin edge Worker runtime", () => {
   it("redirects non-local HTTP requests to HTTPS 301 while allowing localhost HTTP", async () => {
     const assets = makeAssets({ "/404": "<main>404</main>" })
     const prod = await handler.fetch!(
-      new Request("http://alook.ai/missing", { headers: { "x-forwarded-proto": "http" } }),
+      incomingRequest("http://alook.ai/missing", { headers: { "x-forwarded-proto": "http" } }),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -46,7 +48,7 @@ describe("thin edge Worker runtime", () => {
     expect(prod.headers.get("Location")).toBe("https://alook.ai/missing")
 
     const local = await handler.fetch!(
-      new Request("http://localhost:3000/missing", { headers: { "x-forwarded-proto": "http" } }),
+      incomingRequest("http://localhost:3000/missing", { headers: { "x-forwarded-proto": "http" } }),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -72,7 +74,7 @@ describe("thin edge Worker runtime", () => {
     }
 
     const channel = await handler.fetch!(
-      new Request("https://alook.ai/c/channels/s1/c1", { headers: { "If-None-Match": '"old"' } }),
+      incomingRequest("https://alook.ai/c/channels/s1/c1", { headers: { "If-None-Match": '"old"' } }),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -83,7 +85,7 @@ describe("thin edge Worker runtime", () => {
     expect(await channel.text()).toContain("shell")
 
     const invite = await handler.fetch!(
-      new Request("https://alook.ai/c/invite/secret-token"),
+      incomingRequest("https://alook.ai/c/invite/secret-token"),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -93,7 +95,7 @@ describe("thin edge Worker runtime", () => {
     expect(await invite.text()).toContain("invite")
 
     const demo = await handler.fetch!(
-      new Request("https://alook.ai/c/demo"),
+      incomingRequest("https://alook.ai/c/demo"),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -104,7 +106,7 @@ describe("thin edge Worker runtime", () => {
     expect(await demo.text()).toContain("demo")
 
     const demoSlash = await handler.fetch!(
-      new Request("https://alook.ai/c/demo/"),
+      incomingRequest("https://alook.ai/c/demo/"),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -115,7 +117,7 @@ describe("thin edge Worker runtime", () => {
     expect(await demoSlash.text()).toContain("demo")
 
     const bogus = await handler.fetch!(
-      new Request("https://alook.ai/c/nonexistent/deep"),
+      incomingRequest("https://alook.ai/c/nonexistent/deep"),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -143,7 +145,7 @@ describe("thin edge Worker runtime", () => {
       "/404": "<main>404</main>",
     })
     const response = await handler.fetch!(
-      new Request(`https://alook.ai${path}`),
+      incomingRequest(`https://alook.ai${path}`),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -155,7 +157,7 @@ describe("thin edge Worker runtime", () => {
   it("serves /d/:token from /d with private no-store, no-referrer, and noindex headers and 404s invalid paths", async () => {
     const assets = makeAssets({ "/d": "<main>dashboard</main>", "/404": "<main>404</main>" })
     const ok = await handler.fetch!(
-      new Request(`https://alook.ai/d/${"A".repeat(43)}`),
+      incomingRequest(`https://alook.ai/d/${"A".repeat(43)}`),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
@@ -166,7 +168,11 @@ describe("thin edge Worker runtime", () => {
     expect(await ok.text()).toContain("dashboard")
 
     for (const badPath of ["/d/short", `/d/${"a".repeat(42)}`, `/d/${"a".repeat(44)}`, "/d/bad.token", "/d/foo%2Fbar"]) {
-      const bad = await handler.fetch!(new Request(`https://alook.ai${badPath}`), { ASSETS: assets }, {} as ExecutionContext)
+      const bad = await handler.fetch!(
+        incomingRequest(`https://alook.ai${badPath}`),
+        { ASSETS: assets },
+        {} as ExecutionContext,
+      )
       expect(bad.status).toBe(404)
     }
   })
@@ -188,7 +194,7 @@ describe("thin edge Worker runtime", () => {
     } as unknown as Fetcher
 
     const sitemap = await handler.fetch!(
-      new Request("https://alook.ai/sitemap.xml"),
+      incomingRequest("https://alook.ai/sitemap.xml"),
       { BLOG_WORKER: blogWorker, BLOG_DISCOVERY_REQUIRED: "true" },
       {} as ExecutionContext,
     )
@@ -198,7 +204,7 @@ describe("thin edge Worker runtime", () => {
     expect(await sitemap.text()).toContain("https://alook.ai/blog/launch-post")
 
     const llms = await handler.fetch!(
-      new Request("https://alook.ai/llms.txt"),
+      incomingRequest("https://alook.ai/llms.txt"),
       { BLOG_WORKER: blogWorker, BLOG_DISCOVERY_REQUIRED: "true" },
       {} as ExecutionContext,
     )
@@ -208,7 +214,7 @@ describe("thin edge Worker runtime", () => {
     expect(await llms.text()).toContain("[Launch Post](https://alook.ai/blog/launch-post)")
 
     const optional = await handler.fetch!(
-      new Request("https://alook.ai/llms.txt"),
+      incomingRequest("https://alook.ai/llms.txt"),
       { BLOG_DISCOVERY_REQUIRED: "false" },
       {} as ExecutionContext,
     )
@@ -218,7 +224,7 @@ describe("thin edge Worker runtime", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
     try {
       const failed = await handler.fetch!(
-        new Request("https://alook.ai/sitemap.xml"),
+        incomingRequest("https://alook.ai/sitemap.xml"),
         { BLOG_DISCOVERY_REQUIRED: "true" },
         {} as ExecutionContext,
       )
@@ -232,7 +238,7 @@ describe("thin edge Worker runtime", () => {
 
   it("rejects non-GET/HEAD methods on non-blog paths with 405", async () => {
     const response = await handler.fetch!(
-      new Request("https://alook.ai/c/me", { method: "POST" }),
+      incomingRequest("https://alook.ai/c/me", { method: "POST" }),
       {},
       {} as ExecutionContext,
     )

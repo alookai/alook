@@ -70,7 +70,7 @@ describe("useSafeAreaBoundary singleton", () => {
 
     expect(observerInstances).toBe(1)
     expect(observed.has(bounds1)).toBe(true)
-    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1)
+    expect(addWindowListener.mock.calls.filter(([type]) => String(type) === "resize")).toHaveLength(1)
     expect(h1.result.current).toMatchObject({ top: 10, width: 390, height: 800 })
     expect(h2.result.current).toBe(h1.result.current)
 
@@ -112,7 +112,7 @@ describe("useSafeAreaBoundary singleton", () => {
     expect(observed.size).toBe(1)
     h2.unmount()
     expect(observed.size).toBe(0)
-    expect(removeWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1)
+    expect(removeWindowListener.mock.calls.filter(([type]) => String(type) === "resize")).toHaveLength(1)
   })
 
   it("does not attach listeners when disabled or when popup portals are closed", () => {
@@ -138,7 +138,7 @@ describe("useSafeAreaBoundary singleton", () => {
     })
     expect(disabledHook.result.current).toBeUndefined()
     expect(observerInstances).toBe(0)
-    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0)
+    expect(addWindowListener.mock.calls.filter(([type]) => String(type) === "resize")).toHaveLength(0)
 
     const closedPopups = render(
       createElement(
@@ -168,11 +168,11 @@ describe("useSafeAreaBoundary singleton", () => {
     )
 
     expect(observerInstances).toBe(0)
-    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0)
+    expect(addWindowListener.mock.calls.filter(([type]) => String(type) === "resize")).toHaveLength(0)
 
     disabledHook.rerender({ enabled: true })
     expect(observerInstances).toBe(1)
-    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1)
+    expect(addWindowListener.mock.calls.filter(([type]) => String(type) === "resize")).toHaveLength(1)
     expect(disabledHook.result.current).toMatchObject({ width: 1280, height: 800 })
 
     closedPopups.unmount()

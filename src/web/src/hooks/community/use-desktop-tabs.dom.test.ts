@@ -110,12 +110,13 @@ describe("useDesktopTabs", () => {
       const row = document.createElement("div")
       row.dataset.msgId = id
       row.getBoundingClientRect = () => new DOMRect(0, id === "primary" ? -17.5 : 12, 300, 60)
-      viewport.append(row)
-      stream.append(viewport)
+      viewport.appendChild(row)
+      stream.appendChild(viewport)
       return stream
     }
-    main.append(timeline("home"), timeline("pane"))
-    document.body.append(main)
+    main.appendChild(timeline("home"))
+    main.appendChild(timeline("pane"))
+    document.body.appendChild(main)
     try {
       const { result } = renderHook(() => useDesktopTabs({
         accountId: "reader", frameHref: "/c/me/dm", enabled: true, adapter: TEST_ADAPTER, onNavigate: vi.fn(),
@@ -125,11 +126,11 @@ describe("useDesktopTabs", () => {
       const slots = result.current.bridge.focusedSlots
       const primary = document.createElement("div")
       primary.dataset.desktopPrimary = ""
-      primary.append(timeline("primary"))
+      primary.appendChild(timeline("primary"))
       const inactive = document.createElement("div")
       inactive.hidden = true
       inactive.dataset.desktopPrimary = ""
-      inactive.append(timeline("pane"))
+      inactive.appendChild(timeline("pane"))
       main.replaceChildren(inactive, timeline("pane"), primary, timeline("pane"))
       const tabId = result.current.state.tabs[0]!.id
       const pop = (state: unknown, href = "/c/me/dm") => {
@@ -443,13 +444,13 @@ describe("useDesktopTabs", () => {
       const row = document.createElement("div")
       row.dataset.msgId = msgId
       row.getBoundingClientRect = () => new DOMRect(0, 12, 300, 60)
-      content.append(row)
-      viewport.append(content)
-      stream.append(viewport)
-      primary.append(stream)
+      content.appendChild(row)
+      viewport.appendChild(content)
+      stream.appendChild(viewport)
+      primary.appendChild(stream)
       main.replaceChildren(primary)
     }
-    document.body.append(main)
+    document.body.appendChild(main)
     try {
       let seed = createInitialDesktopTabsState("reader-tabs", "/c/channels/s1/c1", 10)
       seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/dm-a", activate: false, now: 20 }).state

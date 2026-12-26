@@ -27,6 +27,7 @@ const member = (id: string, name: string, discriminator = "0000"): Member => ({
   name,
   discriminator,
   avatar: name[0],
+  avatarVersion: 0,
   status: "online",
   sub: name,
   role: "member",
@@ -149,9 +150,18 @@ describe("rankMentionItems", () => {
     // roster with the additional Member fields (`userId`, `role`, `sub`) must
     // still rank virtual → prefix → substring.
     const memberRoster: Member[] = [
-      { id: "m_alice", userId: "u_alice", name: "Alice", discriminator: "0001", avatar: "A", status: "online", sub: "eng", role: "admin" },
-      { id: "m_bob", userId: "u_bob", name: "Bob", discriminator: "0002", avatar: "B", status: "offline", sub: "", role: "member" },
-      { id: "m_alba", userId: "u_alba", name: "Alba", discriminator: "0003", avatar: "A", status: "online", sub: "", role: "owner" },
+      {
+        id: "m_alice", userId: "u_alice", name: "Alice", discriminator: "0001",
+        avatar: "A", avatarVersion: 0, status: "online", sub: "eng", role: "admin",
+      },
+      {
+        id: "m_bob", userId: "u_bob", name: "Bob", discriminator: "0002",
+        avatar: "B", avatarVersion: 0, status: "offline", sub: "", role: "member",
+      },
+      {
+        id: "m_alba", userId: "u_alba", name: "Alba", discriminator: "0003",
+        avatar: "A", avatarVersion: 0, status: "online", sub: "", role: "owner",
+      },
     ]
     const items = rankMentionItems(memberRoster, "channel", "al")
     // The @everyone virtual item is gated by prefix on the query — "al" filters it out.
@@ -162,8 +172,14 @@ describe("rankMentionItems", () => {
 
   it("preserves virtual → prefix → substring order on a non-empty Member[]", () => {
     const memberRoster: Member[] = [
-      { id: "m_al", userId: "u_al", name: "Alberta", discriminator: "0001", avatar: "A", status: "online", sub: "", role: "member" },
-      { id: "m_mal", userId: "u_mal", name: "Mallory", discriminator: "0002", avatar: "M", status: "online", sub: "", role: "member" },
+      {
+        id: "m_al", userId: "u_al", name: "Alberta", discriminator: "0001",
+        avatar: "A", avatarVersion: 0, status: "online", sub: "", role: "member",
+      },
+      {
+        id: "m_mal", userId: "u_mal", name: "Mallory", discriminator: "0002",
+        avatar: "M", avatarVersion: 0, status: "online", sub: "", role: "member",
+      },
     ]
     const items = rankMentionItems(memberRoster, "channel", "")
     // Empty query — @everyone leads (the sole virtual item; @here removed),
@@ -196,7 +212,10 @@ describe("rankMentionItems", () => {
     // while `id` stays the membership row id (used for #0042 disambiguation and
     // mention serialization). Fixture deliberately keeps id !== userId.
     const memberRoster: Member[] = [
-      { id: "m_row", userId: "u_person", name: "Alice", discriminator: "0001", avatar: "A", status: "online", sub: "", role: "member" },
+      {
+        id: "m_row", userId: "u_person", name: "Alice", discriminator: "0001",
+        avatar: "A", avatarVersion: 0, status: "online", sub: "", role: "member",
+      },
     ]
     const item = rankMentionItems(memberRoster, "channel", "al").find((i) => i.kind === "member")!
     expect(item.id).toBe("m_row")
@@ -207,7 +226,10 @@ describe("rankMentionItems", () => {
     // The row displays `name` + a muted `#discriminator` span, but `label` must
     // stay the concatenated `name#discriminator` token used for insertion.
     const memberRoster: Member[] = [
-      { id: "m_row", userId: "u_person", name: "Alice", discriminator: "0042", avatar: "A", status: "online", sub: "", role: "member" },
+      {
+        id: "m_row", userId: "u_person", name: "Alice", discriminator: "0042",
+        avatar: "A", avatarVersion: 0, status: "online", sub: "", role: "member",
+      },
     ]
     const item = rankMentionItems(memberRoster, "channel", "al").find((i) => i.kind === "member")! as { name: string; discriminator: string; label: string }
     expect(item.name).toBe("Alice")
@@ -217,8 +239,14 @@ describe("rankMentionItems", () => {
 
   it("ranks substring members after prefix members", () => {
     const memberRoster: Member[] = [
-      { id: "m_al", userId: "u_al", name: "Alberta", discriminator: "0001", avatar: "A", status: "online", sub: "", role: "member" },
-      { id: "m_mal", userId: "u_mal", name: "Mallory", discriminator: "0002", avatar: "M", status: "online", sub: "", role: "member" },
+      {
+        id: "m_al", userId: "u_al", name: "Alberta", discriminator: "0001",
+        avatar: "A", avatarVersion: 0, status: "online", sub: "", role: "member",
+      },
+      {
+        id: "m_mal", userId: "u_mal", name: "Mallory", discriminator: "0002",
+        avatar: "M", avatarVersion: 0, status: "online", sub: "", role: "member",
+      },
     ]
     const items = rankMentionItems(memberRoster, "channel", "al")
     // "Alberta" prefix-matches "al"; "Mallory" substring-matches. Prefix wins.
@@ -281,9 +309,9 @@ function getAllowCallback(
 ): () => boolean {
   const config = (ext as unknown as { config: { addOptions?: () => { suggestion?: { allow?: unknown } } } }).config
   const opts = config.addOptions?.() ?? (ext as unknown as { options?: { suggestion?: { allow?: unknown } } }).options
-  const allow = (opts?.suggestion as { allow: () => boolean } | undefined)?.allow
+  const allow = (opts?.suggestion as { allow: (props: unknown) => boolean } | undefined)?.allow
   if (!allow) throw new Error("suggestion.allow not found")
-  return () => allow({ editor } as never)
+  return () => allow({ editor })
 }
 
 type MentionRenderProps = {
@@ -309,14 +337,16 @@ function getRenderCallbacks(
   const opts =
     config.addOptions?.() ??
     (ext as unknown as { options?: { suggestion?: { render?: unknown } } }).options
-  const render = opts?.suggestion?.render as (() => MentionRenderCallbacks) | undefined
+  const render = opts?.suggestion?.render as
+    | (() => Omit<MentionRenderCallbacks, "onExit"> & { onExit: (props?: unknown) => void })
+    | undefined
   if (!render) throw new Error("suggestion.render not found")
   const callbacks = render()
   return {
     onStart: (props) => callbacks.onStart({ ...props, editor } as never),
     onUpdate: (props) => callbacks.onUpdate({ ...props, editor } as never),
     onKeyDown: (props) => callbacks.onKeyDown({ ...props, view: editor.view } as never),
-    onExit: () => callbacks.onExit({ editor } as never),
+    onExit: () => callbacks.onExit({ editor }),
   }
 }
 

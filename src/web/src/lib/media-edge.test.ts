@@ -7,7 +7,7 @@ const FILE_KEY = `attachments/sha256/${"b".repeat(64)}`
 const THUMB_KEY = `attachment-thumbnails/sha256/${"b".repeat(64)}`
 const PAYLOAD = new Uint8Array(Array.from({ length: 100 }, (_, i) => i))
 
-const streamOf = (b: Uint8Array) => new Response(b).body!
+const streamOf = (b: Uint8Array<ArrayBuffer>) => new Response(b).body!
 
 function sign(over: Partial<Parameters<typeof signMediaEdgeUrl>[0]> = {}, now = 10_800): string {
   return signMediaEdgeUrl(
@@ -27,7 +27,7 @@ function sign(over: Partial<Parameters<typeof signMediaEdgeUrl>[0]> = {}, now = 
 }
 
 function createMockR2(
-  objects: Record<string, { bytes: Uint8Array; etag: string; contentType?: string }>,
+  objects: Record<string, { bytes: Uint8Array<ArrayBuffer>; etag: string; contentType?: string }>,
 ) {
   const arrayBufferSpy = vi.fn(() => {
     throw new Error("arrayBuffer() must never be called")

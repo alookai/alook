@@ -2,7 +2,7 @@ import { forumSidebarEnvelopeFixture, channelResourceFixture, messageResourceFix
 import { canonicalRegistry, capturedOnMessage, capturedQueryClient, cleanupCommunityWsHarness, getCommunityApiFetchMock, hasCanonicalChannelNotify,
   mountCanonicalHook, mountHook, resetCommunityWsHarness, seedCanonicalForumSidebar } from "../../../test/community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, type Mock } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatchForContract, prepareCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"
 import { captureCommunityLiveSnapshotToken, getCanonicalCommunityChannels, getCanonicalCommunityMessages, publishCommunityChannelMetadata } from "@/lib/community-db/sync"
 import { useForumSidebarThreads, type SidebarThreadEnvelope } from "@/hooks/community/use-forum-sidebar-threads"
@@ -33,7 +33,7 @@ describe("live forum window participation convergence", () => {
   ])("confirms $signal participation through the same window resource (eligible=$participates, retired=$retires)", async ({ signal, participates, retires }) => {
     await mountHook({ viewerUserId: "u_me" })
     await seedCanonicalForumSidebar(serverId)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     const original = api.getMockImplementation()!
     let reads = 0
     let release!: (value: SidebarThreadEnvelope) => void
@@ -53,10 +53,46 @@ describe("live forum window participation convergence", () => {
     }), proof: { token: captureCommunityLiveSnapshotToken(capturedQueryClient), signal: undefined } }) })
     expect(hasCanonicalChannelNotify("post_live", "u_me")).toBe(false)
     const now = new Date().toISOString()
-    const message: CommunityWsEvent = { profiles: [{ id: "u_me", name: "Me", discriminator: "0042", avatar: null, avatarVersion: 0 }], type: "community:message.create", serverId, channelId: "post_live", parentChannelId: "forum_1",
-      message: messageResourceFixture({ id: "live-reply", channelId: "post_live", type: "chat", authorId: "u_me", authorName: "Me", authorAvatarVersion: 0, content: "First reply", seq: 1, createdAt: now }) }
-    const create: CommunityWsEvent = { type: "community:channel.child_create", parentChannelId: "forum_1", parentMessageId: "opener-post_live",
-      channel: channelResourceFixture({ id: "post_live", serverId, parentChannelId: "forum_1", parentMessageId: "opener-post_live", name: "New live post", type: "thread", creatorId: "u_me", createdAt: now }) }
+    const message: CommunityWsEvent = {
+      profiles: [{ id: "u_me", name: "Me", discriminator: "0042", avatar: null, avatarVersion: 0 }],
+      type: "community:message.create",
+      serverId,
+      channelId: "post_live",
+      parentChannelId: "forum_1",
+      message: {
+        ...messageResourceFixture({
+          id: "live-reply",
+          channelId: "post_live",
+          type: "chat",
+          authorId: "u_me",
+          authorName: "Me",
+          authorAvatarVersion: 0,
+          content: "First reply",
+          seq: 1,
+          createdAt: now,
+        }),
+        authorName: "Me",
+        authorAvatarVersion: 0,
+      },
+    }
+    const create: CommunityWsEvent = {
+      type: "community:channel.child_create",
+      parentChannelId: "forum_1",
+      parentMessageId: "opener-post_live",
+      channel: {
+        ...channelResourceFixture({
+          id: "post_live",
+          serverId,
+          parentChannelId: "forum_1",
+          parentMessageId: "opener-post_live",
+          name: "New live post",
+          type: "thread",
+          creatorId: "u_me",
+          createdAt: now,
+        }),
+        type: "thread" as const,
+      },
+    }
     const activity: CommunityWsEvent = { type: "community:channel.child_update", parentChannelId: "forum_1", channelId: "post_live", changes: { lastMessageAt: now, messageCount: 1 } }
     const membership: CommunityWsEvent = { type: "community:channel.membership.change", relation: "notify", present: true,
       serverId, channelId: "post_live", userId: "u_me" }

@@ -31,7 +31,24 @@ function Owner({ children }: PropsWithChildren) { return createElement(QueryClie
 const identity = { id: "srv_1", name: "Alook", discriminator: "0001", description: "Build together", icon: null, ownerId: "viewer" }
 const canonical = (id = "srv_1") => serverRailResponseFixture({ servers: [{ ...identity, id, role: "member", isOwner: false }] }, "viewer").servers[0]!
 function publish(snapshot: Parameters<typeof publishCommunityLiveSnapshot>[1]["snapshot"]) {
-  return publishCommunityLiveSnapshot(client, { snapshot, proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(client), signal: undefined } })
+  const token = captureCommunityLiveSnapshotToken(client)
+  if (snapshot.kind === "read-state") {
+    return publishCommunityLiveSnapshot(client, {
+      snapshot,
+      proof: {
+        kind: "read-state",
+        token,
+        signal: undefined,
+        requestGeneration: 1,
+        currentRequestGeneration: 1,
+        targetRevision: null,
+      },
+    })
+  }
+  return publishCommunityLiveSnapshot(client, {
+    snapshot,
+    proof: { kind: "structural", token, signal: undefined },
+  })
 }
 async function seedList(servers: ServersResponse["servers"] = [canonical()]) {
   await publish({ kind: "servers", data: serverRailResponseFixture({ servers }, "viewer") })
@@ -100,7 +117,7 @@ describe("useServers / serversQueryFn", () => {
   })
 
   it("rejects a server-list response captured for an earlier account epoch", async () => {
-    let release!: (value: { servers: typeof identity[] }) => void
+    let release!: (value: ServersResponse) => void
     apiFetchMock.mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
     const pending = fetchList()
     const result = pending.catch((error) => error)
@@ -199,7 +216,17 @@ describe("useServers / serversQueryFn", () => {
     await waitFor(() => expect(rendered.result.current.servers[0]?.unread).toBe(false))
     await act(async () => await publish({ kind: "servers", data: serverRailResponseFixture({ servers: [{ ...canonical(), unread: true, unreadSources: [{ channelId: "c1", lastUnreadSeq: 4 }] }] }, "viewer") }))
     await waitFor(() => expect(rendered.result.current.servers[0]?.unread).toBe(false))
-    await act(async () => await publish({ kind: "read-state", data: { revision: 1, readStates: [{ channelId: "c1", lastReadMessageId: "m4", lastReadAt: null, lastReadSeq: 4 }] } }))
+    await act(async () =>
+      await publish({
+        kind: "read-state",
+        data: {
+          revision: 1,
+          readStates: [
+            { channelId: "c1", lastReadMessageId: "m4", lastReadAt: "2026-10-01T00:00:00.000Z", lastReadSeq: 4 },
+          ],
+        },
+      }),
+    )
     expect(rendered.result.current.servers[0]?.unread).toBe(false)
   })
 })
@@ -371,7 +398,15 @@ describe("useServer / projected canonical detail", () => {
 
   it("projects child scope metadata and confirms every loaded channel", async () => {
     await seedList()
-    apiFetchMock.mockImplementation((url: string) => url.endsWith("/channels") ? { channels: [{ id: "forum_1", name: "Forum", type: "forum", categoryId: "cat_1" }].map(row => channelResourceFixture({ ...row, serverId: identity.id })) } : detailApi(url))
+    apiFetchMock.mockImplementation((url: string) =>
+      url.endsWith("/channels")
+        ? {
+            channels: [{ id: "forum_1", name: "Forum", type: "forum" as const, categoryId: "cat_1" }].map((row) =>
+              channelResourceFixture({ ...row, serverId: identity.id }),
+            ),
+          }
+        : detailApi(url),
+    )
     await fetchDetail()
     expect(registry.collections.channels.get("forum_1")).toMatchObject({ serverId: identity.id, type: "forum" })
   })
@@ -428,7 +463,7 @@ describe("useServer / projected canonical detail", () => {
 
   it("resolves warm canonical detail without joining an in-flight rail replacement", async () => {
     await seedList()
-    let release!: (value: { servers: typeof identity[] }) => void
+    let release!: (value: ServersResponse) => void
     apiFetchMock.mockImplementation((url: string) => url === "/api/community/servers" ? new Promise((resolve) => { release = resolve }) : Promise.resolve(detailApi(url)))
     const rail = fetchList()
     await waitFor(() => expect(release).toBeTypeOf("function"))
@@ -440,7 +475,7 @@ describe("useServer / projected canonical detail", () => {
   })
 
   it("joins a native in-flight rail read for a cold canonical identity without duplicate IO", async () => {
-    let release!: (value: { servers: typeof identity[] }) => void
+    let release!: (value: ServersResponse) => void
     apiFetchMock.mockImplementation((url: string) => url === "/api/community/servers" ? new Promise((resolve) => { release = resolve }) : Promise.resolve(detailApi(url)))
     const rail = fetchList()
     await waitFor(() => expect(release).toBeTypeOf("function"))
@@ -502,7 +537,7 @@ describe("qualified viewer server role", () => {
       } },
       proof: { token: captureCommunityLiveSnapshotToken(client), signal: undefined },
     })
-    const held = deferred<{ servers: Array<typeof identity & { role: string; memberId: string }> }>()
+    const held = deferred<ServersResponse>()
     apiFetchMock.mockReturnValue(held.promise)
     const view = renderHook(() => useViewerServerRole(identity.id, "viewer"), { wrapper: Owner })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith("/api/community/servers", expect.anything()))
@@ -515,7 +550,7 @@ describe("qualified viewer server role", () => {
 
   it("keeps a newer role demotion while admitting an older owner response", async () => {
     await seedList([{ ...canonical(), isOwner: true, role: "owner", memberId: "own-member" }])
-    const held = deferred<{ servers: Array<typeof identity & { role: string; memberId: string }> }>()
+    const held = deferred<ServersResponse>()
     apiFetchMock.mockReturnValue(held.promise)
     let request!: ReturnType<typeof fetchList>
     await act(async () => { request = fetchList() })
@@ -541,7 +576,7 @@ describe("qualified viewer server role", () => {
       } },
       proof: { token: captureCommunityLiveSnapshotToken(client), signal: undefined },
     })
-    const held = deferred<{ servers: Array<typeof identity & { role: string; memberId: string }> }>()
+    const held = deferred<ServersResponse>()
     apiFetchMock.mockReturnValue(held.promise)
     const request = fetchList()
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith("/api/community/servers", expect.anything()))
@@ -579,7 +614,7 @@ describe("qualified viewer server role", () => {
     const restoredMembership = registry.collections.serverMemberships.get("srv_1:viewer")!
     await registry.collections.serverMemberships.utils.writeUpsert([{ id: restoredMembership.id, serverId: restoredMembership.serverId,
       userId: restoredMembership.userId, memberId: restoredMembership.memberId, role: "admin", viewer: true }])
-    const held = deferred<{ servers: Array<typeof identity & { role: string; memberId: string }> }>()
+    const held = deferred<ServersResponse>()
     apiFetchMock.mockReturnValue(held.promise)
     const view = renderHook(({ viewerId }) => useViewerServerRole(identity.id, viewerId), { wrapper: Owner, initialProps: { viewerId: "viewer" } })
     expect(view.result.current).toBeUndefined()

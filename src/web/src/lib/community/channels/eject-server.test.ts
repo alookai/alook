@@ -38,6 +38,7 @@ function makeServer(id: string): NavigationServer {
     name: id,
     initial: id.slice(0, 1).toUpperCase(),
     active: false,
+    unread: false,
     mentions: 0,
     isOwner: false,
     icon: null,

@@ -4,7 +4,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { syncResendSignupContact, unsubscribeResendContact } from "@alook/api/services"
 
-const env = { RESEND_API_KEY: "mock-runtime-key" } as Env
+const env = { RESEND_API_KEY: "mock-runtime-key" }
 const user = { email: "contact-runtime@example.test", name: "Runtime QA" }
 const segmentId = "6701946e-a7e2-442b-8fa5-aba379a81248"
 
@@ -151,8 +151,8 @@ describe("official Resend SDK in workerd", () => {
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal("fetch", fetchMock)
     const context = createExecutionContext()
-    context.waitUntil(syncResendSignupContact({} as Env, user))
-    context.waitUntil(unsubscribeResendContact({} as Env, user.email))
+    context.waitUntil(syncResendSignupContact({}, user))
+    context.waitUntil(unsubscribeResendContact({}, user.email))
     await waitOnExecutionContext(context)
     expect(fetchMock).not.toHaveBeenCalled()
   })

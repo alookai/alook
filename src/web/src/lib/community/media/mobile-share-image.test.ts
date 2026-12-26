@@ -9,7 +9,7 @@ import {
 
 vi.mock("@alook/shared", () => ({ tauriInvoke: vi.fn() }))
 
-function bytes(length: number): Uint8Array {
+function bytes(length: number): Uint8Array<ArrayBuffer> {
   return Uint8Array.from({ length }, (_, index) => index % 251)
 }
 
@@ -46,7 +46,7 @@ describe("mobile share image transport", () => {
       type: "image/png",
       size: MOBILE_SHARE_IMAGE_MAX_BYTES,
       arrayBuffer,
-    } as Blob
+    } as unknown as Blob
     vi.mocked(tauriInvoke).mockImplementation(async (command, args, options) => {
       const headers = options?.headers ?? {}
       expect(command).toBe("mobile_share_image_save")
@@ -99,7 +99,7 @@ describe("mobile share image transport", () => {
     ],
   ])("rejects %s before reading bytes or invoking IPC", async (_label, fields, code) => {
     const arrayBuffer = vi.fn(async () => bytes(1).buffer)
-    const blob = { ...fields, arrayBuffer } as Blob
+    const blob = { ...fields, arrayBuffer } as unknown as Blob
 
     await expect(saveMobileShareImage(blob, "card.png")).rejects.toMatchObject({ code })
     expect(arrayBuffer).not.toHaveBeenCalled()

@@ -5,7 +5,7 @@ import { messageSeedFixture } from "@/test/community-resource-fixtures"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { describe, expect, it, vi } from "vitest"
 import { notifyManager, QueryClient } from "@tanstack/react-query"
-import { WS_EVENTS } from "@alook/shared"
+import { WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { communityWsEventFixtures } from "../../../../../shared/test/community-ws-events.fixtures"
 import type {
   CommunityWsDispatchContext,
@@ -175,13 +175,22 @@ describe("community WebSocket registry", () => {
     try {
       ingestMessages(registry, "channel-1", messageSeedFixture("channel-1", [{ id: "message-1", type: "chat", authorId: "user-1", authorName: "Before", content: "hello", reactions: [] }]))
       const context: CommunityWsDispatchContext = { queryClient: client, communityStore: runtime.ui, wsStore: runtime.ws, sub: {}, viewerUserIdRef: { current: "viewer" }, matchesFocus: () => false, deliveryMode: mode }
-      const dispatch = async (events: typeof communityWsEventFixtures[keyof typeof communityWsEventFixtures][]) => {
+      const dispatch = async (events: CommunityWsEvent[]) => {
         if (mode === "batch") await dispatchCommunityWsEvents(events, context)
         else for (const event of events) await dispatchCommunityWsEvent(event, context)
       }
       await dispatch([communityWsEventFixtures["community:reaction.add"]])
       expect(registry.collections.messages.get("message-1")?.reactions).toMatchObject([{ emoji: "👍", count: 1, me: false, userIds: ["user-1"] }])
-      await dispatch([communityWsEventFixtures["community:profile.update"], { ...communityWsEventFixtures["community:status.update"], statusEmoji: "🌱", statusText: "Growing" }, communityWsEventFixtures["community:identity.update"]])
+      const statusUpdate: CommunityWsEvent = {
+        ...communityWsEventFixtures["community:status.update"],
+        statusEmoji: "🌱",
+        statusText: "Growing",
+      }
+      await dispatch([
+        communityWsEventFixtures["community:profile.update"],
+        statusUpdate,
+        communityWsEventFixtures["community:identity.update"],
+      ])
       expect(registry.collections.profiles.get("user-1")).toMatchObject({ name: "Alice", discriminator: "0042", aboutMe: "Hello", statusEmoji: "🌱", statusText: "Growing", avatar: "/api/community/users/user-1/avatar?v=2", avatarVersion: 2 })
       await dispatch([communityWsEventFixtures["community:reaction.remove"]])
       expect(registry.collections.messages.get("message-1")?.reactions).toEqual([])
@@ -308,7 +317,7 @@ describe("community WebSocket registry", () => {
               updatedAt: "2026-12-20T00:00:00.000Z",
             },
           ],
-        },
+        } as unknown as Parameters<typeof actualPresence.handleBotRuntimeSnapshot>[0],
         { queryClient },
       )
       expect(db.runtime.ws.get().botRuntimeById.get("bot-1")).toMatchObject({

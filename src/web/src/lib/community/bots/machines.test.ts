@@ -22,7 +22,7 @@ describe("machine native Query publication", () => {
   it("cancels an already decoded late API result before applying WS data", async () => {
     const { client } = await createCommunityQueryOwner()
     const key = communityKeys.machines()
-    client.setQueryData<MachinesResponse>(key, { machines: [machine] })
+    client.setQueryData<MachinesResponse>(key, { machines: [machine], complete: true })
     const decoded = deferred<MachinesResponse>()
     let signal!: AbortSignal
     const request = client.query({ queryKey: key, staleTime: 0, queryFn: async (context) => {
@@ -30,9 +30,11 @@ describe("machine native Query publication", () => {
       return decoded.promise
     } }).catch((error: unknown) => error)
     const original = captureMachinesPublication(client)
-    decoded.resolve({ machines: [{ ...machine, displayName: "Old decoded API" }] })
+    decoded.resolve({ machines: [{ ...machine, displayName: "Old decoded API" }], complete: true })
     await publishMachines(client, original, (current) => ({
-      ...current, machines: [{ ...machine, status: "online", displayName: "WS" }],
+      ...current,
+      complete: current?.complete ?? true,
+      machines: [{ ...machine, status: "online", displayName: "WS" }],
     }))
     expect((await request) instanceof CancelledError).toBe(true)
     expect(signal.aborted).toBe(true)
@@ -42,20 +44,29 @@ describe("machine native Query publication", () => {
   it("preserves consecutive publication order and permits a later full quota read", async () => {
     const { client } = await createCommunityQueryOwner()
     const key = communityKeys.machines()
-    client.setQueryData<MachinesResponse>(key, { machines: [machine] })
+    client.setQueryData<MachinesResponse>(key, { machines: [machine], complete: true })
     const decoded = deferred<MachinesResponse>()
     const old = client.query({ queryKey: key, staleTime: 0, queryFn: () => decoded.promise }).catch((error: unknown) => error)
-    const first = publishMachines(client, captureMachinesPublication(client), (current) => ({ ...current, machines: [{ ...machine, displayName: "First" }] }))
+    const first = publishMachines(client, captureMachinesPublication(client), (current) => ({
+      ...current,
+      complete: current?.complete ?? true,
+      machines: [{ ...machine, displayName: "First" }],
+    }))
     await Promise.resolve()
     await Promise.resolve()
-    const second = publishMachines(client, captureMachinesPublication(client), (current) => ({ ...current, machines: current!.machines.map((row) => ({ ...row, displayName: row.displayName + " Second" })) }))
+    const second = publishMachines(client, captureMachinesPublication(client), (current) => ({
+      ...current,
+      complete: current?.complete ?? true,
+      machines: current!.machines.map((row) => ({ ...row, displayName: row.displayName + " Second" })),
+    }))
     await Promise.all([first, second])
     expect(client.getQueryData<MachinesResponse>(key)?.machines[0].displayName).toBe("First Second")
-    decoded.resolve({ machines: [machine] })
+    decoded.resolve({ machines: [machine], complete: true })
     expect((await old) instanceof CancelledError).toBe(true)
     const complete: MachinesResponse = {
       machines: [{ ...machine, displayName: "First Second", quota: [{ scope: { kind: "machine_backend", machineId: "m1", agentBackendId: "codex" }, capability: "supported", runtimeState: "healthy", snapshot: { status: "pending" } }] }],
       machineCapacity: { plan: { id: "house", displayName: "House" }, isFounder: true, limit: 10, ownedCount: 1, onlineCount: 0 },
+      complete: true,
     }
     await client.query({ queryKey: key, staleTime: 0, queryFn: async () => complete })
     expect(client.getQueryData(key)).toEqual(complete)
@@ -64,11 +75,11 @@ describe("machine native Query publication", () => {
   it("does not publish into a replacement Query with the same key", async () => {
     const { client } = await createCommunityQueryOwner()
     const key = communityKeys.machines()
-    client.setQueryData(key, { machines: [machine] })
+    client.setQueryData(key, { machines: [machine], complete: true })
     const original = captureMachinesPublication(client)
-    const write = publishMachines(client, original, () => ({ machines: [] }))
+    const write = publishMachines(client, original, () => ({ machines: [], complete: true }))
     client.removeQueries({ queryKey: key, exact: true })
-    const replacement = { machines: [{ ...machine, id: "replacement" }] }
+    const replacement = { machines: [{ ...machine, id: "replacement" }], complete: true }
     client.setQueryData(key, replacement)
     expect(await write).toBe(false)
     expect(client.getQueryData(key)).toEqual(replacement)
@@ -77,7 +88,7 @@ describe("machine native Query publication", () => {
   it("rejects publication after the original account retires", async () => {
     const { client, registry } = await createCommunityQueryOwner()
     const original = captureMachinesPublication(client)
-    const write = publishMachines(client, original, () => ({ machines: [machine] }))
+    const write = publishMachines(client, original, () => ({ machines: [machine], complete: true }))
     retireCommunityAccount(registry)
     await expect(write).rejects.toMatchObject({ name: "AbortError" })
     expect(client.getQueryData(communityKeys.machines())).toBeUndefined()

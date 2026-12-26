@@ -1,5 +1,15 @@
+declare global {
+  interface Env {
+    DB: D1Database
+    WS_DO: DurableObjectNamespace
+    RATE_LIMIT_DO: DurableObjectNamespace
+    OWNER_SCHEDULE_DO: DurableObjectNamespace
+    ANALYTICS?: AnalyticsEngineDataset
+    ALOOK_INTERNAL_TOKEN?: string
+    CF_VERSION_METADATA?: WorkerVersionMetadata
+  }
+}
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
-/// <reference types="../../../../../ws-do/src/env" />
 import { resetCommunityWsHarness, cleanupCommunityWsHarness, mountHook, seedCanonicalThread, capturedOnMessage,
   canonicalRegistry, canonicalMessage, hasCanonicalChannelNotify } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"

@@ -9,7 +9,7 @@ import {
 const mockMode = vi.hoisted(() => ({
   isDesktop: vi.fn(() => false),
   isMobile: vi.fn(() => false),
-  tauriInvoke: vi.fn(async () => {
+  tauriInvoke: vi.fn(async (..._args: unknown[]): Promise<unknown> => {
     throw new Error("tauriInvoke called outside of Tauri context")
   }),
 }))

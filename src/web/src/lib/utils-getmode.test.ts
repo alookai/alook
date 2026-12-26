@@ -1,15 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const mockIsTauri = vi.fn(() => false);
-const mockIsMobile = vi.fn(() => false);
-const mockResolveMode = vi.fn(() => "production" as const);
+const mockIsTauri = vi.fn((..._args: unknown[]) => false);
+const mockIsMobile = vi.fn((..._args: unknown[]) => false);
+const mockResolveMode = vi.fn((..._args: unknown[]): string => "production");
 
 vi.mock("@alook/shared/mode", () => ({
-  resolveMode: (...args: any[]) => mockResolveMode(...args),
+  resolveMode: (...args: unknown[]) => mockResolveMode(...args),
   cliCommand: vi.fn(() => "npx @alook/cli"),
   daemonCommand: vi.fn(() => "npx @alook/cli daemon start"),
-  isTauri: (...args: any[]) => mockIsTauri(...args),
-  isMobile: (...args: any[]) => mockIsMobile(...args),
+  isTauri: (...args: unknown[]) => mockIsTauri(...args),
+  isMobile: (...args: unknown[]) => mockIsMobile(...args),
 }));
 
 vi.mock("@alook/shared/constants", () => ({

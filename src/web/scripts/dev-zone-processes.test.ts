@@ -93,7 +93,14 @@ describe("development zone Worker processes", () => {
       expect(configText).toContain('service = "alook-api"')
       expect(DEV_ZONE_HEADER).toBe("x-alook-dev-zone")
 
-      const configs = mainWorkerConfigPaths({
+      const resolveMainWorkerConfigs = mainWorkerConfigPaths as (options?: {
+        withWsDo?: boolean
+        withApi?: boolean
+        routerConfigPath?: string
+        webConfigPath?: string
+        apiConfigPath?: string
+      }) => string[]
+      const configs = resolveMainWorkerConfigs({
         withWsDo: true,
         withApi: true,
         routerConfigPath: router.configPath,

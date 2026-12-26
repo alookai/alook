@@ -29,7 +29,15 @@ describe("immutable anonymous community shell", () => {
   })
   it("never handles RSC, ordinary fetches, writes or cross-origin documents", () => {
     expect(isCommunityShellNavigation(request("/c"), origin)).toBe(false)
-    for (const headers of [{ RSC: "1" }, { "Next-Router-State-Tree": "tree" }, { "Next-Router-Prefetch": "1" }, { Accept: "text/x-component" }]) expect(isCommunityShellNavigation(navigation("/c", headers), origin)).toBe(false)
+    const rscHeaders: Record<string, string>[] = [
+      { RSC: "1" },
+      { "Next-Router-State-Tree": "tree" },
+      { "Next-Router-Prefetch": "1" },
+      { Accept: "text/x-component" },
+    ]
+    for (const headers of rscHeaders) {
+      expect(isCommunityShellNavigation(navigation("/c", headers), origin)).toBe(false)
+    }
     expect(isCommunityShellNavigation(new Request(`${origin}/c`, { method: "POST" }), origin)).toBe(false)
     expect(isCommunityShellNavigation(navigation("/c"), "https://other.test")).toBe(false)
   })
@@ -37,7 +45,19 @@ describe("immutable anonymous community shell", () => {
     expect(await isCommunityShellResponse(request(shell), response(), shell)).toBe(true)
     expect(await isCommunityShellResponse(request(shell), response({}, `${html}changed`), shell)).toBe(false)
     expect(await isCommunityShellResponse(request("/app.html"), response(), shell)).toBe(false)
-    for (const headers of [{ "Cache-Control": "private, no-store" }, { "Cache-Control": "public, no-cache" }, { "Cache-Control": "max-age=3600" }, { "Set-Cookie": "fixture=x" }, { Vary: "Cookie" }, { Vary: "RSC" }, { Vary: "Next-Router-State-Tree" }, { "Content-Type": "application/json" }]) expect(await isCommunityShellResponse(request(shell), response(headers), shell)).toBe(false)
+    const invalidResponseHeaders: Record<string, string>[] = [
+      { "Cache-Control": "private, no-store" },
+      { "Cache-Control": "public, no-cache" },
+      { "Cache-Control": "max-age=3600" },
+      { "Set-Cookie": "fixture=x" },
+      { Vary: "Cookie" },
+      { Vary: "RSC" },
+      { Vary: "Next-Router-State-Tree" },
+      { "Content-Type": "application/json" },
+    ]
+    for (const headers of invalidResponseHeaders) {
+      expect(await isCommunityShellResponse(request(shell), response(headers), shell)).toBe(false)
+    }
     expect(await isCommunityShellResponse(request(shell), new Response(html, { status: 500 }), shell)).toBe(false)
     const redirected = response(); Object.defineProperty(redirected, "redirected", { value: true })
     expect(await isCommunityShellResponse(request(shell), redirected, shell)).toBe(false)

@@ -9,7 +9,7 @@ import {
   resetCommunityWsHarness,
   seedCanonicalServer,
 } from "../../../test/community-ws/test-harness"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { CommunityChildChannelCreate, CommunityChildChannelUpdate } from "@alook/shared"
 import { act } from "@/test/react-dom-harness"
@@ -141,7 +141,7 @@ describe("Warm Forum feed WS background refresh", () => {
     await seedActiveForum({ warm: true, currentServerId: "s1" })
     expect(assessConversationScope(capturedQueryClient, { channelId: "forum_1", serverId: "s1" }).reason).toBe("qualified")
     vi.useFakeTimers(DEBOUNCE_FAKE_TIMERS)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     const fresh = feedTransport(["post_2", "post_1"])
     api.mockImplementation((path: unknown) => {
       if (String(path).startsWith("/api/community/channels/forum_1/threads?")) return Promise.resolve(fresh)
@@ -152,14 +152,17 @@ describe("Warm Forum feed WS background refresh", () => {
       type: "community:channel.child_create",
       parentChannelId: "forum_1",
       parentMessageId: "opener_post_2",
-      channel: channelResourceFixture({
-        id: "post_2",
-        serverId: "s1",
-        parentChannelId: "forum_1",
-        parentMessageId: "opener_post_2",
-        name: "post_2",
-        type: "thread",
-      }),
+      channel: {
+        ...channelResourceFixture({
+          id: "post_2",
+          serverId: "s1",
+          parentChannelId: "forum_1",
+          parentMessageId: "opener_post_2",
+          name: "post_2",
+          type: "thread",
+        }),
+        type: "thread" as const,
+      },
     }
     const updateEvent: CommunityChildChannelUpdate = {
       type: "community:channel.child_update",
@@ -194,7 +197,7 @@ describe("Warm Forum feed WS background refresh", () => {
   it("skips unvisited forums without a warm forumFeed cache", async () => {
     await seedActiveForum({ warm: true, currentServerId: "s1" })
     vi.useFakeTimers(DEBOUNCE_FAKE_TIMERS)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     api.mockResolvedValue({ serverId: "s1", counts: {} })
 
     await act(async () => {
@@ -202,14 +205,17 @@ describe("Warm Forum feed WS background refresh", () => {
         type: "community:channel.child_create",
         parentChannelId: "forum_unvisited",
         parentMessageId: "opener_new",
-        channel: channelResourceFixture({
-          id: "post_new",
-          serverId: "s1",
-          parentChannelId: "forum_unvisited",
-          parentMessageId: "opener_new",
-          name: "post_new",
-          type: "thread",
-        }),
+        channel: {
+          ...channelResourceFixture({
+            id: "post_new",
+            serverId: "s1",
+            parentChannelId: "forum_unvisited",
+            parentMessageId: "opener_new",
+            name: "post_new",
+            type: "thread",
+          }),
+          type: "thread" as const,
+        },
       } satisfies CommunityChildChannelCreate))
       await vi.advanceTimersByTimeAsync(WARM_FORUM_FEED_REFRESH_DEBOUNCE_MS + 50)
     })
@@ -220,7 +226,7 @@ describe("Warm Forum feed WS background refresh", () => {
   it("skips warm forums on inactive servers", async () => {
     await seedActiveForum({ warm: true, currentServerId: "s_other" })
     vi.useFakeTimers(DEBOUNCE_FAKE_TIMERS)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     api.mockResolvedValue({ serverId: "s1", counts: {} })
 
     await act(async () => {
@@ -239,7 +245,7 @@ describe("Warm Forum feed WS background refresh", () => {
   it("respects revoked channel access tokens before debounce fires", async () => {
     await seedActiveForum({ warm: true, currentServerId: "s1" })
     vi.useFakeTimers(DEBOUNCE_FAKE_TIMERS)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     api.mockResolvedValue({ serverId: "s1", counts: {} })
 
     await act(async () => {
@@ -259,7 +265,7 @@ describe("Warm Forum feed WS background refresh", () => {
   it("cancels pending refresh on runtime retirement", async () => {
     await seedActiveForum({ warm: true, currentServerId: "s1" })
     vi.useFakeTimers(DEBOUNCE_FAKE_TIMERS)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     api.mockResolvedValue({ serverId: "s1", counts: {} })
 
     await act(async () => {
@@ -281,7 +287,7 @@ describe("Warm Forum feed WS background refresh", () => {
   it("keeps cached warm forumFeed intact without error state when background refresh fails", async () => {
     await seedActiveForum({ warm: true, currentServerId: "s1" })
     vi.useFakeTimers(DEBOUNCE_FAKE_TIMERS)
-    const api = getCommunityApiFetchMock()
+    const api = getCommunityApiFetchMock() as unknown as Mock<(...args: unknown[]) => Promise<unknown>>
     api.mockImplementation((path: unknown) => {
       if (String(path).includes("/threads?")) return Promise.reject(new Error("offline"))
       return Promise.resolve({ serverId: "s1", counts: { forum_1: 1 } })

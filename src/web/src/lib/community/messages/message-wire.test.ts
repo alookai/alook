@@ -7,7 +7,7 @@ import { presentCanonicalMessage, projectCommunityMessageCreate, projectPostedMe
 function wire(
   overrides: Partial<CommunityMessageCreate["message"]> = {},
 ): CommunityMessageCreate["message"] {
-  return messageResourceFixture({
+  const base = messageResourceFixture({
     channelId: "channel-1",
     id: "m1",
     seq: 42,
@@ -19,6 +19,11 @@ function wire(
     createdAt: "2026-08-06T00:00:00.000Z",
     ...overrides,
   })
+  return {
+    ...base,
+    authorName: "authorName" in overrides ? (overrides.authorName as string) : (base.authorName ?? "Gus"),
+    authorAvatarVersion: base.authorAvatarVersion ?? 0,
+  }
 }
 
 describe("projectCommunityMessageCreate", () => {
@@ -216,7 +221,9 @@ describe("projectPostedMessage", () => {
       mentionType: null, replyToId: replyTo.id, replyTo, attachments, embeds, reactions, thread,
       clientNonce: "stored-nonce", authorEmail: "legacy@example.test", storageMetadata: { legacy: true } }
 
-    expect(() => projectPostedMessage(row, "accepted-nonce", "channel-1")).toThrow()
+    expect(() =>
+      projectPostedMessage(row as unknown as Parameters<typeof projectPostedMessage>[0], "accepted-nonce", "channel-1"),
+    ).toThrow()
   })
 
   it.each([{ seq: undefined }, { seq: -1 }, { seq: 0.5 },
