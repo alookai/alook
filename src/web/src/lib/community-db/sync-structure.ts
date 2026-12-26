@@ -328,8 +328,14 @@ export function ingestCommunityResources(
   const resources = options?.alreadyValidated ? input : CommunityResourceBundleSchema.parse(input)
   if (resources.viewerId !== registry.accountId) throw new Error("Attention account mismatch")
   validateCommunityMessagePublication(registry, resources.messages, resources.profiles, { alreadyValidated: true })
-  for (const server of resources.servers) registry.runtime.ws.actions.grantServerAccess(server.id)
-  for (const channel of resources.channels) registry.runtime.ws.actions.rememberChannelAccess(channel.serverId, channel.id, channel.parentChannelId ?? undefined)
+  registry.runtime.ws.actions.grantResourcesAccess(
+    resources.servers.map((server) => server.id),
+    resources.channels.map((channel) => ({
+      serverId: channel.serverId,
+      channelId: channel.id,
+      parentChannelId: channel.parentChannelId ?? undefined,
+    })),
+  )
   upsertRows(
     registry,
     "servers",
@@ -347,18 +353,8 @@ export function ingestCommunityResources(
   ])
   void writeCanonicalProfilePatches(registry, resources.profiles.map(row => communityUserProfilePatch(row.id, row)))
   if (resources.messages.length > 0) {
-    const messagesByChannel = new Map<string, typeof resources.messages>()
-    for (const row of resources.messages) {
-      let bucket = messagesByChannel.get(row.channelId)
-      if (!bucket) { bucket = []; messagesByChannel.set(row.channelId, bucket) }
-      bucket.push(row)
-    }
-    for (const channel of resources.channels) {
-      const channelMessages = messagesByChannel.get(channel.id)
-      if (channelMessages?.length) {
-        ingestMessages(registry, channel.id, channelMessages, resources.profiles, { alreadyValidated: true })
-      }
-    }
+    const channelIds = new Set(resources.channels.map((channel) => channel.id))
+    ingestMessages(registry, channelIds, resources.messages, resources.profiles, { alreadyValidated: true })
   }
 }
 
@@ -459,8 +455,14 @@ export function publishCommunityChannelDirectory(
   },
 ) {
   return withCommunityQueryProof(queryClient, publication.proof, (registry) => {
-    if (publication.directory.some(server => !publication.resources.servers.some(row => row.id === server.id)
-      || server.channels.some(channel => !publication.resources.channels.some(row => row.id === channel.id && row.serverId === server.id)))) throw new Error("Channel directory resource closure mismatch")
+    const resourceServerIds = new Set(publication.resources.servers.map((row) => row.id))
+    const resourceChannelServerById = new Map(publication.resources.channels.map((row) => [row.id, row.serverId]))
+    const hasMismatch = publication.directory.some(
+      (server) =>
+        !resourceServerIds.has(server.id)
+        || server.channels.some((channel) => resourceChannelServerById.get(channel.id) !== server.id),
+    )
+    if (hasMismatch) throw new Error("Channel directory resource closure mismatch")
     ingestCommunityResources(registry, publication.resources)
     return "published" as const
   })
@@ -485,8 +487,16 @@ export function publishCommunityForumSidebar(
   },
 ) {
   return withCommunityQueryProof(queryClient, publication.proof, (registry) => {
-    if (publication.channels.some(channel => channel.serverId !== publication.serverId || channel.type !== "thread"
-      || !publication.resources.channels.some(row => row.id === channel.id && row.parentChannelId === channel.parentChannelId && row.parentMessageId === channel.parentMessageId))) throw new Error("Forum sidebar scope mismatch")
+    const resourceChannelsById = new Map(publication.resources.channels.map((row) => [row.id, row]))
+    const hasMismatch = publication.channels.some((channel) => {
+      const row = resourceChannelsById.get(channel.id)
+      return channel.serverId !== publication.serverId
+        || channel.type !== "thread"
+        || !row
+        || row.parentChannelId !== channel.parentChannelId
+        || row.parentMessageId !== channel.parentMessageId
+    })
+    if (hasMismatch) throw new Error("Forum sidebar scope mismatch")
     ingestCommunityResources(registry, publication.resources)
     const viewerId = registry.accountId
     for (const channel of publication.channels) {

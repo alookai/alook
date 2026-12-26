@@ -3574,4 +3574,19 @@ describe("revision tracking and typing membership lookup", () => {
       chSub.unsubscribe()
     }
   })
+
+  it("ingests multi-channel batches via ReadonlySet and rejects out-of-scope channels fail-closed", async () => {
+    const db = await registry()
+    const m1 = messageResourceFixture({ id: "m-set-1", channelId: "ch-set-1", authorId: "u-1", seq: 1 })
+    const m2 = messageResourceFixture({ id: "m-set-2", channelId: "ch-set-2", authorId: "u-1", seq: 1 })
+    const m3 = messageResourceFixture({ id: "m-set-3", channelId: "ch-set-out", authorId: "u-1", seq: 1 })
+    const profiles = [profileResourceFixture({ id: "u-1", name: "Alice" })]
+
+    ingestMessages(db, new Set(["ch-set-1", "ch-set-2"]), [m1, m2], profiles, { alreadyValidated: true })
+    expect(db.collections.messages.get("m-set-1")?.channelId).toBe("ch-set-1")
+    expect(db.collections.messages.get("m-set-2")?.channelId).toBe("ch-set-2")
+    expect(() =>
+      ingestMessages(db, new Set(["ch-set-1", "ch-set-2"]), [m1, m3], profiles, { alreadyValidated: true }),
+    ).toThrow("Message channel mismatch")
+  })
 })

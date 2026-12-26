@@ -66,7 +66,7 @@ export function validateCommunityMessagePublication(
 
 export function ingestMessages(
   registry: CommunityDbRegistry,
-  channelId: string,
+  channelId: string | ReadonlySet<string>,
   messages: readonly unknown[],
   profiles: readonly CommunityResourceProfile[] = [],
   options?: { alreadyValidated?: boolean },
@@ -80,7 +80,10 @@ export function ingestMessages(
       const resource = options?.alreadyValidated
         ? (message as CommunityMessageResource)
         : CommunityMessageResourceSchema.parse(message)
-      if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
+      const inScope = typeof channelId === "string"
+        ? resource.channelId === channelId
+        : channelId.has(resource.channelId)
+      if (!inScope) throw new Error("Message channel mismatch")
       const effective = effectiveMessageResource(registry, resource)
       if (incomingThreadRetained) retainedThreadResources.add(effective)
       return effective

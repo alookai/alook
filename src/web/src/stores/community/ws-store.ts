@@ -76,6 +76,15 @@ export type CommunityWsStoreState = {
   beginChannelMembershipChange: (serverId: string | null, channelId: string, options?: { preserveRevocation: boolean }) => number
   observeChannelScope: (serverId: string | null, channelId: string, parentChannelId?: string | null) => void
   rememberChannelAccess: (serverId: string | null, channelId: string, parentChannelId?: string | null, options?: { expectGrantEcho?: boolean }) => void
+  grantResourcesAccess: (
+    serverIds: Iterable<string>,
+    channels?: Iterable<{
+      serverId: string | null
+      channelId: string
+      parentChannelId?: string | null
+      expectGrantEcho?: boolean
+    }>,
+  ) => void
   revokeChannelAccess: (serverId: string | null, channelId: string, denialCode?: CommunityApiError["code"]) => string[]
   revokeServerAccess: (serverId: string) => void
   grantServerAccess: (serverId: string) => void
@@ -465,24 +474,74 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   },
 
   rememberChannelAccess: (serverId, channelId, parentChannelId, options) => {
-    const scopes = new Map(get().channelAccessScopes)
-    const previous = scopes.get(channelId)
-    const now = Date.now()
-    let pendingSelfCreateGrantUntil: number | undefined
-    if (!previous?.revoked) {
-      if (typeof previous?.pendingSelfCreateGrantUntil === "number" && now <= previous.pendingSelfCreateGrantUntil) {
-        pendingSelfCreateGrantUntil = previous.pendingSelfCreateGrantUntil
-      } else if (options?.expectGrantEcho && (previous?.generation ?? 0) === 0) {
-        pendingSelfCreateGrantUntil = now + SELF_CREATE_GRANT_TTL_MS
+    store.actions.grantResourcesAccess(
+      [],
+      [{ serverId, channelId, parentChannelId, expectGrantEcho: options?.expectGrantEcho }],
+    )
+  },
+
+  grantResourcesAccess: (serverIds, channels) => {
+    const current = get()
+    let nextRevokedServers: Set<string> | null = null
+    if (current.revokedServerIds.size > 0) {
+      for (const serverId of serverIds) {
+        const target = nextRevokedServers ?? current.revokedServerIds
+        if (!target.has(serverId)) continue
+        if (!nextRevokedServers) nextRevokedServers = new Set(current.revokedServerIds)
+        nextRevokedServers.delete(serverId)
       }
     }
-    scopes.set(channelId, { serverId, parentChannelId, generation: previous?.generation ?? 0, revoked: false,
-      ...(pendingSelfCreateGrantUntil !== undefined ? { pendingSelfCreateGrantUntil } : {}) })
-    if (parentChannelId && scopes.get(parentChannelId)?.revoked) {
-      const parent = scopes.get(parentChannelId)!
-      scopes.set(parentChannelId, { serverId: parent.serverId, parentChannelId: parent.parentChannelId, generation: parent.generation, revoked: false })
+
+    let nextScopes: Map<string, ChannelAccessScope> | null = null
+    if (channels) {
+      const now = Date.now()
+      for (const channel of channels) {
+        const scopes = nextScopes ?? current.channelAccessScopes
+        const previous = scopes.get(channel.channelId)
+        const parentChannelId = channel.parentChannelId
+        let pendingSelfCreateGrantUntil: number | undefined
+        if (!previous?.revoked) {
+          if (typeof previous?.pendingSelfCreateGrantUntil === "number" && now <= previous.pendingSelfCreateGrantUntil) {
+            pendingSelfCreateGrantUntil = previous.pendingSelfCreateGrantUntil
+          } else if (channel.expectGrantEcho && (previous?.generation ?? 0) === 0) {
+            pendingSelfCreateGrantUntil = now + SELF_CREATE_GRANT_TTL_MS
+          }
+        }
+        const parent = parentChannelId ? scopes.get(parentChannelId) : undefined
+        const unchanged = previous !== undefined
+          && !previous.revoked
+          && previous.serverId === channel.serverId
+          && previous.parentChannelId === parentChannelId
+          && previous.denialCode === undefined
+          && previous.pendingSelfCreateGrantUntil === pendingSelfCreateGrantUntil
+          && !parent?.revoked
+        if (unchanged) continue
+
+        if (!nextScopes) nextScopes = new Map(current.channelAccessScopes)
+        nextScopes.set(channel.channelId, {
+          serverId: channel.serverId,
+          parentChannelId,
+          generation: previous?.generation ?? 0,
+          revoked: false,
+          ...(pendingSelfCreateGrantUntil !== undefined ? { pendingSelfCreateGrantUntil } : {}),
+        })
+        if (parent?.revoked && parentChannelId) {
+          nextScopes.set(parentChannelId, {
+            serverId: parent.serverId,
+            parentChannelId: parent.parentChannelId,
+            generation: parent.generation,
+            revoked: false,
+          })
+        }
+      }
     }
-    setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
+
+    if (!nextRevokedServers && !nextScopes) return
+    setState((state) => ({
+      ...state,
+      ...(nextRevokedServers ? { revokedServerIds: nextRevokedServers } : {}),
+      ...(nextScopes ? { channelAccessScopes: nextScopes } : {}),
+    }))
   },
 
   revokeChannelAccess: (serverId, channelId, denialCode) => {
@@ -509,9 +568,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   },
 
   grantServerAccess: (serverId) => {
-    const revokedServerIds = new Set(get().revokedServerIds)
-    revokedServerIds.delete(serverId)
-    setState((state) => ({ ...state, ...{ revokedServerIds } }))
+    store.actions.grantResourcesAccess([serverId])
   },
 
   isChannelAccessRevoked: (channelId, serverId, parentChannelId) =>

@@ -10,6 +10,7 @@ import {
   createEpochScopedLruCache,
   deleteIdbPrefixCacheChannels,
   pruneIdbPrefixCache,
+  previewRecordSizeBytes,
   readCurrentPreviewOwner,
   samePersistedPreviewOwner,
   type PersistedPreviewOwner,
@@ -158,6 +159,5 @@ export function videoPreviewSizeBytes(value: unknown): number {
   if (!value || typeof value !== "object") return 0
   const record = value as Partial<StoredPreview>
   const posterBytes = record.poster instanceof Blob ? record.poster.size : 0
-  try { return posterBytes + new TextEncoder().encode(JSON.stringify({ ...record, poster: undefined })).byteLength }
-  catch { return posterBytes }
+  return posterBytes + previewRecordSizeBytes({ ...record, poster: undefined })
 }
