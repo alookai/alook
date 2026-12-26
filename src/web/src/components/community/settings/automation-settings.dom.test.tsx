@@ -1,7 +1,7 @@
 import React from "react"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
-import type { AutomationAccessCode } from "@alook/shared"
+import { AutomationPermissionSchema, RATE_LIMITS, type AutomationAccessCode } from "@alook/shared"
 import { AutomationCodeForm, AutomationSettings } from "./automation-settings"
 
 vi.mock("./automation-setup-prompt", () => ({ AutomationSetupPrompt: () => null }))
@@ -31,26 +31,94 @@ describe("Automation form", () => {
     await user.click(screen.getByRole("button", { name: "Create access code" }))
     expect(save).toHaveBeenCalledWith({ name: "Deploy", expiresIn: "24h", permissions: [{ permission: "bot.create", limit: 5, period: "hour" }, { permission: "server.create", limit: 64, period: "hour" }] }, true)
   })
-  it("groups seven permissions and defaults only the three reads on", async () => {
+  it("groups all permissions and defaults only the three automation reads on", async () => {
     const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
     render(<AutomationCodeForm pending={false} onCancel={() => {}} onSave={save} />)
     expect(screen.getByRole("group", { name: /^View only \(Read\)$/ })).toBeInTheDocument()
     expect(screen.getByRole("group", { name: /^Take actions \(Write\)$/ })).toBeInTheDocument()
-    expect(screen.getAllByRole("switch")).toHaveLength(7)
-    for (const name of ["List machines", "List friends", "List servers and members"]) expect(screen.getByRole("switch", { name })).toBeChecked()
-    for (const name of ["Create bots", "Create servers", "Invite friends to servers", "Send messages"]) expect(screen.getByRole("switch", { name })).not.toBeChecked()
+    expect(screen.getAllByRole("switch")).toHaveLength(AutomationPermissionSchema.options.length)
+    for (const name of ["List machines", "List friends", "List servers and members"]) {
+      expect(screen.getByRole("switch", { name })).toBeChecked()
+    }
+    for (const name of [
+      "Create bots", "Create servers", "Invite friends to servers", "Send messages", "SDK read", "SDK write",
+    ]) {
+      expect(screen.getByRole("switch", { name })).not.toBeChecked()
+    }
     await user.type(screen.getByRole("textbox", { name: "Name" }), "Invitations")
     await user.click(screen.getByRole("switch", { name: "Invite friends to servers" }))
     await user.click(screen.getByRole("button", { name: "Create access code" }))
-    expect(save).toHaveBeenCalledWith({ name: "Invitations", expiresIn: "24h", permissions: ["server.invite", "machine.read", "friend.read", "server.read"].map((permission) => ({ permission, limit: 64, period: "hour" })) }, true)
+    expect(save).toHaveBeenCalledWith({
+      name: "Invitations",
+      expiresIn: "24h",
+      permissions: ["server.invite", "machine.read", "friend.read", "server.read"].map((permission) => ({
+        permission,
+        limit: 64,
+        period: "hour",
+      })),
+    }, true)
   })
-  it("allows all seven permissions to be saved together", async () => {
+  it("allows all nine permissions including SDK scopes to be saved together", async () => {
     const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
     render(<AutomationCodeForm pending={false} onCancel={() => {}} onSave={save} />)
     await user.type(screen.getByRole("textbox", { name: "Name" }), "All actions")
-    for (const name of ["Create bots", "Create servers", "Invite friends to servers", "Send messages"]) await user.click(screen.getByRole("switch", { name }))
+    for (const name of [
+      "Create bots", "Create servers", "Invite friends to servers", "Send messages", "SDK read", "SDK write",
+    ]) {
+      await user.click(screen.getByRole("switch", { name }))
+    }
     await user.click(screen.getByRole("button", { name: "Create access code" }))
-    expect(save).toHaveBeenCalledWith({ name: "All actions", expiresIn: "24h", permissions: ["bot.create", "server.create", "server.invite", "message.send", "machine.read", "friend.read", "server.read"].map((permission) => ({ permission, limit: 64, period: "hour" })) }, true)
+    expect(save).toHaveBeenCalledWith({
+      name: "All actions",
+      expiresIn: "24h",
+      permissions: [
+        "bot.create",
+        "server.create",
+        "server.invite",
+        "message.send",
+        "sdk.write",
+        "machine.read",
+        "friend.read",
+        "server.read",
+        "sdk.read",
+      ].map((permission) => ({ permission, limit: 64, period: "hour" })),
+    }, true)
+  })
+  it("saves opt-in SDK read/write scopes and shows fixed platform rate limits in Advanced", async () => {
+    const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
+    render(<AutomationCodeForm pending={false} onCancel={() => {}} onSave={save} />)
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "SDK client")
+    for (const name of ["List machines", "List friends", "List servers and members"]) {
+      await user.click(screen.getByRole("switch", { name }))
+    }
+    await user.click(screen.getByRole("switch", { name: "SDK read" }))
+    await user.click(screen.getByRole("switch", { name: "SDK write" }))
+    await user.click(screen.getByRole("button", { name: "Advanced" }))
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument()
+    expect(screen.getByText(`Fixed ${RATE_LIMITS["sdk:read"].max}/min`)).toBeInTheDocument()
+    expect(screen.getByText(`Fixed ${RATE_LIMITS["sdk:write"].max}/min`)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Create access code" }))
+    expect(save).toHaveBeenCalledWith({
+      name: "SDK client",
+      expiresIn: "24h",
+      permissions: [
+        { permission: "sdk.write", limit: 64, period: "hour" },
+        { permission: "sdk.read", limit: 64, period: "hour" },
+      ],
+    }, true)
+  })
+  it("disables SDK permissions when editing an onboarding access code", async () => {
+    const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
+    const onboardingCode: AutomationAccessCode = { ...fixture, purpose: "onboarding" }
+    render(<AutomationCodeForm code={onboardingCode} pending={false} onCancel={() => {}} onSave={save} />)
+    expect(screen.getByRole("switch", { name: "SDK read" })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("switch", { name: "SDK write" })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getAllByText("Not available on onboarding codes.")).toHaveLength(2)
+    await user.click(screen.getByRole("switch", { name: "SDK read" }))
+    await user.click(screen.getByRole("switch", { name: "SDK write" }))
+    expect(screen.getByRole("switch", { name: "SDK read" })).not.toBeChecked()
+    expect(screen.getByRole("switch", { name: "SDK write" })).not.toBeChecked()
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
   })
   it("saves an opt-in send permission with its own limit", async () => {
     const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
@@ -133,6 +201,35 @@ describe("Automation form", () => {
 })
 
 describe("Automation settings", () => {
+  it("shows SDK read/write badges and preserves their policies when editing", async () => {
+    const sdkPolicies = [
+      { permission: "sdk.read" as const, limit: 64, period: "hour" as const },
+      { permission: "sdk.write" as const, limit: 64, period: "hour" as const },
+    ]
+    state.data = { accessCodes: [{ ...fixture, name: "SDK app", permissions: sdkPolicies }] }
+    state.execute.mockResolvedValue(undefined)
+    const user = setupUser()
+    render(<AutomationSettings userId="owner" />)
+    expect(screen.getByLabelText("Read: SDK read")).toBeInTheDocument()
+    expect(screen.getByLabelText("Write: SDK write")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Edit SDK app" }))
+    expect(screen.getByRole("switch", { name: "SDK read" })).toBeChecked()
+    expect(screen.getByRole("switch", { name: "SDK write" })).toBeChecked()
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
+    await user.type(screen.getByRole("textbox", { name: "Name" }), " v2")
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+    expect(state.execute).toHaveBeenCalledWith({
+      kind: "update",
+      id: fixture.id,
+      data: {
+        name: "SDK app v2",
+        permissions: [
+          { permission: "sdk.write", limit: 64, period: "hour" },
+          { permission: "sdk.read", limit: 64, period: "hour" },
+        ],
+      },
+    })
+  })
   it("shows the send Write badge and preserves its policy when editing", async () => {
     const policy = { permission: "message.send" as const, limit: 9, period: "day" as const }
     state.data = { accessCodes: [{ ...fixture, permissions: [policy] }] }

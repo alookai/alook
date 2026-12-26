@@ -2,7 +2,19 @@
 
 import type { CSSProperties } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { AUTOMATION_PERMISSION_LIMITS, AUTOMATION_READ_PERMISSIONS, AutomationAccessCodeCreateSchema, type AutomationAccessCode, type AutomationAccessCodeCreate, type AutomationAccessCodeCreateResponse, type AutomationExpiry, type AutomationPermissionPolicy } from "@alook/shared"
+import {
+  AUTOMATION_PERMISSION_LIMITS,
+  AUTOMATION_READ_PERMISSIONS,
+  AUTOMATION_SDK_PERMISSIONS,
+  AutomationAccessCodeCreateSchema,
+  RATE_LIMITS,
+  type AutomationAccessCode,
+  type AutomationAccessCodeCreate,
+  type AutomationAccessCodeCreateResponse,
+  type AutomationExpiry,
+  type AutomationPermission,
+  type AutomationPermissionPolicy,
+} from "@alook/shared"
 import { ChevronDown, Copy, KeyRound, Pencil, Trash2 } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
@@ -25,15 +37,35 @@ import { AutomationSetupPrompt } from "./automation-setup-prompt"
 const expiryOptions = [
   ["1h", "1 hour"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"], ["forever", "Never expires"],
 ] as const
-const permissionOptions = [
+const permissionOptions: ReadonlyArray<{
+  permission: AutomationPermission
+  label: string
+  group: "Read" | "Write"
+  description?: string
+  fixedPerMinute?: number
+}> = [
   { permission: "bot.create", label: "Create bots", group: "Write" },
   { permission: "server.create", label: "Create servers", group: "Write" },
   { permission: "server.invite", label: "Invite friends to servers", group: "Write" },
   { permission: "message.send", label: "Send messages", group: "Write" },
+  {
+    permission: "sdk.write",
+    label: "SDK write",
+    group: "Write",
+    description: "Send messages and update profile, friends, pages, and memes.",
+    fixedPerMinute: RATE_LIMITS["sdk:write"].max,
+  },
   { permission: "machine.read", label: "List machines", group: "Read" },
   { permission: "friend.read", label: "List friends", group: "Read" },
   { permission: "server.read", label: "List servers and members", group: "Read" },
-] as const
+  {
+    permission: "sdk.read",
+    label: "SDK read",
+    group: "Read",
+    description: "Read channels, messages, pages, and live updates.",
+    fixedPerMinute: RATE_LIMITS["sdk:read"].max,
+  },
+]
 const permissionColors: Record<"Read" | "Write", CSSProperties & { "--forum-tag-hue": number }> = {
   Read: { "--forum-tag-hue": 145 },
   Write: { "--forum-tag-hue": 30 },
@@ -49,15 +81,26 @@ function expiryLabel(code: AutomationAccessCode) {
 
 type DraftPolicy = { enabled: boolean; limit: string; period: AutomationPermissionPolicy["period"] }
 
+const isSdkPermission = (permission: AutomationPermission) =>
+  (AUTOMATION_SDK_PERMISSIONS as readonly string[]).includes(permission)
+
 export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
   code?: AutomationAccessCode
   pending: boolean
   onCancel: () => void
   onSave: (data: AutomationAccessCodeCreate, renew: boolean) => Promise<void>
 }) {
+  const isOnboarding = code?.purpose === "onboarding"
   const initialPolicies = permissionOptions.map(({ permission }) => {
     const existing = code?.permissions.find((policy) => policy.permission === permission)
-    return { enabled: code ? Boolean(existing) : (AUTOMATION_READ_PERMISSIONS as readonly string[]).includes(permission), limit: String(existing?.limit ?? AUTOMATION_PERMISSION_LIMITS.hour), period: existing?.period ?? "hour" }
+    const blockedByOnboarding = isOnboarding && isSdkPermission(permission)
+    return {
+      enabled: code
+        ? !blockedByOnboarding && Boolean(existing)
+        : (AUTOMATION_READ_PERMISSIONS as readonly string[]).includes(permission),
+      limit: String(existing?.limit ?? AUTOMATION_PERMISSION_LIMITS.hour),
+      period: existing?.period ?? "hour",
+    }
   })
   const [advanced, setAdvanced] = useAtom(useCreateAtom(false))
   const [name, setName] = useAtom(useCreateAtom(code?.name ?? ""))
@@ -110,14 +153,27 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           <legend className="mb-2 text-xs font-medium text-muted-foreground">
             {group === "Read" ? "View only (Read)" : "Take actions (Write)"}
           </legend>
-          {permissionOptions.map(({ permission, label, group: permissionGroup }, index) => {
+          {permissionOptions.map(({ permission, label, group: permissionGroup, description }, index) => {
           if (permissionGroup !== group) return null
           const policy = policies[index]
-          return <div key={permission} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-8">
-              <Switch checked={policy.enabled} onCheckedChange={(checked) => updatePolicy(index, { enabled: checked })} disabled={pending} />
+          const blockedByOnboarding = isOnboarding && isSdkPermission(permission)
+          const detail = blockedByOnboarding ? "Not available on onboarding codes." : description
+          const descId = detail ? `automation-perm-desc-${permission}` : undefined
+          return <div key={permission} className="space-y-0.5">
+            <label
+              className={`flex min-h-11 items-center gap-2 text-sm sm:min-h-8 ${
+                blockedByOnboarding ? "cursor-not-allowed text-muted-foreground" : "cursor-pointer"
+              }`}
+            >
+              <Switch
+                checked={policy.enabled}
+                onCheckedChange={(checked) => updatePolicy(index, { enabled: checked })}
+                disabled={pending || blockedByOnboarding}
+                aria-describedby={descId}
+              />
               {label}
             </label>
+            {detail ? <p id={descId} className="pl-10 text-xs leading-5 text-muted-foreground">{detail}</p> : null}
           </div>
         })}
         </fieldset>)}
@@ -128,10 +184,22 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         </Button>
         {advanced ? <fieldset id="automation-rate-limits" className="space-y-4" disabled={pending}>
           <legend className="mb-2 text-sm font-medium">Request limits</legend>
-          <p className="text-xs leading-5 text-muted-foreground">Each permission defaults to {AUTOMATION_PERMISSION_LIMITS.hour} requests per hour. Limits use the last hour or 24 hours. Daily limits also have a cap of {AUTOMATION_PERMISSION_LIMITS.hour} requests in the last hour.</p>
-          {permissionOptions.map(({ permission, label }, index) => {
+          <p className="text-xs leading-5 text-muted-foreground">
+            Automation permissions default to {AUTOMATION_PERMISSION_LIMITS.hour} requests per hour (daily limits
+            also cap the last hour at {AUTOMATION_PERMISSION_LIMITS.hour}). SDK permissions use fixed per-minute
+            limits.
+          </p>
+          {permissionOptions.map(({ permission, label, fixedPerMinute }, index) => {
             const policy = policies[index]
             if (!policy.enabled) return null
+            if (fixedPerMinute !== undefined) {
+              return <div key={permission} className="flex items-center justify-between gap-4">
+                <span className="min-w-0 flex-1 text-sm">{label}</span>
+                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                  {`Fixed ${fixedPerMinute}/min`}
+                </span>
+              </div>
+            }
             return <div key={permission} className="flex items-center gap-4">
               <span className="min-w-0 flex-1 text-sm">{label}</span>
               <div className="flex shrink-0 items-center gap-2">
