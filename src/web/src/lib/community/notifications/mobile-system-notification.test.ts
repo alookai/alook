@@ -433,8 +433,14 @@ describe("mobile notification registration controller", () => {
   it("requests permission once, posts, then acknowledges the exact sent token", async () => {
     const calls: string[] = []
     const deps = registrationDeps({
-      checkPermission: vi.fn(async () => { calls.push("check"); return "prompt" as const }),
-      requestPermission: vi.fn(async () => { calls.push("request"); return "granted" as const }),
+      checkPermission: vi.fn(async () => {
+        calls.push("check")
+        return "prompt" as const
+      }),
+      requestPermission: vi.fn(async () => {
+        calls.push("request")
+        return "granted" as const
+      }),
       snapshot: vi.fn(async () => { calls.push("snapshot"); return snapshot() }),
       register: vi.fn(async () => { calls.push("post") }),
       acknowledge: vi.fn(async (token) => { calls.push(`ack:${token}`) }),
@@ -473,7 +479,10 @@ describe("mobile notification registration controller", () => {
 
     const calls: string[] = []
     const deps = registrationDeps({
-      checkPermission: vi.fn(async () => { calls.push("check"); return "prompt" as const }),
+      checkPermission: vi.fn(async () => {
+        calls.push("check")
+        return "prompt" as const
+      }),
       snapshot: vi.fn(async () => { calls.push("snapshot"); return snapshot({ previousProviderToken: token1 }) }),
       unregister: vi.fn(async (_id, proof) => { calls.push(`unregister:${proof?.providerToken}:${proof?.previousProviderToken}`) }),
       readPendingUnregistration: readPendingMobileSystemNotificationUnregistration,
