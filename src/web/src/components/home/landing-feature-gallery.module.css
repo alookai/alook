@@ -21,6 +21,7 @@
 }
 .controls {
   position: relative;
+  z-index: 1;
   margin-bottom: 32px;
 }
 /* No edge fades: the shared tray has its own rounded ends, and a fade in the
