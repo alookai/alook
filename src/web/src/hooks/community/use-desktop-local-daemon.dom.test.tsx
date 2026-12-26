@@ -2542,4 +2542,31 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       view.unmount()
     }
   })
+
+  it("returns plain automatic-setup fallback copy when reconnect capability is unavailable", async () => {
+    const localMachine = makeLocalRecord({
+      machineId: "cm_fallback_copy",
+      running: false,
+      hasLaunchRecord: true,
+    })
+    mockTauri(
+      {
+        daemon_local_machines: [localMachine],
+        daemon_runtime_capability: { available: false, reason: null, nodeVersion: null },
+      },
+      { strict: true, includeDefaultListen: false },
+    )
+
+    const outcomes: LocalReconnectOutcome[] = []
+    const view = renderCommunity(
+      <ReconnectHarness machineId="cm_fallback_copy" onOutcome={(res) => outcomes.push(res)} />,
+    )
+    fireEvent.click(screen.getByTestId("trigger-reconnect"))
+    await waitFor(() => expect(outcomes).toHaveLength(1))
+    expect(outcomes[0]).toEqual({
+      status: "fallback",
+      reason: "Automatic setup isn't available on this computer. Try restarting Alook or reconnect manually.",
+    })
+    view.unmount()
+  })
 })
