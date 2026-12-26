@@ -1,6 +1,6 @@
 "use client"
 import { useCallback, useEffect, useRef } from "react"
-import { ALOOK_STREAM_DEFAULTS, createWebWsController, type AlookStreamPhase } from "@alook/sdk/internal/web-ws"
+import { createWebWsController, WEB_WS_DEFAULTS, type WebWsPhase } from "@alook/sdk/internal/web-ws"
 import type { CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "@alook/shared/community-contract"
 import { webSdk } from "@/lib/alook-sdk"
@@ -33,14 +33,14 @@ import {
 const useLocalServices = isLocalServiceEnvironment()
 
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
-export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = ALOOK_STREAM_DEFAULTS.validationTimeoutMs
+export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = WEB_WS_DEFAULTS.validationTimeoutMs
 export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
-export const WS_ROOM_RENEW_INTERVAL_MS = ALOOK_STREAM_DEFAULTS.roomRenewIntervalMs
+export const WS_ROOM_RENEW_INTERVAL_MS = WEB_WS_DEFAULTS.roomRenewIntervalMs
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
-export type UserWsConnectionPhase = AlookStreamPhase
+export type UserWsConnectionPhase = WebWsPhase
 
 export type UseUserWsOptions = {
   viewerUserId?: string | null

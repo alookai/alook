@@ -13,7 +13,6 @@ import {
   resolveWsCtor,
   type AlookStreamDroppedFrame,
   type AlookStreamErrorContext,
-  type AlookStreamPhase,
   type AlookStreamSocketLike,
   type AlookStreamTimings,
   type AlookStreamWebSocketCtor,
@@ -31,17 +30,17 @@ export { ALOOK_STREAM_DEFAULTS }
 export type {
   AlookStreamDroppedFrame,
   AlookStreamErrorContext,
-  AlookStreamPhase,
   AlookStreamSocketLike,
   AlookStreamWebSocketCtor,
 }
 
+export type AlookStreamPhase = "disconnected" | "reconnecting" | "authenticated"
 export type AlookStreamEvent = CommunityWsEvent
 export type AlookStreamMessage = AlookStreamEvent | (Record<string, unknown> & { type: string })
 export type AlookStreamOutboundFrame = UserWsClientActivityFrame | { type: string; [key: string]: unknown }
 export type AlookStreamListener<T = AlookStreamMessage> = (event: T) => void | Promise<void>
 
-export type AlookStreamOptions = Omit<AlookStreamTimings, "validationTimeoutMs"> & {
+export type AlookStreamOptions = AlookStreamTimings & {
   baseUrl?: string
   token?: string | (() => string)
   auth?: AlookAuthAdapter
@@ -54,7 +53,7 @@ export type AlookStreamOptions = Omit<AlookStreamTimings, "validationTimeoutMs">
   onAuthenticated?: (info: { isReconnect: boolean; reconnectDurationMs: number }) => void
   onReconnect?: (info: { reconnectDurationMs: number }) => void
   onDisconnect?: () => void
-  onError?: (error: unknown, context: Omit<AlookStreamErrorContext, "async" | "frame">) => void
+  onError?: (error: unknown, context: AlookStreamErrorContext) => void
   onContractMismatch?: (peerVersion: number) => void
   onDroppedFrame?: (info: AlookStreamDroppedFrame) => void
 }
@@ -79,7 +78,7 @@ export type AlookStream = {
   on(type: string, listener: AlookStreamListener<AlookStreamMessage>): () => void
   /** Subscribes to every decoded wire frame (batch envelopes are delivered as-is without duplicate child calls). */
   onAny(listener: AlookStreamListener<AlookStreamMessage>): () => void
-  getPhase(): AlookStreamPhase | null
+  getPhase(): AlookStreamPhase
   isAuthenticated(): boolean
 }
 
@@ -95,7 +94,7 @@ export function createAlookStream(options: AlookStreamOptions = {}): AlookStream
   const typeListeners = new Map<string, Set<AlookStreamListener<never>>>()
   const anyListeners = new Set<AlookStreamListener<AlookStreamMessage>>()
 
-  const reportError = (error: unknown, ctx: Omit<AlookStreamErrorContext, "async" | "frame">) => {
+  const reportError = (error: unknown, ctx: AlookStreamErrorContext) => {
     options.onError?.(error, ctx)
   }
 
@@ -129,15 +128,33 @@ export function createAlookStream(options: AlookStreamOptions = {}): AlookStream
   }
 
   const engine = createStreamEngine({
-    ...options,
     transport,
     baseUrl,
+    WebSocket: options.WebSocket,
+    clientKind: options.clientKind,
     getCommunityContract: () => options.communityContract ?? COMMUNITY_CONTRACT_VERSION,
+    tokenTimeoutMs: options.tokenTimeoutMs,
+    connectTimeoutMs: options.connectTimeoutMs,
+    reconnectInitMs: options.reconnectInitMs,
+    reconnectMaxMs: options.reconnectMaxMs,
+    heartbeatIntervalMs: options.heartbeatIntervalMs,
+    livenessIntervalMs: options.livenessIntervalMs,
+    livenessTimeoutMs: options.livenessTimeoutMs,
+    roomRenewIntervalMs: options.roomRenewIntervalMs,
+    maxPendingAdmissions: options.maxPendingAdmissions,
     onMessage: (msg) => { dispatch(msg as AlookStreamMessage) },
+    onPhaseChange: (phase) => {
+      if (phase === "authenticated" || phase === "reconnecting") options.onPhaseChange?.(phase)
+    },
     onAuthenticated: (info) => {
       options.onAuthenticated?.(info)
-      if (info.isReconnect) options.onReconnect?.({ reconnectDurationMs: info.reconnectDurationMs })
+      if (info.isReconnect && engine.isAuthenticated()) {
+        options.onReconnect?.({ reconnectDurationMs: info.reconnectDurationMs })
+      }
     },
+    onDisconnect: options.onDisconnect,
+    onContractMismatch: options.onContractMismatch,
+    onDroppedFrame: options.onDroppedFrame,
     onError: (err, ctx) => reportError(err, { phase: ctx.phase, status: ctx.status, eventType: ctx.eventType }),
   })
 
@@ -171,7 +188,10 @@ export function createAlookStream(options: AlookStreamOptions = {}): AlookStream
       anyListeners.add(listener)
       return () => { anyListeners.delete(listener) }
     },
-    getPhase: engine.getPhase,
+    getPhase: (): AlookStreamPhase => {
+      const phase = engine.getPhase()
+      return phase === "authenticated" || phase === "reconnecting" ? phase : "disconnected"
+    },
     isAuthenticated: engine.isAuthenticated,
   }
 }

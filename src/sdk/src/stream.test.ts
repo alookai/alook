@@ -8,7 +8,13 @@ import {
 } from "@alook/shared/community-contract"
 import { createAlookClient } from "./client"
 import { createWebWsController } from "./internal-web-ws"
-import { createAlookStream, type AlookStreamOutboundFrame, type AlookStreamSocketLike } from "./stream"
+import {
+  ALOOK_STREAM_DEFAULTS,
+  createAlookStream,
+  type AlookStreamOptions,
+  type AlookStreamOutboundFrame,
+  type AlookStreamSocketLike,
+} from "./stream"
 import { createAlookTransport, tokenAuth } from "./transport"
 
 class FakeSocket implements AlookStreamSocketLike {
@@ -426,5 +432,110 @@ describe("createAlookStream", () => {
     })
     ctrl.resetAccount()
     ctrl.close()
+  })
+
+  it("ignores injected internal engine options and omits internal defaults on public createAlookStream", async () => {
+    expect("validationTimeoutMs" in ALOOK_STREAM_DEFAULTS).toBe(false)
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes({ userId: "real-u1", token: "wst1.real" }))
+    const injected = {
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      isPaused: () => true,
+      isOffline: () => true,
+      resolveCredentials: () => ({ userId: "evil", token: "evil" }),
+    } as unknown as AlookStreamOptions
+
+    const stream = createAlookStream(injected)
+    expect(stream.getPhase()).toBe("disconnected")
+    stream.start()
+    await flush()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(FakeSocket.instances[0]?.url).toBe("wss://alook.test/api/ws/user?userId=real-u1")
+    stream.close()
+  })
+
+  it("resets phase on close() without spurious callback and re-emits phases on restart", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const phases: string[] = []
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onPhaseChange: (p) => { phases.push(p) },
+    })
+
+    expect(stream.getPhase()).toBe("disconnected")
+    stream.start()
+    await flush()
+    FakeSocket.instances[0]!.emitAuthOk()
+    expect(stream.getPhase()).toBe("authenticated")
+
+    stream.close()
+    expect(stream.getPhase()).toBe("disconnected")
+    expect(phases).toEqual(["reconnecting", "authenticated"])
+
+    stream.start()
+    await flush()
+    FakeSocket.instances[1]!.emitAuthOk()
+    expect(phases).toEqual(["reconnecting", "authenticated", "reconnecting", "authenticated"])
+    stream.close()
+  })
+
+  it("stops heartbeat before onDisconnect and safely catches circular JSON in send()", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onError = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      heartbeatIntervalMs: 500,
+      onError,
+      onDisconnect: () => { vi.advanceTimersByTime(1_500) },
+    })
+
+    stream.start()
+    await flush()
+    const ws1 = FakeSocket.instances[0]!
+    ws1.emitAuthOk()
+    const circular: Record<string, unknown> = { type: "client.activity" }
+    circular.self = circular
+    expect(stream.send(circular as AlookStreamOutboundFrame)).toBe(false)
+    expect(onError).toHaveBeenCalledWith(expect.any(TypeError), { phase: "send" })
+
+    const sentBeforeClose = ws1.sent.length
+    ws1.emitClose(1006, "drop")
+    expect(ws1.sent.length).toBe(sentBeforeClose)
+    stream.close()
+  })
+
+  it("skips onReconnect when onAuthenticated synchronously closes the stream", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onReconnect = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onReconnect,
+      onAuthenticated: ({ isReconnect }) => {
+        if (isReconnect) stream.close()
+      },
+    })
+
+    stream.start()
+    await flush()
+    FakeSocket.instances[0]!.emitAuthOk()
+    FakeSocket.instances[0]!.emitClose(1006, "drop")
+    await vi.advanceTimersByTimeAsync(2_000)
+    await flush()
+    FakeSocket.instances[1]!.emitAuthOk()
+
+    expect(onReconnect).not.toHaveBeenCalled()
+    expect(stream.isAuthenticated()).toBe(false)
   })
 })

@@ -4,6 +4,7 @@ import {
   communityBrowserEventBatchType,
   isCommunityBrowserEventBatchCandidate,
   isCommunityEventCandidate,
+  isRecord,
   parseCommunityBrowserEventBatchVersion,
   type CommunityBrowserEventFailureReason,
   type CommunityContract,
@@ -40,11 +41,10 @@ export function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 }
 
 export function isPlainOutboundFrame(value: unknown): value is Record<string, unknown> & { type: string } {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  if (!isRecord(value)) return false
   const proto = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) return false
-  const type = (value as Record<string, unknown>).type
-  return typeof type === "string" && type.length > 0
+  return typeof value.type === "string" && value.type.length > 0
 }
 
 export function parseStreamFrame(raw: unknown): ParsedStreamFrame {
@@ -56,17 +56,14 @@ export function parseStreamFrame(raw: unknown): ParsedStreamFrame {
   } catch {
     return { kind: "drop", reason: "invalid-json" }
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { kind: "drop", reason: "non-object" }
+  if (!isRecord(parsed)) return { kind: "drop", reason: "non-object" }
+  if (parsed.type === "auth.error") return { kind: "auth.error", communityContract: parsed.communityContract }
+  if (typeof parsed.type !== "string" || parsed.type.length === 0) {
+    return { kind: "drop", reason: "missing-type", frame: parsed }
   }
-  const msg = parsed as Record<string, unknown>
-  if (msg.type === "auth.error") return { kind: "auth.error", communityContract: msg.communityContract }
-  if (typeof msg.type !== "string" || msg.type.length === 0) {
-    return { kind: "drop", reason: "missing-type", frame: msg }
-  }
-  if (msg.type === "connection.pong") return { kind: "connection.pong", msg }
-  if (msg.type === "auth.ok") return { kind: "auth.ok", msg }
-  return { kind: "message", msg: msg as Record<string, unknown> & { type: string } }
+  if (parsed.type === "connection.pong") return { kind: "connection.pong", msg: parsed }
+  if (parsed.type === "auth.ok") return { kind: "auth.ok", msg: parsed }
+  return { kind: "message", msg: parsed as Record<string, unknown> & { type: string } }
 }
 
 export function checkCommunityFrame(

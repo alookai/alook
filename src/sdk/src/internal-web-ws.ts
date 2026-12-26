@@ -1,14 +1,14 @@
 import {
-  ALOOK_STREAM_DEFAULTS,
   createStreamEngine,
-  type AlookStreamErrorContext,
-  type AlookStreamPhase,
+  WEB_WS_DEFAULTS,
   type StreamEngineConfig,
   type StreamEngineCredentials,
+  type StreamEngineErrorContext,
+  type WebWsPhase,
 } from "./stream-engine"
 
-export { ALOOK_STREAM_DEFAULTS }
-export type { AlookStreamErrorContext, AlookStreamPhase, StreamEngineCredentials }
+export { WEB_WS_DEFAULTS }
+export type { StreamEngineCredentials, StreamEngineErrorContext, WebWsPhase }
 
 export type WebWsControllerOptions = Omit<StreamEngineConfig, "baseUrl">
 
