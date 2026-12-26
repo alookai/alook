@@ -74,23 +74,20 @@ export function ingestMessages(
   const verifiedProfiles = options?.alreadyValidated
     ? profiles
     : profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
-  const resources: CommunityMessageResource[] = []
-  for (const message of messages) {
-    const incomingThreadRetained = typeof message === "object" && message !== null
-      && retainedThreadResources.has(message as CommunityMessageResource)
-    const resource = options?.alreadyValidated
-      ? (message as CommunityMessageResource)
-      : CommunityMessageResourceSchema.parse(message)
-    if (typeof channelId === "string") {
-      if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
-    } else if (!channelId.has(resource.channelId)) {
-      continue
-    }
-    const effective = effectiveMessageResource(registry, resource)
-    if (incomingThreadRetained) retainedThreadResources.add(effective)
-    resources.push(effective)
-  }
-  if (typeof channelId !== "string" && resources.length === 0) return
+  const resources = messages.map(message => {
+      const incomingThreadRetained = typeof message === "object" && message !== null
+        && retainedThreadResources.has(message as CommunityMessageResource)
+      const resource = options?.alreadyValidated
+        ? (message as CommunityMessageResource)
+        : CommunityMessageResourceSchema.parse(message)
+      const inScope = typeof channelId === "string"
+        ? resource.channelId === channelId
+        : channelId.has(resource.channelId)
+      if (!inScope) throw new Error("Message channel mismatch")
+      const effective = effectiveMessageResource(registry, resource)
+      if (incomingThreadRetained) retainedThreadResources.add(effective)
+      return effective
+    })
   return ingestMessageResources(registry, resources, verifiedProfiles)
 }
 
