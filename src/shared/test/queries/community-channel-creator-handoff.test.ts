@@ -288,7 +288,7 @@ describe("community channel creator handoff", () => {
         VALUES
           ('sm-alice', 's1', 'alice', 'owner', 0, '2026-01-01T00:00:00.000Z'),
           ('sm-bob', 's1', 'bob', 'member', 1, '2026-01-01T00:00:01.000Z'),
-          ('sm-bot', 's1', 'bot', 'member', 1, '2026-01-01T00:00:02.000Z'),
+          ('sm-bot', 's1', 'bot', 'member', 0, '2026-01-01T00:00:02.000Z'),
           ('sm-deleted', 's1', 'deleted-human', 'member', 1, '2026-01-01T00:00:03.000Z');
         INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
         INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES

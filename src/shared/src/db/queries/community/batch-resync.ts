@@ -11,6 +11,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
+import { effectiveBotFlagSql } from "./channel-readable-sql";
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -81,8 +82,14 @@ export async function listAccessVisibleAnchorScopesForUsers(
         memberRole: communityServerMember.role,
         viewerIsBot: user.isBot,
         viewerOwnerUserId: user.ownerUserId,
-        botOwnerHideMyBots: resyncBotOwnerMember.hideMyBots,
-        botOwnerAllowInPrivate: resyncBotOwnerMember.allowBotInPrivateWithoutOwner,
+        botOwnerHideMyBots: effectiveBotFlagSql(
+          resyncBotOwnerMember.id,
+          communityServerMember.hideMyBots,
+        ).as("resync_bot_hide_my_bots"),
+        botOwnerAllowInPrivate: effectiveBotFlagSql(
+          resyncBotOwnerMember.id,
+          communityServerMember.allowBotInPrivateWithoutOwner,
+        ).as("resync_bot_allow_private"),
         botOwnerAccessId: sql<string | null>`${resyncBotOwnerAccess.id}`.as("resync_bot_owner_access_id"),
       })
       .from(communityServerMember)

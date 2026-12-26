@@ -8,8 +8,7 @@ import {
 } from "./thread-pin";
 import { deactivateParticipatingCursorsBuilder, upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { sortServerRailRows } from "../../../community/server-rail";
-import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
-import type { SQLWrapper } from "drizzle-orm";
+import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityBotChannelFollow,
@@ -43,8 +42,10 @@ import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { dmPeerReadableSql } from "./dm";
-import { channelReadableSql } from "./channel-readable-sql";
-export { channelReadableSql } from "./channel-readable-sql";
+import { channelReadableSql, effectiveBotFlagSql,
+  VIEWER_BOT_OWNER_ACCESS, VIEWER_BOT_OWNER_MEMBER, VIEWER_BOT_VISIBILITY_COLUMNS } from "./channel-readable-sql";
+export { channelReadableSql,
+  VIEWER_BOT_OWNER_ACCESS, VIEWER_BOT_OWNER_MEMBER, VIEWER_BOT_VISIBILITY_COLUMNS } from "./channel-readable-sql";
 import type { ChannelCategoryMove } from "../../../community/channel-order";
 
 export function channelColumns<T extends typeof communityChannel>(table: T) {
@@ -604,7 +605,16 @@ export async function deleteChannelMemberAndChildParticipants(
             AND (target_channel.server_id IS NULL OR surviving_server_member.user_id IS NOT NULL)
             AND (
               surviving_user.isBot = 0
-              OR (target_channel.server_id IS NOT NULL AND COALESCE(surviving_bot_owner.hide_my_bots, 1) = 1 AND COALESCE(surviving_user."ownerUserId", '') != ${userId})
+              OR (
+                target_channel.server_id IS NOT NULL
+                AND COALESCE(surviving_user."ownerUserId", '') != ${userId}
+                AND (
+                  CASE
+                    WHEN surviving_bot_owner.id IS NULL THEN 1
+                    ELSE COALESCE(surviving_server_member.hide_my_bots, 1)
+                  END
+                ) = 1
+              )
               OR (
                 target_channel.server_id IS NULL
                 AND COALESCE(surviving_user."ownerUserId", '') != ${userId}
@@ -950,17 +960,6 @@ export async function filterChannelVisibleUserIds(
  */
 export type CommunityChannelRow = NonNullable<Awaited<ReturnType<typeof getChannel>>>;
 
-export const VIEWER_BOT_OWNER_MEMBER = alias(communityServerMember, "viewer_bot_owner_member");
-export const VIEWER_BOT_OWNER_ACCESS = alias(communityChannelMember, "viewer_bot_owner_access");
-
-export const VIEWER_BOT_VISIBILITY_COLUMNS = {
-  viewerIsBot: user.isBot,
-  viewerOwnerUserId: user.ownerUserId,
-  botOwnerHideMyBots: VIEWER_BOT_OWNER_MEMBER.hideMyBots,
-  botOwnerAllowInPrivate: VIEWER_BOT_OWNER_MEMBER.allowBotInPrivateWithoutOwner,
-  botOwnerAccessId: sql<string | null>`${VIEWER_BOT_OWNER_ACCESS.id}`.as("viewer_bot_owner_access_id"),
-} as const;
-
 const VIEWER_SERVER_CHANNEL_COLUMNS = {
   ...CHANNEL_COLUMNS,
   categoryPrivate: communityCategory.private,
@@ -1262,7 +1261,7 @@ function queryServerMembersWithBotOwner(
       role: communityServerMember.role,
       isBot: user.isBot,
       ownerRole: ownerMember.role,
-      ownerHideMyBots: ownerMember.hideMyBots,
+      ownerHideMyBots: effectiveBotFlagSql(ownerMember.id, communityServerMember.hideMyBots).as("effective_hide_my_bots"),
     })
     .from(communityServerMember)
     .crossJoin(user)

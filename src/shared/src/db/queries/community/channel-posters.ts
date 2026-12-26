@@ -14,6 +14,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
+import { effectiveBotFlagSql } from "./channel-readable-sql";
 
 export type ChannelScopeDescriptor = {
   id: string;
@@ -131,7 +132,10 @@ export async function listChannelRelationMembers(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
-      ownerHideMyBots: ownerMember.hideMyBots,
+      ownerHideMyBots: effectiveBotFlagSql(
+        ownerMember.id,
+        communityServerMember.hideMyBots,
+      ).as("effective_hide_my_bots"),
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
@@ -244,7 +248,7 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
               isNull(permNoneRow.id),
               or(
                 sql`COALESCE(${user.isBot}, 0) = 0`,
-                sql`COALESCE(${ownerMember.hideMyBots}, 0) = 1`,
+                sql`CASE WHEN ${ownerMember.id} IS NULL THEN 0 ELSE COALESCE(${communityServerMember.hideMyBots}, 0) END = 1`,
                 isNotNull(posterRow.id),
                 isNotNull(permReadRow.id),
               ),

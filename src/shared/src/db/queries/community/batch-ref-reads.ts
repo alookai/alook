@@ -28,6 +28,7 @@ import {
   buildServerRailSnapshotStatements,
   projectServerRailSnapshot,
 } from "./server-rail";
+import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { buildUserServerSummariesQuery } from "./server";
 
 const refAccessMember = aliasedTable(communityChannelMember, "ref_access_member");
@@ -134,8 +135,14 @@ export async function batchResolveRefContainersAndTopLevelChannels(
             viewerUserId: sql<string | null>`${user.id}`.as("viewer_user_id"),
             viewerIsBot: sql<number | null>`${user.isBot}`.as("viewer_is_bot"),
             viewerOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("viewer_owner_user_id"),
-            botOwnerHideMyBots: refBotOwnerMember.hideMyBots,
-            botOwnerAllowInPrivate: refBotOwnerMember.allowBotInPrivateWithoutOwner,
+            botOwnerHideMyBots: effectiveBotFlagSql(
+              refBotOwnerMember.id,
+              communityServerMember.hideMyBots,
+            ).as("ref_bot_hide_my_bots"),
+            botOwnerAllowInPrivate: effectiveBotFlagSql(
+              refBotOwnerMember.id,
+              communityServerMember.allowBotInPrivateWithoutOwner,
+            ).as("ref_bot_allow_private"),
             botOwnerAccessId: sql<string | null>`${refBotOwnerAccess.id}`.as("ref_bot_owner_access_id"),
             accessMemberId: sql<string | null>`${refAccessMember.id}`.as("access_member_id"),
             permRelation: sql<string | null>`${refPermMember.relation}`.as("perm_relation"),

@@ -45,6 +45,8 @@ describe("member-bot-visibility SQLite property invariants", () => {
           fc.record({
             hideMyBots: fc.boolean(),
             allowInPrivateWithoutOwner: fc.boolean(),
+            ownerDefaultHideMyBots: fc.boolean(),
+            ownerDefaultAllowInPrivate: fc.boolean(),
             ownerInServer: fc.boolean(),
             hasOtherCoMember: fc.boolean(),
           }),
@@ -69,14 +71,20 @@ describe("member-bot-visibility SQLite property invariants", () => {
           servers.forEach((srv, idx) => {
             const sid = `srv_${idx}`
             insertServer.run(sid, `Server${idx}`, "owner_1")
-            insertMember.run(`m_bot_${idx}`, sid, "bot_1", 0, 0)
+            insertMember.run(
+              `m_bot_${idx}`,
+              sid,
+              "bot_1",
+              srv.hideMyBots ? 1 : 0,
+              srv.allowInPrivateWithoutOwner ? 1 : 0,
+            )
             if (srv.ownerInServer) {
               insertMember.run(
                 `m_owner_${idx}`,
                 sid,
                 "owner_1",
-                srv.hideMyBots ? 1 : 0,
-                srv.allowInPrivateWithoutOwner ? 1 : 0,
+                srv.ownerDefaultHideMyBots ? 1 : 0,
+                srv.ownerDefaultAllowInPrivate ? 1 : 0,
               )
               if (!srv.hideMyBots) expectedVisibleServers.add(sid)
             }

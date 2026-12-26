@@ -186,7 +186,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
        VALUES ('sm_oa', 'srv_open', 'admin_u', 'owner', 1, ?),
               ('sm_oo', 'srv_open', 'owner_u', 'member', 0, ?),
               ('sm_os', 'srv_open', 'stranger_u', 'member', 1, ?),
-              ('sm_ob', 'srv_open', 'bot_stealth', 'member', 1, ?)`,
+              ('sm_ob', 'srv_open', 'bot_stealth', 'member', 0, ?)`,
     ).run(oldIso, oldIso, oldIso, oldIso)
 
     sqlite.prepare(
@@ -1529,6 +1529,183 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         DELETE FROM community_user_profile WHERE user_id = 'bot_orphan';
         DELETE FROM user WHERE id IN ('bot_orphan', 'owner_orphan_u');
       `)
+    }
+  })
+
+  it("PR 2 per-bot server preferences: independent PATCH /bots/:botId, mixed-server masking, selective WS fanout, overwrite sugar, and authz guards", async () => {
+    const wsPayloads = getWsPayloads()
+    sqlite.exec(`
+      DELETE FROM community_server_ban WHERE server_id = 'srv_hidden' AND user_id = 'bot_ban_target';
+      INSERT OR REPLACE INTO community_server_member (id, server_id, user_id, role, hide_my_bots, allow_bot_in_private_without_owner, joined_at)
+      VALUES ('sm_sib_pr2', 'srv_hidden', 'bot_ban_target', 'member', 1, 0, '${oldIso}');
+    `)
+    try {
+      // Ensure baseline: srv_hidden defaults to hidden for owner_u and both owned bots.
+      expect((await setHideMyBots(true)).status).toBe(200)
+
+      // 1. GET single & batch preferences return botPreferences for both owned bots.
+      const single = await expectJson<{
+        hideMyBots: boolean
+        botPreferences: Array<{
+          botId: string
+          hideMyBots: boolean
+          allowBotInPrivateWithoutOwner: boolean
+        }>
+      }>(await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences"))
+      expect(single.hideMyBots).toBe(true)
+      expect(single.botPreferences.map((b) => b.botId).sort()).toEqual([
+        "bot_ban_target",
+        "bot_stealth",
+      ])
+      expect(single.botPreferences.every((b) => b.hideMyBots && !b.allowBotInPrivateWithoutOwner)).toBe(true)
+
+      const batch = await expectJson<{
+        preferences: Array<{ serverId: string; botPreferences: Array<{ botId: string }> }>
+      }>(await humanReq("tok-owner", "/api/community/servers/my-preferences"))
+      const hiddenEntry = batch.preferences.find((p) => p.serverId === "srv_hidden")
+      expect(hiddenEntry?.botPreferences.map((b) => b.botId).sort()).toEqual([
+        "bot_ban_target",
+        "bot_stealth",
+      ])
+
+      // 2. Per-bot PATCH reveals bot_stealth ONLY while bot_ban_target and owner default stay hidden.
+      wsPayloads.length = 0
+      const botPatch = await expectJson<{
+        serverId: string
+        botId: string
+        hideMyBots: boolean
+        allowBotInPrivateWithoutOwner: boolean
+      }>(
+        await humanReq(
+          "tok-owner",
+          "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+          "PATCH",
+          { hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+        ),
+      )
+      expect(botPatch).toEqual({
+        serverId: "srv_hidden",
+        botId: "bot_stealth",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+      })
+
+      // WS fanout only fires for bot_stealth (never for sibling bot_ban_target).
+      const profileUpdateIds = wsPayloads
+        .map((p) => (typeof p.body === "string" ? JSON.parse(p.body) : p.body) as Record<string, unknown>)
+        .map((b) => (b.payload ?? b.message ?? b) as Record<string, unknown>)
+        .filter((e) => e?.type === WS_EVENTS.PROFILE_UPDATE)
+        .map((e) => e.userId)
+      expect(profileUpdateIds).toContain("bot_stealth")
+      expect(profileUpdateIds).not.toContain("bot_ban_target")
+
+      // Non-owner members list & profile API in srv_hidden reveal bot_stealth as bot while masking bot_ban_target as human!
+      const membersBody = await expectJson<{
+        members: Array<{ userId: string }>
+        resources?: { profiles?: Array<{ id: string; kind: string }> }
+      }>(await humanReq("tok-stranger", "/api/community/servers/srv_hidden/members"))
+      expect(membersBody.members.some((m) => m.userId === "bot_stealth")).toBe(true)
+      expect(membersBody.members.some((m) => m.userId === "bot_ban_target")).toBe(true)
+      if (membersBody.resources?.profiles) {
+        expect(membersBody.resources.profiles.find((p) => p.id === "bot_stealth")?.kind).toBe("bot")
+        expect(membersBody.resources.profiles.find((p) => p.id === "bot_ban_target")?.kind).toBe("human")
+      }
+      const stealthProfile = await expectJson<{ kind: string }>(
+        await humanReq("tok-stranger", "/api/community/users/bot_stealth/profile?serverId=srv_hidden"),
+      )
+      const siblingProfile = await expectJson<{ kind: string }>(
+        await humanReq("tok-stranger", "/api/community/users/bot_ban_target/profile?serverId=srv_hidden"),
+      )
+      expect(stealthProfile.kind).toBe("bot")
+      expect(siblingProfile.kind).toBe("human")
+
+      // No-op per-bot PATCH emits 0 WS fanout frames.
+      wsPayloads.length = 0
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { hideMyBots: false },
+          )
+        ).status,
+      ).toBe(200)
+      expect(wsPayloads).toHaveLength(0)
+
+      // 3. Server-level overwrite sugar flips bot_stealth back to hidden even when owner default was already true!
+      wsPayloads.length = 0
+      const overwrite = await expectJson<{
+        hideMyBots: boolean
+        botPreferences: Array<{ botId: string; hideMyBots: boolean }>
+      }>(await setHideMyBots(true))
+      expect(overwrite.hideMyBots).toBe(true)
+      expect(overwrite.botPreferences.every((b) => b.hideMyBots)).toBe(true)
+      const overwriteProfileIds = wsPayloads
+        .map((p) => (typeof p.body === "string" ? JSON.parse(p.body) : p.body) as Record<string, unknown>)
+        .map((b) => (b.payload ?? b.message ?? b) as Record<string, unknown>)
+        .filter((e) => e?.type === WS_EVENTS.PROFILE_UPDATE)
+        .map((e) => e.userId)
+      expect(overwriteProfileIds).toContain("bot_stealth")
+      expect(overwriteProfileIds).not.toContain("bot_ban_target")
+
+      // 4. Negative authz & validation guards on per-bot route.
+      expect(
+        (
+          await humanReq(
+            "tok-outsider",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { hideMyBots: false },
+          )
+        ).status,
+      ).toBe(403)
+      expect(
+        (
+          await humanReq(
+            "tok-friend",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { hideMyBots: false },
+          )
+        ).status,
+      ).toBe(404)
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_open/my-preferences/bots/bot_ban_target",
+            "PATCH",
+            { hideMyBots: false },
+          )
+        ).status,
+      ).toBe(404)
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "PATCH",
+            {},
+          )
+        ).status,
+      ).toBe(400)
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { hideMyBots: "yes" },
+          )
+        ).status,
+      ).toBe(400)
+    } finally {
+      sqlite.exec(`DELETE FROM community_server_member WHERE id = 'sm_sib_pr2';`)
+      await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences", "PATCH", {
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: false,
+      })
     }
   })
 })

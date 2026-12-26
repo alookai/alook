@@ -32,9 +32,14 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     name: "Alook Studio",
     initial: "A",
     official: true,
-    hideMyBots: false,
-    allowBotInPrivateWithoutOwner: true,
+    hideMyBots: true,
+    allowBotInPrivateWithoutOwner: false,
     memberOwnedBotIds: ["bot-alli", "bot-evan", "bot-claudette"],
+    botPreferences: [
+      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+      { botId: "bot-evan", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+      { botId: "bot-claudette", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+    ],
   },
   {
     id: "srv-memobase",
@@ -43,6 +48,10 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
     memberOwnedBotIds: ["bot-alli", "bot-evan"],
+    botPreferences: [
+      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+      { botId: "bot-evan", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+    ],
   },
   {
     id: "srv-design",
@@ -51,6 +60,9 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
     memberOwnedBotIds: ["bot-alli"],
+    botPreferences: [
+      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+    ],
   },
   {
     id: "srv-founders",
@@ -59,6 +71,7 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
     memberOwnedBotIds: [],
+    botPreferences: [],
   },
   {
     id: "srv-ops",
@@ -67,6 +80,9 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     hideMyBots: false,
     allowBotInPrivateWithoutOwner: false,
     memberOwnedBotIds: ["bot-claudette"],
+    botPreferences: [
+      { botId: "bot-claudette", hideMyBots: false, allowBotInPrivateWithoutOwner: false },
+    ],
   },
 ]
 const DEMO_PLUGINS: PiiPlugin[] = [
@@ -226,7 +242,7 @@ function PrivacyPanelShowcase({
     <div
       data-alook="app-shell"
       data-tn-mode={mode}
-      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex min-h-screen w-full flex-col bg-background text-foreground`}
+      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex h-screen w-full flex-col bg-background text-foreground`}
     >
       {mobile ? <HomeMobileHeader title="Privacy" onBack={fn()} /> : null}
       <DemoLocalFiltersContent
@@ -258,7 +274,7 @@ function BotVisibilityShowcase({
     <div
       data-alook="app-shell"
       data-tn-mode={mode}
-      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex min-h-screen w-full flex-col bg-background text-foreground`}
+      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex h-screen w-full flex-col bg-background text-foreground`}
     >
       <PrivacyPageShell
         activeTab={tab}
@@ -273,11 +289,65 @@ function BotVisibilityShowcase({
             selectedServerId={serverId}
             onSelectServer={setServerId}
             onToggleHideMyBots={(id, checked) => {
-              setServers((prev) => prev.map((item) => (item.id === id ? { ...item, hideMyBots: checked } : item)))
+              setServers((prev) =>
+                prev.map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        hideMyBots: checked,
+                        botPreferences: item.botPreferences?.map((bp) => ({
+                          ...bp,
+                          hideMyBots: checked,
+                        })),
+                      }
+                    : item,
+                ),
+              )
             }}
             onToggleAllowWithoutOwner={(id, checked) => {
               setServers((prev) =>
-                prev.map((item) => (item.id === id ? { ...item, allowBotInPrivateWithoutOwner: checked } : item)),
+                prev.map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        allowBotInPrivateWithoutOwner: checked,
+                        botPreferences: item.botPreferences?.map((bp) => ({
+                          ...bp,
+                          allowBotInPrivateWithoutOwner: checked,
+                        })),
+                      }
+                    : item,
+                ),
+              )
+            }}
+            onToggleBotHide={(id, botId, checked) => {
+              setServers((prev) =>
+                prev.map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        botPreferences: item.botPreferences?.map((bp) =>
+                          bp.botId === botId ? { ...bp, hideMyBots: checked } : bp,
+                        ),
+                      }
+                    : item,
+                ),
+              )
+            }}
+            onToggleBotAllowWithoutOwner={(id, botId, checked) => {
+              setServers((prev) =>
+                prev.map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        botPreferences: item.botPreferences?.map((bp) =>
+                          bp.botId === botId
+                            ? { ...bp, allowBotInPrivateWithoutOwner: checked }
+                            : bp,
+                        ),
+                      }
+                    : item,
+                ),
               )
             }}
           />

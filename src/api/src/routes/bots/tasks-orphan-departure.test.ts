@@ -122,9 +122,9 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
         ('sm_owner_bug', 'srv_bug', 'u_owner', 'owner', '${t0}', 0),
         ('sm_owner_main', 'srv_main', 'u_owner', 'owner', '${t0}', 0),
         ('sm_other_main', 'srv_main', 'u_other', 'member', '${t0}', 0),
-        ('sm_jarvis_main', 'srv_main', 'b_jarvis', 'member', '${t0}', 1),
-        ('sm_maia_main', 'srv_main', 'b_maia', 'member', '${t0}', 1),
-        ('sm_other_bot', 'srv_main', 'b_other', 'member', '${t0}', 1);
+        ('sm_jarvis_main', 'srv_main', 'b_jarvis', 'member', '${t0}', 0),
+        ('sm_maia_main', 'srv_main', 'b_maia', 'member', '${t0}', 0),
+        ('sm_other_bot', 'srv_main', 'b_other', 'member', '${t0}', 0);
       INSERT INTO community_category (id, server_id, name, position, private) VALUES
         ('cat_priv', 'srv_main', 'Private', 1, 1);
       INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
@@ -223,7 +223,7 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
     expect(taskUpdateEvents()).toEqual([expectTaskEvent("u_owner", "b_jarvis", "ch_main_pub", "msg_main_pub")])
 
     // 7. DELETE /channels/:id/posters/:userId and DELETE /channels/:id/permissions/:userId when botDefaultPermission = 'none'
-    handle.sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('sm_maia_2', 'srv_main', 'b_maia', 'member', '2026-12-20T01:05:00.000Z')").run()
+    handle.sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES ('sm_maia_2', 'srv_main', 'b_maia', 'member', 0, '2026-12-20T01:05:00.000Z')").run()
     handle.sqlite.prepare("UPDATE community_channel SET bot_default_permission = 'none' WHERE id = 'ch_main_pub'").run()
     handle.sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('cm_maia_post1', 'ch_main_pub', 'b_maia', 'poster', '2026-12-20T01:05:10.000Z')").run()
     seedMark("mk_poster_del", "b_maia", "ch_main_pub", "msg_main_pub")
@@ -316,7 +316,7 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
   it("P0-1 end-to-end: properties write/WS gating and Tasks read surfaces match Hide My Bots SSOT across server, Group DM, and owner's own bot", async () => {
     const t0 = "2026-12-20T00:00:00.000Z"
     handle.sqlite.exec(`
-      UPDATE community_server_member SET hide_my_bots = 1 WHERE id IN ('sm_owner_main', 'sm_other_main');
+      UPDATE community_server_member SET hide_my_bots = 1 WHERE id IN ('sm_owner_main', 'sm_other_main', 'sm_jarvis_main', 'sm_maia_main', 'sm_other_bot');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
         ('cm_otherbot_gdm', 'grp12345', 'b_other', 'access', '${t0}');
       INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
@@ -355,7 +355,7 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
     expect((await humanReq("GET", "/bots/tasks/msg_srv_own_bot")).status).toBe(404)
 
     // 3. Flip u_other to hide_my_bots=0 -> b_other is now visible bot -> 0 new events, 0 WS, 404 on detail (even with prior done rows!)
-    handle.sqlite.exec("UPDATE community_server_member SET hide_my_bots = 0 WHERE id = 'sm_other_main';")
+    handle.sqlite.exec("UPDATE community_server_member SET hide_my_bots = 0 WHERE id IN ('sm_other_main', 'sm_other_bot');")
     wsEvents = []
     expect((await botReq("PUT", "/messages/resolve/properties", {
       channel: "/Alook#5620/general", seq: 10, property: { type: "mark", value: true, note: "Now visible bot" },

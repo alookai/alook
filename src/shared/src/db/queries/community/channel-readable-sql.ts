@@ -9,6 +9,28 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 
+const mapNullableBool = (value: unknown): boolean | null =>
+  value === null || value === undefined ? null : value === true || value === 1;
+
+/**
+ * Resolves a bot's effective per-server boolean flag from its own
+ * `community_server_member` row, falling back to `fallbackOwnerFlag` for
+ * historical departed-bot rows and returning `null` (fail-closed) whenever the
+ * owner is absent from the server.
+ */
+export function effectiveBotFlagSql(
+  ownerMemberId: SQLWrapper,
+  botFlag: SQLWrapper,
+  fallbackOwnerFlag?: SQLWrapper,
+) {
+  const valueExpr = fallbackOwnerFlag
+    ? sql`COALESCE(${botFlag}, ${fallbackOwnerFlag})`
+    : botFlag;
+  return sql<boolean | null>`CASE WHEN ${ownerMemberId} IS NULL THEN NULL ELSE ${valueExpr} END`.mapWith(
+    mapNullableBool,
+  );
+}
+
 /** Shared flat-join server/side-thread readability predicate for `channelReadableSql` & `attachmentReadableSql`. */
 export function buildServerAnchorReadableWhereSql(refs: {
   channelServerId: SQLWrapper;
@@ -122,8 +144,10 @@ export function channelReadableSql(
     permNoneId: sql`readable_self_perm_none.id`,
     permPosterId: sql`readable_self_poster.id`,
     permReadId: sql`readable_self_perm_read.id`,
-    botOwnerHideMyBots: sql`readable_bot_owner.hide_my_bots`,
-    botOwnerAllowInPrivate: sql`readable_bot_owner.allow_bot_in_private_without_owner`,
+    botOwnerHideMyBots: sql`CASE WHEN readable_bot_owner.id IS NULL THEN NULL ELSE readable_self_member.hide_my_bots END`,
+    botOwnerAllowInPrivate: sql`
+      CASE WHEN readable_bot_owner.id IS NULL THEN NULL ELSE readable_self_member.allow_bot_in_private_without_owner END
+    `,
     ...(opts?.includeUnattendedPrivateBots ? {} : { botOwnerAccessId: sql`readable_bot_owner_access.id` }),
   });
   return sql<boolean>`(
@@ -267,8 +291,8 @@ export function createFlatChannelReadablePlan(
           permNoneId: permNone.id,
           permPosterId: permPoster.id,
           permReadId: permRead.id,
-          botOwnerHideMyBots: botOwnerSm.hideMyBots,
-          botOwnerAllowInPrivate: botOwnerSm.allowBotInPrivateWithoutOwner,
+          botOwnerHideMyBots: sql`CASE WHEN ${botOwnerSm.id} IS NULL THEN NULL ELSE ${selfSm.hideMyBots} END`,
+          botOwnerAllowInPrivate: sql`CASE WHEN ${botOwnerSm.id} IS NULL THEN NULL ELSE ${selfSm.allowBotInPrivateWithoutOwner} END`,
           botOwnerAccessId: botOwnerAccess.id,
         })}
       )
@@ -328,16 +352,26 @@ export function createAuthorVisibleBotPlan(
     channel?: { serverId: SQLWrapper; type?: SQLWrapper };
   },
 ) {
+  const botSm = alias(communityServerMember, `${prefix}_bot_sm`);
   const ownerSm = alias(communityServerMember, `${prefix}_owner_sm`);
   const friend = alias(communityFriendship, `${prefix}_fr`);
   const { author } = refs;
   const channel = refs.channel ?? { serverId: communityChannel.serverId };
 
   // Single O(1) UNIQUE seek on uq_friendship_active(MIN(requester_id, addressee_id), MAX(requester_id, addressee_id))
-  // WHERE status IN ('pending', 'accepted'), plus single O(1) UNIQUE seek on uq_server_member_server_user.
-  // Both LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
+  // WHERE status IN ('pending', 'accepted'), plus O(1) UNIQUE seeks on uq_server_member_server_user.
+  // All LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
   const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
     query
+      .leftJoin(
+        botSm,
+        and(
+          sql`+${author.isBot} = 1`,
+          isNotNull(channel.serverId),
+          eq(botSm.serverId, channel.serverId),
+          eq(botSm.userId, author.id),
+        ),
+      )
       .leftJoin(
         ownerSm,
         and(
@@ -359,11 +393,16 @@ export function createAuthorVisibleBotPlan(
         ),
       ) as TQuery;
 
+  const effectiveHideSql = sql`CASE
+    WHEN ${ownerSm.id} IS NULL THEN 1
+    ELSE COALESCE(${botSm.hideMyBots}, ${ownerSm.hideMyBots}, 1)
+  END`;
+
   const isVisibleBotWhere = sql<boolean>`(
     +${author.isBot} = 1
     AND (
       COALESCE(${author.ownerUserId}, '') = ${viewerUserId}
-      OR (${channel.serverId} IS NOT NULL AND COALESCE(${ownerSm.hideMyBots}, 1) = 0)
+      OR (${channel.serverId} IS NOT NULL AND (${effectiveHideSql}) = 0)
       OR (${channel.serverId} IS NULL AND ${friend.id} IS NOT NULL)
     )
   )`;
@@ -373,7 +412,7 @@ export function createAuthorVisibleBotPlan(
     OR (
       COALESCE(${author.ownerUserId}, '') <> ${viewerUserId}
       AND (
-        (${channel.serverId} IS NOT NULL AND COALESCE(${ownerSm.hideMyBots}, 1) = 1)
+        (${channel.serverId} IS NOT NULL AND (${effectiveHideSql}) = 1)
         OR (${channel.serverId} IS NULL AND ${friend.id} IS NULL)
       )
     )
@@ -383,3 +422,18 @@ export function createAuthorVisibleBotPlan(
 
   return { apply, isVisibleBotWhere, isHumanOrHiddenBotWhere, isVisibleBotSelect };
 }
+
+export const VIEWER_BOT_OWNER_MEMBER = alias(communityServerMember, "viewer_bot_owner_member");
+export const VIEWER_BOT_OWNER_ACCESS = alias(communityChannelMember, "viewer_bot_owner_access");
+
+export const VIEWER_BOT_VISIBILITY_COLUMNS = {
+  viewerIsBot: user.isBot,
+  viewerOwnerUserId: user.ownerUserId,
+  botOwnerHideMyBots: effectiveBotFlagSql(VIEWER_BOT_OWNER_MEMBER.id, communityServerMember.hideMyBots)
+    .as("viewer_bot_hide_my_bots"),
+  botOwnerAllowInPrivate: effectiveBotFlagSql(
+    VIEWER_BOT_OWNER_MEMBER.id,
+    communityServerMember.allowBotInPrivateWithoutOwner,
+  ).as("viewer_bot_allow_private"),
+  botOwnerAccessId: sql<string | null>`${VIEWER_BOT_OWNER_ACCESS.id}`.as("viewer_bot_owner_access_id"),
+} as const;

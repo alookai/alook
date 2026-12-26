@@ -92,8 +92,12 @@ const srvPermCols = (a: AuthAliases) => ({
   anchorCategoryPrivate: col<number | null>(a.cat.private, "k_cat_priv"),
   serverMemberId: col<string | null>(a.sm.id, "k_sm_id"),
   serverMemberRole: col<string | null>(a.sm.role, "k_sm_role"),
-  botOwnerHideMyBots: col<boolean | number | null>(a.bom.hideMyBots, "k_bo_hide"),
-  botOwnerAllowInPrivate: col<boolean | number | null>(a.bom.allowBotInPrivateWithoutOwner, "k_bo_ap"),
+  botOwnerHideMyBots: sql<boolean | number | null>`
+    CASE WHEN ${a.bom.id} IS NULL THEN NULL ELSE ${a.sm.hideMyBots} END
+  `.as("k_bo_hide"),
+  botOwnerAllowInPrivate: sql<boolean | number | null>`
+    CASE WHEN ${a.bom.id} IS NULL THEN NULL ELSE ${a.sm.allowBotInPrivateWithoutOwner} END
+  `.as("k_bo_ap"),
   botOwnerAccessId: col<string | null>(a.boa.id, "k_bo_acc_id"),
   permNoneId: col<string | null>(a.pn.id, "k_pnone_id"),
   permReadId: col<string | null>(a.pr.id, "k_pread_id"),

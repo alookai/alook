@@ -155,9 +155,9 @@ describe("resolveNotificationEligibilityForUsers", () => {
         { id: "sm_m", serverId: "srv_p", userId: "member", role: "member", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
         { id: "sm_ho", serverId: "srv_p", userId: "hidden_owner", role: "member", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
         { id: "sm_po", serverId: "srv_p", userId: "public_owner", role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
-        { id: "sm_bh", serverId: "srv_p", userId: "bot_hidden", role: "member" },
-        { id: "sm_bv", serverId: "srv_p", userId: "bot_visible", role: "member" },
-        { id: "sm_bg", serverId: "srv_p", userId: "bot_visible_grant", role: "member" },
+        { id: "sm_bh", serverId: "srv_p", userId: "bot_hidden", role: "member", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { id: "sm_bv", serverId: "srv_p", userId: "bot_visible", role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+        { id: "sm_bg", serverId: "srv_p", userId: "bot_visible_grant", role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
       ]).run();
       await db.insert(communityCategory).values({
         id: "cat_priv", serverId: "srv_p", name: "Secret", private: 1, creatorId: "owner",

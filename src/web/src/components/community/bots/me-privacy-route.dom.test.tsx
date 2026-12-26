@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   useBotPii: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
   updateServerPrivacy: vi.fn(),
+  updateBotPrivacy: vi.fn(),
   refetchPrefs: vi.fn(),
   refetchServers: vi.fn(),
   refetchBots: vi.fn(),
@@ -49,6 +50,11 @@ const mocks = vi.hoisted(() => ({
     allowBotInPrivateWithoutOwner: boolean
     unattendedPrivateChannels: []
     memberOwnedBotIds: string[]
+    botPreferences?: Array<{
+      botId: string
+      hideMyBots: boolean
+      allowBotInPrivateWithoutOwner: boolean
+    }>
   }> } | undefined,
   prefsPending: false,
   prefsError: false,
@@ -85,8 +91,10 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
   }),
   useServerPrivacyMutation: () => ({
     updateServerPrivacy: mocks.updateServerPrivacy,
+    updateBotPrivacy: mocks.updateBotPrivacy,
     isServerPending: () => false,
     pendingServerIds: new Set<string>(),
+    getPendingBotIds: () => new Set<string>(),
   }),
 }))
 
@@ -158,6 +166,7 @@ describe("MePrivacyPage", () => {
     mocks.useBotPii.mockReset()
     mocks.trackAnalyticsEvent.mockReset()
     mocks.updateServerPrivacy.mockReset()
+    mocks.updateBotPrivacy.mockReset()
     mocks.refetchPrefs.mockReset()
     mocks.refetchServers.mockReset()
     mocks.refetchBots.mockReset()
@@ -413,6 +422,61 @@ describe("MePrivacyPage", () => {
     expect(screen.getByRole("heading", { name: "Alook Studio", level: 2 })).toBeVisible()
     expect(screen.getByText(/Hidden in/)).toBeVisible()
     expect(screen.getByText(/Private invites off everywhere/)).toBeVisible()
+    view.unmount()
+  })
+
+  it("renders mixed per-bot pills, toggles individual bot switches with analytics, and stretches the visibility shell cleanly", async () => {
+    const user = setupUser()
+    mocks.prefsData = {
+      preferences: [
+        {
+          serverId: "srv-1",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot-alli", "bot-moose"],
+          botPreferences: [
+            { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+            { botId: "bot-moose", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+          ],
+        },
+      ],
+    }
+    const view = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText("1 of 2 hidden")).toBeVisible()
+    expect(screen.getByText("1 of 2 allowed")).toBeVisible()
+    expect(screen.getByText(/1 custom/)).toBeVisible()
+    expect(screen.getByTestId("community-server-bot-hide-switch-bot-alli")).toBeChecked()
+    expect(screen.getByTestId("community-server-bot-hide-switch-bot-moose")).not.toBeChecked()
+    expect(screen.getByTestId("community-server-bot-private-switch-bot-moose")).toBeChecked()
+
+    await user.click(screen.getByTestId("community-server-bot-hide-switch-bot-alli"))
+    expect(mocks.updateBotPrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      botId: "bot-alli",
+      hideMyBots: false,
+    })
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.visibility_toggle",
+      surface: "privacy_visibility",
+      target: "bot_hide_my_bots",
+      value: 0,
+    })
+
+    await user.click(screen.getByTestId("community-server-bot-private-switch-bot-alli"))
+    expect(mocks.updateBotPrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      botId: "bot-alli",
+      allowBotInPrivateWithoutOwner: true,
+    })
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.visibility_toggle",
+      surface: "privacy_visibility",
+      target: "bot_allow_private_without_owner",
+      value: 1,
+    })
     view.unmount()
   })
 })

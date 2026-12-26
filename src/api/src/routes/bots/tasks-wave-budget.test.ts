@@ -96,8 +96,8 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     insertServerMember.run("sm-pv", "srv-1", "u-peer-vis", "member", nowIso, 0)
     // hide_my_bots = 1 keeps b-peer-hid fail-closed hidden for everyone in srv-1
     insertServerMember.run("sm-ph", "srv-1", "u-peer-hid", "member", nowIso, 1)
-    insertServerMember.run("sm-b-own", "srv-1", "b-own", "member", nowIso, 1)
-    insertServerMember.run("sm-b-pv", "srv-1", "b-peer-vis", "member", nowIso, 1)
+    insertServerMember.run("sm-b-own", "srv-1", "b-own", "member", nowIso, 0)
+    insertServerMember.run("sm-b-pv", "srv-1", "b-peer-vis", "member", nowIso, 0)
     insertServerMember.run("sm-b-ph", "srv-1", "b-peer-hid", "member", nowIso, 1)
 
     sqlite.prepare(

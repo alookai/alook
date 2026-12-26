@@ -153,19 +153,99 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
     },
   )
 
+type BotPrefEntry = {
+  botId: string
+  hideMyBots: boolean
+  allowBotInPrivateWithoutOwner: boolean
+}
+
 function projectServerMyPreferences(row: {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
   hideMyBots: boolean
   memberOwnedBotIds: string[]
+  botPreferences?: BotPrefEntry[]
 }) {
+  const allow = Boolean(row.allowBotInPrivateWithoutOwner)
+  const hide = Boolean(row.hideMyBots)
+  const botPreferences =
+    row.botPreferences
+    ?? row.memberOwnedBotIds.map((botId) => ({
+      botId,
+      hideMyBots: hide,
+      allowBotInPrivateWithoutOwner: allow,
+    }))
   return {
     serverId: row.serverId,
-    allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
-    hideMyBots: Boolean(row.hideMyBots),
+    allowBotInPrivateWithoutOwner: allow,
+    hideMyBots: hide,
     unattendedPrivateChannels: [],
     memberOwnedBotIds: row.memberOwnedBotIds,
+    botPreferences,
   }
+}
+
+function parsePreferencesPatchBody(body: {
+  allowBotInPrivateWithoutOwner?: unknown
+  hideMyBots?: unknown
+}):
+  | { ok: true; hasAllow: boolean; hasHide: boolean; allow?: boolean; hide?: boolean }
+  | { ok: false; error: string } {
+  const hasAllow = body.allowBotInPrivateWithoutOwner !== undefined
+  const hasHide = body.hideMyBots !== undefined
+  if (!hasAllow && !hasHide) {
+    return { ok: false, error: "allowBotInPrivateWithoutOwner or hideMyBots is required" }
+  }
+  if (hasAllow && typeof body.allowBotInPrivateWithoutOwner !== "boolean") {
+    return { ok: false, error: "allowBotInPrivateWithoutOwner must be a boolean" }
+  }
+  if (hasHide && typeof body.hideMyBots !== "boolean") {
+    return { ok: false, error: "hideMyBots must be a boolean" }
+  }
+  return {
+    ok: true,
+    hasAllow,
+    hasHide,
+    ...(hasAllow ? { allow: body.allowBotInPrivateWithoutOwner as boolean } : {}),
+    ...(hasHide ? { hide: body.hideMyBots as boolean } : {}),
+  }
+}
+
+async function fanOutVisibilityForBotIds(
+  c: Parameters<typeof makeFanoutDeps>[0],
+  db: ReturnType<typeof getPrimaryDb>,
+  serverId: string,
+  ownerUserId: string,
+  botIds: readonly string[],
+  nextHide: boolean,
+) {
+  if (botIds.length === 0) return
+  const [botUsers, botProfiles] = await Promise.all([
+    queries.user.getUsersByIds(db, [...botIds]),
+    queries.communityUserProfile.getProfilesByUserIds(db, [...botIds]),
+  ]).catch(() => [[], []] as const)
+  const profileById = new Map(botProfiles.map((p) => [p.userId, p]))
+  const fanoutDeps = makeFanoutDeps(c, db)
+  await fanOutServerBotVisibilityToggle(
+    fanoutDeps,
+    serverId,
+    botUsers.map((bot) => {
+      const p = profileById.get(bot.id)
+      return {
+        id: bot.id,
+        name: bot.name,
+        discriminator: bot.discriminator,
+        aboutMe: p?.aboutMe ?? "",
+        bannerColor: p?.bannerColor ?? null,
+        ownerUserId,
+        status: {
+          statusEmoji: p?.statusEmoji ?? null,
+          statusText: p?.statusText ?? null,
+        },
+      }
+    }),
+    nextHide,
+  )
 }
 
 export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
@@ -183,8 +263,8 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     if (err) return err
     const { serverId, userId, db, member } = ctx
 
-    const memberOwnedBotIds = await withD1Retry(
-      () => queries.communityMember.listOwnedBotIdsInServer(db, serverId, userId),
+    const botPreferences = await withD1Retry(
+      () => queries.communityMember.listOwnedBotPreferencesInServer(db, serverId, userId),
       { route: "community/servers/my-preferences:owned-bots" },
     )
 
@@ -193,7 +273,8 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         serverId,
         allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
         hideMyBots: Boolean(member.hideMyBots),
-        memberOwnedBotIds,
+        memberOwnedBotIds: botPreferences.map((bot) => bot.botId),
+        botPreferences,
       }),
       200,
     )
@@ -214,36 +295,34 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     }>(c.req.raw)
     if (bodyErr) return bodyErr
 
-    const hasAllow = body.allowBotInPrivateWithoutOwner !== undefined
-    const hasHide = body.hideMyBots !== undefined
-    if (!hasAllow && !hasHide) {
-      return c.json({ error: "allowBotInPrivateWithoutOwner or hideMyBots is required" }, 400)
-    }
-    if (hasAllow && typeof body.allowBotInPrivateWithoutOwner !== "boolean") {
-      return c.json({ error: "allowBotInPrivateWithoutOwner must be a boolean" }, 400)
-    }
-    if (hasHide && typeof body.hideMyBots !== "boolean") {
-      return c.json({ error: "hideMyBots must be a boolean" }, 400)
-    }
+    const parsed = parsePreferencesPatchBody(body)
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+
+    const prevBotPrefs =
+      typeof queries.communityMember.listOwnedBotPreferencesInServer === "function"
+        ? await queries.communityMember
+            .listOwnedBotPreferencesInServer(db, serverId, authUser.userId)
+            .catch(() => [] as BotPrefEntry[])
+        : []
 
     let nextAllow = Boolean(currentMember.allowBotInPrivateWithoutOwner)
     let nextHide = Boolean(currentMember.hideMyBots)
 
-    if (hasHide) {
+    if (parsed.hasHide) {
       const updatedHide = await queries.communityMember.setHideMyBots(db, {
         serverId,
         userId: authUser.userId,
-        hide: body.hideMyBots as boolean,
+        hide: parsed.hide!,
       })
       if (!updatedHide) return c.json({ error: "not a member of this server" }, 403)
       nextHide = updatedHide.hideMyBots
     }
 
-    if (hasAllow) {
+    if (parsed.hasAllow) {
       const updated = await queries.communityMember.setAllowBotInPrivateWithoutOwner(db, {
         serverId,
         userId: authUser.userId,
-        allow: body.allowBotInPrivateWithoutOwner as boolean,
+        allow: parsed.allow!,
       })
       if (!updated) return c.json({ error: "not a member of this server" }, 403)
       nextAllow = updated.allowBotInPrivateWithoutOwner
@@ -255,43 +334,20 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       bots: Array<{ id: string; name: string }>
     }> = []
 
-    if (
-      hasHide
-      && nextHide !== Boolean(currentMember.hideMyBots)
-      && typeof queries.communityMember.listOwnedBotIdsInServer === "function"
-    ) {
-      const botIds = await queries.communityMember
-        .listOwnedBotIdsInServer(db, serverId, authUser.userId)
-        .catch(() => [] as string[])
-      if (botIds.length > 0) {
-        const [botUsers, botProfiles] = await Promise.all([
-          queries.user.getUsersByIds(db, botIds),
-          queries.communityUserProfile.getProfilesByUserIds(db, botIds),
-        ]).catch(() => [[], []] as const)
-        const profileById = new Map(botProfiles.map((p) => [p.userId, p]))
-        const fanoutDeps = makeFanoutDeps(c, db)
-        await fanOutServerBotVisibilityToggle(
-          fanoutDeps,
-          serverId,
-          botUsers.map((bot) => {
-            const p = profileById.get(bot.id)
-            return {
-              id: bot.id,
-              name: bot.name,
-              discriminator: bot.discriminator,
-              aboutMe: p?.aboutMe ?? "",
-              bannerColor: p?.bannerColor ?? null,
-              ownerUserId: authUser.userId,
-              status: {
-                statusEmoji: p?.statusEmoji ?? null,
-                statusText: p?.statusText ?? null,
-              },
-            }
-          }),
-          nextHide,
-        )
-      }
+    if (parsed.hasHide) {
+      const changedBotIds = prevBotPrefs
+        .filter((bot) => bot.hideMyBots !== nextHide)
+        .map((bot) => bot.botId)
+      await fanOutVisibilityForBotIds(c, db, serverId, authUser.userId, changedBotIds, nextHide)
     }
+
+    const botPreferences = prevBotPrefs.map((bot) => ({
+      botId: bot.botId,
+      hideMyBots: parsed.hasHide ? nextHide : bot.hideMyBots,
+      allowBotInPrivateWithoutOwner: parsed.hasAllow
+        ? nextAllow
+        : bot.allowBotInPrivateWithoutOwner,
+    }))
 
     return c.json(
       {
@@ -299,6 +355,60 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         allowBotInPrivateWithoutOwner: nextAllow,
         hideMyBots: nextHide,
         joinedChannels,
+        botPreferences,
+      },
+      200,
+    )
+  })
+  .patch("/:id/my-preferences/bots/:botId", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    const botId = c.req.param("botId")
+    if (!serverId || !botId) return c.json({ error: "missing server id or bot id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+
+    const auth = await requireServerMember(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const [body, bodyErr] = await parseJsonBody<{
+      allowBotInPrivateWithoutOwner?: unknown
+      hideMyBots?: unknown
+    }>(c.req.raw)
+    if (bodyErr) return bodyErr
+
+    const parsed = parsePreferencesPatchBody(body)
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+
+    const prevBotMember = parsed.hasHide
+      ? await queries.communityMember.getMember(db, serverId, botId)
+      : null
+
+    const updated = await queries.communityMember.setBotServerPreferences(db, {
+      serverId,
+      ownerUserId: authUser.userId,
+      botId,
+      ...(parsed.hasHide ? { hideMyBots: parsed.hide } : {}),
+      ...(parsed.hasAllow ? { allowBotInPrivateWithoutOwner: parsed.allow } : {}),
+    })
+    if (!updated) return c.json({ error: "bot not found in this server" }, 404)
+
+    if (parsed.hasHide && updated.hideMyBots !== Boolean(prevBotMember?.hideMyBots)) {
+      await fanOutVisibilityForBotIds(
+        c,
+        db,
+        serverId,
+        authUser.userId,
+        [botId],
+        updated.hideMyBots,
+      )
+    }
+
+    return c.json(
+      {
+        serverId,
+        botId: updated.botId,
+        hideMyBots: updated.hideMyBots,
+        allowBotInPrivateWithoutOwner: updated.allowBotInPrivateWithoutOwner,
       },
       200,
     )

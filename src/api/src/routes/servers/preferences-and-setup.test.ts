@@ -43,8 +43,11 @@ const q = vi.hoisted(() => ({
     getMember: vi.fn(),
     listMemberUserIds: vi.fn(),
     listOwnedBotIdsInServer: vi.fn(),
+    listOwnedBotPreferencesInServer: vi.fn(),
     listServerPreferencesForUser: vi.fn(),
     setAllowBotInPrivateWithoutOwner: vi.fn(),
+    setBotServerPreferences: vi.fn(),
+    setHideMyBots: vi.fn(),
   },
   communityServer: {
     getServer: vi.fn(),
@@ -92,12 +95,14 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
         allowBotInPrivateWithoutOwner: false,
         hideMyBots: true,
         memberOwnedBotIds: ["bot_1"],
+        botPreferences: [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: false }],
       },
       {
         serverId: "srv_2",
         allowBotInPrivateWithoutOwner: true,
         hideMyBots: false,
         memberOwnedBotIds: [],
+        botPreferences: [],
       },
     ])
 
@@ -111,6 +116,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
           hideMyBots: true,
           unattendedPrivateChannels: [],
           memberOwnedBotIds: ["bot_1"],
+          botPreferences: [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: false }],
         },
         {
           serverId: "srv_2",
@@ -118,6 +124,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
           hideMyBots: false,
           unattendedPrivateChannels: [],
           memberOwnedBotIds: [],
+          botPreferences: [],
         },
       ],
     })
@@ -140,8 +147,9 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     expect(delegatedRes.status).toBe(403)
   })
 
-  it("reads and updates server my-preferences", async () => {
-    q.communityMember.listOwnedBotIdsInServer.mockResolvedValueOnce(["bot_1"])
+  it("reads and updates server and per-bot my-preferences", async () => {
+    const initialBotPrefs = [{ botId: "bot_1", hideMyBots: false, allowBotInPrivateWithoutOwner: false }]
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(initialBotPrefs)
 
     const getRes = await req.human("GET", "/api/community/servers/srv_1/my-preferences")
     expect(getRes.status).toBe(200)
@@ -151,8 +159,11 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       hideMyBots: false,
       unattendedPrivateChannels: [],
       memberOwnedBotIds: ["bot_1"],
+      botPreferences: initialBotPrefs,
     })
 
+    const updatedBotPrefs = [{ botId: "bot_1", hideMyBots: false, allowBotInPrivateWithoutOwner: true }]
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(initialBotPrefs)
     q.communityMember.setAllowBotInPrivateWithoutOwner.mockResolvedValueOnce({
       allowBotInPrivateWithoutOwner: true,
       joinedChannels: [],
@@ -166,6 +177,35 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       allowBotInPrivateWithoutOwner: true,
       hideMyBots: false,
       joinedChannels: [],
+      botPreferences: updatedBotPrefs,
+    })
+
+    // Per-bot PATCH validation + happy path
+    const badBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences/bots/bot_1", {
+      body: {},
+    })
+    expect(badBotRes.status).toBe(400)
+
+    q.communityMember.setBotServerPreferences.mockResolvedValueOnce(null)
+    const missingBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences/bots/bot_x", {
+      body: { hideMyBots: true },
+    })
+    expect(missingBotRes.status).toBe(404)
+
+    q.communityMember.setBotServerPreferences.mockResolvedValueOnce({
+      botId: "bot_1",
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: true,
+    })
+    const botPatchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences/bots/bot_1", {
+      body: { allowBotInPrivateWithoutOwner: true },
+    })
+    expect(botPatchRes.status).toBe(200)
+    await expect(botPatchRes.json()).resolves.toEqual({
+      serverId: "srv_1",
+      botId: "bot_1",
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: true,
     })
   })
 

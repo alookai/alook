@@ -50,9 +50,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner", hideMyBots: false },
         { id: "sm_admin", serverId: "srv", userId: "u_admin", role: "admin", hideMyBots: false },
         { id: "sm_member", serverId: "srv", userId: "u_member", role: "member", hideMyBots: false },
-        { id: "sm_b_admin", serverId: "srv", userId: "b_admin", role: "member" },
-        { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member" },
-        { id: "sm_b_peer", serverId: "srv", userId: "b_peer", role: "member" },
+        { id: "sm_b_admin", serverId: "srv", userId: "b_admin", role: "member", hideMyBots: false },
+        { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member", hideMyBots: false },
+        { id: "sm_b_peer", serverId: "srv", userId: "b_peer", role: "member", hideMyBots: false },
       ]).run();
 
       await db.insert(communityCategory).values([
@@ -369,9 +369,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       await db.insert(communityServerMember).values([
         { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner", hideMyBots: false },
         { id: "sm_member", serverId: "srv", userId: "u_member", role: "member", hideMyBots: false },
-        { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member" },
-        { id: "sm_b_override", serverId: "srv", userId: "b_override", role: "member" },
-        { id: "sm_b_clear", serverId: "srv", userId: "b_clear", role: "member" },
+        { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member", hideMyBots: false },
+        { id: "sm_b_override", serverId: "srv", userId: "b_override", role: "member", hideMyBots: false },
+        { id: "sm_b_clear", serverId: "srv", userId: "b_clear", role: "member", hideMyBots: false },
       ]).run();
 
       const ch = await channelQueries.createChannel(db, {

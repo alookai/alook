@@ -127,4 +127,25 @@ describe("useHiddenOwnBotIds", () => {
     expect(result.current.size).toBe(0)
     expect(apiFetchMock).not.toHaveBeenCalled()
   })
+
+  it("honors per-bot botPreferences in a mixed server and returns only hidden owned bot IDs", async () => {
+    const secondBot = { ...OWNED_BOT, id: "bot_evan" }
+    const { wrapper } = await setup([OWNED_BOT, secondBot])
+    apiFetchMock.mockResolvedValueOnce({
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_alli", "bot_evan"],
+      botPreferences: [
+        { botId: "bot_alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { botId: "bot_evan", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+      ],
+    } satisfies ServerMyPreferences)
+
+    const { result } = renderHook(() => useHiddenOwnBotIds("srv_1"), { wrapper })
+    await waitFor(() => expect(result.current.has("bot_alli")).toBe(true))
+    expect(result.current.has("bot_evan")).toBe(false)
+    expect(result.current.size).toBe(1)
+  })
 })

@@ -9,6 +9,7 @@ const sdkMock = vi.hoisted(() => ({
   listMyPreferences: vi.fn(),
   getMyPreferences: vi.fn(),
   updateMyPreferences: vi.fn(),
+  updateMyBotPreferences: vi.fn(),
 }))
 vi.mock("@/lib/alook-sdk", () => ({
   webSdk: {
@@ -42,6 +43,7 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     sdkMock.listMyPreferences.mockReset()
     sdkMock.getMyPreferences.mockReset()
     sdkMock.updateMyPreferences.mockReset()
+    sdkMock.updateMyBotPreferences.mockReset()
     toastMock.mockReset()
     toastApiErrorMock.mockReset()
   })
@@ -242,5 +244,89 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
       await secondSame
     })
     expect(result.current.isServerPending("srv_a")).toBe(false)
+  })
+
+  it("updates individual bot preferences cleanly in both caches and tracks concurrent per-bot pending states independently", async () => {
+    const { client, wrapper } = setup()
+    const singleKey = communityKeys.serverMyPreferences("srv_1")
+    const batchKey = communityKeys.allServerMyPreferences()
+
+    const initialServer: ServerMyPreferences = {
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_a", "bot_b"],
+      botPreferences: [
+        { botId: "bot_a", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { botId: "bot_b", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+      ],
+    }
+    const otherServer: ServerMyPreferences = {
+      serverId: "srv_other",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: [],
+      botPreferences: [],
+    }
+    client.setQueryData<ServerMyPreferences>(singleKey, initialServer)
+    client.setQueryData<AllServerMyPreferencesResponse>(batchKey, {
+      preferences: [initialServer, otherServer],
+    })
+
+    let resolveBotA!: (value: unknown) => void
+    let rejectBotB!: (reason?: unknown) => void
+    sdkMock.updateMyBotPreferences
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveBotA = resolve }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectBotB = reject }))
+
+    const { result } = renderHook(() => useServerPrivacyMutation(), { wrapper })
+    let pA!: Promise<unknown>
+    let pB!: Promise<unknown>
+    act(() => {
+      pA = result.current.updateBotPrivacy({
+        serverId: "srv_1",
+        botId: "bot_a",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+      })
+      pB = result.current.updateBotPrivacy({
+        serverId: "srv_1",
+        botId: "bot_b",
+        hideMyBots: false,
+      })
+    })
+    expect(result.current.getPendingBotIds("srv_1")).toEqual(new Set(["bot_a", "bot_b"]))
+    await waitFor(() => expect(sdkMock.updateMyBotPreferences).toHaveBeenCalledTimes(2))
+
+    const boom = new Error("bot toggle failed")
+    await act(async () => {
+      rejectBotB(boom)
+      await pB
+    })
+    expect(result.current.getPendingBotIds("srv_1")).toEqual(new Set(["bot_a"]))
+    expect(toastApiErrorMock).toHaveBeenCalledWith(boom, "Failed to update bot privacy")
+
+    await act(async () => {
+      resolveBotA({
+        serverId: "srv_1",
+        botId: "bot_a",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+      })
+      await pA
+    })
+    expect(result.current.getPendingBotIds("srv_1").size).toBe(0)
+    expect(toastMock).toHaveBeenCalledWith("Bot privacy updated")
+
+    const updatedSingle = client.getQueryData<ServerMyPreferences>(singleKey)
+    expect(updatedSingle?.botPreferences).toEqual([
+      { botId: "bot_a", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+      { botId: "bot_b", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+    ])
+    const updatedBatch = client.getQueryData<AllServerMyPreferencesResponse>(batchKey)
+    expect(updatedBatch?.preferences[0]?.botPreferences).toEqual(updatedSingle?.botPreferences)
+    expect(updatedBatch?.preferences[1]).toEqual(otherServer)
   })
 })

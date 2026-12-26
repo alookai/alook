@@ -1,4 +1,5 @@
 import { and, eq, exists, gt, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import { CommunityResourceProfileSchema } from "../../../community/profile-resource";
 import {
@@ -163,48 +164,70 @@ export async function useInvite(
         )
       : undefined;
 
+  const inviteOwnerMember =
+    ownerUserId && ownerUserId !== userId
+      ? alias(communityServerMember, "invite_owner_sm")
+      : undefined;
+
+  const insertMemberBase = db
+    .select({
+      id: sql<string>`${memberId}`.as("id"),
+      serverId: communityServerInvite.serverId,
+      userId: sql<string>`${userId}`.as("user_id"),
+      role: sql<string>`${"member"}`.as("role"),
+      joinedAt: sql<string>`${joinedAt}`.as("joined_at"),
+      allowBotInPrivateWithoutOwner: inviteOwnerMember
+        ? sql<number>`COALESCE(${inviteOwnerMember.allowBotInPrivateWithoutOwner}, 0)`.as(
+            "allow_bot_in_private_without_owner",
+          )
+        : sql<number>`0`.as("allow_bot_in_private_without_owner"),
+      hideMyBots: inviteOwnerMember
+        ? sql<number>`COALESCE(${inviteOwnerMember.hideMyBots}, 1)`.as("hide_my_bots")
+        : sql<number>`1`.as("hide_my_bots"),
+    })
+    .from(communityServerInvite);
+
+  const insertMemberSelect = inviteOwnerMember
+    ? insertMemberBase.leftJoin(
+        inviteOwnerMember,
+        and(
+          eq(inviteOwnerMember.serverId, communityServerInvite.serverId),
+          eq(inviteOwnerMember.userId, ownerUserId!),
+        ),
+      )
+    : insertMemberBase;
+
   const insertMember = db
     .insert(communityServerMember)
     .select(
-      db
-        .select({
-          id: sql<string>`${memberId}`.as("id"),
-          serverId: communityServerInvite.serverId,
-          userId: sql<string>`${userId}`.as("user_id"),
-          role: sql<string>`${"member"}`.as("role"),
-          joinedAt: sql<string>`${joinedAt}`.as("joined_at"),
-          allowBotInPrivateWithoutOwner: sql<number>`0`.as("allow_bot_in_private_without_owner"),
-          hideMyBots: sql<number>`1`.as("hide_my_bots"),
-        })
-        .from(communityServerInvite)
-        .where(
-          and(
-            eq(communityServerInvite.id, invite.id),
-            ...(ownerMemberGuard ? [ownerMemberGuard] : []),
-            notExists(
-              db
-                .select({ userId: communityServerBan.userId })
-                .from(communityServerBan)
-                .where(
-                  and(
-                    eq(communityServerBan.serverId, communityServerInvite.serverId),
-                    banUserPredicate,
-                  ),
+      insertMemberSelect.where(
+        and(
+          eq(communityServerInvite.id, invite.id),
+          ...(ownerMemberGuard ? [ownerMemberGuard] : []),
+          notExists(
+            db
+              .select({ userId: communityServerBan.userId })
+              .from(communityServerBan)
+              .where(
+                and(
+                  eq(communityServerBan.serverId, communityServerInvite.serverId),
+                  banUserPredicate,
                 ),
-            ),
-            or(
-              isNull(communityServerInvite.expiresAt),
-              gt(communityServerInvite.expiresAt, now),
-            ),
-            or(
-              isNull(communityServerInvite.maxUses),
-              lt(
-                sql<number>`coalesce(${communityServerInvite.uses}, 0)`,
-                communityServerInvite.maxUses,
               ),
+          ),
+          or(
+            isNull(communityServerInvite.expiresAt),
+            gt(communityServerInvite.expiresAt, now),
+          ),
+          or(
+            isNull(communityServerInvite.maxUses),
+            lt(
+              sql<number>`coalesce(${communityServerInvite.uses}, 0)`,
+              communityServerInvite.maxUses,
             ),
           ),
         ),
+      ),
     )
     .onConflictDoNothing({
       target: [communityServerMember.serverId, communityServerMember.userId],

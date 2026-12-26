@@ -378,7 +378,7 @@ describe("resolveHiddenBotIdsForViewer preloadedViewerServerIds", () => {
                ('m2', 's1', 'owner_vis', 'member', 0, ?),
                ('m3', 's1', 'bot_vis', 'member', 0, ?),
                ('m4', 's1', 'owner_hid', 'member', 1, ?),
-               ('m5', 's1', 'bot_hid', 'member', 0, ?),
+               ('m5', 's1', 'bot_hid', 'member', 1, ?),
                ('m6', 's2', 'owner_other', 'owner', 0, ?),
                ('m7', 's2', 'bot_other', 'member', 0, ?)
       `).run(now, now, now, now, now, now, now);
